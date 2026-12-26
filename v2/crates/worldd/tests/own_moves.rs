@@ -445,9 +445,14 @@ async fn a_movement_of_twelve_seconds_is_made_to_its_end() {
 /// An activity of two, `plain`, with `moves` of its own, whose roles each name `mv` and no place: each stays where it
 /// stands.
 fn shared(plain: &str, moves: &str, mv: &str, beat: bool) -> String {
-    let beat = if beat { r#""on_beat":true,"# } else { "" };
+    let beat = if beat { r#","on_beat":true"# } else { "" };
+    of_two(plain, moves, &format!(r#""move":"{mv}"{beat}"#))
+}
+
+/// An activity of two, `plain`, with `moves` of its own, whose roles each say `does` and no place.
+fn of_two(plain: &str, moves: &str, does: &str) -> String {
     let role = format!(
-        r#"{{"need":"required","move":"{mv}",{beat}"places":{{"in":"here","within_mm":6000}}}}"#
+        r#"{{"need":"required",{does},"places":{{"in":"here","within_mm":6000}}}}"#
     );
     let link =
         |n: u8| format!(r#"{{"n":{n},"from":"body","most":1,"audience":{{"rule":"everyone"}}}}"#);
@@ -502,17 +507,27 @@ fn asks(h: &mut Hand, verb: &str, target: Id, name: Option<&str>) {
 /// The two of `hands` in the activity `plain`, which the world serves since its definition: proposed by the first,
 /// joined by both and started.
 fn together(w: &Seeded, hands: &mut [Hand], plain: &str) {
-    let row = found("the activity is served", || {
+    let row = served_row(w, plain);
+    assert!(
+        row.get("near_m").is_none(),
+        "nobody need stand near: {row:?}"
+    );
+    begins(w, hands, plain, &row);
+}
+
+/// The row the world serves for the activity `plain`.
+fn served_row(w: &Seeded, plain: &str) -> json::Value {
+    found("the activity is served", || {
         let text = std::fs::read_to_string(w.dir.join("activities.json")).ok()?;
         let all = json::parse(&text).ok()?;
         let mut rows = all.get("activities")?.arr()?.iter();
         rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
             .cloned()
-    });
-    assert!(
-        row.get("near_m").is_none(),
-        "nobody need stand near: {row:?}"
-    );
+    })
+}
+
+/// The two of `hands` propose, join and start the activity `plain`, served as `row`.
+fn begins(w: &Seeded, hands: &mut [Hand], plain: &str, row: &json::Value) {
     let name = row.get("name").and_then(json::Value::str).unwrap();
     asks(&mut hands[0], "activity:propose", w.ground, Some(name));
     let (a, ..) = found("the proposed activity", || live(w, plain));
@@ -602,5 +617,82 @@ async fn a_roles_own_movement_is_made_where_each_member_stands_and_full_hands_le
         }
         over(&w, &mut hands, plain, beat);
     }
+    drop(process);
+}
+
+/// #10932: a creator's greeting of several movements in order, for two who meet on open ground. Whoever is asked is told
+/// the whole list by the world before it says yes. Both make each at one moment, the next when the one before has ended
+/// for both, the clap and the creator's own where each stands, metres apart; then it is over. A list that cannot be made
+/// is refused as it is defined, by its path.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_make_a_greeting_of_several_movements_in_order_and_together() {
+    let (w, socket, process, scope, mut god) = opened("ownlist", 2).await;
+    let table = format!(r#"{{"salute":{}}}"#, raised("[null,[180,90,190]]", ""));
+    let list = |l: &str| of_two("mine:welcome", &table, &format!(r#""moves":[{l}]"#));
+    for (l, at, why) in [
+        (r#""wave""#, "roles.one.moves", "a list of 2 to 8 movements"),
+        (r#""wave","clapp""#, "roles.one.moves.1", "nearest: clap"),
+        (
+            r#""hold_hand","wave""#,
+            "roles.one.moves.0",
+            "lasts until somebody leaves",
+        ),
+    ] {
+        god.refused(&w, &list(l), [at, why]).await;
+    }
+    let full = god
+        .defines(&w, &list(r#""wave","salute","clap","bow""#))
+        .await;
+    let mut hands: Vec<Hand> = (1..=2)
+        .map(|n| Hand::new(&socket, &w, Id::new(scope, n).unwrap()))
+        .collect();
+    for (h, x) in hands.iter_mut().zip([5 * M, 8 * M]) {
+        walked(h, &w, x);
+    }
+    let bodies: Vec<Id> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    let row = served_row(&w, "mine:welcome");
+    let own = format!("{full}/salute");
+    let roles = row.get("roles").and_then(json::Value::arr).unwrap();
+    for r in roles {
+        assert_eq!(
+            r.get("moves").map(json::Value::to_json),
+            Some(format!(
+                r#"[{{"move":"wave"}},{{"move":"{own}"}},{{"move":"clap"}},{{"move":"bow"}}]"#
+            )),
+            "what whoever is asked says yes to"
+        );
+    }
+    let before = bodies.iter().map(|b| told(&w, *b).len());
+    let before: Vec<usize> = before.collect();
+    begins(&w, &mut hands, "mine:welcome", &row);
+    over(&w, &mut hands, "mine:welcome", false);
+    let started = |i: usize| -> Vec<(String, u64, Id)> {
+        let all = told(&w, bodies[i]);
+        let mut out: Vec<(String, u64, Id)> = Vec::new();
+        for r in &all[before[i]..] {
+            let Value::Map(r) = r else { panic!("{r:?}") };
+            let Value::Uint(at) = &r[&7] else {
+                panic!("{r:?}")
+            };
+            let to = replica::effects::read_id(&r[&5]).unwrap();
+            let one = (text(&r[&2]), *at, to);
+            if !out.contains(&one) {
+                out.push(one);
+            }
+        }
+        out
+    };
+    let (one, other) = (started(0), started(1));
+    println!("one: {one:?}\nother: {other:?}");
+    let names: Vec<&str> = one.iter().map(|m| m.0.as_str()).collect();
+    assert_eq!(names, ["souls:wave", &own, "souls:clap", "souls:bow"]);
+    let when = |l: &[(String, u64, Id)]| -> Vec<(String, u64)> {
+        l.iter().map(|m| (m.0.clone(), m.1)).collect()
+    };
+    assert_eq!(when(&one), when(&other), "both make each at one moment");
+    let at_whom: Vec<Id> = one.iter().map(|m| m.2).collect();
+    let (me, it) = (bodies[0], bodies[1]);
+    assert_eq!(at_whom, [it, me, me, it], "turned to the other, or alone");
+    assert!(one.windows(2).all(|m| m[0].1 < m[1].1), "in order");
     drop(process);
 }

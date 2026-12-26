@@ -1331,7 +1331,7 @@ function roles(entry, err) {
     const p = `roles.${name}`;
     if (!(isObj(links[name]) && (links[name].from === 'body' || links[name].from === 'soul'))) err(p, 'a role is a link type of this kind whose from end is a body or a Soul');
     if (!isObj(r)) { err(p, 'a role is an object: {"need", "places"}'); continue; }
-    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads'], p, err);
+    only(r, ['need', 'least', 'turns', 'crew', 'places', 'move', 'moves', 'on_beat', 'follows', 'open', 'part', 'turn', 'leads'], p, err);
     // #6373: how many members the role needs before the activity starts (absent: none when optional, else one), and
     // `turns: false` when its members are never turned to face the others (hands on a load).
     if (r.least !== undefined && !(isInt(r.least) && r.least >= 0)) err(`${p}.least`, 'a whole number, zero or more, or left out');

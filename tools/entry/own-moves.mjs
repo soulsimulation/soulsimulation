@@ -134,15 +134,38 @@ export function nearest(n, own) {
   return [...new Set([...own, ...RULES.common])].map(x => [apart(cut, x), x]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, 3).map(x => x[1]);
 }
 
-/** Every place of an entry that names a movement, in the order the world asks them: `[path, name, step or role, is a role]`. */
+/** Every place of an entry that names a movement, in the order the world asks them: `[path of the name, name, path of the
+ *  step or role that has it, that step or role, its place among the movements of its role (from 1; 0 for a step's)]`. */
 function* namings(entry) {
   for (const f of keysOf(entry.forms)) {
     const form = entry.forms[f];
     if (!isObj(form)) continue;
     const parts = [[`forms.${f}`, form.steps], ...(Array.isArray(form.stages) ? form.stages : []).map((s, i) => [`forms.${f}.stages.${i}`, s?.steps])];
-    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}`, s.move, s, false];
+    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}.move`, s.move, `${p}.steps.${i}`, s, 0];
   }
-  for (const r of keysOf(entry.roles)) if (isObj(entry.roles[r]) && entry.roles[r].move !== undefined) yield [`roles.${r}`, entry.roles[r].move, entry.roles[r], true];
+  for (const r of keysOf(entry.roles)) {
+    const role = entry.roles[r], at = `roles.${r}`;
+    if (!isObj(role)) continue;
+    if (role.move !== undefined) yield [`${at}.move`, role.move, at, role, 1];
+    for (const [i, n] of listed(role).entries()) yield [`${at}.moves.${i}`, n, at, role, i + 1];
+  }
+}
+
+/** The movements a role makes one after the other (`moves`, #10932); none for a role with one or none. */
+const listed = role => (Array.isArray(role?.moves) ? role.moves : []);
+
+/** What is wrong with the lists of movements of the roles, the names in them apart: how long each is, and that it stands
+ *  alone and off the beat. */
+function inOrderWrong(roles) {
+  const [least, most] = L.in_order, beat = keysOf(roles).some(r => roles[r]?.on_beat === true);
+  for (const r of keysOf(roles)) {
+    const role = roles[r], p = `roles.${r}.moves`;
+    if (!isObj(role) || role.moves === undefined) continue;
+    if (!(listed(role).length >= least && listed(role).length <= most)) return `${p}: a list of ${least} to ${most} movements, made in that order; for one alone say "move"`;
+    if (role.move !== undefined) return `${p}: "move" or "moves", not both`;
+    if (beat) return `${p}: movements in order are made off the beat; leave "on_beat" out of every role`;
+  }
+  return null;
 }
 
 /** What is wrong with an entry's own movements and with every movement it names, the first thing as `path: why`, or null. */
@@ -152,19 +175,25 @@ export function ownMovesWrong(entry) {
   if (table !== undefined && !(isObj(table) && keysOf(table).length >= 1 && keysOf(table).length <= L.moves)) return `moves: a table of 1 to ${L.moves} movements`;
   if (table !== undefined && typeof entry.kind === 'string' && [...entry.kind].length > L.kind) return `kind: a kind with movements of its own has a name of at most ${L.kind} letters`;
   for (const n of keysOf(table)) { const why = movementWrong(n, table[n]); if (why) return why; }
-  for (const [p, n, s, role] of namings(entry)) {
-    if (typeof n !== 'string') return `${p}.move: names a movement`;
+  const wrong = inOrderWrong(entry.roles);
+  if (wrong) return wrong;
+  const longest = Math.max(0, ...keysOf(entry.roles).map(r => listed(entry.roles[r]).length));
+  for (const [named, n, p, s, nth] of namings(entry)) {
+    const role = nth > 0;
+    if (typeof n !== 'string') return `${named}: names a movement`;
+    const bare = n.replace(/^souls:/, '');
+    if (role && nth < longest && RULES.holds.includes(bare)) return `${named}: ${bare} lasts until somebody leaves, so no role has a movement after it`;
     if (n.includes(':')) {
-      if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${p}.move: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;
+      if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${named}: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;
       if (!FULL.test(n)) continue;
     } else if (!(isObj(table) && Object.hasOwn(table, n))) {
       if (known(n)) continue;
-      return `${p}.move: there is no movement ${shown(n)}; nearest: ${nearest(n, keysOf(table)).join(', ')}`;
+      return `${named}: there is no movement ${shown(n)}; nearest: ${nearest(n, keysOf(table)).join(', ')}`;
     }
     const goes = isObj(table) && Object.hasOwn(table, n) && toPoint(table[n]);
-    if (role && goes) return `${p}.move: this movement goes to a point, and only a step names one, with "at"`;
+    if (role && goes) return `${named}: this movement goes to a point, and only a step names one, with "at"`;
     if (role) continue;
-    if (s.step !== 'move') return `${p}.move: only a move step is made with a movement of a world's own`;
+    if (s.step !== 'move') return `${named}: only a move step is made with a movement of a world's own`;
     if (goes && s.at === undefined) return `${p}.at: this movement goes to a point of the thing: name it`;
     if (s.at !== undefined && !goes) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, say "point" in its keys, or make a common one there (touch, press, stroke)`;
   }

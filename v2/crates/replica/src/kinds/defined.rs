@@ -331,8 +331,8 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
             only(
                 o,
                 &[
-                    "need", "least", "turns", "crew", "places", "move", "on_beat", "follows",
-                    "open", "part", "turn", "leads",
+                    "need", "least", "turns", "crew", "places", "move", "moves", "on_beat",
+                    "follows", "open", "part", "turn", "leads",
                 ],
                 &p,
             )?;
