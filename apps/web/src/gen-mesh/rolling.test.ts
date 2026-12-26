@@ -1,8 +1,11 @@
 // Offline: node --test --test-concurrency=1 apps/web/src/gen-mesh/rolling.test.ts
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { coreLibrary } from '@souls/world-compiler';
+// @ts-expect-error the look gate is plain JS.
+import { shapeInMetres } from '../../../../tools/entry/look.mjs';
 import { buildKit, parseKitArgs } from './kit.mesh.ts';
 import { MaterialLib } from './materials.ts';
 import { CRANK_TURN_M, roll, type Rolled } from './rolling.ts';
@@ -66,6 +69,16 @@ test('#4932: an open car\'s front wheels stand the way it goes round its bend, f
   // no wheel turns by a jolt: over a tenth of a metre at most a quarter of the way there
   const before = at(car).find(([front]) => front)![1]; was = round(car, was, 4.5, 0.1, 0.1); assert.ok(Math.abs(at(car).find(([front]) => front)![1] - before) < 0.4);
   const bike = built('core-bicycle'); round(bike, roll(bike, null), 3, 0.1, 4); for (const [, y] of at(bike)) near(y, 0);
+});
+
+test('#4932: only a wheel that says where it turns about steers: those of a rail wagon stand as they are built in a bend', () => {
+  const { looks } = JSON.parse(readFileSync(new URL('../../../../content/kinds/vehicles/rail_wagon.json', import.meta.url), 'utf8'));
+  const args = parseKitArgs(shapeInMetres(looks.shape)); assert.ok(args.success);
+  const wagon = buildKit(args.data, { materials: lib, tint: (_, f) => f }), wheels = role(wagon, 'wheel');
+  assert.ok(wheels.length, 'SETUP: it has wheels');
+  let was = roll(wagon, null);
+  for (let a = 0.02; a < 1.2; a += 0.02) { wagon.rotation.y = a; wagon.position.set(5 * (1 - Math.cos(a)), 0, 5 * Math.sin(a)); was = roll(wagon, was); }
+  for (const w of wheels) assert.deepEqual([w.rotation.x, w.rotation.y], [0, 0]);
 });
 
 test('#4932: a wheel that does not stand on the ground does not roll when its thing is moved', () => {

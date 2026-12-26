@@ -85,7 +85,21 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    out is the lesser harm than leaving the overlap. The ladder asks the bodies there to make way at 5 s and, at its
    END, carries a walker back where it began if that is free, under the same hold. A body staying by its own order
    on a narrow landing (the narrower of the link's two ends) counts against that end's room, so nobody is let in
-   toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
+   toward it (#6263). **Two links to one place (#10258).** The ends of two links can lie nearer each other than two
+   bodies' room (the steps on the two sides of a short piece of deck). An ordinary crossing waits while somebody being
+   carried over another link lands within 315 mm of where it would land. Whoever stands in the mouth a body is carried
+   toward keeps out of it until that one has landed: straight back. Whoever waits at a step also goes aside along the edge
+   where straight back leads nowhere (the ground ends, or a body stands there), keeps out of the mouth it landed from
+   as well, steps out of the way of a walker let in close by, and makes room for one that has to come out of a mouth;
+   at a stair or a doorway a queue stands as before, for there the same rules walled in whoever came out. A step
+   between two floors is walked over without turns until it has stood still for 2 s while somebody waited: from then
+   until nobody waits for it its walkers go by its turns too (it shows fields 42 and 43), and a turn not used within 2 s
+   passes on to the next; so does a direction in which nobody could land for 2 s, when the other can. Neither starts
+   the ladder's clocks again: at a step only a walker let in does, and at any other link a direction that changes
+   before anybody was let in doesn't, so where somebody stays by each end, those who wait are told. A walk the ladder gave a new route that leads over
+   other links and back to the leg's end it left goes on there with the time it had stood. The ladder's make-way asks
+   whoever stands beyond the link a walker stands at the end of, whether the walker waits for a turn or not.
+   **N10 and N9 (T9c #3127).** The world sets on a walker's body field
    44 (the shoulder turn, no body pushes it: an array of the ids of the still bodies within 1.2 m of it when the turn
    began, staying by their own order or with no walk, which it may squeeze past at one radius and slack while they
    stay still and are more than 3 m from its last goal, E16; every other body and every carried load keeps its whole
@@ -130,7 +144,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    off a point it may stand on and reach clear of every doorway and stair while another body has taken the point
    (#5279 follow-up, #5619): that body's granted place is within both bodies' radii of the point (140 mm more unless
    both are standard), even while it is still walking there (once it has arrived, only where it stands on that node),
-   or it stands at rest that near it, not carried. A body walking past,
+   or it stands at rest that near it, not carried. Where nobody can stand on the point itself (by a wall or a counter,
+   #10036), whoever ends beside that body is done the same way: within 1.5 m of the point, on ground from which its
+   walk reaches where that body stands. A body walking past,
    or holding or standing on a place a ring out, has not taken it, and a walk that ends more than 0.4 m short of a
    point nobody has taken ends `walk.stopped-short`. Such an end carries field 7 (how far short, mm) and field 11,
    the body that has taken the point (for a walk held off by a body at rest nearer it with nobody on the point, the
@@ -241,6 +257,13 @@ stands. A driver is a skill, its staged inputs handed on by `sim::host::hand_on`
 the driver holding all the body's locomotion, and one move per resource, set by that resource's driver; anything else
 is `resource-not-held` or `resource-missing`. An unheld resource gets the neutral input (still, hands down, facing
 kept), which never moves a body. An input is logged only when it changes.
+
+**A body stands the way it came.** One that walked stops facing the way of its last step (of a millimetre or more), as
+whoever watched saw it go: the page draws a standing body the way of its last step too, down to the same millimetre. It
+is a facing input as any other, written by the controller itself with the stop: the stop's own record carries it, and
+none is added. A turn made since its last step wins (a hold, a form's stand point), and so do a seat and a glide, which
+have no way; a walk that ends at a thing or another Soul turns to it from there. A restart reads each body's facing back
+and turns nobody.
 
 Gaze and voice (B11 #2742). Where a body looks is part of its input (a node, a point or ahead, record field 8), set
 by the driver holding its gaze and logged when it changes. Its voice carries one utterance at a time: a new one

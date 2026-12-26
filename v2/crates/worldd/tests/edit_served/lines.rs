@@ -1721,7 +1721,7 @@ const IN_IT: i64 = 28_500;
 /// The world with [`GAP`], in which it has just come to stand before Bea, who does not go. Ada wants to go in between and
 /// does (`then`) what is to end by itself: what she said meanwhile is that she waits and until when at most, that no end
 /// of it is known, and that she waits no more.
-fn beside_one_held(tag: &str, then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> Got) {
+fn beside_one_held(tag: &str, from: i64, then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> Got) {
     let side = EDGES[2] + HALF[0] / 1_000;
     let wall = |id, x| turned(id, "plinth", [x, side + GAP + 200], 0, [2_600, 200, 1_000]);
     let by = [IN_IT, side + GAP / 2];
@@ -1742,7 +1742,7 @@ fn beside_one_held(tag: &str, then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> G
     let l = seeded_with(tag, &ALL, &more);
     let (_server, _) = l.serve(&[]);
     let [mut ada, mut bea] = [0, 1].map(|k| Hand::new(&l.socket, &l.w, l.w.souls[k]));
-    let a = goes(&l, &mut ada, [IN_IT, side + 4_000]);
+    let a = goes(&l, &mut ada, [IN_IT, side + from]);
     goes(&l, &mut bea, [20_000, EDGES[2]]);
     let stands = l.until("it waits for her", |c| {
         c.at.is_none() && c.waits.is_some_and(|(_, until)| until.is_some())
@@ -1774,7 +1774,7 @@ fn beside_one_held(tag: &str, then: impl FnOnce(&Line, &mut Hand, [i64; 2]) -> G
 /// They wait for as long as an end of that is known, and no longer.
 #[test]
 fn i4932_an_act_that_waits_for_one_held_for_long_ends_by_name() {
-    beside_one_held("line-held-act", |l, ada, _| {
+    beside_one_held("line-held-act", 4_000, |l, ada, _| {
         let got = ada.act("eden:ride", l.ids["bicycle"], BTreeMap::new());
         assert_eq!((got.kind, got.reason.as_str()), (2, "walk.blocked"));
         got
@@ -1784,15 +1784,11 @@ fn i4932_an_act_that_waits_for_one_held_for_long_ends_by_name() {
 /// The same of a walk by itself.
 #[test]
 fn i4932_a_walk_that_waits_for_one_held_for_long_ends_by_name() {
-    beside_one_held("line-held-walk", |l, ada, [x, z]| {
+    // From so far off that its act's time, longer for a longer way, does not end before the walk's own watch has.
+    beside_one_held("line-held-walk", 18_000, |l, ada, [x, z]| {
         ada.walk_to(l.w.ground, v3(x * 1_000, 0, z * 1_000));
         let got = socket_end(&mut ada.s);
-        // By its own watch, or by its act's deadline, whichever comes first.
-        let ends = ["goal-unreachable", "act.timed-out"];
-        assert!(
-            got.kind == 2 && ends.contains(&got.reason.as_str()),
-            "{got:?}"
-        );
+        assert_eq!((got.kind, got.reason.as_str()), (2, "goal-unreachable"));
         got
     });
 }

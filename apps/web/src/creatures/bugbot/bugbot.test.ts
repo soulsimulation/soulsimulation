@@ -41,6 +41,25 @@ for (const size of [1, 0.7]) for (const fps of [60, 30, 24]) test(`feet hold the
   assert.ok(steps > 60, `it walks: ${steps} steps`);
 });
 
+for (const [slope, over] of [[10, 0.08], [20, 0.07], [30, 0.04]]) test(`on a slope of ${slope} degrees no leg is drawn out past its length`, () => {
+  // `over`: what is left at least between the ground and the lowest part of the body, metres at size 1.
+  const shape = level('far'), under: number[][] = [], bone = undo(RIG[1].bind); for (let i = 0; i < shape.position.length / 3; i++) if (shape.joint[4 * i] === 1 && shape.weight[4 * i] > 0.9 && shape.position[3 * i + 1] < 0.15) under.push(put(bone, Array.from(shape.position.slice(3 * i, 3 * i + 3))));
+  for (const size of [1, 0.7]) for (const to of [0, 60, 120, 180, 240, 300]) {
+    const tan = Math.tan(slope * deg), g = (x: number, z: number) => tan * (x * Math.cos(to * deg) + z * Math.sin(to * deg)), flat = way(), at = (t: number) => { const s = flat(t); return s && { ...s, y: g(s.x / 1000, s.z / 1000) * 1000 }; };
+    const walk = new Walk(RIG, 7, size, g), held: ({ at: number[]; k: number } | null)[] = LEGS.map(() => null), says = (t: number) => `size ${size}, uphill to ${to}, at ${t.toFixed(0)} ms`;
+    for (let t = 0; t < 13900; t += 1000 / 30) {
+      const pose = walk.step(at(t)!, 1 / 30, at), p = walk.place, c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+      assert.ok(walk.stretch <= 1, `a leg drawn out to ${walk.stretch}, ${says(t)}`); assert.ok(walk.feet.filter((f) => !f.up).length >= 3, `three feet down, ${says(t)}`);
+      walk.feet.forEach((f, i) => { if (f.up) { held[i] = null; return; } assert.ok(Math.abs(f.at[1] - g(f.at[0], f.at[2])) < 1e-9, `a foot off the ground, ${says(t)}`); if (held[i]?.k !== f.k) held[i] = { at: f.at, k: f.k }; assert.ok(Math.hypot(...f.at.map((v, n) => v - held[i]!.at[n])) < 1e-9, `a foot slides, ${says(t)}`); });
+      for (const v of under) { const [x, y, z] = put(pose[1], v), up = y - (g(p.x + (x * c + z * s) * size, p.z + (-x * s + z * c) * size) - p.y) / size; assert.ok(up > over, `the body ${up} m over the ground, ${says(t)}`); }
+    }
+  }
+});
+
+test('on level ground, and on a gentle slope, it walks as it always did', () => {
+  for (const slope of [0, 5]) { const tan = Math.tan(slope * deg), at = way(), walk = new Walk(RIG, 7, 1, (x) => tan * x); for (let t = 0; t < 13900; t += 1000 / 60) { walk.step(at(t)!, 1 / 60, at); assert.equal((walk as unknown as { care: number }).care, 0, `${slope} degrees at ${t}`); } }
+});
+
 test('a page that hangs, sleeps or sets its clock right leaves no foot behind', () => {
   for (const [gap, p] of [[200, 1.2], [300, 0], [5000, 0], [-20, 0], [-3000, 0]]) for (let from = 3000; from < 8000; from += 230) {
     const at = way(), walk = new Walk(RIG, 7, 0.7); let t = from - 1500; for (; t < from; t += 1000 / 60) walk.step({ ...at(t)!, fresh: t === from - 1500 }, 1 / 60, at);

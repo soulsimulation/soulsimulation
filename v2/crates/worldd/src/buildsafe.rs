@@ -1021,6 +1021,8 @@ pub struct PreparedMaps {
     pub rebinds: Vec<sim::controller::PreparedRebind>,
     /// The (class, node) surfaces `rebinds` were placed on, kept for a reprepare (B12b) and released off the clock.
     pub surfaces: sim::walk::town::RebindSurfaces,
+    /// How often `rebinds` were placed anew at the write itself ([`Self::placed_here`]).
+    pub here: u32,
 }
 
 impl PreparedMaps {
@@ -1169,7 +1171,17 @@ impl PreparedMaps {
             checker,
             rebinds,
             surfaces,
+            here: 0,
         })
+    }
+
+    /// On the clock (#10418): the bodies the change concerns, `current`, placed as they stand now on the kept surfaces, a
+    /// few lookups for each. None when one of them has no place there.
+    pub fn placed_here(
+        &self,
+        current: &[sim::controller::BuildBasis],
+    ) -> Option<Vec<sim::controller::PreparedRebind>> {
+        self.surfaces.place(current).ok()
     }
 
     /// Off the clock (B12b): places the bodies the change concerns again, as they stand now, on the kept surfaces. Others

@@ -89,7 +89,7 @@ description, uses or tint), is not an edit of a thing in use (#6905, #7607). It 
 never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
 the edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
-`edit.terrain-under-soul`.
+`edit.terrain-under-soul`, and so is the undo of one.
 
 A thing placed, moved or reshaped so that its solid stands through another thing's solid (a notice through a table,
 or between a table's legs through its top) is refused `edit.overlaps-thing`, naming both, where they meet and a free
@@ -108,6 +108,13 @@ point: `{hash, state: "allowed" | "held"}`. An allowed upload is served by hash 
 one waits for the owner's review and is not served. A model's walkable tops are measured at its own size in the same
 child process and answered as `geometry.floors` rows the creator may copy into a kind. The budget: a model at most
 3 MB and 80,000 triangles with every texture inside it and at most 2,048 px, a picture at most 2 MB.
+
+`GET /v2/uploads` lists the world's uploads, each with its `use`: `now` when a kind names it, `past` when only the
+world's recorded past does, `maybe` for a picture no kind names (a frame, a mural or a screen may show it by its address,
+which is not looked up), else `unused` (`unknown` until the world has said). A file the past needs (`upload.in-past`) and
+such a picture (`upload.maybe-used`) are removed only when the creator says so (`{"anyway": true}`). What only the past
+needs takes no room of the world's 200 files. One that is gone comes back, under the same hash, when the same file is
+uploaded again.
 
 ## Kinds of one's own
 

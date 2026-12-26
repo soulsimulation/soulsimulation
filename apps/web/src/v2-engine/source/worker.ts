@@ -30,6 +30,7 @@ import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
+import { drop } from './unread.ts';
 import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
@@ -116,12 +117,12 @@ let refused = false;
 let fails = 0;
 
 /** `limitMs`: the read, body included, is given up after it (0: never). `head` (#8808) is given the first HEAD bytes as
- *  soon as they are here; when it throws, the rest is not read. */
-async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void, notThere?: (res: Response) => Promise<void>): Promise<Uint8Array | null> {
-  const res = await fetch(url, { cache: 'no-store', ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
+ *  soon as they are here; when it throws, the rest is not read. Past the browser's cache, unless `cache` says otherwise. */
+async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void, notThere?: (res: Response) => Promise<void>, cache: RequestCache = 'no-store'): Promise<Uint8Array | null> {
+  const res = await fetch(url, { cache, ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
   if (res.status === 404) await notThere?.(res);
-  if (!res.ok) return null;
+  if (!res.ok) { drop(res); return null; }
   if (!head || !res.body) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader(), came: Uint8Array[] = [];
   let size = 0, looked = false;
@@ -210,6 +211,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (ways) rec.ways = ways;
   // C06: a doorway's owning end, `[link, kind, x, z, yaw mdeg, width, height]` (import-eden's field 22), for the space map
   if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
+  if (f.get(20) === 'eden:extent') rec.bounds = true; // a place whose outline is the world's bounds: land a creator added (field 20: what a place is made from)
   if (f.has(24)) rec.tileSize = num(f.get(24));
   const tiles = f.get(25);
   if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
@@ -406,6 +408,7 @@ async function run(stream: URL) {
   const ground = land = new FarGround({
     file: async (hash) => {
       const res = await fetch(new URL(`g/${active}/f/${hash}`, stream), { signal: AbortSignal.timeout(GROUND_MS) });
+      if (!res.ok) drop(res);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`refused (${res.status})`);
       return new Uint8Array(await res.arrayBuffer());
@@ -564,17 +567,23 @@ async function run(stream: URL) {
     post({ t: 'out-of-step', waits: stuck });
     return !stuck;
   };
+  // #10596: a header and a baseline are named by the hash of what they hold and served to be kept for a year, so a copy the
+  // browser kept is as good as a new one: which of them is the world's state now, the pointer says, read past the cache.
+  // After a try that did not hold, both are fetched anew: it may have been the kept copy.
+  let anewNext = false;
   const install = async (p: StreamPointer) => {
     refuseFormat(p);
     newHead = null;
+    const cache = anewNext ? 'reload' : 'default';
+    anewNext = true;
     // #4898: a baseline's words are asked for beside it. #7986: if they cannot be had the picture is shown without them.
     const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
-    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS);
+    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS, undefined, undefined, undefined, cache);
     if (!header) throw new Error('no header');
-    if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = false; return; }
+    if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = anewNext = false; return; }
     if (!/^[0-9a-f]{64}$/.test(p.generation) || p.baseline !== p.generation) throw new Error('stream-generation-record');
-    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b));
+    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b), undefined, cache);
     // #6354: refused or not there is not corruption: only bytes that came and do not match are a hash error
     if (!baseline) throw new Error('stream-baseline-refused');
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
@@ -593,7 +602,7 @@ async function run(stream: URL) {
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
     if (active !== p.generation) shownTo = -1;
-    player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = false; joinedTo = -1;
+    player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = anewNext = false; joinedTo = -1;
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
     if (shownTo >= 0) return;
@@ -873,7 +882,7 @@ async function run(stream: URL) {
       try {
         const res = await fetch(new URL('pointer', stream), { cache: 'no-store', signal: AbortSignal.timeout(READ_MS) });
         no = !res.ok && res.status !== 404;
-        if (res.ok) b = new Uint8Array(await res.arrayBuffer());
+        if (res.ok) b = new Uint8Array(await res.arrayBuffer()); else drop(res);
       } catch (e) { failed = e; no = true; }
       answered = Date.now();
       while (busy) await new Promise<void>((go) => { waiting = go; });

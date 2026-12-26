@@ -11,9 +11,14 @@ export async function loadCanonicalAppearance(value:unknown,{world,stream,origin
   if(value===undefined||value===null)return null;
   const d=value as {url?:unknown;sha256?:unknown;world?:unknown;stream?:unknown};
   if(typeof d.url!=='string'||typeof d.sha256!=='string'||!hash.test(d.sha256)||d.world!==world||d.stream!==stream||d.url!==`/w/${world}/v2/appearance/${d.sha256}.json`)return fail();
-  const response=await get(new URL(d.url,origin).href);if(!response.ok||response.redirected)return fail();
-  const length=response.headers.get('content-length');if(length!==null&&(!/^\d+$/.test(length)||Number(length)>8*1024*1024))return fail();
-  const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.length>8*1024*1024||await digest(bytes)!==d.sha256)return fail();
+  // Its name is its hash, so a copy the browser kept is as good as a new one: the server asks for a check each time but
+  // gives nothing to check by, and every visit downloaded it whole (#10596). A kept copy that is not the file is fetched anew.
+  const read=async(cache:RequestCache)=>{
+    const response=await get(new URL(d.url as string,origin).href,{cache});if(!response.ok||response.redirected)return fail();
+    const length=response.headers.get('content-length');if(length!==null&&(!/^\d+$/.test(length)||Number(length)>8*1024*1024))return fail();
+    const bytes=new Uint8Array(await response.arrayBuffer());return bytes.length<=8*1024*1024&&await digest(bytes)===d.sha256?bytes:null;
+  };
+  const bytes=await read('force-cache')??await read('reload')??fail();
   const p=JSON.parse(new TextDecoder().decode(bytes)) as Appearance;
   if(p.format!=='souls-canonical-appearance/1'||p.world!==world||p.stream!==stream||!hash.test(p.sources?.facts)||!hash.test(p.sources?.kinds)||!Array.isArray(p.rows)||p.rows.length>1024)return fail();
   const names=new Set();

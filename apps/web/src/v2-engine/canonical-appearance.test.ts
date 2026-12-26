@@ -30,7 +30,7 @@ test('emitted bytes → verified world loader → SAME registry → real soup2/1
  const {value}=await loaded(),f=appearanceFixture();const kinds=new CreatorKinds();
  kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(f.stored)]]}],[]);kinds.appearances(value.rows);
  const entry={id:'native-bowl',kind:KIND,def:f.stored.ref,origin:'e_bowl0001',parent:'native-body',slot:1,pos:[0,0,0]as const,rot:[2**30,0,0,0]as const,fields:{28:2}};
- assert.deepEqual(kinds.held(entry)?.grip,[.12,.06,0]);assert.deepEqual(heldProjections({observedAt:0,entries:[entry]},undefined),[],'appearance does not fabricate default body hand metadata');assert.equal(kinds.held({...entry,kind:KIND.replace(/.$/,'e')}),null);assert.equal(kinds.held({...entry,def:'other@1'}),null);assert.equal(kinds.held({...entry,origin:'e_other001'}),null);
+ assert.deepEqual(kinds.held(entry)?.points.grip.at,[.12,.06,0]);assert.deepEqual(heldProjections({observedAt:0,entries:[entry]},undefined),[],'appearance does not fabricate default body hand metadata');assert.equal(kinds.held({...entry,kind:KIND.replace(/.$/,'e')}),null);assert.equal(kinds.held({...entry,def:'other@1'}),null);assert.equal(kinds.held({...entry,origin:'e_other001'}),null);
  const release=setHeldKinds(kinds);(globalThis as {location?:unknown}).location??=new URL('https://world.example/w/meal/');
  const index=new URL('../gen-mesh/index.ts',import.meta.url).href;
  const hook=registerHooks({load(url,context,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,context);}});
@@ -44,14 +44,15 @@ test('emitted bytes → verified world loader → SAME registry → real soup2/1
   const bounds=[];
   for(const soup of [2,1,0]){const picture=layer.heldPicture({...entry,fields:{28:soup}})!;assert(picture,'canonical picture must exist after actual world draw removal');assert.equal(picture.object.userData.entity,entry.id);const box=new THREE.Box3().setFromObject(picture.object);assert(Math.abs(box.max.z-box.min.z-.24)<1e-7,'ten-segment canonical lathe has declared240mm diameter on Z');assert(Math.abs(box.max.y-.1)<1e-7);let colored=0;picture.object.traverse(o=>{const m=o as THREE.Mesh;if(!m.isMesh)return;const c=m.geometry.attributes.color;for(let i=0;c&&i<c.count;i++){if(c.getX(i)>.5&&c.getY(i)<.4&&c.getZ(i)<.1)colored++;}});bounds.push(colored);picture.dispose();assert.equal(picture.object.parent,null);}
   assert(bounds[0]>0&&bounds[1]>0&&bounds[2]===0,'actual baked soup geometry changes, empty bowl has no soup triangles');
-  const stale=structuredClone(f.stored);stale.hash='a'.repeat(64);kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(stale)]]}],[]);assert.equal(layer.heldPicture(entry),null,'mismatched live source StoredDef cannot project');
+  const stale=structuredClone(f.stored);stale.hash='a'.repeat(64);kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(stale)]]}],[]);assert.equal(kinds.held(entry),null,'mismatched live source StoredDef cannot project');
+  const stands=layer.heldPicture(entry)!;assert(stands,'the bowl is still drawn as it stands on the ground, never as another thing');assert.deepEqual(stands.grip,[.12,.06,0]);stands.dispose();
  }finally{drawn.delete(entry.origin);release();layer.dispose();}
 });
 test('#10416: a bowl made since is drawn in the hand from the entry of its own revision; the ties of the template\'s things stay, and another revision has no picture of it',async()=>{
  const {value}=await loaded(),f=appearanceFixture(),kinds=new CreatorKinds();
  kinds.apply([{id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(f.stored)]]}],[]);kinds.appearances(value.rows);
  const made={id:'made-bowl',kind:KIND,parent:'native-body',slot:1,pos:[0,0,0]as const,rot:[2**30,0,0,0]as const,fields:{28:2}},own=kinds.held({...made,def:f.stored.ref,origin:'e_bowl0001'});
- assert.ok(own);const live=kinds.held(made);assert.deepEqual([live?.def,live?.grip,live?.state],[own.def,own.grip,own.state]);
+ assert.ok(own);const live=kinds.held(made);assert.deepEqual([live?.def,live?.points,live?.state],[own.def,own.points,own.state]);
  for(const tied of [{def:f.stored.ref},{origin:'e_bowl0001'},{def:'other@1',origin:'e_bowl0001'},{def:f.stored.ref,origin:'e_other001'}])assert.equal(kinds.held({...made,...tied}),null,JSON.stringify(tied));
  const copy=KIND.replace(/.$/,'e');assert.equal(kinds.held({...made,kind:copy}),null,'a changed copy, its own entry not read yet');
  const entry=JSON.parse(JSON.stringify(value.rows.find(r=>r.kind===KIND)!.entry));entry.looks.shape.shapes=entry.looks.shape.shapes.slice(0,1);
@@ -73,7 +74,7 @@ test('explicit creator definitions retain priority and absent import authority n
  assert.equal(kinds.held(entry),null,'no public source StoredDef yet, never guessing a library alias');
  const custom=structuredClone(f.entry);custom.points.grip.at_mm=[40,50,60];
  kinds.apply([{id:'creator-kind',kind:'souls:kind',parent:null,defines:KIND,entry:new TextEncoder().encode(JSON.stringify(custom))}],[]);
- assert.deepEqual(kinds.held(entry)?.grip,[.04,.05,.06]);
+ assert.deepEqual(kinds.held(entry)?.points.grip.at,[.04,.05,.06]);
 });
 
 
@@ -83,11 +84,11 @@ test('creator and appearance definition lifetimes stay in separate full/plain na
  const authority={id:'ground',kind:'souls:ground',parent:null,defBodies:[[f.stored.ref,JSON.stringify(f.stored)]]as[string,string][]};
  kinds.apply([authority],[]);kinds.appearances(value.rows);
  const custom=structuredClone(f.entry);custom.points.grip.at_mm=[40,50,60];const creator={id:'creator',kind:'souls:kind',parent:null,defines:KIND,entry:new TextEncoder().encode(JSON.stringify(custom))};
- kinds.apply([creator],[]);assert.deepEqual(kinds.held(entry)?.grip,[.04,.05,.06]);kinds.apply([],['creator']);assert.deepEqual(kinds.held(entry)?.grip,[.12,.06,0],'creator removal restores canonical shape');
+ kinds.apply([creator],[]);assert.deepEqual(kinds.held(entry)?.points.grip.at,[.04,.05,.06]);kinds.apply([],['creator']);assert.deepEqual(kinds.held(entry)?.points.grip.at,[.12,.06,0],'creator removal restores canonical shape');
  const model={entities:new Map(),defs:new Map()};assert.equal(kinds.next({model,seq:1},0),null);
  kinds.apply([],['entry:appearance:'+KIND]);assert.equal(kinds.held(entry),null,'appearance removal removes its full key');
  kinds.apply([{id:'plain-bowl',kind:KIND.split('@')[0],parent:'root',pos:[0,0,0],rot:[2**30,0,0,0],slot:null}],[]);assert.equal(kinds.next({model,seq:1},0),null,'appearance plain alias is removed too');
- kinds.appearances(value.rows);kinds.apply([creator],[]);kinds.apply([],['entry:appearance:'+KIND]);assert.deepEqual(kinds.held(entry)?.grip,[.04,.05,.06],'shape removal cannot erase explicit creator');
+ kinds.appearances(value.rows);kinds.apply([creator],[]);kinds.apply([],['entry:appearance:'+KIND]);assert.deepEqual(kinds.held(entry)?.points.grip.at,[.04,.05,.06],'shape removal cannot erase explicit creator');
 });
 test('source authority is indexed on apply and updates/removals/conflicts fail closed without held-time parsing',async t=>{
  const {value}=await loaded(),f=appearanceFixture(),kinds=new CreatorKinds();kinds.appearances(value.rows);
@@ -102,4 +103,12 @@ test('source authority is indexed on apply and updates/removals/conflicts fail c
  kinds.apply([source('wrong-ref',JSON.stringify({...f.stored,ref:'other@1'}))],[]);assert.equal(kinds.held(entry),null);kinds.apply([],['wrong-ref']);assert(kinds.held(entry));
  kinds.apply([{id:'ground',kind:'souls:ground',parent:null}],[]);assert.equal(kinds.held(entry),null,'replacement without declarations invalidates prior authority');
  kinds.apply([source('ground')],[]);kinds.apply([],['ground']);assert.equal(kinds.held(entry),null,'removing source removes authority');
+});
+test('#10596: a copy the browser kept is used as it is; a kept copy that is not the file is fetched anew, once',async()=>{
+ const {descriptor,options,bytes}=await loaded(),read=async(...answers:string[])=>{const asked:(string|undefined)[]=[];
+  const get=(async(_url:string,init?:RequestInit)=>{asked.push(init?.cache);return new Response(answers.shift());})as typeof fetch;
+  const value=await loadCanonicalAppearance(descriptor,{...options,get}).catch((e:Error)=>e.message);return{asked,value};};
+ const kept=await read(bytes);assert.deepEqual(kept.asked,['force-cache']);assert.equal((kept.value as {world:string}).world,'meal');
+ const damaged=await read(bytes.slice(1),bytes);assert.deepEqual(damaged.asked,['force-cache','reload']);assert.equal((damaged.value as {world:string}).world,'meal');
+ const wrong=await read('{}','{}');assert.deepEqual(wrong,{asked:['force-cache','reload'],value:'canonical-appearance.invalid'});
 });

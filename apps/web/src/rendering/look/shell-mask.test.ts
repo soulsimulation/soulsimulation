@@ -19,7 +19,7 @@ function hall(open: number, fine = 1) {
   const foot = new THREE.SphereGeometry(25, 48 * fine, 6 * fine, from, Math.PI * 2 - open, Math.PI / 2 - 0.35, 0.47), roof = new THREE.PlaneGeometry(14, 14).rotateX(Math.PI / 2).translate(-30, 20, 0);
   return [ball, foot, roof];
 }
-const part = ({ index, attributes: { position } }: THREE.BufferGeometry): ShellPart => ({ triangles: index!.count / 3, corner: (i, out) => { const v = index!.getX(i); out[0] = position.getX(v); out[1] = position.getY(v); out[2] = position.getZ(v); } });
+const part = ({ index, attributes: { position } }: THREE.BufferGeometry): ShellPart => ({ triangles: index!.count / 3, corner: (i) => index!.getX(i), vertices: position.count, at: (v, out) => { out[0] = position.getX(v); out[1] = position.getY(v); out[2] = position.getZ(v); } });
 const mask = (open: number, seal = 10, fine = 1) => { const m = new ShellMask(BOX, GRID, hall(open, fine).map(part), seal); assert.equal(m.step(), true); return m; };
 
 void test('inside a shell is inside, the sand at its foot and under its overhang is not, and a wall counts as neither', () => {

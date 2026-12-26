@@ -1459,6 +1459,101 @@ fn eden_buildings_removed_beside_others_equal_the_whole() {
     }
 }
 
+/// The points a search round `p` asks: `rings` rings `pitch` (µm) apart, laid as [`View::standable_near`] lays them.
+fn ringed(p: Vec3, pitch: i64, rings: i64) -> Vec<Vec3> {
+    let on = |k: i64| {
+        let n = (6_283 * k / 1_000).max(6);
+        (0..n).map(move |j| {
+            let q = Quat::from_yaw_mdeg(j * 360_000 / n).unwrap();
+            let off = q.rotate(Vec3::new(0, 0, k * pitch)).unwrap();
+            Vec3::new(p.x + off.x, 0, p.z + off.z)
+        })
+    };
+    (1..=rings).flat_map(on).collect()
+}
+
+/// A search round a point for ground to stand on reads the floors that lie near it once, not every floor of the
+/// world at every point it tries, and is told the same at each point as when it asked them all. Round every `every`th
+/// floor of `t`: at its first standing place, and 3 m off it each way, for a walker on the open ground and one on that
+/// floor. How many searches were made, how many floors the most crowded of them read and how many there are, and what
+/// the searches took each way, µs.
+fn near_floors_answer_as_all(t: &mut Town, every: usize) -> (usize, usize, usize, [u128; 2]) {
+    let ground = t.ground;
+    let who = Id::new(Scope([0x77; 16]), 1).unwrap();
+    let spots = |m: &Map, n: Id| -> Option<(Vec3, Vec3)> {
+        let q = (0..m.counts().0 as u32).find(|&q| m.patch_of(q).node == n)?;
+        let at = *m.standing(q).first()?;
+        let um = |v: [i64; 3]| Vec3::new(v[0] * 1000, v[1] * 1000, v[2] * 1000);
+        Some((um(at), um(m.world(q, at))))
+    };
+    let floors: Vec<Id> = t.surfaces.keys().copied().collect();
+    let on: Vec<(Id, Vec3, Vec3)> = (floors.iter().filter(|&&n| n != ground).step_by(every))
+        .filter_map(|&n| spots(&t.map, n).map(|(at, w)| (n, at, w)))
+        .collect();
+    let (_, open) = spots(&t.map, ground).expect("open ground to stand on");
+    let place = |t: &Town, n: Id, at: Vec3| {
+        let f = Frame {
+            node: n,
+            slot: None,
+        };
+        t.surfaces[&n].place(who, f, at, Quat::IDENTITY)
+    };
+    let walkers = [(ground, open)]
+        .into_iter()
+        .chain(on.iter().map(|(n, at, _)| (*n, *at)));
+    let bodies: Vec<_> = walkers.filter_map(|(n, at)| place(t, n, at).ok()).collect();
+    let (all, view) = (t.surfaces.len() - 1, t.view_for(who).unwrap());
+    let (mut searches, mut most, mut took) = (0, 0, [0; 2]);
+    for (k, (_, _, w)) in on.iter().enumerate() {
+        for (dx, dz) in [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3)] {
+            let p = Vec3::new(w.x + dx * M, 0, w.z + dz * M);
+            for (pitch, rings) in [(crate::spots::REACH_PITCH, 4), (crate::spots::PITCH, 10)] {
+                let asked = ringed(p, pitch, rings);
+                for body in [&bodies[0], &bodies[(k + 1) % bodies.len()]] {
+                    let at = Instant::now();
+                    let whole: Vec<_> = asked.iter().map(|&q| view.level_keyed(body, q)).collect();
+                    took[0] += at.elapsed().as_micros();
+                    let at = Instant::now();
+                    let keyed = view.level_keyed_near(body, p, pitch * rings);
+                    let near: Vec<_> = asked.iter().map(|&q| keyed(q)).collect();
+                    took[1] += at.elapsed().as_micros();
+                    assert_eq!(near, whole, "round {p:?}, {rings} rings {pitch} um apart");
+                    searches += 1;
+                }
+                most = most.max(view.levels().floors_near(p, pitch * rings).len());
+            }
+        }
+    }
+    (searches, most, all, took)
+}
+
+#[test]
+fn a_search_for_ground_reads_the_floors_near_it_and_answers_as_if_it_read_them_all() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (searches, most, all, took) = near_floors_answer_as_all(&mut town_of(&w.text), 1);
+    println!("{searches} searches, {most} of {all} floors read at most, {took:?} us");
+    assert!(searches >= 50, "{searches} searches");
+    assert!(most > 0 && most < all, "{most} of {all} floors read");
+}
+
+#[test]
+#[ignore = "needs an exported facts file (EDEN_FACTS names another world's)"]
+fn a_search_for_ground_in_a_whole_world_reads_the_floors_near_it() {
+    let path_of = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap_or(path_of.into()))
+        .expect("run v2/tools/import-eden/export/export.ts first");
+    let (searches, most, all, took) = near_floors_answer_as_all(&mut town_of(&text), 25);
+    let mean = took.map(|t| t as f64 / searches as f64 / 1000.0);
+    println!(
+        "{searches} searches, {most} of {all} floors read at most: {:.2} ms each reading every floor, {:.3} ms now",
+        mean[0], mean[1]
+    );
+    assert!(most < all, "{most} of {all} floors read");
+}
+
 /// S13b review: a wall whose far edge stops short of a square's edge by less than a larger body's clearance changes the
 /// next square for that body: each class cuts it again with its own reach and equals its own whole build. The wall
 /// stops 1.2 m short (inside a giant's clearance, past a standard body's), and exactly each class's clearance short.
@@ -1489,6 +1584,49 @@ fn a_wall_near_a_square_edge_equals_the_whole_in_each_class() {
             "a wall {gap} µm short of a square's edge: the town equals the whole: {d:?}"
         );
     }
+}
+
+/// #10418: the squares a change cuts again are kept with nobody on them too, for who comes there before it is written: one
+/// beside the wall is placed on them as they stand, and one where the wall comes has no place, so nothing is written.
+#[test]
+fn i10418_who_comes_before_the_write_is_placed_on_the_ground_kept_or_has_no_place() {
+    use replica::bodies::{Class, Family, Resource};
+    use replica::kinds::sizes::Build;
+    let w = testworld::generate(1, 0).expect("the test world");
+    let t = town_of(&w.text);
+    let (x, z) = clear_row(&t);
+    let (r, _) = rebuilt(&t, &wall(&t, (x, z)));
+    assert!(!r.whole(), "only its squares are cut again");
+    let (kept, nobody) = r.prepare_rebind_surfaces(&[], t.ground).unwrap();
+    assert!(nobody.is_empty());
+    // The wall's middle is at (x + 2, z + 4) m.
+    let stands = |z_m: i64| {
+        let (who, at) = (new_id(&t, 11), Vec3::new((x + 2) * M, 0, (z + z_m) * M));
+        let frame = on_ground(&t, at).frame;
+        let body = t.surfaces[&t.ground]
+            .place_built(who, frame, at, Quat::IDENTITY, Build::STANDARD)
+            .unwrap();
+        let family = Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: vec![Resource {
+                name: Name::new("souls:legs").unwrap(),
+                class: Class::Locomotion,
+                slot: None,
+            }],
+        };
+        let mut c = crate::controller::Controller::new();
+        c.add_built(family, body, Build::STANDARD).unwrap();
+        let basis = c.build_basis(who).unwrap();
+        assert!(r.affects(&basis, t.ground), "on a square cut again");
+        basis
+    };
+    let beside = stands(6);
+    let placed = kept.place(std::slice::from_ref(&beside)).unwrap();
+    assert!(placed.len() == 1 && placed[0].before == beside);
+    assert!(
+        kept.place(&[stands(4)]).is_err(),
+        "nobody is placed in a wall"
+    );
 }
 
 /// #10490: a ground whose parts lie far apart is cut only near them, and what comes between them brings squares of its
@@ -4702,5 +4840,143 @@ fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
         let near = flat2(q, *p) <= i128::from(LAND).pow(2) && ground.land(&body, q).is_ok();
         let there = ground.land(&body, *p).is_ok().then_some(*p);
         assert_eq!(*landed, there.or(near.then_some(q)), "{p:?}");
+    }
+}
+
+/// #10541: a long road, a lane that crosses it, a lawn and a path that ends in it, a shade that the road goes under and
+/// six posts of one thing far apart, each removed and placed again: only the squares along the road and the lane are cut
+/// again, and those about each post, not those of the box between their ends, and each time the town equals the whole
+/// in each class. The room under the shade is entered on squares beside the road too. Of a named place's outline, which
+/// only says how far the ground goes, two corners are; and a place that alone holds the ground's edge for the largest
+/// bodies moves it, so their ground is built whole.
+#[test]
+fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_whole() {
+    let thing = |id: &str, at: [i64; 2], more: String| {
+        let [x, z] = at;
+        format!(
+            r#"{{"id": "{id}", "def": "core-path@1", "ref": "core-path@1", "parent": null, "pose": [{x}, 0, {z}, 0],
+             "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}", {more}}}"#
+        )
+    };
+    let floor = |ring: &[[i64; 2]]| {
+        let ring: Vec<[i64; 2]> = ring.iter().map(|p| p.map(|m| m * 1000)).collect();
+        format!(r#""floors": [{{"level": 1, "y": 40, "polygon": {ring:?}}}]"#)
+    };
+    let mut things = vec![
+        thing(
+            "e_road",
+            [0, 0],
+            floor(&[
+                [-150, -140],
+                [-20, -2],
+                [150, 130],
+                [150, 141],
+                [-30, 9],
+                [-150, -129],
+            ]),
+        ),
+        thing(
+            "e_lane",
+            [0, 0],
+            floor(&[[-140, 120], [140, -120], [140, -113], [-140, 127]]),
+        ),
+        thing(
+            "e_lawn",
+            [0, 0],
+            floor(&[[60, -140], [145, -130], [130, -50], [70, -60]]),
+        ),
+        // It ends inside the lawn, just beyond its slanting edge.
+        thing(
+            "e_spur",
+            [0, 0],
+            floor(&[[30, -101], [68, -101], [68, -98], [30, -98]]),
+        ),
+    ];
+    let boxes = [
+        [-100, -90],
+        [-60, 30],
+        [0, 20],
+        [40, 30],
+        [90, -90],
+        [120, 118],
+        [-110, 100],
+        [-10, -100],
+    ];
+    things.extend(boxes.iter().enumerate().map(|(k, at)| {
+        let solid = r#""solids": [[0, 0, 900, 600, 0, 0, 1500, 0, 0]]"#.to_owned();
+        thing(&format!("e_box{k}"), at.map(|m| m * 1000), solid)
+    }));
+    let shade = r#""solids": [[0, 0, 24000, 24000, 0, 2100, 2300, 0, 0]]"#.to_owned();
+    things.push(thing("e_shade", [64_000, 68_000], shade));
+    let posts = [
+        [-130, -100],
+        [-40, 0],
+        [30, 60],
+        [100, 100],
+        [130, -20],
+        [-90, 130],
+    ];
+    let posts = posts.map(|[x, z]| [x * 1000, z * 1000, 300, 300, 0, 0, 3000, 0, 0]);
+    things.push(thing("e_posts", [0, 0], format!(r#""solids": {posts:?}"#)));
+    let tile = |x: i64, z: i64| {
+        format!(
+            r#"{{"tx": {x}, "tz": {z}, "heights": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "classes": "AAAAAA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+  "kinds": [{{"ref": "core-path@1", "hash": "bb", "name": "core:path", "form": "point"}}],
+  "things": [{}], "doors": [],
+  "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-157000, -157000], [157000, -157000], [157000, 157000], [-157000, 157000]]}},
+             {{"id": "p_rim", "name": "rim", "kind": "zone", "of": "area",
+              "polygon": [[-158000, -158000], [158000, -158000], [158000, 158000], [-158000, 158000]]}}],
+  "ground": {{"tileM": 160, "tiles": [{}, {}, {}, {}]}},
+  "bake": {{"things": 14, "doors": 0, "rooms": 0, "floors": 4, "floor surfaces": 4, "solids": 15, "slots": 0,
+           "windows": 0, "doorways": 0}},
+  "byRef": {{"core-path@1": 14}}
+}}"#,
+        things.join(", "),
+        tile(-1, -1),
+        tile(-1, 0),
+        tile(0, -1),
+        tile(0, 0)
+    );
+    let nodes = import_eden::load(&text).unwrap().nodes;
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    // The squares of the box about each: 19 by 18, 18 by 16, 7 by 7, 4 by 2, 2 by 3, 17 by 15 and 20 by 20.
+    for (id, least, most) in [
+        ("e_road", 10, 110),
+        ("e_lane", 10, 100),
+        ("e_lawn", 10, 49),
+        ("e_spur", 3, 15),
+        ("e_shade", 4, 16),
+        ("e_posts", 6, 40),
+        ("p_yard", 2, 8),
+        ("p_rim", 0, usize::MAX),
+    ] {
+        let thing = nodes[id];
+        let again = placed_again(&t, thing);
+        let gone = part_on(&t, thing, vec![Change::Remove { node: thing }]);
+        for p in [Some(gone), None] {
+            let p = p.unwrap_or_else(|| part(&t, again.clone()));
+            let (r, _) = rebuilt(&t, &p);
+            let alone = !r.whole() && r.whole_classes().is_empty();
+            assert_eq!(alone, id != "p_rim", "{id} is cut alone ({:?})", r.why);
+            assert!(
+                (least..=most).contains(&r.squares()),
+                "{id}: {} squares cut again",
+                r.squares()
+            );
+            t.install(r, &p)
+                .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 200);
+            assert!(
+                d.is_empty(),
+                "{id}: the local rebuild equals the whole: {d:?}"
+            );
+        }
     }
 }

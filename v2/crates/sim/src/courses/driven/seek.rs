@@ -32,6 +32,10 @@ const ASKS_MOST: usize = 100_000;
 const NAMED: u8 = 4;
 /// How far off a place is at most that a way is laid straight to in one step, µm.
 const AIM: i64 = 64_000_000;
+/// How far a bend may lead off the line that the tightest one gives, µm, for the thing to go through it faster.
+const STRAYS: i64 = 1_000_000;
+/// How long a piece of such a bend is, µm.
+const BENDS: i64 = 2_000_000;
 /// The squares by which it is kept where the ground ends near them, µm a side.
 const EASY: i64 = 4_000_000;
 
@@ -104,8 +108,9 @@ pub struct Seek {
     pub(super) most: usize,
     since: usize,
     lines: usize,
-    /// For how many poses the ground was asked.
+    /// For how many poses the ground was asked, and for how many it may be.
     asked: usize,
+    asks: usize,
     /// Set once no way to the point asked for is proven: the search is for the nearest place, and this says so.
     short: bool,
     /// Set once nothing more can be proven.
@@ -138,6 +143,7 @@ impl Seek {
             since: 0,
             lines: 0,
             asked: 0,
+            asks: ASKS_MOST,
             short: false,
             cut: false,
             nearest: None,
@@ -166,6 +172,29 @@ impl Seek {
             }
         }
         None
+    }
+
+    /// The same, that gives up once it has asked for `most` poses, or judged [`BLOCKS_A_POSE`] blocks for each.
+    pub(super) fn within(mut self, most: usize) -> Seek {
+        self.asks = most.min(ASKS_MOST);
+        self.most = (most * BLOCKS_A_POSE).min(BLOCKS_MOST);
+        self
+    }
+
+    /// For how many poses the ground was asked, and the blocks judged, as so many poses.
+    pub(super) fn spent(&self) -> usize {
+        self.asked + self.blocks.read / BLOCKS_A_POSE
+    }
+
+    /// For how many poses the ground was asked.
+    #[cfg(test)]
+    pub(super) fn asked(&self) -> usize {
+        self.asked
+    }
+
+    /// What it was asked till now for something else counts no more.
+    pub(super) fn afresh(&mut self) {
+        self.asked = 0;
     }
 
     fn none(&self, near: Option<Xz>) -> Found {
@@ -334,7 +363,7 @@ impl Seek {
 
     /// Tries the way on from one pose.
     fn tries_on(&mut self) -> Option<Found> {
-        let may = self.tries > 0 && self.asked < ASKS_MOST && self.since < STUCK;
+        let may = self.tries > 0 && self.asked < self.asks && self.since < STUCK;
         if may && self.open.is_empty() && self.lines == 1 && self.came.is_none() {
             // Not one step from where it stands has room: no other line changes that.
             return Some(Found::None(None));
@@ -361,7 +390,7 @@ impl Seek {
 
     /// Where a thing that goes `way` at its pace has no room after all. Its course is cut into other poses than those
     /// the way was tried with, so between two that had room it may meet one that has none.
-    fn slips(&mut self, way: &[Pose]) -> Option<Pose> {
+    pub(super) fn slips(&mut self, way: &[Pose]) -> Option<Pose> {
         let first = *way.first().filter(|_| way.len() > 1)?;
         let course = course(way, &self.make, |p| self.ground.height(p), 0);
         let table = course.ok()?.load().ok()?;
@@ -369,6 +398,12 @@ impl Seek {
             .map(|(_, p)| p)
             .collect();
         goes.into_iter().find(|p| !self.clear(*p))
+    }
+
+    /// How long a thing takes that goes `way` at its pace.
+    pub(super) fn takes(&self, way: &[Pose]) -> Option<Micros> {
+        let course = course(way, &self.make, |p| self.ground.height(p), 0);
+        Some(course.ok()?.within)
     }
 
     /// The point of the line that a way there goes toward from `p`.
@@ -390,13 +425,14 @@ impl Seek {
         let Stage::Way(line) = &self.stage else {
             return None;
         };
-        if self.tries == 0 || self.asked >= ASKS_MOST || self.lines >= LINES {
+        if self.tries == 0 || self.asked >= self.asks || self.lines >= LINES {
             return Some(self.none(near));
         }
         // The narrowest place of the line within its own length and a bend of the pose that came farthest.
         let (at, next) = (self.came).map_or((self.from.at, 1), |(_, at, next)| (at, next));
         let far = 2 * self.make.reach() + self.make.turn;
         let points = ahead(line, at, next, (0..=far / 250_000).map(|k| k * 250_000));
+        let points = points.map(|(p, _)| p);
         let most = 4_000_000;
         let (blocks, ground) = (&mut self.blocks, &self.ground);
         let room = points.map(|p| (blocks.room(ground, p, most), p));
@@ -434,7 +470,15 @@ impl Seek {
         let far = |k: usize| len([line.at[k][0] - p[0], line.at[k][1] - p[1]]) + line.left[k];
         let last = line.at.len() - 1;
         let seen = |blocks: &mut Blocks, k: &usize| blocks.sees(&self.ground, p, line.at[*k]);
-        let near = [(next + 1).min(last), next, next.saturating_sub(1).max(1)];
+        // And the point after the piece of the line it is beside: it may have come past several, by a way that sees none of
+        // the next ones any more, as round what stands beside it when it sets off.
+        let beside = self.beside_line(p);
+        let near = [
+            (next + 1).min(last),
+            next,
+            next.saturating_sub(1).max(1),
+            beside,
+        ];
         if let Some(mut k) = near.into_iter().find(|k| seen(&mut self.blocks, k)) {
             while k < last && k > next && seen(&mut self.blocks, &(k + 1)) {
                 k += 1;
@@ -454,24 +498,25 @@ impl Seek {
         // Straight to the point, turning toward it first; then to places down the line, the farthest first: one that is
         // reached makes the nearer ones needless. None is farther than [`AIM`]: a straight line is read pose by pose.
         let mid = self.make.mid(pose);
-        let mut aims = vec![self.to];
+        let mut aims = vec![(self.to, next)];
         if let Stage::Way(line) = &self.stage {
             let far = [AIM, AIM / 2, AIM / 4, AIM / 8, AIM / 16];
             aims.extend(ahead(line, mid, next, far.into_iter()));
         }
-        for (n, aim) in aims.into_iter().enumerate() {
+        for (n, (aim, next)) in aims.into_iter().enumerate() {
             let far = len([aim[0] - mid[0], aim[1] - mid[1]]) > AIM + SQUARE;
             if far || !self.blocks.sees(&self.ground, mid, aim) {
                 continue;
             }
-            let Some(line) = self.toward(pose, aim) else {
+            let Some(line) = self.toward(pose, aim, self.make.turn) else {
                 continue;
             };
             if self.goes(pose, &line) {
+                let line = self.wider(pose, aim, line);
                 if n == 0 {
                     return Some(self.way(k, line));
                 }
-                self.step(k, line, gone, false);
+                self.step((k, next), line, gone, false);
                 break;
             }
         }
@@ -481,16 +526,52 @@ impl Seek {
                 let line = self.piece(pose, side, backward);
                 if self.goes(pose, &line) {
                     let turned = if backward == back { 0 } else { 2_000_000 };
-                    self.step(k, line, gone + turned, backward);
+                    self.step((k, next), line, gone + turned, backward);
                 }
             }
         }
         None
     }
 
+    /// `line`, which goes from `pose` to `aim`, with its bend as wide as the thing needs to go through it at its full speed,
+    /// or as wide as leads it at most [`STRAYS`] off; half as wide where that has no room; else as it is.
+    fn wider(&mut self, pose: Pose, aim: Xz, line: Vec<Pose>) -> Vec<Pose> {
+        let turns = |line: &[Pose]| -> i64 {
+            let ends = std::iter::once(&pose).chain(line).zip(line);
+            ends.map(|(a, b)| turn(a.yaw, b.yaw).abs()).sum()
+        };
+        let by = turns(&line);
+        if by == 0 || by > 90_000 {
+            return line;
+        }
+        // On a circle of radius r it comes r · (1 - cos a) to the side in a bend of the angle a.
+        let full = i128::from(self.make.speed) * i128::from(self.make.speed);
+        let widest = |by: i64| {
+            let aside = i128::from(ONE - axes(by.min(180_000))[1][1]).max(1);
+            let most = i128::from(STRAYS) * i128::from(ONE) / aside;
+            most.min(full / i128::from(SIDEWAYS)) as i64
+        };
+        // The wider the bend the more it has to turn to face the point: the angle of one too wide is on the safe side.
+        let more = self.toward(pose, aim, widest(by));
+        let most = widest(more.map_or(2 * by, |on| turns(&on)));
+        for wide in [most, most / 2] {
+            if wide <= self.make.turn {
+                break;
+            }
+            let Some(on) = self.toward(pose, aim, wide) else {
+                continue;
+            };
+            // A point too near for so wide a bend is come to only by going about.
+            if turns(&on) <= 2 * by && self.goes(pose, &on) {
+                return on;
+            }
+        }
+        line
+    }
+
     /// Whether the thing has room all along `line` from pose `from`. Every pose is read, those far apart first: a long
     /// line that is walled is so found out with few of them.
-    fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
+    pub(super) fn goes(&mut self, from: Pose, line: &[Pose]) -> bool {
         let ends = std::iter::once(&from).chain(line).zip(line);
         let poses: Vec<Pose> = ends.flat_map(|(a, b)| self.make.between(*a, *b)).collect();
         [(16, 16), (4, 16), (1, 4)].into_iter().all(|(by, read)| {
@@ -533,8 +614,9 @@ impl Seek {
         (ends, open)
     }
 
-    /// Notes a step from pose `k` along `line`, unless its end was come to as cheaply before.
-    fn step(&mut self, k: usize, line: Vec<Pose>, gone: i64, back: bool) {
+    /// Notes a step from pose `k` along `line`, toward the point `next` of the line, unless its end was come to as cheaply
+    /// before.
+    fn step(&mut self, (k, next): (usize, usize), line: Vec<Pose>, gone: i64, back: bool) {
         let Some(&end) = line.last() else {
             return;
         };
@@ -556,7 +638,7 @@ impl Seek {
             return;
         }
         self.been.insert(key, come);
-        let (left, next) = self.left(end, self.tried[k].next);
+        let (left, next) = self.left(end, next);
         if self.came.is_none_or(|(l, ..)| left < l) {
             if self.came.is_none_or(|(l, ..)| left / SQUARE < l / SQUARE) {
                 self.since = 0;
@@ -589,16 +671,12 @@ impl Seek {
         out
     }
 
-    /// `pose` turned by `by` on its turning circle, going forward (or back).
-    fn turned(&self, pose: Pose, by: i64, backward: bool) -> Pose {
+    /// `pose` turned by `by` on a circle of the radius `turn`, going forward (or back).
+    fn turned(&self, pose: Pose, by: i64, turn: i64, backward: bool) -> Pose {
         let yaw = (pose.yaw + by).rem_euclid(360_000);
         let ([a, _], [b, _]) = (axes(pose.yaw), axes(yaw));
         // Forward with the yaw growing it circles a point off its own +x; else one off its -x.
-        let r = if (by > 0) != backward {
-            self.make.turn
-        } else {
-            -self.make.turn
-        };
+        let r = if (by > 0) != backward { turn } else { -turn };
         let on = |k: usize| ((i128::from(a[k] - b[k]) * i128::from(r)) >> 20) as i64;
         Pose {
             at: [pose.at[0] + on(0), pose.at[1] + on(1)],
@@ -616,13 +694,13 @@ impl Seek {
                 yaw: pose.yaw,
             }];
         }
-        let half = self.turned(pose, side * PIECE, backward);
-        vec![half, self.turned(pose, side * 2 * PIECE, backward)]
+        let turned = |by| self.turned(pose, side * by, self.make.turn, backward);
+        vec![turned(PIECE), turned(2 * PIECE)]
     }
 
-    /// The bend from `pose` that brings its front to face `aim`, and the straight there; `None` for a point inside its
-    /// turning circle.
-    fn toward(&self, pose: Pose, aim: Xz) -> Option<Vec<Pose>> {
+    /// The bend from `pose`, on a circle of the radius `turn`, that brings its front to face `aim`, and the straight there;
+    /// `None` for a point inside that circle.
+    pub(super) fn toward(&self, pose: Pose, aim: Xz, turn: i64) -> Option<Vec<Pose>> {
         // Which side the point lies of the front, seen from pose `p`: +, its own +x; 0, straight on.
         let side = |p: Pose| {
             let [right, ahead] = axes(p.yaw);
@@ -637,23 +715,22 @@ impl Seek {
         // Off by less than a thousandth of the way it is straight on.
         if on <= 0 || off.abs() * 1000 > on {
             let to = if off >= 0 { 1 } else { -1 };
+            let turned = |by: i64| self.turned(pose, to * by, turn, false);
             let past = |by: i64| {
-                let (off, on) = side(self.turned(pose, to * by, false));
+                let (off, on) = side(turned(by));
                 off * i128::from(to) <= 0 && on > 0
             };
             let mut hi = (1..=32).map(|k| k * PIECE).find(|by| past(*by))?;
             let mut lo = hi - PIECE;
-            line.extend(
-                (1..)
-                    .map(|k| k * PIECE)
-                    .take_while(|by| *by <= lo)
-                    .map(|by| self.turned(pose, to * by, false)),
-            );
             while hi - lo > 1 {
                 let mid = (lo + hi) / 2;
                 if past(mid) { hi = mid } else { lo = mid }
             }
-            end = self.turned(pose, to * hi, false);
+            // In pieces of [`PIECE`], or shorter ones of a wide bend.
+            let piece = (BENDS * 57_296 / turn.max(1)).clamp(1, PIECE);
+            let pieces = (1..).map(|k| k * piece).take_while(|by| *by < hi);
+            line.extend(pieces.map(turned));
+            end = turned(hi);
             line.push(end);
         }
         if end.at != aim {
@@ -663,6 +740,138 @@ impl Seek {
             });
         }
         Some(line)
+    }
+}
+
+/// Whether a thing has room at all at the point it is steered to, asked before any way there is looked for
+/// ([`Stand::go`]): over the free blocks alone a point close before a wall, or at the foot of a jetty, is ground, and
+/// every line there would be tried in vain.
+pub struct Stand {
+    ground: Ground,
+    make: Make,
+    /// The places to judge: the point and close about it, [`Stand::HERE`] of them, then those about it, the nearest first.
+    places: Vec<Xz>,
+    next: usize,
+    /// The open ground nearest to the point, once those at the point have none: the side of a fence it lies on.
+    side: Option<Xz>,
+    /// On that side the nearest place in the middle of a road, and how far that is: it is come to there though the road be
+    /// too narrow to turn in. And the nearest place beyond where it has room.
+    road: Option<(i64, Xz)>,
+    over: Option<Xz>,
+}
+
+impl Stand {
+    /// How many places count as the point itself.
+    const HERE: usize = 9;
+    /// How far about the point another place is looked for, µm.
+    const ABOUT: i64 = 8_000_000;
+
+    pub fn new(ground: Ground, make: Make, to: Xz) -> Stand {
+        let near = SQUARE / 2 - 10_000;
+        let mut places = vec![to];
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            if (x, z) != (0, 0) {
+                let by = if x != 0 && z != 0 {
+                    near * 7 / 10
+                } else {
+                    near
+                };
+                places.push([to[0] + x * by, to[1] + z * by]);
+            }
+        }
+        let round = Stand::named(to);
+        let most = Stand::ABOUT / SQUARE;
+        let mut about: Vec<(i64, Xz)> = (-most..=most)
+            .flat_map(|x| (-most..=most).map(move |z| [x, z]))
+            .map(|k| [0, 1].map(|i| round[i] + k[i] * SQUARE))
+            .map(|p| (len([p[0] - to[0], p[1] - to[1]]), p))
+            .filter(|(far, _)| (SQUARE / 2..=Stand::ABOUT).contains(far))
+            .collect();
+        about.sort_unstable();
+        places.extend(about.into_iter().map(|(_, p)| p));
+        Stand {
+            ground,
+            make,
+            places,
+            next: 0,
+            side: None,
+            road: None,
+            over: None,
+        }
+    }
+
+    /// To a tenth of a metre, as a place is named to whoever steers.
+    fn named(p: Xz) -> Xz {
+        p.map(|v| (v + 50_000).div_euclid(100_000) * 100_000)
+    }
+
+    /// The nearest place in the middle of a road on the point's side, where it has room facing some way.
+    fn on_road(&self) -> Option<(i64, Xz)> {
+        let p = self.places[0];
+        let pieces = self.ground.roads.iter().flat_map(|r| r.line.windows(2));
+        let middles = pieces.map(|w| Stand::named(on_line(p, [w[0], w[1]])));
+        let by_far = middles.map(|q| (len([q[0] - p[0], q[1] - p[1]]), q));
+        let room = |at| {
+            let mut yaws = (0..360_000).step_by(15_000);
+            yaws.any(|yaw| self.ground.clear(&self.make, Pose { at, yaw }))
+        };
+        by_far
+            .filter(|(far, q)| *far <= Stand::ABOUT && !self.beyond(*q) && room(*q))
+            .min()
+    }
+
+    /// The open ground nearest to the point, within two metres of it.
+    fn beside(&self) -> Option<Xz> {
+        let about = |far: i64| {
+            (0..16).map(move |k| put(self.places[0], axes(k * 22_500), [0, far * 100_000]))
+        };
+        (0..=20).flat_map(about).find(|p| self.ground.open(*p))
+    }
+
+    /// Whether `at` lies beyond a wall or a fence from there: no straight line leads to it over open ground. By how long a
+    /// way it is come to then nobody knows yet.
+    fn beyond(&self, at: Xz) -> bool {
+        let Some(side) = self.side else {
+            return false;
+        };
+        let d = [0, 1].map(|k| at[k] - side[k]);
+        let n = len(d) / (SQUARE / 2) + 1;
+        (1..n).any(|k| !self.ground.open([0, 1].map(|i| side[i] + d[i] / n * k)))
+    }
+
+    /// Judges `slice` places on. `Some(None)`: a way there is to be looked for. `Some` of a place: it has no room at the
+    /// point whichever way it faces, and that is the nearest where it has room whichever way it comes: on the point's side of
+    /// a wall or a fence, if there is one, or on a road there if that is nearer.
+    pub fn go(&mut self, slice: usize) -> Option<Option<Xz>> {
+        for _ in 0..slice {
+            let Some(&at) = self.places.get(self.next) else {
+                return Some(self.road.map(|r| r.1).or(self.over));
+            };
+            if self.next == Stand::HERE {
+                self.side = self.beside();
+                self.road = self.on_road();
+            }
+            let room = |yaw| self.ground.clear(&self.make, Pose { at, yaw });
+            if self.next < Stand::HERE {
+                if (0..360_000).step_by(5_000).any(room) {
+                    return Some(None);
+                }
+                self.next += 1;
+                continue;
+            }
+            let far = len([at[0] - self.places[0][0], at[1] - self.places[0][1]]);
+            if let Some((_, road)) = self.road.filter(|(by, _)| *by <= far) {
+                return Some(Some(road));
+            }
+            if (0..360_000).step_by(15_000).all(room) {
+                if !self.beyond(at) {
+                    return Some(Some(at));
+                }
+                self.over.get_or_insert(at);
+            }
+            self.next += 1;
+        }
+        None
     }
 }
 
@@ -766,23 +975,24 @@ fn turning(make: &Make, pose: Pose, p: Xz, to: Xz) -> i64 {
     make.turn / 1_000 * more
 }
 
-/// The points of `line` that are each so `far` along it from `p`, which goes toward its point `next`; none past its end.
+/// The points of `line` that are each so `far` along it from `p`, which goes toward its point `next`, each with the point
+/// of the line that comes after it; none past its end.
 fn ahead(
     line: &Line,
     p: Xz,
     next: usize,
     far: impl Iterator<Item = i64>,
-) -> impl Iterator<Item = Xz> {
+) -> impl Iterator<Item = (Xz, usize)> {
     let mut at = vec![p];
     at.extend(&line.at[next..]);
     let on = move |mut far: i64| {
-        for w in at.windows(2) {
+        for (k, w) in at.windows(2).enumerate() {
             let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
             let l = len(d);
             if far <= l {
                 let on =
                     |k: usize| (i128::from(d[k]) * i128::from(far) / i128::from(l.max(1))) as i64;
-                return Some([w[0][0] + on(0), w[0][1] + on(1)]);
+                return Some(([w[0][0] + on(0), w[0][1] + on(1)], next + k));
             }
             far -= l;
         }

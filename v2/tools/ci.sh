@@ -399,6 +399,8 @@ step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 step page-reuse node --test tools/dev/page-reuse.test.mjs
+# What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
+step ready node --test tools/dev/ready.test.mjs
 # What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
 step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
@@ -680,7 +682,7 @@ step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
 # The exporter's things and slots against the entries the engine numbers them by, and the two operators' tools that read
 # Eden's things, on the same linked packages (#8840).
-step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
+step export-with node --test tools/import-eden/export/with.test.ts tools/import-eden/export/road.test.ts tools/import-eden/export/upstairs-pieces.test.ts tools/ops/fountain-rim-seats.test.mjs tools/ops/tennis-court-gate.test.mjs
 # The standing sweep's plan step (#8468): a showcase plan's place, move and remove applied to a template's facts.
 step standing-sweep-plans node --test tools/standing-sweep/plans.test.mjs
 }

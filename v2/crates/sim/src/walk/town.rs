@@ -71,7 +71,7 @@ use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Name, Value, encode};
-use replica::host::{F_GRANTED, F_TURNS, Seen};
+use replica::host::{F_GRANTED, F_TURNS, STEP_TURNS, Seen};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Support, Vec3};
@@ -826,8 +826,15 @@ impl Rebuilt {
             .filter(|b| self.affects(b, ground))
             .cloned()
             .collect();
-        for before in &affected {
-            let key = (before.build.size, before.moved.pose.frame.node);
+        let mut keys: Vec<_> = affected
+            .iter()
+            .map(|b| (b.build.size, b.moved.pose.frame.node))
+            .collect();
+        // The squares cut again are few: kept with nobody on them too, for who comes there before the write (#10418).
+        if matches!(self.fresh, Fresh::Squares(..)) {
+            keys.push((Size::Standard, ground));
+        }
+        for key in keys {
             if let std::collections::btree_map::Entry::Vacant(entry) = surfaces.entry(key) {
                 let prepared = if key == (Size::Standard, ground) {
                     if let Fresh::Squares(sq, basis, _) = &self.fresh {
@@ -953,12 +960,12 @@ impl RebindSurfaces {
     }
 
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
-    /// class or node has no kept surface, or the placing would change its support.
+    /// class or node has no kept surface, or the placing would change its support. A few lookups for each, no rule
+    /// check and no search: the clock places those again who walked on since (#10418).
     pub fn place(
         &self,
         bases: &[crate::controller::BuildBasis],
     ) -> Result<Vec<crate::controller::PreparedRebind>, NotPlaced> {
-        crate::commit::off_clock();
         let mut out = Vec::with_capacity(bases.len());
         for before in bases {
             let key = (before.build.size, before.moved.pose.frame.node);
@@ -1568,6 +1575,45 @@ impl Town {
         .then_some(p)
     }
 
+    /// The floors a body of `size` walks on to from `floor` in steps alone, `floor` first, and the points where a way that
+    /// can be crossed leads onto one of them from elsewhere (a ladder's end, a flight's), each with its floor, in that
+    /// floor's frame (#9142). Lookups alone, no route search.
+    pub fn ways_onto(&self, size: Size, floor: Id) -> (Vec<Id>, Vec<(Id, Vec3)>) {
+        let mut floors = vec![floor];
+        let Ok((_, _, buildings, _)) = self.geometry(size) else {
+            return (floors, Vec::new());
+        };
+        let open = |l: &&crate::links::Link| l.blocked.is_none();
+        let links = || buildings.iter().flat_map(|b| &b.links).filter(open);
+        let ends = |l: &crate::links::Link| match &l.ends {
+            [Some(a), Some(b)] => Some([(a.floor, a.middle()), (b.floor, b.middle())]),
+            _ => None,
+        };
+        let mut next = 0;
+        while let Some(&at) = floors.get(next) {
+            for l in links().filter(|l| l.kind == Kind::Step) {
+                let on = ends(l).map(|e| e.map(|(f, _)| f));
+                if let Some(on) = on.filter(|on| on.contains(&at) && !on.contains(&self.ground)) {
+                    for f in on {
+                        if !floors.contains(&f) {
+                            floors.push(f);
+                        }
+                    }
+                }
+            }
+            next += 1;
+        }
+        let ways = links().filter_map(ends).filter_map(|[a, b]| {
+            match (floors.contains(&a.0), floors.contains(&b.0)) {
+                (true, false) => Some(a),
+                (false, true) => Some(b),
+                _ => None,
+            }
+        });
+        let ways = ways.collect();
+        (floors, ways)
+    }
+
     /// [`View::in_passage_by`] for `body`'s size, asked of the town itself (#9248).
     pub fn in_passage_by(&self, body: &Body, node: Id, p: Vec3, more: i64) -> bool {
         let size = self.size_of(body.id);
@@ -1582,6 +1628,34 @@ impl Town {
             },
         };
         in_passage_by(buildings, passages, self.ground, node, p, more)
+    }
+
+    /// Every way in or up that starts on the open ground, as lines there and how near each nobody stands, µm: what
+    /// [`Town::in_passage_by`] asks for one point, for many at once (#9142). Within a doorway its whole width counts.
+    pub fn passages_on_ground(&self) -> Vec<Passage> {
+        let mut out = Vec::new();
+        for &(bi, li) in self
+            .passages
+            .on
+            .get(&self.ground)
+            .map_or(&[][..], |v| &v[..])
+        {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            if l.kind == Kind::Step && l.nodes[0] == l.nodes[1] {
+                continue;
+            }
+            let ends = l.ends.iter().flatten().filter(|e| e.floor == self.ground);
+            out.extend(ends.map(|e| ([e.a, e.b], CLEARS.0)));
+            let wide = match l.kind {
+                Kind::Step => 0,
+                _ => l.width / 2,
+            };
+            let at = |p: Vec3| b.place.point(p).unwrap_or(p);
+            let line = l.line.windows(2).map(|s| [at(s[0]), at(s[1])]);
+            out.extend(line.map(|s| (s, wide + CLEARS.1)));
+        }
+        out
     }
 
     /// Keep active followers the same distance from strangers as walkers. Memberships come from the live
@@ -4365,6 +4439,9 @@ fn passage_indexed(
     most
 }
 
+/// A way in or up as a line on the open ground, and how near it nobody stands, µm ([`Town::passages_on_ground`]).
+pub type Passage = ([Vec3; 2], i64);
+
 /// The passage's clearances [`in_passage_but`] tests (µm): [`CLEAR`] round a link's end on a floor, and half
 /// [`CLEAR`] past its width along its line.
 const CLEARS: (i64, i64) = (CLEAR, CLEAR / 2);
@@ -4538,6 +4615,10 @@ fn plan_in(tree: &Tree, ground: Id, node: Id, p: Vec3) -> Option<Vec3> {
         .ok()
 }
 
+/// A level a walk to a point goes to, with the key it was chosen by ([`Levels::keyed`]): whether the walk may not reach
+/// it, its height's gap from the walker's own level (µm), the node, and the point in its frame.
+type Keyed = (bool, i64, Id, Vec3);
+
 /// The levels a body may stand on at a point of the open ground's plan, as one size's map has them: the one reading of
 /// a walk's level rule ([`View::level_under`]), for a walker's own view and for the spot tables' ground
 /// ([`Ground::walk_ends_on`], #8964).
@@ -4548,7 +4629,42 @@ struct Levels<'a> {
     ground: Id,
 }
 
+/// What [`Levels::keyed`] reads of the walker, the same whatever point is asked.
+struct Stood {
+    /// Its own height, µm, the ground's frame.
+    own: i64,
+    /// Where its walk leaves from: a level the map joins to it by no portal or link is not one it walks to.
+    start: Option<Spot>,
+}
+
 impl Levels<'_> {
+    /// The walker's own part of [`Levels::keyed`], for one standing at `from`. `None` where its height is not known.
+    fn stood(&self, from: (Id, Vec3)) -> Option<Stood> {
+        let ground = self.tree.handle(self.ground)?;
+        let x = xform_to(self.tree, self.tree.handle(from.0)?, ground).ok()?;
+        Some(Stood {
+            own: x.point(from.1).ok()?.y,
+            start: self.map.spot_near(from.0, from.1, AT_EDGE),
+        })
+    }
+
+    /// Every floor on the map but the open ground, in the order [`Levels::keyed`] tries them.
+    fn floors(&self) -> impl Iterator<Item = Id> {
+        let all = self.surfaces.keys().copied();
+        all.filter(|&n| n != self.ground && self.map.is_floor(n))
+    }
+
+    /// Those of [`Levels::floors`] that may hold a point within `out` (µm) of `p` on the plan, in the same order: the
+    /// others hold none, so a search over points that near tries these alone, to the same answer at each. Without it
+    /// a search tried every floor of the world at every point.
+    fn floors_near(&self, p: Vec3, out: i64) -> Vec<Id> {
+        let near = |&n: &Id| {
+            // One whose move to the ground's frame leaves no point there is kept, to be judged at each point.
+            plan_in(self.tree, self.ground, n, p).is_none_or(|at| self.map.floor_near(n, at, out))
+        };
+        self.floors().filter(near).collect()
+    }
+
     /// [`View::level_under`] for a walker standing at `from` (a node and the point in its frame) whose map mask is
     /// `has`, with the key it chose by: whether the walk may not reach it, and its height's gap from the walker's own
     /// level (µm). `terrain` is the open ground's height at a point of its plan, as a body stands there.
@@ -4558,19 +4674,23 @@ impl Levels<'_> {
         has: Mask,
         p: Vec3,
         terrain: impl Fn(Vec3) -> i64,
-    ) -> Option<(bool, i64, Id, Vec3)> {
-        let ground = self.tree.handle(self.ground)?;
-        let height = |node: Id, at: Vec3| -> Option<i64> {
-            let x = xform_to(self.tree, self.tree.handle(node)?, ground).ok()?;
-            Some(x.point(at).ok()?.y)
-        };
-        let own = height(from.0, from.1)?;
-        // Where its walk leaves from: a level the map joins to it by no portal or link is not one it walks to.
-        let start = self.map.spot_near(from.0, from.1, AT_EDGE);
+    ) -> Option<Keyed> {
+        self.keyed_on(&self.stood(from)?, self.floors(), has, p, terrain)
+    }
+
+    /// [`Levels::keyed`] for a walker already read ([`Levels::stood`]), on the open ground and `floors` alone.
+    fn keyed_on(
+        &self,
+        &Stood { own, start }: &Stood,
+        floors: impl Iterator<Item = Id>,
+        has: Mask,
+        p: Vec3,
+        terrain: impl Fn(Vec3) -> i64,
+    ) -> Option<Keyed> {
         let joined = |s: &Spot| start.is_none_or(|a| self.map.may_reach(a.piece, s.piece));
         // The nearest level its walk may reach, else (none joined to it: a pocket of ground walled in) the nearest of
         // all, which the walk then goes as near to as it can, as before.
-        let mut best: Option<(bool, i64, Id, Vec3)> = None;
+        let mut best: Option<Keyed> = None;
         let mut keep = |node: Id, s: Spot, y: i64| {
             let gap = (y - own).abs();
             let at = Vec3::new(s.at[0] * 1000, s.at[1] * 1000, s.at[2] * 1000);
@@ -4584,10 +4704,7 @@ impl Levels<'_> {
             let y = terrain(Vec3::new(s.at[0] * 1000, 0, s.at[2] * 1000));
             keep(self.ground, s, y);
         }
-        for &node in self.surfaces.keys() {
-            if node == self.ground || !self.map.is_floor(node) {
-                continue;
-            }
+        for node in floors {
             let Some(local) = plan_in(self.tree, self.ground, node, p) else {
                 continue;
             };
@@ -5623,25 +5740,48 @@ impl<'a> View<'a> {
 
     /// [`View::level_under`] with the key it chose by: whether the walk may not reach it, and its height's gap from
     /// the body's own level (µm).
-    fn level_keyed(&self, body: &Body, p: Vec3) -> Option<(bool, i64, Id, Vec3)> {
+    fn level_keyed(&self, body: &Body, p: Vec3) -> Option<Keyed> {
         let (has, _) = self.wet(body);
-        let terrain = |at: Vec3| {
-            let frame = Frame {
-                node: self.ground,
-                slot: None,
-            };
-            self.surfaces
-                .get(&self.ground)
-                .and_then(|g| g.place(body.id, frame, at, body.pose.orientation).ok())
-                .map_or(0, |b| b.pose.position.y)
-        };
-        let levels = Levels {
+        let from = (node_of(body), body.pose.position);
+        (self.levels()).keyed(from, has, p, |at| self.terrain(body, at))
+    }
+
+    /// [`View::level_keyed`] for a search over many points, each within `out` (µm) of `near` on the plan: the same
+    /// answer at each, with the walker and the floors that lie so near read once.
+    fn level_keyed_near<'b>(
+        &'b self,
+        body: &'b Body,
+        near: Vec3,
+        out: i64,
+    ) -> impl Fn(Vec3) -> Option<Keyed> + 'b {
+        let (levels, (has, _)) = (self.levels(), self.wet(body));
+        let stood = levels.stood((node_of(body), body.pose.position));
+        let floors = levels.floors_near(near, out);
+        move |p| {
+            let (stood, floors) = (stood.as_ref()?, floors.iter().copied());
+            levels.keyed_on(stood, floors, has, p, |at| self.terrain(body, at))
+        }
+    }
+
+    fn levels(&self) -> Levels<'_> {
+        Levels {
             tree: self.tree,
             map: self.map,
             surfaces: self.surfaces,
             ground: self.ground,
+        }
+    }
+
+    /// The open ground's height (µm) at `at` on its plan, as `body` stands there.
+    fn terrain(&self, body: &Body, at: Vec3) -> i64 {
+        let frame = Frame {
+            node: self.ground,
+            slot: None,
         };
-        levels.keyed((node_of(body), body.pose.position), has, p, terrain)
+        let ground = self.surfaces.get(&self.ground);
+        ground
+            .and_then(|g| g.place(body.id, frame, at, body.pose.orientation).ok())
+            .map_or(0, |b| b.pose.position.y)
     }
 
     /// Point `p` of the open ground's plan (µm, the ground's frame; its height is not read) in the frame of floor
@@ -5660,6 +5800,7 @@ impl<'a> View<'a> {
     /// it is the open ground, `p` itself, as before. `None` with no ground within `out`.
     pub fn level_near(&self, body: &Body, p: Vec3, out: i64) -> Option<(Id, Vec3)> {
         let pitch = crate::spots::REACH_PITCH;
+        let keyed = self.level_keyed_near(body, p, out);
         let ring = (1..=out / pitch).find_map(|k| {
             let n = (6_283 * k / 1_000).max(6);
             (0..n)
@@ -5667,7 +5808,7 @@ impl<'a> View<'a> {
                     let off = Quat::from_yaw_mdeg(j * 360_000 / n)
                         .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
                         .ok()?;
-                    self.level_keyed(body, Vec3::new(p.x + off.x, 0, p.z + off.z))
+                    keyed(Vec3::new(p.x + off.x, 0, p.z + off.z))
                 })
                 .min_by_key(|(far, gap, ..)| (*far, *gap))
         });
@@ -5685,6 +5826,7 @@ impl<'a> View<'a> {
     /// spot tables lay theirs (`crate::spots`): the first ring with one, its first point. Map lookups only, no route
     /// search. `None` with none.
     pub fn standable_near(&self, body: &Body, p: Vec3, pitch: i64, out: i64) -> Option<Vec3> {
+        let keyed = self.level_keyed_near(body, p, out);
         for k in 1..=out / pitch.max(1) {
             let n = (6_283 * k / 1_000).max(6);
             for j in 0..n {
@@ -5692,7 +5834,7 @@ impl<'a> View<'a> {
                     .and_then(|q| q.rotate(Vec3::new(0, 0, k * pitch)))
                     .ok()?;
                 let q = Vec3::new(p.x + off.x, 0, p.z + off.z);
-                if self.level_under(body, q).is_some() {
+                if keyed(q).is_some() {
                     return Some(q);
                 }
             }
@@ -6670,13 +6812,21 @@ fn link_seen(
     if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns.contains(&link)) {
         return None;
     }
-    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
-    if let Some(who) = turns?.state(l).and_then(|s| s.granted) {
+    let state = turns?.state(l);
+    let kind = match tree.link(link) {
+        Some(t) => t.0.clone(),
+        // A step between two floors is no link of the tree: its turns are read once it has stood still (#10258).
+        None if state.is_some_and(|s| s.stood) => Name::new(l.kind.move_name())?,
+        None => return None,
+    };
+    let turns = if l.kind == Kind::Step { STEP_TURNS } else { 1 };
+    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(turns))]);
+    if let Some(who) = state.and_then(|s| s.granted) {
         fields.insert(F_GRANTED, who.to_value());
     }
     Some(Seen {
         id: link,
-        kind: tree.link(link)?.0.clone(),
+        kind,
         parent: None,
         position: Vec3::ZERO,
         fields,
@@ -6705,8 +6855,10 @@ impl Links for Town {
         }))
     }
 
+    /// A step that has stood still is none (#10258): its turns are its walkers' alone, and a crossing of it lands as one
+    /// of any other step does.
     fn in_turns(&self, link: Id) -> bool {
-        self.read_link(link).is_some()
+        self.tree.link(link).is_some() && self.read_link(link).is_some()
     }
 
     fn end_room(&self, body: Id, link: Id) -> Option<i64> {

@@ -8,11 +8,12 @@
 //  - the materials carry `edenWindMode: 'grass'`, so the atmosphere's wind (W2's sway, wind.ts) bends them with the
 //    gust waves sweeping over them; flowers keep green stems (instance colour tints only the petals);
 //  - nothing from high up, nothing on phones (quality tier) unless `?cover=1`; `?cover=0` turns it off anywhere.
-// Edits: the cover index follows the world's areas and footprints; when they change, cached cells are re-dealt in the
-// background (nearest first) while the old ones stay drawn.
+// Edits: the cover index follows the world's areas and footprints. It is made again beside the old one, a slice a picture
+// (INDEX_MS; all at once it was 25 ms of the picture that shows the edit, in Eden 2026, for every open page); when it is
+// there, cached cells are re-dealt in the background (nearest first) while the old ones stay drawn.
 import * as THREE from 'three';
-import type { WorldModel } from '@souls/world-compiler';
-import { blockCellsOf, BLOCK_CELL } from './ecology.mesh.ts';
+import type { Entity, WorldModel } from '@souls/world-compiler';
+import { blockCellsSteps, BLOCK_CELL } from './ecology.mesh.ts';
 import { browserQuality } from '../quality-tier.ts';
 import { COVER_CELL, KINDS, REC, cellKind, cellSites, areaKind, coverIndex, coverOf, coverOutline, coverPalette, prefix, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
 
@@ -24,7 +25,7 @@ const LOD: Record<(typeof KINDS)[number], { d0: number; dmax: number; exp: numbe
 };
 const keepAt = (k: (typeof KINDS)[number], d: number) => { const l = LOD[k]; if (d >= l.dmax) return 0; const f = Math.pow(l.d0 / Math.max(d, l.d0), l.exp); const e = (d - l.dmax * 0.75) / (l.dmax * 0.25); return e > 0 ? f * (1 - e * e * (3 - 2 * e)) : f; };
 const MAX_D = Math.max(...Object.values(LOD).map((l) => l.dmax));
-const MOVE = 2.5, DEAL_MS = 1, KEEP_CELLS = 1400;
+const MOVE = 2.5, DEAL_MS = 1, INDEX_MS = 2, KEEP_CELLS = 1400;
 
 /** The page's quality tier; a page without a screen (tests, workers) counts as desktop. */
 function pageQuality(): { tier: string; reason: string } { try { return browserQuality(); } catch { return { tier: 'full', reason: 'no screen' }; } }
@@ -187,22 +188,35 @@ export class GroundCover {
   }
 
   /** The cover index for the current model: checked once per world edit (the layer's seq), rebuilt only when the
-   *  ground, areas or footprints actually changed (bodies moving don't count). */
+   *  ground, areas or footprints actually changed (bodies moving don't count). The first of a world is made at once, a later
+   *  one a slice a picture, with the old one in use until it is there; what is edited meanwhile is looked at after it. */
   private ensureIndex(model: WorldModel): boolean {
     const seq = this.getSeq();
-    if (this.indexModel === model && this.indexSeq === seq) return !!this.index;
+    if (this.indexModel !== model) this.work = null;
+    else if (this.work) return this.goOn(this.work, INDEX_MS);
+    else if (this.indexSeq === seq) return !!this.index;
     this.indexModel = model; this.indexSeq = seq;
     const palette = (model.state as { ground?: { palette?: string } }).ground?.palette;
     if (!coverPalette(palette) && !this.hasCoverAreas(model)) { this.index = null; this.cells.clear(); this.signature = ''; return false; }
     // PERF-STREAM: the signature walks every record (JSON per shape); taken again only when the model's records changed
     const key = typeof model.safetyCacheKey === 'function' ? model.safetyCacheKey() : {};
     if (this.index && this.sigKey === key && this.sigSize === model.entities.size) { this.index.model = model; return true; }
-    const sig = signatureOf(model); this.sigKey = key; this.sigSize = model.entities.size;
-    if (this.index && sig === this.signature) { this.index.model = model; return true; }
-    this.signature = sig;
-    this.index = coverIndex(model, blockCellsOf(model), BLOCK_CELL);
-    this.gen++; this.dirty = true;
+    this.sigKey = key; this.sigSize = model.entities.size;
+    const later = this.index?.model === model;
+    return this.goOn(this.work = this.newIndex(model), later ? INDEX_MS : Infinity);
+  }
+  private work: Generator<void, void> | null = null;
+  private goOn(work: Generator<void, void>, ms: number): true {
+    const until = performance.now() + ms;
+    do if (work.next().done) { this.work = null; break; } while (performance.now() < until);
     return true;
+  }
+  private *newIndex(model: WorldModel): Generator<void, void> {
+    const key = model.safetyCacheKey(), all = [...model.entities.values()], sig = yield* signatureOf(model, all);
+    if (!this.index || sig !== this.signature) {
+      const index = coverIndex(model, yield* blockCellsSteps(model, 0.6, all, key), BLOCK_CELL, all);
+      this.signature = sig; this.index = index; this.gen++; this.dirty = true;
+    } else this.index.model = model;
   }
   private sigKey: object | null = null; private sigSize = -1;
   private hasCoverAreas(model: WorldModel) {
@@ -281,6 +295,7 @@ export class GroundCover {
         if (n >= cap) break;
       }
       L.mesh.count = n; this.stats.instances[L.kind] = n;
+      if (!n) continue;   // WebGL takes a range of length 0 for the whole array: the empty tufts were sent, a megabyte, at each step of a high camera (#10596)
       for (const a of [L.mesh.instanceMatrix, L.mesh.instanceColor!, L.rank]) { a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
     }
     this.stats.cells = this.cells.size;
@@ -299,12 +314,15 @@ export class GroundCover {
   }
 }
 
+const SIGNATURE_STEP = 250;
 /** What the cover depends on: ground and palette, areas and every footprint-bearing thing (bodies moving don't count). */
-function signatureOf(model: WorldModel): string {
+function* signatureOf(model: WorldModel, all: readonly Entity[]): Generator<void, string> {
   let h = 0x811c9dc5;
   const mix = (s: string) => { for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; };
   mix(JSON.stringify((model.state as { ground?: unknown }).ground ?? null)); mix(String(model.ground().landforms.length)); mix(String(model.ground().waters.length));
-  for (const e of model.entities.values()) {
+  let n = 0;
+  for (const e of all) {
+    if (++n % SIGNATURE_STEP === 0) yield;
     if (e.in.parent !== 'world') continue;
     const d = model.resolvedDef(e.def); if (!d || d.components.body) continue;
     const fact = coverOf(e);
@@ -313,5 +331,5 @@ function signatureOf(model: WorldModel): string {
     if (d.layer !== 'solid' && d.layer !== 'surface') continue;
     mix(e.id); mix(e.def); mix(JSON.stringify([e.p ?? null, e.r ?? null, e.s ?? null, e.in.parent]));
   }
-  return h.toString(16) + ':' + model.entities.size;
+  return h.toString(16) + ':' + all.length;
 }

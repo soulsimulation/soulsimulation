@@ -25,16 +25,20 @@ const TICK_FAR: i64 = 150_000;
 const NEAR: i64 = 18;
 /// A standard body's radius and height, µm.
 const BODY: (i64, i64) = (280_000, 1_750_000);
+/// How high it reaches, µm.
+const REACH: i64 = 2_060_000;
 
-struct Deck {
-    w: Seeded,
-    server: Served,
+pub(super) struct Deck {
+    pub(super) w: Seeded,
+    pub(super) server: Served,
     socket: PathBuf,
     author: (Id, Actor),
-    hands: Vec<Hand>,
-    bodies: Vec<Id>,
-    slots: Vec<(String, J)>,
-    row: Id,
+    pub(super) hands: Vec<Hand>,
+    pub(super) bodies: Vec<Id>,
+    pub(super) slots: Vec<(String, J)>,
+    pub(super) row: Id,
+    /// How high the tallest of them reaches above its feet, µm.
+    pub(super) reach: i64,
     loose: BTreeMap<u64, Id>,
     floors: [Id; 2],
 }
@@ -113,6 +117,7 @@ impl Deck {
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut k = Deck {
             row: ids[&1],
+            reach: REACH,
             loose: (0..loose.len() as u64)
                 .map(|n| (n, ids[&(n + 2)]))
                 .collect(),
@@ -151,6 +156,32 @@ impl Deck {
                 .expect("the sheet's floor")
         });
         k
+    }
+
+    /// A row some other test served, for [`Deck::judge`] and [`Deck::nobody_jumped`].
+    pub(super) fn of(
+        (w, server, socket, author): (Seeded, Served, PathBuf, (Id, Actor)),
+        hands: Vec<Hand>,
+        (row, slots): (Id, Vec<(String, J)>),
+    ) -> Deck {
+        Deck {
+            bodies: w.souls.iter().map(|s| body_of(&w, *s)).collect(),
+            w,
+            server,
+            socket,
+            author,
+            hands,
+            slots,
+            row,
+            reach: REACH,
+            loose: BTreeMap::new(),
+            floors: [row; 2],
+        }
+    }
+
+    /// Where the creator's edits go, and who that is.
+    pub(super) fn creator(&self) -> (&Path, (Id, Actor)) {
+        (&self.socket, self.author)
     }
 
     fn number(&self, name: &str) -> u64 {
@@ -215,7 +246,7 @@ impl Deck {
     }
 
     /// Where body `b` last was, mm from the row's middle.
-    fn mm(&self, b: Id) -> [i64; 3] {
+    pub(super) fn mm(&self, b: Id) -> [i64; 3] {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let ground = t.handle(self.w.ground).unwrap();
@@ -487,7 +518,7 @@ impl Deck {
 
     /// The log's parts from `start` on, to the seat if it was `seated`, else to the log's end: at every tick the part
     /// `name` is held, by nobody who is not within reach of it, and clear of everybody it goes past.
-    fn judge(&self, start: usize, crew: Id, part: Id, name: &str, seated: bool) {
+    pub(super) fn judge(&self, start: usize, crew: Id, part: Id, name: &str, seated: bool) {
         let kind = slot_kind(&self.slots[self.number(name) as usize - 1].1);
         let entry = J::Obj(seeded_entries(&self.w));
         let bounds: Vec<i64> = entry
@@ -512,6 +543,8 @@ impl Deck {
         // The nearest it comes beside a body at the body's height, and over its head, µm.
         let (mut beside, mut over) = (i64::MAX, i64::MAX);
         let mut stood_by: BTreeMap<usize, i64> = BTreeMap::new();
+        // Those who hold it as it sets off.
+        let mut carry: Vec<Id> = Vec::new();
         let mut tick = |t: &replica::tree::Tree,
                         pose: sim::ground::scene::Xform,
                         feet: &BTreeMap<Id, Vec3>,
@@ -540,6 +573,9 @@ impl Deck {
                 shown = said;
             }
             least = least.min(held.len());
+            if carry.is_empty() {
+                carry = held.iter().map(|h| h.body).collect();
+            }
             if held.len() < 2 {
                 let ring = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(i, k)| {
                     let q = pose.point(v3(i * half(0), 0, k * half(2))).unwrap();
@@ -577,7 +613,7 @@ impl Deck {
                 // is over its head.
                 let edge = (q.x.abs() - half(0)).max(q.z.abs() - half(2));
                 let first = *stood_by.entry(k).or_insert(edge);
-                if k <= 1 && head < 0 && gap < BODY.0 && edge + 60_000 < first {
+                if carry.contains(b) && head < 0 && gap < BODY.0 && edge + 60_000 < first {
                     bad.push(format!(
                         "Soul {k}, who carries it, is under it at {:?}",
                         mm(pose.pos)
@@ -585,7 +621,10 @@ impl Deck {
                 }
                 if gap < BODY.0 && head >= 0 {
                     over = over.min(head);
-                } else if pose.pos.y < f.y + BODY.1 && pose.pos.y + bounds[1] > f.y && k > 1 {
+                } else if pose.pos.y < f.y + BODY.1
+                    && pose.pos.y + bounds[1] > f.y
+                    && !carry.contains(b)
+                {
                     beside = beside.min(gap - BODY.0);
                     if gap < BODY.0 {
                         bad.push(format!("Soul {k} stands in it at {:?}", mm(pose.pos)));
@@ -631,8 +670,8 @@ impl Deck {
         let stood: Vec<_> = self
             .bodies
             .iter()
-            .map(|b| {
-                let f = feet[b];
+            .filter_map(|b| feet.get(b))
+            .map(|f| {
                 (
                     f.x / 1000 - testworld::SITE_X,
                     f.y / 1000,
@@ -655,7 +694,7 @@ impl Deck {
             "{name}: {ticks} ticks, seated {done}"
         );
         assert!(
-            far <= 700_000 && high <= 2_060_000,
+            far <= 700_000 && high <= self.reach,
             "{name}: said to hold it from {far} µm off, {high} µm below it"
         );
         assert!(bad.is_empty(), "{name}: {bad:#?}");
@@ -663,7 +702,7 @@ impl Deck {
     }
 
     /// No body of the run went farther in a tick than a walk takes it.
-    fn nobody_jumped(&self) {
+    pub(super) fn nobody_jumped(&self) {
         let mut was: BTreeMap<Id, (u64, Vec3)> = BTreeMap::new();
         let mut most = 0;
         served_copy_by(&self.w, &mut |copy, p| {
@@ -793,7 +832,7 @@ impl Deck {
     }
 
     /// What `part` is under, and where it is, mm from the row's middle.
-    fn lies(&self, part: Id) -> (Option<Id>, [i64; 3]) {
+    pub(super) fn lies(&self, part: Id) -> (Option<Id>, [i64; 3]) {
         let (parent, _, p) = where_is(&self.w, part);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         (parent, [p.x / 1000 - x, p.y / 1000, p.z / 1000 - z])

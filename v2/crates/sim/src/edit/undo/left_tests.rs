@@ -836,7 +836,7 @@ fn a_history_watches_the_things_its_edits_name_and_no_others() {
     assert_eq!(watched(&w), 3, "a new edit ends the redo");
     w.edit(vec![set(key, FIELD, Value::Uint(2))], None);
     for b in std::mem::take(&mut w.history.done) {
-        w.history.since.forget(b.ids());
+        w.history.since.forget(b.told_of());
     }
     assert_eq!(watched(&w), 0);
     let mut since = Since::default();
