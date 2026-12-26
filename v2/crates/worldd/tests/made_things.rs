@@ -38,6 +38,9 @@ const LIT: &str =
     r#"{"lit":{"n":28,"type":"bool","default":false,"audience":{"rule":"everyone"}}}"#;
 const FILLED: &str = r#"{"tea":{"n":28,"type":"int","unit":"g","default":0,"min":0,"max":300,"audience":{"rule":"everyone"}},
     "taste":{"n":29,"type":"enum","values":["plain","minty"],"default":"plain","audience":{"rule":"everyone"}}}"#;
+/// The same named state, its names listed with their namespace.
+const NAMED: &str = r#"{"taste":{"n":29,"type":"enum","values":["mine:plain","mine:minty"],
+    "default":"mine:plain","audience":{"rule":"everyone"}}}"#;
 
 /// The effect that makes a `kind` into the Soul's hand with `set`, a list of fields.
 fn makes(kind: &str, set: &str) -> String {
@@ -187,6 +190,7 @@ async fn an_act_makes_a_creators_thing_with_its_fields_and_again_after_a_restart
     };
     let candle = god.defines(&w, &small("mine:candle", LIT)).await;
     let mug = god.defines(&w, &small("mine:mug", FILLED)).await;
+    let cup = god.defines(&w, &small("mine:cup", NAMED)).await;
 
     // What never could be made is refused where it is defined: the act, what is wrong and what to write.
     let two = |a: &str, b: &str| format!("{a},{b}");
@@ -245,6 +249,11 @@ async fn an_act_makes_a_creators_thing_with_its_fields_and_again_after_a_restart
             "tidy",
             r#"{"change":"remove","what":{"held":"mine:mug"},"event":"tidied"}"#,
         ),
+        ("pour", &makes(&cup, &at("taste", "\"minty\""))),
+        (
+            "rinse",
+            r#"{"change":"remove","what":{"held":"mine:cup"},"event":"rinsed"}"#,
+        ),
     ]);
     let hearth_kind = god.defines(&w, &record).await;
     let fire = god.places(&w, &hearth_kind, 6).await;
@@ -290,10 +299,19 @@ async fn an_act_makes_a_creators_thing_with_its_fields_and_again_after_a_restart
     assert_eq!(&*now[1].1, "mine:mug");
     assert_eq!(
         (&now[1].2, &now[1].3),
-        (&Some(Value::Uint(250)), &Some(minty))
+        (&Some(Value::Uint(250)), &Some(minty.clone()))
     );
-    // The library's own, which an act could make with its fields before, still is.
     does(&mut h, "mine:tidy", fire);
+    does(&mut h, "mine:pour", fire);
+    let now = held(&w, body);
+    println!("poured: {now:?}");
+    assert_eq!(
+        (&*now[1].1, &now[1].3),
+        ("mine:cup", &Some(minty)),
+        "a name of a list that has them with their namespace"
+    );
+    does(&mut h, "mine:rinse", fire);
+    // The library's own, which an act could make with its fields before, still is.
     does(&mut h, "mine:lend", fire);
     let now = held(&w, body);
     println!("lent: {now:?}");

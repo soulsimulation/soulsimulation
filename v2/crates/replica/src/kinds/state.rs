@@ -105,7 +105,10 @@ impl<'a> Takes<'a> {
             (Takes::Whole(least, most), v) => whole(v).is_some_and(|n| {
                 least.is_none_or(|least| n >= least) && most.is_none_or(|most| n <= most)
             }),
-            (Takes::One(values), Value::Text(t)) => values.contains(&bare(t.as_str())),
+            (Takes::One(values), Value::Text(t)) => {
+                // (a kind may list them with their namespace)
+                values.iter().any(|v| bare(v) == bare(t.as_str()))
+            }
             _ => false,
         }
     }
@@ -229,7 +232,8 @@ mod tests {
         "left": {"n": 33, "type": "duration", "default": 0},
         "water": {"n": 34, "type": "timed", "default": {"value": 0, "per_s": -1, "set_us": 0}, "max": 10},
         "odd": {"n": 35, "type": "int", "default": 9, "min": 5, "max": 3},
-        "any": {"n": 36, "type": "int", "default": 0}
+        "any": {"n": 36, "type": "int", "default": 0},
+        "taste": {"n": 37, "type": "enum", "values": ["eden:plain", "eden:minty"], "default": "eden:plain"}
     }}"#;
 
     fn name(t: &str) -> Value {
@@ -257,6 +261,9 @@ mod tests {
             (31, name("mars:cooking")),
             (33, Value::Uint(5)),
             (36, Value::Nint(u64::MAX)),
+            // Its list has the names with their namespace.
+            (37, name("eden:minty")),
+            (37, name("minty")),
         ] {
             assert_eq!(said(n, &v), None, "field {n} takes {v:?}");
         }
