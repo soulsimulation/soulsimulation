@@ -1685,7 +1685,8 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
 - **What it draws, it claims:** `manipulator` for a hand, `gaze` for `look_mrad`, `locomotion` for the lean, the hop, the
   side lean and the feet, all three for a clip. One hand drawn is made with that hand when it holds nothing, else with
   the other; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with
-  `uses_held` is made with what the hand holds, as a common one is.
+  `uses_held` is made with what the hand holds, as a common one is. A body without hands (a floating head) is refused
+  `resource-missing`, as for a common move of the hands.
 - **A hand is kept within the arm's length, not out of the body.** A goal inside the chest, the belly or the head is drawn
   as written: before the chest, give a hand about 150 mm forward or more.
 - **The limits** are numbers in one file, `content/own-moves.json`: a hand at most 700 mm from its shoulder, lean -60 to

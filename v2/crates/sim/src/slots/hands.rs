@@ -396,7 +396,8 @@ pub fn needs_empty(mv: &Move) -> bool {
 }
 
 /// The empty hands of `body` a movement that needs them ([`needs_empty`]) is made with ([`free_hands`]), none for any
-/// other move. `hands-full` when they are fewer than it moves: nobody salutes with the cup it carries.
+/// other move. `hands-full` when they are fewer than it moves: nobody salutes with the cup it carries. A body that has
+/// fewer hands than that at all is refused by its claim (`resource-missing`), as for any move: it has none to empty.
 pub fn empty_for(tree: &Tree, rules: &Rules, c: &Controller, body: Id, mv: &Move) -> R<Vec<Name>> {
     let Some(b) = c.claims(body).filter(|_| needs_empty(mv)) else {
         return Ok(Vec::new());
@@ -409,7 +410,7 @@ pub fn empty_for(tree: &Tree, rules: &Rules, c: &Controller, body: Id, mv: &Move
     };
     let wants = mv.claims.iter().map(want).max().unwrap_or(0);
     let free = free_hands(tree, rules, body, &all);
-    if free.len() >= wants {
+    if free.len() >= wants || all.len() < wants {
         return Ok(free.into_iter().map(|h| h.resource).collect());
     }
     refuse(
