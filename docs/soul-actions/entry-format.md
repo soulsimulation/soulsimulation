@@ -643,7 +643,8 @@ from a `body` or a `soul`, except the reserved `owner` link. Give a whole number
 Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
 keeps the words on the stand. When exactly one form lets go of that link without a step (its `who` is the link, its
 `steps` are empty and it unlinks it: a music stand's `stop`), the fields that form sets are set too, so a stand whose
-player has gone is silent and free. With two such forms (a question is withdrawn, or marked answered) none is. A role with a place has its own distance rule.
+player has gone is silent and free. That form may do nothing else: one that also pays, makes or links something is not
+done by half, and nothing is set. With two such forms (a question is withdrawn, or marked answered) none is. A role with a place has its own distance rule.
 
 A link `from` `"thing"` ties this thing to another, and is this thing's own: it is made and taken down by this thing's
 forms, and `most` counts those it made. `clears` names fields of this thing that go back to their defaults in the same
