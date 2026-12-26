@@ -73,6 +73,23 @@ fn level(from: Pose, to: Pose, d: i64) -> Pose {
     between(via, to, (0, far), d).unwrap_or(to)
 }
 
+/// `p` squared up to the place `to`: turned as it is seated, and on the line through its place along that one of its two
+/// sides it goes in along. None where it is farther off that line than a walk ends off its spot: it goes in cornerwise.
+fn squared(p: Pose, to: Pose) -> Option<Pose> {
+    let (x, z) = (i128::from(p.0.x - to.0.x), i128::from(p.0.z - to.0.z));
+    let on_line = |side: Vec3| {
+        let side = to.1.rotate(side).ok()?;
+        let (u, v) = (i128::from(side.x), i128::from(side.z));
+        let (along, long) = (u * x + v * z, u * u + v * v);
+        let far = |a: i128| i64::try_from((along * a).checked_div(long)?).ok();
+        Some(Vec3::new(to.0.x + far(u)?, p.0.y, to.0.z + far(v)?))
+    };
+    let sides = [Vec3::new(1 << 20, 0, 0), Vec3::new(0, 0, 1 << 20)];
+    let on = sides.into_iter().filter_map(on_line);
+    let on = on.min_by_key(|on| on_plan(p.0, *on))?;
+    (on_plan(p.0, on) <= i128::from(skills::route::AT_SPOT)).then_some((on, to.1))
+}
+
 /// How high its carriers take a part they hold at `from` over their heads, and how far in from there every one of them
 /// reaches it, by their reach alone. None where they take it over no head, or that is no lower than its place.
 fn over_heads<T>(carriers: &[Carrier], from: Pose, to: Pose, feed: &Feed<T>) -> Option<(i64, i64)> {
@@ -110,17 +127,32 @@ pub(super) fn up_in_steps<T>(
     if step < LEAST || !taken_over(feed, on(step)) || clear(from, up).is_err() {
         return Err(None);
     }
-    let free = |d: i64| clear(up, low(on(d))).is_ok() && clear(low(on(d)), on(d)).is_ok();
-    let step = match free(step) {
-        true => step,
-        false => farthest(step, &free).map_or(0, |d| d - SPARE),
+    // Where a step in on the line `on` ends, as far in as it is clear and in its carriers' reach.
+    let steps_in = |on: &dyn Fn(i64) -> Option<Pose>| {
+        let free = |d: i64| {
+            on(d).is_some_and(|p| {
+                out_of_reach(carriers, low(p)).is_ok()
+                    && clear(up, low(p)).is_ok()
+                    && clear(low(p), p).is_ok()
+            })
+        };
+        let step = match free(step) {
+            true => step,
+            false => farthest(step, &free).map_or(0, |d| d - SPARE),
+        };
+        (step >= LEAST).then(|| on(step)).flatten()
     };
-    if step < LEAST {
+    let Some(mut there) = steps_in(&|d| Some(on(d))) else {
         return Err(None);
-    }
-    let there = on(step);
+    };
     if let Err(blocked) = clear(there, to) {
-        return Err((blocked.name == WAY_BLOCKED).then_some((blocked, [there, to])));
+        // As a way straight up is ([`fed_up`]), it is squared up on its first legs then: what its carriers stand off by
+        // is what it would go into a thing right beside its place by.
+        let square = steps_in(&|d| squared(on(d), to)).filter(|p| clear(*p, to).is_ok());
+        let Some(square) = square else {
+            return Err((blocked.name == WAY_BLOCKED).then_some((blocked, [there, to])));
+        };
+        there = square;
     }
     let mut at = 0;
     let mut here = from;
@@ -331,6 +363,16 @@ mod tests {
     /// The crate put onto the stage from `z`, two on the stage 0.34 m back from its edge: carried over heads 1.8 m up at
     /// least where `over`, the opening over the stage as deep as `deep` lets its far side go.
     fn put<A>(over: bool, deep: i64, ask: impl FnOnce(&Feed<()>, (Vec3, Quat)) -> A) -> A {
+        put_beside(over, deep, i64::MAX, ask)
+    }
+
+    /// As [`put`], with another crate on the stage beside the place, from x `beside` on, as far back as this one goes.
+    fn put_beside<A>(
+        over: bool,
+        deep: i64,
+        beside: i64,
+        ask: impl FnOnce(&Feed<()>, (Vec3, Quat)) -> A,
+    ) -> A {
         let stands = [2, 3].map(|k| Stands {
             body: id(k as u64 + 1),
             feet: Vec3::new(CORNERS[k].0 * MM, STAGE, EDGE + 340 * MM),
@@ -346,7 +388,15 @@ mod tests {
         });
         let clear = |_: &(), a: (Vec3, Quat), b: (Vec3, Quat)| {
             let far = a.0.z.max(b.0.z) + 200 * MM;
-            let meets = (a.0.y.min(b.0.y) < STAGE && far > EDGE) || far > deep;
+            // A corner of it in the other crate, by more than a turn is rounded off by.
+            let into = |p: (Vec3, Quat)| {
+                (0..CORNERS.len()).any(|k| {
+                    let c = p.0.plus(p.1.rotate(grip(k)).unwrap()).unwrap();
+                    c.z > 400 * MM && c.x > beside.saturating_add(10)
+                })
+            };
+            let beside = (0..=40).any(|k| into(between(a, b, (0, 40), k).unwrap()));
+            let meets = (a.0.y.min(b.0.y) < STAGE && far > EDGE) || far > deep || beside;
             match meets {
                 true => Err(way_blocked(None, "would pass through the stage".to_owned()).refusal),
                 false => Ok(()),
@@ -411,6 +461,37 @@ mod tests {
         assert_eq!(f.takes.len(), 2);
         let last_let = f.lets.iter().map(|l| l.1).min().unwrap();
         assert!(f.takes.iter().all(|t| t.2 < last_let && t.3.is_none()));
+    }
+
+    /// Another crate lies right beside its place, edge to edge, and its crew holds it a little off the line it goes in
+    /// on: it is squared up to its place before it goes in, and goes in along the other and not into it. With room
+    /// beside it goes in as it is held.
+    #[test]
+    fn what_is_held_a_little_off_goes_in_right_beside_another() {
+        let ways = |x: i64, turn: i64, beside: i64| {
+            let from = (
+                Vec3::new(x, 850 * MM, -500 * MM),
+                Quat::from_yaw_mdeg(turn).unwrap(),
+            );
+            let crew = below(-500 * MM);
+            put_beside(true, i64::MAX, beside, |f, to| {
+                up_in_steps(&(), &crew, from, to, f)
+            })
+        };
+        let edge = 500 * MM;
+        for turn in [0, 500, -500] {
+            let legs = ways(8 * MM, turn, edge).expect("it goes in");
+            let there = legs[legs.len() - 1].0;
+            assert_eq!((there.0.x, there.1), (0, Quat::IDENTITY), "{turn}: {legs:?}");
+            assert_eq!(legs.len(), 3, "up, in and up: {legs:?}");
+            let free = ways(8 * MM, turn, i64::MAX).expect("it goes in");
+            assert_ne!(free[free.len() - 1].0.0.x, 0, "{turn}: {free:?}");
+        }
+        // One that takes up some of its place stops it all the same, and one far off its line is not moved over.
+        for (x, beside) in [(8 * MM, edge - 5 * MM), (100 * MM, edge)] {
+            let (why, _) = ways(x, 0, beside).expect_err("blocked").expect("by what");
+            assert_eq!(why.name, WAY_BLOCKED);
+        }
     }
 
     /// Those apart are told to stand where the crate comes up at the stage: its far side's grips, which nobody below
