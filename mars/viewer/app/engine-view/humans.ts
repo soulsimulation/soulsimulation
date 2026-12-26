@@ -48,6 +48,8 @@ import { LIFT_HAND } from '../../engine/construction/raise.ts';
 import { DT } from '../../engine/runtime/runtime.ts';
 import { createRig, libAction, type Rig, type Template } from './people.ts';
 import { MIRRORED } from './mirror-clip.ts';
+import type { OwnPlace } from './own-drawings.ts';
+import { OWN_HAND, layHand, type Way } from './own-hand.ts';
 import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
@@ -1911,6 +1913,12 @@ export class HumanViews {
       return biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head ? t.lerp(mouthPalm(i),biteK) : t;
     };
     const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
+    // #11059: a way in the body's frame from `on`, along with the lean and the look of the frame (the head is bowed after the arms are drawn)
+    const ownFrom = (on: string) => on === 'chest' ? v.arms.reduce((sum,a)=>sum.add(a.upper.getWorldPosition(V())),V()).divideScalar(v.arms.length) : v.spine![on==='hips'?'hips':'head']!.getWorldPosition(V());
+    const ownWay = (i: number, on: string, [fwd,up,side]: Way, f: ActivityFrame) => {
+      const out = V().addScaledVector(_fwd,fwd).addScaledVector(UP,up).addScaledVector(_right,armSide(v,i)==='left'?-side:side);
+      return on === 'hips' ? out : out.applyAxisAngle(_right,-f.lean-(on==='head'?f.look:0)).applyAxisAngle(_fwd,f.side);
+    };
     const carryPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const arm = v.arms[i], out = armSide(v,i) === 'left' ? -1 : 1, shoulder = arm.upper.getWorldPosition(V());
       const target = shoulder.clone().addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
@@ -2161,10 +2169,15 @@ export class HumanViews {
           } else if(at)t.lerp(at,out.k);
         }
         if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
+        const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5,laid=0;const fingers=V(),faces=V();
+        if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
+          t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
-        if(!act.piano)armTo(arm, t, wgt, 0.98, h, V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, -0.5).addScaledVector(_fwd, -0.2));
+        const pole=V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2);
+        if(!act.piano)armTo(arm, t, wgt, 0.98, h, pole);
+        layHand(arm,t,fingers,faces,laid*wgt,h,pole);
         for(const b of saved){b.o.position.lerpVectors(b.p,b.o.position,weight);b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),weight);}
       });
       const fingerBase=act.handW?v.arms.map(arm=>[...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone()}))):null;
