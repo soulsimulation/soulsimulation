@@ -138,6 +138,8 @@ export function fromRoadEnds(path: V2[], rect: Rect, w: number, ways: readonly {
     for (let k = 1; k < l.length; k++) { const [ax, az] = l[k - 1], ex = l[k][0] - ax, ez = l[k][1] - az, n = ex * ex + ez * ez, u = n ? Math.max(0, Math.min(1, ((p[0] - ax) * ex + (p[1] - az) * ez) / n)) : 0, q = Math.hypot(p[0] - ax - ex * u, p[1] - az - ez * u); if (q < d) { d = q; i = k; t = u; } }
     return { d, i, s: i + t };
   };
+  /** The first point of a line that lies `m` along it from its beginning, or its other end. */
+  const back = (l: readonly V2[], m: number) => { let s = 0, k = 1; while (k < l.length - 1 && (s += Math.hypot(l[k][0] - l[k - 1][0], l[k][1] - l[k - 1][1])) < m) k++; return l[k]; };
   for (let side = 0; side < 2; side++) {
     rest = [...rest].reverse();   // its far end first, then its near one; twice is as it was
     const piece = outsideRect(rest, rect).at(-1); if (!piece || piece[0] === rest[0] || within(rest[rest.length - 1])) continue;
@@ -145,11 +147,12 @@ export function fromRoadEnds(path: V2[], rect: Rect, w: number, ways: readonly {
     let end: { p: V2; i: number; s: number } | null = null;
     for (const o of ways) for (const l of [o.line, [...o.line].reverse()]) {
       if (l.length < 2 || !within(l[0])) continue;
-      const a = nearest(l[0], rest), b = nearest(l[1], rest);   // it ends here, on the way's line, and comes along it from further in
+      // it ends here, on the way's line, and comes along it from further in: asked two widths back, where one from the side is off the line
+      const a = nearest(l[0], rest), b = nearest(back(l, 2 * w), rest);
       if (a.d <= w / 2 && b.d <= w / 2 && b.s < a.s && a.s < cross.s && (!end || a.s > end.s)) end = { p: l[0], i: a.i, s: a.s };
     }
     if (!end) continue;
-    const inside: V2[] = [end.p, ...rest.slice(end.i, cross.i), edge]; if (!free(inside)) continue;
+    const at = end.p, inside: V2[] = [at, ...rest.slice(end.i, cross.i).filter(([x, z]) => Math.hypot(x - at[0], z - at[1]) > w), edge]; if (!free(inside)) continue;
     on.push({ inside, out: piece }); rest = [...rest.slice(0, end.i), end.p];
   }
   return { on, rest };

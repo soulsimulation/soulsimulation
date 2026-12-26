@@ -52,7 +52,7 @@ test('a road that ends inside is met there at both ends, on the ground, in the s
 test('nothing changes with no road, one off the line, one across it, one that reaches the edge, or something in between', () => {
   const none = farRoads([]).mesh;
   assert.equal(at(none, 600, 41), null); assert.notEqual(at(none, EDGE + 20, 41), null);
-  const cases: [string, P[][], unknown[]?][] = [['off the line', [[[-300, 200], [300, 200]]]], ['across it', [[[100, -300], [100, 300]]]], ['ends on it from the side', [[[100, 300], [100, 40]]]],
+  const cases: [string, P[][], unknown[]?][] = [['off the line', [[[-300, 200], [300, 200]]]], ['across it', [[[100, -300], [100, 300]]]], ['ends on it from the side', [[[100, 300], [100, 40]]]], ['a street that meets it at 85 degrees', [[[126.2, 340], [100, 40]]]], ['one at 30 degrees', [[[360, 190], [100, 40]]]],
     ['reaches the edge', [[[-EDGE + 1, 40], [EDGE - 1, 40]]]],
     ['a crate in the way at either end', [[[-450, 40], [450, 40]]], [-550, 550].map((x) => ({ op: 'place', def: 'core/crate@1', p: [x, 40] }))]];
   for (const [name, roads, also] of cases) assert.ok(same(farRoads(roads, also).mesh, none), name);
@@ -63,5 +63,7 @@ test('the way begins at the end nearest the edge and leaves the rest as it was',
   const { on, rest } = fromRoadEnds(way, rect, 10, [{ line: [[-60, 1], [0, 0], [0, 50]], w: 10 }, { line: [[0, 60], [0, 80]], w: 10 }]);
   assert.deepEqual(on.map((o) => [o.inside[0], o.inside.at(-1), o.out.at(-1)]).sort(), [[[-60, 1], [-100, 0], [-300, 0]], [[0, 80], [0, 100], [0, 300]]].sort());
   assert.deepEqual(rest, [[-60, 1], [0, 0], [0, 80]]);
+  // an end beside the line, a point of the way close ahead of it: no step sideways
+  assert.deepEqual(fromRoadEnds([[-300, 0], [-51, 0], [300, 0]], rect, 10, [{ line: [[-50, 4], [50, 4]], w: 10 }]).on.map((o) => o.inside).sort(), [[[-50, 4], [-100, 0]], [[50, 4], [100, 0]]]);
   assert.deepEqual(fromRoadEnds(way, rect, 10, []), { on: [], rest: way });
 });
