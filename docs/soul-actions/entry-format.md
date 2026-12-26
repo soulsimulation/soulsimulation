@@ -539,7 +539,12 @@ the nearest place a way was found to, and nothing moves; at a point where it has
 so at once, before any way is looked for, and named the nearest place that has, on the same side of a wall or a fence where
 there is one, or the road beside it. A point on a road is come to in the lane beside it: there this is asked only once no way
 was found by the roads. Where none was found by the act's deadline, or within what one search may read, it is refused
-`no-way-in-time`, which says that there may be one all the same. On its way it keeps the
+`no-way-in-time`, which says that there may be one all the same. A steer that also says how far from the point another place
+will do (parameter 2, µm, 8 m at most) is not refused for want of room at the point: it comes to the point where it can,
+else to the nearest place that near with room for it, and it leaves whatever stands or comes to stand there room to let
+everybody out and to drive off again. So two steered to one place both come there, also when they set off at the same moment.
+Only where a thing ends is kept for it, never what lies on its way. With no such place left the steer is refused
+`place-taken`. Without that parameter it is the point itself or a refusal. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for
 a way round, and after three of those is put down where it stands. No walker steps onto the ground it needs: whoever is
@@ -548,7 +553,7 @@ on its way it brakes and goes there from where it stands. Steered on in the last
 it there, it goes on without a stand; one steered so too late stands first, and where there is no way on the steer is refused
 and it goes to the end of its way. Any rider stops it
 (`carrier:stop`); nobody gets on or off until it stands. While it goes, the thing's `steer` field (87) says who drives it,
-where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
+where to, where it comes to stand when that may be elsewhere (13), and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
 everybody may be told of that one. It has no other memory of its ride: started again in
 the middle, a world has it go on from there, to where it was steered before when a later steer's way was still looked for.
 **On roads** (#4932, `v2/crates/sim/src/courses/driven/ways.rs`). A way in the world that says it is a road (its template's
