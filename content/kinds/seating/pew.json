@@ -67,7 +67,9 @@
           "role": "flip",
           "pivot": [0, 140, 420]
         },
-        { "kind": "box", "at": [0, 1080, -200], "size": [2400, 50, 100], "round": 0, "tint": "wood" }
+        { "kind": "box", "at": [0, 1080, -200], "size": [2400, 50, 100], "round": 0, "tint": "wood" },
+        {"kind": "box", "at": [-1150, 140, 295], "size": [40, 40, 130], "round": 0, "tint": "wood"},
+        {"kind": "box", "at": [1150, 140, 295], "size": [40, 40, 130], "round": 0, "tint": "wood"}
       ],
       "palette": { "wood": "#5e3d27", "cushion": "#7a2f2f" },
       "tags": ["furniture", "seat", "church"]

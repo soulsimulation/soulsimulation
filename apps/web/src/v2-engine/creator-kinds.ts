@@ -23,6 +23,7 @@ import { same as sameRecord } from './source/same-record.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
+import { turningParts } from './seat-turns.ts';
 import { planPlaces } from './plan-entry.ts';
 import { libraryDef, outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { KIND_COVER } from './source/kind-bounds.ts';
@@ -35,10 +36,11 @@ import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { boardOf, boardWords } from './board-words.ts';
 import { nameOf } from './doing.ts';
+import { previewedAt } from './previewed.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
-import { hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
+import { borrowedSign, hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
 import { boxOnly, built, tellBox } from './bad-shape.ts';
 export { heldKindOf } from './held-kind.ts';
@@ -177,8 +179,10 @@ export function followKind(entry: Json): FollowKind {
   const board = boardOf(entry), l = laidOf(entry), laid = l && { field: l.field, cell: l.cell, look: l.look };
   return { ...(laid ? { laid } : {}), ...(Object.keys(textFields).length ? { textFields } : {}), ...(written.length ? { written } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}), ...(board ? { board } : {}) };
 }
+/** What a look's tags (`looks.shape.tags`) say the thing is; an entry drawn by an uploaded model or by parts may have them too. */
+const tagsOf = (entry: Json): string[] => { const tags = obj(obj(entry.looks)?.shape)?.tags; return Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : []; };
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
-function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
+function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[]; components?: Json } | null {
   const looks = obj(entry.looks), shape = obj(looks?.shape);
   if (!shape || !Array.isArray(shape.shapes) || !shape.shapes.length) return null;
   let args: Json;
@@ -189,18 +193,20 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   // A row of a field the kind keeps to some is left out: the page is told no such field, so its part is drawn as built,
   // always the same (a hand of cards is a fan of a few, however many its player holds).
   const kept = (row: unknown) => { const a = obj(obj(obj(entry.state)?.[String(obj(row as Json)?.field)])?.audience); return !!a && a.rule !== 'everyone'; };
-  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
+  // #11025: a ride's parts that go round with its seats are drawn where those are, not turned once by the table
+  const ring = turningParts(entry as Parameters<typeof turningParts>[0]), rides = (r: unknown) => { const a = obj(r as Json); return a?.do === 'rotate' && !!ring?.parts.has(String(a.part)); };
+  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r) && !rides(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
     : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;
-  const tags = Array.isArray(shape.tags) ? shape.tags.filter((t): t is string => typeof t === 'string') : [];
+  const tags = tagsOf(entry);
   // #5766: text faces draw through the sign mesh (`tag:sign-text`), which reads them from the args' `faces`
   const faces = textFaces(entry);
   const laid = laidOf(entry);
   if (faces.length) args = { ...args, faces };
   if (laid) args = { ...args, laid: laid.laid };
   if ((faces.length || laid) && !tags.includes('sign-text')) tags.push('sign-text');
-  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags };
+  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags, ...(ring ? { components: { spin: { axis: ring.axis, role: ring.role, rpm: 0 } } } : {}) };
 }
 
 /** A creator's kind's record (its bytes) as the old page's def, with the model's hash when it names one; null when it is
@@ -238,11 +244,14 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   // for the same kind and revision, so both the kind and the actual entry identify the mesh.
   const card = obj(entry.text)?.card;
   const named = boxed ? `${name}-box` : obj(own?.make.args)?.laid ? `v2-laid-${hashOf([full, entry]).slice(0, 32)}` : name;
+  // #11074: a kind whose look's tags say `boat` lies in the water and moves with it as the library's boats do
+  // (gen-mesh/motion.ts isBoat), whatever draws it: its shape, its parts or an uploaded model; its box alone does not
+  const boat = !boxed && tagsOf(entry).includes('boat'), tags = own?.tags ?? (boat ? ['boat'] : []);
   let def;
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(own?.tags.length ? { tags: own.tags } : {}) });
+      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}), ...(own?.components ? { components: own.components } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
@@ -523,9 +532,12 @@ export class CreatorKinds {
     for (const [node, full] of this.definers) if (full === kind) { const bytes = this.read.get(node); if (bytes) return bytes; }
     return null;
   }
-  /** #9330: what a library sign says of a thing's words, as its def reads them; null when `lib` is no sign. */
+  /** #9330: what a library sign says of a thing's words, as its def reads them; null when `lib` is no sign. A thing whose
+   *  own entry has no words has those of the entry it borrows (field 27, world-state.ts `F_ENTRY`). */
   private signed(n: NodeLike, lib: unknown, was: Json | undefined): Json | null {
-    return (lib as SignDef | undefined)?.tags?.includes('sign-text') ? signState(lib as SignDef, this.followOf(n.kind), n.texts, was) : null;
+    if (!(lib as SignDef | undefined)?.tags?.includes('sign-text')) return null;
+    const own = this.followOf(n.kind), entry = own?.textFields ? undefined : n.fields?.[27];
+    return signState(lib as SignDef, typeof entry === 'string' ? borrowedSign(this.followOf(entry)) : own, n.texts, was);
   }
   /** #9130: the same of the content kinds the world's own scene draws (no definition of theirs reaches `apply`), from
    *  the build's looks file: whole entries by kind name. */
@@ -809,6 +821,7 @@ export class CreatorKinds {
       // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
       // from the sky is for what is put down on the ground
       else if (n.slot != null && n.parent && !m.entities.has(eid) && m.entities.has(this.entityOf(n.parent))) inPlace.push(eid);
+      else if (!m.entities.has(eid) && previewedAt(to.p)) inPlace.push(eid); // Build showed a box there: it takes the box's place
       // K5: a part carried laid flat is drawn so (the layer's `r: [yaw, x, z]`), and stood up again once set down so
       const r = turnOf(to, this.tilted.has(eid));
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);

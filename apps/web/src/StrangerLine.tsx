@@ -4,7 +4,7 @@
 // and it never comes back. It adds no request and reads or writes no storage: once per page load.
 import { useEffect, useState } from 'react';
 import { whenMarked } from './arrival-marks.ts';
-import type { Body } from './soul-state.ts';
+import { newest, readBody, type Body } from './soul-state.ts';
 
 export const STRANGER_LINE_MS = 10_000;
 
@@ -17,10 +17,10 @@ export function strangerText(worldName: string, awake: number): StrangerText {
   return { name: worldName, text, link: { href: '#join', label: 'Get a Soul' } };
 }
 
-/** Souls not asleep and not zombie; a Soul with no known body state counts as awake. */
-export function awakeCount(soulIds: Iterable<string>, bodies: ReadonlyMap<string, Body>): number {
+/** Souls not asleep and not zombie, by each Soul's own record or a newer event; one with no known body state counts as awake. */
+export function awakeCount(souls: Iterable<{ id: string; body?: unknown }>, bodies: ReadonlyMap<string, Body>): number {
   let n = 0;
-  for (const id of soulIds) { const s = bodies.get(id)?.state; if (s !== 'asleep' && s !== 'zombie') n++; }
+  for (const soul of souls) { const s = newest(readBody(soul.body), bodies.get(soul.id))?.state; if (s !== 'asleep' && s !== 'zombie') n++; }
   return n;
 }
 
