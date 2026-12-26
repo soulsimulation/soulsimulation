@@ -177,7 +177,7 @@
         "field": "lit",
         "do": "glow",
         "at": {
-          "true": 1000,
+          "true": 350,
           "false": 0
         }
       }
