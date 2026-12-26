@@ -18,7 +18,7 @@ use replica::pose::Vec3;
 use replica::tree::{Entry, Handle, Place, Tree};
 use replica::world_model::plain;
 
-use super::{Fixed, Quad, floor_band};
+use super::{Fixed, Quad, bounds, floor_band};
 use crate::ground::scene::{
     Among, Doorway, F_SLOTS, F_SOLIDS, F_WHILE_JOINED, FLOOR, GROUND, ROOM, Scene, Solid, Terrain,
     carried, looks_about, may_fill, meets, solids_on, xform_to,
@@ -477,6 +477,33 @@ pub(super) fn over_ground(t: Option<&Terrain>, s: &Solid) -> Option<(Quad, [i64;
     let g = Terrain::ground(t, c[0], c[1], s.y0);
     // A load can hang below a walking step or extend above the workers.
     (s.y1 > g).then_some((s.ring, [s.y0 - g, s.y1 - g]))
+}
+
+/// The boxes of `thing` and of what it holds, as they are among those of `ground`, which it stands on: over the open
+/// ground's height under each, or on a floor over `level`, its surface.
+pub(super) fn own(
+    tree: &Tree,
+    ground: Id,
+    level: Option<i64>,
+    thing: Id,
+) -> Result<Boxes, String> {
+    let (gh, h) = (tree.handle(ground), tree.handle(thing));
+    let (gh, h) = gh.zip(h).ok_or("a node that is gone")?;
+    let mut all = Vec::new();
+    solids_on(tree, h, gh, &mut all)?;
+    let Some(about) = all.iter().map(|s| bounds(&s.ring)).reduce(|a, b| {
+        let [x0, z0, x1, z1] = a;
+        [x0.min(b[0]), z0.min(b[1]), x1.max(b[2]), z1.max(b[3])]
+    }) else {
+        return Ok(Vec::new());
+    };
+    if let Some(level) = level {
+        let over = |s: &Solid| (s.ring, [s.y0 - level, s.y1 - level]);
+        return Ok(all.iter().map(over).collect());
+    }
+    let t = Terrain::within(tree, ground, about)?;
+    let over = |s: &Solid| over_ground(t.as_ref(), s);
+    Ok(all.iter().filter_map(over).collect())
 }
 
 /// The boxes on the lowest floor `h` of a building, on the plan of the ground `gh` it stands on.
