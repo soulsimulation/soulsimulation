@@ -585,7 +585,7 @@ export class WorldBroadcast {
       this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && isSoul(records[id]) && !wait.has(id)));
       // #10979: whoever waited through the page's first picture waits for its Souls: the first of them who is awake and drawn is filmed at once, not after the view's hold
       const go = this.owed && here.some(id => awake(frame[id]));
-      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, bodies: wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies, speaking, now: wallSeconds, landmarks, daylight: hints?.daylight ?? null, stories,
+      const pick = (landmarks: readonly TourView[]) => this.picker.choose({ mine: this.mine, waited: this.waiting.waited, awakeUnseen: [...wait].some(id => frame[id] && awake(frame[id])), bodies: wait.size ? bodies.filter(b => !wait.has(b.id)) : bodies, speaking, now: wallSeconds, landmarks, daylight: hints?.daylight ?? null, stories,
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       this.choice = pick(landmarks);
       if (go) { this.owed = false; if (this.choice?.kind === 'landmark') { this.picker.reject(this.choice.key, wallSeconds, true); this.choice = pick([]) ?? pick(landmarks); } }

@@ -378,10 +378,30 @@ test('#7048: by day, Souls awake and none near the opening view: the first choic
   }
   const phone=new WorldDirector(1);phone.openingShown=true;
   assert.equal(phone.choose(lone(0))?.key,'soul:s','the phone, whose card lifted over the opening view, the same');
+  // (#11099: only sleepers used to open on the empty view; with nobody awake they are who there is, so one of them opens)
   const sleepers=new WorldDirector(1),asleep=(t:number):DirectorInput=>({...lone(t),bodies:[body('a',-120,90,'sleep'),body('b',-121,90,'sleep')]});
-  assert.deepEqual(run(sleepers,asleep,0,7),['landmark:commons'],'only sleepers: the opening as before');
+  assert.match(run(sleepers,asleep,0,7).join(),/^soul:[ab]$/,'only sleepers: one of them');
   const swimmer=new WorldDirector(1),swim=(t:number):DirectorInput=>({...lone(t),bodies:[body('s',-120,90,'swim',-2)]});
   assert.deepEqual(run(swimmer,swim,0,7),['landmark:commons'],'only a swimmer in the water: the opening as before');
   const by=new WorldDirector(1),near=(t:number):DirectorInput=>({...lone(t),bodies:[body('s',10,5,'idle')]});
   assert.deepEqual(run(by,near,0,7),['landmark:commons'],'an awake Soul near the opening view: the opening as before');
+});
+
+// #11099: the page took most sleepers for awake; told the truth, Broadcast showed nobody by day in a world asleep.
+test('#11099: by day, everybody asleep: a sleeper first and again now and then, never one in the water; somebody awake: as before', () => {
+  const far=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep'),body('c',-90,120,'lie')],floater={...body('f',-70,-70,'sleep',-2),inWater:true};
+  const by=(bodies:DirectorInput['bodies'],daylight=.8)=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks:L3,daylight});
+  for(const stories of [false,true])for(let seed=1;seed<=10;seed++){
+    const say='seed '+seed+(stories?', stories':''),make=()=>new WorldDirector(seed,{cast:true,stories}),told=(f:(t:number)=>DirectorInput)=>stories?(t:number)=>({...f(t),stories:[]}):f;
+    const keys=run(make(),told(by([...far,floater])),0,120),souls=keys.filter(k=>k.startsWith('soul:'));
+    assert.ok(keys[0].startsWith('soul:'),say+': '+keys);assert.ok(souls.length>=2&&new Set(souls).size>=2,say+': again, and another: '+keys);
+    assert.ok(!keys.includes('soul:f'),say+': none in the water: '+keys);assert.ok(keys.filter(k=>k.startsWith('landmark:')).length>=souls.length,say+': between the views: '+keys);
+    // only one in the water: the views alone
+    assert.ok(run(make(),told(by([floater])),0,120).every(k=>k.startsWith('landmark:')),say);
+    // one awake among them: that one first, and no sleeper's turn
+    const one=run(make(),told(by([...far,body('up',-60,130,'idle')])),0,120);assert.equal(one[0],'soul:up',say+': '+one);assert.ok(!one.some(k=>/^soul:[abc]$/.test(k)),say+': '+one);
+  }
+  // one of them wakes and walks, then paints: filmed as anybody awake is
+  const d=new WorldDirector(1,{cast:true});run(d,by(far),0,40);
+  assert.ok(run(d,by([{...far[0],activity:'paint'},...far.slice(1)]),40,60).includes('soul:a'));
 });
