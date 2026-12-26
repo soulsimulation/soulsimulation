@@ -40,8 +40,8 @@ const LATE: Record<string, readonly [alone: number, reloads: number, why?: strin
   'rendering/look/first-load.ts': [0, 1, PICTURE], 'rendering/look/sky/moons.ts': [0, 1, PICTURE], 'v2-engine/take-bodies.ts': [0, 1, PICTURE],
   'WorldEntityLayer.ts': [2, 1, WORLD], 'WorldMovedBodies.ts': [1, 0], 'moved-looks.ts': [1, 0],
   'gen-mesh/music.ts': [6, 0], 'gen-mesh/sound-start.ts': [1, 0], 'gen-mesh/sound.ts': [1, 0],
-  'early-entry.ts': [0, 1, WORLD], 'god-ui/god-api.ts': [0, 1, ASKED], 'god-ui/join-api.ts': [0, 2, ASKED], 'humanoid/lab.ts': [0, 1, TOOL],
-  'v2-engine/creator-catalogue.ts': [0, 1, ASKED], 'v2-engine/creator-socket.ts': [0, 1, ASKED], 'v2-engine/history.ts': [4, 0], 'v2-engine/owner-mailbox.ts': [1, 5, ASKED],
+  'early-entry.ts': [0, 1, WORLD], 'god-ui/god-api.ts': [0, 1, ASKED], 'god-ui/edit-preview-part.ts': [0, 1, 'none: it is loaded alone too, by the name `load`'], 'god-ui/join-api.ts': [0, 2, ASKED], 'humanoid/lab.ts': [0, 1, TOOL],
+  'v2-engine/creator-catalogue.ts': [0, 1, ASKED], 'v2-engine/creator-socket.ts': [0, 1, ASKED], 'v2-engine/history.ts': [5, 0], 'v2-engine/kind-entries.ts': [0, 1, 'only in a development build'], 'v2-engine/owner-mailbox.ts': [1, 5, ASKED],
   'v2-engine/replica-served.ts': [0, 1, WORLD], 'v2-engine/use-v2-souls.ts': [0, 4, WORLD],
 };
 test('#11100: every part the page fetches late has chosen whether its failure reloads the page', () => {
