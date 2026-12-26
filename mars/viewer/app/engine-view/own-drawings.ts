@@ -100,6 +100,8 @@ function keysOf(v: unknown, us: number): { keys: OwnKey[]; touch?: OwnTouch } | 
     }
     out.push(key);
   }
+  // #11059: a hand laid on the body is an open one, unless the creator closes it (without a word on the fingers a hand is drawn half closed)
+  if (out.some((k) => k.hands?.some((h) => typeof h === 'string')) && !out.some((k) => k.curl_permille)) out[0]!.curl_permille = [0, 0];
   if (!there.length) return { keys: out };
   const [hand, from] = there[0], to = from + there.length - 1;
   if (!out[to + 1] || there.some(([h, i], n) => h !== hand || i !== from + n)) return null;

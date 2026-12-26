@@ -1683,7 +1683,8 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   "fit_us", "body": "stand"}`, a clip of the list in [content/own-moves.json](../../content/own-moves.json). A pose built
   into the page is not open to it: to use one, name the common move.
 - **A hand at the Soul's own body** ([#11059](https://github.com/soulsimulation/soulsimulation/issues/11059)): in a key, in
-  place of a hand's three numbers, `"brow"`, `"mouth"`, `"heart"` or `"hip"`, the hand's own side of it. The page finds the
+  place of a hand's three numbers, `"brow"`, `"mouth"`, `"heart"` or `"hip"`, the hand's own side of it. The hand is laid flat there, palm to the body,
+  and is open unless `curl_permille` closes it. The page finds the
   place on each body, and it goes along when the body leans or bows its head. Between a word and numbers the hand goes from
   the one to the other. Never another body's: that needs the other's own yes.
 - **A hand to a point of the thing** ([#11060](https://github.com/soulsimulation/soulsimulation/issues/11060)): in keys next
