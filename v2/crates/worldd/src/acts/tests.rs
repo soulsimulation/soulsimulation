@@ -5058,6 +5058,74 @@ fn i8297_a_retired_player_leaves_the_table_as_its_own_leave() {
     left_the_table_as_its_own_leave(&w, &changes_of(&out), &["guest51"]);
 }
 
+/// #10978: the table's `player` link kept only while near it too (`within_mm`), a retired player's own leave has taken it
+/// down already: it is taken down once, and the table is left as ever. Twice, the world refused the whole leave.
+#[test]
+fn i10978_a_retired_players_link_with_a_distance_is_taken_down_once() {
+    let mut plain = table_held(false);
+    let (soul, body) = (plain.souls[0], plain.bodies[0]);
+    let before = changes_of(&plain.acts.retire_leaves(&plain.tree, soul, body, 1_000));
+    let mut w = table_held(false);
+    let taken = |v: &mut Json, key: &str| match v {
+        Json::Obj(all) => std::mem::replace(
+            &mut all.iter_mut().find(|(k, _)| k == key).expect("there").1,
+            Json::Null,
+        ),
+        _ => panic!("an object"),
+    };
+    fn put(v: &mut Json, key: &str, to: Json) {
+        let Json::Obj(all) = v else {
+            panic!("an object")
+        };
+        all.retain(|(k, _)| k != key);
+        all.push((key.to_owned(), to));
+    }
+    let mut table = content_entry("games/card_table");
+    let mut links = taken(&mut table, "links");
+    let mut player = taken(&mut links, "player");
+    put(&mut player, "within_mm", Json::Int(3_000));
+    put(&mut links, "player", player);
+    put(&mut table, "links", links);
+    let mut kinds = (*w.acts.kinds).clone();
+    put(&mut kinds, "eden:card_table", table);
+    w.acts.kinds = Arc::new(kinds);
+    let out = changes_of(&w.acts.retire_leaves(&w.tree, soul, body, 1_000));
+    assert_eq!(links_after(&w, &out), links_after(&plain, &before));
+}
+
+/// #10978: a thing's one leave without a step is done for a holder that walked off only when all it does is set fields
+/// and end that link. One that also links, counts or ends another link sets nothing: it is never done by half.
+#[test]
+fn i10978_a_leave_that_does_more_than_set_fields_is_not_done_by_half() {
+    let stand = |more: &str| {
+        let entry = format!(
+            r#"{{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+              "state": {{ "tune": {{ "n": 28, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {{ "rule": "everyone" }} }},
+                "paid": {{ "n": 29, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {{ "rule": "everyone" }} }} }},
+              "links": {{ "player": {{ "n": 1, "from": "body", "most": 1, "within_mm": 1000, "audience": {{ "rule": "everyone" }} }},
+                "patron": {{ "n": 2, "from": "body", "most": 1, "audience": {{ "rule": "everyone" }} }} }},
+              "forms": {{ "stop": {{ "who": {{ "link": "player" }}, "starts": "act", "needs": [], "steps": [], "effects": [
+                {{ "change": "set", "field": "tune", "to": 0, "event": "stopped" }},{more}
+                {{ "change": "unlink", "link": "player", "from": "actor", "event": "stepped_away" }}] }} }} }}"#
+        );
+        about_leave_sets(&replica::rules::json::parse(&entry).expect("JSON"), "player")
+    };
+    let silent = (28, replica::encode::Value::Uint(0));
+    assert_eq!(stand(""), vec![silent.clone()]);
+    let set = r#"{ "change": "set", "field": "paid", "to": 1, "event": "paid" },"#;
+    assert_eq!(
+        stand(set),
+        vec![silent, (29, replica::encode::Value::Uint(1))]
+    );
+    for more in [
+        r#"{ "change": "set", "field": "paid", "by": 1, "event": "paid" },"#,
+        r#"{ "change": "link", "link": "patron", "from": "actor", "event": "thanked" },"#,
+        r#"{ "change": "unlink", "link": "patron", "from": "actor", "event": "let_go" },"#,
+    ] {
+        assert_eq!(stand(more), vec![], "{more}");
+    }
+}
+
 /// #8854: a pack with room for two of the four cards a retired or away player holds takes the two; the hand keeps the
 /// rest and is not removed, and the player is out of the table all the same.
 #[test]
