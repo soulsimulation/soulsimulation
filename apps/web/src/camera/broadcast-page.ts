@@ -210,7 +210,8 @@ export class BroadcastStage {
     // (#6509: the Soul the scale is measured on first: a scene's focus, as the rundown records it)
     const ids = b.kind === 'scene' ? input.members.map((m) => m.id).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     const at = ids.map((id) => f.entities[id]?.p).filter((p): p is readonly number[] => !!p);
-    // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both fit
+    // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both
+    // fit: until the next cut, for the lens stands till then, so a close asked meanwhile is a medium of the two
     const near = this.follow.interior.beside; this.follow.interior.beside = null;
     if (out.cut || this.with?.lead !== b.lead) {
       const id = near && b.kind !== 'scene' ? Object.keys(f.entities).find((x) => x !== b.lead && Math.hypot(f.entities[x]!.p[0] - near[0], f.entities[x]!.p[1] - near[1], f.entities[x]!.p[2] - near[2]) < 0.3) : undefined;
@@ -219,7 +220,7 @@ export class BroadcastStage {
     const other = this.with ? f.entities[this.with.id]?.p : null;
     let aimed = out;
     if (!other || !at.length || spanLens(out.eye, [...at, other] as unknown as Vec3[], f.aspect) > INTERIOR.direct.fov) this.with = null;
-    else if (asked?.scale !== 'C') {
+    else {
       at.push(other);
       // (a wide keeps the look it is given)
       aimed = { ...out, look: [(at[0][0] + other[0]) / 2, out.look[1], (at[0][2] + other[2]) / 2] };
@@ -229,7 +230,7 @@ export class BroadcastStage {
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
     // (a camera in a room, whatever the planner calls its shot: a hall is also filmed by the ordinary ones)
     const most = out.shot.startsWith('room') || this.follow.world.space.map.roomAt(out.eye[0], out.eye[1], out.eye[2]) !== 0 ? INTERIOR.direct.fov : Infinity;
-    const m = this.moves.apply({ t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
+    const m = this.moves.apply({ t: now, pose: aimed, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), shown: f.shown, nearer: this.follow.planner.nearer, ...(most < Infinity ? { most, tall: sizeFor(at.length) } : {}), ...(asked ? { ask: { scale: this.with && asked.scale === 'C' ? 'M' : asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)
