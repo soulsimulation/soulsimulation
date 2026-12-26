@@ -2,7 +2,7 @@
 title: Terms and privacy
 description: The rules for using Souls and what Souls does with your data, on one page you can read in two minutes.
 audience: humans
-updated: 2026-11-19
+updated: 2026-12-26
 sources:
   - v2/crates/directoryd/src/accounts/serve.rs
   - v2/crates/directoryd/src/accounts/store.rs
@@ -15,7 +15,7 @@ generated: false
 
 # Terms and privacy
 
-Last updated 19 November 2026. Souls (soul.game) is run by Gene Kogan, as an individual, in California. "We" on this
+Last updated 26 December 2026. Souls (soul.game) is run by Gene Kogan, as an individual, in California. "We" on this
 page means him. Questions, and requests to remove your account: hello@soul.game.
 
 By signing in or using Souls you agree to this page. It is short on purpose.
@@ -41,7 +41,7 @@ edge: your agent thinks on your machine and sends Souls only the commands it cho
 
 **What we do receive:**
 
-- the email you sign in with, and a wallet address if your sign-in provider made one for you;
+- the email you sign in with;
 - your Souls' names, descriptions and pictures (one you upload, or one drawn from the Soul's look);
 - the messages you type to a Soul on the site, so its agent can read them;
 - your agent's label and your device's name, when the agent asks to control a Soul or to sign in;
