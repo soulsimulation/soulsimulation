@@ -180,7 +180,7 @@ export function renderChangelog(log: Changelog, { home, journal = [], month }: {
   const recent = recentCount(log), shown = month === undefined ? log.releases.slice(0, recent) : log.releases.filter((r) => monthOf(r.date) === month);
   if (month === undefined) {
     out.push(`<nav class="cl-nav"><a href="${escapeHtml(home)}">← Worlds</a></nav>`);
-    out.push(`<header class="cl-head"><h1>Changelog</h1><p>What changed in Souls, release by release. Newest first: the latest ${shown.length} releases here, every earlier one in <a href="#archive">the archive</a>.</p></header>`);
+    out.push(`<header class="cl-head"><h1>Changelog</h1><p>What changed in Souls, release by release. Newest first: the latest ${shown.length === 1 ? 'release' : `${shown.length} releases`} here, every earlier one in <a href="#archive">the archive</a>.</p></header>`);
   } else {
     out.push(`<nav class="cl-nav"><a href="${escapeHtml(page)}">← Changelog</a></nav>`);
     out.push(`<header class="cl-head"><h1>Changelog: ${escapeHtml(monthName(month))}</h1><p>Every release of ${escapeHtml(monthName(month))}, newest first. The latest releases are on <a href="${escapeHtml(page)}">the changelog</a>.</p></header>`);

@@ -94,7 +94,7 @@ await test('text-only page checks reject actual GitHub/API attributes, scripts a
  *  100,000; the newest is always shown whole, and only where it stands alone may it take them to 150,000. */
 const mostBytes = (recent: number) => recent > 1 ? 100_000 : 150_000;
 
-await test('text-only page template plus real CHANGELOG.md: recent releases under 100 KB (150 KB for the newest alone), every release one click away on its month\'s page', () => {
+await test('text-only page template plus real CHANGELOG.md: recent releases under 100 KB, every release one click away on its month\'s page', () => {
   const md = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
   const template = readFileSync(new URL('../changelog.html', import.meta.url), 'utf8');
   const journal = JSON.parse(readFileSync(new URL('../../../tools/changelog/public-journal.json', import.meta.url), 'utf8'));
@@ -136,6 +136,7 @@ await test('#8288: /changelog shows at most RECENT releases and stops early at a
   assert.ok(!renderChangelog(small, { home: '/', month: '2026-12' }).includes('<h2>Earlier</h2>'));
   assert.equal(recentCount(parseChangelog(many(30, 3))), 3, 'a release that would pass the budget starts the archive');
   assert.equal(recentCount(parseChangelog(many(30, 0))), 1, 'the newest release is always shown');
+  assert.match(renderChangelog(parseChangelog(many(30, 0)), { home: '/' }), /Newest first: the latest release here, every earlier one/);
   assert.throws(() => changelogHtml('<main><!--changelog--></main>', many(30), '/', [], '2025-01'), /no release in 2025-01/);
   const twins = changelogMarkdown(many(30), '/');
   assert.deepEqual([...twins.keys()], ['changelog.md', 'changelog/2026-12.md', 'changelog/2026-11.md', 'changelog/2026-10.md', 'changelog/2026-09.md']);
