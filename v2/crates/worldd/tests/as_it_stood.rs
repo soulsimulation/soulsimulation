@@ -266,7 +266,7 @@ fn mountain(v: &Village, boxes: Option<Vec<Value>>, params: Option<&str>) -> Op 
         unreachable!("a place")
     };
     let its = (v.world.kinds.keys()).find(|k| plain(k) == "eden:mountain");
-    *kind = Name::new(its.expect("its kind").clone()).expect("a name");
+    *kind = Name::new(its.expect("its kind")).expect("a name");
     fields.clear();
     fields.extend(boxes.map(|b| (12, Value::Array(b))));
     fields.extend(params.map(|p| (19, Value::Bytes(p.as_bytes().to_vec()))));
