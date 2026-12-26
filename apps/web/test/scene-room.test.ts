@@ -88,6 +88,17 @@ test('an open door big before the lens costs a place its rank, though it hides n
 test('an open door between the camera and one of them: that place is none while another shows both', async () => {
   const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; w.boxes.push([4.5, 0, 3, 5, 2.1, 3.05]); assert.ok(!w.sees(a, 'bo') && w.sees(a, 'ada')); places(w, [a, b]); w.again(); assert.deepEqual(w.at(), b); w.close();
 });
+test('no place shows both whole: one of them, whole: who speaks, else the one the scene is named after; both again where one does', async () => {
+  for (const speaks of [null, 'ada', 'bo']) { const w = await stay(TWO, OUTSIDE), inner = w.inner.stay as unknown as { places: unknown; book: { get(id: string | null): { facts: { people: { id: string }[] } } | null } }; if (speaks) w.says(speaks);
+    // (a lens that holds one of them only, wherever it is pointed)
+    let wide = false; inner.places = (_: number, ids: string[]) => { const h = ids.map((id) => headOf(w.frame[id]!.p)), x = h.reduce((a, q) => a + q[0]!, 0) / h.length; return [{ position: [x, 1.6, 4.6], target: [x, 1.5, 2.4], fov: wide ? 60 : 24 }]; };
+    w.again(); const named = inner.book.get(channels.on)!.facts.people[0]!.id, one = speaks ?? named; assert.ok(whole(w, one), `${speaks}`); assert.ok(!whole(w, one === 'ada' ? 'bo' : 'ada')); assert.deepEqual(cuts(w.play(30)), []);
+    wide = true; assert.equal(cuts(w.play(12)).length, 1); assert.ok(whole(w, 'ada') && whole(w, 'bo')); w.close(); }
+});
+test('a place from which one of them stands before another is none, while another shows all', async () => {
+  const w = await stay({ ...TWO, cy: { at: [4.45, 3.55], to: [4.1, 2.4] } }, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [2, 1.6, 4.4]; assert.ok(!w.sees(a, 'bo') && ['ada', 'bo', 'cy'].every((id) => w.sees(b, id)));
+  places(w, [a, b], [4.1, 1.4, 2.8]); w.again(); assert.equal(w.inner.stay.staying!.room!.who, 'ada,bo,cy'); assert.deepEqual(w.at(), b); w.close();
+});
 test('they stand up, and their heads leave the picture: after 3 to 4 s one cut to a place that shows them whole, and nothing in between', async () => {
   const w = await stay(TWO, OUTSIDE), sit = (activity: string) => { for (const id of ['ada', 'bo']) { w.frame[id]!.activity = activity; w.frame[id]!.p = [w.frame[id]!.p[0]!, activity === 'sit' ? -.3 : 0, 2.4]; } };
   const near = (y: number) => ({ position: [4.1, 1.2, 4.2] as V, target: [4.1, y, 2.4] as V, fov: 40 }); let up = false; (w.inner.stay as unknown as { places: unknown }).places = () => [near(up ? 1.6 : .9)];

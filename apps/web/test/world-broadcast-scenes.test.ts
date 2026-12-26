@@ -161,7 +161,11 @@ test('staying on a ride, something passes before the rider for 2 s: the picture 
   let shut = false; const from = inner.ride!.azimuth, side = (p: readonly number[]) => Math.atan2(p[2]!, p[0]!), at = { is: 0 }; inner.rendered.clear = (p) => { at.is = side(p); return true; }; w.play(1.1); const there = at.is; inner.rendered.clear = (p) => !shut || Math.abs(Math.atan2(Math.sin(side(p) - there), Math.cos(side(p) - there))) > .6;
   shut = true; let rows = w.play(2); shut = false; rows = [...rows, ...w.play(6)]; assert.ok(rows.every((r) => !r.cut)); assert.ok(Math.abs(inner.ride!.azimuth - from) < .3, 'the same side');
   shut = true; rows = w.play(2.5); assert.ok(rows.every((r) => !r.cut) && !inner.ride!.move); rows = w.play(20); assert.ok(Math.abs(inner.ride!.azimuth - from) > 1, `${inner.ride!.azimuth - from}`); assert.ok(rows.filter((r) => r.cut).length <= 1);
-  inner.rendered.clear = () => false; rows = w.play(60); const later = rows.filter((r) => r.cut).length; assert.ok(later <= 1, `${later}`); w.close();
+  // (wherever it goes, that side is blocked at once: another one every 10 s at most)
+  const by = there - from, near = (p: readonly number[]) => Math.abs(Math.atan2(Math.sin(side(p) - by - inner.ride!.azimuth), Math.cos(side(p) - by - inner.ride!.azimuth))) < .3; w.play(12); inner.rendered.clear = (p) => !near(p); const went: number[] = []; let last = inner.ride!.azimuth;
+  w.play(60, () => { const a = inner.ride!.azimuth; if (Math.abs(a - last) > .003 && (!went.length || clock - went.at(-1)! > 1)) went.push(clock); if (Math.abs(a - last) > .003) went[went.length - 1] = clock; last = a; });
+  assert.ok(went.length >= 3 && went.every((t, i) => !i || t - went[i - 1]! >= 9.9), `${went}`);
+  inner.rendered.clear = () => false; w.play(20); rows = w.play(60); const later = rows.filter((r) => r.cut).length; assert.ok(later <= 1, `${later}`); w.close();
 });
 test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
   type Ride = { azimuth: number; near?: number; move?: object | null }; const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });

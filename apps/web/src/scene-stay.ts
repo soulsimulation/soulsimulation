@@ -42,8 +42,8 @@ const holds = (p: V3, to: V3, heads: readonly V3[], aspect: number) => {
   return 2 * 180 / Math.PI * Math.max(...heads.map(h => { const d = Math.max(.3, Math.hypot(h[0] - p[0], h[2] - p[2])), a = Math.atan2(h[2] - p[2], h[0] - p[0]) - way, round = Math.min(1.4, Math.abs(Math.atan2(Math.sin(a), Math.cos(a))));
     return Math.max(Math.atan((Math.tan(round) + .4 / d) / aspect), Math.abs(Math.atan2(h[1] - p[1], d) - tilt) + Math.atan(.35 / d)); }));
 };
-/** The camera's place in a room: since when, whom it was chosen for, whether it lacked one of them and what it was worth then; when it was last judged, since when it is worse. */
-type Place = { room: number; pose: CameraPose; since: number; who: string; lacks: boolean; worth: number; judged: number; listed: number; badAt: number | null };
+/** The camera's place in a room: since when, who was there and whom it is of, whether it lacked one of them and what it was worth then; when it was last judged, since when it is worse. */
+type Place = { room: number; pose: CameraPose; since: number; who: string; of: string[]; lacks: boolean; worth: number; judged: number; listed: number; badAt: number | null };
 type Judged = { seen: number; worth: number; clear: number };
 /** The indoor camera's choice (camera/interior.ts); `bodyView`: the one for several people at once, where the page has it. */
 type Rooms = Pick<RoomPlans, 'map' | 'look' | 'corner' | 'insideView' | 'nearView' | 'of'> & { most?: number;
@@ -282,7 +282,7 @@ export class SceneStay {
       const list = () => { if (was && now - was.listed < 5) return; r.prepare(roots); if (was) was.listed = now; }, who = () => [...ids].sort().join();
       let is: Judged = { seen: 0, worth: 0, clear: 1 }, search = !was;
       if (was) {
-        list(); was.judged = now; is = r.drawn(() => this.judge(was.pose, ids, aspect));
+        list(); was.judged = now; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect));
         if (who() !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
         search = was.badAt !== null && now - was.badAt >= WORSE || was.lacks && now - was.since >= HOLD.turns;
         if (search && !ids.length) { room = roomOf(here[0]); ids = here.filter(id => roomOf(id) === room); }
@@ -291,15 +291,17 @@ export class SceneStay {
         if (!room || !plans.of(room)) { on.room = null; return null; }
         if (!was) list();
         const speaker = this.speaker(ids), more = (v: CameraPose) => speaker && turned(frame[speaker], v.position as V3) > 0 ? .5 : 0;
-        const best = r.evaluate(() => {
+        const find = (of: string[]) => {
           // (the likeliest first: once none can be better than the best, nothing more is asked)
-          const all = this.places(room, ids, aspect).map(pose => ({ pose, most: this.judge(pose, ids, aspect, false).worth + more(pose) })).sort((a, b) => b.most - a.most); let top: { pose: CameraPose; seen: number; worth: number; rank: number } | null = null;
-          for (const { pose, most } of all) { if (top && most <= top.rank) break; if (!r.clear(pose.position, .25)) continue; const j = this.judge(pose, ids, aspect, true, true), rank = j.worth * j.clear + (j.seen ? more(pose) : 0); if (!top || rank > top.rank) top = { pose, seen: j.seen, worth: j.worth, rank }; }
+          const all = this.places(room, of, aspect).map(pose => ({ pose, most: this.judge(pose, of, aspect, false).worth + more(pose) })).sort((a, b) => b.most - a.most); let top: { pose: CameraPose; of: string[]; seen: number; worth: number; rank: number } | null = null;
+          for (const { pose, most } of all) { if (top && most <= top.rank) break; if (!r.clear(pose.position, .25)) continue; const j = this.judge(pose, of, aspect, true, true), rank = j.worth * j.clear + (j.seen ? more(pose) : 0); if (!top || rank > top.rank) top = { pose, of, seen: j.seen, worth: j.worth, rank }; }
           return top;
-        });
+        };
+        // (no place shows two of them whole: rather one, whole, than halves of several: who speaks, else the one the scene is named after)
+        const best = r.evaluate(() => { const top = find(ids); return ids.length > 1 && (top?.seen ?? 0) < 2 ? find([speaker ?? this.book.get(channels.on)?.facts.people.find(p => ids.includes(p.id))?.id ?? ids[0]]) ?? top : top; });
         if (!best) { on.room = null; on.roomless = now + 5; return null; }
         const better = !was || room !== was.room || best.seen > is.seen || best.worth > is.worth * 1.3;
-        if (better) { on.room = { room, pose: best.pose, since: now, who: who(), lacks: best.seen < ids.length, worth: best.worth, judged: now, listed: was?.listed ?? now, badAt: null }; cut = true; this.b.stage?.leave(); }
+        if (better) { on.room = { room, pose: best.pose, since: now, who: who(), of: best.of, lacks: best.seen < ids.length, worth: best.worth, judged: now, listed: was?.listed ?? now, badAt: null }; cut = true; this.b.stage?.leave(); }
         // (nothing better: it stands, and is asked again a while later if somebody is not seen)
         else Object.assign(was!, { since: now, who: who(), lacks: is.seen < ids.length, worth: is.worth, badAt: null });
       }
