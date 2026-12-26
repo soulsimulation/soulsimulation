@@ -46,12 +46,13 @@ type SeatMoveState = { kind?: string; start: number; contact: number; cut?: numb
 export function rideOf(state: Readonly<Record<string, unknown>> | undefined, p: readonly number[], us: number): { thing: string; at: [number, number, number]; goes: number } | null {
   const inside = state?.seatIn, m = state?.seatMove as SeatMoveState | null | undefined, seated = typeof inside === 'string';
   if (!seated && !m?.in) return null;
-  if (m?.in && m.at && us >= m.start) {
+  // (whoever moves over to another place of what they sit in is seated all the while, #7265: no way in)
+  if (m?.in && m.at && us >= m.start && !(seated && m.kind !== 'rise')) {
     const share = (t: number) => { const k = ease((t - m.start) / Math.max(1, m.contact - m.start)); return m.kind === 'rise' ? 1 - k : k; };
     let goes: number | undefined;
     if (m.cut !== undefined && m.cut < m.contact) { if (us < m.cut + BROKEN_OFF) { const from = share(m.cut); goes = from + ((seated ? 1 : 0) - from) * ease((us - m.cut) / BROKEN_OFF); } }
-    // (the body's sample may still be in the seat a tick after a rise's contact, takes.ts)
-    else if (us < m.contact + (m.kind === 'rise' ? 100_000 : 0)) goes = share(us);
+    // (the sample that hands the body over may come a tick after the contact, takes.ts)
+    else if (us < m.contact + 100_000) goes = share(us);
     if (goes !== undefined) {
       if (goes <= 0) return null;
       // a body still in the seat is where the seat now is, wherever its thing has gone since

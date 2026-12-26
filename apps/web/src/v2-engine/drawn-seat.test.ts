@@ -14,7 +14,7 @@ import { MaterialLib } from '../gen-mesh/materials.ts';
 import { V2Bridge } from './bridge.ts';
 import { carryPoint, partMove, rideOf } from './drawn-frame.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
-import { TICK_US } from './takes.ts';
+import { TICKS, TICK_US } from './takes.ts';
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, E = entityWithLook('v2_b_7', defaultLookOf('b.7')), rot = [Q, 0, 0, 0];
 const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos: [0, 0, 0], rot, at: null };
@@ -39,11 +39,12 @@ function plankDown() {
 const raft = () => layerOf(new THREE.Group(), new THREE.Matrix4().makeRotationZ(.12).setPosition(0, .2, 0));
 
 /** Somebody walks up, does `moves` (s after T0) at the first place, and is where the world has them at each time; what the page
- *  has of them, sampled 60 times a second. `late`: the page is opened then, and reads what was before out of the past. */
-function sits(layer: WorldEntityLayer, moves: Move[], late?: number) {
+ *  has of them, sampled 60 times a second. `past`: read out of the world's history, in windows as history.ts makes them.
+ *  `handLate`: the record that hands the body over comes this much after the contact, s. */
+function sits(layer: WorldEntityLayer, moves: Move[], past = false, handLate = 0) {
   const kind = 'eden:see_saw@1', thing = { ...world, id: 'w.5', kind, parent: 'w.0', origin: 'e_thing' }, stand: V3 = [0, 0, -1_900_000], seat: V3 = [0, 0, -1_600_000];
   const body = (on: boolean, s: number) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at: T0 + s * 1e6, ...(on ? { parent: 'w.5', slot: 1, pos: [0, 0, 0] } : { parent: 'w.0', slot: null, pos: stand }) });
-  const b = new V2Bridge({ rulesVersion: 'drawn-seat/1' }), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
+  const b = new V2Bridge({ rulesVersion: 'drawn-seat/1' }, undefined, past ? TICKS : undefined), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: kind, entry: Buffer.from(JSON.stringify(seeSaw)) }, thing, body(false, 0)], removed: [] } } as never);
   const records = moves.map((m) => ({ body: 'b.7', name: m.name, target: 'w.5', run: `${m.name}${m.start}`, start: T0 + m.start * 1e6, ends: [T0 + m.contact * 1e6, T0 + (m.contact + .3) * 1e6], ...(m.name === 'souls:rise' ? { land: { at: T0 + (m.contact + .6) * 1e6, on: 'w.0', position: stand } } : {}) }));
   const whole = moves.filter((m) => m.cut === undefined), samples: [string, string, number | null, number, number, number, number][] = [];
@@ -52,12 +53,12 @@ function sits(layer: WorldEntityLayer, moves: Move[], late?: number) {
   for (const m of moves) { const up = m.name === 'souls:rise', from = up ? m.contact : m.start, over = up ? .6 : m.contact - m.start;
     if (up && m.cut !== undefined) continue;
     for (let u = .05; u <= over + 1e-6 && (m.cut === undefined || from + u < m.cut); u += .05) if (up || u < over - 1e-6) samples.push(['b.7', 'w.0', null, T0 + Math.round((from + u) * 1e6), 0, 0, Math.round((up ? seat[2] : stand[2]) + (up ? -1 : 1) * 300_000 * ease(u / over))]); }
-  for (let n = 0; n < 2 * last; n++) {
+  for (let n = 0; n < 2 * last + 1; n++) {
     const from = T0 + n * PART, to = from + PART, here = (t: number) => t >= from && t < to;
     b.receive({ t: 'part', p: { number: n, from, to, removed: [], samples: samples.filter((x) => here(x[3])), moves: records.filter((r) => here(r.start)), runEnds: moves.flatMap((m) => m.cut !== undefined && here(T0 + m.cut * 1e6) ? [{ body: 'b.7', run: `${m.name}${m.start}`, at: T0 + m.cut * 1e6 }] : []),
-      nodes: whole.filter((m) => here(T0 + m.contact * 1e6)).map((m) => body(m.name === 'souls:sit', m.contact)) } } as never);
-    // a page that is there keeps each window as it was first shown; one opened late has them as they are in the end
-    for (const c of b.view.takes.chunks) if (late !== undefined || !got.has(c.fromTick)) got.set(c.fromTick, c);
+      nodes: whole.filter((m) => here(T0 + (m.contact + handLate) * 1e6)).map((m) => body(m.name !== 'souls:rise', m.contact + handLate)) } } as never);
+    // a page that is there keeps each window as it was first shown
+    for (const c of b.view.takes.chunks) if (past || !got.has(c.fromTick)) got.set(c.fromTick, c);
   }
   const out: { s: number; off: V3; p: V3 }[] = [];
   for (let s = 1.2; s < last - 1; s += 1 / 60) {
@@ -72,16 +73,32 @@ const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.ma
 /** The most the drawing moves a body from one picture to the next beyond its own way, m, and when. */
 const most = (f: ReturnType<typeof sits>) => f.reduce((top, x, i) => { const d = i ? apart(x.off, f[i - 1].off) : 0; return d > top.d ? { d, s: x.s } : top; }, { d: 0, s: 0 });
 
-for (const [name, layer] of [['a see-saw\'s low end', plankDown], ['a raft that rolls', raft]] as const) for (const late of [undefined, 20]) {
-  test(`${name}, ${late === undefined ? 'live' : 'looking back'}: sitting down and getting up are without a jump, wherever in a part they fall`, () => {
-    for (const by of [0, .1, .25, .4]) {
-      const f = sits(layer(), [{ name: 'souls:sit', start: 2 + by, contact: 2.5 + by }, { name: 'souls:rise', start: 5 + by, contact: 5.5 + by }], late), top = most(f);
+for (const [name, layer] of [['a see-saw\'s low end', plankDown], ['a raft that rolls', raft]] as const) for (const past of [false, true]) {
+  test(`${name}, ${past ? 'looking back' : 'live'}: sitting down and getting up are without a jump, wherever in a part they fall`, () => {
+    for (const by of [0, .1, .25, .4]) for (const handLate of [0, .05]) {
+      const f = sits(layer(), [{ name: 'souls:sit', start: 2 + by, contact: 2.6 + by }, { name: 'souls:rise', start: 5 + by, contact: 5.5 + by }], past, handLate), top = most(f);
       assert.ok(Math.max(...f.map((x) => Math.hypot(...x.off))) > .15, 'the thing does move whoever is in it');
-      assert.ok(top.d < .03, `${name} (+${by}): ${(top.d * 1000).toFixed(0)} mm between two pictures at ${top.s.toFixed(2)} s`);
+      assert.ok(top.d < (handLate ? .05 : .03), `${name} (+${by}, ${handLate} s late): ${(top.d * 1000).toFixed(0)} mm between two pictures at ${top.s.toFixed(2)} s`);
       for (const x of f) if (x.s < 2 + by || x.s > 5.6 + by) assert.ok(Math.hypot(...x.off) < 1e-9, `on its own feet at ${x.s.toFixed(2)} s`);
     }
   });
 }
+
+test('lying down is a way in too: no jump of the whole way, though its contact may not be known yet when a window is made', () => {
+  for (const past of [false, true]) for (const by of [0, .1, .25, .4]) { const top = most(sits(plankDown(), [{ name: 'souls:lie', start: 2 + by, contact: 2.9 + by }], past)); assert.ok(top.d < .13, `+${by}: ${(top.d * 1000).toFixed(0)} mm at ${top.s.toFixed(2)} s`); }
+});
+
+test('whoever moves over to another place of the thing they sit in stays in its motion all the while', () => {
+  const kind = 'eden:see_saw@1', body = (slot: number, s: number) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at: T0 + s * 1e6, parent: 'w.5', slot, pos: [0, 0, 0] });
+  const b = new V2Bridge({ rulesVersion: 'drawn-seat/1' }), layer = raft(), got = new Map<number, (typeof b.view.takes.chunks)[number]>(), S = T0 + 2e6, C = S + 600_000; let seen = 0;
+  b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: kind, entry: Buffer.from(JSON.stringify(seeSaw)) }, { ...world, id: 'w.5', kind, parent: 'w.0', origin: 'e_thing' }, body(1, 0)], removed: [] } } as never);
+  for (let n = 0; n < 10; n++) { const from = T0 + n * PART, to = from + PART, here = (t: number) => t >= from && t < to;
+    b.receive({ t: 'part', p: { number: n, from, to, removed: [], samples: [], moves: here(S) ? [{ body: 'b.7', name: 'souls:sit', target: 'w.5', run: 'over', start: S, ends: [C, C + 400_000] }] : [], nodes: here(C) ? [body(2, 2.6)] : [] } } as never);
+    for (const c of b.view.takes.chunks) if (!got.has(c.fromTick)) got.set(c.fromTick, c); }
+  for (let s = 1.6; s < 3.4; s += 1 / 60) { const tick = (T0 + s * 1e6) / TICK_US, c = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick)!, e = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * TICK_US / 1e6).entities[E], r = rideOf(e.state, e.p, T0 + s * 1e6);
+    assert.equal(r?.goes, 1, `at ${s.toFixed(2)} s`); assert.ok(layer.drawnMoveAt(r!.thing, r!.at)); seen += (e.state.seatMove as { kind?: string } | null)?.kind === 'sit' ? 1 : 0; }
+  assert.ok(seen > 30, 'under the record of a sit');
+});
 
 test('one broken off runs out from where it is: a rise back into the seat, a sit back onto the feet', () => {
   for (const cut of [5.1, 5.25, 5.45]) {
