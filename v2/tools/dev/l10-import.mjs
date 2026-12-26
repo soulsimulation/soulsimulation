@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
-const [client, file, port, template = 'empty'] = process.argv.slice(2), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const [client, file, port, template = 'pond-village'] = process.argv.slice(2), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function open(of, port) {
   const p = spawn('bash', ['v2/tools/dev/run.sh', '--copy', of, '--port', String(port), '--client', client], { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { out += d; });

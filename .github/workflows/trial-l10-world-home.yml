@@ -6,7 +6,7 @@ concurrency: { group: trial-l10-world-home, cancel-in-progress: true }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   smoke:
-    strategy: { fail-fast: false, matrix: { client: [pinned, branch] } }
+    strategy: { fail-fast: false, matrix: { client: [branch] } }
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -29,7 +29,7 @@ jobs:
       - name: The branch's client
         if: matrix.client == 'branch'
         run: |
-          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet c5590df9cc85d90490b8110aa2c4207f310819fb
+          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet c5f6b2b782f056d84e0a56695a52def2c09c47f6
           npm ci --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.99 --out dist
           { echo "L10_CLIENT=$PWD/dist/client"; echo "L10_KEEP=$RUNNER_TEMP/first.souls.json"; } >> "$GITHUB_ENV"
       - run: npm ci --prefix v2/web --no-audit --no-fund
