@@ -1,0 +1,61 @@
+// #11025: a ride drawn from its published entry turns with its seats: each rider keeps its own gondola or horse all the way round.
+//   node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/ride-parts.test.ts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
+import { MaterialLib } from '../gen-mesh/materials.ts';
+import { animate, hasMotion } from '../gen-mesh/motion.ts';
+import { kindDef } from './creator-kinds.ts';
+import { needsCar, rideFacts, ringTurn, turningParts } from './seat-turns.ts';
+
+type V3 = [number, number, number];
+type Entry = NonNullable<Parameters<typeof turningParts>[0]> & { kind: string; slots: Record<string, { at_mm: V3 }>; ride: { seats: string[] }; looks: { table: { do?: string; part?: string }[] } };
+const entry = (name: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/rides/${name}.json`, import.meta.url), 'utf8')) as Entry;
+const built = (e: Entry) => {
+  const def = kindDef(`${e.kind}@1220abcdef`, new TextEncoder().encode(JSON.stringify(e)))!.def;
+  const args = parseKitArgs((def.make as { args: Record<string, unknown> }).args); assert.ok(args.success);
+  return { def, obj: buildKit(args.data, { materials: new MaterialLib(), tint: (k, f) => (k && def.palette?.[k]) || f }) };
+};
+const seats = (e: Entry) => e.ride.seats.map((s) => e.slots[s].at_mm.map((v) => v / 1000) as V3);
+/** Where the world has the seats when the ring has gone round by `a`. */
+const round = (rests: V3[], axis: 'y' | 'z', a: number) => {
+  const hub = new THREE.Vector3(); for (const r of rests) hub.add(new THREE.Vector3(...r)); hub.divideScalar(rests.length);
+  return rests.map((r) => new THREE.Vector3(...r).sub(hub).applyAxisAngle(new THREE.Vector3(0, +(axis === 'y'), +(axis === 'z')), a).add(hub).toArray() as V3);
+};
+const step = (b: ReturnType<typeof built>, rests: V3[], now: V3[]) => {
+  b.obj.userData.seatTurn = ringTurn(rests, now) ?? undefined;
+  animate(b.obj, { id: 'ride', def: 'x', p: [0, 0, 0] } as never, b.def, 1e9, { y: 0, yaw: 0 }); b.obj.updateMatrixWorld(true);
+};
+
+test('#11025: a placed wheel\'s gondolas go all the way round under their riders and hang upright', () => {
+  const e = entry('big_wheel'), rests = seats(e), b = built(e);
+  assert.ok(hasMotion(b.def)); step(b, rests, rests);
+  const cars = b.obj.children.filter((o) => o.userData.role === 'gondola'), [wheel] = b.obj.children.filter((o) => o.userData.role === 'wheel'); assert.equal(cars.length, 16);
+  const under = rests.map((r) => cars.reduce((x, y) => (Math.hypot(x.position.x - r[0], x.position.y - r[1]) < Math.hypot(y.position.x - r[0], y.position.y - r[1]) ? x : y)));
+  assert.equal(new Set(under).size, 16, 'one gondola each'); const from = rests.map((r, i) => under[i].position.clone().sub(new THREE.Vector3(...r)));
+  for (let k = 0; k <= 48; k++) {
+    const a = k / 48 * Math.PI * 2, now = round(rests, 'z', a); step(b, rests, now);
+    now.forEach((p, i) => { assert.ok(under[i].position.clone().sub(new THREE.Vector3(...p)).distanceTo(from[i]) < 0.02, `seat ${i + 1} at step ${k}`); assert.equal(under[i].rotation.z, 0); });
+    assert.ok(Math.abs(Math.sin((wheel.rotation.z - a) / 2)) < 1e-3, `the wheel at step ${k}`);
+  }
+});
+
+test('#11025: a placed merry-go-round turns with its riders, past the quarter its table says', () => {
+  const e = entry('carousel'), rests = seats(e), b = built(e), [wheel] = b.obj.children.filter((o) => o.userData.role === 'wheel');
+  const mark = new THREE.Object3D(); mark.position.set(...rests[0]).sub(wheel.position); wheel.add(mark);
+  for (let k = 0; k <= 48; k++) {
+    const now = round(rests, 'y', k / 48 * Math.PI * 2); step(b, rests, now);
+    assert.ok(mark.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(...now[0])) < 0.01, `step ${k}`);
+  }
+});
+
+test('#11025: the page draws no second car where a ride has its own; a cable car keeps its cabins, and a ride with no turning part says so', () => {
+  const car = (e: Entry) => needsCar(rideFacts(e), Object.values(e.slots).map((s) => s.at_mm?.[1]).filter(Number.isFinite));
+  assert.deepEqual(['big_wheel', 'carousel', 'cable_car'].map((k) => car(entry(k))), [false, false, true]);
+  assert.equal(turningParts(entry('cable_car')), null);
+  // no gondola of its own, or a table that turns nothing: riders on a ring that turns over need a car, as before
+  const bare = entry('big_wheel'); bare.looks.table = bare.looks.table.filter((r) => r.part !== 'gondola'); assert.equal(car(bare), true);
+  const still = entry('big_wheel'); still.looks.table = []; assert.deepEqual([turningParts(still), car(still)], [null, true]);
+});

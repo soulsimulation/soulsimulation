@@ -161,10 +161,10 @@ test('#10093: a car is drawn only for a ride that does not have its riders in or
   assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car }, 'before the page has the entries, a car');
   setKindEntries(new Map(Object.entries(rides).map(([kind, e]) => [`test:${kind}`, new TextEncoder().encode(JSON.stringify(e))])));
   try {
-    // the cable car's cabins and the tram's seats leave the thing, which stays; a wheel would tip its riders out (one with hanging cars
-    // of its own has none drawn all the same: ride-carriers.ts hasOwnCars); the carousel's horses and the engine's cab have theirs.
+    // the cable car's cabins and the tram's seats leave the thing, which stays; the wheel's gondolas go round with
+    // their riders and hang upright (#11025); the carousel's horses and the engine's cab have theirs.
     // On the same page: that it had no entry a part ago is not remembered as "no ride"
-    assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: own, engine: own, tram: car });
+    assert.deepEqual(drawn(), { cable_car: car, big_wheel: own, carousel: own, engine: own, tram: car });
   } finally { setKindEntries(new Map()); }
 });
 
