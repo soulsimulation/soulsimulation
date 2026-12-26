@@ -418,7 +418,7 @@ async function sight([hx, hz], ground) {
   const A = facts.sight = { steps: [] }, step = (name, v) => { A.steps.push({ name, ...v }); save(); say(name, JSON.stringify(v).slice(0, 900)); };
   const g = (dx, dz) => `${+(hx + dx).toFixed(2)},${+(hz + dz).toFixed(2)}`, put = async (...w) => { const r = await god('place', ...w); if (!r.answer?.ok) step('not placed', { w: w.join(' '), a: r.answer ?? r.err.slice(-200) }); return r.answer?.names?.['1']; };
   const bench = await put('eden:bench', '--in', ground, '--at', g(0, 0)), table = await put('eden:table', '--in', ground, '--at', g(4, 0)), cup = await put('eden:crate', '--on', table) ?? await put('eden:coffee_mug', '--on', table);
-  const home = await put('eden:house', '--in', ground, '--at', g(-10, 0)), behind = await put('eden:crate', '--in', ground, '--at', g(-10, -9)), gone = await put('eden:stool', '--in', ground, '--at', g(2, 3));
+  const abode = await put('eden:house', '--in', ground, '--at', g(-10, 0)), behind = await put('eden:crate', '--in', ground, '--at', g(-10, -9)), gone = await put('eden:stool', '--in', ground, '--at', g(2, 3));
   const area = one((await god('name-place', 'Trial yard', '--rect', `${g(0, 0)},8,8`)).answer);
   function one(a) { return a?.names?.['1'] ?? a?.place?.id ?? a?.place; }
   let soul = null, seat = null;
@@ -427,7 +427,7 @@ async function sight([hx, hz], ground) {
     await seat.join(); await seat.cli('walk', g(-2, 5), '--wait');
     { const ns = (await god('describe')).answer?.nodes ?? [], who = ns.find((n) => n.soul || n.name === 'walker' || /soul/i.test(n.kind ?? '')); soul = who?.id ?? null; step('the Soul', { who, kinds: who ? undefined : [...new Set(ns.map((n) => n.kind))].slice(0, 40) }); }
   } catch (e) { step('no Soul', { e: String(e).slice(0, 300) }); }
-  step('placed', { bench, table, cup, home, behind, gone, area, soul }); await god('remove', gone);
+  step('placed', { bench, table, cup, abode, behind, gone, area, soul }); await god('remove', gone);
   // the pictures the helper's own browser makes: Playwright of this checkout
   const own = ['.', 'apps/web', 'tools', 'v2/web'].map((d) => join(process.cwd(), d)).find((d) => ['playwright', 'playwright-core', '@playwright/test'].some((n) => { try { return !!createRequire(join(d, 'noop.js')).resolve(n); } catch { return false; } }));
   env.SOULS_PLAYWRIGHT = own ?? '';
@@ -447,12 +447,12 @@ async function sight([hx, hz], ground) {
     await q.setContent(`<body style="margin:0"><img src="data:image/png;base64,${readFileSync(file).toString('base64')}" style="position:absolute;left:0;top:0">${Object.entries(spots ?? {}).filter(([, v]) => Array.isArray(v)).map(([id, [x, y]]) => `<div style="position:absolute;left:${x - 14}px;top:${y - 1}px;width:28px;height:2px;background:#f0f"></div><div style="position:absolute;left:${x - 1}px;top:${y - 14}px;width:2px;height:28px;background:#f0f"></div><b style="position:absolute;left:${x + 8}px;top:${y + 5}px;color:#f0f;font:12px sans-serif;text-shadow:0 0 3px #fff,0 0 3px #fff">${called[id] ?? id.slice(-6)}</b>`).join('')}`);
     await sleep(300); await q.screenshot({ path: join(out, `${n}.png`) }); await q.close(); };
   const pngSize = (f) => { const b = readFileSync(f); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
-  const called = { [bench]: 'bench', [table]: 'table', [cup]: 'on the table', [home]: 'house', [behind]: 'behind the house', [soul]: 'the Soul', [area]: 'the area', [gone]: 'gone' };
+  const called = { [bench]: 'bench', [table]: 'table', [cup]: 'on the table', [abode]: 'house', [behind]: 'behind the house', [soul]: 'the Soul', [area]: 'the area', [gone]: 'gone' };
   const look = async (n, m, ...more) => { const f = join(out, `${n}-helper.png`), r = await god('look', '--message', m.id, '--out', f, ...more), a = r.answer, v = a?.about?.view ?? m.about?.view, off = a?.camera?.eye && v ? [Math.hypot(...a.camera.eye.map((e, i) => e - v.from[i])), Math.hypot(...a.camera.target.map((e, i) => e - v.to[i]))].map((d) => +d.toFixed(2)) : null;
     step(`look: ${n}`, { ms: r.end - r.start, picture: !!a?.picture, kB: a?.picture && existsSync(f) ? Math.round(statSync(f).size / 1024) : 0, off, camera: a?.camera, in_picture: Object.fromEntries(Object.entries(a?.in_picture ?? {}).map(([id, w]) => [called[id] ?? id, w])), why: a?.why, words: a?.words ? Object.keys(a.words) : undefined, note: a?.note, code: a?.code, detail: a?.detail, err: a ? undefined : `${r.out}${r.err}`.slice(-600) });
     if (a?.picture && existsSync(f)) await marked(`${n}-marked`, f, a.in_picture); return a; };
   const screen = async (n) => { await shut(); await shot(page, join(out, `${n}-owner.png`)); };
-  const all = [bench, table, cup, home, behind, soul, area, gone].filter(Boolean);
+  const all = [bench, table, cup, abode, behind, soul, area, gone].filter(Boolean);
   // 1 to 3: a wide window, with the panel open as they write
   await fly(hx - 3, 0.5, hz, 20); await sleep(5000);
   const first = await tell('what is all this?', all); step('told', { about: first.m?.about }); await screen('1-wide'); await look('1-wide', first.m);
@@ -467,7 +467,7 @@ async function sight([hx, hz], ground) {
   if (phone?.m) { await screen('3-phone'); await look('3-phone', phone.m); await look('3-phone-tall', phone.m, '--size', '390x844'); }
   await page.setViewportSize({ width: 1280, height: 800 }); await sleep(1500);
   // 4: in a house, downstairs and upstairs
-  for (const [n, y] of [['4-downstairs', 1.2], ['5-upstairs', 4.2]]) { await fly(hx - 10, y, hz, 3.2); await sleep(4500); const t = await tell('in here', [home]); await screen(n); await look(n, t.m); }
+  for (const [n, y] of [['4-downstairs', 1.2], ['5-upstairs', 4.2]]) { await fly(hx - 10, y, hz, 9); await sleep(3000); await page.evaluate(([x, y, z]) => { const e = window.__soulsEntity; e.controls.target.set(x + 4.5, y - 0.4, z - 4); e.camera.position.set(x, y, z); e.controls.update?.(); }, [hx - 10, y + 0.4, hz]); await sleep(4500); const t = await tell('in here', [abode]); step(`stood: ${n}`, { c: t.c }); await screen(n); await look(n, t.m); }
   // 5: far from where the page opens, soon after and later
   const D = (await god('describe')).answer.nodes.filter((n) => n.parent === ground && Array.isArray(n.at) && /:(house|cottage|hall|tower|shop|barn|chapel|townhouse)/.test(n.kind)).map((n) => [Math.hypot(n.at[0] - hx, n.at[2] - hz), n]).sort((a, b) => b[0] - a[0])[0];
   if (D) { const [m, n] = D; called[n.id] = n.kind.split('@')[0]; await fly(n.at[0], n.at[1] + 2, n.at[2], 40); await sleep(9000); const t = await tell('that one far away', [n.id]); await screen('6-far'); step('how far', { m: Math.round(m), kind: n.kind.split('@')[0] }); await look('6-far', t.m);
@@ -487,7 +487,7 @@ async function sight([hx, hz], ground) {
   await look('8-no-page', click, '--page', Object.assign(new URL(world.page), { port: '9' }).href);
   const was = [env.SOULS_PLAYWRIGHT, env.PATH]; env.SOULS_PLAYWRIGHT = ''; env.PATH = '/usr/bin:/bin'; await look('8-no-browser', click); [env.SOULS_PLAYWRIGHT, env.PATH] = was;
   step('answered', { ok: (await god('ack', click.id, 'It is red now.', '--close', 'done')).answer?.ok }); await look('8-answered', click);
-  ear.kill(); await god('quit'); await sleep(2500); await look('8-program-anew', click); await look('8-open-one', first.m);
+  ear.kill(); await god('quit'); await sleep(2500); await look('8-program-anew', click); for (let k = 0; k < 6; k++) { const o = (await god('pending')).answer; if (JSON.stringify(o ?? '').includes(first.m.id)) { step('the open one is back', { asks: k + 1 }); break; } await sleep(2000); } await look('8-open-one', first.m);
   await seat?.stop?.().catch(() => {});
 }
 
