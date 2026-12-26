@@ -544,8 +544,8 @@ was found by the roads. Where none was found by the act's deadline, or within wh
 will do (parameter 2, µm, 8 m at most) is not refused for want of room at the point: it comes to the point where it can,
 else to the nearest place that near with room for it, and it leaves whatever stands or comes to stand there room to let
 everybody out and to drive off again. So two steered to one place both come there, also when they set off at the same moment.
-Only where a thing ends is kept for it, never what lies on its way. With no such place left the steer is refused
-`place-taken`. Without that parameter it is the point itself or a refusal. On its way it keeps the
+Only where a thing ends is kept for it, never what lies on its way. With no such place left, or no way to one, the steer
+is refused `place-taken`, naming the nearest place it can come to where a way was looked for. Without that parameter it is the point itself or a refusal. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for
 a way round, and after three of those is put down where it stands. No walker steps onto the ground it needs: whoever is
@@ -651,8 +651,12 @@ end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
 `most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
 from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 100000000 mm (100 km).
-Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
-keeps the words on the stand. A role with a place has its own distance rule.
+Once the body is farther away, or its client has been away for two minutes, the world takes the link down (a body whose
+walk to the thing ended a little farther off, beside whoever stood in its way, keeps it while it stands there) and
+keeps the words on the stand. When exactly one form lets go of that link without a step (its `who` is the link, its
+`steps` are empty and it unlinks it: a music stand's `stop`), the fields that form sets are set too, so a stand whose
+player has gone is silent and free. That form may do nothing else: one that also pays, makes or links something is not
+done by half, and nothing is set. With two such forms (a question is withdrawn, or marked answered) none is. A role with a place has its own distance rule.
 
 A link `from` `"thing"` ties this thing to another, and is this thing's own: it is made and taken down by this thing's
 forms, and `most` counts those it made. `clears` names fields of this thing that go back to their defaults in the same

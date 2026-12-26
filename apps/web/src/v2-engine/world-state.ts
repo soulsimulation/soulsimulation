@@ -24,7 +24,7 @@ import { GROUND_PALETTES } from '@souls/ground';
 type NodeLike = { id: string; kind: string; parent: string | null; origin?: string; sky?: Record<number, unknown>; fields?: Record<number, unknown>;
   tint?: [string, number][]; slot?: number | null; pos?: [number, number, number]; rot?: [number, number, number, number]; soul?: string | null; slots?: number[][];
   texts?: Record<number, string | null>; groundPalette?: string; tiles?: unknown; far?: unknown; gone?: true;
-  def?: string; params?: unknown; outline?: unknown; line?: unknown; lineWidth?: unknown };
+  def?: string; defines?: string; entry?: Uint8Array; params?: unknown; outline?: unknown; line?: unknown; lineWidth?: unknown };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 
 /** A content kind's state fields a look can read, by the entry's own name (`lit`, `on`, `open`, `fruit`): its field
@@ -426,12 +426,16 @@ export class WorldState {
   /** The layer's entity of each thing with a state or a new place, as the last look read it. */
   private readonly seen = new Map<string, EntityLike | undefined>();
 
+  /** #10974: the kinds this world defines itself, by their full names. */
+  private readonly own = new Set<string>();
   /** #10926: whoever sits where their thing is driven from, and that thing: it is drawn `driven`, its headlamps lit. */
   private readonly drivers = new Map<string, string>();
 
-  /** A thing's state as its fields have it (`thingState`), and whether somebody drives it, for one that is driven. */
+  /** A thing's state as its fields have it (`thingState`), and whether somebody drives it, for one that is driven. Of one drawn by
+   *  the world's own definition of its kind, its tint alone: its fields are read by that definition (creator-kinds.ts `look`), never
+   *  by the library's kind of the same short name: the two would set each other right without end. */
   private stateOf(n: NodeLike): Record<string, boolean | number | string> | null {
-    const s = thingState(n);
+    const tint = tintState(n.tint), s = n.def || !this.own.has(n.kind) ? thingState(n) : tint === undefined ? null : { tint };
     return wheelOf(n.kind) === null ? s : { ...s, driven: [...this.drivers.values()].includes(n.id) };
   }
   /** Body `id` sits where `thing` is driven from, or no longer in any such place: the things that changes are drawn so from `tick`. */
@@ -471,6 +475,7 @@ export class WorldState {
       const o = this.captured.get(id) ?? this.awaiting.get(id); // one that waits may go again before its turn
       if (!this.keeps(id)) this.remove(id, tick); else if (o) this.leaving.set(id, o);
     }
+    for (const n of c.nodes) if (n.defines && n.entry?.length) this.own.add(n.defines);
     let moves = false, wheel = false;
     const shifted: string[] = [], fresh: string[] = [], begun = this.nodes.size > 0;
     // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never

@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
 import { LOOKS } from './src/creatures/looks.ts';
 import { thingFront } from './src/camera/place-shot.ts';
+import { movedLook } from './src/v2-engine/moved-bodies.ts';
+import { hearLeftOut, loudCopy, marked, ofDrawing, withLeft } from './src/v2-engine/left-out.ts';
 import { strikesOf } from './src/gen-mesh/struck.ts';
 import { kindDef } from './src/v2-engine/creator-kinds.ts';
 import { rideFacts, turningParts } from './src/v2-engine/seat-turns.ts';
@@ -167,9 +169,43 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
   };
   const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
     turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
-    drive: (e) => typeof e.vehicle?.drive === 'string', grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact') };
+    drive: (e) => typeof e.vehicle?.drive === 'string', moved: (e) => movedLook(e.kind, new TextEncoder().encode(JSON.stringify(e))).size_mm, grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact') };
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
     for (const [name, ask] of Object.entries(readers)) if (JSON.stringify(ask(e)) !== JSON.stringify(ask(copy))) (lost[name] ??= []).push(e.kind); }
   assert.deepEqual(lost, {});
+  // and a field that was left out is not even asked for: what a reader would do with it may only show in a world
+  const gaps = [/^moved: looks\.model$/ /* only what roams has one: the test before */], asked = new Set<string>(), parse = JSON.parse;
+  for (const f of read) { const e = parse(readFileSync(f, 'utf8')) as Entry & Record<string, unknown>, copy = looks[e.kind]; if (!copy) continue;
+    const { left, ...rest } = withLeft(e, copy as unknown as Record<string, unknown>);
+    for (const [name, ask] of Object.entries(readers)) { const said = (field: string) => { if (!(name === 'drawn' && ofDrawing(field)) && !gaps.some((g) => g.test(`${name}: ${field}`))) asked.add(`${e.kind}: ${name} asks for ${field}`); };
+      const heard = loudCopy(rest, left as string[], said) as unknown as Entry;
+      if (name !== 'drawn' && name !== 'moved') { ask(heard); continue; }
+      JSON.parse = (t: string, r?: Parameters<typeof parse>[1]) => { const v = parse(t, r); return v?.format === 'souls-entry/1' ? loudCopy(v, left as string[], said) : v; }; // these two read its bytes themselves
+      try { ask(rest as unknown as Entry); } finally { JSON.parse = parse; } } }
+  assert.deepEqual([...asked].slice(0, 12), [], 'the build\'s copy has left out what these ask for (kindBounds)');
+});
+
+// A reader that is not asked above can miss a field unseen, as the boat's, the wheel's and the chime's did.
+test('whatever reads the build\'s copy of an entry is among the readers asked above', () => {
+  const src = new URL('./src/', import.meta.url), found: Record<string, number> = {};
+  for (const f of readdirSync(src, { recursive: true }) as string[]) { if (!/(?<!\.test)\.tsx?$/.test(f)) continue;
+    const n = readFileSync(new URL(f, src), 'utf8').match(/\bkindEntry\(/g)?.length; if (n) found[f] = n; }
+  assert.deepEqual(found, { 'LiveWorld.tsx': 1 /* front */, 'camera/world-facts.ts': 2 /* tune, strikes */, 'v2-engine/bridge.ts': 4 /* contacts and grips, ride, drive, moved */, 'v2-engine/creator-kinds.ts': 1 /* drawn */, 'v2-engine/struck-then.ts': 1 /* strikes */ },
+    'a new one goes into `readers` of the test above, then here');
+});
+
+test('a development build says which field its copy has left out, and the shipped one has none of it', async () => {
+  const built = (mode: string) => { const plugin = kindBounds(), out = new Map<string, string>(), context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { out.set(a.name, a.source); return a.name; } };
+    (plugin.configResolved as (c: { command: string; mode: string }) => void)({ command: 'build', mode }); (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+    return JSON.parse(out.get('kind-looks.json')!) as Record<string, Record<string, unknown>>; };
+  assert.ok(Object.values(built('production')).every((e) => !('left' in e)));
+  const wheel = built('development')['eden:big_wheel'], said: string[] = [], parse = JSON.parse;
+  const bytes = marked(new Map([['eden:big_wheel', new TextEncoder().encode(JSON.stringify(wheel))]])).get('eden:big_wheel')!;
+  try {
+    hearLeftOut((l) => { said.push(l); }); const e = JSON.parse(new TextDecoder().decode(bytes)) as { ride: Record<string, unknown>; howtos?: unknown };
+    void e.ride.ground; void e.ride.seats; void e.ride.seats; void e.howtos; await Promise.resolve();
+    assert.deepEqual(said.map((l) => l.split(' is read')[0]), ['eden:big_wheel: "ride.seats"', 'eden:big_wheel: "howtos"']);
+    kindDef('eden:big_wheel@00000000000000000001', bytes); await Promise.resolve(); assert.equal(said.length, 2, `the drawing does without: ${said.slice(2)}`);
+  } finally { JSON.parse = parse; }
 });
