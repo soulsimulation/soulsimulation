@@ -4,7 +4,8 @@
 //!
 //! - **`carrier:steer`** from the drive seat, parameter 1 a point on the ground as for a boat. Its way is searched off
 //!   the clock ([`DriveAsk`], [`sim::courses::driven::Search`]) and is one it has room for and that is level enough, all
-//!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place a way was found to. Asked under way, it brakes
+//!   along. None: `no-way-for-its-size`, nothing moved, and the nearest place a way was found to; at a point with no room
+//!   for it that is said before any way is looked for ([`way::Stand`]). Asked under way, it brakes
 //!   first and goes on from where it stands. Asked within [`ON_FROM`] of the end of its way, for a place onward of that end,
 //!   it goes on there without a stand: the way is searched from that end while it goes, and laid on to its course
 //!   ([`way::join`]). One that comes back too late for that is as any asked under way, and one asked so late that it comes
@@ -2057,6 +2058,22 @@ impl Engine {
                     ),
                 )
             }
+            Found::Full(near) => {
+                let size = [0, 1].map(|k| driven.make.half[k] * 2);
+                refusal(
+                    "no-way-for-its-size",
+                    format!(
+                        "{} ({:.1} m by {:.1} m) has no room at ({:.1}, {:.1}) m, whichever way it faces; next: carrier:steer to the nearest place that has, if it can come to ({:.1}, {:.1}) m",
+                        show(id),
+                        m(size[0]),
+                        m(size[1]),
+                        m(to[0]),
+                        m(to[1]),
+                        m(near[0]),
+                        m(near[1]),
+                    ),
+                )
+            }
             Found::None(near) => {
                 let size = [0, 1].map(|k| driven.make.half[k] * 2);
                 let next = near.map_or_else(
@@ -2246,10 +2263,11 @@ impl Road {
     }
 
     /// A way for thing `id` is to be searched, for the steer `intent` or for the world itself.
-    fn ask(&mut self, thing: Id, intent: Option<Id>, (from, to): (Pose, Xz), seek: Search) {
+    fn ask(&mut self, thing: Id, intent: Option<Id>, (from, to): (Pose, Xz), mut seek: Search) {
         let over = Arc::new(AtomicBool::new(false));
         if let Some(intent) = intent {
             self.searched.insert(intent, (thing, over.clone()));
+            seek = seek.asks_room();
         }
         self.asked.push(DriveAsk {
             thing,
