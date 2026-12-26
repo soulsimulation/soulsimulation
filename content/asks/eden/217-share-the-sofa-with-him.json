@@ -1,1 +1,0 @@
-{"format":"souls-ask/1","n":217,"group":"with-others","words":"share the sofa with him","obvious":3,"things":{"him":"eden:humanoid","sofa":"eden:sofa"},"chain":[{"this":"me","form":"sit_down","args":{"spot":"sofa"}}]}

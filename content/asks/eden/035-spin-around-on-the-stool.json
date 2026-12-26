@@ -1,1 +1,0 @@
-{"format":"souls-ask/1","n":35,"group":"object","words":"spin around on the stool","obvious":2,"things":{"stool":"eden:stool"},"chain":[{"this":"me","form":"sit_down","args":{"spot":"stool"}},{"this":"stool","form":"spin"}]}

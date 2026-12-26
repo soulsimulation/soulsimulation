@@ -1,1 +1,0 @@
-{"format":"souls-ask/1","n":79,"group":"object","words":"sink into the armchair and relax","obvious":3,"things":{"armchair":"eden:armchair"},"chain":[{"this":"me","form":"sit_down","args":{"spot":"armchair"}},{"this":"me","form":"slump"}]}

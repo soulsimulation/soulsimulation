@@ -1,1 +1,0 @@
-{"format":"souls-ask/1","n":169,"group":"getting-around","words":"go for a walk","obvious":3,"things":{"path":"eden:footpath"},"chain":[{"this":"me","form":"go_to","args":{"place":"path"}}]}

@@ -1,1 +1,0 @@
-{"format":"souls-ask/1","n":6,"group":"object","words":"lock the door","obvious":1,"things":{"door":"eden:door"},"given":{"door":{"open":1}},"chain":[{"this":"door","form":"close"},{"this":"door","form":"lock"}]}
