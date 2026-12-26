@@ -3326,6 +3326,21 @@ fn said(name: &str, detail: &str) -> Option<String> {
     Some(format!("{}{step}", why[..cut].trim_end()))
 }
 
+/// A refusal whose words are `words`, in its `parts` when those still say them: its `detail` cut so that the world's own
+/// step stays whole, and `told`, the parts as the answer's field 13.
+fn in_parts(
+    parts: Option<Box<replica::intents::Said>>,
+    words: &str,
+    detail: &mut Option<String>,
+    told: &mut Option<Box<replica::intents::Said>>,
+) {
+    let Some(parts) = parts.filter(|p| p.words() == words) else {
+        return;
+    };
+    *detail = parts.detail();
+    *told = Some(parts);
+}
+
 /// A carried slot is absent from the ordinary edit overlap guard. A
 /// material write may change what lies below a lowering, but it cannot
 /// create a solid through the last pose the crew still occupies.
@@ -4206,6 +4221,7 @@ impl Clock {
             detail,
             changed,
             next,
+            said: parts,
             ..
         } = answer
         else {
@@ -4230,7 +4246,11 @@ impl Clock {
         let kept = next
             .as_deref()
             .is_some_and(|n| self.closed.step_names_hidden(tree, n, *soul));
-        if words.is_none() && !kept && !changed.iter().any(|id| hidden(*id)) {
+        // The parts may say more than the cut words do: one that names such a thing leaves the answer without them.
+        let apart = parts.as_deref().is_some_and(|p| {
+            crate::closed::unsaid(tree, &self.containers, &p.words(), given, &hidden).is_some()
+        });
+        if words.is_none() && !kept && !apart && !changed.iter().any(|id| hidden(*id)) {
             return None;
         }
         let mut out = answer.clone();
@@ -4238,9 +4258,13 @@ impl Clock {
             detail,
             changed,
             next,
+            said: parts,
             ..
         } = &mut out
         {
+            if apart || words.is_some() {
+                *parts = None;
+            }
             if kept {
                 *next = None;
             }
@@ -4289,6 +4313,7 @@ impl Clock {
             detail: said(reason, ""),
             stand: None,
             next: None,
+            said: None,
         }
     }
 
@@ -4304,6 +4329,7 @@ impl Clock {
             detail: said(r.name, &r.detail),
             stand: None,
             next: None,
+            said: None,
         }
     }
 
@@ -4316,8 +4342,12 @@ impl Clock {
         let tree = self.replica.tree();
         let Some(p) = &t.place else {
             let mut a = self.refused(actor, sequence, &t.refusal);
-            if let Answer::Refused { next, .. } = &mut a {
+            if let Answer::Refused {
+                detail, next, said, ..
+            } = &mut a
+            {
                 next.clone_from(&t.next);
+                in_parts(t.said.clone(), &t.refusal.detail, detail, said);
             }
             return a;
         };
@@ -4333,6 +4363,7 @@ impl Clock {
             detail: said(t.refusal.name, words),
             stand: tell.then_some(p.stand),
             next: None,
+            said: None,
         }
     }
 
@@ -4348,6 +4379,7 @@ impl Clock {
             detail: said(r.name, &r.detail),
             stand: None,
             next: None,
+            said: None,
         }
     }
 
@@ -8677,7 +8709,7 @@ impl Clock {
             }
             for (act, how) in acts {
                 self.role_parts.2.ended(act, how == "done", now);
-                self.form_ended(act, how, None, None, None, now);
+                self.form_ended(act, how, None, None, Default::default(), now);
             }
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
@@ -10784,14 +10816,21 @@ impl Clock {
             };
             match r {
                 Ok(sim::forms::Asked::Applied(_)) => {
-                    self.form_ended(id, "done".into(), None, None, None, now)
+                    self.form_ended(id, "done".into(), None, None, Default::default(), now)
                 }
                 Ok(sim::forms::Asked::Started(run)) => self.form_started(id, run, now),
                 Ok(_) => {}
                 // A list whose last alternatives cannot start ends as the run before them would have (#8276).
                 Err(r) if again => {
                     let r = r.words_only();
-                    self.form_ended(id, r.name.to_owned(), Some(r.detail), None, None, now)
+                    self.form_ended(
+                        id,
+                        r.name.to_owned(),
+                        Some(r.detail),
+                        None,
+                        Default::default(),
+                        now,
+                    )
                 }
                 Err(r) => self.end(id, |c| c.told(actor, sequence, body, &r)),
             }
@@ -11164,8 +11203,8 @@ impl Clock {
             }
             // #8833: no step of a form names its place as a fact yet (a hand move out of reach, a swing: the
             // follow-up's); the answer is ready for the one that does.
-            let next = self.forms.next_step(id);
-            self.form_ended(id, how, why, None, next, now);
+            let stated = self.forms.stated(id);
+            self.form_ended(id, how, why, None, stated, now);
         }
         // An act that waited on its body's posture step gets its run's deadline and progress answer as it starts.
         for (id, run) in self.forms.started_late() {
@@ -11553,14 +11592,14 @@ impl Clock {
     /// #8122: a done one's entry says which act it was and at what thing (fields 12 and 13), or neither.
     /// #8833: `place` is the place to stand `why` names, when the step that refused named one: answered as
     /// [`Clock::told`] answers an engine act's, the fact beside the words or neither. #9480: `step` is the step `why`
-    /// names last, as a fact.
+    /// names last, as a fact, and `parts` those words in their parts.
     fn form_ended(
         &mut self,
         id: Id,
         how: String,
         why: Option<String>,
         place: Option<Box<replica::effects::Place>>,
-        step: Option<Box<replica::intents::NextStep>>,
+        (step, parts): sim::forms::Stated,
         now: Micros,
     ) {
         // #8122: which act it was and at what thing, when all of it is everyone's; an act not done changed nothing to
@@ -11597,6 +11636,7 @@ impl Clock {
                     detail,
                     stand,
                     next,
+                    said: told,
                     ..
                 } = &mut a
                 {
@@ -11610,6 +11650,7 @@ impl Clock {
                     *detail = said(&how, words.unwrap_or_default());
                     *stand = tell.map(|p| p.stand);
                     *next = step;
+                    in_parts(parts, words.unwrap_or_default(), detail, told);
                 }
                 a
             });
