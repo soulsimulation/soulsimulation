@@ -158,8 +158,7 @@ impl Kept {
         for (basis, surfaces, buildings) in &self.sizes {
             let (size, room) = (basis.size, basis.room);
             let versions = Versions::default();
-            let whole =
-                Town::assemble_for(&self.tree, self.ground, &versions, size, 1, room)?;
+            let whole = Town::assemble_for(&self.tree, self.ground, &versions, size, 1, room)?;
             let (_, whole_surfaces, whole_buildings, whole_basis, _) = whole;
             let ground = self.ground;
             let t = Parts {

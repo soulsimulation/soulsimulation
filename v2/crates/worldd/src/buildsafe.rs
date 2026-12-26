@@ -2167,8 +2167,14 @@ mod checker_town_tests {
             .unwrap();
         town.tree = tree;
         let line = crate::town_compare::said(&town.kept(), 2).expect("a line");
-        assert!(line.starts_with("worldd: edit-check.town-differs: "), "{line}");
-        assert!(line.contains(" from the ground built whole, after 2 parts, "), "{line}");
+        assert!(
+            line.starts_with("worldd: edit-check.town-differs: "),
+            "{line}"
+        );
+        assert!(
+            line.contains(" from the ground built whole, after 2 parts, "),
+            "{line}"
+        );
         assert!(!line.contains('\n'), "{line}");
     }
 

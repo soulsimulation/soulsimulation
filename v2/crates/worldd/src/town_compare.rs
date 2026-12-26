@@ -84,6 +84,7 @@ impl Default for Looks {
 impl Looks {
     /// The checker's thread, with nothing to do: begins a look at `town`, on which `parts` parts have been put, when
     /// one is due.
+    #[allow(clippy::disallowed_methods)] // As in `default`.
     pub fn idle(&mut self, town: &Town, parts: u64) {
         if self.out.load(Ordering::Acquire) || !self.when.due(self.from.elapsed(), parts) {
             return;
@@ -155,7 +156,10 @@ mod tests {
         for t in 4_336..11_535 {
             assert!(!w.due(s(t), t), "loads put down each second, at {t}");
         }
-        assert!(w.due(s(11_535), 11_535), "not waited for longer than two hours");
+        assert!(
+            w.due(s(11_535), 11_535),
+            "not waited for longer than two hours"
+        );
         assert!(!When::new(Duration::ZERO).due(s(9_000), 5), "switched off");
     }
 }

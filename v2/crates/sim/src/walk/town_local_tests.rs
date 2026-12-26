@@ -2529,7 +2529,9 @@ fn some_of_each_sort(t: &Town, draw: &mut dyn FnMut(i64) -> i64) -> Vec<(Id, Vec
     const OF_EACH: usize = 9;
     let gh = t.tree.handle(t.ground).unwrap();
     let terrain = t.basis.open.terrain.clone();
-    let mut sorts: BTreeMap<&str, Vec<(Id, Vec<[i64; 2]>)>> = BTreeMap::new();
+    // Each thing with the corners it has (µm).
+    type Cornered = (Id, Vec<[i64; 2]>);
+    let mut sorts: BTreeMap<&str, Vec<Cornered>> = BTreeMap::new();
     for &c in t.tree.children(gh).unwrap() {
         let n = t.tree.node(c).unwrap();
         let Ok(s) = crate::ground::Scene::of_child(&t.tree, gh, c, terrain.as_deref()) else {
@@ -2538,7 +2540,7 @@ fn some_of_each_sort(t: &Town, draw: &mut dyn FnMut(i64) -> i64) -> Vec<(Id, Vec
         let rings = |all: &[crate::ground::scene::Surface]| -> Vec<[i64; 2]> {
             all.iter().flat_map(|s| s.ring.clone()).collect()
         };
-        let place = n.place().map(|p| [p.position.x / 1000, p.position.z / 1000]);
+        let place = n.place().map(|p| [p.position.x, p.position.z]);
         let (sort, at) = if let Some(w) = s.waters.first() {
             ("water", [w.ring.clone(), w.line.clone()].concat())
         } else if !s.areas.is_empty() {
@@ -2562,7 +2564,7 @@ fn some_of_each_sort(t: &Town, draw: &mut dyn FnMut(i64) -> i64) -> Vec<(Id, Vec
         for _ in 0..OF_EACH.min(of) {
             let (id, at) = all.swap_remove(draw(all.len() as i64) as usize);
             let [x, z] = at[draw(at.len() as i64) as usize];
-            some.push((id, Vec3::new(x * 1000, 0, z * 1000)));
+            some.push((id, Vec3::new(x, 0, z)));
         }
         println!("{sort}: {} of {of}", OF_EACH.min(of));
     }
@@ -2916,8 +2918,14 @@ fn a_part_not_renewed_shows_against_the_ground_built_whole() {
     assert_eq!(t.kept().differences(), Ok(Vec::new()));
     t.tree = before;
     let found = t.kept().differences().expect("the ground");
-    assert!(found.iter().any(|d| d.starts_with("Standard: square ")), "{found:?}");
-    assert!(found.iter().any(|d| d.starts_with("Giant: square ")), "{found:?}");
+    assert!(
+        found.iter().any(|d| d.starts_with("Standard: square ")),
+        "{found:?}"
+    );
+    assert!(
+        found.iter().any(|d| d.starts_with("Giant: square ")),
+        "{found:?}"
+    );
 }
 
 /// `WORLD_FACTS` names the exported worlds, comma-separated (without it, those the full checks export: `COVER_FACTS`,
