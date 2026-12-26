@@ -6778,10 +6778,10 @@ impl Engine {
         )?;
         // Each of `hands`, in their order: its place, how far that is from the part's own line, and its size.
         let mut to = Vec::new();
+        let held = held_from(world, &spec, &stations, |k| who[k].0).ok_or_else(invalid_station)?;
         for (k, &(size, feet, _)) in who.iter().enumerate().skip(who.len() - hands.len()) {
-            let station = stations.iter().find(|s| s.0 == k);
-            let p = station.ok_or_else(invalid_station)?.1;
-            let (own, p) = held_from(world, &spec, size, p).ok_or_else(invalid_station)?;
+            let station = held.iter().find(|s| s.0 == k);
+            let &(_, own, p) = station.ok_or_else(invalid_station)?;
             let point = Vec3::new(p.x, feet.y, p.z);
             check_delta(feet, point)?;
             let face =
@@ -8069,10 +8069,10 @@ mod station_tests {
             .collect()
     }
 
-    /// #9142: the one of two at one side of a standing part who stands behind the other keeps off it by both bodies'
-    /// room, and reaches the part from there: from where a holder stands, not from as far out as a lifter walks.
+    /// #9142: the second at a side of a standing part is sent to where it has room beside the first and reaches the part.
+    /// From as far out as a lifter walks it would not.
     #[test]
-    fn i9142_the_second_at_a_side_of_a_standing_part_reaches_it_past_the_first() {
+    fn i9142_the_second_at_a_side_of_a_standing_part_has_room_and_reaches_it() {
         use sim::activity::carry::{GRIP_REACH, raise};
         let size = replica::kinds::sizes::Size::Standard;
         let spec = Spec {
@@ -8082,18 +8082,24 @@ mod station_tests {
             crew: 4,
             symmetric: true,
         };
-        let world = sim::ground::scene::Xform::IDENTITY;
-        for side in [-1, 1] {
-            let lifts = spec.half_width + raise::Raise::side_for(size);
-            let to = Vec3::new(side * lifts, 0, raise::FILE);
-            let (own, near) = held_from(world, &spec, size, to).unwrap();
-            assert_eq!((own, near.z), (to, raise::FILE));
-            // Two bodies' room and the walk's slack from the one on the base line.
-            let past = size.apart_mm(size) * 1000 + sim::spots::WAY_SLACK;
-            let post = Vec3::new(side * spec.half_width, 0, 0);
-            let reach = |x: i64| apart(Vec3::new(x, 0, past), post);
-            assert!(reach(near.x) <= GRIP_REACH, "{}", reach(near.x));
-            assert!(reach(to.x) > GRIP_REACH, "{}", reach(to.x));
+        let lifts = spec.half_width + raise::Raise::side_for(size);
+        for way in [-1, 1] {
+            let at = |side: i64, along: i64| Vec3::new(side * lifts, 0, way * along);
+            let far = raise::FILE;
+            let places = [(2, at(1, far)), (0, at(-1, 0)), (3, at(-1, far)), (1, at(1, 0))];
+            let world = sim::ground::scene::Xform::IDENTITY;
+            let held = held_from(world, &spec, &places, |_| size).unwrap();
+            assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), [2, 0, 3, 1]);
+            let room = size.apart_mm(size) * 1000 + sim::spots::WAY_SLACK;
+            for (second, first) in [(0, 3), (2, 1)] {
+                let (_, own, on) = held[second];
+                assert_eq!((own, on.z), (on, way * room));
+                assert_eq!((held[first].1.z, held[first].1.x), (0, on.x));
+                let post = Vec3::new(on.x.signum() * spec.half_width, 0, 0);
+                assert!(apart(on, post) <= GRIP_REACH, "{}", apart(on, post));
+                let out = Vec3::new(on.x.signum() * lifts, 0, on.z);
+                assert!(apart(out, post) > GRIP_REACH, "{}", apart(out, post));
+            }
         }
     }
 
@@ -10431,19 +10437,31 @@ enum ApproachWalk {
     Passage(crate::assembly::Walk, Refusal),
 }
 
-/// #9142: where one of class `size` holds the standing part at `world` from, for `p`, its place as the part is laid
-/// down: `p` in the part's own frame, and on the ground as far off the part's plane, but no farther out than a holder
-/// stands.
+/// #9142: where each of a crew holds the standing part at `world` from, for its place among `places` as the part is laid
+/// down, by its number and its class (`size`): in the part's own frame, and on the ground. No farther out than a holder
+/// stands, and the second at a side as far along from the first as both their bodies need: nearer it would never come, and
+/// from farther out it would not reach the part past the other.
 fn held_from(
     world: sim::ground::scene::Xform,
     spec: &Spec,
-    size: replica::kinds::sizes::Size,
-    p: Vec3,
-) -> Option<(Vec3, Vec3)> {
-    let own = super::holding_stance::inverse(world, p)?;
-    let out = spec.half_width + grips::HOLD_STAND + size.reach_more_mm() * 1000;
-    let near = world.point(Vec3::new(own.x.signum() * out, 0, own.z)).ok()?;
-    Some((own, near))
+    places: &[(usize, Vec3)],
+    size: impl Fn(usize) -> replica::kinds::sizes::Size,
+) -> Option<Vec<(usize, Vec3, Vec3)>> {
+    let own = |(k, p): &(usize, Vec3)| Some((*k, super::holding_stance::inverse(world, *p)?));
+    let own: Vec<(usize, Vec3)> = places.iter().map(own).collect::<Option<_>>()?;
+    let held = |&(k, p): &(usize, Vec3)| {
+        let first = own.iter().filter(|(o, q)| {
+            *o != k && q.x.signum() == p.x.signum() && q.z.abs() < p.z.abs()
+        });
+        let past = first.map(|(o, q)| {
+            q.z.abs() + size(k).apart_mm(size(*o)) * 1000 + sim::spots::WAY_SLACK
+        });
+        let along = past.fold(p.z.abs(), i64::max);
+        let out = spec.half_width + grips::HOLD_STAND + size(k).reach_more_mm() * 1000;
+        let at = Vec3::new(p.x.signum() * out, 0, p.z.signum() * along);
+        Some((k, at, world.point(at).ok()?))
+    };
+    own.iter().map(held).collect()
 }
 
 /// #9142: who takes a standing part down together, each with whether its hands are on it: those who hold it, then the
@@ -11006,26 +11024,11 @@ impl Engine {
                 .collect::<R<Vec<_>>>()?;
             let mut places =
                 raise::down_stations((spec, &grips), (part, at.pos, at.rot), way, &who)?;
-            // #9142: with two at a side, as near its ends as its holders stand: the one behind keeps off the one on the
-            // base line, and would not reach the part from farther out as well.
+            // #9142: with two at a side, where they hold it from until it turns.
             if places.len() > 2 {
-                for (k, p) in &mut places {
-                    let near = held_from(at, &spec, who[*k].0, *p).ok_or_else(stale)?.1;
+                let held = held_from(at, &spec, &places, |k| who[k].0).ok_or_else(stale)?;
+                for ((_, p), (.., near)) in places.iter_mut().zip(held) {
                     *p = Vec3::new(near.x, p.y, near.z);
-                }
-                // One who held it from in front of its face stands where it comes down.
-                let astride = |p: Vec3| {
-                    let own = super::holding_stance::inverse(at, p);
-                    own.is_none_or(|own| own.x.abs() < spec.half_width)
-                };
-                if let Some(k) = (0..who.len()).find(|&k| astride(who[k].1)) {
-                    let why = format!(
-                        "{} stands in front of {}; next: it goes to its end",
-                        show(hands[k].body),
-                        show(part)
-                    );
-                    refused.push((refusal("part.grip-out-of-reach", why), places));
-                    continue;
                 }
             }
             // Either of two may ask; of more, the one at the lead's place.
