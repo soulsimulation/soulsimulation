@@ -7,10 +7,11 @@ import { armTo, setWorldQuat, type Arm } from './rig.ts';
 /** A way in the body's frame: ahead, up and to the hand's own side. */
 export type Way = readonly [number, number, number];
 /** The place, m, from the head's bone, from the middle between the shoulders (`chest`: how high and how deep a chest is follows them on every
- *  visitor, and not the torso's bone) or from the hips. `out`: the elbow goes out to the side and not down. */
-export const OWN_HAND: Record<OwnPlace, { on: 'head' | 'chest' | 'hips'; at: Way; fingers: Way; faces: Way; out?: 1 }> = {
-  brow: { on: 'head', at: [0.05, 0.075, 0.176], fingers: [0.45, 0.41, -0.66], faces: [-0.64, -0.45, -0.41], out: 1 },
-  mouth: { on: 'head', at: [0.123, 0.004, 0.04], fingers: [-0.2, 0.25, -0.94], faces: [-0.48, 0, 0.42] },
+ *  visitor, and not the torso's bone) or from the hips. `out`: the elbow goes out to the side and not down.
+ *  `round`: how far the way there bows forward in its middle, m: straight up from the hip to the head it would go through the shoulder. */
+export const OWN_HAND: Record<OwnPlace, { on: 'head' | 'chest' | 'hips'; at: Way; fingers: Way; faces: Way; out?: 1; round?: number }> = {
+  brow: { on: 'head', at: [0.05, 0.075, 0.176], fingers: [0.45, 0.41, -0.66], faces: [-0.64, -0.45, -0.41], out: 1, round: 0.2 },
+  mouth: { on: 'head', at: [0.123, 0.004, 0.04], fingers: [-0.2, 0.25, -0.94], faces: [-0.48, 0, 0.42], round: 0.1 },
   heart: { on: 'chest', at: [0.118, -0.09, 0.02], fingers: [-0.1, 0.29, -1.16], faces: [-0.99, 0.1, -0.2] },
   hip: { on: 'hips', at: [0, 0.176, 0.155], fingers: [0.58, -0.42, -0.46], faces: [-0.4, -0.1, -1.05], out: 1 },
 };

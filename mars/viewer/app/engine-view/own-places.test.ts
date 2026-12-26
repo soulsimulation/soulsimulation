@@ -117,6 +117,12 @@ test('on each visitor the hand lies flat on the place, also bowed and leant, and
             if (place === 'hip') assert(over > .1 && middle > .06, `${name}: ${side} hand ${over.toFixed(3)} m over the hips, ${middle.toFixed(3)} m from the middle`);
           }
         }
+        // the way there and back is one smooth one: the elbow never flips over at the shoulder, which the straight way to the brow goes through
+        for (const place of OWN_LIMITS.places) for (const side of ['L', 'R']) {
+          const at = Array.from({ length: 108 }, (_, n) => draw(place, .1 + n / 60).getObjectByName('Middle4' + side)!.getWorldPosition(new THREE.Vector3()));
+          const jerk = Math.max(...at.slice(2).map((p, n) => p.clone().sub(at[n + 1]).distanceTo(at[n + 1].clone().sub(at[n]))));
+          assert(jerk < .012, `${name}: ${place}, ${side}: ${Math.round(jerk * 1000)} mm of change from one frame to the next`);
+        }
         for (let s = 0; s <= 2; s += .05) {
           const body = draw('brow', s), head = body.getObjectByName('Head')!.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, .1, 0));
           for (const side of ['L', 'R']) assert(body.getObjectByName('Wrist' + side)!.getWorldPosition(new THREE.Vector3()).distanceTo(head) > .12, `${name}: ${side} at ${s.toFixed(2)} s`);
