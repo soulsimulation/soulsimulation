@@ -52,3 +52,11 @@ test('without a viewer (a shot) every look starts at once', async (t) => {
   m.sync(c.records, c.entities); await settle();
   assert.equal(k.started.length, 30);
 });
+test('held on a phone: one look all the same, of whom the page shows, else the nearest; then two at a time', async (t) => {
+  const c = crowd(12), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => assert.fail('no look failed'));
+  m.held = true; m.atOnce = 2; m.viewer = viewer(null); const frame = async () => { m.sync(c.records, c.entities); await settle(); };
+  await frame(); assert.deepEqual(k.started, [], 'nothing before its time');
+  m.first = true; await frame(); await frame(); assert.deepEqual(k.started, ['s0'], 'the nearest, alone');
+  m.viewer = viewer('s9'); await frame(); assert.deepEqual(k.started, ['s0', 's9'], 'whom the page shows does not wait for it');
+  for (const f of k.done.values()) f(); await settle(); m.held = false; await frame(); await frame(); assert.deepEqual(k.started.slice(2), ['s1', 's2'], 'then two at a time');
+});
