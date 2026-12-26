@@ -1,0 +1,139 @@
+//! #11232: a creator turns a thing that goes from stop to stop by itself, where it stands: it is read anew, as one that is
+//! moved. Turned round it has its stops on the side nobody gets off to, and says why it runs no line; turned back, or that
+//! undone, it goes on. Before, only where it stood was looked at, and it kept its line, or its refusal, from before.
+use super::*;
+
+/// The creator turns `thing` to `yaw`, mdeg, where it stands.
+fn turns(l: &Line, seq: u64, thing: Id, yaw: i64) {
+    let at = Spot {
+        slot: None,
+        position: where_is(&l.w, thing).2,
+        orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+        support: Support::Surface {
+            surface: l.w.ground,
+            height: 0,
+        },
+    };
+    let node = Ref::Node(thing);
+    l.edit(seq, Op::Move { node, at });
+}
+
+/// What the line says a while after an edit, and whether it is on a course.
+fn then(l: &Line, what: &str) -> (Option<String>, bool) {
+    pass(&l.w, Duration::from_secs(3));
+    let fault = l.says().fault.map(|(name, _)| name.as_str().to_owned());
+    let goes = l.course().is_some();
+    println!("#11232 {what}: {fault:?}, on a course: {goes}");
+    (fault, goes)
+}
+
+#[test]
+fn i11232_one_turned_where_it_stands_is_read_anew() {
+    let l = seeded("i11232-line", &ALL);
+    let (_server, _) = l.serve(&[]);
+    l.at("stop_1");
+    let refused = (Some("line-few-stops".to_owned()), false);
+    // At its first stop it faces along its way, 180 degrees.
+    turns(&l, 1, l.bus, 0);
+    let round = then(&l, "turned round");
+    let got = member_bay::undo_from(&l.w, &l.socket, l.author, 30);
+    assert_eq!(got.kind, 1, "its turn undone: {got:?}");
+    let undone = then(&l, "its turn undone");
+    l.at("stop_2");
+    l.at("stop_1");
+    turns(&l, 60, l.bus, 0);
+    let again = then(&l, "turned round again");
+    turns(&l, 90, l.bus, 180_000);
+    let back = then(&l, "turned back");
+    assert_eq!(
+        [round, undone, again, back],
+        [
+            refused.clone(),
+            (None, true),
+            refused,
+            (None, true)
+        ],
+        "turned round, that undone, turned round again and turned back"
+    );
+    l.at("stop_2");
+}
+
+/// Something else in the world is moved while the line stands at a stop, and while it is between two: nothing is written on
+/// the thing for that.
+#[test]
+fn i11232_one_that_nobody_touched_is_not_read_anew() {
+    let l = seeded("i11232-line-left", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let node = Ref::Node(l.ids["box"]);
+    let mut seen = Vec::new();
+    l.at("stop_1");
+    for (seq, x) in [(1, 10_000), (30, -10_000)] {
+        let from = logged_all(&l.w).len();
+        let at = Spot {
+            slot: None,
+            position: v3(x * 1_000, 0, -95_000_000),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: l.w.ground,
+                height: 0,
+            },
+        };
+        l.edit(seq, Op::Move { node, at });
+        pass(&l.w, Duration::from_secs(1));
+        seen.push(l.entries(from).len());
+        l.between(3_000);
+    }
+    assert_eq!(seen, [0, 0], "at its stop, and between two");
+}
+
+/// One that another hauls is turned across the rails where it stands: it is hauled no more, as one that is moved off them.
+#[test]
+fn i11232_one_that_is_hauled_is_let_go_when_it_is_turned() {
+    let l = hauled::seeded("i11232-hauls");
+    let (_server, _) = l.serve(&[]);
+    l.at("near");
+    let [_, _, last] = hauled::all(&l);
+    let behind = || {
+        let own = l.field_of(last, F_CALLS);
+        own.as_ref().and_then(Calls::read).and_then(|c| c.behind)
+    };
+    assert_eq!(behind(), Some(l.bus), "it is hauled");
+    turns(&l, 1, last, 0);
+    let let_go = (0..30).any(|_| {
+        pass(&l.w, Duration::from_millis(100));
+        behind().is_none()
+    });
+    assert!(let_go, "it is hauled no more");
+}
+
+/// With somebody in it, it is turned as little as it is moved.
+#[test]
+fn i11232_one_with_a_rider_is_not_turned() {
+    let l = seeded("i11232-line-in", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut ada = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let a = goes(&l, &mut ada, [EDGES[1] + 6_000, -98_000]);
+    l.at("stop_1");
+    boards(&l, &mut ada, a);
+    let stood = where_is(&l.w, l.bus).2;
+    let tries = |seq: u64, by: i64, yaw: i64| {
+        let at = Spot {
+            slot: None,
+            position: Vec3::new(stood.x, stood.y, stood.z + by),
+            orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+            support: Support::Surface {
+                surface: l.w.ground,
+                height: 0,
+            },
+        };
+        let node = Ref::Node(l.bus);
+        let ops = [Op::Move { node, at }];
+        let got = member_bay::try_edit_from(&l.w, &l.socket, l.author, seq, &ops, true);
+        println!("#11232 a rider in it: {} {} {}", got.kind, got.reason, got.detail);
+        (got.kind, got.reason)
+    };
+    let moved = tries(1, 1_000_000, 180_000);
+    let turned = tries(30, 0, 0);
+    assert_eq!(moved, (2, "edit.in-use".to_owned()));
+    assert_eq!(turned, moved);
+}

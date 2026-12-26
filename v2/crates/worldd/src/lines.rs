@@ -868,7 +868,9 @@ fn written(live: &Tree, thing: Id) -> (Option<Course>, Option<Calls>, Put) {
     (
         field(F_COURSE).and_then(Course::read),
         field(F_CALLS).and_then(Calls::read),
-        place.map_or((Vec3::ZERO, Quat::IDENTITY), |p| (p.position, p.orientation)),
+        place.map_or((Vec3::ZERO, Quat::IDENTITY), |p| {
+            (p.position, p.orientation)
+        }),
     )
 }
 
