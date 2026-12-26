@@ -956,6 +956,8 @@ pub(crate) struct LayTries {
     pub(crate) kept_down: Option<Refusal>,
     /// Before the part is in hand: when its way out was refused last, where the crew stood then, and why.
     pub(crate) unseat_refused: Option<(Micros, Vec<Vec3>, Refusal)>,
+    /// Laid down on its way, since when its crew is refused to take it up again.
+    pub(crate) lies_since: Option<Micros>,
 }
 
 impl LayTries {
@@ -965,6 +967,7 @@ impl LayTries {
         self.taken_on += 1;
         self.other_way_round = None;
         self.stood = None;
+        self.lies_since = None;
     }
 }
 

@@ -445,8 +445,11 @@ impl Engine {
                     return None;
                 }
                 stale.remove(&a);
-                // Only a part put back by its crew, or handed between levels, is rested where it is (#9142).
-                let check = elapsed >= STALLED_CLEARABLE && (s.explicit || s.handed());
+                // A part put back by its crew, or handed between levels, is rested where it is, and so is one that the
+                // world moves for a build: its crew asked for nothing and is not to hold it for as long as somebody
+                // stands there (#9142).
+                let ends = s.explicit || s.handed() || steps::member_parent(tree, a).is_some();
+                let check = elapsed >= STALLED_CLEARABLE && ends;
                 if check && now < s.retry_rest {
                     return None;
                 }
@@ -464,7 +467,7 @@ impl Engine {
             if let Some(s) = s {
                 // #9142: handed between levels, the part can be stopped where its crew does not reach it: nobody can
                 // rest it there by hand, and it ends as one that nobody holds.
-                if s.handed() && !(s.explicit && self.crew_has_it(tree, c, slots, a, &s)) {
+                if !(s.explicit && (!s.handed() || self.crew_has_it(tree, c, slots, a, &s))) {
                     self.way_let_down(tree, c, a, now);
                     self.return_notice(tree, a, now, None);
                     continue;
@@ -1558,9 +1561,16 @@ mod tests {
     }
 
     /// #9142: a part on its way out of its place that a body stands under says so once it has waited ten seconds, naming
-    /// that body, and goes on waiting: its crew holds it, and nothing rests it in the air.
+    /// that body. Two who take it out by themselves go on holding it. Of a build it comes down after a minute, beside
+    /// that body, and its crew is free.
     #[test]
-    fn i9142_a_way_out_that_somebody_stands_under_is_told_and_waits_on() {
+    fn i9142_a_way_out_that_somebody_stands_under_is_told_and_a_builds_ends() {
+        for build in [false, true] {
+            way_out_over_somebody(build);
+        }
+    }
+
+    fn way_out_over_somebody(build: bool) {
         use super::super::turning::support_tests::town;
         use replica::pose::Quat;
         use sim::activity::Tested;
@@ -1577,6 +1587,16 @@ mod tests {
         e.activities.start(&mut tree, &mut c, ask, a).unwrap();
         let town = town(&e, &tree, &act);
         let carry = e.carries.remove(&a).unwrap();
+        if build {
+            let of = vec![(steps::F_MEMBER_ACTIVITY, carry.ground.to_value())];
+            e.activities.next = tree.next();
+            e.set_goal(&mut tree, 5_500_000, a, of).unwrap();
+        }
+        let (mut body, size) = (*c.body(under).unwrap(), c.build(under).unwrap());
+        body.pose.position = Vec3::ZERO;
+        assert!(c.remove(under));
+        c.add_built(super::super::turning::support_tests::humanoid(), body, size)
+            .unwrap();
         let mut asm = Assembly::new(e.header.clone(), e.rules.clone(), Default::default());
         let why = Wait {
             refusal: wait("somebody is there"),
@@ -1593,7 +1613,17 @@ mod tests {
         e.asm = Some(asm);
         e.fed_holds.insert(a, holds_on(&tree, a).unwrap());
         let start = e.activities.stream.len();
-        for (s, times) in [(9, 0), (10, 1), (60, 1), (300, 1)] {
+        for (s, times) in [(9, 0), (10, 1), (59, 1), (60, 1), (300, 1)] {
+            if build && s >= 60 {
+                let slots = Slots::new();
+                e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
+                assert!(e.asm.as_ref().unwrap().held_up(a).is_none(), "{s} s");
+                let carry = e.carries.get(&a).expect("it comes down");
+                assert!(carry.lowering(), "kept: {:?}", e.kept.get(&a));
+                let to = carry.hoist.unwrap().to.0;
+                assert!(apart(to, Vec3::ZERO) > 280_000, "not onto them: {to:?}");
+                return;
+            }
             let slots = Slots::new();
             e.blocked_returns(&mut tree, &mut c, &slots, &town, SINCE + s * 1_000_000);
             let said: Vec<_> = e.activities.stream[start..]

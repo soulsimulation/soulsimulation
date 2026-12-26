@@ -3322,17 +3322,22 @@ impl Engine {
                             let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
                             self.step_clears.extend(steps);
                         }
-                        work = Err(refusal(
+                        let who = seen_as(&tree, &self.closed, first);
+                        let part = show(part);
+                        let said = format!(
+                            "{who} is up there still, and {part} is what they stand on or climb down by; it is taken \
+                             once nobody is up there"
+                        );
+                        Err(crate::assembly::in_the_way(
                             "member.floor-in-use",
-                            format!(
-                                "{} is up there still, and {} is what they stand on or climb down by; it is taken \
-                                 once nobody is up there",
-                                seen_as(&tree, &self.closed, first),
-                                show(part)
-                            ),
-                        ));
+                            &tree,
+                            &self.closed,
+                            first,
+                            |_| said,
+                        ))
+                    } else {
+                        work.map_err(crate::assembly::Stated::from)
                     }
-                    work.map_err(crate::assembly::Stated::from)
                 }
                 None => {
                     let off = self.stations_off.get(&activity);
@@ -3662,6 +3667,18 @@ impl Engine {
                 let steps = self.stand_back(&tree, b, (activity, plan), &free, now);
                 self.step_clears.extend(steps);
             }
+            // A take-down with nothing left in its places and nobody at work is over: its members are told so and may go.
+            let bare = || {
+                let parts = tree.handle(plan).and_then(|h| tree.children(h));
+                parts.is_some_and(|parts| {
+                    (parts.iter()).all(|h| tree.node(*h).is_none_or(|n| n.slot().is_none()))
+                })
+            };
+            let over = out
+                && job.is_none()
+                && places.is_empty()
+                && bare()
+                && !self.activities.ids().iter().any(crewed);
             // A member at its station is still working for this scope, even without a pending walk.
             assigned.extend(free.iter().take(places.len()).map(|m| m.body));
             if let Some(BuildWait::Off {
@@ -3943,6 +3960,10 @@ impl Engine {
                 self.let_pass.insert(who, pass);
             }
             let waits: BTreeSet<Id> = waits.into_iter().map(|i| bodies[i]).collect();
+            let parts_out = || {
+                let words = "nothing is left that it may take out";
+                BuildWait::Refused(refusal("member.parts-out", words), None)
+            };
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
@@ -3954,7 +3975,8 @@ impl Engine {
                         .waiting(now)
                         .then_some(BuildWait::CheckingRoom)
                 })
-                .or(passing.map(|r| BuildWait::Refused(r, None)));
+                .or(passing.map(|r| BuildWait::Refused(r, None)))
+                .or_else(|| over.then(parts_out));
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -5295,6 +5317,7 @@ impl Engine {
             None => Stall::Unstated,
         };
         let goal = goal_of(tree, crew);
+        let lay = (self.lay_tries.get(&crew)).is_some_and(|t| t.taken_on > 0);
         let Some(asm) = self.asm.as_mut() else { return };
         // The part has not left where it lay, so it has no distance from its place.
         let up = asm.stalls(crew, now, (cause, STALLED_CLEARABLE), i64::MAX, 0);
@@ -5309,6 +5332,14 @@ impl Engine {
             let said = asm.skip(tree, place, ended, joins, stood, now);
             self.end_lift(c, tree, crew, now);
             self.build_wait(tree, parent, Some(BuildWait::Refused(said, tested)), now);
+        } else if up && lay {
+            // #9142: out of its place already, it lay on the ground and was on its way to where it came from. It goes
+            // down again and stays there.
+            asm.unstalled(crew);
+            self.lay_tries.entry(crew).or_default().taken_on = TAKEN_ON;
+            self.end_lift(c, tree, crew, now);
+            let said = BuildWait::Refused(ended.refusal, ended.tested);
+            self.build_wait(tree, parent, Some(said), now);
         } else if held >= SETTLING_SAID {
             let wait = BuildWait::Refused(waits.refusal, waits.tested);
             self.build_wait(tree, parent, Some(wait), now);
@@ -11126,6 +11157,56 @@ impl Engine {
         on().unwrap_or(false)
     }
 
+    /// #9142: where one of the two goes who are to take `part` up again off `ground`, where crew `crew` laid it down on
+    /// its way: to its ends, each to the nearer. Laid by its foot, its middle comes to lie farther from where they stood
+    /// for that than anybody takes a part from, and then no grip of it says where to stand. None with both there, or with
+    /// one of them no nearer for ten seconds.
+    fn to_its_ends(
+        &mut self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (crew, part, ground): (Id, Id, Id),
+        hands: &[Member],
+        now: Micros,
+    ) -> Option<ApproachWalk> {
+        let node = tree.node(tree.handle(part)?)?;
+        let load = self.loads.get(plain(node.kind().as_str()))?;
+        let at = node.place()?;
+        let axis = load.lies_along(at.orientation).ok()??;
+        let middle = at.orientation.rotate(load.middle).ok()?;
+        let middle = at.position.plus(middle).ok()?;
+        let entry = self.entries.get(plain(node.kind().as_str()));
+        let ways = takers(load, entry, ([middle.x, middle.z], axis), false).ok()?;
+        // Its front and its back, as the take reads them.
+        let bodies: Vec<Id> = hands.iter().map(|h| h.body).collect();
+        let first = grips::holders_first(&bodies, holds_on(tree, crew).as_ref(), part);
+        let mut two = Vec::new();
+        for body in first.iter().take(2) {
+            let (on, feet) = stands(&b.runner.controller, *body).ok()?;
+            let who = hands.iter().find(|h| h.body == *body)?;
+            two.push((who, feet, (on == ground).then_some(())?));
+        }
+        let [(a, from_a, ()), (z, from_z, ())] = two[..] else {
+            return None;
+        };
+        let point = |[x, z]: [i64; 2], feet: Vec3| Vec3::new(x, feet.y, z);
+        let (to_a, to_z) = (ways.iter())
+            .flat_map(|&[one, other]| [(one, other), (other, one)])
+            .map(|(one, other)| (point(one, from_a), point(other, from_z)))
+            .min_by_key(|(one, other)| apart(from_a, *one).max(apart(from_z, *other)))?;
+        for (who, feet, to) in [(a, from_a, to_a), (z, from_z, to_z)] {
+            if apart(feet, to) <= crate::bodies::ON_PLACE {
+                continue;
+            }
+            if self.takes_held_up(crew, to, feet, now) {
+                return None;
+            }
+            let face = sim::activity::carry::yaw_toward([middle.x - to.x, middle.z - to.z]).ok()?;
+            return Some(ApproachWalk::Lead(who.clone(), ground, to, face));
+        }
+        None
+    }
+
     /// #7794: a take-apart crew's part that stands and that its entry says is turned is laid down where it stands, as
     /// its members would ask it: toward where it lay when it was stood up there, or the other way. One who does not
     /// reach walks to its place beside the part; every other refusal is the build's wait.
@@ -11468,9 +11549,21 @@ impl Engine {
                 }
                 first.get_or_insert(told.refusal);
             }
+            if !seated
+                && let Some(walk) = self.to_its_ends(tree, b, (crew, stock, ground), &hands, now)
+            {
+                return Ok(Some(walk));
+            }
             let why = first.unwrap_or_else(stale);
             let tries = self.lay_tries.entry(crew).or_default();
             tries.unseat_refused = Some((now, feet, why.clone()));
+            // It lies already, out of its place: a crew that cannot take it up again for a minute leaves it there.
+            if !seated {
+                let since = *tries.lies_since.get_or_insert(now);
+                if now - since >= crate::assembly::STALLED_CLEARABLE {
+                    tries.taken_on = TAKEN_ON;
+                }
+            }
             return Err(why);
         };
         let lay = sim::activity::carry::origin(tree, stock)

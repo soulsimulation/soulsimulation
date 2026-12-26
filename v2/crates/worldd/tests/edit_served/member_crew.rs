@@ -345,7 +345,9 @@ fn i9142_four_carry_a_bent_and_two_raise_it() {
     bent("i9142-fewer", [4, 2]);
 }
 
-fn bent(tag: &str, [carry, raise]: [usize; 2]) {
+/// The timber bent's entry, saying that `carry` carry it and `raise` raise it and lower it: a foot to turn it about, and
+/// four grips.
+pub(super) fn bent_of([carry, raise]: [usize; 2]) -> String {
     let mut e = json::parse(&entry("carpentry/timber_bent.json")).unwrap();
     let mut points = e.get("points").unwrap().obj().unwrap().to_vec();
     for (name, role, y) in [
@@ -369,12 +371,16 @@ fn bent(tag: &str, [carry, raise]: [usize; 2]) {
         ("raise_crew".into(), count(30, raise as u64)),
     ];
     set(&mut e, "state", J::Obj(state));
+    e.to_json()
+}
+
+fn bent(tag: &str, crew: [usize; 2]) {
     by_crew(
         tag,
         ["mars:timber_bent", "mars:timber_rail"],
         "timber_bent.json",
-        &e.to_json(),
+        &bent_of(crew),
         ((0, -4000), 90_000),
-        [carry, raise],
+        crew,
     );
 }
