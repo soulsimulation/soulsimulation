@@ -1,0 +1,29 @@
+# Trial, never merged: #10933's own checks on hosted runners.
+name: trial-L13-long-movement-3
+on: { push: { branches: [trial/L13-long-movement-3] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-long-movement-3, cancel-in-progress: true }
+env: { BRAIN_MODE: fake, CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: fmt, run: 'cd v2 && cargo fmt --all -- --check' }
+          - { what: quick, run: 'bash v2/tools/ci.sh quick' }
+          - { what: worldd, run: 'cd v2 && cargo test --locked -p worldd --test own_moves -- --nocapture' }
+          - { what: sim, run: 'cd v2 && cargo test --locked -p sim --lib forms:: -- --nocapture && cargo test --locked -p skills form' }
+          - { what: red, run: 'set +e; set +o pipefail; cd v2 && sed -i "s/own_move: longest.map_or(0, |l| l.saturating_add(OWN_MARGIN))/own_move: longest.map_or(0, |_| 0)/" crates/sim/src/forms/mod.rs && git diff --stat && (cargo test --locked -p sim --lib i10933 -- --nocapture; cargo test --locked -p worldd --test own_moves twelve -- --nocapture) 2>&1 | tee /tmp/red.log | tail -60; grep -c "FAILED" /tmp/red.log; grep -E "done at|deadline-passed" /tmp/red.log; ! grep -q "could not compile" /tmp/red.log && [ "$(grep -c "test result: FAILED" /tmp/red.log)" = 2 ]' }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: ${{ matrix.run }}
