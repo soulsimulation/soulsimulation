@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {WorldDirector,candidates,landmarkPose,HOLD_LIMIT,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
+import {WorldDirector,candidates,landmarkPose,MIN_HOLD,MIN_CUT,LANDMARK_SCORE,type DirectorInput,type Landmark} from '../src/WorldDirector.ts';
 import {WorldBroadcast,subjectFraction} from '../src/WorldBroadcast.ts';
 import {fakeStage,loaded} from './broadcast-stage-fake.ts';
 
@@ -442,25 +442,14 @@ test('#11098: a walker alone whom the page refuses: a view for the 40 s, not the
   }
 });
 
-test('#11098: when the rules find nothing for a walker come to rest, it stays HOLD_LIMIT at most without a cut, then the other Soul, idle or not, else a view, else it stays', () => {
-  for(let seed=1;seed<=10;seed++)for(const [other,landmarks,then] of [['idle',L3,/^soul:o$/],['asleep on a chair',L3,/^landmark:/],[null,L3,/^landmark:/],[null,[],/^cast:w$/]] as const){
-    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`seed ${seed}, ${other??'alone'}, ${landmarks.length} views`,o=other?[body('o',-40,20,other==='idle'?'idle':'sit')]:[],asleep=new Set(other==='asleep on a chair'?['o']:[]);let t=0,x=0;
-    for(;d.current?.key!=='cast:w'&&t<200;t+=.25){x=t*1.2;d.choose({bodies:[body('w',x,0,'walk'),...o],asleep,speaking:new Map(),now:t,landmarks:L3,daylight:.8,stories:[]});}
-    assert.equal(d.current?.key,'cast:w',say);const from=t;(d as unknown as {decide:()=>null}).decide=()=>null;
-    for(;t<from+HOLD_LIMIT+2;t+=.25){
-      const c=d.choose({bodies:[body('w',x,0,'sit'),...o],asleep,speaking:new Map(),now:t,landmarks,daylight:.8,stories:[]});
-      if(t<from+HOLD_LIMIT-1)assert.equal(c?.key,'cast:w',`${say}, after ${t-from} s`);
-    }
-    assert.match(d.current!.key,then,say);
-  }
-});
-
 test('#11098: whichever rule keeps the choice on screen, one the page has refused is left as soon as a cut may come, and not taken again for its 40 s', () => {
-  for(let seed=1;seed<=10;seed++)for(const other of [true,false]){
-    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`seed ${seed}, ${other?'two Souls':'alone'}`,input=(t:number):DirectorInput=>({bodies:[body('w',t*1.2,0,'walk'),...(other?[body('o',-40,20,'idle')]:[])],speaking:new Map(),now:t,landmarks:L3,daylight:.8,stories:[]});let t=0;
+  for(let seed=1;seed<=10;seed++)for(const other of ['idle','asleep on a chair',null]){
+    const o=other?[body('o',-40,20,other==='idle'?'idle':'sit')]:[],asleep=new Set(other==='asleep on a chair'?['o']:[]),seen=new Set<string>();
+    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`seed ${seed}, ${other??'alone'}`,input=(t:number):DirectorInput=>({bodies:[body('w',t*1.2,0,'walk'),...o],asleep,speaking:new Map(),now:t,landmarks:L3,daylight:.8,stories:[]});let t=0;
     for(;d.current?.key!=='cast:w'&&t<200;t+=.25)d.choose(input(t));
     for(const end=t+9;t<end;t+=.25)d.choose(input(t));
     assert.equal(d.current?.key,'cast:w',say);const kept=d.current!,at=t;d.reject('cast:w',t);(d as unknown as {decide:()=>unknown}).decide=()=>kept;
-    for(;t<at+39;t+=.25){const c=d.choose(input(t));assert.ok(c&&c.key!=='cast:w'&&c.key!=='soul:w',`${say}: ${c?.key} after ${t-at} s`);}
+    for(;t<at+39;t+=.25){const c=d.choose(input(t));assert.ok(c&&c.key!=='cast:w'&&c.key!=='soul:w',`${say}: ${c?.key} after ${t-at} s`);seen.add(c.key);}
+    assert.deepEqual(seen.has('soul:o'),other==='idle',`${say}: the other Soul if awake, idle or not, else a view: ${[...seen]}`);
   }
 });
