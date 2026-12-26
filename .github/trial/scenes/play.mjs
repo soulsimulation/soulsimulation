@@ -186,11 +186,36 @@ async function castoff() {
   await a.close(); await end();
   await film('boat-near', t1 - 1000, t1 + 17_000, { fixed: { position: near.eye, target: near.at, fov: 50 } }, 24);
 }
+/** Moves at a point of a thing that no moving part carries, one after another on a clear lawn, each filmed from the side out of the world's history; and a wind chime heard. */
+async function hands() {
+  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs');
+  const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir }), mia = await seat('mia'); let ground = null;
+  for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
+  const Z = 60, THINGS = { floor_lamp: -8, rug: -4.5, round_table: -1, counter: 2.5, lamp_post: 5.5, wind_chime: 8 }, names = Object.keys(THINGS);
+  say('the creator places them', { answer: brief(await god('batch', JSON.stringify(names.map((k, i) => ({ op: 'place', name: i + 1, kind: `eden:${k}`, in: ground, at: [THINGS[k], 0, Z], yaw: 0 }))))) });
+  const at = (k) => [...viewer.nodes.values()].find((n) => n.kind.startsWith(`eden:${k}`) && n.pos && Math.hypot(n.pos[0] / 1e6 - THINGS[k], n.pos[2] / 1e6 - Z) < 0.5);
+  if (!await viewer.until(() => names.every(at), 30_000)) say('not all are there', { there: names.filter(at) });
+  const side = { eye: [2.1, 1.5, 0.6], at: [0, 0.95, 0.35] };
+  const DO = [['lamp-press', 'floor_lamp', 'switch_on', [0, 0.45], side], ['rug-slide', 'rug', 'nudge', null, { eye: [-1, 1.4, 2.7], at: [-0.9, 0.7, 0] }], ['rug-tug', 'rug', 'straighten', null, { eye: [-1, 1.4, 2.7], at: [-0.9, 0.7, 0] }],
+    ['table-slide', 'round_table', 'wipe', null, { eye: [2.4, 1.5, 0.7], at: [0, 0.9, 0.5] }], ['counter-slide', 'counter', 'wipe', null, { eye: [2.6, 1.7, 0.9], at: [0, 0.95, 0.5] }],
+    ['post-swing', 'lamp_post', 'swing_round', [0, 0.5], side], ['chime-press', 'wind_chime', 'ring', null, side]], cuts = [];
+  for (const [name, k, form, stand, cam] of DO) {
+    if (stand) say(`to the ${k}`, { answer: brief(await mia.cli('act', `walk:${THINGS[k] + stand[0]},${Z + stand[1]}`, '--wait')) });
+    else await mia.cli('act', `walk:${THINGS[k] + (k === 'rug' ? -1.3 : 0)},${Z + (k === 'rug' ? 0 : 1)}`, '--wait');
+    await sleep(700); const t = Date.now(), answer = brief(await mia.cli('act', `${form}:${clientKey(at(k).id)}`, '--wait')); await sleep(600);
+    say(name, { answer, took: Date.now() - t }); const V = (v) => [v[0] + THINGS[k], v[1], v[2] + Z]; cuts.push([name, t, Math.min(Date.now(), t + 7000), { fixed: { position: V(cam.eye), target: V(cam.at), fov: 45 } }]);
+  }
+  await god.quit(); await sleep(4000);
+  for (const [name, from, to, cam] of cuts) await film(name, from, to, cam, 12);
+  const [, from, , cam] = cuts.at(-1); await place(); // the same moment at real speed, with the page's own sound
+  try { const clip = await capture({ url: page.page, out: join(OUT, 'chime-heard.mp4'), size: '1280x720', fps: 30, hour: '13:00', preset: 'veryfast', shot: rangeShot(cam, { fromUs: from * 1000 - 3e6, toUs: from * 1000 + 6e6, aspect: 1280 / 720 }), log: () => {} }); say('heard', { seconds: clip.seconds, audio: clip.pacing?.audio, errors: clip.pageErrors }); }
+  catch (e) { say('not heard', { why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
+}
 let bad = 0;
 try {
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff }[what] ?? easel)();
+  await ({ boat, works, castoff, hands }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);
