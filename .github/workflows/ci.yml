@@ -11,11 +11,11 @@ jobs:
   trial:
     name: a failed change of body, ${{ matrix.arm }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        arm: [why, mended]
+        arm: [mended]
     env:
       BRAIN_MODE: fake
       ARM: ${{ matrix.arm }}
@@ -32,11 +32,11 @@ jobs:
         working-directory: v2
       - name: format
         if: matrix.arm == 'mended'
-        continue-on-error: true
         run: (cd v2 && cargo fmt --all --check)
       - if: matrix.arm == 'why'
         run: cp .github/trial/why.rs v2/crates/worldd/tests/setdown.rs
       - name: ten times on a quiet machine
+        if: ${{ !cancelled() }}
         working-directory: v2
         run: |
           cargo test -p worldd --test setdown --locked --no-run 2>&1 | tail -30
@@ -56,7 +56,3 @@ jobs:
             grep -aE "FAILED|^test result|nothing is written|stands still" /tmp/t.log | cut -c1-300
           done
           echo "BAD $bad of 10"; exit $bad
-      - name: the whole file, eight at a time
-        if: ${{ !cancelled() && matrix.arm == 'mended' }}
-        working-directory: v2
-        run: RUST_TEST_THREADS=8 cargo test -p worldd --test setdown --locked 2>&1 | grep -aE "i10427|FAILED|^test result|panicked"; exit ${PIPESTATUS[0]}

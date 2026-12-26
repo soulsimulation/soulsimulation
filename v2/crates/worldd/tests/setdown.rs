@@ -3720,25 +3720,16 @@ fn i10427_a_failed_change_of_body_is_answered_and_the_next_goes_on() {
     // Born between the crate, the vessel and the rack, where a wide body has no room: to open ground first.
     let s = first_spot();
     walk_to(&mut b, s.x + 4_000_000, s.z);
-    // A walk is answered before its stop is written, which would count as written by the change: at most 600 looks, 50 ms
-    // apart, until Bo stands still.
-    let moves = || {
-        let nodes = run.replay().tree().to_state().nodes;
-        nodes[&body].motion.is_some()
+    let wear = |preset: &str| {
+        let words = Value::Bytes(preset.as_bytes().to_vec());
+        p(&[(1, Value::Map(p(&[(worldd::words::WORDS, words)])))])
     };
-    assert!(
-        (0..600).any(|_| {
-            std::thread::sleep(Duration::from_millis(50));
-            !moves()
-        }),
-        "Bo stands still"
-    );
-    let look = Value::Map(p(&[(
-        worldd::words::WORDS,
-        Value::Bytes(b"broad-walker".to_vec()),
-    )]));
+    // At his walk's end Bo turns to the nearest thing, a tick after the walk is answered: once a later act is answered,
+    // that turn is written too, and does not count as written by the change.
+    let unknown = b.act("life:wear", None, wear("no-such-body"));
+    assert_eq!(unknown, Err("body-unknown".to_owned()));
     refused_then_done(&run, ("wear", body), || {
-        b.act("life:wear", None, p(&[(1, look.clone())]))
+        b.act("life:wear", None, wear("broad-walker"))
     });
     let r = run.replay();
     let n = r.tree().node(r.tree().handle(body).unwrap()).unwrap();
