@@ -29,6 +29,11 @@ test('the timetables can be played, and A, B and C are what the plan asks for', 
     casts.add(p.cast.map((c) => c.name).join());
   }
   assert.equal(casts.size, 3);
+  // C is as full as A and B: two to five groups all along but for its quiet, and two ties or more with the viewer's own Souls
+  const c = plan(read('unseen/c.json')), own = new Set(c.cast.filter((x) => x.yours).map((x) => x.name)), groups = c.scenes.filter((x) => x.who.length > 1 && x.play !== 'move');
+  for (let t = 15; t < 1760; t += 5) { const n = groups.filter((x) => x.from <= t && t < x.to).length; if (t < quiets[2] || t > quiets[2] + 170) assert.ok(n >= 2 && n <= 5, `C has ${n} groups at ${t} s`); }
+  const mineIn = (x) => x.who.some((n) => own.has(n)), ties = groups.filter((x) => mineIn(x) && groups.some((o) => !mineIn(o) && o.play === x.play && o.from === x.from && o.to === x.to && o.who.length === x.who.length));
+  assert.ok(ties.length >= 2, `C has ${ties.length} ties`);
   assert.ok(Math.abs(quiets[2] - quiets[0]) > 180, 'C has its quiet at another time than A');
   const when = (f, id) => plan(read(f)).scenes.find((s) => s.id === id).from;
   for (const id of ['balloon', 'dance', 'quarrel', 'beam', 'high-five']) assert.ok(Math.abs(when('unseen/c.json', id) - when('a.json', id)) > 180 && Math.abs(when('unseen/c.json', id) - when('b.json', id)) > 180, `C has its ${id} at another time than A and B`);
@@ -220,10 +225,12 @@ test('a talk needs two who were in it: what B says to C afterwards is another on
 });
 
 test('walks do not count in the share, and every kind of scene is counted by itself', () => {
-  const j = (kind, play, happened) => ({ kind, play, happened });
+  const j = (kind, play, happened, more = {}) => ({ scene: kind, how: 'aboard: 0 of 1', kind, play, happened, ...more });
   const n = counted([...Array(20).fill(j('move', 'move', true)), ...Array(9).fill(j('sit', 'sit', true)), j('ride', 'ride', false)]);
   assert.deepEqual([n.planned, n.happened, n.share, n.walks], [10, 9, 90, { planned: 20, happened: 20 }]);
-  assert.deepEqual(poorness({ ...n, never_came: [] }), ['no scene of this kind happened: ride (1 planned)']);
+  assert.deepEqual(poorness({ ...n, never_came: [] }), ['no scene of this kind happened: ride (1 planned), ride: aboard: 0 of 1']);
+  const near = counted([j('short', 'sit', false, { wanted_s: 55, lasted_s: 50.4 }), j('far', 'sit', false, { wanted_s: 55, lasted_s: 30 }), j('mute', 'sit', false, { wanted_s: 55, lasted_s: 60, spoke: false }), j('good', 'sit', true, { wanted_s: 9, lasted_s: 9 }), j('untimed', 'ride', false, { wanted_s: 60 })]);
+  assert.deepEqual([near.near_misses, near.happened], [[{ scene: 'short', lasted_s: 50.4, wanted_s: 55 }], 1], 'a near miss is named and has not happened');
   assert.deepEqual([{ play: 'together', activity: 'hug' }, { play: 'solo', acts: ['paint:@x'] }, { play: 'sit', lines: [['A', 'x'], ['B', 'y']] }, { play: 'sit' }].map(kindOfScene), ['together hug', 'solo paint', 'sit and talk', 'sit']);
 });
 
@@ -233,9 +240,11 @@ test('turning to somebody is not getting up, an act the world broke off is told 
     ...act(40, 'c', null, 'walk.blocked: the edge of the walked ground', null), ...act(50, 'd', 'sow', 'done', 'bed-1'), ...act(60, 'd', 'weed', 'done', 'bed-1')].sort((p, q) => p.at - q.at), { fromUs: 0, toUs: us(100) });
   assert.deepEqual(all.filter((h) => h.kind === 'stay').map((h) => [h.who[0], h.to / 1e6]), [['a', 90], ['b', 30]], 'another act from the seat ends the sitting');
   assert.deepEqual(all.filter((h) => h.what === 'broken off').map((h) => [h.who[0], h.ended, h.failed]), [['c', 'walk.blocked: the edge of the walked ground', true]]);
-  const solo = (acts, who = 'd') => judge({ play: 'solo', from: 0, to: 100, who: [who], least: 1, acts }, all, (n) => n, 0).happened;
-  assert.equal(solo(['sow:@bed-1', 'sow:@bed-4', 'weed:@bed-1', 'water:@bed-1']), true, 'two of four short acts');
+  const solo = (acts, { who = 'd', to = 20 } = {}) => judge({ play: 'solo', from: 50, to: 50 + to, who: [who], least: 1, acts }, all, (n) => n, 0).happened;
+  assert.equal(solo(['sow:@bed-1', 'sow:@bed-4', 'weed:@bed-1', 'water:@bed-1']), true, 'two of four short acts, over 11 of 20 s');
+  assert.equal(solo(['sow:@bed-1', 'sow:@bed-4', 'weed:@bed-1', 'water:@bed-1'], { to: 40 }), false, 'they do not fill 40 s');
   assert.equal(solo(['sow:@bed-1', 'sow:@bed-4', 'weed:@bed-1', 'water:@bed-1', 'dig:@bed-1']), false, 'two of five');
-  assert.equal(solo(['build_sandcastle:@pit'], 'c'), false, 'broken off is not done');
+  assert.equal(solo(['sow:@bed-2', 'weed:@bed-2']), false, 'done on another thing');
+  assert.equal(solo(['build_sandcastle:@pit'], { who: 'c' }), false, 'broken off is not done');
   assert.equal(solo(['play:@drums']), false, 'what one goes on with needs its time');
 });

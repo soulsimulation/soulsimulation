@@ -184,43 +184,47 @@ export function longestGap(list, fromUs, toUs) {
   return { ...best, seconds: (best.to - best.from) / 1e6 };
 }
 
-/** How many of `rows` go on together for `us` in all inside [from, to]: the greatest such number. */
-function lasting(rows, from, to, us) {
+/** How long, µs in all inside [from, to], at least 1, 2, … of `rows` go on together: `[_, one, two, …]`. */
+function together(rows, from, to) {
   const steps = rows.flatMap((r) => { const a = Math.max(r.from, from), b = Math.min(r.to, to); return b > a ? [[a, 1], [b, -1]] : []; }).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const held = []; let now = 0, since = from;   // held[n]: how long at least n went on
   for (const [at, d] of steps) { for (let n = 1; n <= now; n++) held[n] = (held[n] ?? 0) + at - since; now += d; since = at; }
-  return held.reduce((best, t, n) => (t >= us ? n : best), 0);
+  return held;
 }
+/** How many go on together for `us` in all: the greatest such number. */
+const lasting = (held, us) => held.reduce((best, t, n) => (t >= us ? n : best), 0);
 
 /** How long a planned scene must really go on to have happened, seconds: a part of its own time, so that two who are
  *  seated together for a moment are no table. What ends by itself (a high five) has to be done, however long it takes. */
 export const longEnough = (scene) => { const s = scene.to - scene.from; return Math.round({ sit: s * 0.5, together: scene.short ? 0 : s * 0.35, talk: Math.min(20, s * 0.2), ride: Math.min(60, s * 0.3), carry: 5, solo: Math.min(10, s * 0.1) }[scene.play] ?? 0); };
 
 /** Of a planned scene (timetable.mjs `plan`), whether the happenings hold it: `{happened, how, seen, wanted_s}`. `bodyOf`
- *  is a name's body; `t0` the timetable's zero in µs. */
-export function judge(scene, all, bodyOf, t0) {
+ *  is a name's body, `nameOf` a thing's name by its id; `t0` the timetable's zero in µs. */
+export function judge(scene, all, bodyOf, t0, nameOf = (thing) => thing) {
   const from = t0 + (scene.from - 3) * 1e6, to = t0 + (scene.to + 25) * 1e6, who = new Set(scene.who.map(bodyOf)), wanted = longEnough(scene), us = Math.max(1, wanted * 1e6);
   const mine = all.filter((h) => h.to > from && h.from < to && h.who.some((b) => who.has(b))), least = scene.least;
-  const yes = (n, how) => ({ happened: n >= least, how: `${how}${wanted ? ` for ${wanted} s` : ''}: ${n} of ${scene.who.length} (${least} wanted)`, seen: n, wanted_s: wanted });
+  // `lasted_s`: how long as many as it takes were at it together, of the `wanted_s`
+  const yes = (n, how, lasted) => ({ happened: n >= least, how: `${how}${wanted ? ` for ${wanted} s` : ''}: ${n} of ${scene.who.length} (${least} wanted)`, seen: n, wanted_s: wanted, ...(lasted === undefined ? {} : { lasted_s: r1(lasted / 1e6) }) });
+  const long = (held, how) => yes(lasting(held, us), how, held[least] ?? 0), most = (list) => list.reduce((a, b) => ((b[least] ?? 0) > (a[least] ?? 0) || lasting(b, us) > lasting(a, us) ? b : a), []);
   const talks = (s) => Math.max(0, ...mine.filter((h) => h.kind === 'talk' && h.to - h.from >= s * 1e6).map((h) => h.who.filter((b) => who.has(b)).length));
   if (scene.play === 'sit') {
-    const seated = yes(lasting(mine.filter((h) => h.kind === 'stay'), from, to, us), 'seated together'), speakers = new Set((scene.lines ?? []).map(([n]) => n)).size;
+    const seated = long(together(mine.filter((h) => h.kind === 'stay'), from, to), 'seated together'), speakers = new Set((scene.lines ?? []).map(([n]) => n)).size;
     if (speakers < 2) return seated;
     const spoke = talks(10);
-    return { ...seated, happened: seated.happened && spoke > 1, how: `${seated.how}; ${spoke} of ${speakers} in one talk` };
+    return { ...seated, happened: seated.happened && spoke > 1, spoke: spoke > 1, how: `${seated.how}; ${spoke} of ${speakers} in one talk` };
   }
   if (scene.play === 'ride') return yes(new Set(mine.filter((h) => h.kind === 'stay' && h.to - h.from >= us).flatMap((h) => h.who)).size, 'aboard');
   if (scene.play === 'talk') return yes(talks(wanted), 'spoke in one talk');
-  if (scene.play === 'together') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'activity' && h.what === scene.activity).map((h) => lasting(h.members.filter((m) => who.has(m.body)).map((m) => ({ from: Math.max(m.joined, h.from), to: m.left ?? h.to })), from, to, us))), `in ${scene.activity} together`);
+  if (scene.play === 'together') return long(most(mine.filter((h) => h.kind === 'activity' && h.what === scene.activity).map((h) => together(h.members.filter((m) => who.has(m.body)).map((m) => ({ from: Math.max(m.joined, h.from), to: m.left ?? h.to })), from, to))), `in ${scene.activity} together`);
   if (scene.play === 'carry') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'carry' && h.moved >= 2 && (h.held ?? h.to) - h.from >= us).map((h) => h.most)), 'carried it 2 m or more');
   if (scene.play === 'solo') {
-    // what one goes on with (a drum kit) needs its time; what ends by itself (to sow a bed takes the world under a second) has
-    // to be done: at least half of the scene's different acts
-    const verb = (a) => /^[a-z_]+/.exec(a)?.[0], did = mine.filter((h) => !h.failed && (h.kind === 'stay' || (h.kind === 'act' && h.begun)));
-    const verbs = new Set(scene.acts.map(verb)), long = did.filter((h) => verbs.has(h.what) || h.what === 'unfinished').reduce((s, h) => s + h.to - (h.begun ?? h.from), 0) >= us;
-    const short = new Set(scene.acts.filter((a) => !STAYS.has(verb(a))).map((a) => a.split(' ')[0])).size, done = new Set(did.filter((h) => h.kind === 'act' && h.ended === 'done' && verbs.has(h.what) && !STAYS.has(h.what)).map((h) => `${h.what} ${h.thing}`)).size;
-    const y = yes(long || (short > 0 && done >= short / 2) ? 1 : 0, 'did it');
-    return { ...y, how: `${y.how}; or ${done} of ${short} short acts done` };
+    // each act counts on the thing it was planned for. What goes on for a while (a painting, a drum kit) needs one that
+    // lasts; what is over in a moment (the world takes under a second to sow a bed) has to be done, at least half of the
+    // different ones, and to fill the scene: from the first to the last at least half of its time
+    const acts = new Set(scene.acts.map((a) => { const [, verb, thing] = /^([a-z_]+)(?::@?([^ ]+))?/.exec(a) ?? []; return `${verb} ${thing ?? ''}`; }));
+    const did = mine.filter((h) => !h.failed && (h.kind === 'stay' || (h.kind === 'act' && h.begun))).map((h) => ({ from: h.begun ?? h.from, to: h.to, act: h.what === 'unfinished' ? [...acts].find((a) => a.endsWith(` ${nameOf(h.thing)}`)) : [`${h.what} ${nameOf(h.thing)}`, `${h.what} `].find((a) => acts.has(a)) })).filter((h) => h.act);
+    const longest = Math.max(0, ...did.map((h) => h.to - h.from)), done = new Set(did.map((h) => h.act)).size, over = did.length ? Math.max(...did.map((h) => h.to)) - Math.min(...did.map((h) => h.from)) : 0, half = (scene.to - scene.from) * 0.5e6;
+    return { ...yes(longest >= us || (done >= acts.size / 2 && over >= half) ? 1 : 0, 'did it'), how: `the longest act ${r1(longest / 1e6)} s (${wanted} wanted); or ${done} of ${acts.size} different acts done, over ${r1(over / 1e6)} s (${r1(half / 1e6)} wanted)` };
   }
   if (scene.play === 'move') return yes([...who].filter((b) => mine.filter((h) => h.kind === 'walk' && h.who[0] === b).reduce((s, h) => s + Math.min(1e4, apart(...h.ends)), 0) > 15).length, 'went 15 m or more');
   return { happened: false, how: 'no such play', seen: 0 };
@@ -241,7 +245,7 @@ export async function readHappened({ history, fromUs, toUs, cast, names = new Ma
     ...(h.ends ? { went: h.ends.map((p) => p && p.map(r1)) } : {}), ...(h.by ? { asked_by: who(h.by), asked: h.asked.map(who), offered: s(h.offered) } : {}),
     ...(h.members ? { members: h.members.map((m) => ({ who: who(m.body), joined: s(m.joined), left: m.left === null ? null : s(m.left) })) } : {}),
     ...(h.lines ? { lines: h.lines.map((l) => ({ who: who(l.who), ...(l.to ? { to: who(l.to) } : {}), heard: l.heard.map(who), at: s(l.at), seconds: r1(l.seconds) })) } : {}) }));
-  return { rows, all, where };
+  return { rows, all, where, nameOf: (id) => thing.get(id) ?? id };
 }
 
 /** happened.json and numbers.json of a recording folder (busy.mjs writes the rest). */
@@ -251,12 +255,12 @@ export async function report(dir, { timetable = null, log = () => {} } = {}) {
   // the take ends where its live stream does, when that is a moment before the plan's end
   const end = takeEnd(generations(join(dir, 'world')), cast.to_us);
   if (end.trimmed_s) { Object.assign(cast, { to_us: end.toUs, trimmed_s: end.trimmed_s }); writeFileSync(join(dir, 'cast.json'), JSON.stringify(cast, null, 1) + '\n'); log(`the last ${end.trimmed_s} s are cut off: the live stream ends there`); }
-  const { rows, all } = await readHappened({ history, fromUs: cast.from_us, toUs: cast.to_us, cast: cast.souls, names, unheard: played.unheard });
+  const { rows, all, nameOf } = await readHappened({ history, fromUs: cast.from_us, toUs: cast.to_us, cast: cast.souls, names, unheard: played.unheard });
   // an act the world took and then broke off is told by the world alone: the client that asked got no refusal
   const broken = rows.filter((h) => h.what === 'broken off').map((h) => ({ at: h.to, who: h.who[0], thing: h.thing ?? null, reason: h.ended }));
   writeFileSync(join(dir, 'happened.json'), JSON.stringify({ format: 'busy-happened/1', read_from: 'the world\'s own public history', from_us: cast.from_us, to_us: cast.to_us, happened: rows, refused_note: 'steps the world or the client refused, with their words; none of them happened', refused: played.refused, broken_off: broken }, null, 1) + '\n');
   if (!timetable) return { rows };
-  const bodyOf = (n) => cast.souls.find((c) => c.name === n)?.body, judged = timetable.scenes.map((x) => ({ scene: x.id, play: x.play, kind: kindOfScene(x), from: x.from, to: x.to, ...judge(x, all, bodyOf, cast.from_us) }));
+  const bodyOf = (n) => cast.souls.find((c) => c.name === n)?.body, judged = timetable.scenes.map((x) => ({ scene: x.id, play: x.play, kind: kindOfScene(x), from: x.from, to: x.to, ...judge(x, all, bodyOf, cast.from_us, nameOf) }));
   const doing = all.filter((h) => !h.failed && !['walk', 'stay', 'invitation'].includes(h.kind) && !(h.kind === 'act' && h.begun === null && h.ended !== 'done')).map((h) => (h.begun ? { ...h, from: h.begun } : h)), at = (g) => ({ seconds: r1(g.seconds), from: r1((g.from - cast.from_us) / 1e6) });
   const numbers = { ...counted(judged), refused: played.refused.length, broken_off: broken.length, late: played.late ?? [], never_came: cast.souls.filter((c) => !c.body).map((c) => c.name), opening_refused: played.refused.filter((r) => r.scene === OPENING).length, longest_quiet: at(longestGap(doing, cast.from_us, cast.to_us)), longest_still: at(longestGap([...doing, ...all.filter((h) => h.kind === 'walk')], cast.from_us, cast.to_us)), kinds: all.reduce((o, h) => ({ ...o, [`${h.kind} ${h.what}`]: (o[`${h.kind} ${h.what}`] ?? 0) + 1 }), {}), scenes: judged };
   Object.assign(numbers, { trimmed_s: cast.trimmed_s ?? 0, good_from: GOOD_SHARE, poor: poorness(numbers) });
@@ -264,6 +268,7 @@ export async function report(dir, { timetable = null, log = () => {} } = {}) {
   log(`${numbers.happened} of ${numbers.planned} planned scenes happened (${numbers.share} %), and ${numbers.walks.happened} of ${numbers.walks.planned} walks; ${numbers.refused} refusals, ${numbers.broken_off} broken off, longest quiet ${numbers.longest_quiet.seconds} s`);
   for (const line of corrections(judged, played.refused, played.unheard)) log(line);
   for (const b of broken) log(`broken off by the world: ${b.who} at ${b.at} s, ${b.thing}: ${b.reason}`);
+  for (const m of numbers.near_misses) log(`near miss: ${m.scene}, ${m.lasted_s} of ${m.wanted_s} s`);
   for (const why of numbers.poor) log(`POOR: ${why}`);
   return { rows, numbers };
 }
@@ -271,17 +276,21 @@ export async function report(dir, { timetable = null, log = () => {} } = {}) {
 /** What kind of scene a planned one is: what is done in it, so that a balloon ride does not stand for a dance. */
 export const kindOfScene = (s) => (s.play === 'together' ? `together ${s.activity}` : s.play === 'solo' ? `solo ${/^[a-z_]+/.exec(s.acts[0])?.[0]}` : s.play === 'sit' && new Set((s.lines ?? []).map(([n]) => n)).size > 1 ? 'sit and talk' : s.play);
 
+/** By how many seconds at most a scene fell short that is named as a near miss. It has not happened all the same. */
+export const NEAR = 5;
+
 /** The planned scenes counted: walks apart, since they nearly always happen, and each kind by itself. */
 export function counted(judged) {
   const yes = (l) => l.filter((j) => j.happened).length, scenes = judged.filter((j) => j.play !== 'move'), walks = judged.filter((j) => j.play === 'move');
   return { planned: scenes.length, happened: yes(scenes), share: r1((100 * yes(scenes)) / Math.max(1, scenes.length)), walks: { planned: walks.length, happened: yes(walks) },
-    scene_kinds: [...new Set(judged.map((j) => j.kind))].map((kind) => { const l = judged.filter((j) => j.kind === kind); return { kind, planned: l.length, happened: yes(l) }; }) };
+    near_misses: judged.filter((j) => !j.happened && j.spoke !== false && j.wanted_s - j.lasted_s <= NEAR).map((j) => ({ scene: j.scene, lasted_s: j.lasted_s, wanted_s: j.wanted_s })),
+    scene_kinds: [...new Set(judged.map((j) => j.kind))].map((kind) => { const l = judged.filter((j) => j.kind === kind), n = yes(l); return { kind, planned: l.length, happened: n, ...(n ? {} : { why: l.map((j) => `${j.scene}: ${j.how}`) }) }; }) };
 }
 
 /** Why a recording is not one to judge by, in words: too few planned scenes happened, one kind of scene never did, or
  *  somebody never came. */
 export const poorness = (n) => [...(n.share < GOOD_SHARE ? [`${n.happened} of ${n.planned} planned scenes happened, ${n.share} %; ${GOOD_SHARE} % is the least`] : []),
-  ...n.scene_kinds.filter((k) => !k.happened).map((k) => `no scene of this kind happened: ${k.kind} (${k.planned} planned)`), ...n.never_came.map((who) => `${who} never came into the world`)];
+  ...n.scene_kinds.filter((k) => !k.happened).map((k) => `no scene of this kind happened: ${k.kind} (${k.planned} planned)${k.why ? `, ${k.why.join('; ')}` : ''}`), ...n.never_came.map((who) => `${who} never came into the world`)];
 
 /** What a correction round reads: each planned scene that did not happen, and every refusal by scene with the words it
  *  was given, the same one once with how often. */

@@ -97,6 +97,9 @@ test('the world runs on until its live stream has passed the end too', async (t)
   await record({ timetable, file: 'x.json', out: join(dir, 'out'), work: join(dir, 'work'), use: using(dir, { copy: (from, to, o) => { stoppedAt = Date.now(); cpSync(from, to, o); } }), onBegin: ({ world, fromUs }) => {
     mkdirSync(join(world.dir, 'world'), { recursive: true });
     stream(world.dir, [[[fromUs - 1e6, fromUs + 6e5]]]);   // it ends before the take's 1 s; its next part comes late
+    // and is half written for a while: a record that names a part which is not there yet
+    writeFileSync(join(world.dir, 'store/stream-recovery/w/w-0/0/objects/record-0-1'), cbor({ 1: Buffer.alloc(32, 1), 4: 1, 5: Buffer.alloc(32, 17), 6: Buffer.alloc(0), 7: Buffer.alloc(0) }));
+    assert.throws(() => generations(world.dir));
     setTimeout(() => { stream(world.dir, [[[fromUs - 1e6, fromUs + 6e5], [fromUs + 6e5, fromUs + 5e6]]]); written = Date.now(); }, 3000);
   } });
   assert.ok(written && stoppedAt > written, 'stopped only after the last part was there');

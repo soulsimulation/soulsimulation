@@ -34,8 +34,9 @@ an activity, its members within 30 m; else whoever is within the line's 5 m; and
 line of which the world told its speaker that the Soul did not hear it counts as unheard.
 
 **`numbers.json`** holds the planned scenes beside it: which truly happened, and for how long each had to last to count
-(`wanted_s`: half its time for people seated together, a third for a dance, a high five only has to be done, of short
-acts such as sowing at least half of the different ones), the scenes
+(`wanted_s`: half its time for people seated together, a third for a dance, a high five only has to be done; short acts
+such as sowing on their own things, at least half of the different ones and spread over half the time), the scenes that
+fell short by 5 s or less (`near_misses`), for every kind that never happened why (`scene_kinds`), the scenes
 that began late, who never came, the refused walks before the beginning, and the longest quiet.
 
 ## A timetable

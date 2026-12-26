@@ -44,7 +44,11 @@ const filesOf = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true
  *  the history's, and a world stopped in between has a stream that ends before the take does. One that never gets there is
  *  trimmed or refused once the world is copied (generations.mjs). */
 const SPARE = 3;
-async function streamCovering(dir, toUs, tries = 20) { for (let i = 0; i < tries && (generations(dir).at(-1)?.to ?? 0) < toUs + SPARE * 1e6; i++) await sleep(1000); }
+async function streamCovering(dir, toUs, tries = 20) {
+  // the world writes while this reads: a part that is half there is read again a second later, and never ends a finished take
+  const there = () => { try { return generations(dir).at(-1)?.to ?? 0; } catch { return 0; } };
+  for (let i = 0; i < tries && there() < toUs + SPARE * 1e6; i++) await sleep(1000);
+}
 
 /** What a world is run with here: its live stream stays one piece from beginning to end (generations.mjs says why). */
 export const WORLD_ENV = { SOULS_STREAM_GENERATION_PARTS: '0' };
