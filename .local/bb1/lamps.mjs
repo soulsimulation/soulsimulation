@@ -16,13 +16,13 @@ for (const x of [-1556, -1534]) lamp('the café', x, 930.8);
 for (const h of L.HALTS) lamp(`halt ${h.id}`, h.at[0] + h.dir[0] * 4, h.at[1] + h.dir[1] * 4);
 const stop = L.STOPS.find((s) => s.id === 'camp'); lamp('bus stop camp', stop.at[0] + stop.dir[0] * 4, stop.at[1] + stop.dir[1] * 4);
 // the camp, where the real one has room: the road's start, the porch, between the trailers, the toilets
-lamp('road start', -38.63, 34.87); lamp('porch', 10, -9); lamp('trailers', 3, -49); lamp('toilets', -53, -33);
+lamp('road start', -38.63, 34.87); lamp('porch', 4, -9.5); lamp('trailers', 3, -49); lamp('toilets', -53, -33);
 // more: the car, both turn-offs from the highway, the way in along Avenue A, the street from there to the café
 lamp('the car', -46, 19.5); lamp('turn-off camp', -470, -605.7); lamp('turn-off town', -1863.5, 463);
 for (const [x, z] of [[-1879, 545], [A + 5.6, 630], [A - 5.6, 715], [A + 5.6, 800]]) lamp('the way in, Avenue A', x, z);
 for (const x of [-1790, -1650]) lamp('2nd Street', x, L.streetZ('2nd') + 5.8);
 const zone = { op: 'place', def: 'core/zone@1', name: 'camp', shape: { area: [[-230, -215], [165, -215], [165, 85], [-230, 85]] }, params: { use: 'residential' },
-  about: { title: 'The Camp', what: 'The Mars College camp: its buildings, trailers and workshops, and the ring of tyres.', aliases: ['camp', 'the camp', 'Mars College'], kind: 'camp', role: 'district', salience: 3 } };
+  about: { title: 'The Camp', what: 'The Mars College camp: its buildings, trailers and workshops, and the ring of tyres.', aliases: ['camp', 'the camp'], kind: 'camp', role: 'district', salience: 3 } };
 const base = { template: 'worlds/templates/mars-bombay-beach.json', map: 'content/worlds/mars/map.json' };
 for (const [n, more] of [['a', { rows: [], add: [] }], ['b', { rows: [{ def: 'core/lamp-post@1', entry: 'eden:lamp_post', forms: 'base', state: { on: { from: 'on' } } }], add: [...lamps.map((l) => ({ op: 'place', def: 'core/lamp-post@1', p: l.p, r: 0 })), zone] }]]) {
   mkdirSync(join(out, n), { recursive: true }); const { facts } = worldOf({ ...base, ...more }, join(out, n, 'work'));
