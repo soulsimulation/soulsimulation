@@ -130,6 +130,8 @@ const night = (i: DirectorInput) => i.daylight != null && i.daylight < NIGHT;
 const allAsleep = (i: DirectorInput) => !i.awakeUnseen && !!i.asleep && i.bodies.length > 0 && i.bodies.every(b => i.asleep!.has(b.id));
 /** #10939, #11099: a Soul doing nothing has a turn between the views: by night, and by day while nobody is awake. */
 const idleTurns = (i: DirectorInput) => night(i) || allAsleep(i);
+/** #11098: a refused Soul who is all there is to show is tried again after this long (s). */
+const REFUSED_AGAIN = 6;
 /** #11099: by day a sleeper has a turn once no Soul has been on screen for this long (s): after two views, not after each. */
 export const SLEEPER_EVERY = 2 * LANDMARK_HOLD;
 const nearView = (l: Landmark, bodies: readonly DirectorBody[]) => bodies.filter(b => Math.hypot(b.p[0] - l.target[0], b.p[2] - l.target[2]) < VIEW_NEAR).length;
@@ -523,7 +525,8 @@ export class WorldDirector {
     const mine = this.leanFor(input, all);
     const floor = this.floor(input, all);
     this.act(input, all);
-    const choice = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor);
+    // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
+    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
@@ -640,6 +643,31 @@ export class WorldDirector {
     if (!l || (cur && now - this.lastCut < MIN_CUT)) return cur;
     this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now); this.lastView = now;
     return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now };
+  }
+  /** #11098: until when the page's refusal of this choice holds; a Soul alone under either name (a walker's turn, itself). */
+  private refusedUntil(c: SubjectChoice) {
+    const names = c.members.length === 1 ? [c.key, 'cast:' + c.focus, 'soul:' + c.focus] : [c.key];
+    return Math.max(this.talkBanned.get(this.talkRaw.get(c.key) ?? '') ?? -Infinity, ...names.map(k => this.banned.get(k) ?? -Infinity));
+  }
+  /** #11098: the rules found nothing: never nothing while there is something to show (the page would keep a dead picture). The Soul on
+   *  screen goes on (as it was: no cut, no new turn, so whatever happens takes over by the rules above), else the best other
+   *  one awake, idle or not, else the view shown longest ago; with none of these the one refused longest ago, REFUSED_AGAIN s on. */
+  private always(input: DirectorInput, raw: readonly SubjectChoice[]): DirectorChoice | null {
+    const now = input.now, cur = this.current, until = (c: SubjectChoice) => this.refusedUntil(c);
+    const bodies = input.bodies.filter(b => !b.inWater && !input.asleep?.has(b.id) && !/sleeping|swimming/.test(activityScore(b.activity).label)), up = new Set(bodies.map(b => b.id));
+    if (cur?.kind === 'subjects' && up.has(cur.focus) && until(cur) <= now) return cur;
+    // (each alone too: of a refused circle its members may well be shown one by one)
+    const alone = bodies.map((b): SubjectChoice => { const a = activityScore(b.activity); return { kind: 'subjects', key: 'soul:' + b.id, label: a.label, score: a.score, focus: b.id, members: [b.id], phase: 'working', twoShot: false }; });
+    for (const pool of [raw.filter(c => up.has(c.focus)), alone]) {
+      const free = pool.filter(c => until(c) <= now), other = this.draw(free.filter(c => !this.isCooling(c.key)), input, c => c.score) ?? this.draw(free, input, c => c.score);
+      if (other) return other;
+    }
+    if (cur?.kind === 'landmark' && input.landmarks.some(l => l.id === cur.landmark.id)) return cur;
+    const l = [...input.landmarks].sort((a, b) => +this.banned.has('landmark:' + a.id) - +this.banned.has('landmark:' + b.id) || (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
+    if (l) { this.viewAt.set(l.id, now); this.lastView = now; return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now }; }
+    // (its refusal stands: refused again, the 40 s begin anew, so it is asked for once in REFUSED_AGAIN s)
+    const again = alone.sort((a, b) => until(a) - until(b))[0];
+    return again && until(again) - now <= BAN_SECONDS - REFUSED_AGAIN ? again : null;
   }
   /** #6511: the quiet world: stories are on (`?director=stories`) and nobody has acted for QUIET_AFTER s. */
   private quiet(now: number) { return this.stories && !this.acting && now - this.lastLive >= QUIET_AFTER; }
