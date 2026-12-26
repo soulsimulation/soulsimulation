@@ -162,6 +162,11 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     assert_eq!(said.calls[said.at.unwrap()].stop, l.ids["stop_4"]);
     stays(&l, 300);
     assert_eq!(l.seat(bodies[2]).1, Some(WHEEL), "they sit there still");
+    // Who got off at the stop before walks to it, gets on, and is told who sits at the wheel and is away.
+    boards(&l, &mut hands[1], bodies[1]);
+    let (words, who) = (told(&l), replica::world_model::show(bodies[2]));
+    println!("#10926 told with the driver away: {words}");
+    assert!(words.contains(&format!("{who}, who sits where")), "{words}");
     // Back, they drive on.
     client(true, false);
     let said = l.at("stop_1");

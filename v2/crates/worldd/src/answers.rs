@@ -11854,11 +11854,19 @@ impl Clock {
     }
 
     /// That nobody drives what `body` sits in, one that goes from stop to stop only while somebody does (#10926), in words
-    /// for the entry that ends the act that put it there: how the free place it is driven from is taken.
+    /// for the entry that ends the act that put it there: how the place it is driven from is taken, or who sits there and
+    /// is away.
     fn nobody_drives(&self, body: Id) -> Option<String> {
-        let on = self.bodies.as_ref()?.slots.held_by(body)?;
+        let slots = &self.bodies.as_ref()?.slots;
+        let on = slots.held_by(body)?;
         let place = self.engine.as_ref()?.alone(on)?;
-        let ask = crate::edit_places::asked_by(self.replica.tree(), &self.boot, on, place)?;
+        let ask = match slots.holder_in(on, place) {
+            Some(away) => format!(
+                "{}, who sits where it is driven from, is away",
+                replica::world_model::show(away)
+            ),
+            None => crate::edit_places::asked_by(self.replica.tree(), &self.boot, on, place)?,
+        };
         Some(format!(
             "nobody drives {} now, and it stands at its stop until somebody does: {ask}",
             replica::world_model::show(on)
