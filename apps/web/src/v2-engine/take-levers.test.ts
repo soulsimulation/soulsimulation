@@ -23,15 +23,15 @@ const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos:
 const boat = JSON.parse(readFileSync(new URL('../../../../content/kinds/vehicles/rowing_boat.json', import.meta.url), 'utf8'));
 // two upright bars pumped to and fro on a small car: no boat, no oar, another place to drive from
 const bar = (s: number) => ({ kind: 'cyl', at: [120 * s, 1000, 150], r: 20, h: 300, segments: 5, tint: 'bar', roll: 90000, role: 'lever', pivot: [300 * s, 700, 300] });
-const car = { ...boat, kind: 'eden:pump_car', slots: { deck: { ...boat.slots.oars, at_mm: [0, 390, -200] } }, vehicle: { ...boat.vehicle, drive: 'deck' },
+const car = { ...boat, kind: 'eden:pump_car', slots: { deck: { ...boat.slots.oars, at_mm: [0, 390, -200], yaw_mdeg: 0 } }, vehicle: { ...boat.vehicle, drive: 'deck' },
   points: { landing: boat.points.landing, one: { role: 'contact', at_mm: [120, 1000, 150] }, two: { role: 'contact', at_mm: [-120, 1000, 150] } },
   looks: { ...boat.looks, shape: { ...boat.looks.shape, palette: { ...boat.looks.shape.palette, bar: '#888888' }, shapes: [{ kind: 'box', at: [0, 300, 0], size: [900, 100, 1600], round: 0, tint: 'hull' }, bar(1), bar(-1)] } } };
 
-/** What the takes have of a body that sits in `slot` of the thing, which goes along +z from OUT to STOP, `s` seconds in. */
-function rowed(entry: { kind: string }, slot = 1) {
+/** What the takes have of a body that sits in `slot` of the thing, which goes along z from OUT to STOP, `s` seconds in. */
+function rowed(entry: { kind: string }, slot = 1, { rows = null as number[][] | null, to = 1 } = {}) {
   const home: [number, number, number] = [16_000_000, 0, 166_000_000], kind = entry.kind + '@1';
-  const goes: CourseAt = (_f, t) => [BigInt(home[0]), 0n, BigInt(home[2] + Math.round(Math.min(STOP - OUT, Math.max(0, Number(t) - OUT)) * 1.5)), 0n, 0n, 0n];
-  const thing = { ...world, id: 'w.5', kind, parent: 'w.0', pos: home, origin: 'e_thing', course: new Uint8Array([4]) };
+  const goes: CourseAt = (_f, t) => [BigInt(home[0]), 0n, BigInt(home[2] + to * Math.round(Math.min(STOP - OUT, Math.max(0, Number(t) - OUT)) * 1.5)), 0n, 0n, 0n];
+  const thing = { ...world, id: 'w.5', kind, parent: 'w.0', pos: home, origin: 'e_thing', ...(rows ? { slots: rows } : {}), course: new Uint8Array([4]) };
   const b = new V2Bridge({ rulesVersion: 'test/1' });
   b.receive({ t: 'snapshot', s: { nodes: [world, { ...world, id: 'w.k', kind: 'souls:kind', defines: kind, entry: Buffer.from(JSON.stringify(entry)) }, thing, { ...world, id: 'b.7', kind: 'souls:body@1', parent: 'w.5', slot, at: T0, soul: 'soul-abc-7', name: 'Ada' }], removed: [] } } as never);
   for (let n = 0; n < 24; n++) { const p = { number: n, from: T0 + n * 500_000, to: T0 + (n + 1) * 500_000, nodes: [], removed: [], samples: [] }; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, [thing], p.from, p.to) } } as never); }
@@ -48,19 +48,26 @@ const drawn = (entry: { looks: { shape: { palette: Record<string, string> } } })
 };
 
 test('a driver\'s hands are on both levers, where these are drawn, while the thing goes; before and after, the hands are free and the levers lie as built', () => {
-  for (const entry of [boat, car]) {
-    const at = rowed(entry), obj = drawn(entry), levers = obj.children.filter((o) => o.userData.role === 'lever'), grips = Object.values(entry.points as Record<string, { role: string; at_mm: number[] }>).filter((p) => p.role === 'contact' && p.at_mm[0] !== 0).map((p) => new THREE.Vector3(...p.at_mm.map((x) => x / 1000)));
+  // Eden's boats came with seats of their own, turned as the entry's; one is rowed the other way
+  const own3 = [[1, 0, 390, 100, 180_000, 1], [2, 0, 390, 900, 180_000, 1], [3, 0, 390, -600, 0, 1]];
+  for (const [entry, how] of [[boat, {}], [car, {}], [boat, { rows: own3, to: -1 }]] as const) {
+    const at = rowed(entry, 1, how), obj = drawn(entry), levers = obj.children.filter((o) => o.userData.role === 'lever'), grips = Object.values(entry.points as Record<string, { role: string; at_mm: number[] }>).filter((p) => p.role === 'contact' && p.at_mm[0] !== 0).map((p) => new THREE.Vector3(...p.at_mm.map((x) => x / 1000)));
     assert.equal(levers.length, 2, 'each is a part of its own');
     const own = grips.map((g) => { const o = levers.find((l) => l.position.x * g.x > 0)!; return { o, local: g.clone().sub(o.position) }; });
     for (const s of [1, 1.9, 9.2]) { const f = at(s); assert.equal(f.hands, null, `${entry.kind} stands at ${s} s`); roll(obj, null); for (const l of levers) assert.ok(l.quaternion.angleTo(new THREE.Quaternion()) < 1e-6); }
     let most = 0;
     for (const s of [3.5, 4, 4.5, 5, 5.5, 6.9]) {
       const f = at(s); assert.equal(f.hands!.carryWeight, 1, `${entry.kind} goes at ${s} s`);
+      for (const h of [f.hands!.hands.left, f.hands!.hands.right]) assert.ok((h[0] - f.who.p[0]) * Math.cos(f.who.yaw) + (h[2] - f.who.p[2]) * Math.sin(f.who.yaw) > .12, 'before the driver, not behind');
       obj.position.set(...f.thing.p); roll(obj, null); obj.updateMatrixWorld(true);
       for (const { o, local } of own) { const g = o.localToWorld(local.clone()); most = Math.max(most, Math.min(...[f.hands!.hands.left, f.hands!.hands.right].map((h) => g.distanceTo(new THREE.Vector3(...h))))); assert.ok(o.quaternion.angleTo(new THREE.Quaternion()) > .05, 'it is swung'); }
     }
     assert.ok(most < 0.003, `${entry.kind}: a hand ${most} m from its lever`);
   }
+});
+
+test('whoever sits with their back to the levers does not reach behind it: a boat placed before its seat was turned', () => {
+  const at = rowed(boat, 1, { rows: [[1, 0, 390, 100, 0, 1]] }); for (const s of [1, 4, 6]) assert.equal(at(s).hands, null);
 });
 
 test('who only rides along in it swings nothing', () => {

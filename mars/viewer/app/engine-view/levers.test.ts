@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { leverHands, leverTurns, strokeAt, type Levers } from './levers.ts';
 
-const boat: Levers = { at: [[[.612, .54, .22], [.425, .623, .587]], [[-.612, .54, .22], [-.425, .623, .587]]], seat: [0, 0, .1, 0] };
+const boat: Levers = { at: [[[.612, .54, -.04], [.425, .623, -.407]], [[-.612, .54, -.04], [-.425, .623, -.407]]], seat: [0, 0, .1, Math.PI] };
 // a hand car: two upright bars before whoever stands behind them, facing the thing's back
 const car: Levers = { at: [[[-.3, .4, 0], [-.05, 1, .1]], [[.3, .4, 0], [.05, 1, .1]]], seat: [0, .2, .9, Math.PI] };
 const S = 1e6, T = 1_798_000_000 * S;
 const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((x, i) => x - b[i]));
 const near = (a: readonly number[], b: readonly number[], by = 1e-9) => assert.ok(apart(a, b) <= by, `${a} is not ${b}`);
-const turned = (l: Levers, i: 0 | 1, at: readonly number[], us: number, swing = 1) => { const [p] = l.at[i], t = leverTurns(l.at, swing, us)![i]; return p.map((x, k) => x + t[k].reduce((s, r, j) => s + r * (at[j] - p[j]), 0)); };
+const way = (l: Levers) => Math.cos(l.seat[3]) < 0 ? -1 : 1;
+const turned = (l: Levers, i: 0 | 1, at: readonly number[], us: number, swing = 1) => { const [p] = l.at[i], t = leverTurns(l.at, swing, us, way(l))![i]; return p.map((x, k) => x + t[k].reduce((s, r, j) => s + r * (at[j] - p[j]), 0)); };
 
 test('the hands go to the levers first and bring them in; as the thing stands they lay them down and let go; no step in between', () => {
   const at = (s: number, to?: number) => strokeAt({ from: T, ...(to === undefined ? {} : { to: T + to * S }) }, T + s * S);
@@ -27,7 +28,7 @@ test('a lever turns about its pivot, stiff, from where it is built; the far end 
   for (const i of [0, 1] as const) {
     const [p, g] = boat.at[i], tip = p.map((x, k) => x - (g[k] - x) * 1.2 / .42), at = (s: number) => turned(boat, i, tip, T + s * S);
     assert.ok(at(.5)[1] < .08 && at(1.5)[1] > .2, `${at(.5)[1]} and ${at(1.5)[1]}`);
-    assert.ok(at(.9)[2] < at(.1)[2] - .7, 'back through the water');
+    assert.ok(at(.9)[2] < at(.1)[2] - .6, 'back through the water');
   }
 });
 
@@ -41,7 +42,7 @@ test('both hands are on the levers where these are turned to, each on its own si
     for (const h of [r.hands.left, r.hands.right]) assert.ok(grips.some((g) => apart(g, h) < 1e-6), `${h} is on neither of ${grips}`);
     const right = (h: readonly number[]) => (h[2] - p[2]) * Math.cos(yaw) - (h[0] - p[0]) * Math.sin(yaw);
     assert.ok(right(r.hands.left) < 0 && right(r.hands.right) > 0, 'arms not crossed');
-    assert.deepEqual(swung.get('e_thing').turns, leverTurns(l.at, 1, T + s * S), 'the parts are turned by the same');
+    assert.deepEqual(swung.get('e_thing').turns, leverTurns(l.at, 1, T + s * S, way(l)), 'the parts are turned by the same');
   }
 });
 
@@ -50,4 +51,6 @@ test('nobody\'s hands are on levers of a thing that stands, and what the take ca
   for (const s of [{}, { levers: null }, state({}), state({ pulls: null }), state({ pulls: { from: T - 9 * S, to: T - 4 * S } }), state({ pulls: { from: T - 9 * S }, until: T - S }), state({ pulls: { from: T - 9 * S }, at: [[[0, 0, NaN], [0, 0, 0]], [[1, 0, 0], [0, 0, 0]]] })])
     assert.equal(leverHands(s, T, [0, 0, 0], 0, swung), null, JSON.stringify(s));
   assert.equal(swung.size, 0);
+  // a boat placed before its seat was turned: its rower sits with their back to the oars, and does not reach behind it
+  const pulls = { from: T - 9 * S }; assert.ok(leverHands(state({ pulls }), T, [0, 0, 0], 0, new Map())); assert.equal(leverHands(state({ pulls, seat: [0, 0, .1, 0] }), T, [0, 0, 0], 0, swung), null); assert.equal(swung.size, 0);
 });
