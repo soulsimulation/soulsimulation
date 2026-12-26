@@ -12,7 +12,14 @@ const SECRET: &str = "stand-in-secret";
 /// The records of the checkpoints in the folder of `dir`, newest first.
 fn checkpoints(dir: &Path) -> Vec<u64> {
     let mut out: Vec<u64> = (std::fs::read_dir(dir.join("checkpoints")).unwrap())
-        .filter_map(|e| e.ok()?.file_name().to_str()?.strip_prefix("ckpt-")?.parse().ok())
+        .filter_map(|e| {
+            e.ok()?
+                .file_name()
+                .to_str()?
+                .strip_prefix("ckpt-")?
+                .parse()
+                .ok()
+        })
         .collect();
     out.sort_unstable_by(|a, b| b.cmp(a));
     out
@@ -39,7 +46,13 @@ fn a_copied_world_killed_before_its_archive_is_stored_starts_again() {
     let stored = || store.paths().iter().any(|p| p.ends_with("/archive/head"));
     let socket = d.join("s");
     let start = || {
-        let s = serve_args(&w, &socket, Some(&spec), &["--checkpoint-every", "1"], &keys);
+        let s = serve_args(
+            &w,
+            &socket,
+            Some(&spec),
+            &["--checkpoint-every", "1"],
+            &keys,
+        );
         s.line("listening ", 60);
         s
     };
