@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {MeshoptSimplifier} from 'meshoptimizer/simplifier';
-import {WorldMeshLod,buildLevels,PHONE_MESH_LOD,type Simplifier} from './WorldMeshLod.ts';
+import {WorldMeshLod,buildLevels,DESKTOP_MESH_LOD,PHONE_MESH_LOD,type Simplifier} from './WorldMeshLod.ts';
 
 await MeshoptSimplifier.ready;
 const simplifier=MeshoptSimplifier as unknown as Simplifier;
@@ -88,4 +88,29 @@ test('an off-thread simplifier: originals are drawn until levels arrive, at most
   assert.equal(lod.stats.ready,3);assert.ok(maxInFlight<=2,`in flight ${maxInFlight}`);
   frame(lod,scene,camera,1);assert.equal(lod.stats.coarser,3);
   lod.restore();lod.dispose();
+});
+
+// A lampshade: a wall 4 mm thick with rounded rims. Where a coarser copy lost the rounding, long triangles of the wall ended in
+// a corner that faces the floor, and a wedge of the wall was lit as if it did too.
+function shade(){
+  const profile:THREE.Vector2[]=[],wall=(r:number,y:number)=>profile.push(new THREE.Vector2(r,y));
+  for(let i=0;i<=20;i++)wall(0.22-0.08*i/20,0.27*i/20);
+  for(let i=1;i<8;i++){const a=Math.PI*i/8;wall(0.138+0.002*Math.cos(a),0.27+0.002*Math.sin(a));}
+  for(let i=20;i>=0;i--)wall(0.216-0.08*i/20,0.27*i/20);
+  for(let i=1;i<8;i++){const a=Math.PI*i/8;wall(0.218-0.002*Math.cos(a),-0.002*Math.sin(a));}
+  wall(0.22,0);return new THREE.LatheGeometry(profile,96);
+}
+/** The largest leaning of a corner's light from its own face, in degrees, among triangles over 1 cm2, for the copy drawn at `metres`. */
+function leansAt(g:THREE.BufferGeometry,metres:number){
+  const allowed=DESKTOP_MESH_LOD.maxErrorPx*metres/(1080/(2*Math.tan(50*Math.PI/360)));let index=Uint32Array.from(g.index!.array);
+  for(const l of buildLevels(simplifier,g,DESKTOP_MESH_LOD.ratios,DESKTOP_MESH_LOD.maxWorldError))if(l.error<=allowed)index=l.index as typeof index;
+  const at=(i:number)=>new THREE.Vector3().fromBufferAttribute(g.attributes.position as THREE.BufferAttribute,i),towards=new THREE.Vector3();let worst=0;
+  for(let i=0;i<index.length;i+=3){const a=at(index[i]),face=at(index[i+1]).sub(a).cross(at(index[i+2]).sub(a));if(face.length()/2<1e-4)continue;face.normalize();
+    for(let k=0;k<3;k++)worst=Math.max(worst,THREE.MathUtils.radToDeg(face.angleTo(towards.fromBufferAttribute(g.attributes.normal as THREE.BufferAttribute,index[i+k]))));}
+  return {triangles:index.length/3,worst};
+}
+test('a coarser copy keeps the light: no part of a wall is lit as its rounded rim', () => {
+  const g=shade(),whole=g.index!.count/3;
+  for(const metres of [3,5,8,12,20]){const {triangles,worst}=leansAt(g,metres);
+    assert.ok(worst<15,`${metres} m: ${worst.toFixed(0)} degrees`);assert.ok(triangles<whole*0.4,`${metres} m: still coarser, ${triangles} of ${whole}`);}
 });
