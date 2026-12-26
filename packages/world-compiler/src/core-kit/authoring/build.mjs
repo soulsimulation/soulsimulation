@@ -12,6 +12,7 @@ import { defSchema } from '../../schemas.ts';
 import { handlingProblem } from '../../handling.ts';
 import { connectorProblem } from '../../joints.ts';
 import { lintDef, triBudget, categoryOf } from '../../vocab/index.ts';
+import { PARTS, withParts } from './parts.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAMILIES = ['creatures', 'furniture', 'props', 'plants', 'transport', 'civic', 'play', 'kitchen', 'work', 'signage', 'vocab', 'vocab-2', 'vocab-w1', 'vocab-w2', 'vocab-w3'];
@@ -32,11 +33,11 @@ function realTris(def) {
 const budgetOf = (d) => d.category ? triBudget(categoryOf(d)) : (d.tags.includes('creature') ? 600 : d.tags.includes('structure') || d.tags.includes('ride') || d.tags.includes('large') ? 6000 : d.tags.includes('vehicle') ? 1200 : 400);
 
 let total = 0, over = 0, stale = 0, lintErrors = 0;
-const rows = [];
+const rows = [], placed = new Set();
 for (const fam of FAMILIES) {
   const file = resolve(here, `${fam}.mjs`);
   if (!existsSync(file)) continue;
-  const defs = (await import(file)).default;
+  const defs = (await import(file)).default.map((d) => { const from = PARTS[d.name.replace(/^core-/, '').replaceAll('-', '_')]; if (from) placed.add(from); return from ? withParts(d, from) : d; });
   for (const d of defs) {
     const p = defSchema.safeParse(d); if (!p.success) throw new Error(`${d.name}: ${p.error.message}`);
     const h = handlingProblem(p.data); if (h) throw new Error(`${d.name}: ${h.code} ${h.message}`);
@@ -54,5 +55,6 @@ for (const fam of FAMILIES) {
   total += defs.length;
 }
 for (const r of rows) console.log(`${Math.max(r.real, r.est) > r.budget ? '✖' : ' '} ${r.fam.padEnd(9)} ${r.name.padEnd(26)} tris ${String(r.real).padStart(5)} (est ${String(r.est).padStart(5)}) / ${r.budget}  shapes ${r.shapes} roles ${r.roles}`);
+for (const p of Object.values(PARTS)) if (!placed.has(p)) throw new Error(`${p}: no picture of the library takes its parts`);
 console.log(`${total} defs, ${over} over budget, ${lintErrors} lint errors${check ? `, ${stale} stale json` : ''}`);
 process.exit(over || stale || lintErrors ? 1 : 0);
