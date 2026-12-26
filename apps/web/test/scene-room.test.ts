@@ -104,3 +104,17 @@ test('a page that does not keep time: the hold looks for itself, once a second a
     w.play(20); const n = [looks, lists]; if (!away) { w.boxes.push(DOOR); assert.ok(w.inside(w.play(8).at(-1)!.pose.position), `slow ${slow}`); } w.close(); return n; };
   const [looks, lists] = await run(true); assert.ok(looks! >= 12 && looks! <= 20, `${looks}`); assert.ok(lists! >= 3 && lists! <= 5, `${lists}`); assert.deepEqual(await run(false), [0, 0]); assert.deepEqual(await run(true, true), [0, 0]);
 });
+test('two stand just inside the open door and look out: the plain view is under their roof, not out there where there is the most room', async () => {
+  const w = await stay({ ada: { at: [1, 1.3], to: [-5, 1.3] }, bo: { at: [1, 1.7], to: [-5, 1.7] } }, [4, 1.6, 4], false); w.play(3); w.inner.stage.shot = () => 'reject' as never;
+  const rows = w.play(20).slice(60); assert.ok(rows.every((r) => r.plain)); assert.ok(rows.every((r) => reach(HOUSE, r.pose.position, [r.pose.position[0]!, 40, r.pose.position[2]!]) < 39), `${rows[0]!.pose.position}`); w.close();
+});
+test('of places that show both, the one with the face of who speaks', async () => {
+  for (const id of ['ada', 'bo']) { const w = await stay(TWO, OUTSIDE), at = (anchor: V) => ({ shot: { kind: 'hold', anchor, fov: 50 }, fill: .5, kind: 'corner' }), sides: V[] = [[2, 1.6, 3.6], [6 - .3, 1.6, 3.8]]; // (behind Ada, behind Bo)
+    (w.inner.stay as unknown as { roomPlaces: unknown }).roomPlaces = () => (id === 'ada' ? sides : [...sides].reverse()).map(at); w.says(id); w.boxes.push(DOOR);
+    const p = w.play(8, () => w.says(id)).at(-1)!.pose.position; assert.deepEqual([...p].map((x) => +x.toFixed(2)), id === 'ada' ? sides[1] : sides[0], `${id} speaks`); w.close(); }
+});
+test('the plain view is spoilt as well: after 10 s the wide one, once', async () => {
+  const w = await stay(TWO, OUTSIDE); w.play(3); w.boxes.push(DOOR); const p = w.play(6).at(-1)!.pose.position, on = w.inner.stay.staying!; assert.ok(!on.wide && w.inside(p));
+  // (something is put before the camera there)
+  w.inner.rendered.reach = (a, b) => (Math.hypot(a[0]! - p[0]!, a[2]! - p[2]!) < .3 ? 0 : reach(w.boxes, a, b)); const rows = w.play(14); assert.equal(on.wide, true); rows.push(...w.play(46)); assert.equal(cuts(rows).length, 1); assert.ok(w.inside(rows.at(-1)!.pose.position)); w.close();
+});
