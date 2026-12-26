@@ -26,7 +26,7 @@ back to the engine.
 | A drag or a zoom in Follow: today it hands the camera to the old Follow until Follow starts afresh; with `?steer=1` (off by default, #5389) it steers the planner instead: the hand's bearing round the Soul and distance are set at once and preferred until Follow starts afresh | `onUserInput` in `LiveWorld.tsx`, `handTakes` and `NewFollow.steer` in `camera/follow-page.ts`, `FollowPlanner.steer` in `camera/planner/planner.ts`, `HAND` in `camera/planner/shots.ts`, `steerFollow` in `camera/stream-tap.ts` |
 | The old Follow (`?camera=old`): candidates round one Soul, eased to the best | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`), `apps/web/src/WorldFollowMotion.ts`, `apps/web/src/camera-spring.ts` |
 | The stream handed to the camera (Follow's and Broadcast's planner, and the camera log) | `apps/web/src/camera/stream-tap.ts` |
-| Manual camera: drag, wheel, pinch, keys, double-click to focus | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
+| Manual camera: drag, wheel, pinch, keys, double-click to land at a person's height before a place (`apps/web/src/camera/landing.ts` chooses where) | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
 | Manual camera: how fast the keys and the touch stick move it (walking pace at the ground, more with height over the land or an upstairs floor), its soft start and stop | `apps/web/src/WorldCameraSpeed.ts` |
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
 | Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
@@ -129,6 +129,20 @@ no state, and its looks read a missing key differently (a kit part's `when: on` 
 gets its state explicitly once. The layer's lights and glows go out for `on: false` or `lit: false`. The world starts
 the way today's world was captured: import-eden seeds each thing's entry fields from the exported state (a lamp that
 was on is on, a burning fire is lit), so the page does not darken an imported world.
+
+A click on a thing or a sign opens its card, in the panel a Soul's card uses (`ThingCard.tsx`; `thing-facts.ts` has what
+it says). The mouse finds the thing by the entity id on what is drawn, and by `EntityInstancer.copyAt` for one of many
+copies in a single mesh; that id is the stream's node (its origin, or `entityId` of its id). The card says the name its
+creator gave it, else its kind's; the one line its entry has for people (the text its `card.text` names: `kind-cards.json`, a data file the
+build writes from `content/kinds`, fetched with the first card; a creator's own kind is read from its definition in the
+stream); its creator's description; and the words on it in full, as plain text. An entry's words show only where they
+stand open to read (a face shows them; or it has no face and its look is tagged as a sign, board, notice, note, poster or
+page): a letter's or a closed book's do not. The card leaves the camera and the followed Soul as they are, a drag opens
+nothing, and a tap on a phone that follows a Soul still only lets the camera go; there a long touch opens the card. The card
+opens `CLICK_PIVOT_DELAY_MS` after the click, and the next press takes it back (`WorldHover.click`), so a double-click and a
+double-tap fly as before. The name and ring under the mouse show for a thing of at most a person's size, a sign, or a thing
+with places to use. The card stands over a Soul's card, which comes back when it closes (`thing-panel.ts`), and never takes
+the account panel's place.
 
 A crew-carried load rides the carry node's motion samples. `take-parts.ts` samples its position for the requested
 page time and passes it through `creator-kinds.ts` and `world-state.ts`. This currently runs on the 200 ms poll in

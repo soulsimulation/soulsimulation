@@ -8,7 +8,8 @@
 //! back into its spot and left its mark among the near at the steps (#6995), so every rise from the stage found its
 //! landing taken; and the stage's own boxes were read with the bodies held in its spots, which its rows give no point
 //! for, so it had none and no step off its deck was a way out (#6821). The step down was refused `off-surface`.
-//! A second test (#8827) sets a thing down from such a spot.
+//! A second test (#8827) sets a thing down from such a spot. Another (#10108) gives the world a release's entries, one of
+//! which moves its seats no more.
 //! Needs no Eden facts: `cargo test -p worldd --test stage_restart`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -604,8 +605,13 @@ fn i8827_a_soul_in_a_place_its_thing_lists_no_point_for_sets_a_thing_down() {
 
 /// What the log in `dir` last set field `f` of `node` to.
 fn last_set(dir: &Path, node: Id, f: u64) -> Option<Value> {
+    sets(dir, node, f).pop().flatten()
+}
+
+/// What the log in `dir` said of field `f` of `node`, each time it did, first to last.
+fn sets(dir: &Path, node: Id, f: u64) -> Vec<Option<Value>> {
     let bytes = std::fs::read(dir.join("log")).unwrap();
-    let mut out = None;
+    let mut out = Vec::new();
     for r in sim::log::recover(&bytes).unwrap().records {
         if sim::recorder::is_input(&r) {
             continue;
@@ -616,16 +622,89 @@ fn last_set(dir: &Path, node: Id, f: u64) -> Option<Value> {
                 match c.change {
                     Change::Set {
                         node: n, field, to, ..
-                    } if (n, field) == (node, f) => out = Some(to),
+                    } if (n, field) == (node, f) => out.push(Some(to)),
                     Change::Create {
                         node: n, fields, ..
-                    } if n == node => out = fields.get(&f).cloned(),
+                    } if n == node => out.push(fields.get(&f).cloned()),
                     _ => {}
                 }
             }
         }
     }
     out
+}
+
+/// #10108: a release's entry that moves a ride's seats no more takes their courses off the ride at the next start: the
+/// cable car's go, the carousel's stay as they are, and a start after that writes neither again.
+///
+/// Main before this: the cable car keeps the courses its old entry gave it, so whoever reads the world finds its seats
+/// and their riders on their way while the world has them stand.
+#[test]
+fn i10108_seats_a_new_entry_no_longer_moves_lose_their_courses() {
+    use replica::schedule::F_SEAT_COURSES;
+    let d = scratch("i10108");
+    let (dir, lineage, things) = seeded(&d);
+    let (car, carousel) = (things["cable_car"], things["carousel"]);
+    let said = |ride| sets(&dir, ride, F_SEAT_COURSES);
+    let empty = Value::Map(BTreeMap::new());
+    let runs = |ride| {
+        let last = said(ride).pop().flatten();
+        last.is_some_and(|v| v != empty)
+    };
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        for _ in 0..300 {
+            if is() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        panic!("{what}: not within a minute");
+    };
+    let served = serve(&dir);
+    until("both rides' seats run", &|| runs(car) && runs(carousel));
+    drop(served);
+    let carousel_said = said(carousel);
+
+    // The release: the same entries, but the cable car's has no ride.
+    let release = d.join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    for f in std::fs::read_dir(d.join("entries")).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), release.join(f.file_name())).unwrap();
+    }
+    let at = release.join("cable_car.json");
+    let mut entry = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
+    let Json::Obj(sections) = &mut entry else {
+        panic!("an entry")
+    };
+    sections.retain(|(k, _)| k != "ride");
+    std::fs::write(&at, entry.to_json()).unwrap();
+    let staged = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .args(["entries", "stage", "--dir"])
+        .arg(&dir)
+        .arg("--kinds")
+        .arg(&release)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&staged.stdout).into_owned();
+    println!("#10108 {log}");
+    assert!(staged.status.success(), "{log}");
+    assert!(log.contains("change eden:cable_car "), "{log}");
+    supervisor::deploy::swap_entries(&dir, true).unwrap();
+
+    let served = serve(&dir);
+    until("the cable car's courses gone", &|| !runs(car));
+    drop(served);
+    let car_said = said(car);
+    assert_eq!(car_said.last(), Some(&Some(empty.clone())));
+    assert_eq!(said(carousel), carousel_said, "the carousel's as they were");
+
+    let served = serve(&dir);
+    let _ = born(&dir, 1, lineage);
+    drop(served);
+    assert_eq!(said(car), car_said, "nothing again");
+    assert_eq!(said(carousel), carousel_said, "nothing again");
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// #8827: a Soul is never taken to be where what it rides was placed. Aloft in a balloon, and while a carousel turns,

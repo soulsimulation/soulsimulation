@@ -503,6 +503,8 @@ pub struct Orders {
     minter: Minter,
     /// Each body's last ended order: its intent and the reason it ended by (#8776). Not kept over a restart.
     ended: BTreeMap<Id, (Id, String)>,
+    /// The most a follower closes up at in this world, µm a second ([`crate::gaits::Paces::closing`], #8641).
+    closing: i64,
 }
 
 /// #9143: the head of a line for a role has sent the act that takes it: its order is done, and until the role's link
@@ -577,7 +579,13 @@ impl Orders {
             tree: Tree::start(root, named("souls:orders")),
             minter,
             ended: BTreeMap::new(),
+            closing: crate::gaits::Paces::default().closing(),
         }
+    }
+
+    /// The follows begun from now on close up as a world of `paces` has it (#8641): set once, at the world's start.
+    pub fn set_paces(&mut self, paces: &crate::gaits::Paces) {
+        self.closing = paces.closing();
     }
 
     /// The last order that ended on `body`: its intent, and the reason it ended by.
@@ -638,7 +646,9 @@ impl Orders {
             return refuse("order-not-paused", show(body));
         };
         let skill: Box<dyn Skill> = Box::new(
-            follow(leader, band, beside, at, turn, o.order.expires).with_arrival(o.arrival),
+            follow(leader, band, beside, at, turn, o.order.expires)
+                .closing(self.closing)
+                .with_arrival(o.arrival),
         );
         let driver = c.claim(body, &skill.shape())?;
         if let Some(o) = self.open.get_mut(&body) {
@@ -888,7 +898,11 @@ impl Orders {
                 beside,
                 at,
                 turn,
-            } => Box::new(follow(*leader, *band, *beside, *at, *turn, until).with_arrival(arrival)),
+            } => Box::new(
+                follow(*leader, *band, *beside, *at, *turn, until)
+                    .closing(self.closing)
+                    .with_arrival(arrival),
+            ),
             What::Queue { .. } => Box::new(Queue { until }),
         };
         let driver = c.claim(body, &skill.shape())?;

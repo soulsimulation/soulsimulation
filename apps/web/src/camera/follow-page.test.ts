@@ -95,6 +95,19 @@ test('A2: in the past a body with an activity, a partner and a reserved thing in
   assert.deepEqual(gPast.bodies.map((b) => [b.id, b.active ?? 0]), [[A, 1], [B, 1]], 'drawn doing something: of the past, kept');
 });
 
+test('#10939: a Follow is filmed the same with and without `nearby`, which it never has; a body named only there is kept clear of and is nobody\'s company', () => {
+  const run = (more: object) => {
+    const { nf, entities } = staged(), camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 1000), target = new THREE.Vector3(), poses: number[][] = []; camera.position.set(8, 3, 8);
+    for (let i = 0; i < 1200; i++) { nf.frame({ ...frame(entities, i >= 600, [], 100 + i / 3), camera, target, ...more }); poses.push([...camera.position.toArray(), ...target.toArray(), nf.pose!.fov]); }
+    return poses;
+  };
+  const { nf, entities } = staged();
+  assert.deepEqual(run({}), run({ nearby: entities }));
+  const C = entityOf('c'); nf.world.nodeOf.set(C, 'c');
+  const without = nf.subject(frame(entities, false))!, told = nf.subject({ ...frame(entities, false), nearby: { ...entities, [C]: { p: [1, 0, 2], yaw: 0 } } })!;
+  assert.deepEqual(told.others, [...without.others!, [1, 0, 2]]); assert.deepEqual({ ...told, others: null }, { ...without, others: null });
+});
+
 /** A chunk of a walk along +x at 1.4 m/s, samples `every` ticks apart (mm). */
 function walk(from: number, to: number, every: number): ChunkLike {
   const tracks: number[][] = [];

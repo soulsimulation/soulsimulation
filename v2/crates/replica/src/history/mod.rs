@@ -18,6 +18,7 @@ pub mod events;
 pub mod seek;
 pub mod shown;
 pub mod timeline;
+pub mod uploads;
 
 use std::collections::BTreeMap;
 

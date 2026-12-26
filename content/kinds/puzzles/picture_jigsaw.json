@@ -709,6 +709,7 @@
   },
   "text": {
     "card": "A four-tile picture of a tree: place each tile in its cell, the right way up.",
+    "game": "game",
     "puzzle": "puzzle",
     "jigsaw": "jigsaw",
     "put_down_first": "Put down what you are holding before working the jigsaw.",
@@ -721,7 +722,7 @@
   "card": {
     "text": "card",
     "category": "puzzle",
-    "synonyms": ["jigsaw"]
+    "synonyms": ["jigsaw", "puzzle", "game"]
   },
   "howtos": {
     "solve": {

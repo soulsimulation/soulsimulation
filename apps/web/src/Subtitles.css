@@ -1,0 +1,21 @@
+/* #10938: conversation as subtitles, at the bottom in the middle. Two rows that are always there: the first line stands in the
+ * upper one, so nothing moves when the second comes in under it. When a line moves up, the new one follows it from below the
+ * lower row, where it is cut off (overflow). Each line has its own dark ground (snow, night). */
+.subtitles{--row:1;position:absolute;z-index:5;left:calc(24px + var(--sa-l) + var(--left,0px));right:calc(24px + var(--sa-r) + var(--right,0px));bottom:calc(64px + var(--sa-b));
+ display:grid;grid-template-rows:repeat(2,minmax(calc(var(--row)*1.35em + 10px),auto));row-gap:3px;overflow:clip;justify-items:center;pointer-events:none;
+ font:500 20px/1.35 system-ui,sans-serif;color:#fff;text-align:center}
+.subtitles[hidden]{display:none}
+.subtitles p{margin:0;grid-column:1;max-width:min(940px,100%);box-sizing:border-box;padding:5px 14px;border-radius:9px;background:rgba(12,14,12,.88);overflow-wrap:anywhere}
+.subtitles p[data-row="0"]{grid-row:1;align-self:end}.subtitles p[data-row="1"]{grid-row:2;align-self:start}
+.subtitles p[data-older]{color:#dcdcd6}
+.subtitles b{font-weight:800;margin-right:.45em;color:var(--soul,#fff)}
+.subtitles i{font-style:normal;margin:0 .3em 0 0}.subtitles b i:last-child{margin:0 0 0 .3em}
+@media (max-width:1000px){.subtitles{--row:2}}
+/* touch: above the "Now showing" chip, whether it is there or not */
+@media (min-width:701px) and (pointer:coarse){.subtitles{bottom:calc(136px + var(--sa-b))}}
+@media (max-width:700px){.subtitles{left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));bottom:max(calc(84px + var(--sa-b)),calc(var(--above,0px) + 8px));font-size:17px;text-align:left}
+ .subtitles p{padding:5px 11px}}
+.subtitles-read{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.navbar-popover .conversation-choice{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:0 10px;font-weight:inherit}
+.navbar-popover .conversation-choice select{font:inherit;font-weight:500;color:inherit;background:color-mix(in srgb,var(--fg) 7%,transparent);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+@media (max-width:700px){.navbar-sheet .conversation-choice{font-size:15px;min-height:46px}.navbar-sheet .conversation-choice select{font-size:16px}}

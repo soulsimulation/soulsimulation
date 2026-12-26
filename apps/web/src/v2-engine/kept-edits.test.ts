@@ -2,7 +2,7 @@
 // their place and named by an undo and a redo.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { closedWords, emptyWords, keptWords, lineKey, readKept, toldWords, turnedBy, turnedNote, withKept, type KeptEdit } from './kept-edits.ts';
+import { closedWords, emptyWords, keptWords, lineKey, readKept, toldWords, turnedBy, turnedNote, undoOf, whoWords, withKept, type KeptEdit } from './kept-edits.ts';
 import type { Edit } from './edit-log.ts';
 import type { BuildNode } from './creator-build.ts';
 
@@ -103,4 +103,18 @@ test('a world that does not tell its kept edits: the list never claims to show e
   }
   assert.doesNotMatch(emptyWords(true), /not those/);
   assert.match(closedWords(true), /listed only to you/);
+});
+
+test('an operator of the site is named as one, by an id no creator has, and its edits that stand can be undone one by one', () => {
+  const at = (counter: number) => `${'c0'.repeat(16)}-${counter}`, operator = at(2 ** 45 + 1);
+  assert.deepEqual([ME, operator, at(2 ** 45 + 2 ** 44 - 1), OTHER, at(2 ** 45 - 1), at(2 ** 44 + 5), at(2 ** 45 + 2 ** 44), 'x', ''].map((c) => whoWords(c, ME)),
+    ['You', 'An operator of this site', 'An operator of this site', ...Array(6).fill('Another creator')]);
+  // Such an id is read as any other: from the world's own answer, and in the public list beside the creator's.
+  const [read] = readKept([edit(90, 700, 1, [thing(1, 7, 'eden:coffee_mug', CHEST)], [[4, 800], [9, [new Uint8Array(16).fill(0xc0), 2 ** 45 + 1]], [10, [new Uint8Array(16).fill(0xc0), 1]]])]);
+  assert.deepEqual([read!.by, read!.turnedBy], [operator, ME]);
+  const own = [read!, kept(60, 600, 'redone', 650, false, operator, ME), kept(50, 500, 'made', null, false, operator), kept(40, 400, 'made', null, false)];
+  const lines = withKept([{ at: 500, creator: operator, rows: [{ kind: 'souls:placed', node: `${S}.7` }] }, { at: 300, creator: operator, rows: [] }], own, null);
+  assert.deepEqual(lines.map((l) => [l.at, whoWords(l.creator, ME), undoOf(l)]), [
+    [800, 'You', null], [700, 'An operator of this site', null], [650, 'You', null], [600, 'An operator of this site', 60],
+    [500, 'An operator of this site', 50], [400, 'You', null], [300, 'An operator of this site', null]]);
 });

@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mars_fidelity_tool_library_bookshelf_timber",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The timber shelf of the tool library, with a top to put things on.",
+    "storage": "storage",
+    "timber_shelf": "timber shelf",
+    "tool_shelf": "tool shelf",
+    "workshop_shelf": "workshop shelf"
+  },
+  "card": { "text": "card", "category": "storage", "synonyms": ["timber_shelf", "tool_shelf", "workshop_shelf"] }
+}

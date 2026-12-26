@@ -710,9 +710,12 @@ impl Clock {
         };
         let none = || NoMap::stale("no walkers to map for");
         let b = self.bodies.as_mut().ok_or_else(none)?;
-        let maps = pm.maps.as_ref().ok_or_else(none)?;
+        let maps = pm.maps.as_mut().ok_or_else(none)?;
         if let Some(bases) = b.check_map_or_walked(maps).map_err(refused)? {
             return Ok(Done::Walked(bases));
+        }
+        if let Some(o) = self.owed.loads.get_mut(&load) {
+            o.placed += maps.here;
         }
         let bodies = buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
         pm.commit_verdict(&bodies, &b.classes()).map_err(|e| {
@@ -780,8 +783,9 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
                 .into_iter()
                 .flatten()
                 .flat_map(|(node, s)| {
-                    s.pieces()
-                        .into_iter()
+                    // One cut again leaves an empty piece at its number (`Map::empty_piece`), which is no ground.
+                    let cut = s.pieces().into_iter();
+                    cut.filter(|p| !p.triangles.is_empty())
                         .map(move |p| format!("{} {p:?}", show(*node)))
                 })
                 .collect();
@@ -791,6 +795,14 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
         let (a, b) = (all(own), all(&whole));
         pieces += b.len();
         differ += usize::from(a != b);
+        let only = |a: &[String], b: &[String]| -> Vec<String> {
+            let mut only = a.iter().filter(|p| !b.contains(p));
+            only.by_ref().take(3).cloned().collect()
+        };
+        if a != b {
+            let (own, whole) = (only(&a, &b), only(&b, &a));
+            eprintln!("worldd: test-own-town differs for {size:?}: {own:?}, built whole {whole:?}");
+        }
     }
     eprintln!("worldd: test-own-town: at {edited} pieces={pieces} classes that differ={differ}");
 }
@@ -798,7 +810,7 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
 /// A served test's look (`WORLDD_TEST_MAP`): whether the walkers' map about `load` is the one a start builds from the
 /// world as it is, for every class, each 20 mm. `others`: the things still owed theirs, which a start has already.
 #[cfg(debug_assertions)]
-fn compare(live: &Tree, b: &Bodies, load: Id, others: usize) {
+pub(super) fn compare(live: &Tree, b: &Bodies, load: Id, others: usize) {
     let ground = b.town.ground;
     let doors = sim::links::Doors::new(
         b.town.doors.header.clone(),

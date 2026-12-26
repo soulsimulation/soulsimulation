@@ -551,6 +551,12 @@ fn entries() -> Json {
         "strike": { "who": "anyone", "starts": "act", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "strike_told": { "who": "anyone", "starts": "act", "steps": [],
+          "needs": [{ "need": "state", "field": "ringing", "is": false, "says": "busy" }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "strike_told_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
+          "needs": [{ "need": "state", "field": "ringing", "is": false, "says": "busy" }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
         "ring_later": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "timer", "form": "echo", "after_us": 1000000, "event": "will_echo" }] },
         "strike_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
@@ -581,7 +587,8 @@ fn entries() -> Json {
           "effects": [{ "change": "timer", "form": "haunt_again", "after_us": 1, "event": "haunting" }] },
         "haunt_again": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "GHOST", "into": "rest", "event": "haunted" },
-            { "change": "timer", "form": "haunt_again", "after_us": 1, "event": "again" }] } } }"#
+            { "change": "timer", "form": "haunt_again", "after_us": 1, "event": "again" }] } },
+      "text": { "busy": "It rings already; next: stand by the old door" } }"#
             .replace("PLANK", &fullname(PLANK))
             .replace("GHOST", &full("test:ghost", 0xff)),
     )
@@ -1182,6 +1189,23 @@ impl Client {
             Value::Map(a) => a.get(&10).cloned(),
             _ => None,
         }
+    }
+
+    /// The last answer's words in their parts (its field 13): the world's, the kind's own, what changes, the step.
+    fn parts(&self) -> Option<[Option<String>; 4]> {
+        let Value::Map(m) = decode(&self.4).ok()?.value else {
+            return None;
+        };
+        let Value::Map(a) = m.get(&2)? else {
+            return None;
+        };
+        let Value::Map(p) = a.get(&13)? else {
+            return None;
+        };
+        Some([1, 2, 3, 4].map(|n| match p.get(&n) {
+            Some(Value::Bytes(b)) => String::from_utf8(b.clone()).ok(),
+            _ => None,
+        }))
     }
 
     /// Waits for the progress answer of the act just sent (C20: sent in the tick its run starts).
@@ -4447,6 +4471,45 @@ fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
     run.stop();
 }
 
+/// A refusal says its own next step in a field of its own, apart from the kind's own words: as
+/// the act is asked, and as it ends after a walk.
+#[test]
+fn a_refusals_next_step_has_its_own_field() {
+    let (run, mut a, _) = serve("own-step");
+    let none = BTreeMap::new;
+    let own = "It rings already; next: stand by the old door";
+    let of = |a: &Client| a.parts().map(|p| p.map(Option::unwrap_or_default));
+    a.act("test:ring_later", Some(rack()), none())
+        .expect("it will ring in 1 s");
+    let late = a.act("test:strike_told_round", Some(rack()), none());
+    assert_eq!(late, Err("field_differs".to_owned()));
+    let [what, says, _, step] = of(&a).expect("its parts, after the walk too");
+    assert!(what.starts_with("it changed "), "{what}");
+    assert_eq!((says.as_str(), step.as_str()), (own, "hush"));
+    a.act("test:hush", Some(rack()), none()).expect("hushed");
+    a.act("test:ring", Some(rack()), none()).expect("it rings");
+    let again = a.act("test:strike_told", Some(rack()), none());
+    assert_eq!(again, Err("field_differs".to_owned()));
+    let [what, says, then, step] = of(&a).expect("its parts");
+    assert_eq!(
+        (what.as_str(), says.as_str()),
+        ("it is ringing; it must not be", own)
+    );
+    assert!(then.ends_with(", by the world's fade"), "{then}");
+    assert!(
+        step.starts_with("hush, or wait ") && !step.contains("door"),
+        "{step}"
+    );
+    assert_eq!(
+        a.detail(),
+        Some(format!("{what}: {own}{then}; next: {step}"))
+    );
+    // One refused for no need of the kind gives no parts.
+    let missing = a.act("test:strike", Some(id(9_999)), none());
+    assert!(missing.is_err() && a.parts().is_none(), "{missing:?}");
+    run.stop();
+}
+
 /// N14 review: a small wheel of four gondolas (bottom, right, top, left of a ring 2 m across, its bottom 0.45 m up), all
 /// boarded from one stand point 1 m in front of it, 5 m north of the first walker. Its `board` names no gondola.
 fn wheel() -> Id {
@@ -5240,6 +5303,64 @@ fn motion_start_does_not_change_slot_or_surface_handoffs() {
     assert_eq!(samples[0].handoff, risen);
     assert_eq!(samples[0].to, Some(risen.pose));
     assert!(b.motion(r.tree()).is_empty());
+}
+
+/// A body that has walked, then is in another's hand by the tree alone, stands on its own feet again at the next
+/// motion, where the controller has it, and is still from then on.
+#[test]
+fn a_body_in_anothers_hand_stands_on_its_own_feet_again() {
+    let (mut b, mut r) = motion_pulses(vec![(1_500_000, 1_600_000)]);
+    for at in (1_550_000..=1_650_000).step_by(50_000) {
+        b.step(at);
+        let part = motion_start_part(&mut b, &r);
+        r.apply(&part).unwrap();
+    }
+    b.step(2_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "it stands, written");
+    let stood = b.runner.controller.body(w1()).unwrap().pose;
+    let hand = Frame {
+        node: w2(),
+        slot: Some(1),
+    };
+    let write = |r: &mut Replica, at: i64, entries: Vec<sim::slots::hands::Entry>| {
+        let effects = (r.version()..)
+            .zip(entries)
+            .map(|(sequence, (node, audience, body))| Effect {
+                envelope: Envelope {
+                    sequence,
+                    at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node,
+                },
+                body,
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect();
+        let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+        r.apply(&Part::read(&encode(&part.to_value()).unwrap()).unwrap())
+            .unwrap();
+    };
+    let everyone = Audience::Everyone;
+    let taken = sim::slots::hands::transfer(r.header(), w1(), everyone, hand, id(9_001));
+    write(&mut r, 2_000_000, taken.to_vec());
+    assert_eq!(parent(&r, w1()), (Some(w2()), Some(1)), "in the hand");
+    b.step(3_000_000);
+    let samples = b.motion(r.tree());
+    assert_eq!(samples.len(), 1, "{samples:?}");
+    assert_eq!(samples[0].to, Some(stood), "back where it stands");
+    b.step(3_050_000);
+    assert!(
+        b.motion(r.tree()).is_empty(),
+        "one the world did not write isn't tried again each tick"
+    );
+    let back = sim::slots::hands::transfer_at(r.header(), w1(), everyone, stood, id(9_002));
+    write(&mut r, 3_050_000, back.to_vec());
+    assert_eq!(parent(&r, w1()), (Some(stood.frame.node), None));
+    b.step(5_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "written once");
 }
 
 #[test]

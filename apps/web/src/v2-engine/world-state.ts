@@ -14,6 +14,7 @@
 // held (a book picked up from a table is not also drawn on the table), and drawn again, where v2 has it, once it is
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
+import { earlyIn } from './source/early-rows.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
 
@@ -414,6 +415,8 @@ export class WorldState {
   private readonly again = new Set<string>();
   /** What the world itself has moved since the look before: things in or on a frame that is carried (`frames`). */
   private borne: ReadonlySet<string> = new Set();
+  /** What was drawn before its part and is the parts' again, until the next look: where they have it elsewhere, it glides too. */
+  private readonly confirmed = new Set<string>();
   /** The layer's entity of each thing with a state or a new place, as the last look read it. */
   private readonly seen = new Map<string, EntityLike | undefined>();
 
@@ -424,6 +427,12 @@ export class WorldState {
   }
 
   receive(m: Msg): void {
+    this.take(m);
+    const e = earlyIn(m); // after what the part says: it is from before that edit (source/early-rows.ts)
+    if (e) this.take({ t: 'snapshot', s: e } as Msg);
+    for (const id of e?.settled ?? []) this.confirmed.add(id);
+  }
+  private take(m: Msg): void {
     const c = m.t === 'part' ? (m as { p: { nodes: NodeLike[]; removed: string[]; to?: number } }).p : m.t === 'snapshot' ? (m as { s: { nodes: NodeLike[]; removed: string[] } }).s : null;
     if (!c) return;
     // a node record does not say when in its part it changed: its end, so a change is never drawn before it happened
@@ -659,9 +668,12 @@ export class WorldState {
    *  it, the same seq is not sent again; whatever is still unlike v2 after it goes in the next). */
   next(layer: LayerLike | null | undefined, at: number): WorldDiff | null {
     const d = this.diff(layer, at);
-    if (!d || d.seq === this.sent) return null;
+    if (!d || d.seq === this.sent) { if (!d) this.confirmed.clear(); return null; }
     this.sent = d.seq;
-    const glides = this.borne.size ? (d.diff.upserts as EntityLike[]).flatMap((e) => (this.borne.has(e.id) ? [e.id] : [])) : [];
+    const back = new Set<string>();
+    if (this.confirmed.size) for (const [id, o] of this.origins) if (within(this.nodes, id, this.confirmed)) back.add(o);
+    this.confirmed.clear();
+    const glides = (d.diff.upserts as EntityLike[]).flatMap((e) => (this.borne.has(e.id) || back.has(e.id) ? [e.id] : []));
     return glides.length ? { ...d, glides } : d;
   }
 }
