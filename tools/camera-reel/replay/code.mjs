@@ -8,8 +8,10 @@ import { dirname, join, relative, resolve } from 'node:path';
 const sha = (x) => createHash('sha256').update(x).digest('hex').slice(0, 12), ENDS = ['', '.ts', '.tsx', '.mjs', '.js', '/index.ts'];
 const isFile = (f) => existsSync(f) && statSync(f).isFile(), HERE = 'tools/camera-reel/replay';
 
-/** The sum of all that box.mjs and recording.mjs of a checkout import, one from another, with the repository's packages where the import really finds them. */
-export function codeOf(dir) {
+/** What counts, as against what films: two contests counted by different sums can't be compared. */
+export const COUNTS = ['score.mjs', 'truth.mjs', 'contest.mjs'];
+/** The sum of all that box.mjs and recording.mjs of a checkout (or other files of this folder) import, one from another, with the repository's packages where the import really finds them. */
+export function codeOf(dir, from = ['box.mjs', 'recording.mjs']) {
   const root = resolve(dir), seen = new Map(), add = (f) => { if (!seen.has(f)) { const text = readFileSync(f, 'utf8'); seen.set(f, text); if (/\.(ts|tsx|mjs|js)$/.test(f)) follow(f, text); } };
   const package_ = (f, name) => { for (let d = dirname(f); d !== dirname(d); d = dirname(d)) { const p = join(d, 'node_modules', name); if (existsSync(p)) return realpathSync(p); } return null; };
   const follow = (f, text) => {
@@ -19,10 +21,12 @@ export function codeOf(dir) {
       else if (spec.startsWith('@souls/')) { const p = package_(f, spec.split('/').slice(0, 2).join('/')); if (p) for (const x of readdirSync(join(p, 'src'), { recursive: true }).sort()) { const at = join(p, 'src', String(x)); if (isFile(at) && /\.(ts|mjs|js|json)$/.test(at)) add(at); } }
     }
   };
-  for (const f of ['box.mjs', 'recording.mjs']) add(join(root, HERE, f));
-  // (a file is known by its place in the repository, wherever the checkout is)
-  const place = (f) => relative(root, f).replace(/^(\.\.\/)+/, '').replace(/^.*?((?:apps|packages|tools|mars|v2)\/)/, '$1');
-  return { files: seen.size, sum: sha([...seen].map(([f, text]) => `${place(f)} ${sha(text)}`).sort().join('\n')) };
+  for (const f of from) add(join(root, HERE, f));
+  // (a file is known by its place in the repository, wherever the checkout is: an unpacked copy borrows its packages from another one, whose root is where its workspace file lies)
+  const rootOf = (f) => { if (!relative(root, f).startsWith('..')) return root; for (let d = dirname(f); d !== dirname(d); d = dirname(d)) if (existsSync(join(d, 'pnpm-workspace.yaml'))) return d; throw new Error(`${f} lies in no checkout`); }, place = (f) => relative(rootOf(f), f);
+  // (a file loaded from the checkout and from the one its packages are borrowed from is one file, as long as both say the same)
+  const at = new Map(); for (const [f, text] of seen) { const p = place(f), was = at.get(p); if (was !== undefined && was !== text) throw new Error(`${p} is there twice with two texts, in ${root} and in the checkout its packages are borrowed from: nobody knows which one a viewing ran with`); at.set(p, text); }
+  return { files: at.size, sum: sha([...at].map(([p, text]) => `${p} ${sha(text)}`).sort().join('\n')) };
 }
 
 /** The commit of a checkout; of an unpacked archive, what its file COMMIT says. Null where nobody says. */

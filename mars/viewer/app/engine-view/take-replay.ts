@@ -499,6 +499,12 @@ export class TakePeople {
     return history;
   }
 
+  /** #4932, #11068: the hands of whoever drives, as they were at an earlier moment, about the body as it is now: what a blend starts from. */
+  private drivingHands(state: Readonly<Record<string, unknown>>, tick: number, at: SampledHuman) {
+    const us = (this.take.startTick + tick) * this.take.dt * 1e6;
+    const on = leverHands(state, us, at.p, at.yaw, new Map()) ?? steeringHands(state, us, at.p, at.yaw); return on && { ...on, steered: true };
+  }
+
   private seatOrigin(id: string, tick: number, current: SampledHuman): SampledHuman['seatOrigin'] {
     const pc = current.postureChange, plan = seatTransition(pc, current.activity ?? 'idle', current.baseActivity);
     if (!pc || !plan || pc.age > plan.end + ACT_BLEND) return undefined;
@@ -532,7 +538,7 @@ export class TakePeople {
           ...(typeof e.state.instrument === 'string' ? { instrument: e.state.instrument } : {}),
           ...(typeof e.state.partner === 'string' ? { partner: e.state.partner } : {}),
           ...this.activityHistory(id, before, e.activity ?? 'idle', 0), ...(result.height === undefined ? {} : { seatOrigin: { height: result.height, tick: result.tick } }) };
-        Object.assign(sample,this.heldOrigin(id,before,sample));
+        Object.assign(sample,this.drivingHands(e.state,before,current),this.heldOrigin(id,before,sample));
         sample.seatOrigin = this.seatOrigin(id, before, sample) ?? sample.seatOrigin;
         sample.clipOrigin = this.clipOrigin(id, before, sample);
         if(this.seatSamples.size>=64)this.seatSamples.delete(this.seatSamples.keys().next().value!);this.seatSamples.set(key,sample);
@@ -724,7 +730,7 @@ export class TakePeople {
 
   private clipOrigin(id: string, tick: number, current: SampledHuman): SampledHuman['clipOrigin'] {
     const seatPlan=seatTransition(current.postureChange,current.activity??'idle',current.baseActivity), seatOwned=postureKind(current.activity??'idle',current.baseActivity)==='seat'||!!seatPlan&&current.postureChange!.age<seatPlan.end+ACT_BLEND;
-    if(current.itemPose||current.handActuator||current.transfer||current.watering||current.cup||current.letGo||current.grip||current.on||!seatOwned&&(current.prop||current.hands?.left||current.hands?.right)||current.instrument||current.handHold||current.rps||!seatOwned&&current.formPress?.length||current.walk>=.01)return undefined;
+    if(current.itemPose||current.handActuator||current.transfer||current.watering||current.cup||current.letGo||current.grip||current.on||!seatOwned&&(current.prop||current.hands?.left||current.hands?.right)||current.instrument||current.handHold||current.rps||!seatOwned&&current.formPress?.length||current.walk>=.01&&postureKind(current.activity??'idle',current.baseActivity)!=='seat')return undefined;
     const a=this.acts.get(id);if(!a)return undefined;
     const index=this.runAt(a,tick),newest=a.t[index],boundary=(this.take.startTick+newest)*this.take.dt;
     const age=(tick-newest)*this.take.dt;
@@ -764,7 +770,7 @@ export class TakePeople {
         ...(typeof e.state.seatHeight==='number'?{seatHeight:e.state.seatHeight}:{}),
         ...(pointAim?{pointAim,pointAimTime:(this.take.startTick+before)*this.take.dt*1e6}:{}),...this.handsOf(id,before,e.state),...onBeatOf(e.state),...gestureSpanOf(e.state,(this.take.startTick+before)*this.take.dt*1e6),
         ...this.activityHistory(id,before,activity,walk)};
-      Object.assign(sample,this.heldOrigin(id,before,sample));
+      Object.assign(sample,this.drivingHands(e.state,before,current),this.heldOrigin(id,before,sample));
       sample.seatOrigin=this.seatOrigin(id,before,sample);
       sources.push({offset:(newest-a.t[k])*this.take.dt,age,sample});at=before;
       const priorBoundary=(this.take.startTick+a.t[k-1])*this.take.dt,priorAge=(before-a.t[k-1])*this.take.dt;

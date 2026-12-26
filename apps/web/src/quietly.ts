@@ -1,4 +1,5 @@
-import { ALONE } from './app-cdn.ts';
+/** app-cdn.ts's own name for it, held to it by the type: importing it would tie the chunk that lazy parts share to main (vite.config.ts vendorGroups). */
+const ALONE: typeof import('./app-cdn.ts').ALONE = '__soulsAlone';
 
 /** Runs `go` when the page has a moment, 2 s from now at the latest; returns what calls it off. Safari has no such moment
  *  to ask for: 300 ms there. */

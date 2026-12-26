@@ -190,6 +190,8 @@ type View = {
   rig: Rig;
   /** PERF-EDEN: posed at least once (a new body is never left in its bind pose by the pose-rate throttle). */
   posedOnce?: boolean;
+  /** #11091: where the world had this body, and its heading, as it was last put there. */
+  placed?: [number, number, number, number];
   /** V11 (#2618): how far out of the view it was at the last pose-rate decision, metres, at its sampled place or where it
    *  is drawn, whichever is nearer (HumanViews.outOf). */
   out?: number;
@@ -516,6 +518,8 @@ export type SampledHuman = {
   activityAge?: number;
   /** Immutable prior drawn context at the newest activity boundary, including any still-visible origin. */
   clipOrigin?: ClipOrigin;
+  /** #11068: its hands are on what it drives, which goes with the body. */
+  steered?: boolean;
   /** Recorded seat before departure, retained separately from the current (now absent) seat. */
   seatOrigin?: { height?: number; tick?: number; phase?: number; sample?: SampledHuman };
   /** #6871: the world's glide of a recorded sit or rise this body is in, or within ACT_BLEND past: where the world has
@@ -753,7 +757,9 @@ const FAR_OUT_EVERY = 64;
 const SHADE_H = 2.4, SHADE_SLOPE = 2;
 type Out = { out: number; shade: number };
 const contacts = (v: View) => !!(v.cur.hands.left || v.cur.hands.right || v.grip);
-const _bodyAt = new THREE.Vector3(), _shadeAt = new THREE.Vector3();
+const _bodyAt = new THREE.Vector3(), _shadeAt = new THREE.Vector3(), _from = new THREE.Vector3(), _along = new THREE.Matrix4();
+/** Where the world has this body, and its heading, `alpha` of the way between its two samples. */
+const placeOf = ({ prev: a, cur: b }: View, alpha: number): [number, number, number, number] => [lerp(a.p[0], b.p[0], alpha), lerp(a.p[1], b.p[1], alpha), lerp(a.p[2], b.p[2], alpha), lerpAngle(a.yaw, b.yaw, alpha)];
 /** V11 (#2618): while `v.held`, the rig's world matrices and bone texture are left as last drawn (nothing in it changed:
  *  it was not posed and is out of the view, so idle life skips it too); a moved parent still updates it. */
 function holdable(v: View) {
@@ -837,7 +843,7 @@ export class HumanViews {
   posedOnLastDraw(id: string): boolean { const v = this.views.get(id); return !!v && this.posedNow.has(v); }
   /** Poses a body the last draw left out, as that draw would have. */
   private poseLate(id: string, v: View) {
-    v.held = false; this.pose(v, this.drawing.alpha, this.drawing.reach); this.posedNow.add(v);
+    v.held = false; this.pose(v, this.drawing.alpha, this.drawing.reach); v.placed = placeOf(v, this.drawing.alpha); this.posedNow.add(v);
   }
   /** #8118: the page sets the camera after it poses the people (it follows a drawn body). Asked once the camera of this
    *  picture is final: the bodies a cut or a fast turn has brought into the view, or near it, are posed now, not a picture
@@ -1384,6 +1390,20 @@ export class HumanViews {
     this.trackParts((id) => parts[id]);
   }
 
+  /** #11091: a body in the view that this draw does not pose, and that the world moves without its walking (it sits or
+   *  stands on something that goes, or holds on to it), is put where the world has it, as a whole and in the pose it has,
+   *  with what is drawn beside it: it goes as smoothly as what carries it, and costs no pose. One that walks, or is on its
+   *  way to or from a seat, has its feet on the ground and waits for its next pose. */
+  private takeAlong(v: View, alpha: number) {
+    if (!v.placed || Math.max(v.prev.walkW, v.cur.walkW) > .01 || v.seatGlide && v.seatGlide.u < 1) return;
+    const was = v.placed, now = placeOf(v, alpha); if (now.every((x, i) => x === was[i])) return;
+    _along.makeRotationY(was[3] - now[3]); _from.set(-was[0], -was[1], -was[2]).applyMatrix4(_along);
+    _along.setPosition(_from.x + now[0], _from.y + now[1], _from.z + now[2]);
+    v.rig.holder.applyMatrix4(_along); v.bike?.applyMatrix4(_along);
+    for (const { picture } of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) picture.object.applyMatrix4(_along);
+    v.placed = now;
+  }
+
   /**
    * Apply interpolated pose/animation. alpha ∈ [0,1] = fraction of the next tick elapsed.
    * `reach`: nearest point of a gripped part (components.ts) for grips without a known slot.
@@ -1399,8 +1419,8 @@ export class HumanViews {
     for (const v of this.views.values()) {
       const due = now.has(v);
       // A resumed pose needs fresh matrices throughout reconstruction, including ground fitting.
-      if (due) { v.held = false; this.pose(v, alpha, reach); v.posedOnce = true; st.posed++; } else { v.diag = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
-      v.held = !due && v.out! > BODY_R; if (v.held) st.held++;
+      if (due) { v.held = false; this.pose(v, alpha, reach); v.placed = placeOf(v, alpha); v.posedOnce = true; st.posed++; } else { v.diag = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
+      v.held = !due && v.out! > BODY_R; if (v.held) st.held++; else if (!due) this.takeAlong(v, alpha);
       for (const item of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) item.picture.object.visible = v.rig.holder.visible;
     }
     // the dock shows one bicycle fewer for each one out under a rider (decorative-motion 'dock-bike')
@@ -2562,7 +2582,7 @@ export class HumanViews {
         try {
           for(let i=start;i>=0;i--){
             const source=sources[i],prior=sources[i+1];
-            const sample={...source.sample,id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,
+            const sample={...source.sample,...handsAlong(source.sample,v.cur.p,v.cur.yaw),id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,
               ...(origin&&prior?{clipOrigin:{age:prior.age,sample:prior.sample,drawn:origin}}:{})};
             if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
             evaluator.setFrame([sample],boundary-source.offset);talkAs(evaluator.views.get(h.name),v,boundary-source.offset);
@@ -4348,4 +4368,13 @@ function nearestOnSegment(a: THREE.Vector3, b: THREE.Vector3, q: THREE.Vector3, 
   const y = a.y + ab.y * t;
   if (y > maxY && Math.abs(ab.y) > 1e-6) t = clamp01(Math.min(t, (maxY - a.y) / ab.y));
   return a.clone().addScaledVector(ab, t);
+}
+
+/** #11068: hands on a thing that goes with the body (`rounds`, steered) are kept about the body while an earlier pose of it is drawn where it is now. */
+function handsAlong(s: SampledHuman, p: readonly number[], yaw: number): Partial<SampledHuman> {
+  if (!s.steered || !s.hands) return {};
+  const a = yaw - s.yaw, c = Math.cos(a), n = Math.sin(a), turn = (q: readonly number[]) => [c * q[0] - n * q[2], q[1], n * q[0] + c * q[2]] as [number, number, number];
+  const go = (q?: readonly number[]) => { if (!q) return undefined; const d = turn([q[0] - s.p[0], q[1] - s.p[1], q[2] - s.p[2]]); return [p[0] + d[0], p[1] + d[1], p[2] + d[2]] as [number, number, number]; };
+  const round = (r: any) => r && { ...r, at: go(r.at), along: turn(r.along) }, r = (s as any).rounds;
+  return { hands: { left: go(s.hands.left), right: go(s.hands.right) }, ...(r ? { rounds: { left: round(r.left), right: round(r.right) } } : {}) } as Partial<SampledHuman>;
 }
