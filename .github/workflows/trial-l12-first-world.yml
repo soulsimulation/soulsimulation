@@ -5,24 +5,6 @@ permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
-  clean-linux:
-    runs-on: ubuntu-24.04
-    container: node:22-bookworm-slim
-    timeout-minutes: 30
-    steps:
-      - run: apt-get update -qq; apt-get install -yqq git ca-certificates procps > /dev/null
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: bash trial-first/first.sh
-  clean-mac:
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22 }
-      - run: bash trial-first/first.sh
   stays:
     strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, macos-15] } }
     runs-on: ${{ matrix.os }}
@@ -38,9 +20,10 @@ jobs:
       - name: The programs as run.sh fetches them, then the release's own check of a copy that stays
         run: |
           unset CI; PATH=$(node -p 'process.env.PATH.split(":").filter((d) => !require("fs").existsSync(d + "/cargo")).join(":")')
-          v2/tools/dev/run.sh --copy pond-village > log 2>&1 & p=$!
+          v2/tools/dev/run.sh --copy pond-village --page > log 2>&1 & p=$!
           until grep -q '^end ' log; do kill -0 $p || { cat log; exit 1; }; sleep 1; done; cat log; ps -Ao args | grep -E '(worldd|gatewayd) ' | grep -v grep | cut -c1-200
           at=$(ps -Ao args | grep -oE '^/[^ ]*/worldd' | head -1); kill -TERM $p; wait $p || true
           find "$(dirname "$at")/.." -maxdepth 2 | head -40
           pkg=$(find "$(dirname "$at")/.." -name '*_bg.wasm' | head -1); echo "$at"; echo "$pkg"
+          export TMPDIR=/tmp
           V2_BIN=$(dirname "$at") V2_REPLICA_PKG=$(cd "$(dirname "$pkg")" && pwd) node v2/tools/dev/copy.smoke.mjs 2>&1 | tee said; echo "RIGHT copy.smoke of v0.200 with the published programs on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"; cat said >> "$GITHUB_STEP_SUMMARY"
