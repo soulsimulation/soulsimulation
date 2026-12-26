@@ -515,11 +515,13 @@ export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest:
 export class Lens extends Moves {
   /** Indoors: the look drawn last, and the one a turn to a new subject began from. */
   private drawn: Vec3 | null = null; private from: { look: Vec3; at: number } | null = null;
+  /** Of how many Souls the last frame was (one more or less with no cut: indoors the camera turns, too). */
+  private count = 0;
   /** #6509: a beat that asks a scale and a movement. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
     const { t, pose } = m;
     if (pose.cut) this.lastCut = t;
-    const turns = m.beat !== this.beat && !pose.cut && this.lens !== null;
+    const turns = (m.beat !== this.beat || m.souls.length !== this.count) && !pose.cut && this.lens !== null; this.count = m.souls.length;
     if (m.beat !== this.beat) { this.beat = m.beat; this.beatAt = t; this.begin(m, a); }
     else if (pose.cut && t - this.beatAt <= MOVES.late && !this.run && !this.zoom) this.begin(m, a);
     const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
