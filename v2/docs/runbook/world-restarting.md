@@ -166,7 +166,10 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
-  a part one after another; on a disk shared with other writers that put the stream minutes behind). When that is slower than the world makes records (a disk busy under other
+  a part one after another; on a disk shared with other writers that put the stream minutes behind). Parts that have
+  queued behind a slow disk are written together, up to sixteen steps, in two waits at most (until late December 2026 one
+  for each 32 files, so four; on a Mac each file besides made the drive write out all it held). When that is slower than
+  the world makes records (a disk busy under other
   writers, a recovery that takes minutes, a degraded stream), viewers see the world late, and the records wait for
   the stream: up to 64 MiB of them and one record more in memory, the rest in the log on the disk, where every record already is and
   which the compactor keeps until the stream has published it. The stream reads them from there, in order, once it
