@@ -1,0 +1,47 @@
+// #11071: nothing in the library is drawn hanging in the air. Every kind, in every state it is drawn in, by the triangles
+// the page draws. A gap that belongs there is named below with its reason; a kind that is mended leaves the list.
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { kitArgs } from '@souls/generators';
+import type { KitShape } from '@souls/generators';
+// @ts-ignore -- a plain script of tools/, with no types
+import { defOf, framesOf } from '../../../../tools/entry/look.mjs';
+import { hanging } from './parts-that-hang.ts';
+
+const BELONGS: Record<string, string> = {
+  'rides/cable_car.json': 'its towers, cable and upper station follow the hill the ride is laid on, and stand on it there; here the ground is flat',
+  'celebration/toast.json': 'the cork flies from the bottle as it is opened',
+};
+const KINDS = fileURLToPath(new URL('../../../../content/kinds/', import.meta.url));
+const entry = (file: string): unknown => JSON.parse(readFileSync(KINDS + file, 'utf8'));
+
+test('every kind of the library is one the page draws, with no part in the air in any of its states', () => {
+  const found: Record<string, string> = {}, refused: string[] = []; let drawn = 0;
+  for (const file of (readdirSync(KINDS, { recursive: true }) as string[]).filter((f) => f.endsWith('.json')).sort()) {
+    const e = entry(file), def = defOf(e); if (!def) continue; drawn++;
+    const taken = kitArgs.safeParse(def.make.args); if (!taken.success) refused.push(`${file}, ${taken.error.issues[0].path.join('.')}: ${taken.error.issues[0].message}`);
+    for (const { label, state } of framesOf(e)) {
+      const [h] = hanging(def.make.args, state, def); if (!h || found[file]) continue;
+      const names = h.parts.map((i) => { const s = def.make.args.shapes[i]; return `${i} (${s.kind}${s.tint ? ' ' + s.tint : ''})`; });
+      found[file] = `${label}: shapes ${names.join(', ')} hang ${Math.round(h.above * 1000)} mm up, ${Math.round(h.gap * 1000)} mm from what stands`;
+    }
+  }
+  assert.ok(drawn > 400, `${drawn} kinds drawn`);
+  assert.deepEqual(refused, [], 'the page takes no such drawing, and shows nothing');
+  const unnamed = Object.entries(found).filter(([f]) => !BELONGS[f]).map(([f, why]) => `${f}, ${why}`);
+  assert.deepEqual(unnamed, [], 'let the part reach what it is fixed to; when the gap belongs there, name it above with its reason');
+  assert.deepEqual(Object.keys(BELONGS).filter((f) => !found[f]), [], 'nothing hangs here any more: take the name off the list');
+});
+
+test('it is found when a table loses its legs, a lamp its cord, and not when a thing hangs on a wall', () => {
+  const box = (at: number[], size: number[]): KitShape => ({ kind: 'box', at, size }) as unknown as KitShape;
+  const top = box([0, 0.72, 0], [1, 0.04, 1]), legs = [-0.4, 0.4].map((x) => box([x, 0.35, 0], [0.05, 0.7, 0.05]));
+  const pad = box([0, 0.01, 0], [1, 0.02, 1]);
+  assert.deepEqual(hanging({ shapes: [pad, top, ...legs] }), []);
+  const [bare] = hanging({ shapes: [pad, top] });
+  assert.deepEqual([bare.parts, Math.round(bare.above * 1000), Math.round(bare.gap * 1000)], [[1], 700, 680]);
+  assert.deepEqual(hanging({ shapes: [pad, box([0, 1, 0], [0.02, 2, 0.02]), box([0, 1.98, 0.2], [0.02, 0.02, 0.4]), box([0, 1.7, 0.4], [0.1, 0.1, 0.1])] }).map((h) => h.parts), [[3]]);
+  assert.deepEqual(hanging({ shapes: [box([0, 1.5, 0], [0.6, 0.4, 0.02]), box([0, 1.28, 0.01], [0.6, 0.05, 0.05])] }), []);
+});
