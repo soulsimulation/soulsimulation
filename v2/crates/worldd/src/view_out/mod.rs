@@ -2545,10 +2545,9 @@ const LARGE: u64 = 1 << 20;
 /// The most threads that sync files beside the part writer's own ([`Group::sync`]): with that one, half the files that
 /// [`TOGETHER`] steps write, seven or eight a step. A disk writes in one go what it is asked for at the same time, and
 /// only then what it is asked for after: with 31 a full group waited for a slow disk four times over, now twice (#10970).
-/// Not more: the worlds of a machine share its disk, so all are behind at the same moment, and they share their slice's
-/// `TasksMax`, 4,096, too. With the 50 or so of its own that a world has, 63 leave room for 36 worlds. A fixed number,
-/// since a world that asked how many are free would be told the same as all the others at that moment. Where a thread
-/// cannot be had, the files wait in turn.
+/// Not more: the worlds of a machine share its disk, so all are behind at the same moment, and they share one limit of
+/// threads, so what one world takes, the others don't have. A fixed number, since a world that asked how many are free
+/// would be told the same as all the others at that moment. Where a thread cannot be had, the files wait in turn.
 const SYNC_THREADS: usize = 63;
 
 /// One step of the public stream's disk writes, in the order the stream's thread made it: done by the part writer's
