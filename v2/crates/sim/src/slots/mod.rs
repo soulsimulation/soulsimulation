@@ -1267,21 +1267,56 @@ pub fn step_down_track(floor: Id, from: Vec3, edge: Vec3, to: Vec3) -> crate::co
     if (level.x, level.z) != (from.x, from.z) {
         track.line.insert(0, level);
     }
-    let d = |a: i64, b: i64| i128::from(a - b) * i128::from(a - b);
-    let mut at = from;
-    for &p in &track.line {
-        let len = (d(at.x, p.x) + d(at.y, p.y) + d(at.z, p.z)).isqrt();
+    track.speed = line_speed(from, &track.line);
+    track
+}
+
+/// How fast at most a body is carried from `from` along `line`, µm a second: a walk, slower where a leg is steeper than
+/// [`CLIMB_RATE`] allows.
+fn line_speed(from: Vec3, line: &[Vec3]) -> i64 {
+    let (mut speed, mut at) = (crate::gaits::WALK.speed, from);
+    for &p in line {
         let rise = i128::from((at.y - p.y).abs());
         if rise > 0 {
-            let most = i128::from(CLIMB_RATE) * len / rise;
-            track.speed = track
-                .speed
-                .min(i64::try_from(most).unwrap_or(i64::MAX))
-                .max(1);
+            let most = i128::from(CLIMB_RATE) * i128::from(line_long(at, &[p])) / rise;
+            speed = speed.min(i64::try_from(most).unwrap_or(i64::MAX)).max(1);
         }
         at = p;
     }
-    track
+    speed
+}
+
+/// How long the way from `from` along `line` is, µm.
+fn line_long(from: Vec3, line: &[Vec3]) -> i64 {
+    let pts: Vec<Vec3> = std::iter::once(from).chain(line.iter().copied()).collect();
+    holds::along(&pts).pop().unwrap_or(0)
+}
+
+/// How long an eased glide from `from` along `line` takes at least, in whole ticks: at its fastest, 1.5 times its mean,
+/// it keeps to [`line_speed`].
+fn line_glide(from: Vec3, line: &[Vec3]) -> Micros {
+    let per = 2 * i128::from(line_speed(from, line));
+    let us = (3 * i128::from(line_long(from, line)) * 1_000_000 + per - 1) / per;
+    whole_ticks(Micros::try_from(us).unwrap_or(Micros::MAX))
+}
+
+/// Where the way between a seat more than a step below its floor (`foot`, at the feet's height) and the place `stands`
+/// on that floor bends (#11089): level over the floor to its rim, then down, so nobody sinks into a deck on the way to
+/// a boat. The rim is a body's clearance beyond the last point a body stands at ([`Climb::first_on`], as `clear` has
+/// it from the seat). None for a seat less far down, or one with the floor under it.
+fn rim(clear: &Climb<'_>, foot: Vec3, stands: Vec3) -> Option<Vec3> {
+    if stands.y - foot.y <= crate::ground::STEP * 1000 {
+        return None;
+    }
+    let on = clear.first_on(stands);
+    let far = plan_between(foot, on);
+    if far == 0 {
+        return None;
+    }
+    let out = (clear.build.size.radius_mm() + crate::ground::MARGIN) * 1000;
+    let left = i128::from((far - out).max(0));
+    let f = |a: i64, b: i64| a + (i128::from(b - a) * left / i128::from(far)) as i64;
+    Some(Vec3::new(f(foot.x, on.x), stands.y, f(foot.z, on.z)))
 }
 
 /// Today's standing reach of the standard 1.75 m body (`BODY_MODEL.overheadMax`, 2.06 m), µm: the highest seat top it
@@ -3570,6 +3605,7 @@ impl Slots {
         let rise = (r.stance == Stance::Stand || !boarding)
             .then(|| Self::raised(c, at, spot, r.body, r.stance))
             .flatten();
+        let bend = rise.and_then(|(top, _)| self.bend(c, floors, at, spot, r.body, top));
         // A line of holds is climbed from where the body stands on the place's floor, through each hold, to its place
         // (#7373): the start-up lasts as long as that climb takes.
         // A sit's glide onto its place across its floor over the start-up ([`Slots::glide_on`]) keeps to a walk at its
@@ -3591,6 +3627,7 @@ impl Slots {
             .or_else(|| {
                 rise.map(|(top, y)| climb_glide((top - y).abs()))
                     .max(across())
+                    .max(bend.map(|(from, line)| line_glide(from, &line)))
             })
             .filter(|&least| r.mv.phases.first().is_some_and(|p| p.length < least))
             .map(|least| {
@@ -3613,7 +3650,10 @@ impl Slots {
         }
         let from = match &climb {
             Some((pts, to)) => self.climb_on(c, moves, at, r, pts, *to, instance, now),
-            None => self.glide_on(c, moves, floors, at, spot, r.body, rise, instance, now),
+            None => {
+                let via = bend.map_or_else(Vec::new, |(_, line)| vec![line[0]]);
+                self.glide_on(c, moves, floors, at, spot, r.body, rise, via, instance, now)
+            }
         };
         let key = (r.thing, slot, spot);
         self.held.insert(
@@ -4510,7 +4550,7 @@ impl Slots {
     /// A place above or below ([`Slots::raised`], `rise` its height) is glided up or down to as well, the start-up
     /// lasting at least [`climb_glide`] (#5695, #11089); where it would be no glide, it glides in height only, and the
     /// hand-in at contact moves it the rest of the way as before. Never down where it stands with its place somewhere
-    /// else: that would be into its floor.
+    /// else: that would be into its floor. Down from a deck it goes by its rim (`via`, [`Slots::bend`]).
     #[allow(clippy::too_many_arguments)]
     fn glide_on(
         &self,
@@ -4521,6 +4561,7 @@ impl Slots {
         spot: u32,
         body: Id,
         rise: Option<(i64, i64)>,
+        via: Vec<Vec3>,
         instance: Instance,
         now: Micros,
     ) -> Option<Vec3> {
@@ -4584,8 +4625,42 @@ impl Slots {
             by,
             land: None,
         };
-        c.glide(body, g).ok()?;
+        c.glide_along(body, g, via).ok()?;
         Some(p.position)
+    }
+
+    /// Where `body` stands, and its way from there into place `spot` of seat `at`, its feet at `top` there: over the
+    /// rim of its floor ([`rim`]), then down (#11089). None for a way that is straight.
+    fn bend(
+        &self,
+        c: &Controller,
+        floors: &dyn crate::mover::Floors,
+        at: &PlaceAt,
+        spot: u32,
+        body: Id,
+        top: i64,
+    ) -> Option<(Vec3, [Vec3; 2])> {
+        let (p, build) = (c.body(body)?.pose, c.build(body)?);
+        let floor = floors.for_build(build)?.get(&at.floor)?;
+        let d = at.facing.rotate(at.spot(spot)).ok()?;
+        let foot = Vec3::new(at.point.x + d.x, top, at.point.z + d.z);
+        let ground = OnFloor {
+            floor,
+            floors,
+            body,
+            node: at.floor,
+            facing: at.facing,
+            build,
+        };
+        let clear = Climb {
+            ground: &ground,
+            own: &[],
+            taken: &|_| false,
+            from: Vec3::new(foot.x, 0, foot.z),
+            base: at.point.y + d.y - at.place.height,
+            build,
+        };
+        Some((p.position, [rim(&clear, foot, p.position)?, foot]))
     }
 
     /// A sit cut before contact (P4d D2) glides its body back from where it is to `from`, where its glide onto the
@@ -4608,8 +4683,10 @@ impl Slots {
         let here = c.body(body).map(|b| b.pose.position);
         let down = here.map_or(0, |q| (q.y - p.y).abs());
         // Part-way up a line of holds (#7373), it climbs back down through the holds below it, never straight across.
-        let via: Vec<Vec3> = here.map_or_else(Vec::new, |q| {
-            line.iter().rev().filter(|h| h.y < q.y).copied().collect()
+        // Below a deck, by the rim it came down over ([`rim`], #11089).
+        let via: Vec<Vec3> = here.map_or_else(Vec::new, |q| match line {
+            [] => c.glide_via(body).iter().filter(|h| h.y > q.y).copied().collect(),
+            _ => line.iter().rev().filter(|h| h.y < q.y).copied().collect(),
         });
         // #9082: and across its floor at a walk at its fastest, by the straight line it has left to go back, in whole
         // ticks, as the glide on's start-up is paced (#9035): timed only by how long it had glided, an eased glide cut
@@ -4620,6 +4697,11 @@ impl Slots {
         });
         let mut least = climb_glide(down).max(TICK).max(across);
         if let Some(q) = here
+            && line.is_empty()
+            && !via.is_empty()
+        {
+            least = least.max(line_glide(q, &[via[0], p]));
+        } else if let Some(q) = here
             && !via.is_empty()
         {
             let pts: Vec<Vec3> = std::iter::once(q)
@@ -5692,6 +5774,10 @@ impl Slots {
             Climb::of(&ground, here, &rise.around.own, &|_| false, build)
                 .first_on(placed.pose.position)
         };
+        let bend = |from: Vec3| {
+            let clear = Climb::of(&ground, here, &rise.around.own, &|_| false, build);
+            rim(&clear, from, placed.pose.position)
+        };
         match risen {
             // A place with a line of holds is climbed down (#7373): handed onto the floor's frame at its place, its
             // height kept, and carried down through each hold to where it stands at the foot, never set down at once.
@@ -5727,17 +5813,23 @@ impl Slots {
                 from.pose.position.x = here.point.x;
                 from.pose.position.z = here.point.z;
                 from.pose.position.y = own.unwrap_or(from.pose.position.y);
-                let high = (from.pose.position.y - placed.pose.position.y).abs();
+                let (start, to) = (from.pose.position, placed.pose.position);
+                let via: Vec<Vec3> = own.and_then(|_| bend(start)).into_iter().collect();
+                let up = match via[..] {
+                    [b] => line_glide(start, &[b, to]),
+                    _ => climb_glide((start.y - to.y).abs()),
+                };
                 let takes = step_off_time(i64::try_from(len).unwrap_or(i64::MAX));
                 let h = stand(c, from)?;
-                c.glide(
+                c.glide_along(
                     body,
                     crate::controller::Glide {
-                        to: placed.pose.position,
+                        to,
                         from_at: now,
-                        by: now.saturating_add(takes.max(climb_glide(high))),
+                        by: now.saturating_add(takes.max(up)),
                         land: Some(at.floor),
                     },
+                    via,
                 )?;
                 Ok(Some(h))
             }
@@ -5760,7 +5852,12 @@ impl Slots {
                 let track = if stood {
                     step_down_track(at.floor, from, edge(), to)
                 } else if own.is_some() {
-                    step_down_track(at.floor, from, from, to)
+                    let mut track = step_down_track(at.floor, from, from, to);
+                    if let Some(b) = bend(from) {
+                        track.line.insert(0, b);
+                        track.speed = line_speed(from, &track.line);
+                    }
+                    track
                 } else {
                     climb_track(at.floor, to)
                 };
