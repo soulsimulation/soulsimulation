@@ -175,18 +175,32 @@ pub(crate) fn held_of(tree: &Tree, entries: &Json, (thing, slot): (Id, u64)) -> 
     Some(Held { given, faces })
 }
 
-/// How the place `slot` of a thing with this entry is asked for, and that it is free, in words: by the first of its forms
-/// that puts whoever asks for it there, else by its name.
-fn ask_for(entry: &Json, slot: &str) -> String {
+/// Whether the form `form` of an entry puts whoever asks for it into the place `slot`, which it names itself.
+fn puts_into(form: &Json, slot: &str) -> bool {
     let puts = |e: &Json| {
         let is = |k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
         is("change", "reparent") && is("what", "actor") && is("into", slot)
     };
+    let effects = form.get("effects").and_then(Json::arr);
+    effects.unwrap_or(&[]).iter().any(puts)
+}
+
+/// The place of `thing` that its form `form` names itself and puts whoever asks for it into, where the world gives nobody
+/// that place unasked: who asks for this form asks for the place.
+pub(crate) fn named_by(tree: &Tree, entries: &Json, thing: Id, form: &str) -> Option<u64> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let entry = entry_of(tree, entries, n.kind().as_str(), n.fields())?;
+    let form = entry.get("forms")?.get(form)?;
+    let mut own = (1u64..).zip(entry.get("slots")?.obj()?);
+    let by_name = |s: &Json| matches!(s.get("by_name"), Some(Json::Bool(true)));
+    Some(own.find(|(_, (slot, s))| by_name(s) && puts_into(form, slot))?.0)
+}
+
+/// How the place `slot` of a thing with this entry is asked for, and that it is free, in words: by the first of its forms
+/// that puts whoever asks for it there, else by its name.
+fn ask_for(entry: &Json, slot: &str) -> String {
     let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
-    let form = forms.iter().find(|(_, f)| {
-        let effects = f.get("effects").and_then(Json::arr);
-        effects.unwrap_or(&[]).iter().any(puts)
-    });
+    let form = forms.iter().find(|(_, f)| puts_into(f, slot));
     match form {
         Some((form, _)) => format!("{slot} is free, and the act {form} takes it"),
         None => format!("{slot} is free, asked for by that name"),

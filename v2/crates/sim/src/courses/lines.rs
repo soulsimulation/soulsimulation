@@ -1095,17 +1095,17 @@ impl Line {
             }
             return Some(Do::Stands);
         }
-        if std::mem::take(&mut self.stands) {
-            return Some(Do::Goes);
-        }
+        // Somebody drives it again. How long its stop still lasts once its clock runs is not known here, and may be a moment:
+        // who is getting on is asked first.
+        let again = std::mem::take(&mut self.stands);
         // Its clock stands for what is before it: it leaves once that runs again, and is asked then.
-        if self.waiting.is_none() && table.clock.is_some_and(|c| c.to == 0) {
+        if !again && self.waiting.is_none() && table.clock.is_some_and(|c| c.to == 0) {
             return None;
         }
         // Asked from when nobody can begin to board any more: whoever is on the way to it, or begins to get off in its last
         // moments, holds it.
         let last = CROSSING + tick;
-        if self.waiting.is_none() && s.left > last {
+        if !again && self.waiting.is_none() && s.left > last {
             self.wake = now + (s.left - last);
             return None;
         }
@@ -1114,7 +1114,7 @@ impl Line {
             Boarding::Crossing(who) => (who, false),
             Boarding::Coming(who) if now < until => (who, true),
             _ => {
-                if self.waiting.take().is_some() {
+                if self.waiting.take().is_some() || again {
                     return Some(Do::Goes);
                 }
                 return None;

@@ -10979,6 +10979,11 @@ impl Clock {
                 .free_unless(c, body, t, &|s| {
                     self.forms.seat_reserved(b, t, s, body, now)
                 })
+                // #10926: or the place the form names itself is free, one the world gives nobody unasked.
+                .or_else(|| {
+                    crate::edit_places::named_by(tree, &self.boot, t, form)
+                        .filter(|s| !self.forms.seat_reserved(b, t, *s, body, now))
+                })
                 .and_then(|s| b.slots.place_in(t, s))
                 .is_some_and(|p| p.floor == floor),
         };

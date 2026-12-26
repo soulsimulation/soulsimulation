@@ -104,27 +104,12 @@ fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
 
 /// [`seeded_with`], among `small` small things in the town.
 fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize) -> Line {
-    seeded_as(tag, stops, more, (small, &by_itself(tag), 2))
+    seeded_as(tag, stops, more, (small, &by_itself(), 2))
 }
 
-/// The shipped entry of the bus but for the place it is driven from, in a file of its own: it goes by itself.
-fn by_itself(tag: &str) -> String {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let text = std::fs::read_to_string(root.join(BUS)).expect("a shipped entry");
-    let mut entry = json::parse(&text).unwrap();
-    let mut at = &mut entry;
-    for key in ["ride", "line"] {
-        let json::Value::Obj(all) = at else {
-            panic!("no {key}")
-        };
-        at = &mut all.iter_mut().find(|(k, _)| k == key).expect(key).1;
-    }
-    let json::Value::Obj(line) = at else {
-        panic!("a line")
-    };
-    line.retain(|(k, _)| k != "driver");
-    let own = scratch(&format!("{tag}-bus")).join("open_bus.json");
-    std::fs::write(&own, entry.to_json()).expect("written");
+/// The entry of the bus as release 0.200 had it: nobody drives it, it goes by itself.
+fn by_itself() -> String {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/edit_served/bus_by_itself.json");
     own.to_str().expect("a path").to_owned()
 }
 

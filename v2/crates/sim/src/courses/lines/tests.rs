@@ -430,6 +430,29 @@ fn i10926_with_nobody_at_its_wheel_it_stands_at_its_next_stop() {
     }
 }
 
+/// Its driver goes in the last moments of a stop, and somebody drives it again just as somebody else gets on: it waits for
+/// them, however little of its stop is left.
+#[test]
+fn driven_again_it_waits_for_whoever_gets_on_just_then() {
+    let laid = road().lay().unwrap();
+    let leaves = laid.course.load().unwrap().next(0, None, 1)[0].leaves;
+    for before in [TICK, 2 * TICK, 40 * TICK] {
+        let gone = (leaves - before).div_euclid(TICK) * TICK;
+        let back = gone + 500 * S;
+        let done = back + 2 * S;
+        let boards = |now: Micros| match (back - TICK..done).contains(&now) {
+            true => Boarding::Crossing(who(1)),
+            false => Boarding::None,
+        };
+        let away = |now: Micros| !(gone..back).contains(&now);
+        let (did, ..) = run_driven(&laid, 60 * S, back + 60 * S, boards, away);
+        let after: Vec<_> = did.iter().filter(|(at, _)| *at >= back).collect();
+        assert_eq!(after[0], &(back, Do::Waits(who(1))), "{before}: {did:?}");
+        assert_eq!(after[1], &(done, Do::Goes), "{before}: {did:?}");
+        assert!(matches!(after[2].1, Do::Leaves(1)), "{before}: {did:?}");
+    }
+}
+
 #[test]
 fn it_waits_for_one_who_comes_and_only_its_times_move() {
     let laid = road().lay().unwrap();

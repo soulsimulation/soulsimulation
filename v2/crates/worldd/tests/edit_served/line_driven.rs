@@ -9,6 +9,11 @@ use super::*;
 const WHEEL: u64 = 4;
 const DRIVE: &str = "eden:take_the_wheel";
 
+/// Where the shipped entries are.
+fn kinds() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")
+}
+
 fn driven(tag: &str, souls: u64) -> Line {
     seeded_as(tag, &ALL, &[], (0, BUS, souls))
 }
@@ -95,8 +100,8 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     }
     stays(&l, 60);
 
-    // They take the wheel, and it goes on. A rider gets off at the second stop, which it leaves again by itself.
-    let got = hands[3].act(DRIVE, l.bus, BTreeMap::new());
+    // They take the wheel by the act's name alone, no bus named, and it goes on. A rider gets off at the second stop, which it leaves again by itself.
+    let got = alone(&mut hands[3], DRIVE);
     assert_eq!(got.kind, 1, "at the wheel: {got:?}");
     assert_eq!(l.seat(bodies[3]).1, Some(WHEEL));
     assert_eq!(told(&l), "", "somebody drives it");
@@ -188,8 +193,7 @@ fn i10926_a_bus_under_way_comes_to_its_next_stop_with_its_new_entry() {
     let slot = boards(&l, &mut ada, a);
     l.between(3_000);
     drop(server);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let entry = std::fs::read_to_string(root.join(BUS)).expect("the shipped entry");
+    let entry = std::fs::read_to_string(kinds().join(BUS)).expect("the shipped entry");
     takes(&l, "open_bus", &entry);
     let (server, _) = l.serve(&[]);
     let before = logged_all(&l.w).len();
@@ -212,4 +216,42 @@ fn i10926_a_bus_under_way_comes_to_its_next_stop_with_its_new_entry() {
     assert_eq!(got.kind, 1, "at the wheel: {got:?}");
     let said = l.at("stop_3");
     assert_eq!((said.alone, &said.fault), (None, &None));
+}
+
+/// Release 0.200 let anybody sit where the wheel is now. Whoever does as the world is served with the new entry drives from
+/// then on: the bus never stands for it, nobody is moved, and it stands once they get off.
+#[test]
+fn i10926_whoever_sits_in_front_as_the_new_entry_comes_drives_on() {
+    let l = seeded_as("line-front", &ALL, &[], (0, &by_itself(), 4));
+    let (server, _) = l.serve(&[]);
+    let mut hands: Vec<Hand> = (l.w.souls.iter())
+        .map(|s| Hand::new(&l.socket, &l.w, *s))
+        .collect();
+    let bodies: Vec<Id> = (hands.iter_mut().zip(0..))
+        .map(|(h, k)| goes(&l, h, [EDGES[1] + 6_000 + 900 * k, -98_000]))
+        .collect();
+    l.at("stop_1");
+    let seats: Vec<u64> = (hands.iter_mut().zip(&bodies))
+        .map(|(h, b)| boards(&l, h, *b))
+        .collect();
+    let front = seats.iter().position(|s| *s == WHEEL);
+    let front = front.expect("somebody in the front seat");
+    l.between(3_000);
+    drop(server);
+    takes(&l, "open_bus", &std::fs::read_to_string(kinds().join(BUS)).unwrap());
+    let (_server, _) = l.serve(&[]);
+    for stop in ["stop_2", "stop_3"] {
+        let said = l.at(stop);
+        assert_eq!((said.alone, &said.fault), (None, &None), "driven at {stop}");
+        for (body, seat) in bodies.iter().zip(&seats) {
+            assert_eq!(l.seat(*body).1, Some(*seat), "in the same place");
+        }
+        l.between(1_000);
+    }
+    l.at("stop_4");
+    let mut driver = again(&l, &hands[front]);
+    let rose = alone(&mut driver, "eden:rise");
+    assert_eq!(rose.kind, 1, "off at the stop: {rose:?}");
+    let said = l.until("it stands", stands);
+    assert_eq!(said.calls[said.at.unwrap()].stop, l.ids["stop_4"]);
 }
