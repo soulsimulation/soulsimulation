@@ -11,6 +11,10 @@ export const KIND_LOOKS_URL: string | null = null;
 // file the build writes beside the bundle, for world-state.ts (`setKindFields`): what a thing's fields say of it, named
 // by its entry. Null outside the build.
 export const KIND_STATE_URL: string | null = null;
+// Each content kind's one line for people (its entry's `text.card`) and its open words fields, by kind name, in one data file
+// the build writes beside the bundle: read when a visitor first opens a thing's card (thing-facts.ts `kindCard`). Null
+// outside the build.
+export const KIND_CARDS_URL: string | null = null;
 
 /** Entry slot numbers are one-based, in declaration order. A missing posture declares a standing place; it is not
  *  a seat. Public stream slot coordinates take precedence over these entry coordinates when present. */

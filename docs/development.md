@@ -11,9 +11,11 @@ The checkout can live independently of any strategy workspace. Use repository-re
 - Node ≥ 22.18. Node runs TypeScript directly by type stripping, so code must be erasable: no `enum`, no parameter
   properties, no namespaces.
 - pnpm 10 (the version is pinned in `package.json`).
-- `caddy` on PATH for a local world (`CADDY` names another). The engine's Rust toolchain is pinned in
-  `v2/rust-toolchain.toml`; a checkout that does not change `v2/` builds nothing itself
-  ([engine builds on your machine](testing.md#engine-builds-on-your-machine)).
+- For a local world `caddy` 2.10 or newer. Without one on PATH, or with an older one, `run.sh` fetches 2.10.0 for itself
+  (`CADDY` names another). Older versions are not tried here; 2.6.2 does not start.
+- The engine's Rust toolchain is pinned in `v2/rust-toolchain.toml`. It is needed only where the engine is built: a checkout
+  whose `v2/` and `content/` are a published kit's takes the kit's programs ([a first copy without a build](#a-first-copy-without-a-build)),
+  and one engine version is built once on a machine ([engine builds on your machine](testing.md#engine-builds-on-your-machine)).
 
 ## First run
 
@@ -122,16 +124,14 @@ To walk a Soul about in a world that runs your change, to the engine or to a kin
 v2/tools/dev/run.sh --copy pond-village
 ```
 
-**Install first:** Node and `caddy` 2.10 ([Requirements](#requirements); some systems' own `caddy` package is too old), `rustup`
-(the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler. `pnpm install` and the
-media are needed only to see the copy drawn (`--page`, below). To walk about in a copy before you change the engine, on
-Linux x64, neither `rustup` nor a compiler is needed ([below](#a-first-copy-without-a-build)).
-On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
-`caddy` there and prints the folder to put on your `PATH`. `run.sh` itself downloads the pinned Soul client (15 MB, once,
-checked by its hash): with `gh` when that is signed in, else without any sign-in. A sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
+**Install first:** `git` and Node. For a change to `v2/` or `content/`, which is built, also `rustup` (the build takes the
+toolchain `v2/rust-toolchain.toml` names) and a C compiler. `pnpm install` and the media are needed only to see the copy
+drawn (`--page`, below). What else is missing `run.sh` says, then fetches ([below](#a-first-copy-without-a-build)). The pinned
+Soul client (15 MB, once, checked by its hash) comes with `gh` when that is signed in, else without any sign-in. A sign-in
+is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
-It builds the engine from this checkout as it is on disk, committed or not, serves a throwaway copy of the template's
-world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
+It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It
+serves a throwaway copy of the template's world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
 that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. In a second terminal, with
 the folder the `soul` line names:
@@ -144,10 +144,48 @@ the folder the `soul` line names:
 
 ### A first copy without a build
 
-On Linux x64 the engine's programs are published with each world kit, the package the Soul client is tested with. With
-them a copy starts without Rust:
+The engine's programs are published with each world kit, the package the Soul client is tested with. When a kit was built from
+the same `v2/` and `content/` as your checkout, `run.sh` uses its programs and builds nothing. Each release has a kit,
+so a clone of a release's tag needs no Rust. **This holds for the releases after 0.199** (`<version>`: the one marked Latest under
+[Releases](https://github.com/soulsimulation/soulsimulation/releases); while that is 0.199 or older, see
+[below](#until-a-release-after-0199-is-out)):
 
 ```sh
+git clone --depth 1 --branch v<version> https://github.com/soulsimulation/soulsimulation && cd soulsimulation
+v2/tools/dev/run.sh --copy pond-village
+```
+
+**What it will do, first:** add `--plan`. It prints what that run would download, with sizes, and whether the engine would be
+built, and ends. It asks only which kits there are and writes nothing. It exits with 1 when the run would stop, and says why.
+
+```
+what this run needs on this machine (linux-x64):
+  fetches  the engine's programs, kit 2.48, built from these same sources: 28.3 MB, 72.2 MB unpacked
+  fetches  caddy 2.10.0: 14.9 MB (yours is 2.6.2, too old: 2.10 or newer is needed; yours stays as it is)
+  fetches  the Soul client 0.6.35: 13.9 MB
+  fetches  the npm packages of v2/web: about 126 MB unpacked
+  builds   nothing of the engine
+  once: the next start has them
+```
+
+- **It builds when** a file in `v2/` or `content/` differs from what every kit was built from, there are no programs for your
+  machine (today they are for Linux x64), GitHub is not reached, or a download is not whole. One sentence says which.
+- **Where it goes.** Into the checkout's ignored folders (`.local/`, `v2/target`, `v2/web/node_modules`); npm and cargo keep
+  their own caches in your home. An older `caddy` of yours stays as it is.
+- **What is checked.** The kit against the sha256 published beside it, then each file against the kit's own list; `caddy`
+  against the sha512 written in `v2/tools/dev/ready.mjs`. The kit's sum finds a download that broke or was cut short. It does
+  not guard against somebody who can change this repository's releases: they could change the kit and its sum together, as
+  they could the sources you cloned. Nothing here is signed. The sum of `caddy` is in the sources, so a file changed at its
+  publisher later is refused too.
+- **A fork** that publishes kits of its own names its address in `SOULS_KITS`.
+
+#### Until a release after 0.199 is out
+
+The tags up to 0.199 have an older `run.sh`, which fetches nothing. Until there is a newer one, a first copy without Rust is
+main's checkout with a kit's programs that you name yourself. On Linux x64:
+
+```sh
+git clone --depth 1 https://github.com/soulsimulation/soulsimulation && cd soulsimulation
 mkdir -p .local/kit && (cd .local/kit &&
   curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.tar.gz &&
   curl -fsSLO https://github.com/soulsimulation/soulsimulation/releases/download/kit-2.48/souls-kit-2.48.sha256 &&
@@ -156,11 +194,9 @@ V2_BIN="$PWD/.local/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/.local/kit/lib" v2/t
 ```
 
 This runs the kit's engine, not your checkout's: a change of yours in `v2/` is not in it, and the line `copy` says "the engine
-of V2_BIN, not this checkout". For that change, leave the two variables out; `run.sh` then builds. Measured once, kit 2.48
-(28 MB to download, 101 MB with it unpacked) with the checkout of 23 December 2026 (`9b2d6dff92`), on a clean hosted machine
-with 4 processors: 9 seconds to the line `end`, and the walk to the bench took 31. A kit older or newer than 2.48 with this
-checkout is not tried. There are no published programs for a Mac or for Linux on ARM: there, the first copy is a build
-(what it costs is under "What it costs", below).
+of V2_BIN, not this checkout". Measured once, kit 2.48 with the checkout of 23 December 2026 (`9b2d6dff92`), on a clean hosted
+machine with 4 processors: 9 seconds to the line `end`, and the walk to the bench took 31. A newer
+checkout, or another kit, is not tried.
 
 ### What a creator does
 
@@ -233,7 +269,7 @@ A file that is no world's export, or one this engine cannot read, ends the comma
 or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
 `v2/tools/dev/export-file.mjs` holds the whole rule.
 
-- **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
+- **What a build costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
   changed, each in the same checkout. A hosted machine with 4 processors needed 7 to 12 minutes for a first copy (8 when last
   measured, and 4.7 after a one-line change in `sim`), and as long again in a second checkout.

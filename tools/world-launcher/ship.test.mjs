@@ -264,6 +264,7 @@ test('checks.mjs walks: a missing file the finished page still names is a proble
     ['a kind, no change since', { messages: [base] }, 'camp:old@1'],
     ['a kind told anew', { messages: [...told, { t: 'part', p: { nodes: [kind('again', 'a')], removed: [] } }] }, 'camp:again@1'],
     ['a thing\'s own fields', { messages: [...told, { t: 'part', p: { nodes: [{ id: 'n2', kind: 'camp:board', texts: new Map([[1, `upload:${file}`]]) }], removed: [] } }] }, 'camp:board'],
+    ['the name of a field', { messages: [...told, { t: 'part', p: { nodes: [{ id: 'n3', kind: 'camp:shelf', held: { [`upload:${file}`]: 2 } }], removed: [] } }] }, 'camp:shelf'],
     ['a thing drawn, by its definition', { messages: told, things: [{ id: 't', def: 'couch@1' }], defs: { 'couch@1': shape } }, 'a thing drawn, couch@1'],
     ['the world\'s looks', { messages: told, looks: { ok: true, json: async () => ({ rows: [{ entry: { model: file } }] }) } }, 'the world\'s looks'],
   ]) {
@@ -272,6 +273,19 @@ test('checks.mjs walks: a missing file the finished page still names is a proble
     const r = verdict([missing('a'), browserLine(addressOf('a'))], names);
     assert.equal(r.ok, false, why); assert.deepEqual(r.retired, [], why); assert.match(r.problems[0], /2 error\(s\): 404 .*still named by/, why);
   }
+});
+
+test('walk.mjs keepNodes: what comes while a page opens is read when the page has read it, or when it is asked', async () => {
+  const marks = [], host = { Worker: class extends EventTarget {}, performance: { getEntriesByName: (n) => marks.filter((m) => m === n) }, __soulsEntity: { layer: { model: { entities: new Map([['t', { id: 't', def: 'tree@1' }]]), resolvedDef: () => undefined } } } };
+  keepNodes(host);
+  let read = 0; const reader = new host.Worker('reader.js'), tell = (data) => reader.dispatchEvent(Object.defineProperty(new Event('message'), 'data', { get: () => { read++; return data; } }));
+  tell(base); tell(since);
+  assert.equal(read, 0, 'the page has not read them yet');
+  assert.deepEqual(await namesOf([fileOf('a'), fileOf('b')], host), { [fileOf('a')]: [], [fileOf('b')]: ['camp:couch@1'] }, 'asked: all of them, in order');
+  tell({ t: 'part', p: { nodes: [kind('again', 'a')], removed: [] } }); assert.equal(read, 2);
+  marks.push('sim:stream-replayed');
+  tell({ t: 'part', p: { nodes: [], removed: ['couch'] } }); assert.equal(read, 4, 'the page has read what it held: so has this');
+  assert.deepEqual(await namesOf([fileOf('a'), fileOf('b')], host), { [fileOf('a')]: ['camp:again@1'], [fileOf('b')]: [] });
 });
 
 test('checks.mjs walks: a finished page that cannot be asked leaves every missing file a problem', async () => {
