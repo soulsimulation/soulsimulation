@@ -54,7 +54,7 @@ test('what the worker posted before the bridge started is delivered first, in or
 
 test('the bridge has all that was held first; then each held message reaches the listeners, one per task when slow', LIMIT, async (t) => {
   const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
-  worker.say({ n: 1 }); worker.say({ n: 2 });
+  worker.say({ t: 'snapshot', n: 1 }); worker.say({ n: 2 });
   const order: string[] = [];
   const busy = () => { const until = performance.now() + 10; while (performance.now() < until); };   // longer than a slice
   const n = (e: Event) => ((e as MessageEvent).data as { n: number }).n;
@@ -69,6 +69,25 @@ test('the bridge has all that was held first; then each held message reaches the
   assert.equal(reader.pending, 0);
   worker.say({ n: 4 });
   assert.deepEqual(order.slice(-3), ['world 4', 'parts 4', 'bridge 4'], 'after the replay, straight on, as from a worker');
+});
+
+test('#11010: a bridge that asks before the first picture has come still has it before the watchers, and what follows goes straight on', LIMIT, async (t) => {
+  const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
+  const order: string[] = [], n = (e: Event) => ((e as MessageEvent).data as { n: number }).n;
+  reader.addEventListener('message', (e) => order.push(`world ${n(e)}`));
+  reader.addEventListener('message', (e) => order.push(`parts ${n(e)}`));
+  reader.onmessage = (e) => order.push(`bridge ${n(e)}`);
+  reader.postMessage({ stream: STREAM });
+  await turn(); await turn();   // nothing was held
+  worker.say({ t: 'catching', n: 1 });
+  assert.deepEqual(order, ['bridge 1'], 'at once');
+  await delivered(reader, t); await turn();
+  worker.say({ t: 'snapshot', n: 2 }); worker.say({ t: 'part', n: 3 });
+  assert.deepEqual(order.slice(3), ['bridge 2', 'bridge 3'], 'the first picture too: no watcher is ahead of the bridge');
+  await delivered(reader, t); await turn();
+  worker.say({ t: 'part', n: 4 });
+  assert.deepEqual(order, ['bridge 1', 'world 1', 'parts 1', 'bridge 2', 'bridge 3', 'world 2', 'parts 2', 'world 3', 'parts 3', 'world 4', 'parts 4', 'bridge 4'],
+    'each watcher every message once, in order; after the picture as from a worker');
 });
 
 test('a worker error held before the start reaches the bridge\'s onerror; a throwing listener stops nothing', LIMIT, async (t) => {

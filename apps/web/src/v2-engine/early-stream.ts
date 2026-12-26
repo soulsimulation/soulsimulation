@@ -44,7 +44,9 @@ type WorkerLike = Pick<Worker, 'postMessage' | 'terminate' | 'addEventListener'>
  *  scene, the world's state), and handed to all of them in one task it made the page's longest (1.7 s), with the bridge
  *  last. Now the bridge (`onmessage`, `onerror`) has everything held first, and what comes while the watchers catch up
  *  at once; then each held message goes to each `message` listener in turn, a listener a task when it is slow. Each
- *  still has every message in order, and the watchers each message before the next. */
+ *  still has every message in order, and the watchers each message before the next.
+ *  #11010: so it is for the world's first picture (`snapshot`) also when the bridge asks before the worker has posted it, which a
+ *  computer does now and then: handed straight on, the watchers had it first, and the first figures came 2 to 3 s late. */
 export class EarlyReader extends EventTarget {
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: ((e: ErrorEvent) => void) | null = null;
@@ -59,6 +61,9 @@ export class EarlyReader extends EventTarget {
   private handed = 0;
   private started = false;
   private replaying = false;
+  /** The bridge has the first picture; until then a replay with nothing left to hand on waits (`waiting`) for it. */
+  private pictured = false;
+  private waiting = false;
   private stopped = false;
   constructor(worker: WorkerLike, stream: string, replica: string) {
     super();
@@ -91,24 +96,30 @@ export class EarlyReader extends EventTarget {
     const caughtUp = this.replaying && this.bridged === this.held.length;
     this.held.push(x);
     if (caughtUp) { this.bridged++; this.toBridge(x); }
+    if (this.waiting) { this.waiting = false; setTimeout(this.step, 0); }
   }
   private replay() {
     this.replaying = true; arrivalMark('stream-claimed');
-    const step = () => {
-      const until = performance.now() + SLICE_MS;
-      while (this.held.length && !this.stopped) {
-        if (this.bridged < this.held.length) this.toBridge(this.held[this.bridged++]!); else this.handOne();
-        if (performance.now() >= until) break;
-      }
-      if (this.held.length && !this.stopped) { setTimeout(step, 0); return; }
-      this.replaying = false; arrivalMark('stream-replayed');
-    };
-    setTimeout(step, 0);
+    setTimeout(this.step, 0);
   }
+  private readonly step = () => {
+    const until = performance.now() + SLICE_MS;
+    while (this.held.length && !this.stopped) {
+      if (this.bridged < this.held.length) this.toBridge(this.held[this.bridged++]!); else this.handOne();
+      if (performance.now() >= until) break;
+    }
+    if (this.held.length && !this.stopped) { setTimeout(this.step, 0); return; }
+    if (!this.pictured && !this.stopped) { this.waiting = true; return; }
+    this.replaying = false; arrivalMark('stream-replayed');
+  };
   private toBridge(x: Got) {
     try {
       if ('error' in x) this.onerror?.(errorEvent(x.error));
-      else this.onmessage?.(x.message ??= new MessageEvent('message', { data: x.event.data }));
+      else {
+        const e = x.message ??= new MessageEvent('message', { data: x.event.data });
+        if ((e.data as { t?: unknown } | null)?.t === 'snapshot') this.pictured = true;
+        this.onmessage?.(e);
+      }
     } catch (error) { report(error); }   // as a worker's listener's would be: reported, and the next message still delivered
   }
   /** The first held message (the bridge has had it) to its next listener; once all have it, it is done. */
