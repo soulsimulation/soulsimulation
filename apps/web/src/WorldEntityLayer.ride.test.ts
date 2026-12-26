@@ -97,3 +97,29 @@ test('#10758: a boat that is rowed is drawn on its water, as deep as its bed may
   for (let f = 0; f < 3; f++) { layer.poseOverride('e1', [16, -.55, 170], 0); frame(); }
   assert.deepEqual(obj.position.toArray().map((v) => +v.toFixed(3)), [16, -.55, 170]);
 });
+
+test('#10758: a boat that had drifted on the page glides onto the world\'s course as it casts off, with no jump', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('boat'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { settled: boolean }> };
+  inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  isDriven('e1');
+  obj.position.set(-21.7, 0, -8.2); obj.rotation.y = 0.3; // where the page alone had let it drift: 1.9 m from its place
+  let last = obj.position.clone(), most = 0, x = -20;
+  for (let f = 0; f < 200; f++) { x += 0.024; layer.poseOverride('e1', [x, 0, -9], 0); frame(); most = Math.max(most, obj.position.distanceTo(last)); last = obj.position.clone(); }
+  assert.ok(most < 0.06, `at most ${most.toFixed(3)} m from one picture to the next`);
+  assert.deepEqual([+obj.position.x.toFixed(3), obj.position.z, +obj.rotation.y.toFixed(3)], [+x.toFixed(3), -9, 0], 'then it is where the world has it');
+  const wide = await layerWithBalloon('boat'); isDriven('e1'); wide.obj.position.set(-26, 0, -9); last = wide.obj.position.clone(); most = 0; x = -20;
+  for (let f = 0; f < 450; f++) { x += 0.024; wide.layer.poseOverride('e1', [x, 0, -9], 0); wide.frame(); most = Math.max(most, wide.obj.position.distanceTo(last)); last = wide.obj.position.clone(); }
+  assert.ok(most < 0.06, `from the widest drift too: ${most.toFixed(3)} m`); assert.equal(+wide.obj.position.x.toFixed(3), +x.toFixed(3));
+  const far = await layerWithBalloon('boat'); isDriven('e1'); far.obj.position.set(-21.7, 0, -8.2);
+  far.layer.poseOverride('e1', [10, 0, -9], 0); far.frame(); assert.equal(far.obj.position.x, 10, 'a page that opens in the middle of its way draws it there at once');
+});
+
+test('#10758: a boat that had drifted past half a turn comes back the short way round', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('boat'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { motion: { yaw: number } }> };
+  inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  isDriven('e1'); inner.drawn.get('e1')!.motion.yaw = 3.1;
+  obj.position.set(-20, 0, -9); obj.rotation.y = -3.1; // 0.08 rad past it, over the seam
+  const off = () => Math.abs(Math.atan2(Math.sin(obj.rotation.y - 3.1), Math.cos(obj.rotation.y - 3.1))); let most = 0;
+  for (let f = 0; f < 200; f++) { layer.poseOverride('e1', [-20 + f * 0.024, 0, -9], -3.1); frame(); most = Math.max(most, off()); }
+  assert.ok(most < 0.09, `never further than it had drifted: ${most.toFixed(2)} rad`); assert.ok(off() < 0.001, 'then as the world has it');
+});

@@ -859,6 +859,9 @@ export class WorldEntityLayer {
   private overrides = new Map<string, THREE.Vector3>();
   /** BALLOON-BODY: the native twin's yaw (Core convention: rotation.y = -yaw), so the drawn cabin's door is Core's door. */
   private overrideYaw = new Map<string, number>();
+  /** #10758, a listed stand-in (docs/architecture/camera-and-page.md): how far a thing had drifted from its place, on the page alone, when the
+   *  world began to move it, and since when it glides onto the world's course. */
+  private setOff = new Map<string, { x: number; z: number; yaw: number; t: number }>();
   /** #4932: how far each thing that rolls has gone (gen-mesh/rolling.ts); kept by id, so a thing drawn anew goes on from there. */
   private readonly rolled = new Map<string, Rolled>();
   /** PC13 (#692): a loose part a crew raises turns about its own z; the recording owns that too, while their hands are on it. */
@@ -1064,9 +1067,11 @@ export class WorldEntityLayer {
   poseOverride(name: string, p: readonly [number, number, number] | null, yaw?: number) {
     const e = this.entityNamed(name);
     if (!e) return;
-    if (!p) { this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
+    if (!p) { this.setOff.delete(e.id); this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
     const d = this.drawn.get(e.id); if (!d) return;
     const g = this.groundAt(d.to.p.x, d.to.p.z) ?? 0;
+    // only where it sets off from its place: a page that opens in the middle of its way draws it there at once
+    if (d.motion && !this.overrides.has(e.id) && Math.hypot(p[0] - d.to.p.x, p[2] - d.to.p.z) < 3) this.setOff.set(e.id, { x: d.obj.position.x - d.to.p.x, z: d.obj.position.z - d.to.p.z, yaw: Math.atan2(Math.sin(d.obj.rotation.y - d.motion.yaw), Math.cos(d.obj.rotation.y - d.motion.yaw)), t: 0 }); // turned back the short way round
     const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 || drivenThings().has(e.id) ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
     if (yaw === undefined) this.overrideYaw.delete(e.id); else this.overrideYaw.set(e.id, yaw);
   }
@@ -1190,7 +1195,8 @@ export class WorldEntityLayer {
       // where it rests: its place before its animation, turned by its yaw alone (the animation keeps none of its own)
       if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
       if (!native && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: restYaw });
-      if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z; }
+      if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z;
+        const o = this.setOff.get(id); if (o) { o.t ||= nowMs; const u = (nowMs - o.t) / Math.max(2000, 1000 * Math.hypot(o.x, o.z)), k = 1 - u * u * (3 - 2 * u); if (u >= 1) this.setOff.delete(id); else { d.obj.position.x += o.x * k; d.obj.position.z += o.z * k; d.obj.rotation.y += o.yaw * k; } } }
       if ((ride || native || inHand) && !d.motion?.def.components.spin) { const r = roll(d.obj, this.rolled.get(id) ?? null); if (r) { this.rolled.set(id, r); drawnWays.set(id, r); } }   // #4932: its wheels turn by the way it goes
       if (carrying) { d.obj.updateWorldMatrix(true, false); const m = drawnMove(this.restMatrix, d.obj.matrixWorld, this.carriers.get(id) ?? new THREE.Matrix4()); this.carriers.set(id, still(m) ? null : m); }
     }
