@@ -12,12 +12,15 @@ import { MovedBodies, type MovedBody } from './moved-bodies.ts';
 import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
-import type { ThingsPast } from './things-then.ts';
+import type { PastWindow, ThingsPast } from './things-then.ts';
+import { facingAt, facingKey, keepPlaces, placeAt, seatKey } from './course-samples.ts';
+import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
 import { groundTime } from './ground-time.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
+import type { Struck } from '../gen-mesh/struck.ts';
 
 /** The world's history export, from the page's config: the route's `v2History`, else beside the stream's `views/`. */
 export function historyBase(stream: string, config: unknown): string | null {
@@ -27,6 +30,8 @@ export function historyBase(stream: string, config: unknown): string | null {
   return i > 0 ? `${stream.slice(0, i)}/history/` : null;
 }
 
+/** Whether the browser asks to save data: then a minute (about 1.8 MB) is read when it is asked for, never on a guess. */
+const savesData = () => !!(globalThis.navigator as { connection?: { saveData?: boolean } } | undefined)?.connection?.saveData;
 /** How far the bridge is moved on at a time, so it makes every chunk on the way (it keeps its newest twelve). */
 const STEP_US = 6 * TICKS * TICK_US;
 /** How long before a moment the page's window of it starts (WorldGeometry.ts rewindWindow). */
@@ -42,10 +47,20 @@ export class V2History {
   private readonly frame: Omit<Frame, 'datetime'>;
   /** V6 (0.133): `hour=HH:MM`, as the live bridge has it: the past is drawn in that light too, its clock unchanged. */
   private readonly hour: string | undefined;
-  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[]}[]=[];
+  private carryWindows:{from:number;to:number;activity:ReturnType<typeof activitiesOf>;parts:CarriedParts;bodies:ReadonlyMap<string,string>;things:ReturnType<typeof thingsHeld>;weather:ReturnType<typeof weatherIn>;changes:number[];way:PastWindow['way'];struck:readonly Struck[]}[]=[];
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
   /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
+  /** #11033: what struck a sound in the past window that holds world µs `at`, oldest first; null when none that is held does. */
+  struck(at: number): readonly Struck[] | null { return this.carry(at)?.struck ?? null; }
+  /** #11025: the rings of seats of the windows read last, and where each seat was. */
+  private ringWindows: { from: number; to: number; rings: ReturnType<V2Bridge['ringsHeld']>; places: Map<string, number[]> }[] = [];
+  /** How far round the seats of thing `entity` were at world µs `t`; null outside the windows held, and of what has no such ring. */
+  turn(entity: string, t: number): SeatTurn | null {
+    const w = this.ringWindows.filter((x) => x.from <= t && t < x.to).at(-1), ring = w?.rings.find((r) => r.entity === entity);
+    const now = ring && [...ring.rests.keys()].map((slot) => placeAt(w!.places.get(seatKey(ring.id, slot)), t));
+    return now?.every((p) => p !== null) ? ringTurn([...ring!.rests.values()], now) : null;
+  }
   /** #10179: what the world itself moved over the windows read last. */
   private movedWindows: { from: number; to: number; bodies: MovedBodies }[] = [];
   /** The things the world itself moved that were there at world time `t`, ms, a moment the page shows from the past. */
@@ -70,6 +85,8 @@ export class V2History {
   }
   /** The world's things as they were, on the page's picture (things-then.ts); null until a past window is read. */
   things: ThingsPast | null = null;
+  /** #11079: what today's thing `id` was like at the moment shown, for its sound (things-then.ts `was`). */
+  was(id: string) { return this.things?.was(id); }
   private readonly parts:CarriedParts|undefined;
   private readonly begun = new Map<number, GesturesAt[]>();
   private ground: GroundPast | null = null;
@@ -90,7 +107,7 @@ export class V2History {
   /** The world's first moment (µs), else the moment asked for: no seek walks to a day before it. */
   private floor: number | undefined;
   private headerAsked = false;
-  private post(m: { seq: number; at: number; now: number; ahead?: true; floor?: number; until?: number }): void {
+  private post(m: { seq: number; at: number; now: number; ahead?: true | 'newest'; floor?: number; until?: number }): void {
     if (!this.worker) {
       const w = (this.worker = this.make());
       w.onmessage = (e: MessageEvent<HistoryMsg>) => {
@@ -115,12 +132,16 @@ export class V2History {
     }
     this.worker.postMessage({ base: new URL(this.base, location.href).href, ...m, floor: m.floor ?? this.floor });
   }
-  /** The moment `at` (µs), with the world's time `now` (µs): no seek asks for a day after now's. `until`: the window's end. */
-  private seek(at: number, now: number, until: number): Promise<Seeked> {
+  /** The moment `at` (µs), with the world's time `now` (µs): no seek asks for a day after now's. `until`: the window's end.
+   *  Given up by `signal`, it fails at once and the worker stops reading what nobody else waits for. */
+  private seek(at: number, now: number, until: number, signal?: AbortSignal): Promise<Seeked> {
     const seq = ++this.seq;
-    return new Promise((ok, no) => {
-      this.waiting.set(seq, (r) => (r instanceof Error ? no(r) : ok(r)));
+    return new Promise<Seeked>((ok, no) => {
+      if (signal?.aborted) return no(new Error('aborted'));
+      const drop = () => { if (this.waiting.delete(seq)) { this.worker?.postMessage({ drop: seq }); no(new Error('aborted')); } };
+      this.waiting.set(seq, (r) => { signal?.removeEventListener('abort', drop); if (r instanceof Error) no(r); else ok(r); });
       this.post({ seq, at, now, until });
+      signal?.addEventListener('abort', drop, { once: true });
     });
   }
   /** K3: where a window from `at` (µs) starts, and the floor of its seeks' walks: a window before the world's first
@@ -144,12 +165,21 @@ export class V2History {
    *  known (two requests one after the other, 0.5 to 0.7 s on soul.game), for the moment's own day only, so it never
    *  walks back over days a young world does not have; asked again only when the first moment moves the window. */
   async prepare(tick: number, nowTick?: number | null, atOnce = false): Promise<void> {
+    void this.code().catch(() => {});
     if (!this.headerAsked) { this.headerAsked = true; void fetch(new URL(headerKey(), new URL(this.base, location.href))).then((r) => r.arrayBuffer()).catch(() => {}); }
     const now = Math.max(tick, nowTick ?? tick) * TICK_US, wanted = tick * TICK_US - LEAD_US;
     if (atOnce && wanted >= 0) this.post({ seq: 0, at: wanted, now, ahead: true, floor: wanted - (wanted % DAY_US) });
     const at = await this.start(wanted, now);
-    if (!atOnce || at !== wanted || wanted < 0) this.post({ seq: 0, at, now, ahead: true });
+    if (atOnce ? at !== wanted || wanted < 0 : !savesData()) this.post({ seq: 0, at, now, ahead: true });
   }
+
+  /** The moment a viewer who is choosing one points at now (the timeline's handle, steps being added up), µs: what a seek to it
+   *  reads first is read ahead before any other wish, and the reads for the moments pointed at before it stop. */
+  async foresee(at: number, now: number): Promise<void> {
+    if (!savesData()) this.post({ seq: 0, at: await this.start(at - LEAD_US, now), now, ahead: 'newest' });
+  }
+  /** The code only the past needs, loaded together: with the time panel (`prepare`), else at the first past window. */
+  private readonly code = once(() => Promise.all([import('./history-feed.ts'), import('./past-activities.ts'), import('./ground-versions.ts'), import('./things-then.ts'), import('./struck-then.ts')]));
 
   /** The recorded chunks from take tick `from` to `to`, at most `limit`, as the old server's `/v1/takes` gives them.
    *  `nowTick` is the world's tick now, as the page has it (its live head); unknown, the window's end, which is then
@@ -157,9 +187,10 @@ export class V2History {
   async chunks(from: number, to: number, limit: number, signal?: AbortSignal, nowTick?: number | null): Promise<RecordedChunk[]> {
     // one-second chunks, as the old /v1/takes gives a past window (B3-4: the live page plays half-second ones)
     // the bundle feed (native carry playback, history-feed.ts) is loaded on the first past window, not with the page
-    const { feedBundle, thingsHeld, underWay, weatherIn } = await import('./history-feed.ts'), { activitiesOf } = await import('./past-activities.ts');
-    groundTime.past = this.ground ??= new (await import('./ground-versions.ts')).GroundPast();
-    const { ThingsPast, changesIn } = await import('./things-then.ts'), changes: number[] = [];
+    const [{ feedBundle, thingsHeld, underWay, weatherIn }, { activitiesOf }, { GroundPast }, { ThingsPast, changesIn }, { strucksIn }] = await this.code(), changes: number[] = [], places = new Map<string, number[]>();
+    groundTime.past = this.ground ??= new GroundPast();
+    // #4932: where a thing on a course was, for one the takes have no picture of today to move
+    const way: PastWindow['way'] = (node, us) => { const p = placeAt(places.get(node), us); return p && { p, yaw: facingAt(places.get(facingKey(node)), us) }; };
     this.things ??= new ThingsPast();
     const bridge = new V2Bridge(this.frame, this.hour, TICKS), got = new Map<number, RecordedChunk>(), endUs = to * TICK_US;
     await this.coming;
@@ -167,7 +198,7 @@ export class V2History {
     bridge.listsSouls = false;
     bridge.movers = new MovedBodies(Infinity); // #10179
     await seededLooksReady().catch(() => {}); // the looks of Souls with none of their own: a past chunk is made once and kept
-    const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[];
+    const parts=this.parts?.fork(),bodies=new Map<string,string>(),weather:ReturnType<typeof weatherIn>=[],spans:{at:number;span:GroundSpan}[]=[],played:Seeked[]=[];
     const now = (nowTick ?? to) * TICK_US;
     let at = await this.start(from * TICK_US, endUs), first = true, next: number | null = null, read: Seeked | null = null, before: Seeked | null = null;
     const last = Math.min(endUs + STEP_US, at + limit * TICKS * TICK_US + BEHIND_US); // no bundle from here on is needed
@@ -176,17 +207,17 @@ export class V2History {
     while (at < endUs + STEP_US && got.size < limit) {
       if (signal?.aborted) throw new Error('aborted');
       // K3: a window that begins before the world's first moment (a link to its first minute) is read from that moment
-      const s: Seeked = read ?? await this.seek(at, now, last).catch(async (e) => { const f = first ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now, last); });
+      const s: Seeked = read ?? await this.seek(at, now, last, signal).catch(async (e) => { const f = first ? await this.first(endUs).catch(() => null) : null; if (f === null || f <= at) throw e; at = f; return this.seek(f, now, last, signal); });
       // #10161: a bundle the window goes on into is read before this one is played: who walks at this one's end takes the next step in it
-      read = s.next !== null && s.next > at && s.next < last && !signal?.aborted ? await this.seek(s.next, now, last) : null;
+      read = s.next !== null && s.next > at && s.next < last && !signal?.aborted ? await this.seek(s.next, now, last, signal) : null;
       // the bundle's time, and the quiet after it until the next bundle: a world with no records writes no bundle, so
       // past the newest one (no next yet) the world is as that bundle left it, and a minute ago is played from there
       const until = Math.min(s.next ?? Infinity, endUs + 2 * STEP_US);
-      this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s));
+      this.met(s); weather.push(...weatherIn(s)); changes.push(...changesIn(s)); keepPlaces(places, s.courses);
       // #10286: a window that begins in this bundle has the gestures that began before it, if the one before was played
       const begun = this.begun.get(s.start); if (s.next !== null) { this.begun.set(s.next, underWay(s, begun)); if (this.begun.size > 12) this.begun.delete(this.begun.keys().next().value!); }
       feedBundle(first && begun?.length ? { ...s, gestures: [...begun, ...(s.gestures ?? [])] } : s, bridge, parts, take, first, STEP_US, read, before);
-      before = s;
+      before = s; played.push(s);
       const span = this.grounds.get(s); if (span) spans.push({ at: s.timeline?.from ?? s.start, span });
       first = false;
       // The quiet is played from the last of these steps before the window: the bridge makes every second it is moved on over, and
@@ -206,12 +237,14 @@ export class V2History {
       const from2 = Math.floor(next / TICK_US);
       return this.chunks(from2, from2 + (to - from), limit, signal, nowTick ?? to);
     }
+    const rings = got.size ? bridge.ringsHeld() : [];
+    if (rings.length) this.ringWindows = [...this.ringWindows, { from: Math.min(...got.keys()) * TICK_US, to: Math.max(...[...got.values()].map((c) => c.toTick)) * TICK_US, rings, places }].slice(-12);
     if (got.size && bridge.movers.size) {
       this.movedWindows.push({ from: Math.min(...got.keys()) * TICK_US / 1000, to: Math.max(...[...got.values()].map((c) => c.toTick)) * TICK_US / 1000, bodies: bridge.movers });
       if (this.movedWindows.length > 12) this.movedWindows.shift();
     }
     if(got.size)this.ground.window(Math.min(...got.keys())*TICK_US,Math.max(...[...got.values()].map(c=>c.toTick))*TICK_US,spans);
-    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather,changes});if(this.carryWindows.length>12)this.carryWindows.shift();}
+    if(parts&&got.size){const values=[...got.values()];this.carryWindows.push({from:Math.min(...values.map(c=>c.fromTick))*TICK_US,to:Math.max(...values.map(c=>c.toTick))*TICK_US,activity:activitiesOf(values),parts,bodies,things:thingsHeld(values,parts,bodies),weather,changes,way,struck:strucksIn(played,parts.recorded)});if(this.carryWindows.length>12)this.carryWindows.shift();}
     return [...got.values()].sort((a, b) => a.fromTick - b.fromTick).slice(0, limit);
   }
 
@@ -261,7 +294,7 @@ export const setPlaySpeed = (x: number) => { speed = [1, 2, 4, 8].includes(x) ? 
 
 /** The page's past-time source while it shows a moved world (LiveWorld's rewind asks it first), else null. */
 let current: V2History | null = null;
-export const setV2History = (h: V2History | null) => { current?.stop(); current = h; };
+export const setV2History = (h: V2History | null) => { current?.stop(); current = h; setPastTurns(h && ((entity, t) => h.turn(entity, t))); };
 export const v2History = () => current;
 /** #5006 row 14: the world's history export, absolute (God Mode's edit log reads its event index), or null. */
 export const v2HistoryBase = () => (current ? new URL(current.base, location.href).href : null);

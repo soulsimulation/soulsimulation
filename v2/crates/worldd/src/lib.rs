@@ -14,6 +14,7 @@ macro_rules! println {
 
 pub mod activity_kinds;
 pub mod acts;
+pub mod addons;
 pub mod answers;
 pub mod assembly;
 pub mod away;
@@ -38,6 +39,7 @@ pub mod held_way;
 pub mod kept_ways;
 pub mod lines;
 pub mod loose;
+mod made_things;
 pub mod measures;
 mod memory_room;
 pub mod moves;
@@ -70,3 +72,4 @@ pub mod unstick;
 pub mod view_out;
 pub mod views;
 pub mod words;
+pub mod worn;

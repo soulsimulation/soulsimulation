@@ -60,22 +60,34 @@ export type Laid = { pad: number; title: { size: number; rows: string[] }; body:
 
 const FONT = (weight: string, px: number) => `${weight} ${px}px 'Helvetica Neue', Arial, sans-serif`;
 
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+/** The whole characters of `s` as a reader sees them (a family, a flag, a letter with its accents is one). */
+export const letters = (s: string): string[] => (segmenter ? Array.from(segmenter.segment(s), (x) => x.segment) : [...s]);
+
 /** `text` broken into rows no wider than `width` at `px`, at its words; a word wider than a row alone is broken
- *  between its characters. */
-export function wrap(text: string, width: number, px: number, weight: string, measure: Measure): string[] {
+ *  between its characters, each row's end found by halving. It stops once there are more than `most` rows. */
+export function wrap(text: string, width: number, px: number, weight: string, measure: Measure, most = Infinity): string[] {
   const rows: string[] = [];
   let row = '';
   for (const word of text.split(' ').filter(Boolean)) {
+    if (rows.length > most) break;
     const next = row ? `${row} ${word}` : word;
     if (measure(next, px, weight) <= width) { row = next; continue; }
     if (row) rows.push(row);
     row = word;
-    while (measure(row, px, weight) > width && row.length > 1) {
-      let k = row.length - 1;
-      while (k > 1 && measure(row.slice(0, k), px, weight) > width) k--;
-      rows.push(row.slice(0, k));
-      row = row.slice(k);
+    if (measure(word, px, weight) <= width) continue;
+    let rest = letters(word);
+    const fits = (k: number) => measure(rest.slice(0, k).join(''), px, weight) <= width;
+    while (rest.length > 1 && rows.length <= most) {
+      let lo = 1, hi = 2; // `lo` characters go on the row (one always does), `hi` do not
+      while (hi <= rest.length && fits(hi)) { lo = hi; hi *= 2; }
+      hi = Math.min(hi, rest.length + 1);
+      while (hi - lo > 1) { const k = (lo + hi) >> 1; if (fits(k)) lo = k; else hi = k; }
+      if (lo >= rest.length) break;
+      rows.push(rest.slice(0, lo).join(''));
+      rest = rest.slice(lo);
     }
+    row = rest.join('');
   }
   if (row) rows.push(row);
   return rows;
@@ -92,7 +104,7 @@ function ellipsis(text: string, width: number, px: number, weight: string, measu
  *  of `lead` × size each within `height`; at the smallest size, the rows that fit, the last ended with an ellipsis.
  *  `width(px)` is a row's room at that size. */
 function fitLines(lines: string[], o: { largest: number; height: number; rowsMost: number; lead: number; weight: string; width: (px: number) => number; measure: Measure }): { size: number; rows: Row[] } {
-  const rowsAt = (px: number) => lines.flatMap((l) => wrap(l, o.width(px), px, o.weight, o.measure).map((text, i) => ({ text, starts: i === 0 })));
+  const rowsAt = (px: number) => lines.flatMap((l) => wrap(l, o.width(px), px, o.weight, o.measure, o.rowsMost).map((text, i) => ({ text, starts: i === 0 })));
   const smallest = Math.min(SLIDE_LIMITS.smallest, o.largest);
   for (let px = o.largest; px > smallest; px -= 2) {
     const rows = rowsAt(px);
@@ -203,6 +215,12 @@ export function faceShows(entity: string, field: string, index: number, s: Shown
   if (old && old !== s) old.dispose();
   shown.set(key, s);
   s.redraw(slideOf(wordsOf(entity, field)));
+}
+
+/** The thing's last build drew no such face: the one before it lets go of its picture. */
+export function faceGone(entity: string, field: string, index: number): void {
+  const key = `${at(entity, field)}\u0000${index}`;
+  shown.get(key)?.dispose(); shown.delete(key);
 }
 
 /** A thing left the world (the stream no longer holds it): its words go, and its faces let go of their pictures. */
