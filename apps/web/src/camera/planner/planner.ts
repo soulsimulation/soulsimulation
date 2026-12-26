@@ -33,7 +33,8 @@
 // for a while.
 import { clearlyUnlike, MOTION, Rig, visibleLens, type Safe } from '../executor.ts';
 import { HORIZON, SAMPLES, STEP, SubjectModel, type Prefer, type SceneIn, type Subject, type SubjectIn, type Vec3 } from './subject.ts';
-import { INTERIOR, lensFor, type Interior } from '../interior.ts';
+import { INTERIOR, lensFor, spanLens, type Interior } from '../interior.ts';
+import { onScreen } from '../broadcast-moves.ts';
 import { BLOCKED } from '../space-map/space-map.ts';
 import { aimHeight, arriving, BAND, BEAT, candidates, CLOSE, DEG, eyeOf, inFront, judge, kindOf, nearHand, NEVER, ROOM, SCENE, sideAlong, sideOf, typeOf, wrap, type Distrust, type Scene, type Shot, type Space, type Verdict } from './shots.ts';
 
@@ -356,6 +357,8 @@ export class FollowPlanner {
     // getting on or off a ride is another subject (C10): the shot is chosen afresh, and the rig eases to it from where the camera is
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
     this.kind = s.kind;
+    // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t), lens: Math.min(input.lens ?? INTERIOR.direct.fov, INTERIOR.direct.fov), aspect: view.aspect } : null;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) return indoors;
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
@@ -403,6 +406,8 @@ export class FollowPlanner {
   private indoors(t: number, dt: number, s: Subject, view: View): Pose | null {
     const I = this.interior;
     if (!I) return null;
+    // (Broadcast: from where, and through what, the subject before was filmed)
+    const was = s.jumped && I.direct && this.room ? this.rig.eye.slice() as Vec3 : null, seen = !!was && onScreen(view.eye, view.look, I.direct!.lens!, view.aspect, [s.centre[0], s.centre[1] + 1.2, s.centre[2]], 0.9);
     if (s.jumped) { I.reset(); this.room = null; }
     const asked = I.update(t, s, this.space, view.fov, this.rig.cuts.available(t), this.rig.cuts.urgent(t));
     // (#5389: the vantage the viewer's hand turned the camera from is the hand's shot while the room keeps it; another
@@ -417,13 +422,17 @@ export class FollowPlanner {
     // (C16: nor through another storey's floor, which the map does not hold.)
     // C16: a settled Soul's close view keeps only the limiter's spacing; a small room's view taken as the Soul went in is
     // cut to at once, like going in (from the room before, door leaves the map does not hold hid a Soul in a kitchen for 16 s)
-    const e = this.rig.eye, small = I.atOnce;
+    // (Broadcast: nor does it wait when the subject is new: a cut is made then in any case, and the ordinary shot cut to
+    // in its place stood at the door, looking past two Souls at the air between them)
+    const e = this.rig.eye, small = I.atOnce || this.direct && (s.jumped || this.fresh);
     const wait = !small && !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]) && (!want || want === this.room || this.real(s, e));
     if (want && want !== this.room && wait) { if (!this.room) return null; }
     else if (want && want !== this.room) {
       this.room = this.shot = want; this.next = null; this.pending = null; this.reason = 'enter'; this.since = t; this.failAt = Infinity;
       this.threatened = null; this.waiting = false; this.betterSince = null; this.behindSince = null; this.unconfirmed = 0;
-      this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true; I.took(t);
+      // (Broadcast: a new subject in the picture already, best filmed from the same place: no cut, the lens goes to it gently)
+      if (was && seen && Math.hypot(want.anchor![0] - was[0], want.anchor![2] - was[2]) < INTERIOR.direct.aside && Math.abs(want.anchor![1] - was[1]) < 0.1) { want.anchor = was; this.rig.steer(want); I.took(t); }
+      else { this.count('enter'); this.rig.cut(t, want, s); this.pendingCut = true; I.took(t); }
     } else if (!want && !wait && t >= this.decideAt && (I.handed || this.space.roomAt(s.centre[0], s.centre[1] + 1, s.centre[2]) === 0 && !this.entering(s, true))) {
       // (C15: only once the Soul is out of every room, and not on its way into the next: a doorway between two rooms
       // is in neither. The nearer framings of this task fit inside a living room and stand in a doorway, and an
@@ -437,8 +446,8 @@ export class FollowPlanner {
     const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
     const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
     // the lens follows the Soul's distance, slowly (never on the frame of a cut: the vantage's own lens is set there)
-    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far, I.fill, I.wide);
-    if (cut) this.lens = shot.fov; else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
+    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), most = this.direct ? INTERIOR.direct.fov : Infinity, goal = Math.min(most, Math.max(lensFor(far, I.fill, I.wide), I.direct ? spanLens(shot.anchor!, I.direct.bodies, view.aspect) : 0));
+    if (cut) this.lens = this.direct ? goal : Math.min(most, shot.fov); else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
     const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: this.lens }, head, feet);
     return { eye, look, fov: this.lens, cut, shot: I.kind && I.kind !== 'corner' && I.kind !== 'door' ? `room-${I.kind}` : 'room', reason: this.reason, high: false };
   }

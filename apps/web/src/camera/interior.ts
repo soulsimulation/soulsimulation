@@ -46,6 +46,12 @@
 // under it (`midDown`): the floor it goes to is cut to as the Soul comes into its sight (not as the flight starts:
 // the camera then stood upstairs for seconds with nobody in sight).
 //
+// **Broadcast** (`Interior.direct`; Follow never sets it). A room is filmed from about eye height, from the place in it
+// that stands far from its Souls on their face side and shows their bodies in the drawn scene with nothing large near
+// the lens (`RoomPlans.bodyView`), through a lens of at most `INTERIOR.direct.fov`; that is asked again while the camera
+// stands there, and a place the stage says is covered (planner.ts `screened`, `avoiding`) is given up for another in the
+// same room, under the same spacing of cuts. Where no such place stands the views above are taken.
+//
 // Which room: the room that holds the subject's centre on the map (space-map.ts `roomAt`, the rooms' own outlines: so
 // imported buildings with room data are covered as generated ones are), and, a little before it is in, the room its
 // forecast enters and stays in.
@@ -53,6 +59,7 @@ import { ownRect } from '@souls/ground/cells';
 import { BLOCKED, CELL, DOOR, inRing, N, TILE, type Rooms, type Tile, type TileUpdate } from './space-map/space-map.ts';
 import { DEG, type Shot, type Space } from './planner/shots.ts';
 import { STEP, type Subject, type Vec3 } from './planner/subject.ts';
+import { bodyPoints, EMPTY } from '../broadcast-empty.ts';
 
 export const INTERIOR = {
   /** The cut inside is made when the forecast has the Soul in the room in `lead` seconds and still at `stay`. */
@@ -109,7 +116,34 @@ export const INTERIOR = {
   ask: 0.3,
   /** Floor sampled every `sample` m (coarser in big rooms, at most `samples` points), seen within `half` of the aim. */
   sample: 0.5, samples: 400, half: 50 * DEG,
+  /** Broadcast indoors: the widest lens drawn (degrees tall); the lens's heights over the floor, in order; the distance
+   *  past which farther is no better; at most `tries` places are looked from, each `apart` m from those that failed. A
+   *  thing near the lens covers the shot when it stops more than `cover` of the lines to `coverTurns` by `coverTilts`
+   *  round the lead.
+   *  When the place is left: a walking Soul (`walker`: the share of its body in sight that is enough) out of sight for
+   *  `gone` s, a still one for `lost`; a Soul nearer than `close` m (not in a tiny room) for `lost`; and with the
+   *  limiter's count spent only one hidden for `long` s or too near for `tight`. A place left because it was blocked is
+   *  not taken again for `stay` s, and one blocked within `twice` s of another is kept until the Soul has been hidden
+   *  for `again` s (a thing moves to and fro there). A hidden Soul is then shown from a metre or more away from there,
+   *  else from any place that shows it, tried `aside` m apart. A Soul seen from more than `back` off its front is given
+   *  one place that shows its face when it has been still for `calm` s, or uses a thing.
+   *  `steep`: a place from which it looks down more than `from` (at `aim` m over the floor) costs up to `cost`, all of it
+   *  `over` that: doors and windows lean in such a view. A preference: the Soul's face counts for as much (a cost of 3 left
+   *  more Souls half covered by a thing beside them).
+   *  `large`: a Soul, the filmed one or another, fills the picture when it is nearer the lens than `near` m or takes more
+   *  than `share` of the frame (a standing body, `radius` and `height` m). No place is taken where one does while another
+   *  shows the lead, else the one with the least of it; and one that comes so near for over `wait` s (`long` with the
+   *  limiter's count spent) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
+   *  `size`: a standing person is meant to take at least `few` of the frame's height with one or two filmed, `many` with
+   *  more (`fill` over that is what the lens is set for); a place where the lens that holds them all leaves the farthest
+   *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
+   *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
+   *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
+  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.4, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5 }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
 };
+/** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
+ *  lens on screen (degrees tall) with the frame's width over its height. */
+export type Direct = { bodies: readonly Vec3[]; avoid: readonly { x: number; y: number; z: number; r: number }[]; lens?: number; aspect?: number };
 
 /** The room table, its lookup and its cells (space-map.ts SpaceMap has them all). */
 export type RoomMap = Space & {
@@ -138,10 +172,24 @@ export type Vantage = { shot: Shot; fill: number; wide?: number; kind: 'corner' 
  *  `most` (`fov` without). */
 export const lensFor = (dist: number, fill = INTERIOR.fill, most = INTERIOR.fov) => Math.max(INTERIOR.tightFov, Math.min(most, (2 * Math.atan(1.75 / (2 * fill * Math.max(0.6, dist)))) / DEG));
 
+/** Broadcast: the share of the frame's height a standing person is meant to take, with `n` of them filmed. */
+export const sizeFor = (n: number) => n > 2 ? INTERIOR.direct.size.many : INTERIOR.direct.size.few;
+/** Broadcast: the lens (degrees tall) that holds `bodies` side by side from `e`, looking at their middle. */
+export function spanLens(e: Vec3, bodies: readonly Vec3[], aspect: number): number {
+  if (bodies.length < 2) return 0;
+  let x = 0, z = 0, wide = 0;
+  for (const b of bodies) { x += b[0] / bodies.length; z += b[2] / bodies.length; }
+  const mid = Math.atan2(z - e[2], x - e[0]);
+  for (const b of bodies) { const a = Math.atan2(b[2] - e[2], b[0] - e[0]) - mid, d = Math.hypot(b[0] - e[0], b[2] - e[2]); wide = Math.max(wide, Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) + Math.atan(0.35 / Math.max(0.6, d))); }
+  return wide > 1.4 ? 170 : (2 * Math.atan(Math.tan(wide) / (aspect * 0.95))) / DEG;
+}
+
 const hold = (p: Vec3, at: Vec3, fill: number, kind: Vantage['kind'], wide?: number): Vantage => {
   const dist = Math.max(wide ? 0.6 : 1, Math.hypot(p[0] - at[0], p[2] - at[2]));
   return { shot: { kind: 'hold', az: 0, frame: 0, dist, height: p[1] - at[1], fov: lensFor(Math.hypot(p[0] - at[0], p[1] - at[1] - 1, p[2] - at[2]), fill, wide), anchor: p }, fill, kind, ...(wide ? { wide } : {}) };
 };
+/** Broadcast: heights of the lead's legs (m) that a table or a bench before it hides. */
+const LOW = [0.2, 0.7];
 const sees = (m: Space, p: Vec3, x: number, y: number, z: number) => m.sight(p[0], p[1], p[2], x, y, z) !== BLOCKED;
 
 /** Planned rooms, cached by room index; a room's plan is dropped when the tiles under it are rebuilt. */
@@ -227,6 +275,125 @@ export class RoomPlans {
       if (this.look ? !this.look(e[0], e[1], e[2], e[0] + dx * u, e[1] + (y - e[1]) * u, e[2] + dz * u) : !sees(this.map, e, feet[0], y, feet[2])) return false;
     }
     return true;
+  }
+
+  /** Broadcast: the lines of sight asked this frame, and the most a search may bring them to (`Interior.update` sets both). */
+  spent = 0; most = Infinity;
+  private line(e: Vec3, x: number, y: number, z: number): boolean { this.spent++; return this.look ? this.look(e[0], e[1], e[2], x, y, z) : sees(this.map, e, x, y, z); }
+
+  /** Broadcast: how large the Souls at `bodies` (flat x, y, z) stand before a camera at `e` that looks at `to` (feet): the
+   *  most of the picture one of them takes, and whether one is too large (`large`). */
+  large(e: Vec3, to: Vec3, bodies: readonly number[], lens = INTERIOR.direct.fov, aspect = 1.78): { share: number; too: boolean } {
+    const L = INTERIOR.direct.large, half = Math.tan((lens * DEG) / 2), turn = Math.atan2(to[2] - e[2], to[0] - e[0]), tilt = Math.atan2(to[1] + 1.2 - e[1], Math.hypot(to[0] - e[0], to[2] - e[2]) || 1e-6);
+    let share = 0, too = false;
+    for (let k = 0; k < bodies.length; k += 3) {
+      if (Math.abs(bodies[k + 1] - to[1]) > 1.5) continue;
+      const d = Math.hypot(bodies[k] - e[0], bodies[k + 2] - e[2]), a = Math.atan2(bodies[k + 2] - e[2], bodies[k] - e[0]) - turn, along = d * Math.cos(a), side = d * Math.sin(a);
+      if (along < 0.1) continue;
+      const clip = (lo: number, hi: number) => Math.max(0, Math.min(1, hi) - Math.max(-1, lo)) / 2, up = (y: number) => Math.tan(Math.atan2(y - e[1], along) - tilt) / half;
+      const n = clip((side - L.radius) / (along * half * aspect), (side + L.radius) / (along * half * aspect)) * clip(up(bodies[k + 1]), up(bodies[k + 1] + L.height));
+      share = Math.max(share, n);
+      if (n > L.share || n > 0 && d < L.near) too = true;
+    }
+    return { share, too };
+  }
+
+  /** Broadcast: whether a camera at `e` in room plan `p` shows the body at `b` (feet): `least` of its points in clear
+   *  sight (broadcast-empty.ts `bodyPoints`; a point is looked at to just short of the body, as `shows` does), and
+   *  (`near`) no large thing of the room near the lens before it. It stops asking once it knows. */
+  open(p: RoomPlan, e: Vec3, b: Vec3, least = EMPTY.clear, near = true): boolean {
+    if (this.floorBetween(e, b[0], b[1] + 1.5, b[2])) return false;
+    const u = Math.max(0.1, 1 - 0.3 / (Math.hypot(b[0] - e[0], b[2] - e[2]) || 1)), points = bodyPoints(b, 1.75, e);
+    let need = Math.ceil(least * points.length - 1e-9);
+    for (const [k, [x, y, z]] of points.entries()) {
+      if (need <= 0) break;
+      if (need > points.length - k) return false;
+      if (this.line(e, e[0] + (x - e[0]) * u, e[1] + (y - e[1]) * u, e[2] + (z - e[2]) * u)) need--;
+    }
+    return need <= 0 && !(near && this.covered(p, e, b));
+  }
+  /** Whether a thing of the room stands large before the lens at `e`, in the nearer part of the way to a body at `b`
+   *  (the room's own walls, floor and ceiling are none: a line ends short of them). */
+  private covered(p: RoomPlan, e: Vec3, b: Vec3): boolean {
+    const I = INTERIOR.direct, d = Math.hypot(b[0] - e[0], b[2] - e[2]), turn = Math.atan2(b[2] - e[2], b[0] - e[0]), tilt = Math.atan2(b[1] + 1.2 - e[1], d);
+    let hit = 0;
+    for (const a of I.coverTurns) for (const c of I.coverTilts) for (let r = Math.min(EMPTY.short * d, d - 0.4); r > 0.2; r -= 0.2) {
+      const x = e[0] + Math.cos(turn + a) * r, y = e[1] + Math.tan(tilt + c) * r, z = e[2] + Math.sin(turn + a) * r;
+      if (y < p.y0 + 0.1 || y > p.y1 - 0.1 || !inRing(p.ring, x, z) || toEdge(p.ring, x, z).d < 0.15) continue;
+      if (!this.line(e, x, y, z) && ++hit > I.cover * I.coverTurns.length * I.coverTilts.length) return true;
+      break;
+    }
+    return false;
+  }
+
+  /** Broadcast: the place at about eye height in room `i` for Souls at `bodies` (feet, the lead first): far from the
+   *  lead but not so far that they stand small (`size`), on its face side (`front`, or null), in sight of where it comes in (`entry`, or null) and out of its way,
+   *  clear of door leaves and furniture, of `others` (flat x, y, z) and of the places to `avoid`; the best that shows
+   *  every body, else the lead with the most of them, left in `out.best` (null when no place shows the lead). For a lead
+   *  hidden from the camera at `from` (or null), where no such place is, any that shows it: nearer, or beside a thing.
+   *  A place where a Soul fills the picture (`large`) comes after all others, and with `clear`
+   *  (the lead's way ahead) not at all, nor one it is about to fill.
+   *  It stops (`yield`) before a body whose lines would pass `most` this frame, and goes on from there when asked again. */
+  *bodyView(i: number, bodies: readonly Vec3[], entry: Vec3 | null, front: number | null, avoid: Direct['avoid'], others: readonly number[], out: { best: Vantage | null }, from: Vec3 | null = null, clear: readonly number[] | null = null, aspect = 1.78): Generator<undefined, void, unknown> {
+    const p = this.of(i), I = INTERIOR, D = I.direct, lead = bodies[0], all = [...bodies.flat(), ...others];
+    if (!p) return;
+    const least = p.size === 'tiny' ? I.nearMin : I.leastSmall, spots: [number, number, number][] = p.spots.filter((s) => s.kind === 'corner').map((s) => [s.x, s.z, 0.25]);
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let k = 0; k < p.ring.length; k += 2) { x0 = Math.min(x0, p.ring[k]); x1 = Math.max(x1, p.ring[k]); z0 = Math.min(z0, p.ring[k + 1]); z1 = Math.max(z1, p.ring[k + 1]); }
+    const step = Math.max(0.4, Math.sqrt(p.area / 200)), S = D.size, tall = sizeFor(bodies.length), fill = tall + S.fill;
+    for (let x = x0 + step / 2; x < x1; x += step) for (let z = z0 + step / 2; z < z1; z += step) spots.push([x, z, 0]);
+    for (const [eye, any] of [...D.eyes.map((h) => [h, false] as const), ...(from ? D.eyes.map((h) => [h, true] as const) : [])]) {
+      const y = Math.min(p.y0 + eye, p.y1 - I.under), nearest = any ? I.nearMin : least;
+      if (any) {
+        // (the camera's own place shows it, past a thing by the lens: no worse place instead)
+        while (this.spent + D.lead > this.most) yield;
+        if (this.open(p, from!, lead, EMPTY.clear, false)) return;
+      }
+      const list: { e: Vec3; score: number; share: number }[] = [];
+      for (const [x, z, bonus] of spots) {
+        const d = Math.hypot(x - lead[0], z - lead[2]);
+        if (d < nearest || bodies.some((b) => Math.hypot(x - b[0], z - b[2]) < nearest) || !this.stands(p, x, y, z)) continue;
+        if (from && Math.hypot(x - from[0], z - from[2]) < (any ? D.aside : 1.01)) continue;
+        if (!any && avoid.some((a) => Math.hypot(x - a.x, y - a.y, z - a.z) < a.r)) continue;
+        let near = false;
+        for (let k = 0; k < others.length; k += 3) near ||= Math.hypot(x - others[k], z - others[k + 2]) < 0.9 && Math.abs(others[k + 1] - p.y0) < 1;
+        if (near) continue;
+        const e: Vec3 = [x, y, z], big = this.large(e, lead, all), share = big.too || all.some((_, k) => k % 3 === 0 && Math.abs(all[k + 1] - p.y0) < 1 && Math.hypot(x - all[k], z - all[k + 2]) < D.large.near) ? 0.01 + big.share : 0;
+        if (clear && (share || this.large(e, lead, clear).too)) continue;
+        let score = bonus + 0.3 * Math.min(d, D.far) - D.steep.cost * Math.min(1, Math.max(0, Math.atan2(y - p.y0 - D.steep.aim, d) - D.steep.from) / D.steep.over);
+        // (how large the farthest of them stands, through the lens that holds them all; what stands before their legs)
+        const lens = Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), spanLens(e, bodies, aspect))), far = Math.max(...bodies.map((b) => Math.hypot(x - b[0], z - b[2])));
+        score -= S.cost * Math.max(0, 1 - 1.75 / (2 * far * Math.tan((lens * DEG) / 2)) / tall);
+        for (const h of LOW) if (!sees(this.map, e, lead[0], lead[1] + h, lead[2])) score -= S.low;
+        // (from three-quarter front on, no face is better than another; profile and back lose to it)
+        if (front !== null) score += 1.2 * Math.min(0.64, Math.cos(Math.atan2(z - lead[2], x - lead[0]) - front));
+        if (entry) {
+          const wx = lead[0] - entry[0], wz = lead[2] - entry[2], u = Math.max(0, Math.min(1, ((x - entry[0]) * wx + (z - entry[2]) * wz) / (wx * wx + wz * wz || 1)));
+          if (Math.hypot(entry[0] + wx * u - x, entry[2] + wz * u - z) < 0.8) continue;
+          if (sees(this.map, e, entry[0], entry[1] + 1.5, entry[2])) score += 0.4;
+        }
+        if (p.doors.some((o) => Math.hypot(o.x - x, o.z - z) < I.leaf)) score -= 0.6;
+        if (this.map.clearance(x, p.y0 + 0.9, z, 1) < I.room) score -= 0.3;
+        list.push({ e, score, share });
+      }
+      list.sort((a, b) => a.share - b.share || b.score - a.score);
+      let failed: Vec3[] = [], most = 0, last = 0;
+      for (const { e, share } of list) {
+        // (the places a Soul fills come last, with tries of their own)
+        if (share && !last) { if (most) break; failed = []; last = share; }
+        if (!any && failed.length >= D.tries) { if (share) break; continue; }
+        if (failed.some((f) => Math.hypot(f[0] - e[0], f[2] - e[2]) < (any ? D.aside : D.apart))) continue;
+        let n = 0;
+        for (const [k, b] of bodies.entries()) {
+          while (this.spent + (k ? D.body : D.lead) > this.most) yield;
+          if (this.open(p, e, b, EMPTY.clear, !k && !any)) n++; else if (!k) break;
+          if (n > most) { most = n; out.best = p.size === 'tiny' ? hold(e, lead, I.fill, 'near', I.nearFov) : hold(e, lead, fill, 'corner'); }
+        }
+        if (n === bodies.length) return;
+        failed.push(e);
+      }
+      if (most) return;
+    }
   }
 
   /** The best corner for `target`; where none sees it (a place under a stair, behind a thing) and the room is not a
@@ -504,6 +671,13 @@ export class Interior {
   atOnce = false;
   /** Where the Soul is headed: the thing it has reserved (world-facts.ts), set by the page each frame; null for none. */
   goal: Vec3 | null = null;
+  /** Broadcast: the search for a place in hand (`why`: what for), when one last found nothing, and the places left because
+   *  they were blocked. */
+  private search: { room: number; why: string; at: number; lead: Vec3; run: Generator<undefined, void, unknown>; out: { best: Vantage | null } } | null = null;
+  private noneAt = -Infinity; private blockedAt = -Infinity; private leftPlaces: { x: number; y: number; z: number; r: number; until: number }[] = [];
+  /** Broadcast's subject this frame (the planner sets it, with `SubjectIn.direct`); null in Follow, whose views and cuts
+   *  are then as they were. */
+  direct: Direct | null = null;
   /** The order of a small room's views of a Soul on the move (the page may put the high view first: `?camera-small=high`). */
   small = INTERIOR.small;
   readonly plans: RoomPlans;
@@ -526,7 +700,7 @@ export class Interior {
 
   constructor(map: RoomMap) { this.map = map; this.plans = new RoomPlans(map); }
 
-  reset(): void { this.set(null); this.room = this.released = this.wanted = 0; this.at = this.tried = this.askedAt = -Infinity; this.outSince = this.lostSince = this.stillSince = null; this.used = this.settled = false; this.seen = true; this.climbing = 0; }
+  reset(): void { this.set(null); this.room = this.released = this.wanted = 0; this.at = this.tried = this.askedAt = -Infinity; this.outSince = this.lostSince = this.stillSince = null; this.used = this.settled = false; this.seen = true; this.climbing = 0; this.search = null; this.noneAt = this.blockedAt = -Infinity; this.leftPlaces.length = 0; this.largeSince = null; }
   /** The planner set the camera down at `held`. */
   took(t: number): void { this.used = true; this.at = t; }
   /** The planner took an outdoor shot (or an ordinary one in a hall). */
@@ -534,7 +708,7 @@ export class Interior {
 
   private set(v: Vantage | null, atOnce = false): void {
     this.held = v?.shot ?? null; this.kind = v?.kind ?? null; this.fill = v?.fill ?? INTERIOR.fill; this.wide = v?.wide ?? INTERIOR.fov; this.atOnce = !!v && atOnce;
-    this.seen = true; this.askedAt = -Infinity;
+    this.seen = true; this.shown = false; this.askedAt = -Infinity;
   }
 
   /** Where the Soul is headed in room `want`: its reserved thing when that is in the room, else the farthest point of
@@ -545,6 +719,29 @@ export class Interior {
     for (let k = Math.round(Math.min(s.known, 4) / STEP) * 3; k > 0; k -= 3) if (m.roomAt(p[k], p[k + 1] + INTERIOR.mid, p[k + 2]) === want) return [p[k], Math.max(p[k + 1], m.rooms.y0[want]), p[k + 2]];
     return door;
   }
+
+  /** Broadcast: the place for `bodies` in room `room` (`RoomPlans.bodyView`), looked for over as many frames as its lines
+   *  need (again from the start when the lead has moved a metre): 'pending' until then, or, with no shot to keep (`now`), the best one frame finds. Null when there is none. */
+  private place(t: number, room: number, why: string, now: boolean, bodies: readonly Vec3[], entry: Vec3 | null, front: number | null, others: readonly number[], from: Vec3 | null, clear: readonly number[] | null = null): Vantage | null | 'pending' {
+    const D = INTERIOR.direct, P = this.plans;
+    if (this.search && (this.search.room !== room || this.search.why !== why || t - this.search.at > 4 || Math.hypot(this.search.lead[0] - bodies[0][0], this.search.lead[2] - bodies[0][2]) > 1)) this.search = null;
+    if (!this.search) {
+      if (t - this.noneAt < D.rest && this.noneFor === `${room} ${why}`) return null;
+      const out = { best: null as Vantage | null }, avoid = [...this.direct!.avoid, ...this.leftPlaces.filter((a) => a.until > t)];
+      this.search = { room, why, at: t, lead: [bodies[0][0], bodies[0][1], bodies[0][2]], run: P.bodyView(room, bodies.map((b): Vec3 => [b[0], b[1], b[2]]), entry, front, avoid, others, out, from, clear, this.direct!.aspect), out };
+    }
+    P.most = now ? D.first : D.lines;
+    const { run, out } = this.search, done = run.next().done;
+    if (!done && !now) return 'pending';
+    this.search = null;
+    if (done && !out.best) { this.noneAt = t; this.noneFor = `${room} ${why}`; }
+    return out.best;
+  }
+  private noneFor = '';
+  /** Broadcast: since when a Soul has filled the picture (`large`), and when the camera last left a place for that. */
+  private largeSince: number | null = null; private largeAt = -Infinity;
+  /** Whether the place held has shown the Soul at all (one that never did was not blocked by a thing that came). */
+  private shown = false;
 
   /** `fov`: the lens outdoors, degrees (unused: kept for the planner's call). `free`: whether the cut limiter has a cut
    *  to give (going in and out do not ask); `spaced`: whether its spacing allows one (the close view asks only that:
@@ -577,6 +774,10 @@ export class Interior {
     this.outSince = null;
     const feet: Vec3 = [c[0], c[1], c[2]], g = this.goal, uses = !!g && Math.hypot(g[0] - c[0], g[2] - c[2]) < I.uses;
     const still = !s.moving && now === want && this.stillSince !== null && t - this.stillSince >= (uses ? I.settle : I.idle);
+    // Broadcast: the place the camera takes in this room (a settled or lost Soul: from where it stands)
+    const D = this.direct, turned = s.moving ? null : s.front;
+    P.spent = 0;
+    const view = (why: string, bodies: readonly Vec3[], entry: Vec3 | null, now = false, from: Vec3 | null = null, clear: readonly number[] | null = null) => this.place(t, want, why, now, bodies, entry, entry ? null : turned, s.others, from, clear);
     if (this.held && want === this.room && !this.used) return this.held;
     if (this.held && want === this.room) {
       // how far the Soul is: across the floor, or from a high view to its head (a Soul that stands up under it is near)
@@ -586,15 +787,31 @@ export class Interior {
       // cells close most lines there); elsewhere the map's, never through another storey's floor, and where the map
       // says hidden the drawn scene is asked too (a stair's cell, one span, closes open lines)
       const blocked = !small && (space.sight(e[0], e[1], e[2], c[0], c[1] + 1.5, c[2]) === BLOCKED || P.floorBetween(e, c[0], c[1] + 1.5, c[2]));
-      if ((small || blocked) && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = P.shows(e, feet, [uses ? 1.2 : 1.5]); }
-      const hidden = P.look ? (small || blocked) && !this.seen : blocked;
+      // (Broadcast: the lead's body, and what stands near the lens, whatever the map says, and the stage's word on the
+      // place; of a Soul on the move, which walks out from behind a thing, only that some of it shows)
+      if ((small || blocked || D) && P.look && t - this.askedAt >= I.ask) { this.askedAt = t; this.seen = D ? !D.avoid.some((a) => Math.hypot(e[0] - a.x, e[1] - a.y, e[2] - a.z) < a.r) && P.open(P.of(want)!, e, D.bodies[0], s.moving ? I.direct.walker : undefined, !s.moving) : P.shows(e, feet, [uses ? 1.2 : 1.5]); this.shown ||= this.seen; }
+      const hidden = P.look ? (small || blocked || !!D) && !this.seen : blocked;
       const b = Math.atan2(e[2] - c[2], e[0] - c[0]) - s.front, face = Math.abs(Math.atan2(Math.sin(b), Math.cos(b)));
+      // Broadcast: a Soul that has come so near the lens that it fills the picture, and stays: another place, at once
+      if (D) {
+        const L = I.direct.large;
+        this.largeSince = P.large(e, feet, [...D.bodies.flat(), ...s.others], D.lens, D.aspect).too ? this.largeSince ?? t : null;
+        if (this.largeSince !== null && t - this.largeSince > (free ? L.wait : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap && !flight) {
+          const other = view('large', D.bodies, null, false, null, Array.from(p.slice(0, (Math.round(Math.min(s.known, L.ahead) / STEP) + 1) * 3)));
+          if (other === 'pending') return this.held;
+          if (other) { this.set(other, true); this.at = this.largeAt = t; this.largeSince = this.lostSince = null; return this.held; }
+        }
+      }
       // settled: once, a close steady view from the face side (when the limiter's spacing has a cut, or the Soul is hidden)
-      if (still && !this.settled && (spaced || hidden) && t - this.at >= I.gap) {
+      // (Broadcast: only for a face it sees from behind; a hidden Soul waits its turn below, as one on the move does)
+      if (still && !this.settled && (D ? free && !hidden && (uses || t - this.stillSince! >= I.direct.calm) : spaced || hidden) && t - this.at >= I.gap) {
+        const other = D && face > I.direct.back ? view('settled', D.bodies, null) : null;
+        if (other === 'pending') return this.held;
         this.settled = true;
         // (a hold that is already close on its face side stays: no cut for a like view. A room with a corner vantage
         // gets the close view about 2 m off; where that has no place, the nearer hold)
-        const v = small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses, e)) : closeView(m, want, feet, s.front, P.of(want)?.doors) ?? (P.of(want)?.size === 'tiny' ? P.nearView(want, feet, s.front, uses, e) : null);
+        // (Broadcast: a clear view of its face stays; else one place that has it)
+        const v = D ? other : small ? (near && !hidden && flat >= I.nearMin && flat <= 2 && face <= 75 * DEG ? null : P.nearView(want, feet, s.front, uses, e)) : closeView(m, want, feet, s.front, P.of(want)?.doors) ?? (P.of(want)?.size === 'tiny' ? P.nearView(want, feet, s.front, uses, e) : null);
         // (where the near hold would stand beside the camera, at about its height: no cut, the hold in hand is it, and
         // its lens closes)
         const beside = !!v && Math.hypot(v.shot.anchor![0] - e[0], v.shot.anchor![2] - e[2]) <= (small ? 0.4 : 0.8);
@@ -604,17 +821,28 @@ export class Interior {
       if (s.moving && this.stillSince === null) this.settled = this.settled && flat < I.away && (this.kind === 'close' || near);
       // a small room's hold closes its lens on a settled Soul, slowly, and opens it again when the Soul moves off
       if (near) this.fill = still && face <= 90 * DEG ? I.nearFill : s.moving ? I.fill : this.fill;
+      // (Broadcast: how long before that is so; a place blocked soon after another has a thing passing by, for as long as it does)
+      if (D && hidden && t - this.blockedAt < I.direct.twice) this.blockedAt = t;
+      const wait = !D ? I.lost : hidden && t - this.blockedAt < I.direct.twice ? I.again : s.moving && flat >= I.direct.close ? I.direct.gone : I.lost;
       // the same room: set down again only when the Soul is far off, too near or out of sight, and a cut is to be had
-      const poor = flat > I.away || flat < (near ? I.nearMin : I.near) || hidden;
+      // (Broadcast: a Soul that walks by the lens is no reason to leave a place that shows it)
+      const tight = D ? flat < (P.of(want)?.size === 'tiny' ? I.nearMin : I.direct.close) : flat < (near ? I.nearMin : I.near), poor = flat > I.away || tight || hidden;
       this.lostSince = poor ? this.lostSince ?? t : null;
+      // (Broadcast: past the limiter's count only for a Soul hidden or too near for long.)
       // (not on a flight of stairs: the Soul is leaving by it, and the floor it goes to is cut to in a moment)
-      if (this.lostSince !== null && t - this.lostSince >= I.lost && t - this.at >= (free ? I.gap : I.again) && !flight) {
+      if (this.lostSince !== null && t - this.lostSince >= wait && (free || !D || t - this.lostSince >= (hidden ? I.direct.long : I.direct.tight)) && t - this.at >= (free ? I.gap : I.again) && !flight) {
+        // (Broadcast: another place in the room first, in a hall too)
+        const other = D ? view(hidden ? 'hidden' : 'lost', D.bodies, null, false, hidden ? e : null) : null;
+        if (other === 'pending') return this.held;
         this.lostSince = null;
-        // a hall hands over to the ordinary shots
-        if (P.of(want)?.size === 'hall') { this.released = want; this.set(null); return null; }
+        // a hall hands over to the ordinary shots (Broadcast: where it has no place left to show a hidden or far Soul from)
+        if (P.of(want)?.size === 'hall' && (!D || !other && !tight && !this.leftPlaces.some((a) => a.until > t))) { this.released = want; this.set(null); return null; }
         const front = s.moving ? null : s.front;
-        const again = P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
-        if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step)) { this.set(again, true); this.at = t; this.settled = !s.moving && again.kind === 'near'; }
+        const again = D ? other : P.choose(want, feet, null, front) ?? (!s.moving ? P.nearView(want, feet, s.front, uses, e) : null) ?? P.small(want, feet, null, s.front, this.small, false, feet);
+        if (again && Math.hypot(again.shot.anchor![0] - e[0], again.shot.anchor![2] - e[2]) > (D && hidden ? I.direct.aside - 0.01 : small ? 0.4 : 1) && (hidden || flat >= I.near || near || off(again.shot.anchor!) >= flat + I.step)) {
+          if (D && hidden) { if (this.shown) this.blockedAt = t; this.leftPlaces = this.leftPlaces.filter((a) => a.until > t); this.leftPlaces.push({ x: e[0], y: e[1], z: e[2], r: I.direct.apart, until: t + I.direct.stay }); }
+          this.set(again, true); this.at = t; this.settled = !s.moving && (!!D || again.kind === 'near');
+        }
       }
       return this.held;
     }
@@ -630,14 +858,22 @@ export class Interior {
     // the forecast's first place in the room
     if (now !== want) { door = [p[k2], y0, p[k2 + 2]]; for (let k = 3; k <= k2; k += 3) if (m.roomAt(p[k], p[k + 1] + I.mid, p[k + 2]) === want) { door = [p[k], Math.max(p[k + 1], y0), p[k + 2]]; break; } }
     const target = this.target(s, want, door), entry = now !== want ? door : null;
+    // (Broadcast: Souls at rest in it where they are; one on its way where it goes, and where it is)
+    const bodies = !D ? [] : now === want && !s.moving ? D.bodies : now === want ? [target, feet] : [target];
     let v = P.corner(want, target, entry, null), once = false;
+    // (with no shot of a room to keep, what one frame finds; else the shot in hand stays until the search is done)
+    const at1 = !(this.held && this.used), look = (why: string, bs: readonly Vec3[], from: Vec3 | null) => view(why, bs, from, at1);
+    if (D && (v || P.of(want)?.size !== 'tiny')) { const o = look('in', bodies, entry); if (o === 'pending') return keep(); v = o ?? v; }
     if (!v) {
       // a small room (no corner vantage). Settled there: the close hold on its face side. Headed for a thing in it: no
       // cut on the way in, one when it has settled (while the camera has a view to keep). Else a view on the move.
       once = true;
       const inRoom = !!g && m.roomAt(g[0], g[1] + 1, g[2]) === want;
-      if (still && !storey) v = P.nearView(want, feet, s.front, uses, this.held && this.used ? this.held.anchor! : null);
+      if (D && still && !storey) { const o = look('still', bodies, null); if (o === 'pending') return keep(); v = o; }
+      else if (still && !storey) v = P.nearView(want, feet, s.front, uses, this.held && this.used ? this.held.anchor! : null);
       else if (inRoom && t - this.wantedAt < I.settleWait) return keep();
+      // (Broadcast: through the doorway where that shows the body, else from inside)
+      if (D && !v) { const o = P.doorwayView(want, target, entry, s.front), w = o && P.open(P.of(want)!, o.shot.anchor!, bodies[0]) ? o : look('small', bodies, entry); if (w === 'pending') return keep(); v = w; }
       v ??= P.small(want, target, entry, s.front, this.small, storey, now === want ? feet : null);
     }
     // nothing stands: the camera keeps the shot it has
