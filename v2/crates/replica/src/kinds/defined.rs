@@ -1048,6 +1048,10 @@ pub const SLOT_PLACES_MOST: usize = 64;
 pub const PLACES_MOST: usize = 256;
 /// The most walk boxes a kind lists (#10391, `geometry.solids_mm`): the library's most is 7.
 pub const SOLIDS_MOST: usize = 64;
+/// The most roles an activity has (#10932): the library's most is 5, a band's.
+pub const ROLES_MOST: usize = 12;
+/// The most letters of a role's name (#10932): the library's longest has 13.
+pub const ROLE_NAME_MOST: usize = 32;
 
 /// A form and each argument it takes is asked for by its name, in one word (`fill:<thing> amount=2`): a small letter,
 /// then small letters, digits and `_`, as every kind of the library spells them. A name spelled otherwise is one no act
@@ -1084,7 +1088,8 @@ fn acts_spelled(entry: &Json) -> Result<(), Why> {
 }
 
 /// `kind.too-many` (#10391): a kind has at most [`SLOT_PLACES_MOST`] places in a slot for things, [`PLACES_MOST`] in all
-/// of them, and [`SOLIDS_MOST`] boxes.
+/// of them, [`SOLIDS_MOST`] boxes and [`ROLES_MOST`] roles (#10932), each role by a name of at most [`ROLE_NAME_MOST`]
+/// letters.
 fn not_too_many(entry: &Json) -> Result<(), Why> {
     let no = |why: String| Err(("kind.too-many", why));
     let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
@@ -1112,6 +1117,21 @@ fn not_too_many(entry: &Json) -> Result<(), Why> {
     if boxes > SOLIDS_MOST {
         return no(format!(
             "geometry.solids_mm has {boxes} boxes; a kind has at most {SOLIDS_MOST}"
+        ));
+    }
+    let roles = entry.get("roles").and_then(Json::obj).unwrap_or(&[]).iter();
+    let named = roles.map(|(n, _)| n.as_str());
+    let roles: Vec<&str> = named.filter(|n| *n != "now" && *n != "lasts_s").collect();
+    if roles.len() > ROLES_MOST {
+        return no(format!(
+            "roles has {} roles; an activity has at most {ROLES_MOST}",
+            roles.len()
+        ));
+    }
+    if let Some(long) = roles.iter().find(|n| n.len() > ROLE_NAME_MOST) {
+        let start: String = long.chars().take(ROLE_NAME_MOST).collect();
+        return invalid(format!(
+            "roles.{start}…: a role's name is a short plain word, {ROLE_NAME_MOST} letters at most"
         ));
     }
     Ok(())
@@ -2452,6 +2472,46 @@ mod tests {
             assert_eq!(name, "kind.too-many", "{detail}");
             assert!(detail.contains(why), "{detail}");
             let old = read(bad.as_bytes(), &|_| false).expect("a stored record is read");
+            let kept = stored(&old.full, &old.bytes).expect("found by its full name");
+            assert_eq!(kept.bytes, old.bytes, "{why}");
+        }
+    }
+
+    /// #10932: a new activity has at most so many roles, each by a short name; one more, or a longer one, is refused by
+    /// name. One a world holds from before is read as it did.
+    #[test]
+    fn a_new_activity_has_a_most_of_roles_and_short_names_for_them() {
+        let sent = |names: &[String]| {
+            let links: Vec<String> = (names.iter().zip(1..))
+                .map(|(n, k)| format!(r#""{n}": {{"n": {k}, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}"#))
+                .collect();
+            let roles: Vec<String> = (names.iter())
+                .map(|n| format!(r#""{n}": {{"need": "optional", "places": {{"in": "here", "within_mm": 3000}}}}"#))
+                .collect();
+            format!(
+                r#"{{"format": "souls-entry/1", "kind": "yard:choir", "owner": "thing", "geometry": {{"bounds_mm": [300, 300, 300]}}, "links": {{{}}}, "roles": {{{}, "lasts_s": 90}}}}"#,
+                links.join(", "),
+                roles.join(", ")
+            )
+        };
+        let many = |n: usize| (0..n).map(|k| format!("singer_{k}")).collect::<Vec<_>>();
+        let long = |n: usize| vec!["a".repeat(n), "other".to_owned()];
+        for good in [many(ROLES_MOST), long(ROLE_NAME_MOST)] {
+            let made = read_new(sent(&good).as_bytes(), &|_| false);
+            assert!(made.is_ok(), "{:?}", made.err());
+        }
+        for (bad, name, why) in [
+            (many(ROLES_MOST + 1), "kind.too-many", "roles has 13 roles"),
+            (
+                long(ROLE_NAME_MOST + 1),
+                "kind.invalid",
+                "32 letters at most",
+            ),
+        ] {
+            let (said, detail) = read_new(sent(&bad).as_bytes(), &|_| false).unwrap_err();
+            assert_eq!(said, name, "{detail}");
+            assert!(detail.contains(why), "{detail}");
+            let old = read(sent(&bad).as_bytes(), &|_| false).expect("a stored record is read");
             let kept = stored(&old.full, &old.bytes).expect("found by its full name");
             assert_eq!(kept.bytes, old.bytes, "{why}");
         }

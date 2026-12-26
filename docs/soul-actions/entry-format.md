@@ -1384,7 +1384,8 @@ not prove visible contact.
 
 - A **role** is one of the kind's link types; membership is that link to the body, and the link's `most` is how many
   the role takes. `need` is `required` (the activity cannot start without it), `replaceable` (required, and another
-  may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below.
+  may take it while it runs) or `optional`. Starting is Engine v2 B5's; leaving and ending are below. A new kind has at
+  most 12 roles, their names short plain words: lower_snake_case, 32 letters at most (#10932).
 - **least** (a whole number, zero or more, #6373) is how many members the role needs before the activity starts. Left
   out, it is 0 for an `optional` role and 1 otherwise.
 - **turns** (`false`, or left out, #6373) says that the role's members are never turned to face the others, as when
