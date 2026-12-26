@@ -3316,17 +3316,18 @@ impl Engine {
                             let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
                             self.step_clears.extend(steps);
                         }
-                        work = Err(refusal(
-                            "member.floor-in-use",
+                        let name = "member.floor-in-use";
+                        let who = seen_as(&tree, &self.closed, first);
+                        let part = show(part);
+                        Err(crate::assembly::in_the_way(name, &tree, &self.closed, first, |_| {
                             format!(
-                                "{} is up there still, and {} is what they stand on or climb down by; it is taken \
-                                 once nobody is up there",
-                                seen_as(&tree, &self.closed, first),
-                                show(part)
-                            ),
-                        ));
+                                "{who} is up there still, and {part} is what they stand on or climb down by; it is \
+                                 taken once nobody is up there"
+                            )
+                        }))
+                    } else {
+                        work.map_err(crate::assembly::Stated::from)
                     }
-                    work.map_err(crate::assembly::Stated::from)
                 }
                 None => {
                     let off = self.stations_off.get(&activity);
