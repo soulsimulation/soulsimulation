@@ -1222,12 +1222,12 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
     let round_it = || sent(p(2_000, 0), short, None);
     assert_eq!(waits(&[along(), round_it()]), [Some(1), None]);
     assert_eq!(waits(&[round_it(), along()]), [Some(1), None]);
-    // #9142: not so one on a ladder.
+    // #9142: one on a ladder never stands for another, and the other then does, as for anybody whose way is not known.
     let climbing = Sent {
         climbs: true,
         ..round_it()
     };
-    assert_eq!(waits(&[climbing, along()]), [None, None]);
+    assert_eq!(waits(&[climbing, along()]), [None, Some(0)]);
     // Three, the place of each in the way of the next: two of them stand, and the third goes.
     let corners = [p(-1_254, -2_254), p(1_254, -2_254), p(1_254, 2_254)];
     let ring = [0, 1, 2].map(|k: usize| {
