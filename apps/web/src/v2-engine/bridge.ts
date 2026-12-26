@@ -21,6 +21,7 @@ import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
+import type { WindDown } from './source/wind-down.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -63,6 +64,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   turns?: true;
   /** #10179: the walk of a thing the world itself moves; the page draws such a thing by its rows (moved-bodies.ts). */
   roam?: Roam;
+  /** #10989: how far a Soul's body has wound down, as it says itself (source/wind-down.ts). */
+  windDown?: WindDown;
   /** N14: the courses of a ride's seats that move with their cabins (field 88), by slot, for `courseAt`. */
   seats?: Record<number, Uint8Array> };
 export type { CourseAt };
@@ -229,9 +232,10 @@ export class V2Bridge {
   private readonly late = new Map<string, Late>();
   /** Up to when the page had the world as it last made its chunks, world µs. */
   private known = 0;
-  /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
+  /** Public sentences still on (the last minute), and each body's newest wind-down words, the latest last (B3-3): the picture
+   *  is behind the world, so the word before the newest is still the one it shows. */
   private said: Said[] = [];
-  private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
+  private readonly wound = new Map<string, WindDown[]>();
   private worker: Worker | null = null;
   /** World time of the first part played live: before it the reader caught up without samples, so no chunk is made. */
   private liveFrom: number | null = null;
@@ -432,8 +436,14 @@ export class V2Bridge {
     for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { cutGestures(t.gestures.filter((g) => g.activity !== REACH && !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
     for (const h of p.happened ?? []) {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
-      if (word && (this.wound.get(h.node)?.at ?? -Infinity) <= h.at) this.wound.set(h.node, { at: h.at, word });
+      if (word) this.winds(h.node, { at: h.at, word });
     }
+  }
+
+  /** A body's newest wind-down word stands, whether the world said it as it happened or (#10989) its record says it. */
+  private winds(node: string, said: WindDown): void {
+    const had = this.wound.get(node) ?? [];
+    if ((had.at(-1)?.at ?? -Infinity) <= said.at) this.wound.set(node, [...had.filter((w) => w.at < said.at), said].slice(-4));
   }
 
   /** What was said; `to`: the world's time as far as it is told. */
@@ -457,6 +467,7 @@ export class V2Bridge {
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
       this.nodes.set(n.id, n);
+      if (n.windDown) this.winds(n.id, n.windDown);
       if (n.defines && n.entry) {
         try {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
@@ -1063,7 +1074,7 @@ export class V2Bridge {
     // First day (25 Nov): a body-kind node with no Soul link (an imported resident figure) is drawn but is not a Soul:
     // the Souls panel, the navbar and the card list only bodies a Soul drives.
     const souls = new Map((this.listsSouls ? bodies : []).filter((b) => !!this.nodes.get(b.node)?.soul).map((b) => {
-      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
+      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node)?.filter((w) => w.at <= shown).at(-1), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
       const state = doing === 'idle' || doing === 'zombie' || doing === 'asleep' ? doing : 'awake';
       return [b.soul, { id: b.soul, entityId: b.entity, name: b.name, description: b.description, doing, state } satisfies V2Soul];
     }));
