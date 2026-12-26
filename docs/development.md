@@ -125,8 +125,10 @@ worldd pace --dir <run>/world --clear                          # the engine's ow
 They count from the world's next start (`kill -USR1 <run.sh's process>`). A walk is at least 0.7, a jog at least 0.4 faster
 than the walk, a run no slower than the jog, and nothing goes faster than 4; the command says which of these a pace
 breaks. Two or more who carry a load together walk at the engine's own pace in every world. The world writes its paces
-on its root, so a fork of it keeps them, and its history says since when it had them. The page and the client do not tell a
-visitor yet that a world has paces of its own: keep them to a world you run for yourself.
+on its root, so a fork of it keeps them, and its history says since when it had them. The page draws a body as jogging by
+its speed, from about 2.3 on: with the walk of 2.8 above every walk looks like a jog, and a jog slower than that like a
+walk. The page and the client do not tell a visitor yet that a world has paces of its own: keep them to a world you run
+for yourself.
 
 ## Try an engine change
 

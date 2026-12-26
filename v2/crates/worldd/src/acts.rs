@@ -249,13 +249,20 @@ fn place_full(thing: Id, within: i64, by: &[Option<Id>]) -> String {
     )
 }
 
-/// The runner's limits for a form's run here: the walk's [`WALK_MOST`], its walks at the pace of `bodies`' world
+/// The longest a form's walk may take in a world that walks at `walk` µm a second (#8641): [`WALK_MOST`], and in a
+/// slower world than the engine's own as much longer as its walk is slower, so the same way still ends by arriving.
+fn walk_most(walk: i64) -> Micros {
+    WALK_MOST * crate::bodies::WALK / walk.min(crate::bodies::WALK)
+}
+
+/// The runner's limits for a form's run here: the walk's [`walk_most`], its walks at the pace of `bodies`' world
 /// ([`Bodies::paces`], #8641), the rest the runner's own. A run's act is given their sum as its deadline
 /// (`sim::forms::span`).
 pub fn limits(bodies: Option<&Bodies>) -> Limits {
+    let speed = bodies.map_or(crate::bodies::WALK, |b| b.paces().walk());
     Limits {
-        walk: WALK_MOST,
-        speed: bodies.map_or(crate::bodies::WALK, |b| b.paces().walk()),
+        walk: walk_most(speed),
+        speed,
         ..Limits::default()
     }
 }
@@ -10043,6 +10050,9 @@ mod gateway_walk_tests {
                 "a walk of {walk}"
             );
         }
+        // A form's walk: as far as ever in a slow world, and never less time than before.
+        let most = [own / 2, own, own * 2].map(walk_most);
+        assert_eq!(most, [2 * WALK_MOST, WALK_MOST, WALK_MOST]);
     }
 }
 

@@ -18,9 +18,9 @@ fn fast() -> Option<Paces> {
     paces([2_800, 3_200, 4_000])
 }
 
-/// The yard, its beams fetched as well (a form that walks to the beam and takes it in a hand), with a wall 8 m long, 2.5 m
-/// high and 0.2 m thick beside the way from the stand to the bay: its near face 0.75 m south of where a crew that has
-/// carried frame A clear of the stand sets out east.
+/// The yard, its beams fetched as well (a form that walks to the beam and takes it in a hand), with a chair on open ground
+/// and a wall 8 m long, 2.5 m high and 0.2 m thick beside the way from the stand to the bay: its near face 0.75 m south of
+/// where a crew that has carried frame A clear of the stand sets out east.
 fn walled_yard() -> (String, Vec<(String, Json)>, BTreeMap<String, u64>) {
     let (facts, mut entries, slots) = yard();
     let fetch = r#"{"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
@@ -34,14 +34,29 @@ fn walled_yard() -> (String, Vec<(String, Json)>, BTreeMap<String, u64>) {
             forms.push(("fetch".into(), json::parse(fetch).unwrap()));
         }
     }
+    let entry = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../content/kinds/seating/chair.json"
+    );
+    let entry = json::parse(&std::fs::read_to_string(entry).unwrap()).unwrap();
+    entries.push(("eden:chair".into(), entry));
+    let kind = format!(
+        r#"{{"ref": "testworld-chair@1", "hash": "{}", "name": "eden:chair", "form": "point"}}"#,
+        to_hex(&sha256(b"souls/testworld/testworld-chair@1"))
+    );
+    let chair = r#"{"id": "chair", "def": "testworld-chair@1", "ref": "testworld-chair@1", "parent": null, "name": "a chair",
+        "pose": [36000, 0, -12000, 0], "scale_ppm": 1000000,
+        "slots": [{"n": 1, "id": "s1", "kind": "sit", "at": [0, 470, 20], "yaw": 0}]}"#;
     let wall = r#"{"id": "wall", "def": "testworld-box@1", "ref": "testworld-box@1", "parent": null, "name": "a wall",
         "pose": [47000, 0, -27000, 0], "scale_ppm": 1000000, "solids": [[0, 0, 4000, 100, 0, 0, 2500, 5, 0]]}"#;
     let Json::Obj(mut top) = json::parse(&facts).unwrap() else {
         panic!("facts")
     };
     for (k, v) in &mut top {
-        if let ("things", Json::Arr(a)) = (k.as_str(), v) {
-            a.push(json::parse(wall).unwrap());
+        match (k.as_str(), v) {
+            ("kinds", Json::Arr(a)) => a.push(json::parse(&kind).unwrap()),
+            ("things", Json::Arr(a)) => a.extend([chair, wall].map(|t| json::parse(t).unwrap())),
+            _ => {}
         }
     }
     (Json::Obj(top).to_json(), entries, slots)
@@ -135,14 +150,19 @@ fn apart(a: Vec3, b: Vec3) -> i64 {
 }
 
 /// The errands of the first test, each by one Soul: how many ticks it took. A walk of [`FAR`] over open ground, and a
-/// beam fetched from as far, whose form does the walking.
-const ERRANDS: [fn(&mut Paced) -> i64; 3] = [
+/// beam fetched and a chair sat on from as far, whose forms do the walking.
+const ERRANDS: [fn(&mut Paced) -> i64; 4] = [
     |p| p.walked(0, 36_000_000 - FAR, -20_000_000),
     |p| p.walked(1, 43_000_000, -24_000_000 + FAR),
     |p| {
         let beam = Some(p.nodes["yard-beam-4"]);
         let rx = p.w.soul(p.souls[1], "mars:fetch", beam, BTreeMap::new());
         p.done(rx, "fetched")
+    },
+    |p| {
+        let chair = Some(p.nodes["chair"]);
+        let rx = p.w.soul(p.souls[0], "eden:sit", chair, BTreeMap::new());
+        p.done(rx, "sat down")
     },
 ];
 
@@ -162,8 +182,9 @@ fn a_world_walks_twice_as_fast_and_the_one_beside_it_notices_nothing() {
     println!("errands alone {took:?} ticks; beside a fast world, and in it: {both:?}");
     assert_eq!(both.map(|b| b.0), took);
     for (slow, fast) in both {
+        // Sitting down takes as long in both.
         let half = slow / 2;
-        assert!((half - 25..=half + 25).contains(&fast), "{fast} of {slow}");
+        assert!((half - 25..=half + 40).contains(&fast), "{fast} of {slow}");
     }
     assert_eq!(quick.root_says(), Some([2_800, 3_200, 4_000]));
     assert!(
@@ -231,6 +252,10 @@ fn a_crew_carries_its_load_past_a_wall_in_a_fast_world_at_the_engines_own_pace()
     let front = p.fastest(0, loaded);
     println!("the front at {own} µm/s with free hands, {front} with the load");
     assert!((most * 9 / 10..=most + 100).contains(&front), "{front}");
+    // The other carrier goes by its place at the front, and closes up on it no faster than in any world.
+    let back = p.fastest(1, loaded);
+    println!("the other carrier at most {back} µm/s");
+    assert!(back <= skills::close::FAST + 100, "{back}");
     let past = p.way(0, loaded).values().any(|p| p.x > 51_000_000);
     assert!(past, "they went by the wall");
 
