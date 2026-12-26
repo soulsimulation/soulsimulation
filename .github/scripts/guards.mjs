@@ -40,8 +40,8 @@ export function readAllowlist(text) {
   return new Set(text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')));
 }
 
-// An add-on's module (#10896), `v2/addons/<name>/<name>.wasm` with `-` as `_`: its source lies beside it and addon.yml
-// builds it again, so it needs no line in the allowlist. Only a module, of a size a world takes, and only while no code
+// An add-on's module (#10896), `v2/addons/<name>/<name>.wasm` with `-` as `_`: its source lies beside it, and worldd's
+// test heard_sky (handed_in) builds it again in every change's `ci`, so it needs no line in the allowlist. Only a module, of a size a world takes, and only while no code
 // outside its folder names it: a file that does has made it part of the engine, which is a line somebody reviewed.
 const ADDON_NAME = '[a-z][a-z0-9-]{0,39}', moduleOf = name => `${name.replaceAll('-', '_')}.wasm`;
 export const addonOf = file => {
@@ -92,8 +92,8 @@ function addonNamedBy(name) {
 }
 
 // ── add-on ──────────────────────────────────────────────────────────────────────────────────────────────────────
-/** What is wrong with `changes` ({file, mode}, mode 000000 for a file taken away) as one add-on handed in: its own folder
- *  and nothing else, of files, not links, that this list has. */
+/** What is wrong with `changes` ({file, was, mode}, 000000 for no file) as one add-on handed in: its own folder and nothing
+ *  else, of files, not links, that this list has. `isNew`: all of it is added; else it changes one that is there. */
 export function checkAddon(changes) {
   const parts = changes.map(c => ({ ...c, name: new RegExp(`^v2/addons/(${ADDON_NAME})/`).exec(c.file)?.[1] }));
   const names = [...new Set(parts.flatMap(p => p.name ?? []))], outside = parts.filter(p => !p.name);
@@ -109,11 +109,12 @@ export function checkAddon(changes) {
     else if (mode === '000000' && has.includes(last)) problems.push(`${file}: taken away, and an add-on needs it`);
     else if (!['100644', '100755', '000000'].includes(mode)) problems.push(`${file}: a link (mode ${mode}), not a file`);
   }
-  return { name, problems };
+  const isNew = has.every(last => parts.some(p => p.file === `v2/addons/${name}/${last}` && p.was === '000000'));
+  return { name, isNew, problems };
 }
 
-/** The files a `git diff --raw -z` names, each with its mode after the change. */
-export const rawChanges = raw => [...raw.matchAll(/:\d{6} (\d{6}) \S+ \S+ [A-Z]\d*\0([^\0]+)\0/g)].map(([, mode, file]) => ({ mode, file }));
+/** The files a `git diff --raw -z` names, each with its mode before and after the change. */
+export const rawChanges = raw => [...raw.matchAll(/:(\d{6}) (\d{6}) \S+ \S+ [A-Z]\d*\0([^\0]+)\0/g)].map(([, was, mode, file]) => ({ was, mode, file }));
 
 // ── scrub ───────────────────────────────────────────────────────────────────────────────────────────────────────
 const PLACEHOLDER_USERS = /^(you|me|user|username|name|example|runner|someone|\$USER|<[^>]+>|\.\.\.)$/i;
@@ -264,7 +265,7 @@ function main([mode, ...argv]) {
     if (!base) { console.error('usage: guards.mjs addon --base <ref> [--head <ref>]'); return 2; }
     const found = checkAddon(rawChanges(git('diff', '--raw', '--no-renames', '--no-ext-diff', '-z', `${base}...${head}`)));
     problems = found.problems;
-    console.log(`add-on guard: ${found.name ?? 'none'}, ${problems.length} problem(s)`);
+    console.log(`add-on guard: ${found.name ? `${found.name}, ${found.isNew ? 'a new one' : 'a change to one that is there already'}` : 'none'}, ${problems.length} problem(s)`);
     if (!problems.length && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `name=${found.name}\nmodule=${moduleOf(found.name)}\n`);
   } else if (mode === 'staged') {
     const files = git('diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z').split('\0').filter(Boolean);

@@ -159,7 +159,8 @@ uses no floating-point numbers. The command tries it for every day of a year and
 
 Others may want yours too: [an add-on is handed in](../CONTRIBUTING.md#an-add-on-a-change-for-the-worlds-that-want-it) as
 its folder and nothing else. It then has a `days.json` as well, some days and the weather you expect of them
-(`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine), and
+(`{"2027-03-04": [0,0,0,0,0,0,0,0,0,2,0,0]}`, or `null` for a day it leaves to the engine, but one day at least with
+weather of its own), and its `rule.rs` takes in no other file and nothing of the environment.
 `worldd addon --check v2/addons/<folder>` says what the first check there will say, and what the rule costs a world.
 
 ## Try an engine change

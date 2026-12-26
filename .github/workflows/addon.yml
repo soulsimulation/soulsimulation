@@ -4,7 +4,8 @@
 # maintainer decides, and an accepted add-on is off in every world until its creator sets it.
 #
 # For a change from a fork that touches v2/addons, and for a branch of this repository called addon/<name>. An engine
-# change of our own that touches the folder too is `ci`'s, which holds every add-on to the same test (heard_sky, handed_in).
+# change that touches the folder too is `ci`'s, which holds every add-on to the same test (heard_sky, handed_in): there too
+# its module is built again from its source, compared, and tried in two worlds.
 name: add-on
 on:
   pull_request:
@@ -36,7 +37,7 @@ jobs:
         id: addon
         run: |
           git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
-          node "$RUNNER_TEMP/base/.github/scripts/guards.mjs" addon --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)"
+          node "$RUNNER_TEMP/base/.github/scripts/guards.mjs" addon --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 'Step 1: its source builds the module beside it, byte for byte'
         id: module
         env: { NAME: '${{ steps.addon.outputs.name }}', MODULE: '${{ steps.addon.outputs.module }}' }

@@ -28,9 +28,13 @@ test("path guard passes an add-on's own module, and no other module (#10896)", (
 });
 
 test('an add-on handed in changes its own folder and nothing else (#10896)', () => {
-  const plain = (...files) => files.map(file => ({ file, mode: '100644' }));
+  const plain = (...files) => files.map(file => ({ file, was: '000000', mode: '100644' }));
   const own = plain('v2/addons/late-fog/rule.rs', 'v2/addons/late-fog/days.json', 'v2/addons/late-fog/late_fog.wasm');
-  assert.deepEqual(checkAddon(own), { name: 'late-fog', problems: [] });
+  assert.deepEqual(checkAddon(own), { name: 'late-fog', isNew: true, problems: [] });
+  // One that is there already is told from a new one, also when only its page is added.
+  for (const changes of [own.map(c => ({ ...c, was: '100644' })), [own[0], { ...own[1], was: '100644' }, own[2]], plain('v2/addons/late-fog/README.md')]) {
+    assert.deepEqual(checkAddon(changes), { name: 'late-fog', isNew: false, problems: [] });
+  }
   assert.deepEqual(checkAddon(own.map(c => ({ ...c, mode: '100755' }))).problems, [], 'as a compiler writes a module');
   assert.deepEqual(checkAddon([...own, ...plain('v2/addons/late-fog/README.md')]).problems, []);
   for (const [changes, why] of [
@@ -48,7 +52,7 @@ test('an add-on handed in changes its own folder and nothing else (#10896)', () 
     assert.match(problems[0], why);
   }
   const raw = [':000000 100644 0000000 1111111 A', own[0].file, ':100644 000000 1111111 0000000 D', 'v2/addons/late-fog/a b', ''].join('\0');
-  assert.deepEqual(rawChanges(raw), [{ mode: '100644', file: own[0].file }, { mode: '000000', file: 'v2/addons/late-fog/a b' }]);
+  assert.deepEqual(rawChanges(raw), [{ was: '000000', mode: '100644', file: own[0].file }, { was: '100644', mode: '000000', file: 'v2/addons/late-fog/a b' }]);
 });
 
 test('scrub guard flags private values', () => {
