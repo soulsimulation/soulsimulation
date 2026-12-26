@@ -52,6 +52,10 @@ import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 import { strikesOf, type Strike, type Struck } from '../gen-mesh/struck.ts';
 import { Happenings } from './happenings.ts';
 
+/** Whom a line said aloud reaches (v2/crates/worldd/src/words.rs): a `say`, mm, by one in an activity with others reaches its members
+ *  so far, mm, and nobody else. */
+const SAY_REACH_MM = 5_000, CIRCLE_REACH_MM = 30_000;
+
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
   /** The activity's node id. */
@@ -207,7 +211,7 @@ export class WorldFacts {
   /** Goes up whenever a snapshot or part changed anything this module answers from. */
   version = 0;
   /** #10941: what each Soul and group is doing, since when, and when it ends. It has a `version` of its own. */
-  readonly happenings = new Happenings();
+  readonly happenings = new Happenings((speaker, reach) => this.hears(speaker, reach));
   private nodes = new Map<string, Node>();
   /** Nodes holding links of either type, and activity nodes (those with members): the few the indexes are built from. */
   private linked = new Set<string>();
@@ -523,6 +527,24 @@ export class WorldFacts {
       n = this.nodes.get(n.parent);
     }
     return { p, q };
+  }
+
+  /** #10941: the bodies that a line `speaker` says aloud now reaches, `reach` mm far. The stream's line names no hearers; the world's
+   *  view tier works them out for its Souls, and so does this, by its rule (worldd views/subscription.rs `circle_of`, `within_reach`):
+   *  over the floor they share; a `say` by a member of an activity with others reaches those members and nobody else. The Soul a
+   *  line is said to is told with the line. */
+  hears(speaker: string, reach: number): string[] {
+    this.build();
+    const me = this.nodes.get(speaker), p = me && this.pose(speaker, true)?.p, floor = this.place(me).floor;
+    if (!p) return [];
+    const circle = new Set(reach === SAY_REACH_MM ? this.activitiesOf.get(speaker)?.flatMap((a) => a.members.map((m) => m.body)) : []);
+    circle.delete(speaker);
+    const far = (circle.size ? CIRCLE_REACH_MM : reach) / 1000, out: string[] = [];
+    for (const id of circle.size ? circle : this.bodyBySoul.values()) {
+      const q = id === speaker ? null : this.pose(id, true)?.p;
+      if (q && Math.hypot(q[0] - p[0], q[2] - p[2]) <= far && this.place(this.nodes.get(id)).floor === floor) out.push(id);
+    }
+    return out;
   }
 
   private place(n: Node | undefined): Place {

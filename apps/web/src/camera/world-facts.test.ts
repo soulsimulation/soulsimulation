@@ -302,6 +302,26 @@ test('#6832: a thing whose kind the stream does not define reads the page\'s con
   } finally { setKindEntries(new Map()); }
 });
 
+test('#10941: a line reaches whom the world says it reaches: those near on the same floor, or the others of an activity and nobody else', () => {
+  // worldd/src/views/subscription.rs `within_reach`, `circle_of`: 5 m over the floor they share; an activity's members 30 m, however near the rest
+  const f = new WorldFacts(), at = (id: string, x: number, parent = 'ground', more = {}) => node(id, 'souls:body@1', parent, { soul: `soul-${id}`, pos: [x * 1e6, 0, 0], ...more }), reached = (b: string, mm = 5000) => f.hears(b, mm).sort();
+  f.snapshot(world);
+  f.part(part(1, [at('a', 0), at('b', 5), at('c', 1, 'f0'), at('d', 5.1), at('e', 29), at('g', 31), node('b', 'souls:body@1', 'bench', { soul: 'soul-b', slot: 0, pos: [5e6, 450_000, 0] })]));
+  assert.deepEqual([reached('a'), reached('c'), reached('a', 12_000), reached('nobody')], [['b'], [], ['b', 'd'], []], 'one on a bench is on its floor; one on another floor hears nothing');
+  // a sample moves it on
+  f.part(part(2, [], { samples: [['d', 'ground', null, 2.5e6, 4.9e6, 0, 0]] }));
+  assert.deepEqual(reached('a'), ['b', 'd']);
+  const dance = (...who: string[]) => node('dance', 'souls:dance@abc', 'ground', { crewMembers: who.map((b) => crew('one', b)), fields: { 2: 2 } });
+  f.part(part(3, [dance('a')]));
+  assert.deepEqual(reached('a'), ['b', 'd'], 'alone in one: as in none');
+  f.part(part(4, [dance('a', 'e', 'g')]));
+  assert.deepEqual([reached('a'), reached('b'), reached('a', 12_000)], [['e'], ['a', 'd'], ['b', 'd']], 'a shout keeps its reach');
+  // and two who name nobody talk, on the page's own facts
+  const line = (at: number, body: string) => ({ t: 'said' as const, at, body, length: 1e6, reach: 5000, to: null, heard: [] });
+  f.part(part(5, [], { told: [line(5.5e6, 'b')] })); f.part(part(6, [], { told: [line(6.8e6, 'd')] }));
+  assert.deepEqual(f.happenings.now(6.9e6).filter((h) => h.what === 'talk').map((h) => h.who), [['b', 'd']]);
+});
+
 test('#10941: the facts hold what goes on, from the parts the page is given; a fault there stops no other fact', (c) => {
   const f = new WorldFacts(), said = c.mock.method(console, 'error', () => {});
   f.snapshot(world);

@@ -128,6 +128,8 @@ test('one who walks sits nowhere: a walk that cuts its rise short closes the sea
       const h = play([...before, ...events], 20);
       assert.deepEqual([only(h, 20, 'seat'), over(h, 0, 20, 'seat')], [undefined, [[t, 'walked-off']]], `${name} cut`);
     }
+  // a walk over before its deadline was told (one step, or stopped at once) had begun all the same
+  assert.deepEqual(over(play([sat, started(5, ANN, CUP), arrived(5.04, ANN)], 20), 0, 20, 'seat'), [[5, 'walked-off']]);
   // a walk that began before the sit, to the seat, leaves it alone
   assert.equal(only(play([...walk(.2), arrived(.9, ANN), sat], 5), 5, 'seat').target, key(BENCH));
 });
@@ -148,6 +150,24 @@ test('a public talk is over eight seconds after its last line ends', () => {
   const h = play([said(1, ANN, 3, BO), said(10, BO, 2, ANN), said(14, CY, 2, BO)], 30), t = only(h, 13, 'talk');
   assert.equal(TALK_QUIET_US, 8 * S);
   assert.deepEqual([t.who, over(h, 0, 30, 'talk')], [[key(ANN), key(BO), key(CY)], [[24, 'quiet']]]);
+});
+
+test('lines that name nobody are a talk once somebody they reached answers and is heard; to be reached is not to talk', () => {
+  const reach = (near: Record<number, number[]>) => new Happenings((b) => (near[Number(b.split('.')[1])] ?? []).map(key)), all = { [ANN]: [BO, CY], [BO]: [ANN, CY], [CY]: [ANN, BO] };
+  // Ann speaks, Bo answers, Cy only hears; it is over like any talk
+  const h = play([said(1, ANN, 2), said(5, BO, 2), said(9, ANN, 1)], 30, {}, reach(all));
+  assert.deepEqual([only(h, 4, 'talk'), only(h, 9.5, 'talk').who, over(h, 0, 30, 'talk')], [undefined, [key(ANN), key(BO)], [[18, 'quiet']]]);
+  assert.deepEqual(h.begun(us(4), us(6)).map((x) => [x.what, x.since]), [['line', us(5)], ['talk', us(5)]], 'it begins with the answer, so it is told ahead like all else');
+  // a third who answers comes into the same talk, one who names somebody else begins another
+  assert.deepEqual(only(play([said(1, ANN, 2), said(5, BO, 2), said(8, CY, 2)], 11, {}, reach(all)), 11, 'talk').who, [key(ANN), key(BO), key(CY)]);
+  const two = play([said(1, ANN, 2, BO), said(4, CY, 2, BENCH)], 5, {}, reach(all));
+  assert.deepEqual(two.now(us(5)).filter((x) => x.what === 'talk').map((x) => x.who), [[key(ANN), key(BO)], [key(CY), key(BENCH)]]);
+  // no talk: nobody answers; the answer comes too late; out of reach; only one hears the other
+  for (const [events, near] of [[[said(1, ANN, 2), said(5, ANN, 2)], all], [[said(1, ANN, 2), said(12, BO, 2)], all], [[said(1, ANN, 2), said(5, BO, 2)], {}], [[said(1, ANN, 2), said(5, BO, 2)], { [ANN]: [BO] }]] as const)
+    assert.deepEqual(over(play([...events], 30, {}, reach(near as never)), 0, 30, 'talk'), []);
+  // hearers the world did write down are those
+  const wrote = (at: number, b: number, to: number): Ev => { const [t, name, n, f] = said(at, b, 2); return [t, name, n, { ...f, 3: [id(to)] }]; };
+  assert.deepEqual(only(play([wrote(1, ANN, BO), wrote(5, BO, ANN)], 6), 6, 'talk').who, [key(ANN), key(BO)]);
 });
 
 test('a public talk is over when one of two walks off, not when one comes nearer; three talk on', () => {
