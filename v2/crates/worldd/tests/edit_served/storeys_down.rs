@@ -20,6 +20,7 @@ use sim::activity::carry::{F_ORIGIN, origin_taken};
 use sim::ground::scene::{FLOOR, xform_to};
 use worldd::assembly::in_slot;
 use worldd::engine::holds_on;
+use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
 /// A take-apart nothing comes out of for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
@@ -377,6 +378,21 @@ impl Down {
         None
     }
 
+    /// Whether the take-apart has no crew any more and says that nothing is left for it.
+    fn is_over(&self) -> bool {
+        let t = self.read.copy.tree();
+        let says = super::teardown::says_in(t, self.apart);
+        let mut stack = vec![t.root()];
+        while let Some(h) = stack.pop() {
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+            let crew = t.node(h).and_then(|n| n.fields().get(&F_MEMBER_ACTIVITY));
+            if crew == Some(&self.apart.to_value()) {
+                return false;
+            }
+        }
+        says.is_some_and(|s| s.starts_with("member.parts-out: "))
+    }
+
     /// Whether Soul `k` is in the take-apart.
     fn is_in(&self, t: &replica::tree::Tree, k: usize) -> bool {
         let node = t.handle(self.apart).and_then(|h| t.node(h));
@@ -499,6 +515,19 @@ impl Down {
             began.elapsed(),
             super::teardown::says_in(t, self.apart),
         );
+        // With all of it out, the last crew is let go as every other was, and the world says that it is over.
+        let done = world_tick(&self.w);
+        while all && stopped.is_none() && !self.is_over() {
+            for part in self.read.read_on() {
+                let at = world_tick(&self.w) - from;
+                self.says(&part, at, &told, &mut feet, &mut why);
+            }
+            let long = world_since(&self.w, done) > Duration::from_secs(90);
+            assert!(!long, "it never ends, {why}");
+            pass(&self.w, Duration::from_millis(250));
+        }
+        let ticks = world_tick(&self.w) - done;
+        println!("OVER {ticks} ticks after the last part lay");
         let handed = self.handed_down();
         println!("HANDED {handed} of {n} from a floor above");
         assert!(stopped.is_none(), "{} of {n} out: {why}", away.len());
