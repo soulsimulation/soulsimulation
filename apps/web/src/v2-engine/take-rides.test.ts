@@ -213,6 +213,31 @@ test('#6812: a rider in a seat carried round its ring sits over its cabin floor 
   assert.equal(b.seatTurn('no-such-thing', T0), null);
 });
 
+// #11118: a level ring of six (a merry-go-round) turned a quarter as it is placed; each seat declared to face the way it goes
+// round, and its course says how far it has turned since. An upright ring's says nothing: a gondola faces as it did.
+test('#11118: whoever sits on a ring that says how it turns faces the way it carries them, all the way round', async () => {
+  const { coursePlaces } = await import('./course-samples.ts'), six = [0, 1, 2, 3, 4, 5], STEP = Math.PI / 3, S = Math.SQRT1_2 * Q;
+  const place = (a: number) => [3_000 * Math.cos(a), 1_500, 3_000 * Math.sin(a)] as const, went = (t: number) => Math.max(0, (t - T0) / 1e6) * 2; // a third of the way round a second
+  const ring = { id: 'w.10', kind: 'test:ring@1', parent: 'w.0', slot: null, pos: [40_000_000, 0, 0] as [number, number, number], rot: [Math.round(S), 0, Math.round(S), 0] as typeof rot, at: null,
+    slots: six.map((k) => [k + 1, ...place(k * STEP).map(Math.round), (360_000 - 60_000 * k) % 360_000, 1]), seats: Object.fromEntries(six.map((k) => [k + 1, new Uint8Array([k])])) };
+  const run = (says: boolean): CourseAt => (f, t) => { const a = went(Number(t)), v = place(f[0] * STEP + a).map((x) => BigInt(Math.round(x * 1000)));
+    const yaw = ((-a / Math.PI * 180_000) % 360_000 + 360_000) % 360_000; return [...v, 1n, 0n, 0n, ...(says ? [BigInt(Math.round(yaw)), 0n] : [])]; };
+  for (const says of [true, false]) for (const slot of [1, 3]) {
+    const b = new V2Bridge({ rulesVersion: 'test/1' });
+    b.receive({ t: 'snapshot', s: { nodes: [world, ring, { ...body, parent: ring.id, slot }], removed: [] } });
+    for (let n = 0; n < 12; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(run(says), [ring], p.from, p.to) } }); }
+    const looks = (s: number) => { const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+      return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E]; };
+    for (const s of [0.5, 1.3, 2.2, 3.1, 4]) {
+      const { p, yaw } = looks(s), out = [p[0] - 40, p[2]], r = Math.hypot(...out);
+      assert.ok(Math.abs(r - 3) < 0.02, `on the circle at ${s} s: ${r}`);
+      const along = (Math.cos(yaw) * -out[1] + Math.sin(yaw) * out[0]) / r;
+      if (says) assert.ok(along > 0.999, `seat ${slot} faces the way it goes at ${s} s: ${along}`);
+      else if (s > 1) assert.ok(Math.abs(along - Math.cos(2 * s)) < 0.02, `a seat that says nothing faces as it did at ${s} s: ${along}`);
+    }
+  }
+});
+
 // #6812: a body in a thing's slot names that thing in the take (`seatIn`), so the page draws it in the thing's drawn
 // frame; and a seat above what the seated pose reaches from the floor is drawn from a raised ground point, so the body
 // sits on the world's slot point (a horse), not on the floor under it. A raft here, with a low seat and a high one.

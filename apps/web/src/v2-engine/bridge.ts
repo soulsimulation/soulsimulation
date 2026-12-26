@@ -1002,7 +1002,14 @@ export class V2Bridge {
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out); let went = false;
-        seat.turns = (t) => { went ||= this.places.has(facingKey(frame)); const w = went ? this.world(frame, 0, t) : null; if (!w) return null; const o = rotate(w.q, out0); return Math.atan2(o[2], o[0]); };
+        // #11118: and round with a ring that says how far its seat has turned (a merry-go-round's horse; a wheel's gondola says nothing)
+        const round = facingKey(seatKey(frame, slot!));
+        seat.turns = (t) => {
+          went ||= this.places.has(facingKey(frame)); const w = went ? this.world(frame, 0, t) : null, yaw = facingAt(this.places.get(round), t);
+          if (!w && yaw === null) return null;
+          const o = rotate(w?.q ?? f.q, yaw === null ? out0 : rotate([Math.cos(yaw / 2), 0, Math.sin(yaw / 2), 0], out0)); return Math.atan2(o[2], o[0]);
+        };
+        if (this.places.has(round)) seat.heading = seat.turns(at) ?? seat.heading;
       }
     }
     // in a seat of a thing that stands it goes with it from when somebody drives it off, and stays with it after that

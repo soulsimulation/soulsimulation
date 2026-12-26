@@ -30,7 +30,8 @@ export const COURSE_MAX_PLACES = 36_000;
 export const seatKey = (id: string, slot: number) => `${id}#${slot}`;
 
 /** #4932: the key of the ways node `id` faces on its course, each as `[t µs, sin, cos, 0]` of its yaw in millionths, so
- *  that a way between two is read as a place between two is ([`facingAt`]). */
+ *  that a way between two is read as a place between two is ([`facingAt`]). #11118: of a seat (`id` its [`seatKey`]) that says its
+ *  headings too: how far it has turned since its declared place, in its thing's frame. */
 export const facingKey = (id: string) => `${id}#facing`;
 
 /** #4932: a record's course field (80) as a node keeps it: `turns` when it says its headings; nothing for an empty one, of
@@ -60,16 +61,16 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
       const v = read(i);
       if (!v) return;
       // the places between two of a seat that stands are the same: only its last is posted (`placeAt` goes straight between two)
+      if (facing && v.length > 6) { const yaw = Number(v[6]) / 180_000 * Math.PI; faces.push(times[i], Math.sin(yaw) * 1e6, Math.cos(yaw) * 1e6, 0); }
       if (stands && i + STILL_STEPS < times.length && still(v, read(i + STILL_STEPS))) { flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2])); i += STILL_STEPS - 1; continue; }
       flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2]));
-      if (facing && v.length > 6) { const yaw = Number(v[6]) / 180_000 * Math.PI; faces.push(times[i], Math.sin(yaw) * 1e6, Math.cos(yaw) * 1e6, 0); }
     }
     out[key] = flat;
     if (facing && faces.length) out[facing] = faces;
   };
   for (const n of nodes) {
     if (n.course) one(n.id, n.course, facingKey(n.id));
-    for (const [slot, c] of Object.entries(n.seats ?? {})) one(seatKey(n.id, Number(slot)), c, undefined, true);
+    for (const [slot, c] of Object.entries(n.seats ?? {})) { const seat = seatKey(n.id, Number(slot)); one(seat, c, facingKey(seat), true); }
   }
   return out;
 }
