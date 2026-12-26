@@ -17,6 +17,8 @@
   },
   "text": {
     "card": "A round flower bed of mixed blooms, edged with stones.",
+    "blossoms": "blossoms",
+    "blooms": "blooms",
     "plant": "plant",
     "flowers": "flowers",
     "bed": "bed"
@@ -26,7 +28,9 @@
     "category": "plant",
     "synonyms": [
       "flowers",
-      "bed"
+      "bed",
+      "blossoms",
+      "blooms"
     ]
   }
 }

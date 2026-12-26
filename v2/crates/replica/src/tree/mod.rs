@@ -31,7 +31,9 @@ mod rowed;
 mod seal;
 
 pub(crate) use blocks::number;
-pub use blocks::{field_of, in_blocks, is_index};
+pub use blocks::{
+    F_IN_BLOCKS, IN_BLOCKS_REFUSED, field_of, in_blocks, is_index, mark, marked, unmark,
+};
 pub use check::{F_BORROWS, F_SCALE, Rules, Sizes, lent_by, lent_takes};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
@@ -342,7 +344,7 @@ pub struct Tree {
     cuts: HashMap<u32, BTreeMap<u64, blocks::Kept>>,
     /// The places of blocks that hold none any more, for the next seal ([`Sealed`]'s `gone`).
     gone: Vec<(Id, u64)>,
-    /// Whether a field of tiles is cut into blocks (`blocks`): as the world's header says ([`Tree::cut_fields`]).
+    /// Whether a field of tiles is cut into blocks (`blocks`): as the world says ([`Tree::tiles_in_blocks`]).
     cut: bool,
     /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
     chunked: bool,
@@ -512,6 +514,7 @@ impl Tree {
     /// applied (none between parts) and the read counters, which a copy does not keep. The nodes' fields are shared
     /// with it, not copied (#5513): a node's are copied when one side writes them while the other still holds them.
     pub fn frozen(&self) -> Tree {
+        rowed::forget();
         Tree {
             root: self.root,
             nodes: self.nodes.clone(),
@@ -911,8 +914,8 @@ impl Tree {
     ) {
         // Fields a copy of the tree holds too are written to a copy, without the value this one replaces.
         let fields = &self.nodes[slot as usize].fields;
-        if Arc::strong_count(fields) > 1 {
-            let to = Arc::new(rowed::but(fields, field, to));
+        if !rowed::alone(fields) {
+            let to = rowed::fields_but(fields, field, to);
             return self.set_fields(slot, field, to, squares);
         }
         self.touch(slot);
@@ -1218,7 +1221,7 @@ impl Tree {
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
         debug_assert!(self.undo.is_empty() && self.dead.is_empty());
-        self.cut_fields(header.tiles_in_blocks());
+        self.cut_fields(self.tiles_in_blocks(header));
         self.changes += 1;
         let mut result = Ok(());
         for (k, e) in effects.iter().enumerate() {
@@ -1266,6 +1269,8 @@ impl Tree {
         for slot in std::mem::take(&mut self.dead) {
             self.release(slot);
         }
+        // This part may be the one that turns the world.
+        self.cut_fields(self.tiles_in_blocks(header));
         Ok(value.expect("a successful transaction ran its paired writer"))
     }
 
@@ -1525,9 +1530,17 @@ impl Tree {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let fields = &self.nodes[slot as usize].fields;
-                match rowed::fields_with(fields, *field, rows, *len)? {
-                    Some(to) => self.set_fields(slot, *field, to, blocks::touched(rows)),
+                let rec = &self.nodes[slot as usize];
+                let of = self.cut.then(|| seal::of(rec, *field));
+                let fields = &rec.fields;
+                match rowed::fields_with(fields, *field, rows, *len, of)? {
+                    Some(to) => {
+                        self.set_fields(slot, *field, to.fields(), blocks::touched(rows));
+                        let kept = self.cuts.get_mut(&slot).and_then(|c| c.get_mut(field));
+                        if let (Some(kept), Some(cut)) = (kept, to.cut()) {
+                            kept.take(cut);
+                        }
+                    }
                     None => {
                         let to = crate::effects::rows_into(fields.get(field), rows, *len)?;
                         self.set_rows(slot, *field, to, blocks::touched(rows));

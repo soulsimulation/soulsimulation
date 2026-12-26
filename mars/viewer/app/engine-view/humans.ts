@@ -1,6 +1,7 @@
 import {HELD_ARM_EASE,bothHandsFree,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
+import { clipsAnew } from './clips-anew.ts';
 import { firstRigs } from './rig-order.ts';
-import { heldProjections, soleHeldHand, asHeld, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
+import { heldProjections, soleHeldHand, asHeld, heldBackExtent, heldGripBounds, inHand, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -418,6 +419,8 @@ const CARRY_EASE = 0.4;
  *  stand-in: the world says which hand holds a thing, not where in the air), less and less to HELD_FAR: a seat that moves
  *  away from the place (a boat) lowers the hand with the way, not at one step of it. */
 const HELD_OVER = 0.06, HELD_NEAR = 0.6, HELD_FAR = 1.2;
+/** How far a held thing stays above the ground its holder stands on, m. */
+const HELD_CLEAR = 0.05;
 /**
  * One person in a random-access frame (take replay / scrubbing). `walk` is the Walk clip weight
  * (0–1) and `walkDist` the metres walked along the track so far, so the Walk phase is a pure
@@ -1410,9 +1413,7 @@ export class HumanViews {
     const seatReset=!!v.seatSample&&!v.itemPose&&!v.handActuator&&(SEATED.has(v.base)||!!v.seatPlan&&v.seatSample.postureChange!.age<v.seatPlan.end+ACT_BLEND);
     const mixReset=(!nativeHandOwner || seatReset) && !plainIdle;
     if(mixReset){
-      v.rig.mixer.stopAllAction();
-      for(const s of v.clipReference??[]){s.o.position.copy(s.p);s.o.quaternion.copy(s.q);s.o.scale.copy(s.s);}
-      v.rig.idle.play();v.rig.walk.play();v.layered=false;v.mixOrder=undefined;
+      clipsAnew(v.rig.mixer,v.rig.idle,v.rig.walk,v.clipReference??[]);v.layered=false;v.mixOrder=undefined;
     }
     h.position.set(a.p[0] + (b.p[0] - a.p[0]) * alpha, a.p[1] + (b.p[1] - a.p[1]) * alpha, a.p[2] + (b.p[2] - a.p[2]) * alpha);
     let yaw = lerpAngle(a.yaw, b.yaw, alpha);
@@ -1759,7 +1760,10 @@ export class HumanViews {
     const seatExit = v.seatPlan;
     const carryAge = seatExit?.activity === 'stand-up' ? v.seatSample!.postureChange!.age - seatExit.end : tSec - v.carrySince!;
     const carryW = carried ? smooth(Math.min(1, carryAge / CARRY_EASE)) : 0;
-    const wantProp = held ? carriedProp(propKind, v.activity) : propKind;
+    // A thing the world's record names is drawn as itself or, till the page can (its look is not here yet, or it is still drawn
+    // where it was taken), not at all: a stand-in is another thing. In a body whose hands the page does not know (its catalogue
+    // entry has not come) nothing can be drawn as itself: there the stand-in stays.
+    const wantProp = !held ? propKind : !drawsHeld && heldProjections(v.heldEntries, v.nativeHands).length ? 'thing' : carriedProp(propKind, v.activity);
     // #5068: while an arm owner keeps the canonical picture off, the carried stand-in goes in the hand the world names
     // for the thing's slot, never a default side (a right-held bowl stays right while the left hand waves).
     // #8249: a guitar the music pose holds across the body spans both hands (its body stays in the hand the world names)
@@ -1891,8 +1895,15 @@ export class HumanViews {
       const arm = v.arms[i], out = armSide(v,i) === 'left' ? -1 : 1, shoulder = arm.upper.getWorldPosition(V());
       const target = shoulder.clone().addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
         .addScaledVector(_right,out*CARRY_HAND[1]).addScaledVector(UP,CARRY_HAND[2]);
-      const bottom = sitW > 0 ? heldGripBounds(current.picture,entry)?.min.y : undefined;
+      const pair = current.picture.pair, bottom = heldGripBounds(current.picture,entry)?.min.y;
+      if (pair) { // held on both sides: before the middle of the body, where its other hand reaches it as well
+        const middle = v.arms.reduce((sum,a)=>sum.add(a.upper.getWorldPosition(V())),V()).multiplyScalar(1/v.arms.length);
+        target.addScaledVector(_right,middle.sub(target).dot(_right)+sideOf(pair,armSide(v,i),entry).z/2);
+      }
       if (bottom === undefined) return target;
+      // one that is taller than the hand is high stands clear of the ground, as far as the arm goes up
+      target.y += Math.max(0,Math.min(h.position.y+HELD_CLEAR-bottom,shoulder.y)-target.y)*(1-sitW);
+      if (sitW <= 0) return target;
       if (lapTop === undefined) { lapTop = -Infinity; seated = 1-smooth((Math.min(1,...v.legs.map(l=>(l.upper.getWorldPosition(V()).y-h.position.y)/(v.dims?.hipH??Infinity)))-.8)/.2); for (const refs of v.surf.leg?.values() ?? []) eachSkinnedWorld(refs,V(),p=>{lapTop=Math.max(lapTop!,p.y);}); }
       if (Number.isFinite(lapTop)) target.y += Math.max(0,lapTop-bottom-target.y)*seated;
       const from = v.takenAt?.[armSide(v,i)], near = from ? (1-smooth((Math.hypot(from.at[0]-target.x,from.at[2]-target.z)-HELD_NEAR)/(HELD_FAR-HELD_NEAR)))*(1-smooth((from.age-50)/8)) : 0;
@@ -2209,6 +2220,20 @@ export class HumanViews {
         curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true);
       }
     }
+    // A thing held on both sides: the body's other hand goes to its own side of it while nothing else has that hand, once the
+    // thing is in, and leaves it as the thing is laid down. The thing itself stays with the hand the world names.
+    if (canonicalHeld && !clipBody && !waveClip && !interactClip && !armsElsewhere && !act?.lying && !v.handHold && !v.rps && !v.partner) for (const [id,current] of this.heldPictures.get(h.name) ?? []) {
+      const other = current.hand === 'left' ? 'right' : 'left', of = (side: 'left' | 'right') => v.arms.findIndex((_,k) => armSide(v,k) === side), i = of(current.hand), j = of(other);
+      const pair = current.picture.pair, entry = pair && i >= 0 && j >= 0 && !works(other) && handFree(other) && !heldIn(other) ? heldAs(v,id,current) : undefined;
+      if (!entry) continue;
+      const arm = v.arms[j], target = sideOf(pair!,other,entry).applyQuaternion(h.getWorldQuaternion(new THREE.Quaternion())).add(palm(v.arms[i],V()));
+      const far = arm.upper.getWorldPosition(V()).distanceTo(target)/armLen(arm);
+      const weight = (v.heldArmKnown !== undefined ? 1 : carryW) * (v.heldArmKnown === false ? seatOwnerShare : 1) * heldShare(v,current.hand) * (1-biteK) * (1-smooth((far-1)/.3));
+      if (weight <= 0) continue;
+      restHand(arm, weight * (1 - sitW));
+      targets[j]=target; armTo(arm,target,weight,.98,h,V().copy(_right).multiplyScalar(other === 'left' ? -.6 : .6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2));
+      curlHand(arm,smooth((.6*weight-.3)/.5)); h.updateMatrixWorld(true);
+    }
     // The recorded press owns only its selected free hand, over the actual current base pose.
     // Its native recovery is inside the move; cancellation lowers from the attained weight.
     // Explicit hands, held props, grips and paired contacts always win.
@@ -2395,13 +2420,13 @@ export class HumanViews {
     for (const {entry, hand} of projections) {
       if (!v.arms.some((_, i) => armSide(v,i) === hand)) continue;
       const key = JSON.stringify(entry); let current = pictures.get(entry.id);
-      if (current?.key !== key) {
+      if (current?.key !== key || current.picture.current?.() === false) {
         current?.picture.dispose(); pictures.delete(entry.id);
         const picture = this.heldPictureFactory!(entry);
-        if (picture) { this.group.add(picture.object); current = {key,picture,hand}; pictures.set(entry.id,current); }
+        if (picture) { this.group.add(picture.object); current = {key,picture:inHand(picture,hand),hand}; pictures.set(entry.id,current); }
         else { current = undefined; v.heldRefused = true; }
       }
-      if (current) { if (current.hand !== hand) v.carrySince = undefined; current.hand = hand; kept.add(entry.id); }
+      if (current) { if (current.hand !== hand) { v.carrySince = undefined; current.picture = inHand(current.picture,hand); } current.hand = hand; kept.add(entry.id); }
     }
     for (const [entry, current] of pictures) if (!kept.has(entry)) { current.picture.dispose(); pictures.delete(entry); }
     return pictures.size > 0;
@@ -3720,8 +3745,18 @@ const bendOf = (leans: readonly { hand: 'left' | 'right'; bend: number }[], hand
 /** #9658: the thing a hand holds, turned as it is held: not yet where it was taken, over the hand's way back from there (0.3 s after it
  *  the hand leaves, as in activity-poses.ts `reach`), and no more by the time it is laid down (0.4 s into that reach). */
 function heldAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }) {
-  const entry = v.heldEntries?.entries.find((e) => e.id === id), age = v.activity !== 'reach' ? undefined : v.reaches ? v.reaches[hand]?.age : hand === (v.gestureHand ?? 'right') ? v.since : undefined;
-  return entry && asHeld(picture, entry, hand, smooth(((v.takenAt?.[hand]?.age ?? 1) - .3) / .5) * (age !== undefined && age < .5 ? 1 - smooth(age / .4) : 1));
+  const entry = v.heldEntries?.entries.find((e) => e.id === id);
+  return entry && asHeld(picture, entry, hand, heldShare(v, hand));
+}
+/** How far (0 to 1) what `hand` took is in, by the same times. */
+function heldShare(v: View, hand: 'left' | 'right'): number {
+  const age = v.activity !== 'reach' ? undefined : v.reaches ? v.reaches[hand]?.age : hand === (v.gestureHand ?? 'right') ? v.since : undefined;
+  return smooth(((v.takenAt?.[hand]?.age ?? 1) - .3) / .5) * (age !== undefined && age < .5 ? 1 - smooth(age / .4) : 1);
+}
+/** Of a thing held on both sides: from the other hand's side of it to `hand`'s, in the body's own axes. */
+function sideOf(pair: NonNullable<HeldPicture['pair']>, hand: 'left' | 'right', entry: { readonly rot: readonly [number, number, number, number] }): THREE.Vector3 {
+  const k = hand === 'left' ? 0 : 1, [w, x, y, z] = entry.rot;
+  return new THREE.Vector3(...pair[k]).sub(new THREE.Vector3(...pair[1 - k])).applyQuaternion(new THREE.Quaternion(x, y, z, w).normalize());
 }
 const reachOut = (seconds: number, id: string, age: number) => activityFrame('reach', 'idle', seconds, id, { since: age })!.reach!;
 /** #9685: the frame of a body whose hands reach each by a clock of its own (`ages`, s): the lean and the look are those of the one

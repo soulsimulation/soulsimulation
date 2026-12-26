@@ -60,6 +60,8 @@ export const TEXT = 'public, max-age=60, no-transform';
 /** A world's public history object that is rewritten in place: asked again each time, a 304 while its ETag holds. */
 export const REVALIDATE = 'public, no-cache, no-transform';
 export const MISS = 'no-store';
+/** What a creator's edit just changed (worldd's `view_out/early.rs`): there for a second, and never kept anywhere. */
+export const NOW = 'no-store, no-transform';
 /** Smaller immutable files (a part is a few hundred bytes, already packed) are always sent as they are. */
 export const COMPRESS_FROM = 16 * 1024;
 
@@ -126,11 +128,12 @@ export function rewritten(path) {
     || /(?:^|\/)history\/bundles\/-?\d+\/(?:index|-?\d+)$/.test(path);
 }
 
-/** What a path is: the pointer, an immutable file (a part or a header), or nothing to serve. */
+/** What a path is: the pointer, what an edit just changed (`now`, beside it), an immutable file (a part or a header), or nothing to serve. */
 export function kindOf(path) {
   const name = basename(path);
   if (name.endsWith('.tmp')) return null;
   if (name === 'pointer' || /(?:^|\/)history\/live$/.test(path)) return 'pointer';
+  if (name === 'now') return 'now';
   return 'immutable';
 }
 
@@ -477,6 +480,8 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       }
     } catch {
       const stream = PART.exec(served)?.[1];
+      // nothing changed just now, in a stream that is there: an answer, not a fault (a browser writes each 404 in its console)
+      if (kind === 'now' && await stat(join(dirname(file), 'pointer')).then(() => true, () => false)) return res.writeHead(204, { 'cache-control': MISS }).end();
       if (stream === undefined) return miss();
       // #9657: a stream's part that is not there: the answer carries the stream's pointer. The part is looked for once
       // more after the pointer is read: the writer puts the part first, so the pointer never names one said not to be there
@@ -486,7 +491,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
     }
     if (kind === 'pointer') watched(served); // a "not there" that carries it does not count: its page reads this one too
     const again = kind === 'immutable' && rewritten(file);
-    const cache = kind === 'pointer' ? POINTER : again ? REVALIDATE : file.endsWith('.text') ? TEXT : IMMUTABLE;
+    const cache = kind === 'pointer' ? POINTER : kind === 'now' ? NOW : again ? REVALIDATE : file.endsWith('.text') ? TEXT : IMMUTABLE;
     const headers = { 'content-type': 'application/octet-stream', 'cache-control': cache, etag };
     let status = 200;
     if (kind === 'immutable') {
@@ -515,7 +520,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       stats[kind]++;
       return res.writeHead(304, { 'cache-control': REVALIDATE, etag: headers.etag, ...(headers.vary ? { vary: headers.vary } : {}) }).end();
     }
-    stats[kind]++;
+    stats[kind === 'now' ? 'pointer' : kind]++;
     if (NUMBERED.test(served)) stats.perPath.add(served);
     if (req.method === 'GET') {
       const first = served.split(sep, 1)[0];

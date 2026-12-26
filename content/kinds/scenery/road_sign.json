@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:road_sign",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A sign beside a road, to read.",
+    "sign": "sign",
+    "street_sign": "street sign",
+    "traffic_sign": "traffic sign",
+    "signpost": "signpost"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["street_sign", "traffic_sign", "signpost"] }
+}

@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:tire_ring",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A ring of tires set in the ground.",
+    "art": "art",
+    "tyre_ring": "tyre ring",
+    "circle_of_tires": "circle of tires",
+    "tyre_circle": "tyre circle"
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["tyre_ring", "circle_of_tires", "tyre_circle"] }
+}

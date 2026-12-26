@@ -47,13 +47,15 @@ export type LookFrameContext = {
   groundHeight(x: number, z: number): number | null;
   /** Patches the materials under it now, so that its programs can be linked before it is drawn. */
   dress(root: THREE.Object3D): void;
-  /** True behind the page's cover and until the programs of everything in the scene are there: whoever draws the whole scene for itself
-   *  begins after that, for it would wait for things the first picture doesn't even show. Never on a `?shot` page. */
+  /** True behind the page's cover and for a few frames after it: whoever draws the whole scene for itself begins after that. Until the programs
+   *  of everything in the scene are there it has `roughly`. Never on a `?shot` page. */
   early: boolean;
   /** Draws into something that is kept and leaves out what has no program yet, so that nobody waits; false: some of it was left out, make it
    *  again in the next frame. `needed`: the page's cover stays until it is whole; with no cover up it is
    *  made at once. */
   whole: Whole;
+  /** While the rest of the programs is being linked: draws with what is there, and is not told what is not. For what may first be there in the rough. */
+  roughly: Whole | null;
   /** A `?shot` page: be repeatable (no easing by wall time, no randomness). */
   shot: boolean;
 };
@@ -66,6 +68,9 @@ export type LookFrame = {
    *  first frame that draws it; what takes long can begin here. It may run more than once, also in a scene that is not all there
    *  yet, so it asks for what it needs and does nothing twice. Returns the undo, as `start` does. */
   beforeLink?(ctx: LookEarlyContext): (() => void) | void;
+  /** Before the first frame, for a program that is asked for ahead (ask-ahead.ts): what this feature will put on the thing in place of its
+   *  material; null: nothing. Nobody wears what is returned: the page's own may still get its picture. The feature disposes of it. */
+  ahead?(material: THREE.Material, object: THREE.Object3D, ctx: Pick<LookEarlyContext, 'record' | 'tier'>): THREE.Material | null;
   /** When the look turns on; returns the undo, which runs when it turns off or the view closes. */
   start?(ctx: LookFrameContext): (() => void) | void;
   /** Before every draw while the look is on, after the page has set the sun, sky, camera and exposure. */

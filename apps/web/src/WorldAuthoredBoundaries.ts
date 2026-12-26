@@ -17,6 +17,6 @@ export class WorldAuthoredBoundaries{
   const p=camera.position,x0=Math.min(from.x,p.x)-.08,x1=Math.max(from.x,p.x)+.08,y0=Math.min(from.y,p.y)-1.65,y1=Math.max(from.y,p.y)+.1,z0=Math.min(from.z,p.z)-.08,z1=Math.max(from.z,p.z)+.08;
   this.candidates.length=0;for(const b of this.bounds)if(b.x1>=x0&&b.x0<=x1&&b.y1>=y0&&b.y0<=y1&&b.z1>=z0&&b.z0<=z1)this.candidates.push(b.box);
   const fraction=authoredBoundarySweepFraction(this.candidates,from.toArray(),p.toArray(),.08,1.65,.1,AUTHORED_CAMERA_CONTACT_PRECISION);if(fraction>=1)return false;
-  const x=camera.position.x,y=camera.position.y,z=camera.position.z;camera.position.lerpVectors(from,camera.position,fraction);target.x+=camera.position.x-x;target.y+=camera.position.y-y;target.z+=camera.position.z-z;camera.lookAt(target);return true;
+  const x=camera.position.x,y=camera.position.y,z=camera.position.z;camera.position.lerpVectors(from,camera.position,fraction);target.x+=camera.position.x-x;target.y+=camera.position.y-y;target.z+=camera.position.z-z;camera.updateMatrixWorld();return true;  // eye and target move alike: the view, with the head's own turn, stays
  }
 }

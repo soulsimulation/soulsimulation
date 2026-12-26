@@ -11,11 +11,13 @@ use std::sync::Arc;
 use assets::store::WorldLimits;
 use gatewayd::receipts::Receipts;
 use gatewayd::token::{Grant, Token, Tokens};
-use gatewayd::uploads::{PATH, Uploads, limits};
+use gatewayd::uploads::{MOST_PAST_BYTES, PATH, Uploads, limits, past_most};
 use gatewayd::{Gateway, Log, socket};
-use miniz_oxide::deflate::compress_to_vec_zlib;
 use replica::effects::Actor;
 use replica::ids::{Id, Scope};
+
+mod pictures;
+use pictures::png_of;
 
 /// The `assets-check` program: `ASSETS_CHECK`, else this build's, built when missing.
 fn checker() -> std::path::PathBuf {
@@ -36,50 +38,9 @@ fn checker() -> std::path::PathBuf {
     program
 }
 
-fn crc32(b: &[u8]) -> u32 {
-    let mut c = !0u32;
-    for &x in b {
-        c ^= x as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 {
-                0xedb8_8320 ^ (c >> 1)
-            } else {
-                c >> 1
-            };
-        }
-    }
-    !c
-}
-
-fn chunk(out: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    let start = out.len();
-    out.extend_from_slice(ty);
-    out.extend_from_slice(data);
-    let c = crc32(&out[start..]);
-    out.extend_from_slice(&c.to_be_bytes());
-}
-
 /// An 8 by 8 RGBA PNG whose tEXt chunk carries `text`.
 fn png(text: &str) -> Vec<u8> {
     png_of(text, 0)
-}
-
-/// [`png`] with every channel of every pixel `fill`: a different file once the metadata is stripped.
-fn png_of(text: &str, fill: u8) -> Vec<u8> {
-    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&8u32.to_be_bytes());
-    ihdr.extend_from_slice(&8u32.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
-    chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"tEXt", text.as_bytes());
-    let rows: Vec<u8> = (0..8 * 33)
-        .map(|i| if i % 33 == 0 { 0 } else { fill })
-        .collect();
-    chunk(&mut out, b"IDAT", &compress_to_vec_zlib(&rows, 9));
-    chunk(&mut out, b"IEND", &[]);
-    out
 }
 
 /// One request; the status, the headers' text (lower case) and the body.
@@ -449,6 +410,11 @@ fn the_world_s_quota_is_200_files_and_200_mb_unless_an_argument_says() {
         }
     );
     assert!(limits(|n| (n == "--uploads-most-bytes").then(|| "a lot".to_owned())).is_err());
+    // What only the recorded past needs has its own.
+    let past = |v: &str| past_most(|n| (n == "--uploads-most-past-bytes").then(|| v.to_owned()));
+    assert_eq!(past_most(|_| None), Ok(MOST_PAST_BYTES));
+    assert_eq!(past("9000"), Ok(9_000));
+    assert!(past("a lot").is_err());
 }
 
 /// #6471 A1: with `--uploads-most-files 2` the third upload is refused `upload.quota`, with the world's count, bytes

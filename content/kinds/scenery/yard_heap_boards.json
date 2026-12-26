@@ -1,0 +1,17 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:yard_heap_boards",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A heap of old boards, drums and a rusty cooker.",
+    "junk": "junk",
+    "boards": "boards",
+    "lumber": "lumber",
+    "junk_pile": "junk pile",
+    "scrap_wood": "scrap wood",
+    "planks": "planks"
+  },
+  "card": { "text": "card", "category": "junk", "synonyms": ["boards", "lumber", "junk_pile", "scrap_wood", "planks"] }
+}

@@ -36,7 +36,8 @@
 //! a walker's path between it and its next corner (it walks round what is put there).
 
 use replica::apply::Replica;
-use replica::effects::Part;
+use replica::edit::Refused;
+use replica::effects::{Actor, Part};
 use replica::encode::encode;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -1021,6 +1022,8 @@ pub struct PreparedMaps {
     pub rebinds: Vec<sim::controller::PreparedRebind>,
     /// The (class, node) surfaces `rebinds` were placed on, kept for a reprepare (B12b) and released off the clock.
     pub surfaces: sim::walk::town::RebindSurfaces,
+    /// How often `rebinds` were placed anew at the write itself ([`Self::placed_here`]).
+    pub here: u32,
 }
 
 impl PreparedMaps {
@@ -1169,7 +1172,17 @@ impl PreparedMaps {
             checker,
             rebinds,
             surfaces,
+            here: 0,
         })
+    }
+
+    /// On the clock (#10418): the bodies the change concerns, `current`, placed as they stand now on the kept surfaces, a
+    /// few lookups for each. None when one of them has no place there.
+    pub fn placed_here(
+        &self,
+        current: &[sim::controller::BuildBasis],
+    ) -> Option<Vec<sim::controller::PreparedRebind>> {
+        self.surfaces.place(current).ok()
     }
 
     /// Off the clock (B12b): places the bodies the change concerns again, as they stand now, on the kept surfaces. Others
@@ -1213,13 +1226,14 @@ fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
 impl Moving {
     /// Clock thread: a shared map basis, never a geometry build or whole-tree copy. The first offer, at boot before the
     /// first tick, also hands the edit checker a memory copy of the town to seed its own with (#3743).
-    /// `tick` is the tick whose bodies these are: the snapshot is that tick's.
-    pub fn offer_map(&self, bodies: &Bodies, version: u64, tick: u64) {
+    /// `tick` is the tick whose bodies these are: the snapshot is that tick's. Gives the one it takes the place of, often
+    /// the last to hold the ground from before an edit of land, for its caller to let go of off the clock (#10541).
+    pub fn offer_map(&self, bodies: &Bodies, version: u64, tick: u64) -> Option<Arc<BodySnapshot>> {
         // Seeded already and nobody asked since the last: nothing to build (S10).
         if self.3.load(Ordering::Acquire) && !self.4.wanted.swap(false, Ordering::AcqRel) {
-            return;
+            return None;
         }
-        self.build(bodies, version, tick);
+        Some(self.build(bodies, version, tick))
     }
 
     /// Clock thread, as it stops (its queue to the checker dropped, for any reason): no snapshot comes any more, so a
@@ -1258,7 +1272,7 @@ impl Moving {
         self.4.wanted.store(true, Ordering::Release);
     }
 
-    fn build(&self, bodies: &Bodies, version: u64, tick: u64) {
+    fn build(&self, bodies: &Bodies, version: u64, tick: u64) -> Arc<BodySnapshot> {
         if !self.3.swap(true, Ordering::AcqRel) {
             let town = bodies.town.duplicate();
             let mut taken = self.1.lock().unwrap_or_else(|e| e.into_inner());
@@ -1281,7 +1295,7 @@ impl Moving {
                 (size != Size::Standard).then_some((id, size))
             })
             .collect();
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(BodySnapshot {
+        let now = Arc::new(BodySnapshot {
             bodies: Arc::new(moving(bodies)),
             classes,
             movers: bodies
@@ -1292,9 +1306,11 @@ impl Moving {
                 .collect(),
             map: Some(map),
         });
+        let was = std::mem::replace(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()), now);
         let mut built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
         *built = (*built).max(tick);
         self.4.done.notify_all();
+        was
     }
 
     /// Edit checker: the bodies as the clock had them at tick `need` or later (S10): a check job's sending tick. With
@@ -1376,6 +1392,17 @@ impl Moving {
         self.2.fetch_max(version, Ordering::Release);
     }
 
+    /// Clock thread: something was put down as `part`, with the ground `made` for it, if it changed any. One that changed
+    /// none (a cup set on a table) is not told to the edit checker's town, which then holds what the walkers' own does.
+    /// Told, it had the whole ground built again, seconds in a large world, for the first cup a newcomer put down: it had
+    /// never heard of the body that held it.
+    pub fn moved(&self, part: &Arc<Part>, version: u64, made: Option<Option<Rebuilt>>) {
+        match made {
+            Some(map) => self.committed(Arc::clone(part), version, map),
+            None => _ = self.2.fetch_max(version, Ordering::Release),
+        }
+    }
+
     /// Clock thread: the walkers' map caught up with a load let go without one (#9369), as `part` puts it there.
     pub fn caught_up(&self, part: Arc<Part>, map: Option<Rebuilt>) {
         self.1
@@ -1404,9 +1431,16 @@ impl Moving {
 /// The world's one creator as its directory record names it (G1e): `None` while it names none. There is never more
 /// than one: a change replaces it.
 type CreatorReader = std::sync::Arc<dyn Fn() -> Option<Id> + Send + Sync>;
+/// Whether a principal is an operator of the world's site now (`directoryd::accounts::operators`), or why that could
+/// not be read.
+type OperatorReader = std::sync::Arc<dyn Fn(Id) -> Result<bool, &'static str> + Send + Sync>;
 #[derive(Default)]
-/// The last value read (`None` before the first read), and how to read it now.
-pub struct Creator(Mutex<Option<Option<Id>>>, Option<CreatorReader>);
+/// The last value read (`None` before the first read), how to read it now, and how to read who is an operator.
+pub struct Creator(
+    Mutex<Option<Option<Id>>>,
+    Option<CreatorReader>,
+    Option<OperatorReader>,
+);
 
 impl std::fmt::Debug for Creator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1416,13 +1450,53 @@ impl std::fmt::Debug for Creator {
 
 impl Creator {
     pub fn new(creator: Option<Id>) -> Creator {
-        Creator(Mutex::new(Some(creator)), None)
+        Creator(Mutex::new(Some(creator)), None, None)
     }
 
     /// An existing off-clock admission reads the current authority, failing closed when unavailable. `first` is the
     /// start's read, `None` when the store did not answer it.
     pub fn with_reader(first: Option<Option<Id>>, read: CreatorReader) -> Creator {
-        Creator(Mutex::new(first), Some(read))
+        Creator(Mutex::new(first), Some(read), None)
+    }
+
+    /// With the site's operators beside the creator ([`Creator::admits`]).
+    pub fn with_operators(mut self, read: OperatorReader) -> Creator {
+        self.2 = Some(read);
+        self
+    }
+
+    /// Who may edit now, as an edit, an undo or a redo by `actor` is judged against: the world's creator, or, when an
+    /// operator of the site asks ([`replica::operator`]), that operator while the site's directory says so. Asked for each
+    /// edit, off the clock. An operator is refused by name when it has no role, and as well when that cannot be read;
+    /// the creator's own edits ask nothing more than before.
+    pub fn admits(&self, actor: Actor) -> Result<Option<Id>, Refused> {
+        let Actor::Creator(id) = actor else {
+            return Ok(self.get());
+        };
+        let Some(principal) = replica::operator::principal_of(id) else {
+            return Ok(self.get());
+        };
+        let no = |name, detail| {
+            Err(Refused {
+                op: None,
+                name,
+                detail,
+            })
+        };
+        match self.2.as_ref().map(|read| read(principal)) {
+            Some(Ok(true)) => Ok(Some(id)),
+            Some(Ok(false)) | None => no(
+                "not-an-operator",
+                "this account is no operator of this world's site: nothing was changed".into(),
+            ),
+            Some(Err(why)) => no(
+                "operator.not-confirmed",
+                format!(
+                    "whether this account is an operator of this site could not be read just now ({why}): nothing was \
+                     changed; try again in a few seconds"
+                ),
+            ),
+        }
     }
 
     /// The creator as last read, or `None` when no read was answered yet: no store call, so the clock thread may ask.
@@ -2264,6 +2338,37 @@ mod checker_town_tests {
             Some(next),
             "the seed's"
         );
+    }
+
+    /// What is put down with no new ground made for it (a cup on a table) is not told to the checker's town, which has
+    /// never heard of a newcomer's things: told of one, it had the whole ground built again. A check still waits for a
+    /// copy that has it.
+    #[test]
+    fn what_changes_no_ground_has_none_built_again() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let doors = Doors::new(header.clone(), imported.rules.clone(), next);
+        let town = Town::new(imported.tree, ground, doors).unwrap();
+        let theirs = Id::new(ground.scope(), 0x7000_0000).unwrap();
+        // The version the checker's town was read or built at, once a thing it does not hold was put down.
+        let built_at = |told: &dyn Fn(&Moving, Arc<Part>)| {
+            let mut checker = TownCopy::new(imported.rules.kinds.clone());
+            let moving = Moving::default();
+            moving.1.lock().unwrap().seed = Some((next - 1, town.duplicate()));
+            told(&moving, Arc::new(crate_box(&header, theirs, next, 90)));
+            assert_eq!(moving.edited(), next + 1, "a check waits for it");
+            checker.add(moving.take());
+            assert!(checker.on(&copy, Some(ground), false).is_some());
+            checker.built.as_ref().map(|b| b.0)
+        };
+        let whole = built_at(&|m, part| m.moved(&part, next + 1, Some(None)));
+        assert_eq!(whole, Some(next), "told of it, it is built whole again");
+        let kept = built_at(&|m, part| m.moved(&part, next + 1, None));
+        assert_eq!(kept, Some(next - 1), "the seed's");
     }
 
     /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The

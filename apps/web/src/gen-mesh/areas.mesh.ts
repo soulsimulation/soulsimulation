@@ -3,7 +3,9 @@
 // Owner: L3. Lift order (surface priority): road 0.05–0.09 > plaza 0.06 > pitch 0.04 > lawn 0.02.
 import { areaFrame, fenceRuns, gateOf } from '@souls/generators';
 import * as THREE from 'three';
+import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
+import { landGoesOn } from './beyond.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
 import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
@@ -74,6 +76,26 @@ registerMesh({
 
 // ---------- lawn / ground paint ----------
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
+type EdgePaint = (x: number, z: number) => RGB | null;
+const edgePaints = new WeakMap<WorldModel, { of: number; paint: EdgePaint | null }>();
+/** What lies painted (`lawn/1` below) up to the world's edge, for what is drawn past it: the ground's last metres, from the edge to the
+ *  end of its tile, and the far land (scenery.mesh.ts). They have to go on in that colour, or the bare ground stands round the world as a
+ *  pale rim. The colour at the nearest place inside, null where the ground lies bare; null for a world without any, and on a phone,
+ *  whose land ends as it always has. A soft ground (`fade`) is left out: it runs out past the edge by itself. */
+export function edgePaint(m: WorldModel): EdgePaint | null {
+  if (!landGoesOn()) return null;
+  const had = edgePaints.get(m); if (had?.of === m.entities.size) return had.paint;
+  const [x0, z0, x1, z1] = m.ground().extent, laid: { poly: [number, number][]; c: RGB; layer: number }[] = [];
+  for (const e of m.entities.values()) {
+    const poly = e.shape && 'area' in e.shape ? (e.shape.area as [number, number][]) : null; if (!poly || !poly.some(([x, z]) => x < x0 + 1 || z < z0 + 1 || x > x1 - 1 || z > z1 - 1)) continue;
+    const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'lawn/1') continue;
+    const of = (k: string) => e.params?.[k] ?? (d.params[k] as { default?: unknown } | undefined)?.default, color = of('color'); if (num(of('fade'), 0) > 0) continue;
+    laid.push({ poly, c: scale(rgb(typeof color === 'string' ? color : PAINT[String(of('material') ?? 'grass')] ?? PAINT.grass), 0.99), layer: layerOf(poly, e.born ?? 0) });   // its flecks are 0.92 to 1.06 of its colour
+  }
+  laid.sort((a, b) => b.layer - a.layer);
+  const paint: EdgePaint | null = laid.length ? (x, z) => { const px = Math.max(x0 + 0.5, Math.min(x1 - 0.5, x)), pz = Math.max(z0 + 0.5, Math.min(z1 - 0.5, z)); return laid.find((l) => inPoly(px, pz, l.poly))?.c ?? null; } : null;
+  edgePaints.set(m, { of: m.entities.size, paint }); return paint;
+}
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {

@@ -119,6 +119,8 @@
 // The process reads the wall clock once for the stream's anchor (V1 rule 5); the engine never does.
 #![allow(clippy::disallowed_methods)]
 
+mod past_uploads;
+
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
@@ -394,9 +396,9 @@ const STREAM_RETRY_MS: [u64; 7] = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 6
 /// shipper's refused push while the world runs). The process
 /// ends with it by name (`worldd serve: <refusal>`, exit 1) as a refused start did before; the unit restarts it.
 fn refused_at_start(e: Refusal) -> ! {
-    // R18: start-up errors are written so that a closed stderr cannot panic the thread that says them.
-    let _ = writeln!(std::io::stderr(), "worldd serve: {}", refusal(e));
-    std::process::exit(1)
+    // R18: a closed stderr cannot panic the thread that says it; #6395: after the lines still queued.
+    let line = format!("worldd serve: {}", refusal(e));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
 }
 
 /// R18: the shipping thread (the claim, then the forwarding of records) or the shipper's own thread panicked. Before
@@ -404,9 +406,8 @@ fn refused_at_start(e: Refusal) -> ! {
 /// marks would freeze, the log would grow for ever and acts with stakes would wait for ever. The process ends by name,
 /// `worldd serve: shipping-panicked: <message>`, exit 1, and the unit restarts it.
 fn shipping_panicked(panic: &(dyn std::any::Any + Send)) -> ! {
-    let said = panic_said(panic);
-    let _ = writeln!(std::io::stderr(), "worldd serve: shipping-panicked: {said}");
-    std::process::exit(1)
+    let line = format!("worldd serve: shipping-panicked: {}", panic_said(panic));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
 }
 
 /// What a caught panic said; empty when it said no words.
@@ -1325,6 +1326,23 @@ pub(crate) fn added_kinds(
         taken.join(", ")
     );
     out
+}
+
+/// The pins by which this world's forms make things of the kinds the release added to it ([`added_kinds`]): those an
+/// earlier start defined in it (`tree`) and those this start defines at its first tick (`define`). An entry's `create`
+/// names its kind plainly. The header's kinds are pinned where the world starts (`answers::start`), and it holds none
+/// of these, so a make of one would name no revision and be refused (`name-not-pinned`). Each is the revision whose
+/// rules this build has: the world's own, where [`added_kinds`] took one.
+fn added_pins(built: &Built, tree: &replica::tree::Tree, define: &[Name]) -> Vec<Name> {
+    let in_header = |k: &str| (built.header.kinds.iter()).any(|h| plain(h.as_str()) == plain(k));
+    replica::kinds::defined::nodes(tree)
+        .into_iter()
+        // A creator's own definition keeps its record, and is made by its full name.
+        .filter(|(_, _, record)| record.is_empty())
+        .filter_map(|(_, full, _)| Name::new(&full))
+        .chain(define.iter().cloned())
+        .filter(|k| built.rules.kinds.contains_key(k.as_str()) && !in_header(k.as_str()))
+        .collect()
 }
 
 /// Exact release-marker bindings (#7848), from the entries handed to this start's Rules. A marker with no
@@ -3041,17 +3059,14 @@ impl Again {
                 }
             }
             ["bundles", day, name] => {
-                let body = archive::bundle_body(bytes)?;
+                let body = archive::bundle_body_named(bytes, digest_in(name))?;
                 let bundle = replica::history::Bundle::read(&body)?;
                 if bundle.header != Header::read(&self.header)?.hash().to_bytes()
                     || day.parse::<i64>() != Ok(replica::history::day_of(bundle.start))
                 {
                     return Err(fail("bundle day differs"));
                 }
-                if let Some((_, digest)) = name.rsplit_once('-')
-                    && digest.len() == 64
-                    && to_hex(&bundle.hash()) != digest
-                {
+                if digest_in(name).is_some_and(|digest| to_hex(&bundle.hash()) != digest) {
                     return Err(fail("bundle hash differs"));
                 }
             }
@@ -3351,6 +3366,12 @@ impl Again {
                         e.detail
                     );
                 }
+                // A minute too large, as an older build stored it: skipped too. The archive's remake leaves it out, and
+                // removes it once it is past that minute.
+                Err(e) if e.name == archive::TOO_LARGE => {
+                    let hashed = digest_in(&key).and_then(|_| key.rsplit_once('-'));
+                    minute_left_out(hashed.map_or(&key, |(minute, _)| minute));
+                }
                 placed => placed?,
             }
         }
@@ -3440,6 +3461,31 @@ impl Again {
                 );
             }
         }
+    }
+}
+
+/// The SHA-256, in hex, at the end of a bundle's key or name: none where it is stored under its start alone.
+fn digest_in(name: &str) -> Option<&str> {
+    let (_, digest) = name.rsplit_once('-')?;
+    Some(digest).filter(|d| d.len() == 64)
+}
+
+/// The minutes the archive has left out of the public history since the last call, as too large, each said.
+fn say_left_out(a: &mut Archiver<Again>) {
+    for start in a.left_out() {
+        let day = replica::history::day_of(start);
+        minute_left_out(&format!("bundles/{day:08}/{start:020}"));
+    }
+}
+
+/// The public history goes on without `minute` (`bundles/<day>/<start>`), which is too large for it: counted in
+/// `health.json` (`history_export`) and logged once.
+fn minute_left_out(minute: &str) {
+    if measures::HISTORY_EXPORT.fault(minute, archive::TOO_LARGE) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: the public history goes on without {minute}: more was changed in that minute than one may hold"
+        );
     }
 }
 
@@ -4379,6 +4425,8 @@ struct Off {
     /// The log compactor's floors from here (#3837): the shipper's marks, and how far the archive has closed.
     mark: shipping::Mark,
     floor: Option<crate::compactor::Archive>,
+    /// A fork's first checkpoint, kept in its folder until its archive's head is in the store (#10936).
+    origin: Option<sim::checkpoint::First>,
 }
 
 impl Off {
@@ -4687,6 +4735,8 @@ fn archive_parts(
     let (mut kept, mut looked) = (false, None);
     // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
     let (most, mut weighed, mut refused) = (history_most(), None, false);
+    // Which uploads the recorded past needs, for the gateway (`past_uploads`).
+    let mut uploads = past_uploads::Told::beside(&feed.log.path);
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4706,6 +4756,7 @@ fn archive_parts(
             }
             a.publish_open()?;
             a.shelf.flush()?;
+            say_left_out(&mut a);
             publish(&a, &feed.place);
             last.done.store(true, std::sync::atomic::Ordering::Release);
             loop {
@@ -4741,6 +4792,7 @@ fn archive_parts(
                     a.refresh_redactions(text.redactions())?;
                 }
                 a.flush()?;
+                say_left_out(&mut a);
                 feed.place.published();
                 return Ok(());
             }
@@ -4751,6 +4803,7 @@ fn archive_parts(
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
+        say_left_out(&mut a);
         publish(&a, &feed.place);
         let due = match feed.place.ended {
             0 => viewed.elapsed() >= VIEWS_EVERY,
@@ -4760,6 +4813,13 @@ fn archive_parts(
             a.publish_open()?;
             feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
+        }
+        // None while a record waits to be taken, so what is written holds every name the world had until then.
+        if let Some(to) = feed.handover.taken_to()
+            && let (Some(real), Some(names)) = (a.real_at(to), a.past_uploads())
+        {
+            let ahead = measures::CLOCK_AHEAD_MS.load(std::sync::atomic::Ordering::Relaxed);
+            uploads.tell(past_uploads::on_machine(real, ahead), names);
         }
         if looked.is_none_or(|at: std::time::Instant| at.elapsed() >= OLDER_EVERY) {
             older_go(&mut a, std::time::Instant::now(), &mut kept);
@@ -5270,6 +5330,7 @@ fn off_machine(
     .claimed(still_ours)
     .copying();
     let mut archive_floor = None;
+    let mut origin = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
     let feed = |rx, based, base, cut| Feed {
         rx,
@@ -5289,6 +5350,10 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
+        // Until the archive's head is in the store, a start reads this base from the folder's first checkpoint, so that
+        // one stays (#10936).
+        let from = sim::checkpoint::First::default();
+        origin = Some(from.clone());
         let mut opens = asking(again.clone(), move || {
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
@@ -5298,6 +5363,7 @@ fn off_machine(
                 closed_kinds.clone(),
                 kept.clone(),
             )?;
+            from.let_go();
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
                 return Err(Refusal {
@@ -5392,6 +5458,7 @@ fn off_machine(
         archive_base,
         mark,
         floor: archive_floor,
+        origin,
     };
     // Every record to both: the shipper passes over those under its claim's start, which it learns on its own thread.
     log.each_from(first, &mut |record, bytes| {
@@ -5425,9 +5492,11 @@ fn directory_time_zone(spec: &str, lineage: [u8; 16], zone: Id) -> R<Option<Stri
 /// each [`CREATOR_EVERY`] on a thread of its own: a change replaces it (there is never more than one), and a failed
 /// read keeps the last.
 fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
-    let store = Patient::new(supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?);
+    let bucket = supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?;
+    let store = Arc::new(Patient::new(bucket));
+    let roles = Arc::clone(&store);
     let (lineage, zone) = (built.header.lineage.0, built.header.zone);
-    let read = Arc::new(move || directory_creator_of(&store, &lineage, zone));
+    let read = Arc::new(move || directory_creator_of(&*store, &lineage, zone));
     let admission = Arc::clone(&read);
     // R17: one try at the start: the list and the name record, two reads of up to the client's 5 s each, so about 10 s
     // at most before listening. A store that does not answer starts the world with no creator known (edits fail
@@ -5447,10 +5516,17 @@ fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
         }
         Err(e) => return Err(refusal(e)),
     };
-    let creator = Arc::new(Creator::with_reader(
+    let creator = Creator::with_reader(
         (!waiting).then_some(first),
         Arc::new(move || admission().ok().flatten()),
-    ));
+    )
+    // The site's operators, read from the same store, and only when one edits.
+    .with_operators(Arc::new(move |principal| {
+        directoryd::accounts::operators::operator_of(&*roles, principal)
+            .map(|o| o.is_some())
+            .map_err(|e| e.name)
+    }));
+    let creator = Arc::new(creator);
     let say = |c: Option<Id>| c.map_or_else(|| "none".to_owned(), principal_text);
     println!("creator: {}", say(first));
     let watched = Arc::clone(&creator);
@@ -5509,7 +5585,7 @@ fn serve(args: &[String]) -> R<()> {
     let dir = PathBuf::from(arg(args, "--dir").ok_or(
         "usage: worldd serve --dir <world folder> [--socket <path>] [--checkpoint-every <bytes>] \
          [--compact-after <bytes>] [--store <store>] [--machine <name>] [--directory <file>] [--rate <num>/<den>] \
-         [--sleep <alarm socket> [--world-name <name>]]",
+         [--sleep <alarm socket> [--world-name <name>]] [--addons]",
     )?);
     // A folder whose restore was cut off lacks files that no later check names (#9580): it is not started.
     directoryd::backup::finished(&dir).map_err(refusal)?;
@@ -5619,6 +5695,8 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("name").and_then(Json::str) != Some(name.as_str()) {
         return Err("world-identity-mismatch".into());
     }
+    // #10197: what its operator asked of the world's tiles: the world is copied as it stands before anything writes it.
+    let tiles = crate::turning::begin(&dir, &name);
     let moves = match std::fs::read_to_string(dir.join("moves.json")) {
         Ok(t) => json::parse(&t)?,
         Err(_) => Json::Obj(Vec::new()),
@@ -5843,6 +5921,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #10197: tried on a copy in memory here, before the world is anyone's; the first tick writes it.
+    let turn = tiles.settle(&built.header, &town.tree);
+    stamp("tiles");
     // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
     // from, not the world's first record, which a compacted log no longer holds.
     let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
@@ -5851,6 +5932,7 @@ fn serve(args: &[String]) -> R<()> {
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    let added = added_pins(&built, &town.tree, &define);
     {
         use worldd::closed::kept::{Lost, Read, start};
         let places = match lost {
@@ -6092,7 +6174,7 @@ fn serve(args: &[String]) -> R<()> {
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
     // keep this copy, never their own.
     let rules = Rules {
-        kinds: Arc::new(Json::Obj(kinds)),
+        kinds: Arc::new(worldd::acts::pin_made(Json::Obj(kinds), &added)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.
@@ -6141,6 +6223,7 @@ fn serve(args: &[String]) -> R<()> {
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
         Some(spec) => {
+            past_uploads::recording(&dir);
             let machine = arg(args, "--machine")
                 .cloned()
                 .or_else(|| std::env::var("WORLDD_MACHINE").ok())
@@ -6168,7 +6251,10 @@ fn serve(args: &[String]) -> R<()> {
             )?;
             (Some(off), with)
         }
-        None => (None, directoryd::backup::With::default()),
+        None => {
+            past_uploads::none(&dir);
+            (None, directoryd::backup::With::default())
+        }
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
@@ -6200,6 +6286,7 @@ fn serve(args: &[String]) -> R<()> {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
     cfg.checkpoints = Some((dir.join("checkpoints"), every));
+    cfg.first_checkpoint = off.as_ref().and_then(|o| o.origin.clone());
     cfg.restoring = Some(engine_restored);
     let compact_after = arg(args, "--compact-after")
         .map_or(Ok(crate::compactor::MIN_DEAD), |n| {
@@ -6290,6 +6377,10 @@ fn serve(args: &[String]) -> R<()> {
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
     cfg.laid = Arc::clone(&built.laid);
     cfg.define = define;
+    if let Some((turn, watch)) = turn {
+        cfg.turn = Some(turn);
+        crate::turning::watch(watch);
+    }
     // With a directory, its authoritative creator (including none) is always used; static metadata is only the
     // standalone seeded-world fallback. A lookup refused above ended the start; one the store did not answer (R17)
     // left no creator known until it does, so edits fail closed meanwhile.
@@ -6355,6 +6446,21 @@ fn serve(args: &[String]) -> R<()> {
     cfg.place_classes = Some(place_classes);
     cfg.kept_ways = Some(kept_ways);
 
+    // The world's own paces (#8641), as `worldd pace` left them. Ones it cannot have never keep it from starting: it goes
+    // at those its root says.
+    cfg.paces = worldd::paces::wished(&meta).unwrap_or_else(|e| {
+        eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
+        None
+    });
+    // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
+    // that does not read leaves the rule the root names.
+    cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
+        dir: dir.clone(),
+        asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
+            eprintln!("worldd: add-on: {e}; the world keeps the rule it had");
+            None
+        }),
+    });
     let ground = built.ground;
     cfg.join = Some(Join {
         entry: (ground, birth),
@@ -6566,6 +6672,7 @@ fn serve(args: &[String]) -> R<()> {
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
     let stream_handed = Arc::clone(&stream_hand);
+    let archive_handed = off.as_ref().map(|o| Arc::clone(&o.handover));
     let mut stream_log = LogReader {
         path: disk.path.clone(),
         at: disk.tail,
@@ -6603,6 +6710,9 @@ fn serve(args: &[String]) -> R<()> {
                         worldd::stalled::remove(&dir);
                     }
                     stream_handed.handed_to(to);
+                    if let Some(archive) = &archive_handed {
+                        archive.handed_to(to);
+                    }
                 }
             }
         })
@@ -8169,6 +8279,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in [
             (0, &part, false),
@@ -8195,6 +8306,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in
             [(10, &input, true), (11, &part, false), (12, &part, false)]
@@ -8313,6 +8425,7 @@ mod tests {
             archive_base: 0,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
@@ -8640,6 +8753,7 @@ mod tests {
                 archive_base: 0,
                 mark: shipping::Mark::default(),
                 floor: None,
+                origin: None,
             };
             AtWork {
                 off,
@@ -11581,6 +11695,166 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A minute in the store that holds more than one may, as an older build wrote it: a start passes over it, says so
+    /// once and counts it, and copies everything else, in a new folder too. A damaged minute still ends the start, also a
+    /// too large one that is cut or changed.
+    #[test]
+    fn a_start_passes_over_a_minute_too_large_and_not_over_a_damaged_one() {
+        use replica::history::events::{EventIndex, events_key};
+        use replica::history::{Bundle, WINDOW_LEAST};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("start-too-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = || Under {
+            store: store.clone(),
+            prefix: "h/w/".into(),
+        };
+        let start = |folder: &str| {
+            let to = dir.join(folder);
+            Again::new(under(), to, header.stored().to_vec()).restore_public()
+        };
+        let index = EventIndex {
+            day: 20781,
+            hour: None,
+            split: Vec::new(),
+            rows: Vec::new(),
+        };
+        let (last, index) = (events_key(20781, None), index.to_bytes().unwrap());
+        under().put(&last, &index, When::Absent).unwrap();
+        // The keys of a minute from `at` that holds `bytes`, under its start and its hash, and as it is stored.
+        let minute = |at: i64, bytes: usize| {
+            let nothing = Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+            let view = Value::Map([(8, Value::Array(vec![Value::Bytes(vec![7; bytes])]))].into());
+            let made = Bundle::new(header.hash().to_bytes(), at, WINDOW_LEAST, nothing, view);
+            let made = made.unwrap();
+            let plain = format!("bundles/00000000/{at:020}");
+            let hashed = format!("{plain}-{}", to_hex(&made.hash()));
+            (plain, hashed, archive::bundle_stored(&made))
+        };
+        let (plain, large, stored) = minute(59_900_000, 160 << 20);
+        let (_, beside, other) = minute(119_900_000, 100);
+        under().put(&large, &stored, When::Absent).unwrap();
+        under().put(&beside, &other, When::Absent).unwrap();
+        let before = measures::HISTORY_EXPORT.count();
+        for folder in ["history", "history", "a new folder"] {
+            start(folder).unwrap();
+            let public = dir.join(folder);
+            assert!(!public.join(&large).exists());
+            assert_eq!(std::fs::read(public.join(&last)).unwrap(), index);
+            assert_eq!(std::fs::read(public.join(&beside)).unwrap(), other);
+        }
+        assert!(measures::HISTORY_EXPORT.count() >= before + 3);
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&plain, "again"),
+            "one line for the minute"
+        );
+        // Cut, or with a bit changed, past what one may hold and before it; and an ordinary minute cut.
+        let changed = |at: usize| {
+            let mut bad = stored.clone();
+            bad[at] ^= 0x10;
+            bad
+        };
+        let end = stored.len();
+        for bad in [
+            stored[..end - 1].to_vec(),
+            stored[..end / 2].to_vec(),
+            changed(end - end / 20),
+            changed(end / 2),
+        ] {
+            let now = under().get(&large).unwrap().unwrap().etag;
+            under().put(&large, &bad, When::Is(&now)).unwrap();
+            assert_eq!(start("history").unwrap_err().name, "history-inflate");
+        }
+        under().delete(&large).unwrap();
+        let now = under().get(&beside).unwrap().unwrap().etag;
+        let cut = &other[..other.len() - 1];
+        under().put(&beside, cut, When::Is(&now)).unwrap();
+        assert_eq!(start("another folder").unwrap_err().name, "history-inflate");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A running world whose minute grows too large says so and saves on: the archiver takes every part, and the
+    /// minutes after it are there; after a start over again too, which finds nothing it would end at.
+    #[test]
+    fn a_minute_too_large_ends_no_archiver() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut world = Staged::new("archiver-too-large", false);
+        let last = replica::effects::Part::read(world.parts.last().unwrap()).unwrap();
+        let last = last.effects.last().unwrap().envelope;
+        let (minute, began) = (60_000_000, 20 * 60_000_000);
+        assert!(last.at < began);
+        let mut at = vec![began];
+        at.extend((1..=6).map(|s| began + s * 1_000_000));
+        at.extend([began + minute, began + 2 * minute]);
+        for (i, at) in at.into_iter().enumerate() {
+            let bytes = if (1..=6).contains(&i) { 26 << 20 } else { 1 };
+            let mut envelope = last;
+            envelope.sequence += 1 + i as u64;
+            envelope.at = at;
+            envelope.node = world.root;
+            let effect = replica::effects::Effect {
+                envelope,
+                body: replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
+                    change: replica::effects::Change::Set {
+                        node: world.root,
+                        field: 77,
+                        to: Value::Bytes(vec![i as u8; bytes]),
+                        by: None,
+                    },
+                    rest: Default::default(),
+                }]),
+                events: None,
+                rest: Default::default(),
+            };
+            let part = Value::Map(
+                [
+                    (1, Value::Bytes(world.header.hash().to_bytes())),
+                    (2, Value::Array(vec![effect.to_value()])),
+                ]
+                .into(),
+            );
+            let part = encode(&part).unwrap();
+            world.log.append(part.clone()).unwrap();
+            world.parts.push(part);
+        }
+        world.log.wait_durable(world.parts.len() as u64).unwrap();
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let before = measures::HISTORY_EXPORT.count();
+        for run in 1..=2 {
+            let mut work = world.at_work(&s, "w");
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            let (again, ended) = work.ends();
+            ended.expect("no minute ends it");
+            let ix = again.get("bundles/00000000/index").unwrap().unwrap();
+            let ix = replica::history::DayIndex::read(&ix.bytes).unwrap();
+            let rows: Vec<i64> = ix.bundles.iter().map(|(s, _, _)| *s).collect();
+            assert!(!rows.contains(&began), "run {run}: {rows:?}");
+            assert!(rows.ends_with(&[began + minute, began + 2 * minute]));
+            for (_, key, _) in &ix.bundles {
+                assert!(again.public.join(key).exists(), "run {run}: {key}");
+            }
+            assert!(measures::HISTORY_EXPORT.count() >= before + run);
+        }
+        let left_out = format!("bundles/00000000/{began:020}");
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&left_out, "again"),
+            "said, and by its name"
+        );
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
     #[test]
     fn w3c_public_history_mirror_is_strict_immutable_and_symlink_safe() {
         use directoryd::directory::store::Store;
@@ -13880,6 +14154,8 @@ mod header_tests {
 /// bodies at a job's tick however long the tick takes, so a run fed the same inputs writes the same log.
 #[cfg(test)]
 mod s10c_lockstep {
+    mod paces_tests;
+
     use super::*;
     use replica::edit::wire::{VERB, parameters};
     use replica::edit::{Op, Ref, Spot};
@@ -14160,8 +14436,13 @@ mod s10c_lockstep {
                     sequence: planned,
                 }
                 .to_value(),
-                // Lockstep world time starts at 0: an expiry far ahead, the same in every run.
-                expiry: i64::MAX,
+                // Lockstep world time starts at 0: an expiry far ahead, the same in every run. A standing order has to
+                // end within the hour: ten minutes from now.
+                expiry: if replica::intents::ORDERS.contains(&verb) {
+                    (self.tick + self.ahead) * 50_000 + 600_000_000
+                } else {
+                    i64::MAX
+                },
                 resources: Vec::new(),
                 fallbacks: Vec::new(),
                 replaces: None,
