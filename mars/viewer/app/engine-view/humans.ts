@@ -2569,7 +2569,7 @@ export class HumanViews {
       // Keep the immutable palm chord; the existing fixed-length solver retains its bend/reach policy.
       if(palms&&origin.palms?.length===v.arms.length)v.arms.forEach((arm,i)=>{
         const toLocal=nativeQ.clone().invert(), shoulder=arm.upper.getWorldPosition(V()).sub(root).applyQuaternion(toLocal);
-        const goal=palmWay(origin.palms![i],palms[i],shoulder,V().set(0,0,armSide(v,i)==='left'?-1:1),k).applyQuaternion(nativeQ).add(root);
+        const goal=palmWay(origin.palms![i],palms[i],shoulder,V().set(0,0,armSide(v,i)==='left'?-1:1),armLen(arm),k).applyQuaternion(nativeQ).add(root);
         if(goal.distanceToSquared(palm(arm,V()))<1e-8)return;
         const pole=arm.lower.getWorldPosition(V()).sub(arm.upper.getWorldPosition(V()));
         armTo(arm,goal,1,BODY_MODEL.maxExtension,h,pole);

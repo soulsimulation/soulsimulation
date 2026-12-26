@@ -9,7 +9,7 @@ import { setHumanGround } from '../../mars/viewer/app/engine-view/humans.ts';
 import { templateFromGltf } from '../../mars/viewer/app/engine-view/people.ts';
 import { RecordedGaitContinuity } from '../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../mars/viewer/app/engine-view/take-replay.ts';
-const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 600_000, AT = T0 + 2_700_000, L = 1_200_000;
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 600_000, AT = T0 + 2_900_000, L = 1_200_000;
 const SEAT = 'fixture:seat@1', CUP = 'fixture:cup@1', BODY = 'souls:humanoid@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
 const facing = (deg: number) => { const a = deg * Math.PI / 180; return [Math.round(Math.cos(a / 2) * Q), 0, Math.round(-Math.sin(a / 2) * Q), 0]; };
