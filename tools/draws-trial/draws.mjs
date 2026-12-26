@@ -24,8 +24,10 @@ async function visit(arm, tier, mode, dir, n) {
   for (const v of views) {
     await tab.evaluate(async (v) => { const P = window.__lookProof; P.aim({ eye: v.eye, at: v.at, fov: 45 }); window.__shotCamera = { eye: v.eye, at: v.at, lifted: 0, closer: 0, raised: 0 }; await P.waitFrames(30); }, v);
     await tab.waitForTimeout(4000);
-    const r = await tab.evaluate(() => new Promise((ok) => { const e = window.__soulsEntity, i = (e.renderer ?? window.__lookProof.renderer()).info; i.autoReset = false; let f = 0;
-      const t = () => { if (f === 0) i.reset(); if (f++ === 120) { const s = e.stats?.() ?? {}, o = { draws: +(i.render.calls / 120).toFixed(1), triangles: Math.round(i.render.triangles / 120), entities: s.entities, instances: s.instances, instanceDraws: s.instanceDraws, geometries: i.memory.geometries }; i.autoReset = true; ok(o); } else requestAnimationFrame(t); }; requestAnimationFrame(t); }));
+    // per drawn frame, not per callback: a slow machine has many callbacks that draw nothing. Counted until two counts in a row agree.
+    const once = () => tab.evaluate(async () => { const P = window.__lookProof, e = window.__soulsEntity, i = (e.renderer ?? P.renderer()).info; await P.waitFrames(2); i.autoReset = false; i.reset(); const f0 = P.frames; await P.waitFrames(60); const n = P.frames - f0, s = e.stats?.() ?? {};
+      const o = { draws: +(i.render.calls / n).toFixed(1), triangles: Math.round(i.render.triangles / n), frames: n, entities: s.entities, instances: s.instances, instanceDraws: s.instanceDraws, geometries: i.memory.geometries }; i.autoReset = true; return o; });
+    let r = await once(), tries = 1; const all = [r.draws]; for (; tries < 8; tries++) { await tab.waitForTimeout(1500); const q = await once(), same = Math.abs(q.draws - r.draws) <= 1; r = q; all.push(q.draws); if (same) break; } r.all = all;
     if (mode !== 'keep') rows.push({ arm, tier, n, view: v.name, ...r });
     console.log(`${mode} ${arm} ${tier} ${n} ${v.name}`, JSON.stringify(r));
     if (mode !== 'keep' && n === 1) await tab.screenshot({ path: join(out, `${v.name}-${tier}-${arm}.jpg`), type: 'jpeg', quality: 85 });
