@@ -29,9 +29,11 @@
 //! along it): the boxes, floors, stairs, doorways, outline and line, as wide as it is, of each thing it places, moves
 //! or reshapes, in the frame the ground is read in ([`Left`]). It is judged once, as the whole edit leaves things. What
 //! stood just there before the edit is let be, so a thing that reaches over from before may be painted, moved back
-//! inside or removed. A door it places or changes is of a doorway inside the area. Of the open ground a helper changes
-//! the land alone, cell by cell inside its area ([`on_the_ground`]), and only where the area holds the ground's own
-//! origin, where any edit of the ground is asked. The world's creator is not bound by this, under a claim or none.
+//! inside or removed. A thing that goes on a course is judged all the way, with what is on it ([`Left::under_way`]);
+//! what the world writes of one under way (who drives it, where its seats run, the stops it makes) is not a helper's to
+//! write. A door it places or changes is of a doorway inside the area. Of the open ground a helper changes the land
+//! alone, cell by cell inside its area ([`on_the_ground`]), and only where the area holds the ground's own origin,
+//! where any edit of the ground is asked. The world's creator is not bound by this, under a claim or none.
 
 use super::{Edit, Op, Ref, Refused, reach, refuse};
 use crate::apply::Replica;
@@ -40,6 +42,9 @@ use crate::ids::{Id, Scope};
 use crate::kinds::solid;
 use crate::kinds::ways::FLOOR;
 use crate::pose::{Quat, Vec3};
+use crate::schedule::calls::F_CALLS;
+use crate::schedule::course::Course;
+use crate::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER};
 use crate::select::{F_LINE, F_OUTLINE, F_SLOTS, F_SOLIDS, F_SURFACES};
 use crate::tree::Tree;
 use crate::world_model::{End, plain};
@@ -647,6 +652,18 @@ type Frame = (Vec3, Quat);
 /// A piece of a thing on the ground: what it is, its row, and its corners (x, z, µm) in the root's frame.
 type Piece = (&'static str, usize, Vec<[i64; 2]>);
 
+/// How a thing goes on its course ([`F_COURSE`]), in the root's frame, µm: how far it gets from where it was placed, the
+/// least along x and z and the most; and, on a course that turns it, the middle it turns about.
+#[derive(Clone, Copy)]
+struct Going {
+    by: [i64; 4],
+    about: Option<[i64; 2]>,
+}
+
+/// How each thing asked so far goes: `Some(None)` for one with no course, `None` where that cannot be read
+/// ([`Left::going`]).
+type Goings = BTreeMap<Ref, Option<Option<Going>>>;
+
 /// Where things are as an edit leaves them, for a helper's area.
 struct Left<'a> {
     tree: &'a Tree,
@@ -819,6 +836,85 @@ impl Left<'_> {
         Some(out)
     }
 
+    /// How `r` itself goes on its course; `None` when that cannot be read. An empty map is no course: the world writes it
+    /// on one it has put down.
+    fn going(&self, r: Ref) -> Option<Option<Going>> {
+        let course = match self.field(r, F_COURSE) {
+            None => return Some(None),
+            Some(v) if is_empty(v) => return Some(None),
+            Some(v) => Course::read(v)?,
+        };
+        let (_, stood, _) = self.stand(r)?;
+        let (at, turn) = self.frame(r)?;
+        let on = match self.parent(r)? {
+            Some(parent) => self.frame(parent)?.1,
+            None => Quat::IDENTITY,
+        };
+        let mut by = [0; 4];
+        for s in &course.stations {
+            let d = on.rotate(s.at.minus(stood).ok()?).ok()?;
+            by = [
+                by[0].min(d.x),
+                by[1].min(d.z),
+                by[2].max(d.x),
+                by[3].max(d.z),
+            ];
+        }
+        // It turns about the up of what it is in, and stands upright then: read only where both are upright now.
+        let turns = !course.going.ways.is_empty();
+        let up = Vec3::new(0, 1_000_000, 0);
+        if turns && [on, turn].iter().any(|q| q.rotate(up) != Ok(up)) {
+            return None;
+        }
+        let about = turns.then_some([at.x, at.z]);
+        Some(Some(Going { by, about }))
+    }
+
+    /// `pieces`, those of `r`, and, where it or anything it is in goes on a course, one more: the ground they are over
+    /// on the way. Between two stations a thing goes straight, so a box about them at each holds them all the way; where
+    /// it turns, a box all round its middle does. `None` when a course cannot be read. `known` keeps what was asked.
+    fn under_way(&self, r: Ref, mut pieces: Vec<Piece>, known: &mut Goings) -> Option<Vec<Piece>> {
+        let mut over: Option<Vec<[i64; 2]>> = None;
+        let mut up = Some(r);
+        while let Some(on) = up {
+            let going = *known.entry(on).or_insert_with(|| self.going(on));
+            if let Some(Going { by, about }) = going? {
+                let mut at = over.unwrap_or_else(|| {
+                    let corners = pieces.iter().flat_map(|(.., corners)| corners);
+                    corners.copied().collect()
+                });
+                if let Some([x, z]) = about {
+                    let far = |p: &[i64; 2]| {
+                        let [dx, dz] = [
+                            i128::from(p[0]) - i128::from(x),
+                            i128::from(p[1]) - i128::from(z),
+                        ];
+                        dx.checked_mul(dx)?.checked_add(dz.checked_mul(dz)?)
+                    };
+                    let far = at.iter().map(far).collect::<Option<Vec<_>>>()?;
+                    let far = i64::try_from(far.into_iter().max()?.isqrt() + 1).ok()?;
+                    at = vec![
+                        [x.checked_sub(far)?, z.checked_sub(far)?],
+                        [x.checked_add(far)?, z.checked_add(far)?],
+                    ];
+                }
+                let of = |axis: usize| at.iter().map(move |p| p[axis]);
+                let [x0, z0] = [
+                    of(0).min()?.checked_add(by[0])?,
+                    of(1).min()?.checked_add(by[1])?,
+                ];
+                let [x1, z1] = [
+                    of(0).max()?.checked_add(by[2])?,
+                    of(1).max()?.checked_add(by[3])?,
+                ];
+                over = Some(vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]]);
+            }
+            up = self.parent(on)?;
+        }
+        pieces.extend(over.map(|corners| ("course", 0, corners)));
+        Some(pieces)
+    }
+
     /// The middle of the doorway `link`, whose row `owner` has, in the root's frame.
     fn doorway(&self, owner: Ref, link: Id) -> Option<Vec3> {
         let link = Some(link.to_value());
@@ -845,6 +941,10 @@ impl Left<'_> {
         self.kind(r)
             .is_some_and(|k| crate::arrival::is_ground(k.as_str()))
     }
+}
+
+fn is_empty(v: &Value) -> bool {
+    matches!(v, Value::Map(m) if m.is_empty())
 }
 
 /// The rows of a field that holds rows, none for a field that is not there; `None` for another value.
@@ -910,7 +1010,8 @@ fn wide(frame: Frame, line: &[Vec3], width: i64, round: bool) -> Option<Vec<Vec<
 }
 
 /// Refuses a piece of `things` (each with the operation that last wrote it) that reaches over the edge of `c` as `left`
-/// has it, unless it stood just there in the world before the edit.
+/// has it, on its way too, unless it stood just there in the world before the edit; and what the world alone writes of a
+/// thing under way, unless it says so already or that it is not.
 fn inside(c: &Claim, left: &Left<'_>, things: &BTreeMap<Ref, usize>) -> Result<(), Refused> {
     let (none, still, same) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let before = Left {
@@ -919,8 +1020,22 @@ fn inside(c: &Claim, left: &Left<'_>, things: &BTreeMap<Ref, usize>) -> Result<(
         moved: &still,
         shapes: &same,
     };
+    let (mut goes, mut went) = (Goings::new(), Goings::new());
     for (&r, &op) in things {
-        let Some(pieces) = left.pieces(r) else {
+        for field in [F_STEER, F_SEAT_COURSES, F_CALLS] {
+            let says = left.field(r, field).filter(|v| !is_empty(v));
+            if says.is_some() && says != before.field(r, field) {
+                let what = super::ref_text(r);
+                let why = format!(
+                    "{what}: how a thing under way goes (field {field}) is the world's own to write, not {}'s; next: \
+                     leave it out",
+                    c.show()
+                );
+                return refuse(Some(op), "edit.outside-claim", why);
+            }
+        }
+        let pieces = left.pieces(r);
+        let Some(pieces) = pieces.and_then(|own| left.under_way(r, own, &mut goes)) else {
             let why = "where its pieces are cannot be read, so they are not inside";
             let why = format!("{}: {why} {}", super::ref_text(r), c.show());
             return refuse(Some(op), "edit.outside-claim", why);
@@ -934,7 +1049,10 @@ fn inside(c: &Claim, left: &Left<'_>, things: &BTreeMap<Ref, usize>) -> Result<(
             }
             let stood: &BTreeSet<(&str, Vec<[i64; 2]>)> = stood.get_or_insert_with(|| {
                 let was = match r {
-                    Ref::Node(_) => before.pieces(r).unwrap_or_default(),
+                    Ref::Node(_) => before
+                        .pieces(r)
+                        .and_then(|own| before.under_way(r, own, &mut went))
+                        .unwrap_or_default(),
                     Ref::New(_) => Vec::new(),
                 };
                 was.into_iter().map(|(what, _, at)| (what, at)).collect()
@@ -1131,20 +1249,29 @@ fn with_all_in(tree: &Tree, placed: &BTreeMap<u64, Placed>, node: Ref) -> Vec<Re
     all
 }
 
-/// Whether `field` says where a thing's pieces are ([`Left::pieces`]), or, with its slots, where what is in it is.
+/// Whether `field` says where a thing's pieces are ([`Left::pieces`]) and where they go ([`Left::under_way`]), or, with
+/// its slots, where what is in it is.
 fn lays_out(field: u64) -> bool {
     reshapes(field)
         || reach::has_shape(field)
         || matches!(
             field,
-            F_SLOTS | F_LINE_WIDTH | F_PLACE_OF | F_STAIRS | F_DOORWAYS
+            F_SLOTS
+                | F_LINE_WIDTH
+                | F_PLACE_OF
+                | F_STAIRS
+                | F_DOORWAYS
+                | F_COURSE
+                | F_STEER
+                | F_SEAT_COURSES
+                | F_CALLS
         )
 }
 
-/// The things whose pieces are elsewhere once `field` of `node` is written: the thing itself, or, with its slots, what
-/// is in it.
+/// The things whose pieces are elsewhere once `field` of `node` is written: the thing itself, or, with its slots or its
+/// course, what is in it too.
 fn laid_by(tree: &Tree, placed: &BTreeMap<u64, Placed>, node: Ref, field: u64) -> Vec<Ref> {
-    match field == F_SLOTS {
+    match matches!(field, F_SLOTS | F_COURSE) {
         true => with_all_in(tree, placed, node),
         false => vec![node],
     }
