@@ -150,21 +150,7 @@
     "model": "look:firewood",
     "table": [
       {
-        "part": "fill",
-        "field": "logs",
-        "do": "scale",
-        "axis": "y",
-        "range": [
-          0,
-          12
-        ],
-        "to": [
-          0,
-          1000
-        ]
-      },
-      {
-        "part": "fill",
+        "part": "shoot.1",
         "field": "logs",
         "do": "show",
         "range": [
@@ -175,9 +161,35 @@
           0,
           1
         ]
+      },
+      {
+        "part": "shoot.2",
+        "field": "logs",
+        "do": "show",
+        "range": [
+          5,
+          6
+        ],
+        "to": [
+          0,
+          1
+        ]
+      },
+      {
+        "part": "shoot.3",
+        "field": "logs",
+        "do": "show",
+        "range": [
+          9,
+          10
+        ],
+        "to": [
+          0,
+          1
+        ]
       }
     ],
-    "shape": {"round":15,"shapes":[{"kind":"cyl","at":[-380,90,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"fill"},{"kind":"cyl","at":[-190,90,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"fill"},{"kind":"cyl","at":[0,90,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"fill"},{"kind":"cyl","at":[190,90,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"fill"},{"kind":"cyl","at":[380,90,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"fill"},{"kind":"cyl","at":[-285,255,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"fill"},{"kind":"cyl","at":[-95,255,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"fill"},{"kind":"cyl","at":[95,255,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"fill"},{"kind":"cyl","at":[285,255,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"fill"},{"kind":"cyl","at":[-190,420,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"fill"},{"kind":"cyl","at":[0,420,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"fill"},{"kind":"cyl","at":[190,420,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"fill"},{"kind":"extrude","at":[-620,15,0],"polygon":[[-15,-15],[15,-15],[15,15],[-15,15]],"h":590,"tint":"post"},{"kind":"extrude","at":[620,15,0],"polygon":[[-15,-15],[15,-15],[15,15],[-15,15]],"h":590,"tint":"post"},{"kind":"box","at":[0,680,0],"size":[1400,40,700],"round":0,"tint":"roof","pitch":4584}],"palette":{"log":"#8c6a48","log2":"#9c7a52","post":"#5e4630","roof":"#4a4f4d"},"tags":["prop","street","firewood","wood","farm"]}
+    "shape": {"round":15,"shapes":[{"kind":"cyl","at":[-380,90,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"shoot.1"},{"kind":"cyl","at":[-190,90,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"shoot.1"},{"kind":"cyl","at":[0,90,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"shoot.1"},{"kind":"cyl","at":[190,90,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"shoot.1"},{"kind":"cyl","at":[380,90,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"shoot.1"},{"kind":"cyl","at":[-285,255,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"shoot.2"},{"kind":"cyl","at":[-95,255,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"shoot.2"},{"kind":"cyl","at":[95,255,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"shoot.2"},{"kind":"cyl","at":[285,255,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"shoot.2"},{"kind":"cyl","at":[-190,420,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"shoot.3"},{"kind":"cyl","at":[0,420,0],"r":90,"h":600,"segments":6,"tint":"log","pitch":90000,"role":"shoot.3"},{"kind":"cyl","at":[190,420,0],"r":90,"h":600,"segments":6,"tint":"log2","pitch":90000,"role":"shoot.3"},{"kind":"extrude","at":[-620,15,0],"polygon":[[-15,-15],[15,-15],[15,15],[-15,15]],"h":590,"tint":"post"},{"kind":"extrude","at":[620,15,0],"polygon":[[-15,-15],[15,-15],[15,15],[-15,15]],"h":590,"tint":"post"},{"kind":"box","at":[0,680,0],"size":[1400,40,700],"round":0,"tint":"roof","pitch":4584}],"palette":{"log":"#8c6a48","log2":"#9c7a52","post":"#5e4630","roof":"#4a4f4d"},"tags":["prop","street","firewood","wood","farm"]}
   },
   "text": {
     "card": "A covered stack of split firewood: take a log for the fire.",
