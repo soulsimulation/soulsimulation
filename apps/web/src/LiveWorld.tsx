@@ -28,7 +28,7 @@ import {AssetDownloads,trackAssetDownloads,type AssetDownloadProgress} from './A
 import {PLACE_SHOT_MINUTES,WorldPlacePreviews} from './WorldPlacePreviews.ts';
 import {constrainOfficeGuardCamera,officeGuardsFromPublication} from './WorldOfficeGuards.ts';
 import {recordedBody,admittedBodyUrl,groundPoses} from '../../../mars/viewer/app/engine-view/recorded-body.ts';
-import {WorldBodyModels} from './WorldBodyModels.ts';
+import {WorldBodyModels,peopleShown} from './WorldBodyModels.ts';
 import {conversationFrame} from './WorldConversationFrame.ts';
 import {WorldEyes,type EyesWhere} from './WorldEyes.ts';
 import {WorldHover,type HoverTarget} from './WorldHover.ts';
@@ -788,7 +788,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // frame); read by tools/speed/profile-arrival.mjs.
     void whenMarked('card-done').then(()=>{if(abort.signal.aborted)return;const out={atCard:renderer.info.programs?.length??0,later:null as number|null,checkShaderErrors:renderer.debug.checkShaderErrors};(window as unknown as {__arrivalPrograms?:typeof out}).__arrivalPrograms=out;setTimeout(()=>{if(!abort.signal.aborted)out.later=renderer.info.programs?.length??0;},10_000);});
     const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures, change: () => shotMode || reducedMotionQuery?.matches ? 0 : 0.4 });
-    const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
+    const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;if(quality.tier==='phone')bodyModels.atOnce=2;
+    // a phone's new world asks for the first person's body once its near world stands, behind the card; the others wait until the arrival is over
+    if(peopleLater&&newWorld)void whenMarked('entity-built').then(()=>{bodyModels.first=true;});
     let capturedPlatforms:readonly PlatformFloor[]|null=null;
     let currentPlatforms:{worldId:string;platforms:PlatformFloor[]}|null=null;
     if(oldViews())void fetch(apiPath('/v1/edge/platforms'),{signal:abort.signal}).then(r=>r.ok?r.json():null).then(meta=>{
@@ -1061,7 +1063,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const candidate = initialMotionHistory?.loading&&!past.current ? null : chunkAt(chunks, tick);
       // the people renderer: at once on desktops and old worlds (no frame until it is here), after the arrival on a phone's
       // new world (WorldLightPeople until then); a failed fetch is retried every 5 s
-      if(!peopleKit&&(!peopleLater||arrivalOver())&&now>=peopleKitRetryAt){peopleKitRetryAt=now+5000;void loadPeopleKit().catch(()=>{});}
+      if(!peopleKit&&(!peopleLater||bodyModels.first||arrivalOver())&&now>=peopleKitRetryAt){peopleKitRetryAt=now+5000;void loadPeopleKit().catch(()=>{});}
       const pick = candidate && ensureScene(candidate.chunk,!!past.current,now) && (peopleKit!==null||peopleLater) ? candidate : null;
       frameGap = !!pick && !pick.exact;
       if(!pick||past.current||!pick.exact||!entityLayer.active||people instanceof WorldLightPeople){
@@ -1123,7 +1125,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           people.setPlatformFloors(floors,base?.levels.find(l=>l.id===0)?.y??0);
           if(locationRegions!==take.finalState.regions){locationRegions=take.finalState.regions;depictedLocations=depictedWorldLocations(take.finalState.regions,base?.levels??[],(x,z,y)=>platformFloorOffset(floors,x,z,y,base?.levels.find(l=>l.id===0)?.y??0));}
           const beat=worldDepictionBeat(context.current.depictionBeatAt,s.conn.welcome?.worldId,take,depictedTick,past.current?'history':'live',pick.exact);
-          if(!eyes&&!shotMode){camera.updateMatrixWorld();bodyViewer.frustum.setFromProjectionMatrix(bodyViewerM.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));bodyViewer.eye.copy(camera.position);bodyViewer.followed=context.current.selected?s.conn.replica.souls.get(context.current.selected)?.entityId??null:null;people.setViewer(bodyViewer);bodyModels.viewer=bodyViewer;entityLayer.viewer=bodyViewer;viewerLive=true;}else{people.setViewer(null);entityLayer.viewer=null;viewerLive=false;}  // PERF-EDEN: far / off-screen bodies are posed at a lower rate
+          if(!eyes&&!shotMode){camera.updateMatrixWorld();bodyViewer.frustum.setFromProjectionMatrix(bodyViewerM.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));bodyViewer.eye.copy(camera.position);const onScreen=peopleShown(context.current.selected?s.conn.replica.souls.get(context.current.selected)?.entityId:null,context.current.cameraMode==='broadcast'?broadcast:null);bodyViewer.followed=onScreen[0]??null;people.setViewer(bodyViewer);bodyModels.viewer=bodyViewer;bodyModels.shown=onScreen;entityLayer.viewer=bodyViewer;viewerLive=true;}else{people.setViewer(null);entityLayer.viewer=null;viewerLive=false;}  // PERF-EDEN: far / off-screen bodies are posed at a lower rate
           const carryAtUs=Math.round(depictedTick*dt*1e6),carryPast=past.current?v2History()?.carry(carryAtUs):null;
           const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
