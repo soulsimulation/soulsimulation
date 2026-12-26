@@ -11,6 +11,7 @@ import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 // L1: the singular and plural light components share their pattern curves with pools and halos.
 import {defLights,flickers,lightPatternLevel,lightPhase} from '../WorldNightLights.ts';
 import { hasFlames } from '../fx/flames.ts';
+import { floatOf } from './afloat.ts';
 import { variantOf } from './material-variants.ts';
 import { pose, RouteCache, rand, seedOf, type BehaviorKind, type Plan, type Pose, type Surroundings, type V2 } from './creatures/behavior.ts';
 import { clearFor, giveWay, giveWayState, lookFor, peopleNear, peopleNow, setPeopleSource, type GiveWayState } from './creatures/give-way.ts';
@@ -621,6 +622,14 @@ export const AFLOAT = new Set<THREE.Object3D>();
 /** Phones: boats sway in place, no water survey. */
 let surveyFrame = -1;
 const onPhone = () => (globalThis as { __soulsQuality?: { tier?: string } }).__soulsQuality?.tier === 'phone';
+/** How far a boat that rests at height `y` lies in the water there: by its own hull (afloat.ts), never into the bed, and
+ *  not at all where the world has no water under it. */
+function draught(obj: THREE.Object3D, model: WorldModel | null, x: number, z: number, y: number): number {
+  const level = model && waterAt(model, x, z); if (!model || level === null) return 0;
+  const deep = level - model.terrain.peek(x, z); if (deep <= 0 || Math.abs(y - level) > 0.2) return 0;
+  return Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, deep);
+}
+
 /** Bob on the swell, roll and pitch; moored boats swing a little on their lines; free boats drift on a slow loop and
  *  turn with it. A pure function of world time and the entity's seed, like every motion here. */
 function boatStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldModel | null, t: number, base: { y: number; yaw: number }, phase: number, routed: boolean) {
@@ -634,7 +643,7 @@ function boatStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldMo
   const c = def.components, k = Math.max(0.5, Math.min(2, 3 / Math.max(1, b.size)));   // small boats move more
   const T = Math.PI * 2, bob = c.hover?.bob ?? 0.05, period = c.hover?.period ?? 3.4;
   const swell = Math.sin((t * T) / period + phase) + 0.35 * Math.sin((t * T) / (period * 2.3) + phase * 1.7);
-  obj.position.y = (routed ? obj.position.y : base.y + (c.hover?.height ?? 0)) + bob * swell;
+  obj.position.y = (routed ? obj.position.y : base.y + (c.hover?.height ?? 0)) + bob * swell - draught(obj, model, x0, z0, routed ? obj.position.y : base.y);
   obj.rotation.order = 'YXZ';
   const roll = (b.moored ? 0.05 : 0.035) * k, pitch = 0.018 * k;
   obj.rotation.z = roll * Math.sin((t * T) / (period * 1.27) + phase * 2.3) + (c.sway ? c.sway.amount * 0.3 * Math.sin((t * T) / c.sway.period + phase) : 0);
