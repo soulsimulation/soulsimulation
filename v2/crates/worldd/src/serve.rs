@@ -7657,18 +7657,6 @@ mod tests {
             hug.get("near_m").is_some() && hug.get("at").is_none(),
             "a hug is anywhere, within its reach"
         );
-        // #10932: what each role's members do is said beside it, and whether it touches another.
-        let makes = |kind: &str| {
-            let roles = one(kind).get("roles").and_then(Json::arr).unwrap();
-            (roles.iter())
-                .map(|r| r.get("moves").map(Json::to_json).unwrap_or_default())
-                .collect::<Vec<_>>()
-        };
-        let hugs = r#"[{"move":"hug","touches":true}]"#;
-        assert_eq!(makes("eden:hug"), [hugs, hugs]);
-        let dances = r#"[{"move":"dance"}]"#;
-        assert_eq!(makes("eden:dance_together"), [dances, dances]);
-        assert_eq!(makes("eden:follow"), ["", ""]);
         // #7534: its others stand in a ring sized by who joined, up to its link's 30.
         assert_eq!(one("eden:dance_together").get("asks"), Some(&Json::Int(30)));
         assert!(

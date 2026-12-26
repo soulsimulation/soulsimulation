@@ -620,6 +620,36 @@ async fn a_roles_own_movement_is_made_where_each_member_stands_and_full_hands_le
     drop(process);
 }
 
+/// #10932: what each role's members do is served beside the role, and whether it touches another: whoever is asked for a
+/// hug knows it for one before it says yes.
+#[test]
+fn a_served_activity_says_what_its_roles_do_and_what_touches() {
+    let entries: Vec<(String, json::Value)> = ["hug", "dance_together", "follow"]
+        .iter()
+        .map(|k| {
+            let path = content(&format!("together/{k}.json"));
+            let text = std::fs::read_to_string(path).unwrap();
+            (format!("eden:{k}"), json::parse(&text).unwrap())
+        })
+        .collect();
+    let kinds = worldd::activity_kinds::activity_kinds(&entries).unwrap();
+    let library = worldd::moves::library().unwrap();
+    let served = worldd::activity_kinds::served_activities(&entries, &kinds, &library);
+    let makes = |kind: &str| -> Vec<String> {
+        let mut rows = served.get("activities").unwrap().arr().unwrap().iter();
+        let row = rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(kind));
+        let roles = row.unwrap().get("roles").unwrap().arr().unwrap().iter();
+        roles
+            .map(|r| r.get("moves").map(json::Value::to_json).unwrap_or_default())
+            .collect()
+    };
+    let hugs = r#"[{"move":"hug","touches":true}]"#;
+    assert_eq!(makes("eden:hug"), [hugs, hugs]);
+    let dances = r#"[{"move":"dance"}]"#;
+    assert_eq!(makes("eden:dance_together"), [dances, dances]);
+    assert_eq!(makes("eden:follow"), ["", ""]);
+}
+
 /// #10932: a creator's greeting of several movements in order, for two who meet on open ground. Whoever is asked is told
 /// the whole list by the world before it says yes. Both make each at one moment, the next when the one before has ended
 /// for both, the clap and the creator's own where each stands, metres apart; then it is over. A list that cannot be made
