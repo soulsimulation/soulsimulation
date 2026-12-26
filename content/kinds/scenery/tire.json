@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [620, 420, 210]},
+  "looks": { "model": "look:tire" },
   "text": {
     "card": "A loose old tire on the ground.",
     "junk": "junk",
