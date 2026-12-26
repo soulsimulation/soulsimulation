@@ -10,14 +10,14 @@ import { rideFacts } from './src/v2-engine/seat-turns.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
-test('#8653: a kind\'s grip goes with its looks, with where a body stands, and no other point does', async () => {
+test('#8653, #10973: a kind\'s grip and its contacts go with its looks, with where a body stands, and no other point does', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
   const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
   (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
   type Points = Record<string, { role?: string }>;
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { points?: Points }>;
-  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand'));
+  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand' || x.role === 'contact'));
   let grips = 0;
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; points?: Points }; if (!looks[e.kind]) continue;
     assert.deepEqual(looks[e.kind].points ?? {}, kept(e.points), e.kind); grips += Object.values(e.points ?? {}).filter((x) => x.role === 'grip').length; }
@@ -116,6 +116,29 @@ test('past the ceiling the build also names the first phase files that grew sinc
   assert.throws(() => checkPhaseOne({ total: 2, modules }, 1), /Grown since main \(source bytes\): unknown/);
 });
 
+// #11008: the build kept the looks of things only, so a place put at a point (a bridge, a reed bed) stood as a box of its solids.
+test('#11008: every thing and place whose entry says how it looks reaches the page with that look, and none of them is a box', async () => {
+  const { kindDef } = await import('./src/v2-engine/creator-kinds.ts');
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  const { code } = (plugin.transform as (this: typeof context, code: string, id: string) => { code: string }).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const bounds = JSON.parse(code.match(/export const KIND_BOUNDS = (.*);/)![1]) as Record<string, number[]>;
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { looks: object }>, enc = new TextEncoder(), places: string[] = [];
+  for (const f of read) {
+    const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; owner?: string; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown[] } } };
+    if ((e.owner !== 'thing' && e.owner !== 'place') || !e.geometry?.bounds_mm || !e.looks?.shape?.shapes?.length) continue;
+    assert.ok(looks[e.kind] && bounds[e.kind], `${e.kind} says how it looks, and the page is not told`); // a look without its size is never read (take-parts.ts `define`)
+    const d = kindDef(`${e.kind}@1220${'a'.repeat(12)}`, enc.encode(JSON.stringify(looks[e.kind])));
+    assert.ok(d && !d.def.name.endsWith('-box'), `${e.kind} would stand as a box`);
+    if (e.owner !== 'place') continue;
+    places.push(e.kind);
+    const { shape, table } = e.looks as { shape: object; table?: unknown };
+    assert.deepEqual(looks[e.kind].looks, { shape, ...(table ? { table } : {}) }, `${e.kind}: with what its state shows (wildflowers once picked)`);
+  }
+  assert.ok(places.length >= 10, `${places.length} places`);
+});
+
 test('a kind whose entry names a look of its own is said with it: beside its shape, and to the workers (#10510)', () => {
   const emitted = new Map<string, string>(), context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   const of = (plugin: ReturnType<typeof kindBounds>, id: string) => { (plugin.configResolved as ((c: { command: string }) => void) | undefined)?.({ command: 'build' }); return (plugin.transform as unknown as (this: typeof context, code: string, id: string) => { code: string } | null).call(context, '', id); };
@@ -147,7 +170,5 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
     for (const [name, ask] of Object.entries(readers)) if (JSON.stringify(ask(e)) !== JSON.stringify(ask(copy))) (lost[name] ??= []).push(e.kind); }
-  // Known gaps, not mended here: the copy has no contact points and no forms (which say what a set strikes).
-  delete lost.contacts;
-  assert.deepEqual(lost, { strikes: ['eden:wind_chime'] });
+  assert.deepEqual(lost, {});
 });
