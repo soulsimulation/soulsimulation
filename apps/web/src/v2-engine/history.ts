@@ -19,6 +19,7 @@ import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts
 import { once } from './history-keep.ts';
 import { groundTime } from './ground-time.ts';
 import type { GroundPast, GroundSpan } from './ground-versions.ts';
+import { loadAlone } from '../quietly.ts';
 
 /** The world's history export, from the page's config: the route's `v2History`, else beside the stream's `views/`. */
 export function historyBase(stream: string, config: unknown): string | null {
@@ -165,7 +166,7 @@ export class V2History {
     if (!savesData()) this.post({ seq: 0, at: await this.start(at - LEAD_US, now), now, ahead: 'newest' });
   }
   /** The code only the past needs, loaded together: with the time panel (`prepare`), else at the first past window. */
-  private readonly code = once(() => Promise.all([import('./history-feed.ts'), import('./past-activities.ts'), import('./ground-versions.ts'), import('./things-then.ts')]));
+  private readonly code = once(() => Promise.all([loadAlone(() => import('./history-feed.ts')), loadAlone(() => import('./past-activities.ts')), loadAlone(() => import('./ground-versions.ts')), loadAlone(() => import('./things-then.ts'))]));
 
   /** The recorded chunks from take tick `from` to `to`, at most `limit`, as the old server's `/v1/takes` gives them.
    *  `nowTick` is the world's tick now, as the page has it (its live head); unknown, the window's end, which is then

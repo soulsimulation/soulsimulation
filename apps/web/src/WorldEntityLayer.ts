@@ -83,6 +83,7 @@ import type { GroundHost, GroundMaker } from './ground-maker.ts';
 import type { Colourer, FarGround } from './FarGround.ts';
 import { COLOURS_LATE_MS, LAND_BEYOND_M, blocksOf, landIn, landOfTiles, largeGround } from './ground-size.ts';
 import { landBeyond } from './land-beyond.ts';
+import { loadAlone } from './quietly.ts';
 /** #6812: a thing's yaw axis. */
 const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
@@ -130,7 +131,7 @@ const EVERY = { has: () => true };
 const LAND_FIRST_MS = 1500;
 /** #10191: the simple ground's own file, which only a large world's page loads; null where it does not come (the ground is
  *  then drawn whole, and the next change of the ground asks again). */
-export async function loadFarGround() { return farGround ??= await import('./FarGround.ts').catch(() => null); }
+export async function loadFarGround() { return farGround ??= await loadAlone(() => import('./FarGround.ts')).catch(() => null); }
 
 const NONE: ReadonlySet<string> = new Set();
 export class WorldEntityLayer {
@@ -1959,7 +1960,7 @@ export class WorldEntityLayer {
     this.followWaters(); this.followForm(us !== null);
     if (!this.groundShown) return;
     if (this.groundMaker) this.groundMaker.step(us);
-    else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; import('./ground-maker.ts').then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
+    else if ((us !== null || groundTime.named) && !this.groundAsked) { this.groundAsked = true; loadAlone(() => import('./ground-maker.ts')).then((m) => { this.groundMaker = new m.GroundMaker(this as unknown as GroundHost); }, () => setTimeout(() => { this.groundAsked = false; }, 5000)); }
   }
   /** The bounds taken last, the ground that is waited for, and whether the page looks back (`followForm`). */
   private boxTaken: number[] | null = null;
