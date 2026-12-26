@@ -21,7 +21,7 @@ export type OwnDrawing = { us: number; loop: boolean; seated: boolean; keys?: re
 export const OWN_LIMITS = {
   us: [500_000, 60_000_000], keys: 64, key_gap_us: 100_000, hand_mm: 700,
   values: { feet_mm: [0, 320], hop_mm: [0, 320], lean_mrad: [-60, 550], look_mrad: [-200, 450], side_mrad: [-280, 280] },
-  clips: ['Celebration', 'Crouch_Idle_Loop', 'Dance_Loop', 'Fixing_Kneeling', 'Idle_FoldArms_Loop', 'Idle_LookAround_Loop', 'Idle_No_Loop',
+  clips: ['Crouch_Idle_Loop', 'Dance_Loop', 'Fixing_Kneeling', 'Idle_FoldArms_Loop', 'Idle_LookAround_Loop', 'Idle_No_Loop',
     'Idle_Tired_Loop', 'Wave', 'Yes'],
 } as const;
 const VALUES = Object.entries(OWN_LIMITS.values) as [keyof typeof OWN_LIMITS.values, readonly [number, number]][];
