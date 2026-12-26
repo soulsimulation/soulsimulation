@@ -78,8 +78,9 @@ Passing a step is no permission to run in anybody's world. If the answer is no, 
 goes on with yours. A change that needs more than its folder is not refused for that: it is an engine change, and goes
 the way above. What would change the physics (another gravity, walking through things, a walk faster than today's 4 m/s)
 goes to the project owner, each by itself, with the reader's opinion: which rule of the engine it leaves, and what a
-player there would notice. An accepted add-on is held to the engine's tests from then on. One that breaks, and that
-nobody mends, is taken out of the next release and named there.
+player there would notice. The limit of 4 m/s stays: a hand-in that wants more is answered "say why in an issue". An
+accepted add-on is held to the engine's tests from then on. One that breaks, and that nobody mends, is taken out of the
+next release and named there.
 
 ## Making the change
 
