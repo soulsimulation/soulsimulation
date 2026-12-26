@@ -38,7 +38,7 @@ test('#11010: a stream reader that is starting is let start first, a bounded tim
   const got: string[] = [], turn = async () => { for (let i = 0; i < 4; i++) await null; };
   let runs = () => {};
   mountRoot(() => got.push('runs'), page('interactive', ROOT).doc, () => new Promise((y) => { runs = y; }));
-  await turn(); assert.deepEqual(got, [], 'not before the worker runs');
+  await turn(); assert.equal(got.length, 0, 'not before the worker runs');
   runs(); await turn(); assert.deepEqual(got, ['runs'], 'at once when it does');
   t.mock.timers.tick(READER_WAIT_MS); assert.deepEqual(got, ['runs'], 'and never again');
   mountRoot(() => got.push('never'), page('interactive', ROOT).doc, () => new Promise(() => {}));
