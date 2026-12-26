@@ -46,7 +46,7 @@ export type DirectorInput = {
   landmarks: readonly Landmark[];
   /** DIRECTOR2: entity id → when it arrived in the world (WorldDirector fills this from what it has seen). */
   arrivals?: ReadonlyMap<string, number>;
-  /** #10979: Souls whose figure had to be waited for: one of them who can be filmed at last is no arrival. */
+  /** #10979: Souls there as the page opened, whose figures may come later: one of them who can be filmed at last is no arrival. */
   waited?: ReadonlySet<string>;
   /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
   daylight?: number | null;

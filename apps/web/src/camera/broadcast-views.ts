@@ -13,7 +13,7 @@
 // view keeps its id while its Souls mill about. Pure logic over plain data; its own lazy chunk (WorldBroadcast loads it).
 import { makeMove, type MoveType, type TourView } from '../WorldTour.ts';
 import { entityArrivalPose } from '../entity-arrival.ts';
-import { placeBox, placesOf } from './places.ts';
+import { cellOf, peopled, placeBox, settle, type Box, type Settlement } from './places.ts';
 
 export type ViewKind = 'named' | 'area' | 'world';
 /** `rank`: the night order, 0 lit, 1 the rest, 2 water and open ground. */
@@ -136,10 +136,14 @@ export function worldOrbit(bounds: readonly [number, number, number, number] | n
 /** The largest built places (BUILT_MIN or more things together, `clusters` over them), up to BUILT_MOST, each framed
  *  as world-env.ts frames a named landmark (back 1.9 × its size + 6 m, up 0.38 of that), from the first side round from
  *  the south-west whose moves keep the sun out of the lens. Ids `built:<cell>`. */
-export function builtPlaces(things: readonly { p: readonly number[]; top: number }[], sun: readonly number[] | null): FoundView[] {
+export const builtPlaces = (things: readonly { p: readonly number[]; top: number }[], sun: readonly number[] | null): FoundView[] => framed(builtSpots(things), sun);
+type BuiltSpot = { cl: Cluster; top: number };
+/** The largest built places and how high each stands, before the sun has a say (#10979: kept while nothing is built). */
+const builtSpots = (things: readonly { p: readonly number[]; top: number }[]): BuiltSpot[] => clusters(things, BUILT_MIN, BUILT_CELL).sort((a, b) => b.n - a.n).slice(0, BUILT_MOST)
+  .map(cl => ({ cl, top: things.reduce((m, t) => Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= cl.r + 1e-6 ? Math.max(m, t.top - cl.c[1]) : m, 2) }));
+function framed(spots: readonly BuiltSpot[], sun: readonly number[] | null): FoundView[] {
   const out: FoundView[] = [];
-  for (const cl of clusters(things, BUILT_MIN, BUILT_CELL).sort((a, b) => b.n - a.n).slice(0, BUILT_MOST)) {
-    const top = Math.max(...things.filter(t => Math.hypot(t.p[0] - cl.c[0], t.p[2] - cl.c[2]) <= cl.r + 1e-6).map(t => t.top - cl.c[1]), 2);
+  for (const { cl, top } of spots) {
     const size = Math.max(2 * cl.r, top), dist = Math.max(10, Math.min(70, size * 1.9 + 6)), ty = cl.c[1] + Math.min(top, 8) * .45;
     for (let k = 0; k < 8; k++) {
       const a = Math.atan2(1.1, -.9) + (k * Math.PI) / 4;
@@ -155,16 +159,30 @@ export function builtPlaces(things: readonly { p: readonly number[]; top: number
  *  heart and its largest built places, the settlement with more Souls or more light first. */
 export const PLACES_MOST = 3;
 function worldViews(i: ViewsIn): FoundView[] {
-  const things = i.things ?? [], ground = i.ground ?? (() => null), at = (p: readonly number[]) => ({ x: p[0], z: p[2] });
-  const cell = (x: number, z: number) => `${Math.floor(x / LIT_NEAR)},${Math.floor(z / LIT_NEAR)}`, lit = new Set<string>();
-  for (const l of i.lights ?? []) for (const x of [-.5, .5]) for (const z of [-.5, .5]) lit.add(cell(l[0] + x * LIT_NEAR, l[2] + z * LIT_NEAR));
-  const spots = things.map(t => ({ ...at(t.p), lit: lit.has(cell(t.p[0], t.p[2])) }));
-  const places = placesOf(spots, i.bodies.map(b => at(b.p)));
-  if (places.length < 2) return [worldOrbit(i.bounds && placeBox([...i.bounds], spots), i.built, ground, i.sun), ...builtPlaces(things, i.sun)];
-  return places.slice(0, PLACES_MOST).flatMap(pl => {
+  const ground = i.ground ?? (() => null), at = (p: readonly number[]) => ({ x: p[0], z: p[2] }), w = settled(i.things ?? [], i.lights ?? [], i.bounds);
+  if (w.places.length < 2) return [worldOrbit(w.box, i.built, ground, i.sun), ...framed(w.built[0], i.sun)];
+  return peopled(w.places, i.bodies.map(b => at(b.p))).slice(0, PLACES_MOST).flatMap(pl => {
     const box = [pl.box[0] - 10, pl.box[1] - 10, pl.box[2] + 10, pl.box[3] + 10] as const;
-    return [{ ...worldOrbit(box, pl.things.length, ground, i.sun), id: `world:overview:${pl.cell}`, rank: pl.lit ? 0 : 2 }, ...builtPlaces(pl.things.map(k => things[k]), i.sun).slice(0, 2)];
+    return [{ ...worldOrbit(box, pl.things.length, ground, i.sun), id: `world:overview:${pl.cell}`, rank: pl.lit ? 0 : 2 }, ...framed(w.built[w.places.findIndex(p => p.cell === pl.cell)].slice(0, 2), i.sun)];
   });
+}
+type Settled = { key: string; places: Settlement[]; built: BuiltSpot[][]; box: ViewsIn['bounds'] };
+let last: Settled | null = null;
+/** The settlements of what is built, each with its built places (one settlement or none: the world's), and the box of the
+ *  world's own overview. The views are looked for once a second, so this is worked out once for each state of the built
+ *  things and the lamps that stand, and kept until one is built, moved or removed. */
+function settled(things: NonNullable<ViewsIn['things']>, lights: NonNullable<ViewsIn['lights']>, bounds: ViewsIn['bounds']): Settled {
+  let a = things.length, b = lights.length;
+  const mix = (v: number) => { const n = Math.round(v * 100) | 0; a = Math.imul(a ^ n, 0x01000193); b = Math.imul(b + n, 0x5bd1e995) ^ (b >>> 13); };
+  for (const t of things) { mix(t.p[0]); mix(t.p[1]); mix(t.p[2]); mix(t.top); }
+  // (a lamp in a hand goes where its Soul goes: none of the place's)
+  for (const l of lights) if ((l as readonly unknown[])[3] !== 'portable') { mix(l[0]); mix(l[2]); }
+  const key = `${things.length} ${a} ${b} ${bounds?.join()}`;
+  if (last?.key === key) return last;
+  const cell = (x: number, z: number) => cellOf(x, z, LIT_NEAR), lit = new Set<number>();
+  for (const l of lights) if ((l as readonly unknown[])[3] !== 'portable') for (const x of [-.5, .5]) for (const z of [-.5, .5]) lit.add(cell(l[0] + x * LIT_NEAR, l[2] + z * LIT_NEAR));
+  const spots = things.map(t => ({ x: t.p[0], z: t.p[2], lit: lit.size > 0 && lit.has(cell(t.p[0], t.p[2])) })), places = settle(spots);
+  return last = { key, places, built: places.length < 2 ? [builtSpots(things)] : places.map(p => builtSpots(p.things.map(k => things[k]))), box: bounds && (places.length < 2 ? placeBox([...bounds] as Box, spots, 10, places) : bounds) };
 }
 /** A thing with a light about this near (m) is lit by it. */
 const LIT_NEAR = 12;

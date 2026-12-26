@@ -68,3 +68,30 @@ test('Souls who stand apart on open ground are no view; those of them who are to
   const c = clusters(apart)[0]; assert.deepEqual(areas(apart, { things: [{ p: [c.c[0] + 5, 0, c.c[2]], top: 4 }] }), [aerial(c, .1, null)]);
   assert.ok(!astray(together));
 });
+
+const village = (x: number, z: number, n: number, r: number): Spot[] => Array.from({ length: n }, (_, k) => ({ x: x + Math.cos(k * 2 * Math.PI / n) * r, z: z + Math.sin(k * 2 * Math.PI / n) * r }));
+const around = (spots: readonly Spot[]): Box => [Math.min(...spots.map(s => s.x)) - 10, Math.min(...spots.map(s => s.z)) - 10, Math.max(...spots.map(s => s.x)) + 10, Math.max(...spots.map(s => s.z)) + 10];
+const row = (from: number, to: number, step: number): Spot[] => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, k) => ({ x: from + k * step, z: 3 }));
+
+test('one village round a wide green is shown whole, alone or as one of two', () => {
+  for (const r of [50, 65, 80]) { const v = village(0, 0, 20, r); assert.deepEqual(placeBox(around(v), v), around(v), `${r}`);
+    const two = [...v, ...village(900, 0, 24, 20)]; assert.equal(placesOf(two).length, 2); assert.ok(placesOf(two).some(p => Math.abs(p.box[2] - p.box[0] - 2 * r) < 3), 'whole'); }
+  const far = [...village(0, 0, 20, 50), { x: 1500, z: 0 }], box = placeBox(around(far), far); assert.ok(Math.abs(middle(box)[0]) < 5 && box[2] - box[0] > 90, 'a lone thing far off: the village, whole');
+});
+
+test('poles every 50 m between two towns join nothing; two hamlets are two places', () => {
+  const towns = [...village(0, 0, 12, 25), ...village(1000, 0, 14, 25)];
+  assert.equal(placesOf([...towns, ...row(50, 950, 50)]).length, 2); assert.equal(placesOf(row(0, 1000, 50)).length, 0);
+  const hamlets = [...village(0, 0, 6, 18), ...village(600, 40, 6, 18)]; assert.equal(placesOf(hamlets).length, 2);
+  assert.ok(!bareAt(hamlets, ...middle(placeBox(around(hamlets), hamlets)), 20));
+});
+
+test('what is built is looked at once for each state of it, however often the views are looked for', () => {
+  const w = world('mars-bombay-beach'); let read = 0;
+  const seen = things(w.spots).map(t => { const x = t.p[0]; return { ...t, p: Object.defineProperty([...t.p], 0, { get: () => { read++; return x; } }) as number[] }; });
+  const reads = (more: Partial<ViewsIn> = {}) => { read = 0; const v = viewsFor(look(w, { things: seen, ...more })); return [read, v] as const; };
+  const [first, a] = reads(), [again, b] = reads({ bodies: [at(0, 0)] });
+  assert.ok(first > 4 * seen.length); assert.equal(again, seen.length, 'read once, to see that nothing changed'); assert.equal(a.length, b.length);
+  // one house more: the new state
+  const [, c] = reads({ things: [...seen, ...things(village(3000, 0, 8, 15))] }); assert.equal(c.filter(v => v.label === 'Overview').length, 3);
+});
