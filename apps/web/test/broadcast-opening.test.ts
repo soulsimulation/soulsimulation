@@ -110,8 +110,8 @@ test('the director is told who was there as the page opened, and not of who came
 
 test('by day, nobody awake: a sleeper at once and now and then; an awake Soul whose figure still loads is somebody awake (#11099)', async () => {
   const far = [{ ...hall[0], p: [-170, 12, 30] as [number, number, number], target: [-200, 2, 0] as [number, number, number] }, { ...hall[0], id: 'god:barn', p: [-170, 12, 90] as [number, number, number], target: [-200, 2, 60] as [number, number, number] }];
-  const p = await page(['a', 'b'], () => ({ views: far, daylight: .8 }), 'sleep'), seen = filmed(p, 0, 120);
+  const p = await page(['a', 'b'], () => ({ views: far, daylight: .8, asleep: () => new Set(['a', 'b']) }), 'sleep'), seen = filmed(p, 0, 120);
   assert.ok(seen[0], seen.join()); assert.ok(seen.includes('') && seen.filter(Boolean).length >= 2, seen.join());
-  let late = new Set(['b']); const q = await page(['a', 'b'], () => ({ views: far, daylight: .8, undrawn: () => late }), 'sleep', { b: 'idle' });
+  let late = new Set(['b']); const q = await page(['a', 'b'], () => ({ views: far, daylight: .8, undrawn: () => late, asleep: () => new Set(['a']) }), 'sleep', { b: 'idle' });
   assert.deepEqual(filmed(q, 0, 4), [''], 'not the sleeper: b is awake'); late = new Set(); filmed(q, 4, 11); assert.equal(q.inner.choice?.focus, 'b', 'b, once its figure is there');
 });
