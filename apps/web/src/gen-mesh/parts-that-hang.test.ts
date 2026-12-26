@@ -12,6 +12,7 @@ import { hanging } from './parts-that-hang.ts';
 
 const BELONGS: Record<string, string> = {
   'rides/cable_car.json': 'its towers, cable and upper station follow the hill the ride is laid on, and stand on it there; here the ground is flat',
+  'celebration/toast.json': 'the cork flies from the bottle as it is opened',
 };
 const KINDS = fileURLToPath(new URL('../../../../content/kinds/', import.meta.url));
 const entry = (file: string): unknown => JSON.parse(readFileSync(KINDS + file, 'utf8'));
@@ -22,7 +23,7 @@ test('every kind of the library is one the page draws, with no part in the air i
     const e = entry(file), def = defOf(e); if (!def) continue; drawn++;
     const taken = kitArgs.safeParse(def.make.args); if (!taken.success) refused.push(`${file}, ${taken.error.issues[0].path.join('.')}: ${taken.error.issues[0].message}`);
     for (const { label, state } of framesOf(e)) {
-      const [h] = hanging(def.make.args, state); if (!h || found[file]) continue;
+      const [h] = hanging(def.make.args, state, def); if (!h || found[file]) continue;
       const names = h.parts.map((i) => { const s = def.make.args.shapes[i]; return `${i} (${s.kind}${s.tint ? ' ' + s.tint : ''})`; });
       found[file] = `${label}: shapes ${names.join(', ')} hang ${Math.round(h.above * 1000)} mm up, ${Math.round(h.gap * 1000)} mm from what stands`;
     }
