@@ -6232,6 +6232,7 @@ impl Engine {
                 let ends = (2, [front, back]);
                 let got =
                     self.hand_down((tree, b), (plan, slot), &goes, ends, (&who, members), now);
+                hand_down::say_once(format!("plan slot {slot} {} free {:?} -> {:?}", show(part), free.iter().map(|m| show(m.body)).collect::<Vec<_>>(), got.as_ref().map(|p| p.iter().map(|(n, p, _)| (show(*n), [p.x / 1000, p.y / 1000, p.z / 1000])).collect::<Vec<_>>())));
                 let places = got.map_err(|in_way| match in_way {
                     Some(who) => part_blocked(tree, &self.closed, who, part, "handed down"),
                     None => refusal(
