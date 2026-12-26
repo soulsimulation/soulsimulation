@@ -9550,7 +9550,7 @@ fn i9142_an_outer_place_of_an_upper_row_is_waited_for() {
     assert_eq!(awaited(&e, &ready), [0; 0], "nothing is handed up");
     for n in 1..=6 {
         e.hand_up_plans.next_pass();
-        assert!(e.hand_up_plans.made((ground, n), (1, 0)));
+        assert!(e.hand_up_plans.made((ground, n), (&[1], 0)));
     }
     assert_eq!(awaited(&e, &ready), [1, 2, 4, 5]);
     ready.remove(&3);
