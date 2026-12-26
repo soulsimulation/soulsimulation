@@ -413,6 +413,11 @@ export function kindBounds(): Plugin {
         // #8371: what the kind is as ground cover (a thing or a place), as the world publishes it with the kind
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
         if (typeof e.kind === 'string' && (g?.cover === 'plants' || g?.cover === 'ground')) cover[e.kind] = { cover: g.cover, ...(Array.isArray(g.palettes) ? { palettes: g.palettes.map(String) } : {}) };
+        // #11008: a place with a shape of its own (a bridge, a reed bed) is drawn as it where a creator puts it at a point
+        if (e.owner === 'place' && typeof e.kind === 'string' && Array.isArray(e.geometry?.bounds_mm) && Array.isArray(e.looks?.shape?.shapes)) {
+          out[e.kind] = e.geometry.bounds_mm as number[];
+          looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape } };
+        }
         if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
         const line = kindCard(e);
         if (line) cards[e.kind] = line;
