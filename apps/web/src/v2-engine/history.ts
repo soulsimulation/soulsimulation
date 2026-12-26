@@ -189,7 +189,10 @@ export class V2History {
       before = s;
       const span = this.grounds.get(s); if (span) spans.push({ at: s.timeline?.from ?? s.start, span });
       first = false;
-      for (let t = Math.max(s.timeline?.transitions.at(-1)?.at ?? s.start, s.gestures?.at(-1)?.at ?? 0) + STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
+      // The quiet is played from the last of these steps before the window: the bridge makes every second it is moved on over, and
+      // the bundle that holds the moment may be long over (a still stretch, or an hour kept as its first minute, #10378)
+      const quiet = Math.max(s.timeline?.transitions.at(-1)?.at ?? s.start, s.gestures?.at(-1)?.at ?? 0), over = Math.max(1, Math.floor((from * TICK_US - quiet) / STEP_US));
+      for (let t = quiet + over * STEP_US; t < until + STEP_US && got.size < limit; t += STEP_US) {
         bridge.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: Math.min(t, until) } });
         take();
       }
