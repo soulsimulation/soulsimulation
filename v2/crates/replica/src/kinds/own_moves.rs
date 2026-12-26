@@ -27,6 +27,8 @@ use super::defined::{Defined, defined_named};
 
 const RULES: &str = include_str!("../../../../../content/own-moves.json");
 const CLASSES: [&str; 4] = ["locomotion", "manipulator", "gaze", "voice"];
+/// In a key, in place of a hand's numbers: it is at the point of the thing that the step names (#11060).
+const POINT: &str = "point";
 /// The section's name.
 pub const SECTION: &str = "moves";
 
@@ -340,6 +342,8 @@ fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
     }
     let gap = |a: i128, b: i128| (b - a) * us >= r.key_gap_us * 1000;
     let (mut first, mut before, mut shape) = (0, None, None);
+    // The hand at the point, and its first and last key there.
+    let mut touch: Option<(usize, usize, usize)> = None;
     for (i, key) in keys.iter().enumerate() {
         let at = format!("{p}.keys.{i}");
         let (permille, has) = key_of(&at, key, m)?;
@@ -360,6 +364,17 @@ fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
             ));
         }
         shape = Some(has);
+        for hand in at_point(key) {
+            touch = match touch {
+                None => Some((hand, i, i)),
+                Some((h, from, to)) if h == hand && to + 1 == i => Some((h, from, i)),
+                Some(_) => {
+                    return Err(format!(
+                        "{at}.hands: one hand goes to the point, once: the keys that say \"{POINT}\" are next to each other, for the same hand"
+                    ));
+                }
+            };
+        }
     }
     if d.get("loop") == Some(&Json::Bool(true))
         && keys.len() > 1
@@ -370,7 +385,58 @@ fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
             r.key_gap_us
         ));
     }
+    match touch {
+        Some((_, from, to)) => touching(p, m, us, keys, (from, to)),
+        None => Ok(()),
+    }
+}
+
+/// The hands of a key that are at the point of the thing: their places in `[left, right]`.
+fn at_point(key: &Json) -> impl Iterator<Item = usize> + '_ {
+    let hands = key.get("hands").and_then(Json::arr).unwrap_or(&[]);
+    (hands.iter().enumerate()).filter_map(|(i, h)| (h.str() == Some(POINT)).then_some(i))
+}
+
+/// A movement whose hand is at the point of the thing from key `from` to key `to` (#11060): it comes from a key and goes
+/// on to one, once, and is there at the very moment the world has its contact, the end of `start_up_us`.
+fn touching(
+    p: &str,
+    m: &Json,
+    us: i128,
+    keys: &[Json],
+    (from, to): (usize, usize),
+) -> Result<(), String> {
+    if m.get("effector").and_then(Json::str) != Some("hand") {
+        return Err(format!(
+            "{p}.keys.{from}.hands: a movement to a point reaches with the hand: \"effector\": \"hand\""
+        ));
+    }
+    if m.get("draw").and_then(|d| d.get("loop")) == Some(&Json::Bool(true)) {
+        return Err(format!(
+            "{p}.loop: a movement to a point goes there once; what repeats it is the step"
+        ));
+    }
+    if from == 0 || to + 1 == keys.len() {
+        return Err(format!(
+            "{p}.keys: the hand comes to the point from a key before it and goes on to one after it"
+        ));
+    }
+    let start = m.get("phases").and_then(|v| v.get("start_up_us"));
+    let start = whole(start, 1, us).unwrap_or(0);
+    let said = whole(keys[from].get("at_permille"), 0, 1000).unwrap_or(0);
+    if (said * us - start * 1000).abs() * 2 > us {
+        return Err(format!(
+            "{p}.keys.{from}.at_permille: the hand is at the point when start_up_us ends, at {}, not at {said}",
+            (start * 2000 + us) / (us * 2)
+        ));
+    }
     Ok(())
+}
+
+/// Whether movement `m` goes to a point of the thing.
+fn to_point(m: &Json) -> bool {
+    let keys = m.get("draw").and_then(|d| d.get("keys")).and_then(Json::arr);
+    keys.is_some_and(|k| k.iter().any(|k| at_point(k).next().is_some()))
 }
 
 /// One key checked by itself: when it is, and which hands have a place in it.
@@ -391,11 +457,11 @@ fn key_of(at: &str, key: &Json, m: &Json) -> Result<(i128, [bool; 2]), String> {
     };
     // Far past any arm, so that the squares below stay small.
     let mm = |v: &Json| whole(Some(v), -1_000_000, 1_000_000);
-    // A place on its own body (#11059) is no way from the shoulder: within any arm, so 0 here.
+    // A place on its own body (#11059) or the thing's point is no way from the shoulder: 0 here.
     let place = |v: &Json| -> Option<Option<[i128; 3]>> {
         match v {
             Json::Null => Some(None),
-            Json::Str(s) if r.places.contains(s) => Some(Some([0; 3])),
+            Json::Str(s) if s == POINT || r.places.contains(s) => Some(Some([0; 3])),
             Json::Arr(a) => match a.as_slice() {
                 [x, y, z] => Some(Some([mm(x)?, mm(y)?, mm(z)?])),
                 _ => None,
@@ -413,7 +479,7 @@ fn key_of(at: &str, key: &Json, m: &Json) -> Result<(i128, [bool; 2]), String> {
     };
     let Some(hands) = hands else {
         return Err(format!(
-            "{at}.hands: null, or [left, right], each null, or [forward, outward, up] in whole millimetres from its shoulder, or a place on its own body: {}",
+            "{at}.hands: null, or [left, right], each null, or [forward, outward, up] in whole millimetres from its shoulder, or a place on its own body: {}, or \"{POINT}\" of the thing",
             r.places.join(", ")
         ));
     };
@@ -585,6 +651,12 @@ pub fn check(entry: &Json) -> Result<(), String> {
                 nearest(n, &names)
             ));
         }
+        let goes = own.iter().any(|(o, m)| *o == n && to_point(m));
+        if role && goes {
+            return Err(format!(
+                "{at}.move: this movement goes to a point, and only a step names one, with \"at\""
+            ));
+        }
         if role {
             continue;
         }
@@ -593,7 +665,12 @@ pub fn check(entry: &Json) -> Result<(), String> {
                 "{at}.move: only a move step is made with a movement of a world's own"
             ));
         }
-        if of.get("at").is_some() {
+        if goes && of.get("at").is_none() {
+            return Err(format!(
+                "{at}.at: this movement goes to a point of the thing: name it"
+            ));
+        }
+        if of.get("at").is_some() && !goes {
             return Err(format!(
                 "{at}.at: a movement of a world's own is made where the body stands; leave \"at\" out, or make a common one there (touch, press, stroke)"
             ));
@@ -620,6 +697,15 @@ pub fn fits(entry: &Json, all: &[Arc<Defined>]) -> Result<(), (&'static str, Str
         let there = all.iter().find(|d| d.full == full);
         let whole = format!("{full}/{name}");
         if there.is_some_and(|d| d.moves.iter().any(|m| m.name.as_str() == whole)) {
+            let moves = there.and_then(|d| d.entry.get(SECTION));
+            if moves.and_then(|t| t.get(&name)).is_some_and(to_point) {
+                return Err((
+                    "kind.invalid",
+                    format!(
+                        "{at}: \"{name}\" of {full} goes to a point of that kind's own thing; write one of this kind's own"
+                    ),
+                ));
+            }
             continue;
         }
         let own: Vec<&str> = there
