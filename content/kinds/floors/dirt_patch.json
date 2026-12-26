@@ -4,6 +4,6 @@
   "owner": "place",
   "ground": {"cover": "ground", "palettes": ["dust"]},
   "geometry": {"bounds_mm":[20000,100,20000]},
-  "text": {"card":"A patch of bare, dusty earth on the ground.","ground":"ground","dirt":"dirt"},
-  "card": {"text":"card","category":"ground","synonyms":["dirt"]}
+  "text": {"card": "A patch of bare, dusty earth on the ground.", "earth": "earth", "soil": "soil", "bare_ground": "bare ground","ground":"ground","dirt":"dirt"},
+  "card": {"text":"card","category":"ground","synonyms":["dirt", "earth", "soil", "bare_ground"]}
 }

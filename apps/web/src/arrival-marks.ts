@@ -18,6 +18,11 @@ export function arrivalOver(fallbackMs = 20_000): boolean {
   if (marked.has('card-done') || marked.has('first-live-frame')) return true;
   try { return performance.now() > fallbackMs; } catch { return true; }
 }
+/** Whether its card is gone (or `fallbackMs` passed): a page can be live for seconds behind it. */
+export function cardGone(fallbackMs = 20_000): boolean {
+  if (marked.has('card-done')) return true;
+  try { return performance.now() > fallbackMs; } catch { return true; }
+}
 /** Whether this page's first live frame is drawn (or `fallbackMs` passed, for pages that never draw one, e.g. a shot or a
  *  stream that never answers). Work that would compete with the Live pill's own last steps (the entity layer's fill:
  *  its terrain refinement and far things, ~3.7 s of a 4x phone's main thread) waits for this, not for the card. */

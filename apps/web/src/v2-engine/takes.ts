@@ -41,6 +41,8 @@ export type Body = {
   node?: string;
   /** The public Soul id the page lists. */
   soul: string;
+  /** Nobody's: the world has it as a thing, no Soul has it for its body. It is drawn, and Broadcast films nobody in it. */
+  empty?: true;
   name: string;
   /** In time order. */
   samples: WorldSample[];
@@ -774,7 +776,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       id: b.entity, def: 'human', kind: 'human', label: b.name, ...(b.look ? { body: b.look } : {}),
       pose: { p: [p[0] / POS_Q, p[1] / POS_Q, p[2] / POS_Q], yaw: heading },
       provenance: { origin: 'simulation', confidence: 'hypothetical' },
-      human: { activity: activity || 'idle', level: 0, soul: b.soul, ...(speedQ !== null && speedQ >= 0 ? { speed: speedQ / SPEED_Q } : {}),
+      human: { activity: activity || 'idle', level: 0, soul: b.soul, ...(b.empty ? { empty: true } : {}), ...(speedQ !== null && speedQ >= 0 ? { speed: speedQ / SPEED_Q } : {}),
         ...(seatH ? { seatHeight: seatH } : {}), ...(prop ? { prop } : {}), ...(on ? { on } : {}) },
     };
   }

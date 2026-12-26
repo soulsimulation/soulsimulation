@@ -14,9 +14,11 @@ export type Approval = { id: string; worldId: string; agentLabel: string; name: 
 /** #2245 (`account-grant/1`, #2242): an agent asks to log in to the account, or to retire one of its Souls. */
 // #2258: a request has no expiry (`expired` is only an older world's); `ended` says who ended a cancelled one.
 export type AccountRequest = { id: string; kind: 'login' | 'retire'; status: 'pending' | 'ready' | 'cancelled' | 'expired'; agentLabel: string; device: { name: string };
-  soul: { id: string; name: string } | null; confirm: string; createdAt: number; inWindow: boolean; ended?: 'refused' | 'cancelled' | 'replaced' };
+  soul: { id: string; name: string } | null; confirm: string; createdAt: number; inWindow: boolean; ended?: 'refused' | 'cancelled' | 'replaced';
+  /** A login that asks to act for this account as an operator of the site, and for nothing else. */
+  operator?: boolean };
 /** One live account login (grant) of this account. */
-export type ConnectedAgent = { id: string; agentLabel: string; device: { name: string }; createdAt: number; lastUsedAt: number | null };
+export type ConnectedAgent = { id: string; agentLabel: string; device: { name: string }; createdAt: number; lastUsedAt: number | null; operator?: boolean };
 /** An error answer: the server's `{ok:false, code, message}`, or the contract's `{error:{code, message}}`. */
 type ErrorBody = { code?: string; message?: string; error?: { code?: string; message?: string } };
 const errorMessage = (d: ErrorBody) => d.error?.message ?? d.message;
@@ -70,10 +72,11 @@ export function validRequest(value: unknown, id: string): value is AccountReques
     && typeof q.agentLabel === 'string' && typeof q.device?.name === 'string' && typeof q.confirm === 'string'
     && (q.kind === 'login' || (typeof q.soul?.id === 'string' && typeof q.soul?.name === 'string'));
 }
-/** #2245: read (or answer) one account request as the signed-in person. */
-export async function accountRequest(id: string, action?: 'approve' | 'cancel'): Promise<AccountRequest> {
+/** #2245: read (or answer) one account request as the signed-in person. `operator`: the card has said that the login will act
+ *  as an operator of the site; the directory takes the approval of such a one only with it. */
+export async function accountRequest(id: string, action?: 'approve' | 'cancel', operator = false): Promise<AccountRequest> {
   const headers = await userAuthHeaders(); if (!headers.authorization) throw new Error('Sign in first.');
-  const r = await fetch(apiPath(`/v1/account/requests/${id}${action ? '/' + action : ''}`), { method: action ? 'POST' : 'GET', headers: { ...headers, ...(action ? { 'content-type': 'application/json' } : {}) }, ...(action ? { body: '{}' } : {}), cache: 'no-store' });
+  const r = await fetch(apiPath(`/v1/account/requests/${id}${action ? '/' + action : ''}`), { method: action ? 'POST' : 'GET', headers: { ...headers, ...(action ? { 'content-type': 'application/json' } : {}) }, ...(action ? { body: JSON.stringify(action === 'approve' && operator ? { operator: true } : {}) } : {}), cache: 'no-store' });
   const d = await r.json().catch(() => ({})) as ErrorBody & { request?: AccountRequest };
   if (!r.ok || !validRequest(d.request, id)) throw new Error(r.status === 403 ? 'This request belongs to another account.' : errorMessage(d) ?? 'This request is unavailable. Sign in with the intended account and check again.');
   return d.request;

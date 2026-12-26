@@ -96,6 +96,9 @@ pub async fn submit(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
     if intent.actor != actor {
         return refuse(&gw, StatusCode::FORBIDDEN, "intent-not-granted");
     }
+    if !crate::operator::may_send(actor, &intent) {
+        return refuse(&gw, StatusCode::FORBIDDEN, crate::operator::EDITS_ONLY);
+    }
     if let Some(reason) = crate::uploads::edit_refusal(&gw, &intent) {
         return refuse(&gw, StatusCode::UNPROCESSABLE_ENTITY, reason); // I2, as on the socket
     }

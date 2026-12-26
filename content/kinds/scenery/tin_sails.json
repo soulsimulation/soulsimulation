@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:tin_sails",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Three driftwood masts with sheet-metal sails, like a ship that is not there.",
+    "art": "art",
+    "metal_ship": "metal ship",
+    "sails": "sails",
+    "ship_sculpture": "ship sculpture",
+    "sculpture": "sculpture"
+  },
+  "card": { "text": "card", "category": "art", "synonyms": ["metal_ship", "sails", "ship_sculpture", "sculpture"] }
+}

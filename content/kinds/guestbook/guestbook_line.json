@@ -37,8 +37,11 @@
   },
   "text": {
     "card": "One line of a guestbook: a visitor's name and a few words; it stays.",
+    "visitor_note": "visitor note",
+    "signature": "signature",
+    "comment": "comment",
     "already_signed": "You have already signed the guestbook.",
     "line": "line"
   },
-  "card": { "text": "card", "category": "line" }
+  "card": { "text": "card", "synonyms": ["visitor_note", "signature", "comment"], "category": "line" }
 }

@@ -84,6 +84,9 @@ fn base_entries() -> Json {
       "text": { "card": "A thing with a card and no forms of its own." }, "card": { "text": "card" } }"#;
     let bench = r#"{ "format": "souls-entry/1", "kind": "test:bench", "owner": "thing",
       "geometry": { "bounds_mm": [6000, 800, 900] },
+      "forms": { "lift": { "who": "anyone", "starts": "act", "takes": { "what": { "type": "thing" } }, "needs": [],
+        "steps": [{ "step": "walk_to", "point": { "arg": "what" } }, { "step": "take" }],
+        "effects": [{ "change": "reparent", "what": { "arg": "what" }, "into": "actor_hand", "event": "lifted" }] } },
       "text": { "card": "A long bench." }, "card": { "text": "card" } }"#;
     let mat = r#"{ "format": "souls-entry/1", "kind": "test:mat", "owner": "thing",
       "geometry": { "bounds_mm": [3000, 20, 2000] }, "areas": { "top": { "allows": { "sit": "on" } } },
@@ -481,5 +484,76 @@ fn a_bow_toward_a_thing_is_made_facing_it() {
         / (len * f64::from(1 << 20));
     println!("  facing {ahead:?}, toward the bench {to:?}: cos {dot:.3}");
     assert!(dot > 0.95, "it faces the bench: cos {dot:.3}");
+    run.stop();
+}
+
+/// What an act of a body's own kind writes on that body is its own Soul's to say; one that writes nothing there is done
+/// as before.
+#[test]
+fn an_act_that_changes_a_body_is_its_own_souls() {
+    let (run, mut a) = serve_base("own");
+    let s = UnixStream::connect(&run.path).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut b = Client(s, bo(), 0);
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
+    let bo_body = body_of(&run, bo()).expect("born");
+    let posture = || {
+        let r = replay(&run);
+        let t = r.tree();
+        (t.node(t.handle(bo_body).unwrap()).unwrap())
+            .fields()
+            .get(&28)
+            .cloned()
+    };
+    let before = posture();
+    for (form, args) in [
+        ("sit_down", thing("spot", base())),
+        ("lie_down", thing("spot", base())),
+        ("kneel", thing("spot", base())),
+        ("lean_on", thing("support", base())),
+        ("go_to", thing("place", base())),
+    ] {
+        let got = a.act(&format!("eden:{form}"), Some(bo_body), args);
+        assert_eq!(got, Err("not-permitted".to_owned()), "{form} at Bo's body");
+        assert_eq!(posture(), before, "{form}: Bo's body is as it was");
+    }
+    a.act("eden:wave", Some(bo_body), BTreeMap::new())
+        .expect("a wave changes nothing of Bo's body");
+    b.act("eden:sit_down", Some(bo_body), thing("spot", base()))
+        .expect("Bo's own act at Bo's own body");
+    assert!(
+        matches!(posture(), Some(Value::Text(n)) if n.as_str().ends_with(":sit")),
+        "Bo sits"
+    );
+    let got = a.act("eden:stand", Some(bo_body), BTreeMap::new());
+    assert_eq!(got, Err("not-permitted".to_owned()), "stand at Bo's body");
+    run.stop();
+}
+
+/// A Soul's body is no thing to take: an act that takes any thing it is given into the hand is refused for one, and the
+/// body stays where it was and goes on by its own acts.
+#[test]
+fn a_body_is_no_thing_to_take() {
+    let (run, mut a) = serve_base("lift");
+    let s = UnixStream::connect(&run.path).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut b = Client(s, bo(), 0);
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
+    let bo_body = body_of(&run, bo()).expect("born");
+    b.act("eden:go_to", Some(bo_body), thing("place", bench()))
+        .expect("Bo goes to the bench");
+    let stands = parent(&replay(&run), bo_body);
+    let got = a.act("eden:lift", Some(bench()), thing("what", bo_body));
+    println!("lift Bo: {got:?}, in {:?}", parent(&replay(&run), bo_body));
+    assert_eq!(got, Err("not-a-thing".to_owned()));
+    assert_eq!(
+        parent(&replay(&run), bo_body),
+        stands,
+        "Bo stands as before"
+    );
+    b.act("eden:go_to", Some(bo_body), thing("place", base()))
+        .expect("Bo walks on");
     run.stop();
 }

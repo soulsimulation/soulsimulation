@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:fence",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A fence: it marks an edge and keeps walkers on their side.",
+    "barrier": "barrier",
+    "railing": "railing",
+    "paling": "paling"
+  },
+  "card": { "text": "card", "category": "barrier", "synonyms": ["railing", "paling"] }
+}

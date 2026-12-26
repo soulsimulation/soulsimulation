@@ -20,23 +20,29 @@ import {entityId} from './entity-id.ts';
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
+import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
+import { turningParts } from './seat-turns.ts';
 import { planPlaces } from './plan-entry.ts';
-import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
+import { libraryDef, outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { KIND_COVER } from './source/kind-bounds.ts';
 import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, listOf, type Fields, type StateDef } from './source/kinds-state.ts';
-import { setHeldKindResolver } from './held-kind.ts';
+import { isBox, setHeldKindResolver, type HeldKind } from './held-kind.ts';
+import { kindEntry } from './kind-entries.ts';
+import type { HeldEntry } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { boardOf, boardWords } from './board-words.ts';
 import { nameOf } from './doing.ts';
+import { previewedAt } from './previewed.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 import { hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
+import { boxOnly, built, tellBox } from './bad-shape.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -61,7 +67,7 @@ const plain = (k: string) => k.split('@')[0];
 /** Entry shape lengths in mm (kit/2: metres); angles in millidegrees (kit/2: radians); `scale` and `glow` in permille. */
 const LENGTH = new Set(['r', 'r2', 'h', 'round', 'width', 'depth', 'thickness', 'tube']);
 const POINTS = new Set(['path', 'profile', 'polygon']);
-const ANGLE = new Set(['pitch', 'yaw', 'roll']);
+const ANGLE = new Set(['pitch', 'yaw', 'roll', 'arc']);
 const mm = (v: number) => v / 1000;
 
 /** One record part as a kit/2 shape: a part written `from`/`to` stands at their middle, turned along them (#3945). */
@@ -174,18 +180,20 @@ export function followKind(entry: Json): FollowKind {
   return { ...(laid ? { laid } : {}), ...(Object.keys(textFields).length ? { textFields } : {}), ...(written.length ? { written } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}), ...(board ? { board } : {}) };
 }
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
-function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
+function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[]; components?: Json } | null {
   const looks = obj(entry.looks), shape = obj(looks?.shape);
   if (!shape || !Array.isArray(shape.shapes) || !shape.shapes.length) return null;
   let args: Json;
   // a role the old page's kit does not know draws still, as a fixed part (kit/2 refuses the def otherwise)
   const parts = shape.shapes.map((p) => { const q = obj(p); if (!q || typeof q.role !== 'string' || ROLES.has(q.role)) return p; const { role: _r, pivot: _p, ...rest } = q; return rest; });
-  try { args = inMetres({ ...(typeof shape.round === 'number' ? { round: shape.round } : {}), shapes: parts }) as Json; } catch { return null; }
+  try { args = inMetres({ ...(typeof shape.round === 'number' ? { round: shape.round } : {}), shapes: parts }) as Json; } catch (e) { tellBox(String(entry.kind), e); return null; }
   const fields = pictured(entry.state);
   // A row of a field the kind keeps to some is left out: the page is told no such field, so its part is drawn as built,
   // always the same (a hand of cards is a fan of a few, however many its player holds).
   const kept = (row: unknown) => { const a = obj(obj(obj(entry.state)?.[String(obj(row as Json)?.field)])?.audience); return !!a && a.rule !== 'everyone'; };
-  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
+  // #11025: a ride's parts that go round with its seats are drawn where those are, not turned once by the table
+  const ring = turningParts(entry as Parameters<typeof turningParts>[0]), rides = (r: unknown) => { const a = obj(r as Json); return a?.do === 'rotate' && !!ring?.parts.has(String(a.part)); };
+  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r) && !rides(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
     : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;
@@ -196,7 +204,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   if (faces.length) args = { ...args, faces };
   if (laid) args = { ...args, laid: laid.laid };
   if ((faces.length || laid) && !tags.includes('sign-text')) tags.push('sign-text');
-  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags };
+  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags, ...(ring ? { components: { spin: { axis: ring.axis, role: ring.role, rpm: 0 } } } : {}) };
 }
 
 /** A creator's kind's record (its bytes) as the old page's def, with the model's hash when it names one; null when it is
@@ -206,7 +214,14 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
  *  bounds as one box, named `…-box`, so a look that arrives later for the same kind is a new def. `plan`: the record is
  *  a building plan's (plan-entry.ts) and it draws only what stands for the plan: its marks, its frame (take-parts.ts
  *  `holderFrame`) or its bounds, never a model or kit parts of its own. */
-export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
+/** #10091: a record whose shape cannot be built, or read, is the box of its size, and nothing else of the world waits for
+ *  it (bad-shape.ts). `ours`: an entry of the page's own build, whose shapes its checks have built: not built here again. */
+export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef | null {
+  try { return readKind(full, bytes, ours); }
+  catch (e) { tellBox(full, e); try { return readKind(full, boxOnly(bytes)); } catch { return null; } }
+}
+type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact };
+function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
   if (!entry || entry.format !== 'souls-entry/1') return null;
@@ -221,6 +236,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const own = upload || shapes.length ? null : shapeLook(entry), boxed = !upload && !shapes.length && !own;
   const make = upload ? { kind: 'mesh' as const, asset: upload[2] } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
+  if (make.kind === 'gen' && !boxed && !ours) built(make.args);
   const colours = own ? { ...palette, ...own.palette } : palette;
   // The layer caches definitions by ref. A late world appearance can replace a build's board
   // for the same kind and revision, so both the kind and the actual entry identify the mesh.
@@ -230,8 +246,8 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(own?.tags.length ? { tags: own.tags } : {}) });
-  } catch { return null; }
+      ...(own?.tags.length ? { tags: own.tags } : {}), ...(own?.components ? { components: own.components } : {}) });
+  } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
@@ -260,6 +276,23 @@ export function coverFact(v: unknown): CoverFact | undefined {
 
 type Drawn = NonNullable<ReturnType<typeof kindDef>> & { appearance?: {ref:string;hash:string;origins:readonly string[]} };
 /** Whether the layer has a value as it was sent (it keeps the record of the diff it applied). */
+/** #11029: a surface the library draws along a line (a bridge, a pier, a path), laid over an area instead: along the area's
+ *  middle from one short end to the other, as wide as it. Four corners as they lie, else the area's box. So it is one
+ *  bridge of that length; its entry's shape, laid there, has gaps, as its parts keep their size. */
+export function wayOver<N extends { kind: string; line?: number[][]; lineWidth?: number; outline?: number[][] }>(n: N): N {
+  if ((n.line?.length ?? 0) >= 2 || !n.outline || n.outline.length < 3) return n;
+  const def = libraryDef(n.kind); if (def?.form !== 'path' || def.layer !== 'surface') return n;
+  const xs = n.outline.map((p) => p[0]), zs = n.outline.map((p) => p[1]), [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const c = n.outline.length === 4 ? n.outline : [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], side = (i: number) => Math.hypot(c[(i + 1) % 4][0] - c[i][0], c[(i + 1) % 4][1] - c[i][1]);
+  const k = side(0) + side(2) >= side(1) + side(3) ? 1 : 0, middle = (i: number) => [0, 1].map((d) => Math.round((c[i][d] + c[(i + 1) % 4][d]) / 2));
+  return { ...n, line: [middle(k + 2 & 3), middle(k)], lineWidth: Math.round((side(k) + side(k + 2 & 3)) / 2) };
+}
+/** The width of a way laid over an area (`wayOver`) as its picture reads it: its def's `width`, between that field's least and
+ *  most. Not of one laid along a line: the client sends 2 m for each that names none, which would make every road narrow. */
+function wayWidth(def: StoredDef, w = 0): { width: number } {
+  const p = (def.params.width ?? {}) as { min?: number; max?: number };
+  return { width: Math.min(p.max ?? Infinity, Math.max(p.min ?? 0, mm(w))) };
+}
 const holds = (has: unknown, sent: unknown): boolean => has === sent || JSON.stringify(has ?? null) === JSON.stringify(sent ?? null);
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
 /** A thing's state as its def's picture reads it, from its node's fields: plain values only (a timed value's is read
@@ -287,6 +320,14 @@ function shownState(fields: Fields | undefined, d: Drawn): Record<string, boolea
   return power && !('on' in out) ? { ...out, on: out[power] !== 'off' } : out;
 }
 
+/** A thing in a hand, its tint and its state as its kind's own shape shows them. A large whole number is kept there as `{big}`
+ *  (held-entry.ts); a value the shape cannot show (one that changes with time, #10528) is left out, as where the thing stands. */
+const heldTint = (entry: HeldEntry) => tintState(entry.tint?.map(([name, colour]) => [name, colour]));
+function heldState(entry: HeldEntry, d: Drawn): Record<string, boolean | number | string> {
+  const fields = Object.fromEntries(Object.entries(entry.fields ?? {}).map(([n, v]) => { const big = obj(v)?.big; return [n, typeof big === 'string' && /^-?\d+$/.test(big) ? BigInt(big) : v]; }));
+  const tint = heldTint(entry);
+  return { ...(d.fields ? shownState(fields as Fields, d) : entry.state ?? {}), ...(tint !== undefined ? { tint } : {}) };
+}
 /** Whether a picture by a kind's own shape can show this field: its shapes or its table name it, or it says whether the thing
  *  runs; a kind with tags is drawn by code that may read any of them. */
 const looksText = new WeakMap<object, string>();
@@ -347,6 +388,8 @@ export class CreatorKinds {
 
   /** The frames the world itself has moved since the look before (WorldState.frames): what is on them glides. */
   borne: ReadonlySet<string> = new Set();
+  /** What was drawn before its part and is the parts' again (source/early-rows.ts), until the next look: elsewhere, it glides. */
+  private readonly confirmed = new Set<string>();
 
   /** Every node the stream has shown, by id (read only: the panel's Build picks and places from it). */
   get seen(): ReadonlyMap<string, NodeLike> { return this.nodes; }
@@ -377,7 +420,7 @@ export class CreatorKinds {
       // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
       // (take-parts.ts: its bounds, or its looks file without points) never replaces it
       if (n.id.startsWith('entry:') && !n.id.startsWith(APPEARANCE) && this.definers.get(APPEARANCE + n.defines) === n.defines) { this.definers.set(n.id, n.defines); this.read.set(n.id, n.entry); continue; }
-      const d = kindDef(n.defines, n.entry);
+      const d = kindDef(n.defines, n.entry, n.id.startsWith('entry:'));
       if (!d) continue;
       this.definers.set(n.id, n.defines);
       this.read.set(n.id, n.entry);
@@ -412,30 +455,46 @@ export class CreatorKinds {
   }
 
   /** An exact recorded revision, using the same loaded definition and state conversion as scenery. */
-  held(entry: import('../../../../mars/viewer/app/engine-view/held-entry.ts').HeldEntry) {
+  held(entry: HeldEntry): HeldKind | null {
     if (!entry.kind.includes('@') || ![...this.definers.values()].includes(entry.kind)) return null;
     const d = this.defs.get(entry.kind) ?? this.shapes.get(entry.kind);
-    if (!d || d.def.ref.endsWith('-box@1')) return null;
+    if (!d || isBox(d.def)) return null;
     // A thing the world's template placed says its definition and origin: only those the appearance lists are bound to it
-    // (#5236), any other keeps its stand-in. #10416: one made or placed since (a book off a shelf) says neither: it is of
-    // this very revision, so it is drawn from that revision's own entry, as a kind no template uses is (#7092).
+    // (#5236). #10416: one made or placed since (a book off a shelf) says neither: it is of this very revision, so it is
+    // drawn from that revision's own entry, as a kind no template uses is (#7092).
     if (d.appearance && (entry.def !== undefined || entry.origin !== undefined)) {
       if (entry.def !== d.appearance.ref || !entry.origin || !d.appearance.origins.includes(entry.origin)) return null;
       const hash = this.sourceHashes.has(d.appearance.ref) ? this.sourceHashes.get(d.appearance.ref) : coreLibrary().get(d.appearance.ref)?.hash;
       if (hash !== d.appearance.hash) return null;
     }
-    const grips = Object.values(d.points ?? {}).filter(p => p.role === 'grip');
-    if (grips.length !== 1) return null;
-    // Recorded JSON preserves big values losslessly, but this look converter has no decoder for them: refuse that
-    // representation rather than silently showing default contents. #10528: a value that changes with time is left out, as
-    // for a thing that stands somewhere (`lookState`): refused too, a kettle once switched on was a hammer in every hand.
-    const timed = new Set(Object.values(d.fields ?? {}).filter(f => f.type === 'timed').map(f => String(f.n)));
-    const fields = entry.fields && Object.fromEntries(Object.entries(entry.fields).filter(([n]) => !timed.has(n)));
-    if (fields && Object.values(fields).some(value => value === null || typeof value === 'object' || typeof value === 'number' && !Number.isSafeInteger(value))) return null;
-    const tint = tintState(entry.tint?.map(([name, colour]) => [name, colour]));
-    const state: Record<string, boolean | number | string> = { ...(d.fields ? lookState(fields as Fields | undefined, d.fields) : entry.state ?? {}), ...(tint !== undefined ? {tint} : {}) };
-    return { def: d.def, grip: grips[0].at, points: d.points ?? {}, state };
+    return { def: d.def, points: d.points ?? {}, state: heldState(entry, d) };
   }
+
+  /** What a thing in a hand is drawn as: always itself, never another thing. As its own revision's entry has it (`held`), or
+   *  else as the page draws it where it stands (`next`, stream-scene.ts): one of the world's first scene by its def, any other
+   *  by the def of the scene's things of its kind, or the library's, or its kind's own shape, or at last the box it takes up.
+   *  Null only for a thing the page would not draw on the ground either. `resolvedDef`: a def the layer has, by its ref. */
+  inHand(entry: HeldEntry, resolvedDef: (ref: string) => StoredDef | undefined = (ref) => coreLibrary().get(ref)): HeldKind | null {
+    const own = this.held(entry);
+    if (own || !entry.kind.includes('@')) return own;
+    const node = this.nodes.get(entry.id), self = this.defs.get(entry.kind) ?? this.selfDrawn(entry.kind);
+    const ref = self ? undefined : layerDraws(entry) ? entry.def : this.oldDefs.get(plain(entry.kind));
+    const def = self ? undefined : (ref !== undefined ? resolvedDef(ref) : undefined) ?? placedDef(entry.kind);
+    const d = self ?? (def ? null : this.shapes.get(entry.kind) ?? (node ? this.solidsBox(node) : null));
+    if (d) return { def: d.def, points: d.points ?? {}, state: heldState(entry, d) };
+    if (!def) return null;
+    const tint = heldTint(entry);
+    return { def, points: this.pointsOf(entry.kind), state: { ...(node ? this.signed(node, def, undefined) : null), ...drawnState(entry.state ?? {}, def), ...(tint !== undefined ? { tint } : {}) } };
+  }
+  /** The points a kind's entry names, for one drawn by a def that has none of its own: where hands hold it (its grips). */
+  private pointsOf(kind: string): NonNullable<Drawn['points']> {
+    const bytes = kindEntry(plain(kind));
+    if (!bytes) return {}; // the build's looks file is not here yet
+    let points = this.entryPoints.get(bytes);
+    if (!points) this.entryPoints.set(bytes, points = kindDef(kind, bytes)?.points ?? {});
+    return points;
+  }
+  private readonly entryPoints = new WeakMap<Uint8Array, NonNullable<Drawn['points']>>();
 
   /** #7242: a thing of a kind the page holds no entry for (a content kind newer than the page's build): the box the world
    *  gives it to walk round (its solids, from its entry's `bounds_mm`), as its bounds box, so it is never invisible. Its
@@ -461,6 +520,12 @@ export class CreatorKinds {
   private followOf(kind: string): FollowKind | undefined {
     const d = this.defined(kind);
     return d ? d.follow : this.looked.get(plain(kind));
+  }
+  /** A kind's entry as a definition of the world's gave it (its bytes), by its full name; null: the world defines no such
+   *  kind. A visitor's card reads its line there (thing-facts.ts). */
+  entryOf(kind: string): Uint8Array | null {
+    for (const [node, full] of this.definers) if (full === kind) { const bytes = this.read.get(node); if (bytes) return bytes; }
+    return null;
   }
   /** #9330: what a library sign says of a thing's words, as its def reads them; null when `lib` is no sign. */
   private signed(n: NodeLike, lib: unknown, was: Json | undefined): Json | null {
@@ -585,6 +650,8 @@ export class CreatorKinds {
       const m = e.data as Msg;
       if (m.t === 'part' && 'p' in m) this.apply(m.p.nodes, m.p.removed.filter((id) => !this.keeps(id)));
       else if (m.t === 'snapshot' && 's' in m) this.apply(m.s.nodes, m.s.removed);
+      const early = earlyIn(m); // drawn over what the part says, which is from before that edit (source/early-rows.ts)
+      if (early) { this.apply(early.nodes, early.removed.filter((id) => !this.keeps(id))); for (const id of early.settled ?? []) this.confirmed.add(id); }
     });
     return w;
   }
@@ -624,6 +691,9 @@ export class CreatorKinds {
     const hand = (eid: string) => { handed.push(eid); };
     // a def goes with each diff while the layer does not hold it (a resync takes the world's own defs again)
     const held = (m as { defs?: { has(k: string): boolean } }).defs, need = (d: StoredDef) => !held?.has(d.ref) && !defs.includes(d);
+    // #11029: a library def with no picture of its own takes that of the def it extends (a flower garden: a garden's
+    // beds): those go with it, as the first scene sends them (source/stream-scene.ts), or the layer draws nothing
+    const give = (d: StoredDef) => { for (let of: StoredDef | undefined = d, i = 0; of && i < 9; of = of.extends ? coreLibrary().get(of.extends) : undefined, i++) if (need(of)) defs.push(of); };
     // V2: the old def of each kind the world's own things show (a node's origin is its entity in the layer)
     for (const id of this.unnamed) {
       const n = this.nodes.get(id)!, kind = plain(n.kind), e = n.origin && !n.origin.includes('/') ? (m.entities.get(n.origin) as { def?: string } | undefined) : undefined;
@@ -664,8 +734,11 @@ export class CreatorKinds {
         const eid = n.origin, e = eid ? m.entities.get(eid) : undefined;
         if (!eid || !e?.def) return;
         const prior = this.replaced.get(eid);
+        // one of the creator's own kind (it says where it came from once it has a size of its own): by its definition, in its state
+        const mine = this.defs.get(n.kind);
+        if (!self && mine && !('plan' in mine) && !n.def && e.def.startsWith('v2-')) self = mine;
         // #9330: a def of the world's own that has the faces already is kept
-        if (self && !self.follow?.laid && !prior && hasTextFaces(m.resolvedDef?.(e.def) as SignDef | undefined)) self = undefined;
+        if (self && e.def !== self.def.ref && !self.follow?.laid && !prior && hasTextFaces(m.resolvedDef?.(e.def) as SignDef | undefined)) self = undefined;
         const model = self && !self.follow?.laid ? m.resolvedDef?.(prior?.original ?? e.def) as StoredDef | undefined : undefined;
         const params = obj((e as Json).params) ?? undefined;
         if (self && otherLook(model as SignDef, params)) self = this.onPanel(model!, params, self, n);
@@ -689,21 +762,25 @@ export class CreatorKinds {
       }
       // W2 (0.135): a kind neither defined by a creator nor shown by the world's own things draws by its library def,
       // else by its content entry's own shape
-      const own = this.defs.get(n.kind) ?? self, old = own ? undefined : this.oldDefs.get(plain(n.kind));
+      const own = this.defs.get(n.kind) ?? self, scenes = own ? undefined : this.oldDefs.get(plain(n.kind));
+      // #11008: the scene's def of a way or an area draws nothing without its line or outline: a bridge a creator puts at a
+      // point in a world that has some is drawn by its entry's shape, as in a world that has none
+      const form = scenes && ((m.resolvedDef?.(scenes) as StoredDef | undefined) ?? libraryDef(n.kind))?.form;
+      const old = (form === 'path' && !((n.line?.length ?? 0) >= 2)) || (form === 'area' && !((n.outline?.length ?? 0) >= 3)) ? undefined : scenes;
       const tint = tintState(n.tint); // R4: a creator's tint, as world-state.ts gives the world's own things theirs
       const eid = entityId(id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
       // imported one is (stream-scene.ts), with no pose of its own; by the world's own roads' def, else the library's
-      const shaped = own || isBody(n) ? undefined : placedDef(n.kind, n), shape = shaped ? shapeOf(shaped, n) : null;
+      const way = own || isBody(n) ? n : wayOver(n), shaped = own || isBody(n) ? undefined : placedDef(n.kind, way), shape = shaped ? shapeOf(shaped, way) : null;
       if (shaped && shape) {
-        const ref = old ?? shaped.ref, key = JSON.stringify([ref, shape, tint ?? null]), send = !old && need(shaped);
+        const ref = old ?? shaped.ref, params = way === n ? undefined : wayWidth(shaped, way.lineWidth), key = JSON.stringify([ref, shape, tint ?? null, params ?? null]), send = !old && need(shaped);
         live.add(eid);
         const e = m.entities.get(eid);
-        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds(e.state?.tint, tint) && !send) return;
-        if (send) defs.push(shaped);
+        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds((e as Json).params, params) && holds(e.state?.tint, tint) && !send) return;
+        if (send) give(shaped);
         // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
         const fact = KIND_COVER[plain(n.kind)];
-        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
+        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(params ? { params } : {}), ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
         this.sent.set(eid, key);
         return;
       }
@@ -731,18 +808,19 @@ export class CreatorKinds {
       const turn = (v?: number | number[]) => { const [y = 0, x = 0, z = 0] = [v ?? 0].flat(); return mm([y, x, z]); };
       if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && turn(e.r) === turn([to.yaw, ...(to.tilt ?? [])])
         && holds(e.state, shown) && holds(obj((e as Json).params)?.outline, outline) && !(d && need(d.def))) return;
-      if (d && need(d.def)) defs.push(d.def);
+      if (d && need(d.def)) give(d.def);
       if (this.inHands.delete(eid) && !m.entities.has(eid)) hand(eid);
       // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
       // from the sky is for what is put down on the ground
       else if (n.slot != null && n.parent && !m.entities.has(eid) && m.entities.has(this.entityOf(n.parent))) inPlace.push(eid);
+      else if (!m.entities.has(eid) && previewedAt(to.p)) inPlace.push(eid); // Build showed a box there: it takes the box's place
       // K5: a part carried laid flat is drawn so (the layer's `r: [yaw, x, z]`), and stood up again once set down so
       const r = turnOf(to, this.tilted.has(eid));
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
       // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
       const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
       upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
-      if (this.borne.size && m.entities.has(eid) && within(this.nodes, id, this.borne)) glides.push(eid);
+      if ((this.borne.size || this.confirmed.size) && m.entities.has(eid) && (within(this.nodes, id, this.borne) || within(this.nodes, id, this.confirmed))) glides.push(eid);
       this.sent.set(eid, key);
     };
     for (const id of this.toLook(m, only)) {
@@ -760,6 +838,7 @@ export class CreatorKinds {
       if (m.entities.has(eid)) { removes.push(eid); if (inHandNow.has(eid)) { hand(eid); this.inHands.add(eid); } }
       else if (!((this.puts.get(eid) ?? 0) > seq)) { this.sent.delete(eid); this.puts.delete(eid); this.loose.delete(eid); }
     }
+    if (!only) this.confirmed.clear();
     if (!upserts.length && !removes.length) return null;
     const next = Math.max(seq, after ?? seq) + 1;
     if (!only) for (const u of upserts) this.puts.set((u as { id: string }).id, next);
@@ -771,4 +850,4 @@ export class CreatorKinds {
 let live: CreatorKinds | null = null;
 /** The kinds the page's world draws by (for things-then.ts); null before there is one. */
 export const liveKinds = () => live;
-export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null, kinds && (() => kinds.seen)));
+export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? (entry, resolvedDef) => kinds.inHand(entry, resolvedDef) : null, kinds && (() => kinds.seen)));

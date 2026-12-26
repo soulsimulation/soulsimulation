@@ -1,7 +1,7 @@
 //! Checkpoints (K5, #2669). Each `aN_` test is one acceptance box; A1's and A5's timings are the `restart` bench
 //! (`v2/tools/bench`). Run with `cargo test -p sim checkpoint -- --nocapture` to see what each saw.
 
-use super::{Blobs, Checkpoints, replay, restore};
+use super::{Blobs, Checkpoints, First, replay, restore};
 use crate::log::crc32c;
 use replica::effects::{FIXTURE_HEADER, FIXTURES, Header, Part, Refusal, fixture_bytes};
 use replica::encode::Name;
@@ -115,6 +115,36 @@ fn a_restart_replays_the_log_after_its_checkpoint() {
     // Sealed a node at a time, the hashes are those of the same tree hashed whole.
     assert_eq!(tree(&h, "4-set").seal().unwrap().hashes(), hashes);
     fs::remove_dir_all(&d).unwrap();
+}
+
+/// #10936: the first checkpoint stays beside the last two until it is let go, and the next one written deletes it. With
+/// nobody to keep it, it goes as any other does.
+#[test]
+fn the_first_checkpoint_stays_until_it_is_let_go() {
+    let h = header();
+    for kept in [false, true] {
+        let d = dir(&format!("first-{kept}"));
+        let first = First::default();
+        let keeper = kept.then(|| first.clone());
+        let mut c = Checkpoints::open_keeping(&d, 1, Blobs::default(), keeper).unwrap();
+        let mut t = tree(&h, "0-base");
+        let mut after = |record: u64| -> Vec<u64> {
+            take(&mut c, &mut t, &h, record, b"").unwrap();
+            c.wait().unwrap();
+            super::listed(&d).unwrap().iter().map(|(n, _)| *n).collect()
+        };
+        assert_eq!(after(0), [0]);
+        assert_eq!(after(1), [1, 0]);
+        for record in 2..5 {
+            let mut want = vec![record, record - 1];
+            want.extend(kept.then_some(0));
+            assert_eq!(after(record), want, "kept: {kept}");
+        }
+        first.let_go();
+        assert_eq!(after(5), [5, 4], "let go, the next one written deletes it");
+        drop(c);
+        fs::remove_dir_all(&d).unwrap();
+    }
 }
 
 #[test]
@@ -335,6 +365,64 @@ fn a_world_stays_in_the_form_its_header_says_through_its_checkpoints() {
             fs::remove_dir_all(&d).unwrap();
         }
     }
+}
+
+/// #10197: a world made before there were blocks and turned since stays turned through every checkpoint and start, under
+/// the header it was made with; the checkpoint from before the turn reads as it was, and the log from there turns it.
+#[test]
+fn a_turned_world_stays_turned_through_its_checkpoints() {
+    use replica::effects::{Body, Change, ChangeRec};
+    let h = header();
+    assert!(!h.tiles_in_blocks());
+    let turn = |t: &mut Tree| {
+        let mut effects = Part::read(&part_bytes("4-set")).unwrap().effects;
+        effects.truncate(1);
+        let e = &mut effects[0];
+        e.envelope.sequence = t.next();
+        e.envelope.node = h.zone;
+        e.events = None;
+        e.body = Body::Changes(vec![ChangeRec {
+            change: Change::Set {
+                node: h.zone,
+                field: replica::tree::F_IN_BLOCKS,
+                to: replica::tree::mark(),
+                by: None,
+            },
+            rest: Default::default(),
+        }]);
+        let part = Part::of_effects(h.hash().to_bytes(), effects).unwrap();
+        t.apply(&h, &part).unwrap();
+    };
+    let d = dir("turned");
+    let mut t = base(&h);
+    with_tiles(&h, &mut t, 100);
+    let mut c = Checkpoints::open(&d, 1, Blobs::default()).unwrap();
+    take(&mut c, &mut t, &h, 1, b"").unwrap();
+    c.wait().unwrap();
+    let mut before = restore(&d).unwrap().unwrap();
+    assert!(!before.tree.cuts_fields());
+    let was = t.to_state();
+    turn(&mut t);
+    turn(&mut before.tree);
+    for record in 2..5 {
+        take(&mut c, &mut t, &h, record, b"").unwrap();
+        c.wait().unwrap();
+        let mut r = restore(&d).unwrap().unwrap();
+        assert_eq!((r.root.record, r.tree.cuts_fields()), (record, true));
+        let mut now = r.tree.to_state();
+        now.nodes.get_mut(&h.zone).unwrap().fields = was.nodes[&h.zone].fields.clone();
+        if record == 2 {
+            assert_eq!(now.nodes, was.nodes);
+        }
+        for tree in [&mut r.tree, &mut before.tree, &mut t] {
+            with_tiles(&h, tree, 100 + record);
+        }
+        let hashes = t.seal_whole().unwrap().hashes();
+        assert_eq!(r.tree.seal().unwrap().hashes(), hashes);
+        assert_eq!(before.tree.seal_whole().unwrap().hashes(), hashes);
+    }
+    drop(c);
+    fs::remove_dir_all(&d).unwrap();
 }
 
 /// A checkpoint that lacks a block of a field, or holds one with other bytes, is passed over by name for the one

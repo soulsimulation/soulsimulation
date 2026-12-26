@@ -42,7 +42,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Support};
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::{Audience, show};
+use replica::world_model::{Audience, plain, show};
 use safety::{Guard, Known, Who, guard, guard_kept_classes, guard_on};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -519,6 +519,12 @@ pub fn check_guarded_classes_with(
     crate::commit::check_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))
 }
 
+/// Whether `node` is somebody's body.
+fn is_body(tree: &Tree, node: Id) -> bool {
+    let mut links = tree.links_at(node).iter();
+    links.any(|e| plain(tree.ty(e).as_str()) == "souls:body-of")
+}
+
 /// An edit that says it was planned on a version the world has not reached.
 pub const PLANNED_AHEAD: &str = "edit.planned-ahead";
 
@@ -551,6 +557,7 @@ fn guarded(
     }
     confirm(live, checked)?;
     if let Some(t) = &planned.terrain {
+        t.still(live, checked.edit.planned)?;
         t.judge(bodies)?;
     }
     let mut unsafe_ = Vec::new();
@@ -920,18 +927,25 @@ fn effects(
                 rows,
             } => {
                 let n = id(*node);
-                // Whether an operation after this one may read the field as this one leaves it.
-                let read_later = edit.ops[index + 1..].iter().any(|op| match op {
-                    Op::Rows { node: m, field, .. } => m == node && field == on,
-                    Op::Doorway { .. } | Op::Link { .. } | Op::Remove { .. } => true,
-                    _ => false,
-                });
+                let read_later = read_later(&edit.ops[index + 1..], *node, *on);
                 let Some(change) =
                     rows_change(tree, &mut fields, (index, n, *on), rows, read_later)?
                 else {
                     continue;
                 };
                 (n, audience(*node), change)
+            }
+            Op::RowsOut {
+                node,
+                field: on,
+                rows,
+            } => {
+                let n = id(*node);
+                let read_later = read_later(&edit.ops[index + 1..], *node, *on);
+                let at = (index, n, *on);
+                let changes = rows_out_change(tree, &mut fields, at, rows, read_later)?;
+                groups.push((n, audience(*node), changes));
+                continue;
             }
             Op::Remove { node } => {
                 let n = id(*node);
@@ -1015,6 +1029,68 @@ fn effects(
         .collect())
 }
 
+/// Whether one of the operations `after` may read `field` of `node` as the one before them leaves it.
+fn read_later(after: &[Op], node: Ref, field: u64) -> bool {
+    after.iter().any(|op| match op {
+        Op::Rows {
+            node: n, field: f, ..
+        }
+        | Op::RowsOut {
+            node: n, field: f, ..
+        } => (*n, *f) == (node, field),
+        Op::Doorway { .. } | Op::Link { .. } | Op::Remove { .. } => true,
+        _ => false,
+    })
+}
+
+/// The changes that take the rows `out` names out of field `on` of `node`, the batch's `index`th operation (#10541). A field
+/// in blocks is cut to the rows before the first one gone, and those that stay after it are laid on again: it may be as
+/// large as the world, and this runs at the tick. Any other is set whole.
+fn rows_out_change(
+    tree: &Tree,
+    fields: &mut BTreeMap<(Id, u64), Value>,
+    (index, node, on): (usize, Id, u64),
+    out: &[Value],
+    read_later: bool,
+) -> Result<Vec<Change>, Refused> {
+    let held = tree.handle(node).and_then(|h| tree.node(h));
+    let held = held.as_ref().and_then(|n| n.fields().get(&on));
+    let now = fields.get(&(node, on)).or(held);
+    // The check found the rows on its copy; one that is another by now refuses the edit whole.
+    let left = replica::edit::rows_out(now, out).map_err(|(name, detail)| Refused {
+        op: Some(index),
+        name,
+        detail,
+    })?;
+    let in_blocks = left.0 > 0 && now.is_some_and(|now| tree.keeps_in_blocks(on, now));
+    if in_blocks && read_later {
+        let to = replica::edit::rows_left(now, &left);
+        fields.insert((node, on), to);
+    } else if !in_blocks {
+        let to = replica::edit::rows_left(now, &left);
+        fields.insert((node, on), to.clone());
+        return Ok(vec![Change::Set {
+            node,
+            field: on,
+            to,
+            by: None,
+        }]);
+    }
+    let change = |rows, len: usize| Change::Rows {
+        node,
+        field: on,
+        rows,
+        len: Some(len as u64),
+    };
+    let (first, rest) = left;
+    let mut changes = vec![change(Vec::new(), first)];
+    if !rest.is_empty() {
+        let len = first + rest.len();
+        changes.push(change(rest, len));
+    }
+    Ok(changes)
+}
+
 /// The change that the rows operation `rows`, the batch's `index`th, comes to on field `on` of `node`: none when it
 /// leaves the field as it is.
 ///
@@ -1042,8 +1118,8 @@ fn rows_change(
             .handle(node)
             .and_then(|h| tree.node(h))
             .and_then(|n| n.fields().get(&on));
-        if let Some(rows) = held.and_then(|now| replica::edit::rows_changed(now, rows)) {
-            return Ok((!rows.is_empty()).then(|| change(rows, None)));
+        if let Some((rows, len)) = held.and_then(|now| tree.rows_changed(on, now, rows)) {
+            return Ok((!rows.is_empty()).then(|| change(rows, len)));
         }
     }
     let now = field(tree, fields, node, on);
@@ -1351,7 +1427,7 @@ mod doorway_lowering_tests {
 
     /// #10197: rows put into a field that nothing else in the batch has to do with are worked out of the rows alone
     /// (`replica::edit::rows_changed`), and come to the same change as where something may read the field later, which
-    /// makes it anew. Rows that replace go the first way, a row added goes the second.
+    /// makes it anew: rows that replace, and rows added (#10541), which only a field in blocks is written as.
     #[test]
     fn a_change_of_rows_is_the_same_whether_the_field_is_made_anew_or_not() {
         let (tree, _, node) = counted();
@@ -1360,7 +1436,8 @@ mod doorway_lowering_tests {
             (vec![count(3, 2), count(0, 1)], true, true),
             (vec![count(2, 0), count(1, 5)], true, true),
             (vec![count(1, 0)], true, false),
-            (vec![count(9, 1)], false, true),
+            (vec![count(9, 1)], true, true),
+            (vec![count(9, 1), count(1, 5)], true, true),
         ] {
             let change = |read_later| {
                 let at = (0, node, COUNTS);

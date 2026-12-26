@@ -26,7 +26,7 @@ back to the engine.
 | A drag or a zoom in Follow: today it hands the camera to the old Follow until Follow starts afresh; with `?steer=1` (off by default, #5389) it steers the planner instead: the hand's bearing round the Soul and distance are set at once and preferred until Follow starts afresh | `onUserInput` in `LiveWorld.tsx`, `handTakes` and `NewFollow.steer` in `camera/follow-page.ts`, `FollowPlanner.steer` in `camera/planner/planner.ts`, `HAND` in `camera/planner/shots.ts`, `steerFollow` in `camera/stream-tap.ts` |
 | The old Follow (`?camera=old`): candidates round one Soul, eased to the best | `apps/web/src/WorldFollow.ts` (`FOLLOW_MIN`/`FOLLOW_MAX`, `SPRING`, `DWELL`, `RIDE`), `apps/web/src/WorldFollowMotion.ts`, `apps/web/src/camera-spring.ts` |
 | The stream handed to the camera (Follow's and Broadcast's planner, and the camera log) | `apps/web/src/camera/stream-tap.ts` |
-| Manual camera: drag, wheel, pinch, keys, double-click to focus | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
+| Manual camera: drag, wheel, pinch, keys, double-click to go into a building or out of it (`apps/web/src/camera/enter-building.ts` chooses the room, the place and the way: through an open door in the light, else by a short dark) or to land at a person's height before a place (`apps/web/src/camera/landing.ts`) | `apps/web/src/WorldRtsCamera.ts`, `apps/web/src/touch/WorldTouchFree.ts`, `apps/web/src/WorldNavigation.ts` |
 | Manual camera: how fast the keys and the touch stick move it (walking pace at the ground, more with height over the land or an upstairs floor), its soft start and stop | `apps/web/src/WorldCameraSpeed.ts` |
 | Never below the ground; what may block a view (the roots a shot checks its sightline against) | `apps/web/src/WorldCameraGround.ts`, `apps/web/src/WorldCameraRenderRoots.ts` |
 | Framing a place or a named location (Explore) | `apps/web/src/WorldPlaceCamera.ts`, `framePlace` and `frameLocation` in `LiveWorld.tsx` |
@@ -71,6 +71,9 @@ v2 adapter turns the engine's public stream into that frame's input.
    carry node as its native parent, in nobody's hand slot (`v2/crates/sim/src/activity/carry/mod.rs`).
    `take-parts.ts` draws that load separately; `chunkOf` does not yet feed the carriers' hand targets or grip frames.
    Neither parenting relationship alone proves final-draw contact.
+   An empty boat drifts a little about its mooring on the page alone. When the world begins to move it, the page draws it
+   and its riders beside the world's place by that drift (up to 6 m on open water) and lets it go over two seconds, or a
+   second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
@@ -101,7 +104,8 @@ layer's snapshot from the stream's first copy of the world (the open ground's te
 Mars camp's floor is desert and not the default grass; waters; and each imported
 thing at its world pose with its library def, or the world's own def, which the open ground keeps once (import-eden's field 102),
 and its def's params, field 19), and the layer takes it through `scene-offer.ts`. A rowing punt (on a course, no library
-def) is drawn by the takes as today's `rowing-punt` fixture (`takes.ts`). The page's layout then falls back to a plain
+def) is drawn by the takes as today's `rowing-punt` fixture (`takes.ts`). A floating boat is drawn lower than the world
+has it, by a third of its own hull (`gen-mesh/afloat.ts`): a stand-in, as the world has no draught. The page's layout then falls back to a plain
 field (`LiveWorld.tsx`, a 404 from `/v1/scene` on a v2 page). What the stream does not carry is drawn plain: from a world
 imported before W3 (no field 19), a def's params beyond a building's size and storeys take the def's defaults; a def
 neither the library nor the stream has (a world imported before field 102) is drawn from the thing's solids as boxes, and
@@ -129,6 +133,20 @@ no state, and its looks read a missing key differently (a kit part's `when: on` 
 gets its state explicitly once. The layer's lights and glows go out for `on: false` or `lit: false`. The world starts
 the way today's world was captured: import-eden seeds each thing's entry fields from the exported state (a lamp that
 was on is on, a burning fire is lit), so the page does not darken an imported world.
+
+A click on a thing or a sign opens its card, in the panel a Soul's card uses (`ThingCard.tsx`; `thing-facts.ts` has what
+it says). The mouse finds the thing by the entity id on what is drawn, and by `EntityInstancer.copyAt` for one of many
+copies in a single mesh; that id is the stream's node (its origin, or `entityId` of its id). The card says the name its
+creator gave it, else its kind's; the one line its entry has for people (the text its `card.text` names: `kind-cards.json`, a data file the
+build writes from `content/kinds`, fetched with the first card; a creator's own kind is read from its definition in the
+stream); its creator's description; and the words on it in full, as plain text. An entry's words show only where they
+stand open to read (a face shows them; or it has no face and its look is tagged as a sign, board, notice, note, poster or
+page): a letter's or a closed book's do not. The card leaves the camera and the followed Soul as they are, a drag opens
+nothing, and a tap on a phone that follows a Soul still only lets the camera go; there a long touch opens the card. The card
+opens `CLICK_PIVOT_DELAY_MS` after the click, and the next press takes it back (`WorldHover.click`), so a double-click and a
+double-tap fly as before. The name and ring under the mouse show for a thing of at most a person's size, a sign, or a thing
+with places to use. The card stands over a Soul's card, which comes back when it closes (`thing-panel.ts`), and never takes
+the account panel's place.
 
 A crew-carried load rides the carry node's motion samples. `take-parts.ts` samples its position for the requested
 page time and passes it through `creator-kinds.ts` and `world-state.ts`. This currently runs on the 200 ms poll in

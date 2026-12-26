@@ -18,8 +18,9 @@
 //!    record the root reaches. The writer keeps them in memory, so it writes the whole tree with one sync; a sync per
 //!    node file costs about 5 ms each on macOS (`F_FULLFSYNC`), seconds for the thousand nodes a busy interval moves.
 //! 4. **Written whole or not at all:** a temporary name, a sync, a rename, a sync of the directory. The last two are
-//!    kept, the older deleted. The log is never cut here; a served world compacts it once every reader has passed
-//!    it (`log` rule 9, #3837).
+//!    kept, the older deleted. The one a copied world began with (record 0) stays beside them while its archive still
+//!    needs it ([`First`], #10936). The log is never cut here; a served world compacts it once every reader has
+//!    passed it (`log` rule 9, #3837).
 //! 5. **Restart** ([`restore`]) reads the newest checkpoint that verifies (its CRC-32C, then every record against the
 //!    hash that names it), else the one before, naming each it rejected; [`replay`] then applies the log after it.
 //!    It brings back what the log holds: nodes, parents, links, holds, motion, timers, transfers and time. A skill in
@@ -41,6 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -564,6 +566,23 @@ impl Progress {
     }
 }
 
+/// Keeps the checkpoint a world began with (record 0) beside the last two until [`First::let_go`]. A copied world's
+/// archive begins with that checkpoint, and a start reads it from the folder until the archive's head is in the store;
+/// deleted before, the world never started again (#10936). The next checkpoint written after `let_go` deletes it.
+#[derive(Clone, Default)]
+pub struct First(Arc<AtomicBool>);
+
+impl First {
+    /// Nobody needs it in the folder any more.
+    pub fn let_go(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn needed(&self) -> bool {
+        !self.0.load(Ordering::Acquire)
+    }
+}
+
 struct Job {
     root: Root,
     /// New records: `(hash, bytes, the field naming what is below)`.
@@ -583,6 +602,16 @@ impl Checkpoints {
     /// Checkpoints in `dir` (created if absent), one every `every` bytes of log; `blobs` are a restore's records,
     /// or empty for a new world.
     pub fn open(dir: &Path, every: u64, blobs: Blobs) -> R<Checkpoints> {
+        Checkpoints::open_keeping(dir, every, blobs, None)
+    }
+
+    /// As [`Checkpoints::open`], the world's first checkpoint kept while `first` says so.
+    pub fn open_keeping(
+        dir: &Path,
+        every: u64,
+        blobs: Blobs,
+        first: Option<First>,
+    ) -> R<Checkpoints> {
         fs::create_dir_all(dir)
             .or_else(|e| refuse("checkpoint-io", format!("{}: {e}", dir.display())))?;
         let shared = Arc::new(Shared::default());
@@ -592,7 +621,7 @@ impl Checkpoints {
             .name("checkpoint-writer".into())
             .spawn(move || {
                 let _ended = Ended(&sh);
-                write_loop(&d, rx, blobs, &sh);
+                write_loop(&d, rx, blobs, &sh, first.as_ref());
             })
             .or_else(|e| {
                 refuse(
@@ -612,6 +641,11 @@ impl Checkpoints {
     /// Counts `bytes` handed to the log: the only thing that brings a checkpoint closer.
     pub fn appended(&mut self, bytes: u64) {
         self.since = self.since.saturating_add(bytes);
+    }
+
+    /// The next is due now, whatever the log has grown by.
+    pub fn soon(&mut self) {
+        self.since = self.since.max(self.every);
     }
 
     /// The log has grown by the interval since the last checkpoint.
@@ -756,7 +790,13 @@ impl Drop for Ended<'_> {
 }
 
 /// The writer thread: each checkpoint becomes one file, written whole or not at all (rules 3, 4 and 6).
-fn write_loop(dir: &Path, rx: Receiver<Job>, mut blobs: Blobs, shared: &Shared) {
+fn write_loop(
+    dir: &Path,
+    rx: Receiver<Job>,
+    mut blobs: Blobs,
+    shared: &Shared,
+    first: Option<&First>,
+) {
     while let Ok(job) = rx.recv() {
         #[cfg(debug_assertions)]
         {
@@ -765,7 +805,7 @@ fn write_loop(dir: &Path, rx: Receiver<Job>, mut blobs: Blobs, shared: &Shared) 
             let breaks = (shared.holds.breaks).load(std::sync::atomic::Ordering::Acquire);
             assert!(!breaks, "a test's panic in the writer");
         }
-        let out = write_one(dir, job, &mut blobs);
+        let out = write_one(dir, job, &mut blobs, first);
         let mut s = shared.stats();
         match out {
             Ok((bytes, syncs)) => {
@@ -782,7 +822,7 @@ fn write_loop(dir: &Path, rx: Receiver<Job>, mut blobs: Blobs, shared: &Shared) 
     }
 }
 
-fn write_one(dir: &Path, job: Job, blobs: &mut Blobs) -> R<(u64, u64)> {
+fn write_one(dir: &Path, job: Job, blobs: &mut Blobs, first: Option<&First>) -> R<(u64, u64)> {
     for (h, bytes, below) in job.new {
         blobs.put(h, bytes, below)?;
     }
@@ -866,9 +906,12 @@ fn write_one(dir: &Path, job: Job, blobs: &mut Blobs) -> R<(u64, u64)> {
             .map_err(|e| io(dir, e))
     };
     sync_dir()?;
-    // The last two are kept.
+    // The last two are kept, and the first while it is needed.
     let mut syncs = 2;
-    let old: Vec<_> = listed(dir)?.into_iter().skip(2).collect();
+    let keeps_first = first.is_some_and(First::needed);
+    let old: Vec<_> = (listed(dir)?.into_iter().skip(2))
+        .filter(|(record, _)| *record != 0 || !keeps_first)
+        .collect();
     for (_, p) in &old {
         fs::remove_file(p).map_err(|e| io(p, e))?;
     }

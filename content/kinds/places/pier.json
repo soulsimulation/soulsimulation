@@ -204,6 +204,8 @@
   },
   "text": {
     "card": "A pier on posts out over the water, with rails and a platform at the end.",
+    "wharf": "wharf",
+    "landing_stage": "landing stage",
     "water": "water",
     "jetty": "jetty",
     "dock": "dock",
@@ -215,7 +217,9 @@
     "synonyms": [
       "jetty",
       "dock",
-      "harbour"
+      "harbour",
+      "wharf",
+      "landing_stage"
     ]
   }
 }

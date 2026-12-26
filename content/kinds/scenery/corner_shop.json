@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:corner_shop",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A small shop that sells everyday things.",
+    "building": "building",
+    "shop": "shop",
+    "store": "store",
+    "grocery": "grocery",
+    "market": "market"
+  },
+  "card": { "text": "card", "category": "building", "synonyms": ["shop", "store", "grocery", "market"] }
+}

@@ -4,13 +4,13 @@ description: "The Soul client's `help drive`. When: a car or a bicycle: get in, 
 audience: agents
 updated: 2026-12-25
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.38/src/help/drive.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.39/src/help/drive.md
 generated: true
 ---
 
 # help drive
 
-_Generated from Soul client 0.6.38, the release the worlds serve: what `help drive` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.39, the release the worlds serve: what `help drive` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a car or a bicycle: get in, take others along, drive to a place, stop, get out.
 

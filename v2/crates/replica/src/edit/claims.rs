@@ -36,7 +36,7 @@
 use super::{Edit, Op, Ref, Refused, reach, refuse};
 use crate::apply::Replica;
 use crate::encode::{Name, Value};
-use crate::ids::Id;
+use crate::ids::{Id, Scope};
 use crate::kinds::solid;
 use crate::kinds::ways::FLOOR;
 use crate::pose::{Quat, Vec3};
@@ -381,7 +381,9 @@ pub fn neutral(field: u64) -> Option<Value> {
     match field {
         crate::ground_palette::F_GROUND_PALETTE => Some(crate::ground_palette::unset()),
         F_DISTRICTS | F_CLAIMS | F_ZONES | 102 => Some(Value::Array(Vec::new())),
-        crate::tint::F_TINT | crate::arrival::F_ARRIVAL => Some(Value::Array(Vec::new())),
+        crate::tint::F_TINT | crate::road::F_ROAD | crate::arrival::F_ARRIVAL => {
+            Some(Value::Array(Vec::new()))
+        }
         crate::who_may::F_OWNER | crate::who_may::F_ACCESS | F_KIND_WORDS => Some(Value::Uint(0)),
         crate::schedule::F_HOURS | 107 => Some(Value::Uint(0)),
         // Not a labelled part's box (108): it is set as the label is placed.
@@ -828,13 +830,13 @@ impl Left<'_> {
         Some(Vec3::new(mid(0)?, 0, mid(1)?))
     }
 
-    /// A field of rows of `r` with the row of a link the edit makes: the link's id, which its commit mints, and `row`.
-    fn with_row(&self, r: Ref, field: u64, row: &[Value]) -> Value {
+    /// A field of rows of `r` with the row of a link the edit makes: `link` for the link's id ([`unnamed`]), and `row`.
+    fn with_row(&self, r: Ref, field: u64, link: &Value, row: &[Value]) -> Value {
         let mut rows = match self.field(r, field) {
             Some(Value::Array(rows)) => rows.clone(),
             _ => Vec::new(),
         };
-        let link = std::iter::once(Value::Uint(0));
+        let link = std::iter::once(link.clone());
         rows.push(Value::Array(link.chain(row.iter().cloned()).collect()));
         Value::Array(rows)
     }
@@ -1021,20 +1023,25 @@ fn cells_changed(was: Option<&[Value]>, now: Option<&[Value]>, side: i64) -> Opt
 }
 
 /// What a helper may do to the open ground itself: change its land (the height and the paint of its cells) where the
-/// cells lie in the helper's area, `op` being a set or rows of its tiles; `land` holds what the edit wrote before. Its
-/// other fields, its place and the ground as a whole are the whole world's, and so the lead's.
+/// cells lie in the helper's area, `op` being a set or rows of its tiles, laid or taken out; `land` holds what the edit
+/// wrote before. Its other fields, its place and the ground as a whole are the whole world's, and so the lead's.
 fn on_the_ground(c: &Claim, left: &Left<'_>, land: &mut Land, op: &Op) -> Result<(), String> {
-    let (ground, rows, all) = match op {
+    let (ground, rows, all, out) = match op {
         Op::Set {
             node,
             field: F_TILES,
             to: Value::Array(rows),
-        } => (*node, rows, true),
+        } => (*node, rows, true, false),
         Op::Rows {
             node,
             field: F_TILES,
             rows,
-        } => (*node, rows, false),
+        } => (*node, rows, false, false),
+        Op::RowsOut {
+            node,
+            field: F_TILES,
+            rows,
+        } => (*node, rows, false, true),
         _ => {
             let whose = "the open ground is the whole world's: all but its land inside the area is the lead's, not";
             return Err(format!("{whose} {}'s", c.show()));
@@ -1074,6 +1081,8 @@ fn on_the_ground(c: &Claim, left: &Left<'_>, land: &mut Land, op: &Op) -> Result
         let patched;
         let after = match now.get(&k) {
             None => None,
+            // Named to be taken out: the whole tile goes.
+            Some(_) if out => None,
             Some(Value::Array(row)) => Some(row.as_slice()),
             Some(cells) => {
                 let before = before.ok_or_else(unread)?;
@@ -1141,10 +1150,49 @@ fn laid_by(tree: &Tree, placed: &BTreeMap<u64, Placed>, node: Ref, field: u64) -
     }
 }
 
+/// What stands for the ids of the links that `edit` makes, which its commit mints: an id, for a number could be read as
+/// a slot's or a length, and one that no row the edit lays or takes out begins with, for rows are told apart by their
+/// first two values.
+fn unnamed(edit: &Edit) -> Value {
+    let scope = Scope([0; 16]);
+    let mut named = BTreeSet::new();
+    for op in &edit.ops {
+        let (Op::Rows { rows, .. } | Op::RowsOut { rows, .. }) = op else {
+            continue;
+        };
+        for row in rows {
+            let first = match row {
+                Value::Array(row) => row.first(),
+                cells => super::cells::key(cells).ok().map(|[first, _]| first),
+            };
+            if let Some(Ok(id)) = first.map(crate::effects::read_id)
+                && id.scope() == scope
+            {
+                named.insert(id.counter());
+            }
+        }
+    }
+    let free = (0..).find(|n| !named.contains(n));
+    let id = free.and_then(|n| Id::new(scope, n));
+    id.map_or(Value::Uint(0), |id| id.to_value())
+}
+
+/// The field `now` with the `rows` of `op` laid in it, or without those that they name; `None` when it cannot be read.
+fn rows_made(op: &Op, now: Option<&Value>, rows: &[Value]) -> Option<Value> {
+    match op {
+        Op::RowsOut { .. } => {
+            let left = super::rows_out(now, rows).ok()?;
+            Some(super::rows_left(now, &left))
+        }
+        _ => super::merged_rows(now, rows),
+    }
+}
+
 /// The claim check (see the module's notes). Runs after the structure checks, so every node it names is there.
 pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
     let tree = copy.tree();
     let root = tree.node(tree.root()).map(|n| n.id());
+    let is_root = |r: Ref| matches!(r, Ref::Node(id) if Some(id) == root);
     // The root's own fields first: a plan or claim list that would not read is refused whatever else.
     let own = |field: &u64| [F_CLAIMS, F_DISTRICTS, F_ZONES].contains(field);
     for (i, op) in edit.ops.iter().enumerate() {
@@ -1177,6 +1225,11 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 node: Ref::Node(id),
                 field,
                 ..
+            }
+            | Op::RowsOut {
+                node: Ref::Node(id),
+                field,
+                ..
             } if Some(*id) == root && [F_CLAIMS, F_DISTRICTS, F_ZONES].contains(field) => {
                 (*id, *field)
             }
@@ -1185,13 +1238,13 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
         let merged;
         let to = match op {
             Op::Set { to, .. } => to,
-            Op::Rows { rows, .. } => {
+            Op::Rows { rows, .. } | Op::RowsOut { rows, .. } => {
                 let now = tree
                     .handle(id)
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.fields().get(&field).cloned());
                 // Not a field of rows: the structure check has refused it already.
-                let Some(m) = super::merged_rows(now.as_ref(), rows) else {
+                let Some(m) = rows_made(op, now.as_ref(), rows) else {
                     continue;
                 };
                 merged = m;
@@ -1238,6 +1291,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
     let mut things: BTreeMap<Ref, usize> = BTreeMap::new();
     let mut cut: BTreeMap<Ref, Cut> = BTreeMap::new();
     let mut land = Land::new();
+    let link = helped.map_or(Value::Uint(0), |_| unnamed(edit));
     // Each node's doorway link (its field 7) as the batch leaves it: removing the node unlinks that doorway and
     // rewrites its owning end's rows (`sim::edit`), so a removal touches the owner too (#3934 review).
     let mut aimed: BTreeMap<Ref, Value> = BTreeMap::new();
@@ -1295,6 +1349,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 Op::Place { kind, .. } => crate::arrival::is_ground(kind.as_str()),
                 Op::Set { node, .. }
                 | Op::Rows { node, .. }
+                | Op::RowsOut { node, .. }
                 | Op::Move { node, .. }
                 | Op::Remove { node } => left.is_ground(*node),
                 // Gates and stairs that lead off the ground have their rows on it.
@@ -1397,7 +1452,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 things.extend(below.iter().map(|r| (*r, i)));
             }
             Op::Set { node, field, to } => {
-                if *node == root.map_or(Ref::New(u64::MAX), Ref::Node) {
+                if is_root(*node) {
                     t.root = true;
                 } else {
                     // A set touches the thing where it is, and a new outline or line where that puts it (#3962).
@@ -1428,8 +1483,8 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 }
             }
             // A rows edit (#3956) touches the thing where it is, as a set does.
-            Op::Rows { node, field, rows } => {
-                if *node == root.map_or(Ref::New(u64::MAX), Ref::Node) {
+            Op::Rows { node, field, rows } | Op::RowsOut { node, field, rows } => {
+                if is_root(*node) {
                     t.root = true;
                 } else {
                     add(&mut t, points_of(tree, &placed, *node));
@@ -1441,8 +1496,9 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                             shapes: &shapes,
                         }
                         .field(*node, *field)
-                        .and_then(|now| super::merged_rows(Some(now), rows));
-                        // Not a field of rows: the structure check has refused it already.
+                        .and_then(|now| rows_made(op, Some(now), rows));
+                        // The structure check has passed it: what it makes of the field cannot be read here.
+                        t.lost |= to.is_none();
                         if let Some(to) = to {
                             write(&mut placed, &mut shapes, *node, *field, to);
                             things.extend(
@@ -1523,6 +1579,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 for r in [*door, *wall, *from, *to] {
                     add(&mut t, vec![origin(tree, &placed, r)]);
                 }
+                t.root = is_root(*door) || is_root(*wall);
                 // The wall's boxes as the opening leaves them.
                 let left = Left {
                     tree,
@@ -1547,7 +1604,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                         moved: &moved,
                         shapes: &shapes,
                     }
-                    .with_row(*from, F_DOORWAYS, &row);
+                    .with_row(*from, F_DOORWAYS, &link, &row);
                     write(&mut placed, &mut shapes, *from, F_DOORWAYS, to);
                     things.insert(*from, i);
                 }
@@ -1569,15 +1626,19 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 if let Some(d) = door {
                     add(&mut t, vec![origin(tree, &placed, *d)]);
                 }
+                let at = ends[usize::from(*owner == End::Second)];
+                // The world's own fields are the lead's by a link's row too, and as its door. Its stairs and doorways
+                // alone are rows of links, each judged where it is.
+                let own = !*bare && !matches!(*field, F_STAIRS | F_DOORWAYS);
+                t.root = own && is_root(at) || door.is_some_and(is_root);
                 if helped.is_some() && lays_out(*field) && !*bare {
-                    let at = ends[usize::from(*owner == End::Second)];
                     let to = Left {
                         tree,
                         placed: &placed,
                         moved: &moved,
                         shapes: &shapes,
                     }
-                    .with_row(at, *field, row);
+                    .with_row(at, *field, &link, row);
                     write(&mut placed, &mut shapes, at, *field, to);
                     let laid = laid_by(tree, &placed, at, *field);
                     things.extend(laid.into_iter().map(|r| (r, i)));

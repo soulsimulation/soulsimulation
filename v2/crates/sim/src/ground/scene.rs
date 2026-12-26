@@ -816,6 +816,33 @@ impl Terrain {
         Terrain::read(n.fields(), Some(bb), None)
     }
 
+    /// As [`Terrain::of`], only the tiles that [`Terrain::height_at`] reads at the points `at` (x and z, µm).
+    pub fn under(tree: &Tree, id: Id, at: &[[i64; 2]]) -> Result<Option<Terrain>, String> {
+        let Some((side, _)) = Terrain::keys(tree, id)?.filter(|_| !at.is_empty()) else {
+            return Ok(None);
+        };
+        // On a tile's near edge that may be the tile before it ([`Terrain::at`]).
+        let near = |p: i64| {
+            let k = p.div_euclid(side);
+            k - i64::from(p.rem_euclid(side) == 0)..=k
+        };
+        let of = |[x, z]: &[i64; 2]| {
+            let z = near(*z);
+            near(*x).flat_map(move |tx| z.clone().map(move |tz| (tx, tz)))
+        };
+        let tiles: std::collections::BTreeSet<(i64, i64)> = at.iter().flat_map(of).collect();
+        let n = tree.handle(id).and_then(|h| tree.node(h));
+        let n = n.ok_or("no such node")?;
+        let rows = n.fields().get(&F_TILES).map(row).unwrap_or(&[]).iter();
+        let rows = rows.filter(|r| tile_key(r).is_some_and(|k| tiles.contains(&k)));
+        let size = n.fields().get(&F_TILE_SIZE).cloned();
+        let fields = BTreeMap::from([
+            (F_TILE_SIZE, size.ok_or("tiles of no size")?),
+            (F_TILES, Value::Array(rows.cloned().collect())),
+        ]);
+        Terrain::read(&fields, None, None)
+    }
+
     /// The box of each of its tiles, `[x0, z0, x1, z1]` mm, its far edges not on it (as [`Scene::of`] widens the squares
     /// cut by all of them); none of a tile past the grid the ground is cut in.
     pub(super) fn tile_boxes(&self) -> impl Iterator<Item = [i32; 4]> + '_ {

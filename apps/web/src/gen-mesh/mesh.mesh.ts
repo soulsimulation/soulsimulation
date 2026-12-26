@@ -20,6 +20,7 @@ import { lookKey } from './vocab-look.ts';
 import { trackShadowProxies } from './shadow-proxy.ts';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { variantOf } from './material-variants.ts';
+import { takesPlace } from '../rendering/newly-come.ts';
 import { addOwn, mayBeMany } from '../rendering/look/first-names.ts';
 
 const HIDE_ROOFS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hideRoofs') && new URLSearchParams(location.search).get('hideRoofs') !== '0';
@@ -72,13 +73,14 @@ const meshBuilder: MeshBuilder = {
     // VOCAB-MECH: GLBs outside the eager set load when the thing comes near the camera or in the background (lazy-assets.ts)
     const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { return loadAsset(sha).then((gltf) => {
       kept.add(sha);
-      if (gone) return;
+      if (gone) { assetShown(sha, false); return; }   // taken away meanwhile (a page that opens begins with an older state of the world): the card does not wait for it
       const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });
       const v = variants.get(sha); if (v) v.inst = loaded; else inst = loaded;
       // flat things (rugs, boards, plates a few cm thick) would z-fight with gently uneven ground: draw them
       // a hair towards the camera (the materials are shared per asset, so every copy of it gets the same)
       // (the materials are shared per asset and, merged, across assets: the offset is a shared variant, never a write)
       if (ctx.def.size.box[1] <= 0.06) loaded.object.traverse((o) => { const mesh = o as THREE.Mesh; if (!mesh.isMesh || !mesh.material) return; const lift = (m: THREE.Material) => variantOf(m, 'flat-offset', (x) => { x.polygonOffset = true; x.polygonOffsetFactor = -2; x.polygonOffsetUnits = -4; }); mesh.material = Array.isArray(mesh.material) ? mesh.material.map(lift) : lift(mesh.material); });
+      if (v && [...variants.values()].some((x) => x !== v && x.inst)) takesPlace(target);   // the other version stands there
       target.add(loaded.object); assetShown(sha); if (v) show();
       trackShadowProxies(loaded.object);   // lane PERF2: its one shadow caster draws only in the shadow pass (shadow-proxy.ts)
       // lane PERF2: repeated static copies (no clips, no roof to hide, no motion rig, no look) share one InstancedMesh per
@@ -97,7 +99,7 @@ const meshBuilder: MeshBuilder = {
         }));
       }
     }).catch(() => {
-      if (gone || assetHidden(sha)) return;
+      if (gone || assetHidden(sha)) { assetShown(sha, false); return; }
       // the asset is missing or broken: a soft placeholder of the def's size, so the place is still visible
       const [w, h, d] = ctx.def.size.box;
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ctx.materials.get('paint', '#b0a090')); m.position.y = h / 2; m.name = 'asset missing';

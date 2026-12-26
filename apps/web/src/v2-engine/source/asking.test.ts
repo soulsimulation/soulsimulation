@@ -175,6 +175,8 @@ async function watch(plan: Plan) {
   const copies = (globalThis as { __copies?: number }).__copies ?? 0;
   /** The version the player's last whole picture was read at, and the bytes of baselines taken. */
   let read = 0, baselineBytes = 0;
+  /** The answers given, but for whole baselines, which are taken as they come. */
+  const answers: { status: number; bodyUsed: boolean }[] = [];
   let snapshots = 0, edge: { body: string; until: number } | null = null, out = 0, most = 0;
   const bridge = new V2Bridge({ rulesVersion: 'test/1' });
   bridge.reloadFor = () => true;
@@ -228,7 +230,9 @@ async function watch(plan: Plan) {
         let sent = 0;
         // a baseline comes a kilobyte at a time, counted as it is taken
         const body1 = isBaseline && !ranged ? new ReadableStream<Uint8Array>({ pull: (c) => { if (sent >= bytes.length) return c.close(); const b = bytes.slice(sent, sent += 1024); baselineBytes += b.length; c.enqueue(b); } }, { highWaterMark: 0 }) : undefined;
-        return { ok: status === 200, status, headers: new Headers(pointer ? { 'x-souls-pointer': btoa(pointer) } : {}), body: body1, arrayBuffer: async () => { if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
+        const res = { ok: status === 200, status, headers: new Headers(pointer ? { 'x-souls-pointer': btoa(pointer) } : {}), body: body1, bodyUsed: false, arrayBuffer: async () => { res.bodyUsed = true; if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
+        if (!body1) answers.push(res);
+        return res;
       },
       self: { location: { origin: SITE }, onmessage: null, postMessage: (m: { t: string; waits?: boolean; p: PartRec & { asks?: typeof told[0] }; message: string }) => {
         if (m.t === 'error') errors.push(m.message);
@@ -259,7 +263,7 @@ async function watch(plan: Plan) {
     Date.now = real.dateNow; performance.now = real.perf; Math.random = real.random; AbortSignal.timeout = real.limit;
     if (real.crypto) Object.defineProperty(globalThis, 'crypto', real.crypto);
   }
-  return { looks, stills, reads, shown, formats, steps, baselineBytes, asks, words, pointers, played, errors, told, snapshots, parts, view: bridge.view, most };
+  return { looks, stills, reads, shown, formats, steps, baselineBytes, asks, words, pointers, played, errors, told, snapshots, parts, view: bridge.view, most, unread: answers.filter((a) => !a.bodyUsed).map((a) => a.status) };
 }
 type Run = Awaited<ReturnType<typeof watch>>;
 
@@ -776,6 +780,15 @@ test('#9657 through an edge, 48 times: "not there" carries the pointer, and the 
     assert.equal(long(run), 0, `${tells}: ${long(run)} of 48 heard of too late`);
     assert.ok(misses(run) < misses(before) / 2, `${tells}: ${misses(run)} asks for a part that is not there, ${misses(before)} without it`);
     assert.ok(run.pointers.length <= before.pointers.length * 1.2, `${run.pointers.length} reads of the pointer, ${before.pointers.length} without it`);
+  }
+});
+
+test('a "not there" is read to its end, whatever it carries: none holds its request open until the read\'s limit', async () => {
+  for (const tells of [undefined, 'header', 'body', 'page'] as const) {
+    const run = await watch({ seconds: 45, says: true, seed: 3, still: (e) => e > 30_000 && e <= 35_000, ...(tells ? { tells } : {}) });
+    whole(run, 45);
+    assert.ok(run.asks.some((a) => a.status === 404) && run.reads.some((a) => a.file.endsWith('baseline.text')), 'a part was asked for too early, and words that are never there');
+    assert.deepEqual(run.unread, [], `${tells}: answers nobody read`);
   }
 });
 

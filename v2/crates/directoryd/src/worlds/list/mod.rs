@@ -362,6 +362,11 @@ fn row_creator(row: &Json) -> Option<&str> {
 }
 
 impl<S: Store> Worlds<S> {
+    /// The directory's store, for a read that writes nothing and waits for no other request.
+    pub fn store(&self) -> &S {
+        &self.reads
+    }
+
     pub fn new(
         dir: Directory<S>,
         templates: BTreeMap<String, Template>,

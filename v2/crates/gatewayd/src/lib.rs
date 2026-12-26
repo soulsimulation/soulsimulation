@@ -85,6 +85,7 @@ pub mod inbox;
 pub mod kept_mail;
 pub mod listed;
 pub mod mailbox;
+pub mod operator;
 pub mod receipts;
 pub mod resume;
 pub mod socket;
@@ -165,6 +166,8 @@ pub struct Gateway {
     pub entries: std::sync::OnceLock<entries::Entries>,
     /// The creator's live helpers (#3727): each helper's actor id and its token's hash, until it lapses.
     pub helpers: Mutex<BTreeMap<replica::ids::Id, [u8; 32]>>,
+    /// The operators of the site signed in here ([`operator`]).
+    pub operators: Mutex<BTreeMap<replica::ids::Id, operator::Live>>,
     /// A creator's bulk edits' counts (#3695, `bulk.rs`).
     pub bulk: bulk::Gauge,
     /// A creator's uploads (`--uploads`, #3697, `uploads.rs`); unset, the routes answer 404.
@@ -493,6 +496,7 @@ impl Gateway {
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
+            operators: Mutex::new(BTreeMap::new()),
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
             floor: std::sync::OnceLock::new(),
@@ -1010,6 +1014,24 @@ impl Gateway {
         );
     }
 
+    /// An edit of the creator `key` was carried out: told to the creator's own open pages ([`mailbox::edited`]), whichever
+    /// of the creator's sockets sent it. The answer is read only while such a page is open.
+    fn tell_edited(&self, key: &[u8], frame: &[u8]) {
+        let w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pages = w
+            .values()
+            .filter(|(keys, _)| keys.iter().any(|k| k == key))
+            .peekable();
+        if pages.peek().is_none() || !token::creators(key) {
+            return;
+        }
+        if let Some(to) = mailbox::carried_out(frame) {
+            for (_, tx) in pages {
+                let _ = tx.try_send(mailbox::edited(to));
+            }
+        }
+    }
+
     /// A text frame for the socket signed in as `session` for `key`, now (G11: the directory's reply to that socket's
     /// prayer frame). Dropped if it has gone.
     pub fn post_text(&self, key: &[u8], session: u64, frame: String) {
@@ -1080,6 +1102,7 @@ impl Gateway {
         // #4978: an answer names a sequence sent for the grant, also one sent before the gateway restarted.
         held.newest = held.newest.max(a.sequence);
         self.answered(held, &key, &frame);
+        self.tell_edited(&key, &frame);
         held.kept.push(at, frame.clone());
         let trace = world_link::delivery_trace(&frame);
         let to = held.route(a);
@@ -1288,6 +1311,36 @@ mod tests {
         gw.detach(b, second.session);
         gw.tell_agents();
         assert_eq!(*told.lock().unwrap(), [0, 1, 0]);
+    }
+
+    /// An edit carried out is told to its creator's own open pages, and to nobody else's: not another creator's page, not
+    /// a Soul's owner's, and nothing of an answer that carried nothing out.
+    #[test]
+    fn a_creators_open_page_is_told_of_the_creators_edits_alone() {
+        let gw = gateway();
+        let (creator, soul) = (grant("creator"), grant("soul"));
+        let other = Grant::parse(&format!("creator-{}-1", "6b".repeat(16))).unwrap();
+        let (_, _, mut page) = gw.watch(&[creator]);
+        let (_, _, mut others) = gw.watch(&[other, soul]);
+        let answer = |kind: u64, entries: &[u64]| {
+            let entries = entries.iter().map(|n| Value::Uint(*n)).collect();
+            let answer = [
+                (2, Value::Uint(1)),
+                (3, Value::Uint(kind)),
+                (5, Value::Array(entries)),
+            ];
+            let answer = Value::Map([(2, Value::Map(answer.into()))].into());
+            replica::encode::encode(&answer).unwrap()
+        };
+        gw.deliver(creator.key(), ends(1), at(1), answer(1, &[41, 42]));
+        gw.deliver(creator.key(), ends(2), at(2), answer(2, &[43]));
+        gw.deliver(creator.key(), ends(3), at(3), answer(1, &[]));
+        gw.deliver(soul.key(), ends(1), at(4), answer(1, &[44]));
+        let told = |p: &mut WatchedMail| -> Vec<String> {
+            std::iter::from_fn(|| p.changes.try_recv().ok()).collect()
+        };
+        assert_eq!(told(&mut page), [r#"{"edited":{"to":42}}"#]);
+        assert_eq!(told(&mut others), Vec::<String>::new());
     }
 
     fn ends(sequence: u64) -> Answering {

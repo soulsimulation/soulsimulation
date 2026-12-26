@@ -3,12 +3,13 @@
 //! history: a live fork's 1,142 bundles (171 MB stored) take about 12.8 GB held decoded, so its open passed the world's
 //! 2 GB limit long before it finished, and the world was killed and restarted for days.
 //!
-//! Its own test binary: the counting allocator below sees this test alone.
+//! Its own test binary, and one test at a time: the counting allocator below sees the whole program.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use archive::{Archiver, WINDOW};
+use archive::{Archiver, Bundler, WINDOW};
 use directoryd::directory::store::Memory;
 use replica::effects::Header;
 use replica::encode::{Name, Value, decode, encode};
@@ -16,6 +17,8 @@ use replica::encode::{Name, Value, decode, encode};
 struct Counting;
 static IN_USE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// Held by the test that counts.
+static ALONE: Mutex<()> = Mutex::new(());
 
 fn grew(n: usize) {
     let now = IN_USE.fetch_add(n, Relaxed) + n;
@@ -118,7 +121,7 @@ fn fork(root: &std::path::Path, things: usize) -> (sim::checkpoint::fork::Forked
 }
 
 /// One public change to the world's root at `at`: a record of the fork's log, applied to its tree.
-fn change(fork: &mut sim::checkpoint::fork::Forked, at: i64, value: u64) -> Vec<u8> {
+fn change(fork: &mut sim::checkpoint::fork::Forked, at: i64, (field, to): (u64, Value)) -> Vec<u8> {
     use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part};
     let header = fork.header.clone();
     let effect = Effect {
@@ -133,8 +136,8 @@ fn change(fork: &mut sim::checkpoint::fork::Forked, at: i64, value: u64) -> Vec<
         body: Body::Changes(vec![ChangeRec {
             change: Change::Set {
                 node: header.zone,
-                field: 77,
-                to: Value::Uint(value),
+                field,
+                to,
                 by: None,
             },
             rest: Default::default(),
@@ -168,7 +171,11 @@ fn open_peak(tag: &str, minutes: u64) -> usize {
     let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
     a.push(0, fork.head.clone()).unwrap();
     for i in 0..minutes {
-        let raw = change(&mut fork, 60_000_000 + i as i64 * WINDOW, i);
+        let raw = change(
+            &mut fork,
+            60_000_000 + i as i64 * WINDOW,
+            (77, Value::Uint(i)),
+        );
         a.push(i + 1, raw).unwrap();
     }
     a.flush().unwrap();
@@ -186,6 +193,7 @@ fn open_peak(tag: &str, minutes: u64) -> usize {
 /// decoded, until the last: 72 MB at most for 30 minutes of this world and 251 MB for 120.
 #[test]
 fn a_forks_archive_opens_again_in_memory_that_does_not_grow_with_its_history() {
+    let _alone = ALONE.lock();
     let short = open_peak("short", 30);
     let long = open_peak("long", 120);
     println!("open of 30 minutes: {short} B at most; of 120 minutes: {long} B at most");
@@ -193,4 +201,80 @@ fn a_forks_archive_opens_again_in_memory_that_does_not_grow_with_its_history() {
         (long as f64) < short as f64 * 1.2,
         "the open of 120 minutes held {long} B at most, more than 1.2 times the {short} B of 30 minutes"
     );
+}
+
+const LARGE: usize = 4 << 20;
+
+/// The most bytes held above what was in use before while an archiver is fed a minute of `times` changes as a start
+/// feeds it, without a publish between; and what is held at its end, the minute still open. A world of its own gathers
+/// what it is fed: each change is a field of [`LARGE`] bytes. A fork gathers with a change its node whole: there each is
+/// a small one, to a node that keeps such a field.
+fn minute_held(tag: &str, own: bool, times: u64) -> (usize, usize) {
+    let large = |i: u64| Value::Bytes(vec![i as u8; LARGE]);
+    let at = |i: u64| 60_000_000 + i as i64 * (WINDOW / 1000);
+    let held = |before: usize| {
+        let more = |n: &AtomicUsize| n.load(Relaxed).saturating_sub(before);
+        (more(&PEAK), more(&IN_USE))
+    };
+    if own {
+        let mut w = archive::script::World::new();
+        let root = w.header.zone;
+        let kind = w.tree.node(w.tree.root()).unwrap().kind().clone();
+        let mut b = Bundler::new(root, kind);
+        let before = IN_USE.load(Relaxed);
+        PEAK.store(before, Relaxed);
+        for i in 0..times {
+            let set = replica::effects::Change::Set {
+                node: root,
+                field: 78,
+                to: large(i),
+                by: None,
+            };
+            let mut e = w.entry(root, vec![set]);
+            e.envelope.at = at(i);
+            let part = w.commit(vec![e]);
+            assert!(b.feed(&w.header, &part).unwrap().is_empty());
+        }
+        let held = held(before);
+        assert!(b.open_bundle().unwrap().is_none(), "it is left out");
+        return held;
+    }
+    let root = std::env::temp_dir().join(format!("minute-memory-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let (mut fork, base) = fork(&root, 20);
+    let store = Memory::default();
+    let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
+    a.push(0, fork.head.clone()).unwrap();
+    let raw = change(&mut fork, at(0), (78, large(0)));
+    a.push(1, raw).unwrap();
+    let before = IN_USE.load(Relaxed);
+    PEAK.store(before, Relaxed);
+    for i in 1..times {
+        let raw = change(&mut fork, at(i), (77, Value::Uint(i)));
+        a.push(i + 1, raw).unwrap();
+    }
+    assert_eq!(a.left_out().len(), 1, "it is left out, and while it is fed");
+    let held = held(before);
+    drop(a);
+    std::fs::remove_dir_all(&root).unwrap();
+    held
+}
+
+/// A minute too large for the history is let go as soon as it is: three times as much in it takes no more memory.
+#[test]
+fn a_minute_too_large_gathers_no_more_than_one_may_hold() {
+    let _alone = ALONE.lock();
+    for own in [true, false] {
+        let (some, _) = minute_held("some", own, 45);
+        let (more, left) = minute_held("more", own, 135);
+        println!("own {own}: 45 changes held {some} B at most, 135 held {more}, and {left} after");
+        assert!(
+            (more as f64) < some as f64 * 1.1,
+            "own {own}: 135 changes held {more} B at most, more than 1.1 times the {some} B of 45"
+        );
+        assert!(
+            left < 16 * LARGE,
+            "own {own}: {left} B are held once it is left out"
+        );
+    }
 }

@@ -6,6 +6,7 @@ import { divided } from './light.ts';
 import { applyAnisotropy, raiseAnisotropy } from '../environment/anisotropy.ts';
 import { readSky, skyColours, skyOnGround } from '../environment/sky-colours.ts';
 import { roughReadsOnce } from '../environment/rough.ts';
+import '../same-text.ts';
 import { SkyLight } from '../environment/sky-light.ts';
 
 export const environment = {

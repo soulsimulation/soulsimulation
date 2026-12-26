@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:leaf_litter",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Fallen leaves on the ground.",
+    "plant": "plant",
+    "fallen_leaves": "fallen leaves",
+    "dead_leaves": "dead leaves",
+    "autumn_leaves": "autumn leaves"
+  },
+  "card": { "text": "card", "category": "plant", "synonyms": ["fallen_leaves", "dead_leaves", "autumn_leaves"] }
+}

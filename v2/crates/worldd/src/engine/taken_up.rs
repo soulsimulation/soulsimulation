@@ -9,6 +9,8 @@
 //! let go of it as it sets off ([`Engine::out_of_hands`]). Where there is none, the load goes down as any other does
 //! ([`Engine::place_beside`]).
 use super::*;
+use sim::spots::to_segment;
+use sim::walk::town::Passage;
 
 /// Why a load is set down beside where it would come straight down, with nobody in its way there and enough to rest on.
 pub(super) const NO_ROOM_TO_TAKE: &str = "carry.no-room-to-take";
@@ -31,16 +33,21 @@ pub(super) struct TakenUp {
     high: i64,
     /// How far beside it is worth looking: from over a thing until the whole load and one at its end are past it.
     pub(super) far: i64,
+    /// The ways in and up near there: at a ladder's foot nobody stands to take it up.
+    passages: Vec<Passage>,
 }
 
 impl TakenUp {
-    /// Whether both have room among the boxes `fixed`, those of their floor, with the load set down `d` aside.
+    /// Whether both have room among the boxes `fixed`, those of their floor, and stand in nobody's way in or up, with the
+    /// load set down `d` aside.
     pub(super) fn room(&self, fixed: &Fixed, d: [i64; 2]) -> bool {
         let free = |p: &[i64; 2]| {
             let [x, z] = [p[0] + d[0], p[1] + d[1]];
             let ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
             let body = ring.map(|[a, b]| [x + a * ROOM, z + b * ROOM]);
-            fixed.hit(&body).is_none()
+            let at = Vec3::new(x, 0, z);
+            let mut ways = self.passages.iter();
+            fixed.hit(&body).is_none() && ways.all(|(w, by)| to_segment(at, w[0], w[1]) >= *by)
         };
         self.two.iter().any(|two| two.iter().all(free))
     }
@@ -72,8 +79,13 @@ impl Engine {
         let middle = [under.x, under.z];
         let two = steps::takers(load, entry, (middle, axis), handed).ok()?;
         let out = |p: &[i64; 2]| (p[0] - middle[0]).abs().max((p[1] - middle[1]).abs());
+        let far = two.iter().flatten().map(out).max()? + ROOM + load.half_length;
+        let near = |(w, by): &&Passage| to_segment(under, w[0], w[1]) < 2 * far + by;
+        let (on, all) = (self.passages.0, self.passages.1.iter());
+        let here = on.is_some_and(|(ground, _)| ground == carry.ground);
         Some(TakenUp {
-            far: two.iter().flatten().map(out).max()? + ROOM + load.half_length,
+            passages: all.filter(|_| here).filter(near).copied().collect(),
+            far,
             two,
             floor: under.y,
             // As its entry has it: a carry found by a restart has its load at the height it was found at.
@@ -141,7 +153,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::super::kept_reads_tests::boxes_at;
-    use super::super::turning::support_tests::crews_fixture;
+    use super::super::turning::support_tests::{crews_fixture, humanoid};
     use super::*;
     use replica::rules::json::parse;
 
@@ -170,12 +182,24 @@ mod tests {
         boxes: &[[i64; 2]],
         why: &'static str,
     ) -> (Down, bool) {
+        let_down_then(build, here, alone, boxes, why, |_, _, _, _| ())
+    }
+
+    /// [`let_down_as`], and `then` with the world as it sets off.
+    fn let_down_then(
+        build: bool,
+        here: Option<Here>,
+        alone: bool,
+        boxes: &[[i64; 2]],
+        why: &'static str,
+        then: impl FnOnce(&Engine, &Tree, &mut Controller, &Carry),
+    ) -> (Down, bool) {
         let rail = r#"{"format": "souls-entry/1", "kind": "souls:board", "owner": "thing",
             "points": {"a": {"role": "grip", "at_mm": [-1200, 50, 0]},
                        "b": {"role": "grip", "at_mm": [1200, 50, 0]}},
             "geometry": {"bounds_mm": [2500, 100, 100]}}"#;
         let rail = parse(rail).unwrap();
-        let (mut e, mut tree, c, mut acts) =
+        let (mut e, mut tree, mut c, mut acts) =
             crews_fixture(None, 300_000, 0, &[0], false, false, Some(&rail), None);
         let crew = acts.remove(0).target.unwrap();
         let mut carry = e.carries.remove(&crew).unwrap();
@@ -217,6 +241,7 @@ mod tests {
         (e.broke_off(&c, &mut down, &mut tree, 6_000_000, here, why, None)).unwrap();
         assert!(down.lowering());
         let held = holds_on(&tree, crew).unwrap().phase == grips::CARRY;
+        then(&e, &tree, &mut c, &down);
         ((aside, up, fixed, said), held)
     }
 
@@ -277,6 +302,33 @@ mod tests {
         }
     }
 
+    /// Out of the hands of two, it stops for somebody who has come under it, as one that a single holder has let go does.
+    #[test]
+    fn i9142_a_rail_in_nobodys_hands_stops_for_a_body_under_it() {
+        let boxes = [[-500, 0], [500, 0]];
+        let high = (Vec3::new(0, 3_000_000, 0), replica::pose::Quat::IDENTITY);
+        for alone in [false, true] {
+            let stops = |e: &Engine, tree: &Tree, c: &mut Controller, carry: &Carry| {
+                let holds = holds_on(tree, carry.activity).unwrap();
+                assert_eq!(holds.phase, grips::RELEASED);
+                assert_eq!(holds.holds.len(), if alone { 1 } else { 2 });
+                let clear =
+                    |c: &Controller| e.release_descent_clear(tree, carry, Some(c), 6_050_000, 0);
+                clear(c).unwrap();
+                let who = c.ids().find(|b| holds.of(*b).is_none()).unwrap();
+                let (mut body, build) = (*c.body(who).unwrap(), c.build(who).unwrap());
+                let to = carry.hoist.unwrap().to.0;
+                body.pose.position = Vec3::new(to.x, 0, to.z);
+                assert!(c.remove(who));
+                c.add_built(humanoid(), body, build).unwrap();
+                assert!(clear(c).is_err(), "somebody is under it");
+            };
+            let ((aside, ..), held) =
+                let_down_then(true, Some((high, Some(0))), alone, &boxes, RESTARTED, stops);
+            assert!(aside.is_some() && !held);
+        }
+    }
+
     /// As it was after a restart in the served world: the sheet's node 1.96 m west of the row's middle, the row's low
     /// beam 0.57 m west of it. Nobody can stand between them; 0.3 m farther out both can.
     #[test]
@@ -310,6 +362,7 @@ mod tests {
                 floor: 0,
                 high: load.carried,
                 far: 0,
+                passages: Vec::new(),
             };
             assert!(!up.room(&fixed, [0, 0]));
             assert!(!up.room(&fixed, [-200_000, 0]));

@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:power_line",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A line of poles with electric wires between them.",
+    "utility": "utility",
+    "electric_wires": "electric wires",
+    "cables": "cables",
+    "telephone_poles": "telephone poles",
+    "electricity_line": "electricity line"
+  },
+  "card": { "text": "card", "category": "utility", "synonyms": ["electric_wires", "cables", "telephone_poles", "electricity_line"] }
+}

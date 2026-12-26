@@ -1403,16 +1403,12 @@ impl Cx<'_> {
             }
             Bound::Remove { what } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 // #8725: nor one a body uses a place of, wherever it is held (a thing parked in this one's slot).
                 self.not_in_use(thing)?;
-                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies), never with a
-                // body on or in it: its subtree goes with it.
-                if thing == self.node
-                    && let Some(b) = self
-                        .controller
-                        .ids()
-                        .find(|b| *b != thing && self.view.within(*b, thing))
-                {
+                // The node the form is done at may remove itself (#6520: a loaf portioned where it lies). It, or a
+                // thing in it or in the hand, never goes with a body on or in it: its subtree goes with it.
+                if let Some(b) = self.controller.ids().find(|b| self.view.within(*b, thing)) {
                     return refuse(
                         crate::slots::THING_IN_USE,
                         format!("{} is on or in {}", show(b), show(thing)),
@@ -1500,6 +1496,7 @@ impl Cx<'_> {
             }
             Bound::Take { what } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 crate::slots::hands::not_held_by_another(
                     self.controller,
                     self.view.at(thing),
@@ -1517,6 +1514,7 @@ impl Cx<'_> {
             }
             Bound::Put { what, slot, on } => {
                 let thing = self.of(*what);
+                self.no_body(thing)?;
                 let into = on.unwrap_or(self.node);
                 // Held by the body, or standing loose beside it, on what the body stands on (a thing wheeled or
                 // pushed into the slot, C12). Beside is measured at the put (#7235): within the form's reach of where
@@ -1694,6 +1692,24 @@ impl Cx<'_> {
             Some((t, user)) => Err(crate::slots::thing_in_use(Some(self.body), *t, *user)),
             None => Ok(()),
         }
+    }
+
+    /// `not-a-thing` for a body, by the controller or by its Soul's link: it goes where its own acts take it, never into
+    /// a hand or a place, or out of the world, by another's.
+    fn no_body(&self, thing: Id) -> R<()> {
+        let links = self.view.tree.links_at(thing);
+        let a_body = self.controller.body(thing).is_some()
+            || (links.iter()).any(|e| self.view.tree.ty(e).as_str() == super::BODY_OF);
+        if a_body {
+            return refuse(
+                "not-a-thing",
+                format!(
+                    "{} is a body; next: name a thing; a Soul goes only by its own acts",
+                    show(thing)
+                ),
+            );
+        }
+        Ok(())
     }
 }
 

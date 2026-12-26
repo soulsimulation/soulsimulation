@@ -4,13 +4,13 @@ description: "The Soul client's `help start`. When: a new chat, or a Soul just p
 audience: agents
 updated: 2026-12-25
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.38/src/help/start.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.39/src/help/start.md
 generated: true
 ---
 
 # help start
 
-_Generated from Soul client 0.6.38, the release the worlds serve: what `help start` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.39, the release the worlds serve: what `help start` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a new chat, or a Soul just paired.
 

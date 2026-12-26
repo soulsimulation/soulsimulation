@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { WorldNavigation, type NavigationContext } from '../src/WorldNavigation.ts';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { WorldRtsCamera, CLICK_PIVOT_DELAY_MS, LOOK_BLEND_SECONDS } from '../src/WorldRtsCamera.ts';
+import { WorldRtsCamera, CLICK_PIVOT_DELAY_MS } from '../src/WorldRtsCamera.ts';
 
 // Minimal canvas stub: records listeners so tests can deliver focus/key events.
 function stubCanvas(){
@@ -76,15 +76,15 @@ test('orbit pivot: clicked point becomes the centre; camera keeps the same offse
   }finally{f.rts.dispose();}
 });
 
-// Test ID kept from main (WorldOrbitPivot is gone); the assertions are B2's: a new gesture mid-blend cancels the look blend.
-test('orbit pivot: a new gesture cancels the glide mid-way', () => {
+// #10949: a gesture starts from the view as it is (before: the head eased back onto the pivot, and this was about a gesture in the middle of that).
+test('orbit pivot: a gesture after a head turn does not ease the head back; the next head turn adds to it', () => {
   const f=pivotRig();try{
     f.key('keydown','ArrowRight');for(let i=0;i<15;i++)f.frame();f.key('keyup','ArrowRight');f.frame();
     const looked=f.rts.headLook.yaw;assert.ok(looked>.3);
-    f.controls.dispatchEvent({type:'start'} as never);f.frame(LOOK_BLEND_SECONDS/2);f.controls.dispatchEvent({type:'end'} as never);
-    const mid=f.rts.headLook.yaw;assert.ok(mid>0&&mid<looked,'blending back');
+    f.controls.dispatchEvent({type:'start'} as never);for(let i=0;i<10;i++)f.frame();f.controls.dispatchEvent({type:'end'} as never);
+    assert.ok(Math.abs(f.rts.headLook.yaw-looked)<1e-12,'nothing eases back');
     f.key('keydown','ArrowRight');f.frame(1/30);f.key('keyup','ArrowRight');const after=f.rts.headLook.yaw;
     for(let i=0;i<30;i++)f.frame();
-    assert.ok(Math.abs(f.rts.headLook.yaw-after)<1e-12&&after>mid,'the new gesture cancelled the blend; the head stays where it put it');
+    assert.ok(Math.abs(f.rts.headLook.yaw-after)<1e-12&&after>looked,'the head stays where the new gesture put it');
   }finally{f.rts.dispose();}
 });

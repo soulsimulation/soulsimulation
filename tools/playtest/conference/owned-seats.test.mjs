@@ -223,10 +223,12 @@ console.log(JSON.stringify({ok:true,soul:'c_${principal}'}));`,
       'src/daemon/daemon.mjs': `import {writeSync} from 'node:fs'; writeSync(3,${JSON.stringify(readyLine + '\n')}); setInterval(()=>{},1000);`,
       'src/cli/souls.mjs': '', 'src/creator/souls-god.mjs': '',
     };
-    // the daemon client and what it imports (src/away/owner.mjs since client 0.6.35; held.mjs and fetch.mjs, by
-    // home.mjs, since 0.6.36)
-    for (const file of ['src/daemon/client.mjs', 'src/away/owner.mjs', 'src/home/home.mjs', 'src/home/held.mjs', 'src/home/fetch.mjs', 'src/home/lock.mjs', 'tools/lib/is-main.mjs'])
+    // the daemon client and every module of the release that it imports, one by one: a release may split a file
+    for (const left = ['src/daemon/client.mjs']; left.length;) {
+      const file = left.pop(); if (file in files) continue;
       files[file] = readFileSync(join(pinned, file), 'utf8');
+      for (const [, to] of files[file].matchAll(/^(?:import|export) [^;]*?from '(\.[^']+)'/gm)) left.push(join(file, '..', to));
+    }
     for (const [file, text] of Object.entries(files)) {
       const path = join(root, file); mkdirSync(resolve(path, '..'), { recursive: true }); writeFileSync(path, text);
     }

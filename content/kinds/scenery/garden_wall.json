@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:garden_wall",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A low wall round a garden or a pond.",
+    "barrier": "barrier",
+    "low_wall": "low wall",
+    "stone_wall": "stone wall",
+    "kerb": "kerb"
+  },
+  "card": { "text": "card", "category": "barrier", "synonyms": ["low_wall", "stone_wall", "kerb"] }
+}

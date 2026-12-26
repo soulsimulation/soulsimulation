@@ -1,0 +1,20 @@
+# An example of a world's own rule (#10895), built by ./build.sh to evening_rain.wasm beside it. Its own workspace, so
+# the v2 workspace never builds it.
+[package]
+name = "evening-rain"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "rule.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
+
+[workspace]

@@ -54,7 +54,8 @@ export type AtmosphereFrame={seconds:number;dt:number;daylight:number|null;camer
  weather?:SetWeather|null;
  /** A god world's own "is this point under a roof" (Eden's are its building list). */
  indoors?:(x:number,y:number,z:number)=>boolean;
- /** #10225: this frame shows another moment, not the next one (a jump in time): its sky and weather are there at once. */
+ /** #10225: this frame shows another moment, not the next one (a jump in time): its sky and weather are there at once.
+  *  So are they while a world opens: its set weather comes after the first frame, and a visitor saw fog roll in over a clear world. */
  cut?:boolean};
 /** A god's weather as set (apps/server god/world-env.ts): channels 0..1; kind 'storm' brings lightning. */
 export type SetWeather={kind:string;clouds:number;rain:number;wind:number;fog:number;intensity:number};

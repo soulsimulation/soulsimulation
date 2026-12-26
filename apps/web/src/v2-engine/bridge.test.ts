@@ -729,6 +729,14 @@ test('a history bundle standing turn precedes its later bundled motion samples',
   }
 });
 
+test('a body the world has as a thing is marked as nobody\'s; a Soul\'s never is, nor one of a Soul\'s own kind whose link is not read', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), kinds = { 'b.7': { kind: 'souls:body@1', soul: 'soul-abc-7' }, 'b.8': { kind: 'eden:humanoid@1' }, 'b.9': { kind: 'eden:humanoid@1', soul: 'soul-abc-9' }, 'b.10': { kind: 'souls:body@1' } };
+  b.receive({ t: 'snapshot', s: { nodes: [node('w.0', null, [0, 0, 0], { kind: 'souls:place@1' }), ...Object.entries(kinds).map(([id, k]) => node(id, 'w.0', [0, 0, 0], { ...k, name: id, at: T0 }))], removed: [] } });
+  for (let n = 0; n < 4; n++) b.receive(part(n, Object.keys(kinds).map((id) => [id, 'w.0', null, T0 + n * 500_000, 0, 0, 0])));
+  const people = Object.values((b.view.takes.chunks[0].take as unknown as Take).finalState!.entities).filter((e) => e.kind === 'human') as unknown as { label: string; human: { empty?: true } }[];
+  assert.deepEqual(people.map((e) => [e.label, e.human.empty]).sort(), [['b.10', undefined], ['b.7', undefined], ['b.8', true], ['b.9', undefined]]);
+});
+
 test('a default body takes its hands from the world node\'s default family; with none published it draws as before', async () => {
   const { nativeHandsOf } = await import('../../../../mars/viewer/app/engine-view/held-projection.ts');
   const family = { kind: 'souls:body@1', resources: [{ name: 'souls:leg-left', class: 1 }, { name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };

@@ -178,6 +178,8 @@ const at = (entity: string, field: string) => `${entity}\u0000${field}`;
 
 /** The words a thing's text field shows now (null: empty), as CreatorKinds last handed them. */
 export const wordsOf = (entity: string, field: string): string | null => words.get(at(entity, field)) ?? null;
+/** The same, but undefined when no words were ever handed for it: null is a face that is known to be empty. */
+export const wordsHanded = (entity: string, field: string): string | null | undefined => words.get(at(entity, field));
 
 /** A thing's text field as its node holds it (`texts[n]`, #5766): its words, null while they are unknown (the part's
  *  text file did not bring them: what was shown stays), or undefined when the field is empty. Its faces draw them. */

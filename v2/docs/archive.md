@@ -50,7 +50,9 @@ A changed list rebuilds only derived public bundles/indices from the original pr
 hash-addressed bundle keys. Store-only rebuild accepts that same authoritative list; no removal metadata is added
 to the archive and immutable cached objects are never rewritten.
 
-The reader validates the whole observation chain, keeps carry context internally across Return/Settle/Arrive and
+The reader validates the whole observation chain: after each row it hashes again only the buckets of the rows that one
+changed and compares the digest with the row's, and after the last it hashes the whole state once from its values. It
+keeps carry context internally across Return/Settle/Arrive and
 idempotent arrivals, and returns the same live public history state and sampled-motion API as before. Its hash is
 of that returned state. The native reader and the existing WASM `historyAt` caller use the same `state_at` path;
 there is no second transfer or movement implementation.
@@ -167,9 +169,10 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    (rule 14).
    **A large ground is not in its bundles (#10197).** A bundle holds the public state at its start, a fork's twice, as
    its snapshot and its baseline. With a ground of 4 km a side that was 86 MB in every minute in which something
-   happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world whose header
+   happened, and a fork's 172 MB, more than a bundle may inflate to. A ground in more than 49 squares of 256 m, in a world that
    keeps tiles in blocks, stands there as its sheets' names, as in the viewers' stream, and a land edit as the new
-   names (`replica::stream::named`). The sheets and squares are files of their own, `history/f/<hash>`, stored once
+   names (`replica::stream::named`). In the minute in which a world made before is turned to blocks its ground stands
+   whole up to that entry and by its names after it, and the other way round when it is turned back. The sheets and squares are files of their own, `history/f/<hash>`, stored once
    each. One that a start reads and finds damaged in the store is removed there, and the start's remake writes it again (a
    fork's at its next start). A start reads those its export directory lacks or that are pending, and every one at each
    16th start or a week after it last did. They go only with the minutes that need them (below), or with the world's
@@ -190,6 +193,15 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    the history again, so it finishes what an end in the middle left and brings nothing back. The archive's objects and
    the event index are never thinned: with the mark removed, a start makes every minute again, byte for byte.
    A fork's history is its own: it is made from the fork's checkpoint, never from its parent's minutes.
+   **The uploads the past needs.** A minute shows a creator's kind by its record, which names its model by hash; the
+   file itself is in the world's `uploads` folder, not in the bundle, and a replay asks for it by that hash. So the
+   archiver notes each upload a definition ever named while it makes the history again at a start (`past.rs`; no stored
+   minute is read), and the world writes the names to `<world>/uploads.past`, with the time, by the machine's clock, up
+   to which they are all there (`replica::history::uploads`): within five seconds of a new name, else once a minute. The
+   gateway removes no file named there unless the creator says so ([install](runbook/install.md)). A world that never
+   recorded a history writes an empty list. The file is made again at each start and is in no backup. An uploaded
+   picture that a thing shows by its address, in words, is not among the names. An upload that was
+   removed before stays away, and its thing is drawn without its model, until the same bytes are sent again.
 7. **No words.** A record holds text by reference only (`{21: id}`, T8 and K4), so objects and bundles do too. Words
    reach a viewer beside a reference, at delivery ([audience.md](audience.md) rule 8), never from history. The check
    decodes every object, record and bundle, refuses a reference with words beside it, and searches the bytes for every

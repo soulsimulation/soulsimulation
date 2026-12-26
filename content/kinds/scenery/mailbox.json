@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mailbox",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A mailbox on a post before a home.",
+    "street": "street",
+    "letter_box": "letter box",
+    "post_box": "post box",
+    "letterbox": "letterbox"
+  },
+  "card": { "text": "card", "category": "street", "synonyms": ["letter_box", "post_box", "letterbox"] }
+}

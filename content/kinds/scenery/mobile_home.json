@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mobile_home",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A long factory-made home set down on a lot.",
+    "home": "home",
+    "trailer": "trailer",
+    "trailer_home": "trailer home",
+    "house": "house"
+  },
+  "card": { "text": "card", "category": "home", "synonyms": ["trailer", "trailer_home", "house"] }
+}

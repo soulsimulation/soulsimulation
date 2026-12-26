@@ -15,7 +15,8 @@ use super::*;
 use form_runner::Effect as Bound;
 
 /// The refusals of an effect that are told as the act starts.
-const KNOWN: [&str; 8] = [
+const KNOWN: [&str; 9] = [
+    "not-a-thing",
     "link-full",
     "out-of-range",
     "no-room",

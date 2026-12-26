@@ -45,6 +45,8 @@
   },
   "text": {
     "card": "A compost bin: add weeds to make compost, three portions to feed planters.",
+    "composter": "composter",
+    "compost_heap": "compost heap",
     "garden": "garden",
     "compost": "compost",
     "hold_waste_first": "Hold a bundle of weeds to add it to the compost.",
@@ -55,5 +57,5 @@
   "howtos": {
     "compost": { "text": "howto_compost", "steps": [{ "form": "fill" }] }
   },
-  "card": { "text": "card", "category": "garden", "synonyms": ["compost"] }
+  "card": { "text": "card", "category": "garden", "synonyms": ["compost", "composter", "compost_heap"] }
 }

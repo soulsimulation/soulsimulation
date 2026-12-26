@@ -28,6 +28,11 @@ impl Physical {
         Self::read(boot, crate::activity_kinds::revisions(tree))
     }
 
+    /// Whether both read the same entries of the same definitions.
+    pub(crate) fn reads(&self, other: &Self) -> bool {
+        self.defined == other.defined && self.entries.to_json() == other.entries.to_json()
+    }
+
     fn read(boot: &Arc<Json>, mut records: Vec<(String, Json)>) -> Self {
         // Read all typed slots to discover implicit plans. An ordinary holder's
         // geometry must still be looked up by its exact revision.

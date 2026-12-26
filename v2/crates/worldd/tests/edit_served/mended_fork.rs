@@ -52,7 +52,7 @@ pub(super) fn goes_back(dir: &Path) {
 }
 
 /// The world [`made_from_empty`] made at `dir`, as the served tests know one.
-fn world_of(dir: &Path, ground: Id) -> Seeded {
+pub(super) fn world_of(dir: &Path, ground: Id) -> Seeded {
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
     Seeded {
@@ -74,7 +74,7 @@ fn cube(kind: &str, side: i64) -> String {
 }
 
 /// The folder `at` with the body's entry and `more`, each `(file, text)`.
-fn library(at: &Path, more: &[(&str, String)]) -> PathBuf {
+pub(super) fn library(at: &Path, more: &[(&str, String)]) -> PathBuf {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     std::fs::create_dir_all(at).unwrap();
     std::fs::copy(content.join("body/humanoid.json"), at.join("humanoid.json")).unwrap();
