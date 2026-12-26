@@ -1,6 +1,5 @@
 // #11231: a rung thing is seen to move. What hangs on its rope (a part with the role `rope`: a wind chime's pendant) swings from the
 // moment its sound is heard and comes to rest: a function of the world time shown, so live and looking back show the same.
-import { v2History } from '../v2-engine/history.ts';
 import { linkEnds } from './link-ends.ts';
 import type { Struck } from './struck.ts';
 
@@ -11,9 +10,15 @@ export function ropeSwing(s: number): number {
   return s <= 0 || s >= STILL ? 0 : HIGH * Math.sin(s / PERIOD * Math.PI * 2) * Math.exp(-s / DIES) * Math.min(1, STILL - s);
 }
 
+/** The reader of the past, which the page has loaded by the time it draws a world's first moment. Taken when first asked for: the
+ *  entity layer is in the page's first loading phase, the history's code is not. */
+let history: typeof import('../v2-engine/history.ts') | null = null, asked: Promise<void> | null = null;
+export const pastStrokes = (): Promise<void> => asked ??= import('../v2-engine/history.ts').then((m) => { history = m; }, () => { asked = null; });
+
 /** The strokes whose swing is under way at world time `now` (µs), the earlier first: the past's own and the live ones, since a kept
  *  window of the past may reach past a ring it was read before (struck.ts). */
 export function swinging(now: number): Struck[] {
+  void pastStrokes();
   const on = (s: Struck) => s.at < now && now - s.at < STILL * 1e6;
-  return [...v2History()?.struck?.(now) ?? [], ...linkEnds()?.struck?.() ?? []].filter(on).sort((a, b) => a.at - b.at);
+  return [...history?.v2History()?.struck?.(now) ?? [], ...linkEnds()?.struck?.() ?? []].filter(on).sort((a, b) => a.at - b.at);
 }
