@@ -21,6 +21,9 @@ use sim::ground::scene::{FLOOR, xform_to};
 use worldd::assembly::in_slot;
 use worldd::engine::holds_on;
 
+#[path = "in_the_way.rs"]
+mod in_the_way;
+
 /// A take-apart nothing comes out of for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
 /// The run takes no more real time than this.
