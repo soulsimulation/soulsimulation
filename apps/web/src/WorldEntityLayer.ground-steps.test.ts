@@ -13,7 +13,7 @@ import { fixTerrain } from './v2-engine/source/scene-offer.ts';
 import { SheetGround } from './v2-engine/source/sheet-ground.ts';
 
 type Inner = { model: WorldModel; seq: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; drawn: Map<string, { obj: THREE.Object3D }>; ahead: Map<string, unknown>; streamParts: unknown; streamQueue: string[]; streamQueued: Set<string>; ring: unknown;
-  rebuildTerrain(only?: Set<string>): void; dropFar(): void; landFrom(l: SheetGround | null): void; draw(e: Entity, ease: boolean, force?: boolean): void; streamStep(): void };
+  rebuildTerrain(only?: Set<string>): void; dropFar(): void; landFrom(l: SheetGround | null): void; groundOver(l: SheetGround, extent: number[]): void; groundMade?: Map<string, unknown>; draw(e: Entity, ease: boolean, force?: boolean): void; streamStep(): void };
 const M = 1000, ROUGH = ['1,0', '2,0'];
 
 /** 3 km of flat sheets; two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
@@ -29,13 +29,20 @@ async function world(kind = 'core/lawn@1') {
     for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const q = [x * 8 + i, z * 8 + j]; if (q.every((v) => v >= -6 && v < 6)) squares.push({ x: q[0], z: q[1], hash: `h${q}`, bytes: 1, miss: ROUGH.includes(String(q)) ? 900 : 0 }); }
     return { x, z, hash: 's', bytes: 1, heights, slopeX: new Int16Array(n), slopeZ: new Int16Array(n), steepest: new Uint8Array(n), lowest: new Int32Array(4096), highest: new Int32Array(4096), classes: new Uint8Array(4096), squares, changed: [] };
   });
-  const ground = new SheetGround(); let asked: [number, number][] = []; ground.ask = (l) => { asked = l; }; ground.receive({ t: 'sheets', ground: 'g', sheets, gone: [] });
-  const give = (x: number, z: number, mm = 0) => ground.receive({ t: 'square', ground: 'g', x, z, hash: 'h', tiles: Array.from({ length: 16 }, (_, k) => [x * 4 + k % 4, z * 4 + (k >> 2), new Uint8Array(new Int32Array(65 * 65).fill(mm).buffer), new Uint8Array(0)] as Tile) });
+  let asked: [number, number][] = []; const groundOf = () => { const g = new SheetGround(); g.ask = (l) => { asked = l; }; g.receive({ t: 'sheets', ground: 'g', sheets, gone: [] }); return g; };
+  let ground = groundOf(); const give = (x: number, z: number, mm = 0) => ground.receive({ t: 'square', ground: 'g', x, z, hash: 'h', tiles: Array.from({ length: 16 }, (_, k) => [x * 4 + k % 4, z * 4 + (k >> 2), new Uint8Array(new Int32Array(65 * 65).fill(mm).buffer), new Uint8Array(0)] as Tile) });
   fixTerrain(model.terrain, ground); self.landFrom(ground); self.dropFar(); self.rebuildTerrain();
   const e = model.get('field')!; self.draw(e, false);
   let now = 1000; const frame = (x = 512) => { now += 16; layer.streamFrom(new THREE.Vector3(x, 10, 120)); layer.update(0.016, now); };
+  /** A new connection: another ground object, with the same squares to come. */
+  const again = () => { ground = groundOf(); self.groundOver(ground, [...model.ground().extent]); };
+  /** Somebody shapes the ground 2 km away. */
+  const farEdit = () => ground.receive({ t: 'sheets', ground: 'g', sheets: [{ ...sheets[0], changed: [[-6, -6]] }], gone: [] });
+  /** How high the field lies on each of the two squares. */
+  const heights = () => { const y = [-Infinity, -Infinity]; picture().traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) for (const k of [0, 1]) if (k ? p.getX(i) > 520 : p.getX(i) < 505) y[k] = Math.max(y[k], p.getY(i)); }); return y; };
+  const lows = () => { let y = Infinity; picture().traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) y = Math.min(y, p.getY(i)); }); return y; };
   const picture = () => self.drawn.get(e.id)!.obj, top = () => { let y = -Infinity; picture().traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) y = Math.max(y, p.getY(i)); }); return y; };
-  return { layer, self, e, give, asked: () => asked, frame, picture, top };
+  return { layer, self, e, give, asked: () => asked, frame, picture, top, again, farEdit, heights, lows };
 }
 /** Runs with a clock that goes on by `ms` each time it is read: work stops where its time is over, on any machine. */
 async function slowly(ms: number, run: () => void | Promise<void>) { const clock = performance.now; let t = clock.call(performance); performance.now = () => (t += ms); try { await run(); } finally { performance.now = clock; } }
@@ -71,4 +78,32 @@ test('a wide thing that comes into the drawn ring is built over many frames, and
   self.ring = { update: () => ({ enter: [], leave: [] }), isWanted: () => true, probe: () => true, set: () => {}, has: () => true, delete: () => {}, clear: () => {} }; self.streamQueue = [e.id]; self.streamQueued.add(e.id);
   let frames = 0; await slowly(0.5, () => { for (; frames < 6000 && !self.drawn.has(e.id); frames++) { self.streamStep(); assert.equal(self.drawn.has(e.id), !self.streamQueued.has(e.id)); } });
   assert.ok(self.drawn.has(e.id), 'it came'); assert.ok(frames > 5, `in ${frames} frames`); assert.equal(self.streamParts, null); assert.equal(self.streamQueue.length, 0); layer.dispose();
+});
+
+const ring = (self: Inner, e: Entity) => { self.drawn.get(e.id)!.obj.removeFromParent(); self.drawn.delete(e.id); self.ring = { update: () => ({ enter: [], leave: [] }), isWanted: () => true, probe: () => true, set: () => {}, has: () => true, delete: () => {}, clear: () => {} }; self.streamQueue = [e.id]; self.streamQueued.add(e.id); };
+const both = (self: Inner) => ROUGH.every((k) => self.sectors.has(k));
+
+test('ground that arrives while a wide thing is being built is under all of it', async () => {
+  let halfway = 0; for (let at = 1; at <= 12; at++) {
+    const { layer, self, e, give, asked, frame, lows } = await world(); frame(); ring(self, e);
+    await slowly(0.5, () => { for (let i = 0; i < at; i++) frame(); if (self.streamParts) halfway++; for (const [x, z] of asked()) give(x, z, 2 * M); for (let i = 0; i < 6000 && !(self.drawn.has(e.id) && both(self)); i++) frame(); });
+    for (let i = 0; i < 100; i++) frame(); assert.ok(lows() > 1.5, `the tiles came at frame ${at}: a part lies at ${lows()} m`); layer.dispose();
+  }
+  assert.ok(halfway > 3, `${halfway} times in the middle of the work`);
+});
+
+test('after a new connection what lies on the ground lies on the new one', async () => {
+  const { layer, self, give, asked, frame, top, again } = await world(); const come = (mm: number) => { frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? mm : 0); for (let i = 0; i < 1500; i++) frame(); assert.ok(both(self)); };
+  come(2 * M); assert.ok(Math.abs(top() - 2) < 0.5, `${top()}`); again(); come(5 * M); assert.ok(Math.abs(top() - 5) < 0.5, `${top()} m on ground of 5 m`); layer.dispose();
+});
+
+test('ground shaped far away does not hold up the square under way', async () => {
+  const { layer, self, give, asked, frame, farEdit } = await world(); frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0);
+  let n = 0; await slowly(0.5, () => { for (; n < 3000 && !both(self); n++) { if (n % 4 === 3) farEdit(); frame(); } }); assert.ok(both(self), `not in ${n} frames`); layer.dispose();
+});
+
+test('a field over two squares never lies off the ground that is seen under it: both squares are shown in one frame', async () => {
+  const { layer, self, give, asked, frame, heights } = await world(); frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0);
+  let n = 0, waited = 0; await slowly(0.25, () => { for (; n < 6000 && !both(self); n++) { frame(); if (self.groundMade?.size) waited++; const at = heights(); ROUGH.forEach((k, i) => assert.ok(Math.abs(at[i] - (self.sectors.has(k) ? 2 : 0)) < 0.5, `frame ${n}: ${at[i]} m on square ${k}, ${self.sectors.has(k) ? 'shown' : 'not shown yet'}`)); } });
+  assert.ok(both(self)); assert.ok(waited > 0, `the first waited ${waited} frames`); assert.equal(self.groundMade!.size, 0); assert.equal(self.ahead.size, 0); layer.dispose();
 });
