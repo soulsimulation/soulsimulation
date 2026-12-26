@@ -117,10 +117,16 @@ export function encoder(command, args) {
 }
 /** Which build a folder holds: a hash of its page and the names of its files (Vite names them by their contents), and the
  *  commit of the checkout it lies in, when it lies in one. */
+/** The newest commit of main that `HEAD` in `dir` contains, `<commit> <subject>`, or null: main's are landed by GitHub and end in
+ *  their pull request's number. (A checkout's own `origin/main` may be days old.) */
+export function mainIn(dir) {
+  const g = spawnSync('git', ['-C', dir, 'log', '-1', '--committer=^GitHub ', '--grep=(#[0-9][0-9]*)$', '--all-match', '--format=%H %s', 'HEAD'], { encoding: 'utf8' });
+  return g.status === 0 && g.stdout.trim() ? g.stdout.trim() : null;
+}
 function buildOf(build) {
   const git = spawnSync('git', ['-C', build, 'rev-parse', 'HEAD'], { encoding: 'utf8' }), h = createHash('sha256').update(readFileSync(join(build, 'index.html')));
   for (const f of readdirSync(join(build, 'assets')).sort()) h.update(`\n${f}`);
-  return { page: h.digest('hex').slice(0, 16), checkout: git.status === 0 ? git.stdout.trim() : null };
+  return { page: h.digest('hex').slice(0, 16), checkout: git.status === 0 ? git.stdout.trim() : null, main: mainIn(build) };
 }
 
 /** Answers for everything but the stream: the build, the media of this checkout and the recording's own replica. */

@@ -3,12 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { flaws, rounds, unlike } from './pair.mjs';
@@ -244,4 +245,13 @@ test('however late the page loaded, its playhead goes on by the same steps from 
   });
   assert.equal(new Set(runs.map((r) => r.steps)).size, 1);
   assert.ok(Math.max(...runs.map((r) => r.off)) < 2e-5, 'a thousandth of a millisecond');
+});
+
+test('the note says which commit of main a page contains, whatever was committed on top of it', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-git-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (who, ...a) => { const r = spawnSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x@example.invalid', ...a], { encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_NAME: who } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git('x', 'init', '-q'); assert.equal(mainIn(dir), null);
+  const landed = (git('GitHub', 'commit', '-q', '--allow-empty', '-m', 'A thing (#12)'), git('x', 'rev-parse', 'HEAD'));
+  git('Someone', 'commit', '-q', '--allow-empty', '-m', 'More of it (#13)'); git('GitHub', 'commit', '-q', '--allow-empty', '-m', 'Merge main');
+  assert.equal(mainIn(dir), `${landed} A thing (#12)`);
 });
