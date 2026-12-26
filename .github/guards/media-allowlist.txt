@@ -27,6 +27,8 @@ tools/world-launcher/soul/released/2.32.0/skill.md.gz
 # v2/crates/sim/tests/hatch/chess-move/ by its build.sh; approved by the coordinator 19 Nov. Shipped beside the chess
 # table's entry, which names it by hash, since #7333.
 content/kinds/games/chess_move.wasm
+# #10895: the example of a world's own weather rule, own work, built from the folder it is in by its build.sh.
+v2/addons/evening-rain/evening_rain.wasm
 # The released 2.36.2 client and skill, gzipped, which R18's upgrade-compat test (#2821) upgrades from.
 v2/client/test/compat/released/2.36.2/eden.mjs.gz
 v2/client/test/compat/released/2.36.2/skill.md.gz

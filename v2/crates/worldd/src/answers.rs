@@ -1377,6 +1377,8 @@ pub struct Config {
     /// How fast a walk, a jog and a run go from this start on, as the world's host asks (#8641); none, as the world's
     /// root says.
     pub paces: Option<sim::gaits::Paces>,
+    /// The world's folder and the rule of its own its host asks for (#10895); none, a server that runs no such rule.
+    pub addons: Option<crate::addons::Start>,
     /// The world's entry as its town took it, on dry ground (`Town::entry`): the main ground is the part that holds it.
     /// A creator's arrival place is judged from it when the set is made (#5006); none, never judged cut off.
     pub main_entry: Option<(Id, Vec3)>,
@@ -1730,6 +1732,7 @@ impl Config {
             laid: Arc::default(),
             join: None,
             paces: None,
+            addons: None,
             main_entry: None,
             wear: None,
             hatches: Vec::new(),
@@ -2469,6 +2472,10 @@ struct Clock {
     point_put: bool,
     /// The paces this start was asked to go at, until the root has them ([`Clock::put_paces`]).
     paces_asked: Option<sim::gaits::Paces>,
+    /// The rule of its own the weather goes by, and what its host was told of it ([`crate::addons`], #10895).
+    addon: Option<crate::addons::On>,
+    /// The rule this start sets in its place, until the root has it ([`Clock::put_addon`]).
+    addon_next: Option<Option<(replica::addons::Named, daylight::Rule)>>,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -9757,6 +9764,12 @@ impl Clock {
             return;
         };
         h.daylight.cfg.until = f.get(&sky::F_WEATHER_UNTIL).and_then(sky::as_int);
+        self.weather_at(next.max(now), now);
+    }
+
+    /// The sky's weather timer, set for `due` in place of the one it has, written at `now`.
+    fn weather_at(&mut self, due: Micros, now: Micros) {
+        let Some(h) = self.sky.as_mut() else { return };
         let Ok(id) = h.mint.mint() else {
             eprintln!("worldd: the sky's timer ids are spent");
             return;
@@ -9765,7 +9778,6 @@ impl Clock {
             h.daylight.world,
             Name::new(sky::T_WEATHER).expect("a constant name"),
         );
-        let due = next.max(now);
         let mut recs = Vec::new();
         if let Some(old) = h.timers.insert(name.clone(), id) {
             let _ = h.due.clear(world, old);
@@ -10066,6 +10078,51 @@ impl Clock {
         self.write_own(vec![set], "the world's paces");
     }
 
+    /// Step 1 at a start's first tick, after the sky has caught up: the rule of its own the weather goes by from now on, on
+    /// the world's root ([`replica::addons::F_ADDONS`], #10895), when it is not the one the root names; the weather is
+    /// then asked again at once. A world never given a rule writes none.
+    fn put_addon(&mut self, now: Micros) {
+        let Some(next) = self.addon_next.take() else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let Some(world) = tree.node(tree.root()).map(|root| root.id()) else {
+            return;
+        };
+        let (named, rule) = next.unzip();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field: replica::addons::F_ADDONS,
+                to: replica::addons::value(named.as_ref(), now),
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        // The root is what holds: a rule it does not name does not run.
+        if let Err(r) = self.try_own(vec![set]) {
+            eprintln!("worldd: add-on: the world keeps the rule it had: {r}");
+            return;
+        }
+        let Some(h) = self.sky.as_mut() else { return };
+        h.daylight.set_rule(rule);
+        let cal = &h.daylight.cfg.cal;
+        self.addon = named.map(|named| crate::addons::On::new(named, now, Some(cal)));
+        self.weather_at(now, now);
+        self.fire_sky(now);
+    }
+
+    /// After the sky's timers: how the world's own rule did for the day it was last asked for, when that has changed.
+    fn tell_addon(&mut self) {
+        if let (Some(on), Some(h)) = (&mut self.addon, &self.sky)
+            && let Some((day, failed)) = h.daylight.ruled()
+        {
+            on.tell(Some(day), failed);
+        }
+    }
+
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
     /// ([`replica::bodies::F_DEFAULT_FAMILY`]): the kind and the family this start gives a joining Soul's body
     /// ([`Join`]), so a view reads which slot is which hand from the world. Written only when the root does not hold
@@ -10244,7 +10301,10 @@ impl Clock {
             match h.daylight.fire(&t.name, t.due, &announced) {
                 // One due between this tick and the next is written now, at this tick's time: what the tick writes after
                 // it is never earlier (#10251).
-                Ok(w) => self.put_sky(t.due.min(now), w),
+                Ok(w) => {
+                    self.put_sky(t.due.min(now), w);
+                    self.tell_addon();
+                }
                 Err(r) => eprintln!("worldd: the sky's {} did not fire: {r}", t.name.as_str()),
             }
         }
@@ -13559,6 +13619,8 @@ impl Clock {
         self.put_kinds(now);
         // 1. The world's own paces, on its root, when this start's differ (#8641).
         self.put_paces(now);
+        // 1. The world's own rule for its weather, on its root, when this start's differs (#10895).
+        self.put_addon(now);
         // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
         self.put_family(now);
         // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
@@ -15672,7 +15734,13 @@ pub fn start<S: Storage + 'static>(
             )
         })
         .map_err(io)?;
-    let sky = Heavens::of(&world, cfg.sky.take(), !cfg.sky_stand_in);
+    let mut sky = Heavens::of(&world, cfg.sky.take(), !cfg.sky_stand_in);
+    // The rule of its own its root names stands until this start's first tick, for the weather of the time in between.
+    let cal = sky.as_ref().map(|h| &h.daylight.cfg.cal);
+    let own = crate::addons::open(cfg.addons.take(), world.tree(), cal);
+    if let Some(h) = &mut sky {
+        h.daylight.set_rule(own.held);
+    }
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
     let served_activities = cfg.served_activities.take().map(served_writer);
     let clock_measures = measures.clone();
@@ -15856,6 +15924,8 @@ pub fn start<S: Storage + 'static>(
         turned: None,
         point_put: false,
         paces_asked: cfg.paces,
+        addon: own.on,
+        addon_next: own.next,
         tick_us,
         text,
         put_off: BTreeMap::new(),
