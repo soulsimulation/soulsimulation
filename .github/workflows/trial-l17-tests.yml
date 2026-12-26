@@ -1,0 +1,21 @@
+name: trial-l17-tests
+on: { push: { branches: [trial/l17-tests] } }
+permissions: { contents: read }
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: types
+        run: cd apps/web && ../../node_modules/.bin/tsc --noEmit -p .
+      - name: tests
+        if: always()
+        run: |
+          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/past-doing.test.ts apps/web/src/v2-engine/*.test.ts apps/web/src/v2-engine/source/*.test.ts > tests.txt 2>&1 || true
+          grep -E "^(✖|ℹ (tests|pass|fail|skipped))" tests.txt; grep -n -A25 "failing tests" tests.txt | head -150; ! grep -qE "^ℹ fail [1-9]" tests.txt
