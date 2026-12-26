@@ -90,7 +90,7 @@ impl Reader {
 struct Down {
     w: Seeded,
     _server: Served,
-    _hands: Vec<Hand>,
+    hands: Vec<Hand>,
     bodies: Vec<Id>,
     site: Id,
     apart: Id,
@@ -233,7 +233,7 @@ fn set_up(
         bodies: w.souls.iter().map(|s| body_of(&w, *s)).collect(),
         w,
         _server: server,
-        _hands: hands,
+        hands,
         site,
         apart,
         parts,
@@ -272,8 +272,36 @@ impl Down {
         out
     }
 
+    /// Who of the Souls is one of three or more with their hands on a part as it is taken down standing: the last of
+    /// them that took hold.
+    fn one_of_many(&self, t: &replica::tree::Tree) -> Option<(usize, String)> {
+        let mut stack = vec![t.root()];
+        while let Some(h) = stack.pop() {
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+            let Some(on) = t.node(h).and_then(|n| holds_on(t, n.id())) else {
+                continue;
+            };
+            if on.holds.len() < 3 || !["souls:held", "souls:lower"].contains(&on.phase.as_str()) {
+                continue;
+            }
+            let last = on.holds.last()?.body;
+            let k = self.bodies.iter().position(|b| *b == last)?;
+            return Some((k, format!("{} {}", self.name(t, on.load), on.phase)));
+        }
+        None
+    }
+
+    /// Whether Soul `k` is in the take-apart.
+    fn is_in(&self, t: &replica::tree::Tree, k: usize) -> bool {
+        let node = t.handle(self.apart).and_then(|h| t.node(h));
+        node.and_then(|n| replica::activity::Node::from_fields(n.fields()).ok())
+            .is_some_and(|n| n.members.iter().any(|m| m.body == self.bodies[k]))
+    }
+
     /// Everything of `out` comes out of its place and lies on the ground again, and nobody is left on a floor.
-    fn all_down(mut self, out: &dyn Fn(&str) -> bool) {
+    /// `leaves`: the first who is one of three or more at a standing part asks to leave there, and is let go.
+    fn all_down(mut self, out: &dyn Fn(&str) -> bool, leaves: bool) {
+        let mut leaver: Option<(usize, i64, bool)> = None;
         let told = |v: &Value| match v {
             Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
             Value::Text(t) => t.as_str().to_owned(),
@@ -296,7 +324,23 @@ impl Down {
             for part in self.read.read_on() {
                 self.says(&part, at, &told, &mut feet, &mut why);
             }
+            if leaves
+                && leaver.is_none()
+                && let Some((k, at_what)) = self.one_of_many(self.read.copy.tree())
+            {
+                println!("tick {at} LEAVES Soul {k}, at {at_what}");
+                self.hands[k].send("activity:leave", self.apart, BTreeMap::new());
+                leaver = Some((k, now, false));
+            }
             let t = self.read.copy.tree();
+            if let Some((k, asked, false)) = leaver {
+                if !self.is_in(t, k) {
+                    println!("tick {at} LEFT Soul {k}, {} after it asked", now - asked);
+                    leaver = Some((k, asked, true));
+                } else if world_since(&self.w, asked) > Duration::from_secs(120) {
+                    break Some("a leave not met");
+                }
+            }
             for k in &wanted {
                 let (id, label) = &self.parts[k];
                 let inside = in_slot(t, self.site, *k) == Some(*id);
@@ -359,6 +403,11 @@ impl Down {
             super::teardown::says_in(t, self.apart),
         );
         assert!(stopped.is_none(), "{} of {n} out: {why}", away.len());
+        if leaves {
+            let (k, _, left) = leaver.expect("three or more at one part");
+            let got = socket_end(&mut self.hands[k].s);
+            assert!(left && got.kind == 1, "Soul {k} left: {left}, {got:?}");
+        }
     }
 
     /// Where everybody stands: the floor's thing, and mm from the site.
@@ -424,22 +473,30 @@ impl Down {
 }
 
 /// The two-storey row's first `set` places, taken down by six joins.
-fn row_comes_down(tag: &str, set: usize) {
+fn row_comes_down(tag: &str, set: usize, leaves: bool) {
     let plan = ("deck_row_2_storey_2", &[][..]);
-    set_up(tag, plan, (set, 6), &|label| Some(lies(label))).all_down(&|_| true);
+    set_up(tag, plan, (set, 6), &|label| Some(lies(label))).all_down(&|_| true, leaves);
 }
 
 #[test]
 #[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
 fn i9142_six_joins_take_two_bays_of_two_storeys_down() {
-    row_comes_down("9142-down", 43);
+    row_comes_down("9142-down", 43, false);
 }
 
 /// The lower storey with its deck, on the same tall frames: no part of it goes past a floor.
 #[test]
 #[ignore = "nightly: a whole lower storey over two bays taken down, 25 parts one after another"]
 fn i9142_six_joins_take_the_lower_storey_of_two_bays_down() {
-    row_comes_down("9142-down-lower", LOWER);
+    row_comes_down("9142-down-lower", LOWER, false);
+}
+
+/// The same, and one of those who take the first tall frame down asks to leave as three or four have hold of it: it is
+/// let go, and the five who stay take the rest down.
+#[test]
+#[ignore = "nightly: a whole lower storey over two bays taken down, 25 parts one after another"]
+fn i9142_one_of_many_at_a_tall_frame_leaves_and_the_rest_comes_down() {
+    row_comes_down("9142-down-leave", LOWER, true);
 }
 
 /// The same with no rack: a long chest on a post 2 m over a stage's floor, out of reach from the ground, comes down
@@ -449,5 +506,5 @@ fn i9142_a_long_chest_comes_down_from_over_a_stage() {
     let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
     let chest = |label: &str| label == "chest";
     let lay = |label: &str| chest(label).then_some((-5_900, -7_800, 0));
-    set_up("9142-down-stage", plan, (3, 5), &lay).all_down(&chest);
+    set_up("9142-down-stage", plan, (3, 5), &lay).all_down(&chest, false);
 }
