@@ -9,6 +9,7 @@
 //                                               ends what a killed run left, and makes it ready for the start
 //   node stays.mjs born <folder>                notes that its world is whole; a start before that begins anew
 //   node stays.mjs weighs <folder>              one line: how large it is, and how far back its past goes
+//   node stays.mjs kinds <folder> <worldd> <kinds>  one line when the checkout has newer kinds of things than the world
 //
 // In the folder, beside what every copy has: `stays` ({copy, port, born}; it is what makes the folder one that stays)
 // and, while it runs, `run` ({pid, began} of its run.sh). The Soul's home holds the world's address, so the name and the
@@ -27,17 +28,17 @@ const LONGEST = 68;
 const MADE = ['world', 'store', 'seed', 'facts.json', 'kinds', 'at', 'left', 'creator', 'creator-name', 'view.key', 'mailbox.key', 'home', 'logs', 'public', 'slugs', 'routes.json',
   'Caddyfile', 'caddy', 'soul', 'god', 'soul.paired', 'god.paired', ...['accounts', 'pairing'].flatMap((n) => ['', '-wal', '-shm'].map((e) => `${n}.sqlite${e}`))];
 /** What is of one run only. */
-const RUNS = ['pids', 'tmp', 'page', 'w.sock', 'god.up'];
+const RUNS = ['pids', 'tmp', 'page', 'w.sock', 'w.views', 'god.up'];
 
-const noted = (dir) => { try { return JSON.parse(readFileSync(join(dir, 'stays'), 'utf8')); } catch { return null; } };
-function note(dir, what) {
+export const noted = (dir) => { try { return JSON.parse(readFileSync(join(dir, 'stays'), 'utf8')); } catch { return null; } };
+export function note(dir, what) {
   writeFileSync(join(dir, 'stays.new'), `${JSON.stringify(what)}\n`);
   renameSync(join(dir, 'stays.new'), join(dir, 'stays'));
 }
 const address = (it) => `http://127.0.0.1:${it.port}/w/${it.copy}/`;
 
 /** `dir` by its real path; its last part need not be there yet. */
-function real(dir) {
+export function real(dir) {
   dir = resolve(dir);
   if (existsSync(dir)) return realpathSync(dir);
   if (!existsSync(dirname(dir))) throw new Error(`there is no folder ${dirname(dir)} to make ${basename(dir)} in`);
@@ -75,20 +76,27 @@ export function at(dir, name = '', port = '') {
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const free = (port) => new Promise((ok) => { const s = createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => s.close(() => ok(true))); });
 
-/** Takes `dir` for the run.sh `pid`; what it refuses leaves the folder to whoever has it, or to nobody. */
-export async function hold(dir, pid, name, port, ports = 4) {
+/** Notes in `dir` that the process `pid` has it, or throws `other()`. → what gives it back. The file is made, never written
+ *  over, so of two at once one is refused. */
+export async function take(dir, pid, other) {
   canTell();
-  mkdirSync(dir, { recursive: true });
-  const run = join(dir, 'run'), mine = () => owner(dir) === Number(pid), other = () => new Error(`another start has just taken ${dir}: run it again to see where its world is`);
-  // One run at a time: the file is made, never written over, so of two starts at once one is refused here.
+  const run = join(dir, 'run'), mine = () => owner(dir) === Number(pid);
   for (let again = false; ; again = true) {
     try { writeFileSync(run, JSON.stringify({ pid: Number(pid), began: began(pid) }), { flag: 'wx' }); if (again) await sleep(300); break; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       if (again || holder(dir)?.alive) throw other();
-      rmSync(run, { force: true });   // of a run that was killed. Two starts may both be here, one removing the other's: hence the wait, and the look
+      rmSync(run, { force: true });   // of a run that was killed. Two may both be here, one removing the other's: hence the wait, and the look
     }
   }
   if (!mine()) throw other();
+  return () => { if (mine()) rmSync(run, { force: true }); };
+}
+
+/** Takes `dir` for the run.sh `pid`; what it refuses leaves the folder to whoever has it, or to nobody. */
+export async function hold(dir, pid, name, port, ports = 4) {
+  canTell();
+  mkdirSync(dir, { recursive: true });
+  const other = () => new Error(`another start has just taken ${dir}: run it again to see where its world is`), mine = () => owner(dir) === Number(pid), giveBack = await take(dir, pid, other);
   try {
     const was = noted(dir), it = was?.born ? was : { copy: name, port: Number(port) };
     note(dir, it);   // before anything is started or removed: from here on nothing takes the folder for one that goes
@@ -98,7 +106,7 @@ export async function hold(dir, pid, name, port, ports = 4) {
     }
     if (!mine()) throw other();
     for (const f of [...RUNS, ...(it.born ? [] : MADE)]) rmSync(join(dir, f), { recursive: true, force: true });
-  } catch (e) { if (mine()) rmSync(run, { force: true }); throw e; }
+  } catch (e) { giveBack(); throw e; }
 }
 
 export const born = (dir) => note(dir, { ...noted(dir), born: new Date().toISOString() });
@@ -112,12 +120,25 @@ export function past(dir) {
   return { from: at[0] ?? null, to: at.at(-1) ?? null, goesOn: existsSync(join(dir, 'store/world-name', noted(dir)?.copy ?? '?')) };
 }
 
-const size = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`);
+export const size = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`);
 const when = (ms) => new Date(ms).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+export const weight = (dir) => Number(/^\d+/.exec(spawnSync('du', ['-sk', dir], { encoding: 'utf8' }).stdout)?.[0] ?? 0) * 1024;
 export function weighs(dir) {
-  const kb = Number(/^\d+/.exec(spawnSync('du', ['-sk', dir], { encoding: 'utf8' }).stdout)?.[0] ?? 0), { from, to, goesOn } = past(dir);
+  const { from, to, goesOn } = past(dir);
   const of = goesOn ? (from === null ? 'its past begins now' : `past back to ${when(from)}`) : from === null ? 'no past' : `past from ${when(from)} to ${when(to)}, and no more of it is saved`;
-  return `${size(kb * 1024)}, ${of}`;
+  return `${size(weight(dir))}, ${of}`;
+}
+
+/** A path as a word of a command a person pastes. */
+export const asWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+
+/** What a person is told of the kinds of things this checkout has newer than the world: how many, and what takes them.
+ *  Never taken unasked: things built with the old ones may look or work another way. */
+export function kinds(dir, worldd, from) {
+  const said = spawnSync(worldd, ['entries', 'plan', '--dir', join(dir, 'world'), '--kinds', from], { encoding: 'utf8' }).stdout ?? '';
+  const [, change = 0, add = 0] = /(\d+) would change, (\d+) would be added/.exec(said)?.map(Number) ?? [], held = Number(/(\d+) kept as they are/.exec(said)?.[1] ?? 0);
+  if (!change && !add) return '';
+  return `${change + add} kinds of things are newer in this checkout than in this world${held ? ` (${held} more do not fit what is built here, and stay)` : ''}. It keeps its own until you take them, which has no way back but a copy of the folder: ${asWord(worldd)} entries take --dir ${asWord(join(dir, 'world'))} --kinds ${asWord(from)}, then stop the world and start it`;
 }
 
 if (isMain(import.meta.url)) {
@@ -129,6 +150,7 @@ if (isMain(import.meta.url)) {
     } else if (what === 'hold') await hold(dir, ...rest);
     else if (what === 'born') born(dir);
     else if (what === 'weighs') console.log(weighs(dir));
-    else throw new Error('usage: stays.mjs at|hold|born|weighs <folder> ...');
+    else if (what === 'kinds') { const said = kinds(dir, ...rest); if (said) console.log(`kinds  ${said}`); }
+    else throw new Error('usage: stays.mjs at|hold|born|weighs|kinds <folder> ...');
   } catch (e) { console.error(`run.sh: ${e.message}`); process.exitCode = 1; }
 }
