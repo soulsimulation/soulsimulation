@@ -10,6 +10,7 @@ import { registerMesh, type MeshCtx } from './registry.ts';
 import { shapeFaceMeshes } from './faces.ts'; // XP8 hook
 import { kitClassSurface, kitSurfaceAttribute, kitSurfaceSuffix } from './kit-surfaces.ts'; // Y1 / XP7 hook
 import { addShadowProxy } from './shadow-proxy.ts';
+import { isHome, lightHomeWindows } from './home-windows.ts';
 import { recolourOf } from './vocab-look.ts';
 
 const cache = new Map<string, THREE.Object3D>();
@@ -259,6 +260,7 @@ registerMesh({
     let proto = cache.get(key);
     if (!proto) {
       proto = buildKit(parsed.data, { ...ctx, state: kitState(ctx.def, ctx.entity.state), flameHint: flameHint(ctx.def), plant: isPlantDef(ctx.def), smokeFx: !ctx.def.components.route && !ctx.def.tags.includes('moving') });
+      if (isHome(ctx.def)) lightHomeWindows(proto, expandKitProgram(parsed.data, ctx.params), { params: ctx.params, state: kitState(ctx.def, ctx.entity.state) });
       // lane PERF-MATERIALS: a kit of several static casters casts as one proxy (shadow-proxy.ts); role parts keep their own
       try { addShadowProxy(proto, { generated: true }); } catch (e) { console.warn('kit shadow proxy skipped', e); }
       cache.set(key, proto);
