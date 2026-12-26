@@ -250,15 +250,17 @@ process.kill(-c.p.pid, 'SIGKILL');
 await over(c, 'killed');
 
 // Its past deleted: with the log whole, and, on a server that gives its log back early, with one that no longer begins at
-// the world's beginning. Either way the world goes on and takes its creator's edits.
-rmSync(join(dir, 'store'), { recursive: true });
+// the world's beginning. Either way the world goes on and takes its creator's edits. Emptied by hand: a file the system
+// keeps in a folder is still there.
+for (const f of readdirSync(join(dir, 'store'))) rmSync(join(dir, 'store', f), { recursive: true });
+writeFileSync(join(dir, 'store/.DS_Store'), '');
 const early = join(dir, '../early'), bin = process.env.V2_BIN ?? join(import.meta.dirname, '../../target/debug');
 mkdirSync(early);
 for (const f of readdirSync(bin)) if (f !== 'worldd') symlinkSync(join(bin, f), join(early, f));
 writeFileSync(join(early, 'worldd'), `#!/bin/sh\n[ "$1" = serve ] && set -- "$@" --checkpoint-every 20000 --compact-after 4096\nexec '${join(bin, 'worldd')}' "$@"\n`, { mode: 0o700 });
 for (const [log, env] of [['whole', { V2_BIN: early }], ['trimmed', {}]]) {
   c = await begin(['--dir', dir], env);
-  assert.match(c.out, /store is gone: the world goes on where it was, and saves no more of its past/);
+  assert.match(c.out, /store is gone or emptied: the world goes on where it was, and saves no more of its past/);
   assert.match(c.out, /^folder .* and no more of it is saved$/m);
   assert.equal(existsSync(join(dir, 'world/log.cut')), log === 'trimmed');
   assert.equal(soul(c, 'status').soul, its);
@@ -268,5 +270,5 @@ for (const [log, env] of [['whole', { V2_BIN: early }], ['trimmed', {}]]) {
   process.kill(-c.p.pid, 'SIGINT'); await c.closed;
   await over(c, `without its past, its log ${log}`);
 }
-assert.ok(!existsSync(join(dir, 'store')), 'a world gets no second past');
+assert.deepEqual(readdirSync(join(dir, 'store')), ['.DS_Store'], 'a world gets no second past');
 rmSync(join(dir, '..'), { recursive: true });

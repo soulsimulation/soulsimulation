@@ -304,9 +304,8 @@ v2/tools/dev/run.sh --copy pond-village --dir <folder>     # the first time; a f
 v2/tools/dev/run.sh --dir <folder>                         # from then on; --page draws it, as above
 ```
 
-Its name, its address, its Soul, its creator and everything built in it are the same at every start, also on another
-checkout's engine. The folder keeps the port it began with, for the Soul knows the world by its address. Its path has at
-most 68 characters and no space.
+Its name, its address, its Soul, its creator and everything built in it are the same at every start. The folder keeps
+the port it began with, for the Soul knows the world by its address. Its path has at most 68 characters and no space.
 
 - **Its past.** While it runs, a copy saves what happens in it, minute by minute, in its own folder. With `--page` you can go
   back to any minute since the first start: things stand where they stood then, on the ground as it was. The hours it was

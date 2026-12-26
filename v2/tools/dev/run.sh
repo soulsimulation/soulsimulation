@@ -342,10 +342,10 @@ if [ -n "$COPY" ]; then
       --creator "$CREATOR" >> logs/seed.log 2>&1 || die "the copy's past has no creator: $(tail -n 3 logs/seed.log)"
     [ -z "$STAYS" ] || node "$V2/tools/dev/stays.mjs" born "$DIR"
   fi
-  if [ -n "$(ls -A store 2> /dev/null)" ]; then
+  if [ -e "store/world-name/$WORLD" ]; then   # what register-world wrote: an emptied store may still hold a file of the system's
     SERVE=(env WORLDD_HISTORY_MOST_BYTES="$MOST" "${SERVE[@]}" --store "folder:$DIR/store")
   else
-    echo "run.sh: $DIR/store is gone: the world goes on where it was, and saves no more of its past" >&2
+    echo "run.sh: $DIR/store is gone or emptied: the world goes on where it was, and saves no more of its past" >&2
     [ ! -d world/history ] || echo "run.sh: the minutes saved until then can still be looked at; they are $DIR/world/history, which can be deleted too while the world is stopped" >&2
   fi
 fi

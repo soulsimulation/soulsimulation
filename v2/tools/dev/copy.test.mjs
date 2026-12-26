@@ -3,17 +3,17 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { began, clean, end, holder, running, script } from './copy.mjs';
+import { began, clean, end, holder, running, script, watch } from './copy.mjs';
 import { fresh, keyOf, record } from './copy-page.mjs';
 import { kept, leftWords, readExport } from './export-file.mjs';
 import { at, born, hold, past, weighs } from './stays.mjs';
 
-const COPY = join(import.meta.dirname, 'copy.mjs'), RUN = join(import.meta.dirname, 'run.sh');
+const COPY = join(import.meta.dirname, 'copy.mjs'), STAYS = join(import.meta.dirname, 'stays.mjs'), RUN = join(import.meta.dirname, 'run.sh');
 const mine = [], folders = [];
 after(() => { for (const p of mine) p.kill('SIGKILL'); for (const d of folders) rmSync(d, { recursive: true, force: true }); });
 const ended = (p) => p.exitCode !== null || p.signalCode !== null;
@@ -106,9 +106,41 @@ test('a second start on a folder whose world runs says where it is, and touches 
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, new RegExp(`this world runs already, at http://127\\.0\\.0\\.1:7461/w/pond-village/, and is left as it is.* or kill ${owner.pid}\n$`));
   }
+  // From a shell in another language and time zone too: `ps` would give another date there.
+  for (const env of [{ LC_ALL: 'de_DE.UTF-8' }, { TZ: 'Asia/Tokyo' }, { TZ: 'America/New_York', LANG: 'ja_JP.UTF-8' }]) {
+    const r = spawnSync(process.execPath, [STAYS, 'at', d], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+    assert.match(r.stdout, /^RUNS=/, `${JSON.stringify(env)}: ${r.stderr}`);
+  }
   assert.deepEqual([all(), ended(owner)], [before, false]);
   await assert.rejects(hold(d, process.pid, 'pond-village', 7461), /another start has just taken/);
   assert.equal(holder(d).pid, owner.pid);
+});
+
+test('where `ps` may not be asked no world is taken for ended: the start refuses, and touches nothing', async () => {
+  const d = stayed(7463), owner = await program('stands in for run.sh'), its = await program(join(d, 'world')), bin = mkdtempSync(join(tmpdir(), 'ps-'));
+  folders.push(bin);
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "ps: Operation not permitted" >&2\nexit 1\n', { mode: 0o700 });
+  held(d, owner);
+  for (const f of ['pids', 'god.up', 'w.sock']) writeFileSync(join(d, f), `${its.pid}\n`);
+  const all = () => readdirSync(d).sort().map((f) => [f, f === 'world' ? '' : readFileSync(join(d, f), 'utf8')]), before = all();
+  for (const args of [['at', d], ['hold', d, String(process.pid), '', '', '4']]) {
+    const r = spawnSync(process.execPath, [STAYS, ...args], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /nobody can tell whether this folder's world runs.*sandbox/);
+  }
+  assert.deepEqual([all(), ended(owner), ended(its)], [before, false, false]);
+});
+
+test('of two starts at once on a folder whose run was killed, one has it', async () => {
+  const port = await new Promise((ok) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+  const d = stayed(port), starts = await Promise.all([1, 2, 3].map((n) => program(`start ${n}`)));
+  writeFileSync(join(d, 'run'), JSON.stringify({ pid: 999_999, began: 'some day' }));
+  const said = await Promise.all(starts.map((p) => new Promise((ok) => {
+    const c = spawn(process.execPath, [STAYS, 'hold', d, String(p.pid), '', String(port), '1'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = ''; c.stderr.on('data', (b) => { err += b; }); c.on('close', (code) => ok(code === 0 ? p.pid : err));
+  })));
+  assert.deepEqual(said.filter((x) => typeof x === 'number'), [holder(d)?.pid], said.join('|'));
+  for (const x of said) if (typeof x === 'string') assert.match(x, /another start has just taken/);
 });
 
 test('a copy that stays keeps its name and address for good, and what cannot be one is refused in words', () => {
@@ -124,6 +156,9 @@ test('a copy that stays keeps its name and address for good, and what cannot be 
     [[plain, 'empty'], /holds something already \(notes\.txt\)/], [[join(plain, 'notes.txt'), 'empty'], /is a file, not a folder/], [[join(plain, 'a b'), 'empty'], /has a space or a sign/],
     [[join(plain, 'x'.repeat(69)), 'empty'], /at most 68 work/],
   ]) assert.throws(() => at(...args), said);
+  const moved = join(plain, 'x'.repeat(69));
+  cpSync(d, moved, { recursive: true });
+  assert.throws(() => at(moved), /at most 68 work/, 'one that was moved is looked at too');
   writeFileSync(join(d, 'stays'), JSON.stringify({ copy: 'world', port: 7462, born: 'x' }));
   assert.throws(() => at(d, 'world'), /a file is read only once/);
   rmSync(join(d, 'world/world.json'));
@@ -152,17 +187,20 @@ test('a first start broken off before its world was whole begins anew, and one t
   born(half);
   assert.match(JSON.parse(readFileSync(join(half, 'stays'), 'utf8')).born, /^20/);
   const busy = stayed(port), s = createServer();
+  writeFileSync(join(busy, 'god.up'), '');
   await new Promise((ok) => s.listen(port, '127.0.0.1', ok));
   await assert.rejects(hold(busy, process.pid, '', port, 1), /is taken by another program: this world's address is .* for good/);
   s.close();
-  assert.ok(!existsSync(join(busy, 'run')), 'refused, it is nobody\'s');
+  assert.deepEqual([existsSync(join(busy, 'run')), existsSync(join(busy, 'god.up'))], [false, true], 'refused, it is nobody\'s, and nothing is removed');
 });
 
 test('a folder says how large it is and from when to when its past goes', () => {
   const d = stayed(), day = (n, ...files) => { mkdirSync(join(d, 'world/history/bundles', n), { recursive: true }); for (const f of ['index', ...files]) writeFileSync(join(d, 'world/history/bundles', n, f), ''); };
-  mkdirSync(join(d, 'store'));
-  assert.match(weighs(d), /^\d+ MB, no past$/, 'an empty store is none');
-  writeFileSync(join(d, 'store/world'), '');
+  mkdirSync(join(d, 'store/.locks'), { recursive: true });
+  writeFileSync(join(d, 'store/.DS_Store'), '');
+  assert.match(weighs(d), /^\d+ MB, no past$/, 'an emptied store is none, whatever the system left in it');
+  mkdirSync(join(d, 'store/world-name'));
+  writeFileSync(join(d, 'store/world-name/pond-village'), '');
   day('00000000', '00000000000000000000');   // the world's own beginning, before it has a clock
   assert.match(weighs(d), /^\d+ MB, its past begins now$/);
   day('00020813', '00001798256520000000-1d96', '00001798256700000000');
@@ -184,16 +222,19 @@ test('the guard cleans up when run.sh is killed, and not before', async () => {
   await until('the program ends', () => ended(p));
 });
 
-test('one `ps` that gives no answer ends no healthy copy', async () => {
-  const d = folder(), owner = await program('stands in for run.sh'), bin = mkdtempSync(join(tmpdir(), 'ps-')), n = join(bin, 'n');
-  folders.push(bin);
-  // Its 1st, 4th and 9th answers are empty.
-  writeFileSync(join(bin, 'ps'), `#!/bin/sh\necho x >> ${n}\ncase $(wc -l < ${n} | tr -d ' ') in 1 | 4 | 9) exit 1 ;; esac\nPATH=/bin:/usr/bin exec ps "$@"\n`, { mode: 0o700 });
-  spawnSync(process.execPath, [COPY, 'guard', d, String(owner.pid)], { stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-  await until('the guard has asked twelve times', () => existsSync(n) && readFileSync(n, 'utf8').length >= 24);
+test('an answer that fails to come ends no healthy copy, nor does a machine that gives none', async () => {
+  const d = folder(), owner = await program('stands in for run.sh');
+  let n = 0, silent = false;
+  // Its 1st, 4th and 9th answers about run.sh are empty.
+  const ask = (pid) => (silent || (pid === owner.pid && [1, 4, 9].includes(++n)) ? '' : began(pid)), watching = watch(d, owner.pid, { ask, everyMs: 20 });
+  await until('the watcher has asked twelve times', () => n >= 12);
+  silent = true;
+  await new Promise((r) => setTimeout(r, 300));
   assert.ok(existsSync(d));
+  silent = false;
   owner.kill('SIGKILL');
-  await until('and it still cleans up when run.sh is gone', () => !existsSync(d));
+  await watching;
+  assert.ok(!existsSync(d), 'and it still cleans up when run.sh is gone');
 });
 
 test('--copy refuses what it cannot copy and what would lead it off this machine, and leaves no folder', () => {

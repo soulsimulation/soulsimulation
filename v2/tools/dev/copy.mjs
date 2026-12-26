@@ -26,8 +26,10 @@ import { readExport } from './export-file.mjs';
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
-/** One column of `ps` for one process, or '' when there is none. */
-const ps = (pid, column) => (spawnSync('ps', ['-ww', '-o', `${column}=`, '-p', String(pid)], { encoding: 'utf8' }).stdout ?? '').trim();
+/** What `ps` says, in one language and time zone whatever the shell's are: two starts compare what each was told. */
+const ps = (...args) => spawnSync('ps', args, { encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' } }).stdout ?? '';
+/** Every process that has not ended, by its id: its command line. One question for all, however many are looked for. */
+const processes = () => new Map(ps('-axww', '-o', 'pid=,stat=,args=').split('\n').map((l) => /^\s*(\d+)\s+([^Z\s]\S*)\s+(.*)$/.exec(l)).filter(Boolean).map(([, pid, , args]) => [Number(pid), args]));
 
 /** Whether the copy in `dir` stays there when it ends. */
 export const stays = (dir) => existsSync(join(dir, 'stays'));
@@ -38,8 +40,19 @@ function own(dir) {
   return dir;
 }
 
-/** When the process `pid` began, or '' when it has ended. */
-export const began = (pid) => (ps(pid, 'stat').startsWith('Z') ? '' : ps(pid, 'lstart'));
+/** What tells the process `pid` from any other that had or will have its id: when it began. '' when it has ended. Linux
+ *  reckons the date `ps` gives from the clock, which may be set meanwhile: there it is the boot and the ticks since. */
+export function began(pid) {
+  if (!existsSync('/proc/self/stat')) return ps('-o', 'stat=,lstart=', '-p', String(pid)).trim().replace(/^(Z.*|\S+\s+)/, '');
+  const stat = read(`/proc/${pid}/stat`), [state, ...rest] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return !stat || state === 'Z' ? '' : `${read('/proc/sys/kernel/random/boot_id').trim()} ${rest[18]}`;
+}
+/** Refuses where nobody can be asked which programs run (an agent's sandbox may forbid `ps`): every world would look ended. */
+export function canTell() {
+  if (!began(process.pid) || !processes().has(process.pid)) throw new Error('`ps` gives no answer here, so nobody can tell whether this folder\'s world runs. An agent\'s sandbox may forbid it: start this outside of it');
+}
+/** The id of the run.sh that has the folder of a copy that stays, or undefined. */
+export const owner = (dir) => { try { return JSON.parse(readFileSync(join(dir, 'run'), 'utf8')).pid; } catch { return undefined; } };
 /** The run.sh that has the folder of a copy that stays: {pid, began, alive}, or null. */
 export function holder(dir) {
   try { const h = JSON.parse(readFileSync(join(dir, 'run'), 'utf8')); return { ...h, alive: !!h.began && began(h.pid) === h.began }; } catch { return null; }
@@ -53,7 +66,8 @@ export function running(dir) {
   let real = dir;
   try { real = realpathSync(dir); } catch { /* gone */ }
   const within = (args) => args.includes(`${dir}/`) || args.includes(`${real}/`);
-  return [...new Set(ids.map(Number))].filter((p) => p > 1 && !ps(p, 'stat').startsWith('Z') && within(ps(p, 'args')));
+  const all = processes();
+  return [...new Set(ids.map(Number))].filter((p) => p > 1 && within(all.get(p) ?? ''));
 }
 
 /** Ends the copy's programs: asked, then killed after `graceMs`; for as long as `mine` says so. */
@@ -73,24 +87,25 @@ export async function clean(dir, { graceMs } = {}) {
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 
-/** Ends the programs of a copy that stays, while the run `owner` has its folder: a later run's are left alone. */
-export async function end(dir, owner, { graceMs } = {}) {
+/** Ends the programs of a copy that stays, while `run` (its run.sh) has its folder: a later run's are left alone. */
+export async function end(dir, run, { graceMs } = {}) {
   dir = own(dir);
-  const mine = () => holder(dir)?.pid === Number(owner);
+  const mine = () => owner(dir) === Number(run);
   await endAll(dir, { graceMs, mine });
   if (mine()) rmSync(join(dir, 'run'), { force: true });
 }
 
-/** Watches `owner` (run.sh) until it is gone or the folder is no longer its, and ends what it left. */
-async function watch(dir, owner) {
-  const keep = stays(dir), its = () => (keep ? holder(dir)?.pid === Number(owner) : existsSync(dir));
+/** Watches `run` (run.sh) until it is gone or the folder is no longer its, and ends what it left. */
+export async function watch(dir, run, { ask = began, everyMs = 500 } = {}) {
+  const keep = stays(dir), its = () => (keep ? owner(dir) === Number(run) : existsSync(dir));
   let started = '';
-  // Gone twice in a row: one `ps` that gave no answer on a busy machine ends no healthy copy.
-  for (let gone = 0; its(); await sleep(500)) {
-    const now = ps(owner, 'lstart');
+  // Gone twice in a row: one question a busy machine did not answer ends no healthy copy. Nor does a machine that
+  // answers nothing at all, not even about this process.
+  for (let gone = 0; its(); await sleep(everyMs)) {
+    const now = ask(run);
     started ||= now;
-    gone = now && now === started && !ps(owner, 'stat').startsWith('Z') ? 0 : gone + 1;
-    if (gone === 2) return keep ? end(dir, owner) : clean(dir);
+    gone = (now && now === started) || !ask(process.pid) ? 0 : gone + 1;
+    if (gone === 2) return keep ? end(dir, run) : clean(dir);
   }
 }
 

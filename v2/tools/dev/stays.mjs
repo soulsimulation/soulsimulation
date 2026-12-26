@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import { createServer } from 'node:net';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isMain } from '../../../tools/lib/is-main.mjs';
-import { began, endAll, holder } from './copy.mjs';
+import { began, canTell, endAll, holder, owner } from './copy.mjs';
 
 /** The Soul's socket lies in the folder, and a socket's path has at most 104 bytes (macOS). */
 const LONGEST = 68;
@@ -48,11 +48,13 @@ function real(dir) {
 export function at(dir, name = '', port = '') {
   dir = real(dir);
   if (existsSync(dir) && !statSync(dir).isDirectory()) throw new Error(`${dir} is a file, not a folder`);
+  // Of a folder that was moved or renamed too.
+  if (Buffer.byteLength(dir) > LONGEST) throw new Error(`the folder's path has ${Buffer.byteLength(dir)} characters, and at most ${LONGEST} work (its Soul's connection is a file in it): give a shorter one`);
+  if (/[\s"'`$\\|&;#{}]/.test(dir)) throw new Error('the folder\'s path has a space or a sign in it that the programs\' settings cannot hold: give another one');
+  canTell();
   const it = noted(dir);
   if (!it) {
     if (existsSync(join(dir, 'stays'))) throw new Error(`${dir}/stays cannot be read, so nobody can tell whose folder this is: give a new one`);
-    if (Buffer.byteLength(dir) > LONGEST) throw new Error(`the folder's path has ${Buffer.byteLength(dir)} characters, and at most ${LONGEST} work (its Soul's connection is a file in it): give a shorter one`);
-    if (/[\s"'`$\\|&;#{}]/.test(dir)) throw new Error('the folder\'s path has a space or a sign in it that the programs\' settings cannot hold: give another one');
     const there = existsSync(dir) ? readdirSync(dir).filter((f) => !['.DS_Store', 'run', 'stays.new'].includes(f)) : [];
     if (there.length) throw new Error(`${dir} holds something already (${there[0]}): a copy that stays takes a new or an empty folder`);
     return { dir, copy: name, port: Number(port || 7400), born: '' };
@@ -70,40 +72,44 @@ export function at(dir, name = '', port = '') {
   return { dir, copy: it.copy, port: it.port, born: it.born };
 }
 
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const free = (port) => new Promise((ok) => { const s = createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => s.close(() => ok(true))); });
 
 /** Takes `dir` for the run.sh `pid`; what it refuses leaves the folder to whoever has it, or to nobody. */
 export async function hold(dir, pid, name, port, ports = 4) {
+  canTell();
   mkdirSync(dir, { recursive: true });
-  const run = join(dir, 'run');
+  const run = join(dir, 'run'), mine = () => owner(dir) === Number(pid), other = () => new Error(`another start has just taken ${dir}: run it again to see where its world is`);
   // One run at a time: the file is made, never written over, so of two starts at once one is refused here.
   for (let again = false; ; again = true) {
-    try { writeFileSync(run, JSON.stringify({ pid: Number(pid), began: began(pid) }), { flag: 'wx' }); break; } catch (e) {
+    try { writeFileSync(run, JSON.stringify({ pid: Number(pid), began: began(pid) }), { flag: 'wx' }); if (again) await sleep(300); break; } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      if (again || holder(dir)?.alive) throw new Error(`another start has just taken ${dir}: run it again to see where its world is`);
-      rmSync(run, { force: true });
+      if (again || holder(dir)?.alive) throw other();
+      rmSync(run, { force: true });   // of a run that was killed. Two starts may both be here, one removing the other's: hence the wait, and the look
     }
   }
+  if (!mine()) throw other();
   try {
     const was = noted(dir), it = was?.born ? was : { copy: name, port: Number(port) };
     note(dir, it);   // before anything is started or removed: from here on nothing takes the folder for one that goes
-    await endAll(dir);   // what a run left that was killed together with its watcher
-    for (const f of [...RUNS, ...(it.born ? [] : MADE)]) rmSync(join(dir, f), { recursive: true, force: true });
+    await endAll(dir, { mine });   // what a run left that was killed together with its watcher
     for (let k = 0; k < Number(ports); k++) if (!await free(it.port + k)) {
       throw new Error(`port ${it.port + k} is taken by another program: ${it.born ? `this world's address is ${address(it)} for good, so that program has to end first` : 'give --port and another first one'}`);
     }
-  } catch (e) { rmSync(run, { force: true }); throw e; }
+    if (!mine()) throw other();
+    for (const f of [...RUNS, ...(it.born ? [] : MADE)]) rmSync(join(dir, f), { recursive: true, force: true });
+  } catch (e) { if (mine()) rmSync(run, { force: true }); throw e; }
 }
 
 export const born = (dir) => note(dir, { ...noted(dir), born: new Date().toISOString() });
 
 /** The past as it is saved in a folder: when its first and its last bundle begin (Unix milliseconds; null: none), and
  *  whether more of it is saved. A bundle is named by its first microsecond; one before 2001 is the world's own beginning,
- *  from before it had a clock. Without its store a world writes no more (run.sh). */
+ *  from before it had a clock. Without its store, known by the world's name in it, a world saves no more. */
 export function past(dir) {
   const ls = (d) => { try { return readdirSync(d).sort(); } catch { return []; } }, days = join(dir, 'world/history/bundles');
   const at = ls(days).flatMap((day) => ls(join(days, day))).map((f) => Number(/^(\d+)(-|$)/.exec(f)?.[1] ?? 0) / 1000).filter((ms) => ms > 1e12);
-  return { from: at[0] ?? null, to: at.at(-1) ?? null, goesOn: ls(join(dir, 'store')).length > 0 };
+  return { from: at[0] ?? null, to: at.at(-1) ?? null, goesOn: existsSync(join(dir, 'store/world-name', noted(dir)?.copy ?? '?')) };
 }
 
 const size = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.ceil(bytes / 1e6)} MB`);
