@@ -76,8 +76,9 @@ v2 adapter turns the engine's public stream into that frame's input.
    second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
    A body in a place of a thing is drawn moved as that thing's own drawing moves (`drawn-frame.ts`: a boat's bob, a
    see-saw's plank). It comes into that motion from the start of sitting down to its contact, and out of it from the start
-   of getting up to its contact, by the world's record of the move. **A stand-in:** how the way in and out is eased is
-   the page's.
+   of getting up to its contact, by the world's record of the move. Where one part of the thing carries the seat (the
+   plank), the body's feet stay on the ground the thing stands on, however low the seat goes: the shins swing out ahead.
+   **Stand-ins:** how the way in and out is eased, and where the feet are then.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
@@ -92,7 +93,8 @@ v2 adapter turns the engine's public stream into that frame's input.
    Where a hand steers or pulls something round (a wheel's rim, a handlebar, an oar), `round-thing.ts` reads from the shape
    the entry draws which way it runs there and how thick it is, and `hand-round.ts` lays the hand across it and closes the
    fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
-   thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's.
+   thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's. So is the lean of whoever
+   sits too far from it to reach (a bicycle's bar): from the hips, as far as both hands need, 40 degrees at most.
    A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
    The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
    Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
