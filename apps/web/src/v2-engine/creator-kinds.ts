@@ -177,6 +177,8 @@ export function followKind(entry: Json): FollowKind {
   const board = boardOf(entry), l = laidOf(entry), laid = l && { field: l.field, cell: l.cell, look: l.look };
   return { ...(laid ? { laid } : {}), ...(Object.keys(textFields).length ? { textFields } : {}), ...(written.length ? { written } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}), ...(board ? { board } : {}) };
 }
+/** What a look's tags (`looks.shape.tags`) say the thing is; an entry drawn by an uploaded model or by parts may have them too. */
+const tagsOf = (entry: Json): string[] => { const tags = obj(obj(entry.looks)?.shape)?.tags; return Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : []; };
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
 function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
   const looks = obj(entry.looks), shape = obj(looks?.shape);
@@ -193,7 +195,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
     : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;
-  const tags = Array.isArray(shape.tags) ? shape.tags.filter((t): t is string => typeof t === 'string') : [];
+  const tags = tagsOf(entry);
   // #5766: text faces draw through the sign mesh (`tag:sign-text`), which reads them from the args' `faces`
   const faces = textFaces(entry);
   const laid = laidOf(entry);
@@ -238,14 +240,14 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   // for the same kind and revision, so both the kind and the actual entry identify the mesh.
   const card = obj(entry.text)?.card;
   const named = boxed ? `${name}-box` : obj(own?.make.args)?.laid ? `v2-laid-${hashOf([full, entry]).slice(0, 32)}` : name;
-  // #11074: a kind that goes on deep water, or whose shape says it is a boat, lies in the water and moves with it as the
-  // library's boats do (gen-mesh/motion.ts isBoat); a box that stands for a look still to come does not
-  const boat = own?.tags.includes('boat'), floats = !boxed && (boat || obj(entry.vehicle)?.ground === 'deep_water'), tags = [...(own?.tags ?? []), ...(floats && !boat ? ['boat'] : [])];
+  // #11074: a kind whose look's tags say `boat` lies in the water and moves with it as the library's boats do
+  // (gen-mesh/motion.ts isBoat), whatever draws it: its shape, its parts or an uploaded model; its box alone does not
+  const boat = !boxed && tagsOf(entry).includes('boat'), tags = own?.tags ?? (boat ? ['boat'] : []);
   let def;
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(tags.length ? { tags } : {}), ...(floats ? { anchor: 'float' } : {}) });
+      ...(tags.length ? { tags } : {}), ...(boat ? { anchor: 'float' } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
