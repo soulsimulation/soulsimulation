@@ -16,6 +16,9 @@ const WORLD_FIELDS = ['89', '92'];
 const POINT = '93';
 /** Kinds with no entry that are ground and house: what is in them is out in the open (`import_eden::GROUND`, `ROOM` ...). */
 const PLACES = new Set(['eden:ground', 'eden:floor', 'eden:room', 'eden:window']);
+/** The rule of its creator's the world's weather comes from, on its root (`replica::addons::F_ADDONS`): `{1: {1: ["rule:"
+ *  and its name, hash]}, 2: since}`, the inner map empty once it has none. Its program is in no file. */
+const RULES = '170';
 /** Whose a thing is, by an id or a name, and whether only they may use it (`who_may.rs`): neither comes along. */
 const OWNER = '143', ACCESS = '144';
 /** Where a load first lay, before any crew took it up (`sim::activity::carry::F_ORIGIN`). */
@@ -77,6 +80,12 @@ function made(node) {
 /** The hash a world names an upload by (`replica::ids`, `souls/upload/1`: the label as one text item, then the bytes). */
 const uploadHash = (bytes) => `1220${createHash('sha256').update(Buffer.from([0x60 + 14])).update('souls/upload/1').update(bytes).digest('hex')}`;
 
+/** The name of the rule a root's field names, null when it names none or no name `worldd addon` takes. */
+function ruleOf(v) {
+  const at = (m, k) => (Array.isArray(m?.map) ? m.map.find((r) => r[0] === k)?.[1] : undefined), row = at(at(v, 1), 1);
+  return /^rule:([a-z][a-z0-9_-]{0,39})$/.exec(Array.isArray(row) ? row[0] : '')?.[1] ?? null;
+}
+
 /** The pose a load's origin field holds, as a node's pose is written; null when it holds none. */
 function laid(v) {
   const m = new Map(Array.isArray(v) && Array.isArray(v[0]?.map) ? v[0].map : []), s = new Map(Array.isArray(m.get(4)?.map) ? m.get(4).map : []);
@@ -91,7 +100,7 @@ function laid(v) {
  *  title, a calendar entry's) are named by their record in the file and by their hash in a world's facts, as its own
  *  names are. Throws in one sentence what is no export. */
 export function kept(file, entries = library()) {
-  const all = checked(file), left = { bodies: 0, running: 0, loads: [], laid: 0, closed: 0, private: 0, owners: 0, on: 0, fields: {}, kinds: [], unknown: [], shapeless: [] };
+  const all = checked(file), left = { bodies: 0, running: 0, loads: [], laid: 0, closed: 0, private: 0, owners: 0, on: 0, fields: {}, kinds: [], unknown: [], shapeless: [], rule: null };
   const known = new Map(entries.map((e) => [e.kind, keeps(e)])), own = new Map();
   const under = Map.groupBy(all, (n) => n.parent), gone = new Set(), of = new Map(all.map((n) => [n.id, n]));
   if (of.size !== all.length) throw new Error('two of its things have one id: the file was changed by hand');
@@ -176,7 +185,8 @@ export function kept(file, entries = library()) {
     return out;
   };
   const out = nodes.map((n) => ({ id: n.id, kind: n.kind, parent: poses.get(n.id)?.frame ?? n.parent, fields: fieldsOf(n), ...(n.pose ? { pose: poses.get(n.id) ?? n.pose } : {}), ...(links.get(n.id).length ? { links: links.get(n.id) } : {}) }));
-  const at = all.find((n) => n.parent === null).fields?.[POINT];
+  const root = all.find((n) => n.parent === null).fields, at = root?.[POINT];
+  left.rule = ruleOf(root?.[RULES]);
   // The models its creator's kinds are drawn by, each the bytes its hash names; of a file from a client that wrote none,
   // the kinds that come without their shape.
   const brought = new Map((file.models ?? []).map((m) => [m.hash, m.base64])), models = new Map();
@@ -199,7 +209,8 @@ export function leftWords({ nodes, own, models, left }) {
     ...n(left.kinds.length, 'made kind', ` this checkout has too${some(left.kinds)}`), ...(fields.length ? [`fields that name something not in the file${some(fields)}`] : [])];
   return [n(nodes.length - own, 'thing')[0], ...n(own, 'kind', ' its creator made'), ...n(models.size, 'model', ' of theirs'), ...n(left.laid, 'load', ' laid back where it first lay')].join(', ') + (out.length ? `; left out: ${out.join(', ')}` : '')
     + (left.shapeless.length ? `; drawn without its model, which the file lacks (an older client wrote it):${some(left.shapeless).replace(/[()]/g, '')}` : '')
-    + (left.unknown.length ? `; came along, closed or not, for want of an entry here: what is in${some(left.unknown).replace(/[()]/g, '')}` : '');
+    + (left.unknown.length ? `; came along, closed or not, for want of an entry here: what is in${some(left.unknown).replace(/[()]/g, '')}` : '')
+    + (left.rule ? `; that world's weather comes from a rule of its creator's, ${left.rule}, which no file brings: \`worldd addon --dir <this copy's folder>/world --weather ${left.rule}.wasm\` adds it, with the file from whoever made that world` : '');
 }
 
 /** Reads `from` once and writes into the copy's folder what it is seeded with: `facts.json`, an empty world's with the

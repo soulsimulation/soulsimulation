@@ -4,7 +4,10 @@
 //!
 //! - **Off unless a host sets one**, for one world at a time: `worldd addon` ([`run`]) checks the module, keeps it as
 //!   `<world>/addons/1220<hash>.wasm` and writes the wish into `world.json`, from the next start. That start's first tick
-//!   writes the world's root ([`replica::addons::F_ADDONS`]); the root is what holds from then on.
+//!   writes the world's root ([`replica::addons::F_ADDONS`]), which says what holds from then on.
+//! - **A copy leaves it off** (#11040). A rule runs only while this world's own `world.json` asks for it. A fork's asks for
+//!   none, so the rule its root brought along is not run, whether or not its file lies in the folder: the root is set back
+//!   to none, and the host is told what was left off and how to add it. Nobody's code starts by itself in another's world.
 //! - **Only where the server is started for it** (`worldd serve --addons`, as `v2/tools/dev/run.sh` does). The servers of
 //!   other people's worlds are never started so: without the word no file here is opened, whatever a folder brings along,
 //!   and a root that names a rule is set back to none.
@@ -106,8 +109,8 @@ fn guarded<T>(of: impl FnOnce() -> Result<T, Refusal>) -> R<T> {
 fn bytes_at(path: &Path) -> R<Vec<u8>> {
     let io = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::NotFound => {
-            "addon-missing: this world's rule was not taken along, as by a fork; set it \
-             again with `worldd addon`"
+            "addon-missing: the rule's file is not in this world's folder; set it again with \
+             `worldd addon`"
                 .to_owned()
         }
         _ => format!("addon-unread: {e}"),
@@ -161,7 +164,8 @@ fn opened(dir: &Path, named: &Named) -> (Rule, R<()>) {
 }
 
 /// The rules of the world `tree` at a start: the one its root names and the one `start` asks for in its place, both read
-/// from the world's folder. With no `start`, on a server that runs none, no file is opened and none is asked for.
+/// from the world's folder. With no `start`, on a server that runs none, no file is opened and none is asked for; nor for a
+/// world whose own `world.json` names none, a copy of the one that did.
 pub fn open(start: Option<Start>, tree: &Tree, cal: Option<&Calendar>) -> Opened {
     let root = tree.node(tree.root());
     let held = match root.map_or(Ok(None), |r| replica::addons::read(r.fields())) {
@@ -184,6 +188,16 @@ pub fn open(start: Option<Start>, tree: &Tree, cal: Option<&Calendar>) -> Opened
             next: held.is_some().then_some(None),
         };
     };
+    if start.asked.is_none()
+        && let Some((named, _)) = &held
+    {
+        tell_left_off(named);
+        return Opened {
+            held: None,
+            on: None,
+            next: Some(None),
+        };
+    }
     let next = (start.asked)
         .filter(|asked| asked.as_ref() != held.as_ref().map(|h| &h.0))
         .map(|asked| {
@@ -208,6 +222,32 @@ pub fn open(start: Option<Start>, tree: &Tree, cal: Option<&Calendar>) -> Opened
         on,
         next,
     }
+}
+
+/// `health.json`'s word for a rule that was left off: of the world this one was copied from.
+const LEFT_OFF: &str = "left_off";
+
+/// How the host adds the rule `name` that a copy left off.
+fn adds(name: &str) -> String {
+    format!(
+        "`worldd addon --dir <this world's folder> --weather {name}.wasm` adds it from the next start, with the file from \
+         whoever made that world"
+    )
+}
+
+/// Tells the host of a copy that `named`, which the world it is a copy of goes by, does not run here ([`On::tell`]).
+fn tell_left_off(named: &Named) {
+    let name = named.name.as_str();
+    println!(
+        "worldd: add-on: the weather's rule {name} of the world this one was copied from is left off; {}",
+        adds(name)
+    );
+    let said = vec![
+        ("name".to_owned(), Json::s(name)),
+        (LEFT_OFF.to_owned(), Json::Bool(true)),
+    ];
+    let all = Json::Obj(vec![(WEATHER.to_owned(), Json::Obj(said))]);
+    crate::measures::ADDONS.set_json(all.to_json());
 }
 
 /// The rule a running world goes by, and what its host was last told of it.
@@ -368,8 +408,13 @@ fn state(dir: &Path) -> R<String> {
 fn stands(wish: &Option<Option<Named>>, told: Option<(&Json, u64)>) -> String {
     let rule = told.and_then(|(t, _)| t.get(KEY)?.get(WEATHER));
     let text = |k: &str| rule.and_then(|r| r.get(k)).and_then(Json::str);
+    let left_off = rule.and_then(|r| r.get(LEFT_OFF)) == Some(&Json::Bool(true));
     let mut said = match (text("name"), text("skipped_since"), text("because")) {
         (None, ..) => "weather: the core's own".to_owned(),
+        (Some(name), ..) if left_off => format!(
+            "weather: the core's own; the rule {name} of the world this one was copied from is left off, {}",
+            adds(name)
+        ),
         (Some(name), None, _) => {
             format!(
                 "weather: {name}, used since {}",
