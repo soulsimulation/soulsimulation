@@ -6,6 +6,8 @@
 //        an empty page builds them again, their text made new each time: one after the other, alone (time to build, time of the first draw, of the
 //        second), or with --together all asked for at once as the page does. --cut: a module whose `cuts` ({name: (fragment, vertex) => [fragment,
 //        vertex]}) are tried on each program too, to see which part of the text costs the time.
+//   node tools/look-proof/program-cost.mjs visit <template.json> <folder> <name>=<built page folder> ... [--id <world id>] [--rounds 2]     whole first visits by turns, each in
+//        a browser of its own with shader text no card has seen: when the page's first cover goes, how long the page stood still before that, and a picture 6 s later
 // The times are the card's and its driver's: run it on the machine you want to know about, alone. No world but a local one, nothing is uploaded.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -33,6 +35,14 @@ export const keepPrograms = () => {
     return { colour: a, samples: gl.getParameter(gl.SAMPLES), vp: [...gl.getParameter(gl.VIEWPORT)].slice(2) };
   };
   for (const k of ['drawElements', 'drawElementsInstanced', 'drawArrays', 'drawArraysInstanced']) { const d = G[k]; G[k] = function (...a) { const p = cur ? P[of.get(cur)] : null; if (p && !p.drawn) { p.drawn = Math.round(performance.now()); try { p.into = into(this); } catch (e) { p.into = String(e); } } return d.apply(this, a); }; }
+};
+
+/** In the page, before its own scripts: every program's text made new, so that no driver has it from before, and every gap between two pictures. */
+const newToTheCard = (n) => {
+  const S = window.__visit = { gaps: [], asked: 0 }; let last = 0; const f = (t) => { if (last && t - last > 100) S.gaps.push([Math.round(last), Math.round(t - last)]); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f);
+  const G = WebGL2RenderingContext.prototype, kinds = new WeakMap(), cs = G.createShader, o = G.shaderSource, lp = G.linkProgram, MAIN = /void\s+main\s*\(\s*(void)?\s*\)/g;
+  G.createShader = function (k) { const sh = cs.call(this, k); if (sh) kinds.set(sh, k); return sh; }; G.linkProgram = function (p) { S.asked++; return lp.call(this, p); };
+  G.shaderSource = function (sh, src) { if (src.search(MAIN) >= 0 && !src.includes('mainNz')) src = src.replace(MAIN, 'void mainNz()') + `\nuniform highp float uNz;\nvoid main() { mainNz(); if (uNz > ${n}.5) ${kinds.get(sh) === this.VERTEX_SHADER ? 'gl_Position = vec4(uNz);' : 'discard;'} }\n`; return o.call(this, sh, src); };
 };
 
 /** In the page: the config the server writes into it names this world. */
@@ -87,6 +97,20 @@ if (mode === 'dump') {
       const before = r.programs.filter((x) => x.drawn && x.drawn < r.card); say(name, `look ${r.look ? 'on' : 'off'}, card gone after ${(r.card / 1000).toFixed(1)} s, ${r.programs.length} programs, ${before.length} drawn before that, text of those ${Math.round(before.reduce((a, x) => a + x.v.length + x.f.length, 0) / 1000)} thousand characters, errors ${errors.length} ${errors[0] ?? ''}`); await b.close(); b = null;
     }
   } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); code = 1; } finally { await b?.close().catch(() => {}); await world?.stop().catch(() => {}); } process.exit(code);
+} else if (mode === 'visit') {
+  const id = value('--id'), rounds = Number(value('--rounds') ?? 2), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/look-proof/serve.mjs'); let b = null, world = null, code = 0; const rows = [];
+  mkdirSync(join(folder, 'world'), { recursive: true });
+  try {
+    world = await startOldPage({ template: resolve(template), dir: resolve(folder, 'world'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 580_000, log: () => {} }); say('the test world stands');
+    for (let round = 0, n = Math.floor(Date.now() / 1000) % 600_000 * 10; round < rounds; round++) for (const page of round % 2 ? [...pages].reverse() : pages) { // there and back: a card that warms up counts for all alike
+      const [name, dist] = page.split('='), errors = []; b = await open(chromium); const c = await b.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, serviceWorkers: 'block', colorScheme: 'light', locale: 'en-US' });
+      await serveBuild(c, { world: world.page, dist: resolve(dist) }); await c.addInitScript(newToTheCard, n++); if (id) await c.addInitScript(named, id); const p = await c.newPage(); p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
+      await p.goto(world.page, { waitUntil: 'commit' }); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { polling: 100, timeout: 120_000 }); await p.waitForTimeout(6000);
+      const r = await p.evaluate(() => { const card = performance.getEntriesByName('sim:card-done')[0].startTime, G = window.__visit.gaps, sum = (x) => x.reduce((a, g) => a + g[1], 0); return { opens: Math.round(card), asked: window.__visit.asked, stoodBefore: sum(G.filter((g) => g[0] < card)), stoodAfter: sum(G.filter((g) => g[0] >= card)), longestAfter: Math.max(0, ...G.filter((g) => g[0] >= card).map((g) => g[1])), marks: performance.getEntriesByType('mark').filter((m) => m.name.startsWith('sim:')).map((m) => [m.name.slice(4), Math.round(m.startTime)]) }; });
+      await p.screenshot({ path: join(folder, `${name}-${round + 1}.jpg`), type: 'jpeg', quality: 80 }).catch(() => {}); rows.push({ page: name, round: round + 1, ...r, errors }); writeFileSync(join(folder, 'visits.json'), JSON.stringify(rows, null, 1));
+      say(`${name.padEnd(8)} ${round + 1}  opens ${(r.opens / 1000).toFixed(1)} s | stood still before that ${(r.stoodBefore / 1000).toFixed(1)} s | in the 6 s after it ${(r.stoodAfter / 1000).toFixed(1)} s, longest ${r.longestAfter} ms | programs ${r.asked} | errors ${errors.length} ${errors[0] ?? ''}`); await b.close(); b = null;
+    }
+  } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); code = 1; } finally { await b?.close().catch(() => {}); await world?.stop().catch(() => {}); } process.exit(code);
 } else if (mode === 'alone') {
   const together = !!flag('--together'), cuts = value('--cut'), only = value('--only'), [from, to] = rest, r = JSON.parse(readFileSync(from, 'utf8')); let list = r.programs.filter((x) => x.drawn && x.drawn < r.card);
   if (only) list = list.filter((x) => only.split(',').includes(x.name)).filter((x, i, a) => a.findIndex((y) => y.name === x.name) === i);
@@ -97,4 +121,4 @@ if (mode === 'dump') {
     const got = await p.evaluate(buildAgain, { programs: [warm, ...list], nonce: Math.floor(Date.now() / 10) % 100_000_000 * 10, together }); got.rows.shift(); writeFileSync(to, JSON.stringify(got, null, 1));
     const sum = (k) => Math.round(got.rows.reduce((a, x) => a + (x[k] ?? 0), 0)); say(`${from}: ${got.rows.length} programs, ${got.rows.filter((x) => x.failed).length} failed; ${together ? `all built after ${got.built} ms` : `built ${sum('built')} ms`}, first draws ${sum('first')} ms, second draws ${sum('second')} ms, all ${got.all} ms`);
   } finally { await b.close().catch(() => {}); }
-} else if (mode) { console.error('program-cost.mjs dump | alone: see the head of this file'); process.exit(2); }
+} else if (mode) { console.error('program-cost.mjs dump | visit | alone: see the head of this file'); process.exit(2); }
