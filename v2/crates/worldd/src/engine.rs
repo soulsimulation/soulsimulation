@@ -2555,6 +2555,26 @@ fn holders_stand<'a>(
     .collect()
 }
 
+/// Whether `load`, its carry's node going straight between two poses, goes into the body of `carrier`, who stands still
+/// (#9142). A part that is tilted on its way is not judged here, as its carriers' walks do not judge it.
+fn goes_into(
+    c: &Controller,
+    load: &Load,
+    carrier: &crate::assembly::Carrier,
+    way: [(Vec3, replica::pose::Quat); 2],
+) -> bool {
+    let up = |q: replica::pose::Quat| q.rotate(Vec3::new(0, 1_000_000, 0));
+    let level = match (up(way[0].1), up(way[1].1)) {
+        (Ok(a), Ok(b)) => apart(a, b).max((a.y - b.y).abs()) <= 20_000,
+        _ => false,
+    };
+    let stands = holders_stand(c, std::iter::once(&(carrier.body, carrier.feet)));
+    level
+        && stands.iter().any(|s| {
+            sim::activity::carry::clear::enters(load, way, s).unwrap_or(false)
+        })
+}
+
 /// `part.through-holder` (#8486): `thing` would go `met.1` µm into the body of `met.0` on its way into its carriers'
 /// hands, and cannot be held clear of them from where they stand. `ends`: its front and back; `places`: where its back
 /// and its front stand clear of it (mm).
@@ -6687,6 +6707,7 @@ impl Engine {
                         };
                         Some(crew.iter().map(head).max()? - band[0])
                     };
+                    let into = |c: &crate::assembly::Carrier, a, b| goes_into(bodies, &load, c, [a, b]);
                     let reads = |t: &Tree| crate::assembly::Reads {
                         fixed: geometry(t).clone(),
                         ground: town.versions.of(ground),
@@ -6712,6 +6733,7 @@ impl Engine {
                         apart: &stays,
                         grips: &grip_points,
                         over: &over,
+                        into: &into,
                         reads: &reads,
                     };
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only
