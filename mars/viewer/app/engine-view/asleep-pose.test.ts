@@ -1,4 +1,4 @@
-// #11075: a Soul asleep on the ground, on the actual rig: it rests on the ground, and goes into its pose and out of it without a jump.
+// #11075: a Soul asleep on the ground, on the actual rig: it sits down, sleeps and gets up on the ground, within the room it is given, without a jump.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
+import { bodyShape } from '../../../../apps/web/src/v2-engine/asleep-ground.ts';
 
 const root = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 const loader = new GLTFLoader();
@@ -15,64 +16,60 @@ const read = async (name: string) => { const b = await readFile(`${root}/${name}
 const mesh = await read('animated-casual.mesh.glb');
 mesh.animations = (await read('clips-ual.glb')).animations;
 const people = () => { const v = new HumanViews(); v.setTemplates([templateFromGltf('casual', mesh)]); return v; };
-const sample = (id: string, activity: string, age: number, from: string): SampledHuman => ({ id, p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity, activityAge: age, ...(age < 6 ? { postureChange: { from, to: activity, age } } : {}) });
+const sample = (id: string, activity: string, age: number, from: string): SampledHuman => ({ id, p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity, activityAge: age, ...(age < 6 ? { prevActivity: from, prevActivityDuration: from === 'idle' ? 60 : 30 } : {}) });
 const bones = (views: HumanViews, id: string) => {
   const out = new Map<string, THREE.Vector3>(), body = views.bodyObject(id)!;
   body.updateMatrixWorld(true);
-  body.traverse((o) => { if ((o as THREE.Bone).isBone && !/\d/.test(o.name)) out.set(o.name, o.getWorldPosition(new THREE.Vector3())); });
+  body.traverse((o) => { if ((o as THREE.Bone).isBone && !/\d|^PT/.test(o.name)) out.set(o.name, o.getWorldPosition(new THREE.Vector3())); });
   return out;
 };
-/** The lowest point of the drawn skin over the ground, m. */
-const over = (views: HumanViews, id: string, ground: (x: number, z: number) => number) => {
-  let low = Infinity; const p = new THREE.Vector3();
-  views.bodyObject(id)!.updateMatrixWorld(true);
-  views.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh || m.userData.bodyDraw) return; for (let i = 0; i < m.geometry.attributes.position.count; i++) { m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld); low = Math.min(low, p.y - ground(p.x, p.z)); } });
-  return low;
+/** Every point of the drawn skin. */
+const skin = (views: HumanViews, id: string, each: (p: THREE.Vector3) => void) => {
+  const p = new THREE.Vector3(); views.bodyObject(id)!.updateMatrixWorld(true);
+  views.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (m.isSkinnedMesh && !m.userData.bodyDraw) for (let i = 0; i < m.geometry.attributes.position.count; i++) each(m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld)); });
 };
 
-for (const way of ['sleep', 'sleep-sit']) test(`${way}: it rests on the ground, level or sloping, for as long as it sleeps`, () => {
+test('it is on the ground, level or sloping, as it sits down, sleeps and gets up, and stays in the room it is given', () => {
+  const { at: [a, b], r } = bodyShape([0, 0], 0), wide: number[] = [];
   for (const slope of [0, .2]) {
     const ground = (x: number) => x * slope, views = people(); setHumanGround(ground);
-    try {
-      for (let k = 0; k < 40; k++) { views.setFrame([sample('Mina', way, 20 + k / 8, 'idle')], 100 + k / 8); views.render(1); const low = over(views, 'Mina', ground); assert.ok(Math.abs(low - .008) < .004, `slope ${slope}, ${k / 8} s: ${(low * 1000).toFixed(1)} mm`); }
-    } finally { views.clear(); setHumanGround(null); }
+    for (const [activity, from, to, was] of [['sleep', .35, 2.9, 'idle'], ['sleep', 20, 24, 'idle'], ['get-up', 0, 1.3, 'sleep']] as const) for (let age = from; age < to; age += .1) {
+      views.setFrame([sample('Mina', activity, age, was)], 100 + age); views.render(1);
+      let low = Infinity, out = 0;
+      skin(views, 'Mina', (p) => { low = Math.min(low, p.y - ground(p.x)); if (p.y - ground(p.x) < .7) out = Math.max(out, Math.hypot(p.x - Math.max(a[0], Math.min(b[0], p.x)), p.z)); });
+      assert.ok(Math.abs(low - .008) < .006, `slope ${slope}, ${activity} ${age.toFixed(1)} s: ${(low * 1000).toFixed(1)} mm`);
+      wide.push(out); if (process.env.WIDE) console.log(slope, activity, age.toFixed(1), out.toFixed(2));
+    }
+    views.clear();
   }
+  assert.ok(Math.max(...wide) <= r!, `it reaches ${Math.max(...wide).toFixed(2)} m`);
 });
 
-test('falling asleep and waking are drawn without a jump, also when it wakes just after it fell asleep', () => {
+test('sitting down, waking and walking off at once are drawn without a jump, also when it wakes before it sat', () => {
   setHumanGround(() => 0);
-  const last = new Map<string, Map<string, THREE.Vector3>>(), views = people();
-  // one stretch of frames; the page's own way down and up moves a wrist 21 cm in a sixtieth of a second: nothing a sleeper adds may go beyond it
-  const run = (id: string, from: string, to: string, seconds: number, most: number, slept?: number) => {
-    for (let k = 0; k < seconds * 60; k++) {
-      const s = sample(id, to, k / 60, from);
-      views.setFrame([slept === undefined ? s : { ...s, prevActivity: from, prevActivityDuration: slept, postureChange: { from, to, age: k / 60, fromAge: slept, before: { from: 'idle', to: from, age: slept + k / 60 } } }], 200 + (slept ?? 0) + k / 60); views.render(1);
-      const now = bones(views, id), was = last.get(id);
-      if (was) for (const [n, p] of now) assert.ok(p.distanceTo(was.get(n)!) < most, `${id}, ${from} to ${to}, ${(k / 60).toFixed(2)} s: ${n} ${(p.distanceTo(was.get(n)!) * 100).toFixed(1)} cm`);
-      last.set(id, now);
+  const views = people(); let last = new Map<string, THREE.Vector3>();
+  const run = (id: string, activity: string, was: string, from: number, seconds: number, slept = 60) => {
+    for (let k = Math.round(from * 60); k < (from + seconds) * 60; k++) {
+      views.setFrame([{ ...sample(id, activity, k / 60, was), prevActivityDuration: slept }], 200 + k / 60); views.render(1);
+      const now = bones(views, id);
+      for (const [n, p] of now) if (last.has(n)) assert.ok(p.distanceTo(last.get(n)!) < .1, `${id}: ${was} to ${activity}, ${(k / 60).toFixed(2)} s: ${n} ${(p.distanceTo(last.get(n)!) * 100).toFixed(1)} cm`);
+      last = now;
     }
   };
-  for (const [way, most] of [['sleep', .22], ['sleep-sit', .07]] as const) {
-    run(`${way}, long`, 'idle', way, 2.1, most); last.clear();
-    run(`${way}, long`, way, 'idle', 1.2, most); last.clear();
-    run(`${way}, short`, 'idle', way, 1.2, most); run(`${way}, short`, way, 'idle', .8, most, 1.2); last.clear();
-  }
+  run('long', 'sleep', 'idle', 0, 3.4); run('long', 'get-up', 'sleep', 0, 1.7, 3.4); run('long', 'idle', 'get-up', 0, .5, 1.7); last = new Map();
+  run('off', 'sleep', 'idle', 3.3, .1); run('off', 'walk', 'sleep', 0, .8, 3.4); last = new Map();
+  run('short', 'sleep', 'idle', 0, .8); run('short', 'idle', 'sleep', 0, .6, .8); last = new Map();
+  run('nearly', 'sleep', 'idle', 0, 1.3); run('nearly', 'get-up', 'sleep', 0, 1.7, 1.3);
   views.clear();
 });
 
-test('curled: on one side, the knees drawn up, the hands by the head; which side is the Soul’s own', () => {
+test('asleep: on the ground, the feet flat before it, the head down over the knees', () => {
   setHumanGround(() => 0);
-  const sides = new Set<number>();
-  for (const id of ['Wren', 'Juno', 'Otis', 'Mina', 'Theo', 'Lark', 'Iris', 'Bram']) {
-    const pose = () => { const v = people(); v.setFrame([sample(id, 'sleep', 20, 'idle')], 100); v.render(1); const b = bones(v, id); v.clear(); return b; };
-    const b = pose(), at = (n: string) => b.get(n)!;
-    for (const [n, p] of pose()) assert.ok(p.distanceTo(at(n)) < 1e-6, `${id}: the same on every page (${n})`);
-    const hips = at('UpperLegL').clone().add(at('UpperLegR')).multiplyScalar(.5), high = at('UpperLegL').y - at('UpperLegR').y;
-    assert.ok(Math.abs(high) > .1, `${id} lies on a side: ${high.toFixed(2)}`); sides.add(Math.sign(high));
-    for (const s of ['L', 'R']) {
-      assert.ok(at(`Wrist${s}`).distanceTo(at('Head')) < .35, `${id}: hand ${s} by the head`);
-      assert.ok(at(`LowerLeg${s}`).distanceTo(at('Head')) < hips.distanceTo(at('Head')) + .25, `${id}: knee ${s} drawn up`);
-    }
+  for (const id of ['Wren', 'Juno', 'Otis']) {
+    const v = people(); v.setFrame([sample(id, 'sleep', 20, 'idle')], 100); v.render(1); const b = bones(v, id), at = (n: string) => b.get(n)!; v.clear();
+    const hips = at('UpperLegL').clone().add(at('UpperLegR')).multiplyScalar(.5), knees = at('LowerLegL').clone().add(at('LowerLegR')).multiplyScalar(.5);
+    assert.ok(hips.y < .25, `${id} sits: ${hips.y.toFixed(2)}`); assert.ok(knees.y > hips.y + .2, 'its knees up');
+    assert.ok(at('Head').y < .7 && Math.hypot(at('Head').x - knees.x, at('Head').z - knees.z) < .25, `its head over them: ${at('Head').toArray().map((x) => x.toFixed(2))}, ${knees.toArray().map((x) => x.toFixed(2))}`);
+    for (const s of ['L', 'R']) assert.ok(at(`Foot${s}`).x > hips.x + .25 && at(`Foot${s}`).y < .2, 'a foot before it on the ground');
   }
-  assert.equal(sides.size, 2, 'some on the left, some on the right');
 });

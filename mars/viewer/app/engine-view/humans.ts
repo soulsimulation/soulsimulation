@@ -78,7 +78,7 @@ import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
-import { ASLEEP, asleepPose, asleepWeight } from './asleep-pose.ts';
+import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
 import { handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
@@ -120,7 +120,7 @@ export function pointAimOf(value: unknown): PointAim | undefined {
     ...(typeof p.contact === 'string' ? {contact:p.contact} : {}), ...(typeof p.run === 'string' ? {run:p.run} : {}) };
 }
 type Snap = { p: [number, number, number]; yaw: number; walkW: number; walkT: number; idleT: number; sitW: number; warmW: number; expressionT: number; pose: Posture; hands: Hands; pr: ProneState | null };
-const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','sleep','jumping-jacks','stretch','yoga']);
+const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','jumping-jacks','stretch','yoga']);
 export type ClipOrigin = {
   age: number; sample: SampledHuman;
   /** Earlier contributing boundaries, newest first; no recursive sampled-human tree. */
@@ -256,6 +256,8 @@ type View = {
   /** Per leg: ankle in the shin's frame, rest foot rotation relative to the holder, lateral offset (m, + = right). */
   ankle: THREE.Vector3[];
   footRest: THREE.Quaternion[];
+  /** #11075: every bone as the figure is made, before any clip. */
+  made?: Map<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>;
   footLat: number[];
   /** Skinned vertices of each foot / hand (by the side the leg / arm has: +1 left): the prone layer keeps them on the deck. */
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
@@ -768,7 +770,7 @@ export class HumanViews {
     if (shown && (v.cur.hands.left || v.cur.hands.right || v.grip)) return true; // contact chains follow moving targets every draw
     if (entered) { this.poseStats.entered++; return true; }
     // #11075: one settled asleep on the ground only breathes
-    const breathes = v.asleepCache && ASLEEP.has(v.activity) && p.every((x, i) => x === v.prev.p[i]);
+    const breathes = v.asleepCache && v.activity === ASLEEP && p.every((x, i) => x === v.prev.p[i]);
     const every = !shown ? 8 : breathes ? (d < w.nearM ? 4 : 8) : d < w.nearM ? 1 : d < w.farM ? 2 : 4;
     return every === 1 || ((this.poseFrame + Math.floor(v.vary * 8)) % every) === 0;
   }
@@ -2277,11 +2279,13 @@ export class HumanViews {
     // #10414: over whatever the legs go through by themselves: sitting down, getting up, a gesture in the seat
     if (v.pedals && v.pedals.weight > 0 && v.dims && v.legs.length >= 2) pedalLegs(v, v.pedals);
     const freeContacts=noOwner||freeFloor&&freeBody&&!engineHands&&!gripping&&!v.handHold&&!v.rps&&!v.partner&&!v.propWanted&&!v.prop?.obj.visible&&!v.shore&&!waterFrom&&sitW===0;
-    // #11075: asleep on the ground (or just woken there), over whatever the frame has (never in the source of a change: it would be curled twice)
-    const asleep = ASLEEP.get(v.activity), way = asleep ?? ASLEEP.get(v.prevAct ?? ''), sleeper = way && freeBody && v.spine && !sourcePose ? { spine: v.spine, legs: v.legs, arms: v.arms, holder: h } : undefined;
-    const deep = sleeper ? asleepWeight(way!, v.since ?? Infinity, !asleep) * (asleep ? 1 : asleepWeight(way!, v.prevDuration ?? Infinity)) : 0;
-    if (freeContacts && deep < 1 && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
-    if (sleeper) asleepPose(sleeper, way!, h.name, tSec, deep, (part) => groundNeed(v, v.cur.p[1], part === 'trunk', deep >= 1));
+    if (freeContacts && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
+    // #11075: asleep on the ground, over its sitting down there; or just woken (never in the source of a change: it would be laid on twice)
+    const asleep = v.activity === ASLEEP, woken = !asleep && v.prevAct === ASLEEP;
+    if ((asleep || woken || v.activity === GETS_UP) && freeBody && v.spine && v.dims && !sourcePose) {
+      const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
+      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made! }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part === 'trunk', deep >= 1));
+    }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
@@ -3065,6 +3069,7 @@ function measure(v: View) {
   };
   v.ankle = legs.map((l) => ankleLocal(l));
   v.footRest = legs.map((l) => l.foot.getWorldQuaternion(new THREE.Quaternion()));
+  v.made = new Map(poseBones(rig.model).map((o) => [o, { p: o.position.clone(), q: o.quaternion.clone() }]));
   v.footLat = feet.map((f) => f.z);
   v.surf = shape.surf;
   v.stairShoes=stairShoeRefs(rig,v.legs);

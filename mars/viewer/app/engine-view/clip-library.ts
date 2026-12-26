@@ -48,8 +48,11 @@ export const pickOfDrawn = (d: DrawnClip): LibraryPick => ({ clip: d.clip, mode:
 const DRAWN: ReadonlyMap<string, LibraryPick> = new Map(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [[d.activity, pickOfDrawn(d.clip)] as const] : []));
 
 /** Activities whose whole-body procedural frame (activity-poses.ts) the library clip replaces. Others keep theirs. */
-export const CLIP_BODY = new Set(['rest','lie', 'nap', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
+export const CLIP_BODY = new Set(['rest','lie', 'nap', 'sleep', 'get-up', 'listen', 'dance', 'sit-ground', 'cheer', 'nod', 'shake-head', 'pick-up', 'put-down', 'drink',
   ...[...DRAWN].filter(([, p]) => p.body === 'stand').map(([id]) => id)]);
+
+/** #11075: seconds that sitting down on the ground to sleep and getting up from it take. */
+export const ASLEEP_DOWN = 2, ASLEEP_UP = 1.7;
 
 export function libraryPick(c: PickContext): LibraryPick | null {
   if (c.sleep !== undefined) return { clip: 'LayToIdle', mode: 'phase', body: 'lie' };
@@ -73,6 +76,9 @@ export function libraryPick(c: PickContext): LibraryPick | null {
     return { clip: 'Sitting_Idle_Loop', mode: 'loop', body: 'seat', alt: ['Sitting_Idle_Loop', 'Sitting_Idle02_Loop', 'Sitting_Idle_Loop'] };
   }
   switch (a) {
+    // #11075: falling asleep where one stands: sitting down on the ground (asleep-pose.ts has the rest), and up again
+    case 'sleep': return { clip: 'GroundSit_Enter', mode: 'once', fit: ASLEEP_DOWN, body: 'stand' };
+    case 'get-up': return { clip: 'GroundSit_Exit', mode: 'once', fit: ASLEEP_UP, body: 'stand' };
     case 'dance': return { clip: 'Dance_Loop', mode: 'loop', body: 'stand' };
     case 'cheer': return { clip: 'Celebration', mode: 'once', fit: 3, body: 'stand' };
     case 'nod': return { clip: 'Yes', mode: 'loop', body: 'stand', rate: 1.6 };

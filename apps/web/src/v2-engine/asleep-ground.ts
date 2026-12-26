@@ -1,26 +1,22 @@
-// #11075: a Soul that falls asleep on open ground lies there. The world lays it down where it stands and says only that it
-// sleeps, since when, and where it stands (source/wind-down.ts); how it lies is the page's to draw. So: its hips over the
-// point where the world has it, turned by an angle of its own (its id's), and only where there is room. On a road, a path,
-// a flight of stairs, in water or in a doorway it stays standing, and so it does where every way of lying would put it
+// #11075: a Soul that falls asleep on open ground sits down there. The world leaves it where it stands and says only that it
+// sleeps, since when, and where it stands (source/wind-down.ts); how it sleeps is the page's to draw. So: it sits at the point
+// where the world has it, facing as it faced, with its head on its knees (asleep-pose.ts), and only where there is room. On a
+// road, a path, a flight of stairs, in water or in a doorway it stays standing, and so it does where sitting would put it
 // through a thing, a wall or somebody else: the page never draws it at a place where the world does not have it.
 import type { WindDown } from './source/wind-down.ts';
 
 type P = readonly [number, number];
-/** A flat shape something takes up at the height of a lying body, world metres: closed, or (`open`) a line; `r`: that much wider. */
+/** A flat shape something takes up at the height of a sitting body, world metres: closed, or (`open`) a line; `r`: that much wider. */
 export type Shape = { at: P[]; open?: true; r?: number };
-/** What is around a sleeper. `within`: the faces of the floor it stands on, one of which it must lie in whole (a room, a deck);
- *  `ways`: where nobody lies (roads, paths, stairs, water); `solid`: what it may not touch. */
+/** What is around a sleeper. `within`: the faces of the floor it stands on, one of which it must sit in whole (a room, a deck);
+ *  `ways`: where nobody sleeps (roads, paths, stairs, water); `solid`: what it may not touch. */
 export type Around = { within: P[][] | null; ways: Shape[]; solid: Shape[] };
-/** How a sleeper lies: from and until when (world µs), and how far (radians) it is turned from the way it faced; null: it stands. */
-export type Lay = { from: number; to: number; turn: number | null };
+/** One sleep on the ground: from and until when (world µs), and whether there is room to sit down for it; else it stands. */
+export type Rest = { from: number; to: number; sits: boolean };
 
-/** Half the length from hips to head or heels, and half the width, that a lying body takes, m. */
-const HALF = .8, WIDE = .3;
-/** The furthest its own angle is from the way it faced (radians), and the steps in which it looks for another. */
-const OWN = 1.3, STEP = Math.PI / 16;
-
-/** A number of a Soul's own in [0, 1), the same on every page. */
-export function ownShare(id: string): number { let h = 2166136261; for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return ((h ^ h >>> 13) >>> 0) / 4294967296; }
+/** What a body takes up that sits down, sleeps so and gets up again, m: how far behind the point where it stood and before it the
+ *  middle of it goes, and how far it reaches round that (asleep-pose.test.ts holds the drawn body to it). */
+const BACK = 0, AHEAD = .4, ROUND = .57;
 
 const inside = (p: P, poly: readonly P[]) => { let is = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if (a[1] > p[1] !== b[1] > p[1] && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) is = !is; } return is; };
 const toLine = (p: P, a: P, b: P) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz, u = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l)) : 0; return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dz); };
@@ -30,21 +26,17 @@ const between = (a: P, b: P, c: P, d: P) => side(a, b, c) * side(a, b, d) < 0 &&
 const toEdge = (a: P, b: P, s: readonly P[], open = false) => { if (s.length === 1) return toLine(s[0], a, b); let d = Infinity; for (let i = open ? 1 : 0; i < s.length; i++) d = Math.min(d, between(a, b, s[(i || s.length) - 1], s[i])); return d; };
 const touches = (a: P, b: P, r: number, s: Shape) => (!s.open && s.at.length > 2 && inside(a, s.at)) || toEdge(a, b, s.at, s.open) < r + (s.r ?? 0);
 
-/** The line through a body lying at `p`, head to heels, that faces `heading`. */
-export const lineOf = (p: P, heading: number): [P, P] => [[p[0] - HALF * Math.cos(heading), p[1] - HALF * Math.sin(heading)], [p[0] + HALF * Math.cos(heading), p[1] + HALF * Math.sin(heading)]];
-/** What a lying body takes up, for the next one that looks for room. */
-export const bodyShape = (p: P, heading: number): Shape => ({ at: lineOf(p, heading), open: true, r: WIDE });
+/** The line through the middle of a body that sits asleep at `p`, facing `heading`: it reaches ROUND beyond it all round. */
+export const lineOf = (p: P, heading: number): [P, P] => { const at = (d: number): P => [p[0] + d * Math.cos(heading), p[1] + d * Math.sin(heading)]; return [at(-BACK), at(AHEAD)]; };
+/** What it takes up, for the next one that looks for room. */
+export const bodyShape = (p: P, heading: number): Shape => ({ at: lineOf(p, heading), open: true, r: ROUND });
 
-/** How far from the way it faces the body lies (radians), or null: it stays standing. Its own angle first, then the nearest free one. */
-export function turnFor(id: string, p: P, heading: number, around: Around): number | null {
-  if (around.ways.some((w) => touches(p, p, .1, w))) return null;
-  const own = (2 * ownShare(id) - 1) * OWN;
-  for (let k = 0; k < 32; k++) {
-    const turn = own + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * STEP, [a, b] = lineOf(p, heading + turn);
-    if (around.within && !around.within.some((f) => inside(a, f) && inside(b, f) && toEdge(a, b, f) >= WIDE)) continue;
-    if (!around.ways.some((s) => touches(a, b, WIDE, s)) && !around.solid.some((s) => touches(a, b, WIDE, s))) return Math.atan2(Math.sin(turn), Math.cos(turn));
-  }
-  return null;
+/** Whether there is room for it to sit down where it stands. */
+export function roomFor(p: P, heading: number, around: Around): boolean {
+  if (around.ways.some((w) => touches(p, p, .1, w))) return false;
+  const [a, b] = lineOf(p, heading);
+  if (around.within && !around.within.some((f) => inside(a, f) && inside(b, f) && toEdge(a, b, f) >= ROUND)) return false;
+  return ![...around.ways, ...around.solid].some((s) => touches(a, b, ROUND, s));
 }
 
 /** The times a body slept, by its wind-down words in time order. */
@@ -52,19 +44,15 @@ export function sleepsOf(words: readonly WindDown[] | undefined): { from: number
   return (words ?? []).flatMap((w, i) => (w.word === 'asleep' ? [{ from: w.at, to: words![i + 1]?.at ?? Infinity }] : []));
 }
 
-/** Whether it lies at world time `t`: in the same moments in which its label says that it sleeps. */
-export const liesAt = (lays: readonly Lay[] | undefined, t: number) => !!lays?.some((l) => l.turn !== null && l.from <= t && t < l.to);
-/** How long the body takes to turn to its own angle as it goes down, and back as it gets up, µs. */
-const TURNS = 900_000;
-const soft = (x: number) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u); };
-/** How far the drawing is turned from the body's facing at `t`: into the lying angle as it goes down and out of it as it gets up. */
-export function layTurn(lays: readonly Lay[] | undefined, t: number): number {
-  let out = 0;
-  for (const l of lays ?? []) if (l.turn !== null && l.from <= t) out += l.turn * (soft((Math.min(t, l.to) - l.from) / TURNS) * (1 - soft((t - l.to) / TURNS)));
-  return out;
+/** How long it is drawn getting up as it wakes, µs: GroundSit_Exit's own time (clip-library.ts). Whoever slept less has not sat down. */
+const UP_US = 1_700_000, DOWN_US = 1_200_000;
+/** What a sleeper does at world time `t`: it sleeps in the same moments in which its label says so, then it gets up; null: neither. */
+export function restAt(rests: readonly Rest[] | undefined, t: number): 'sleep' | 'get-up' | null {
+  const r = rests?.filter((x) => x.sits && x.from <= t).at(-1); if (!r) return null;
+  return t < r.to ? 'sleep' : t < r.to + UP_US && r.to - r.from >= DOWN_US ? 'get-up' : null;
 }
 
-/** The kinds nobody lies on, by the words of their names. */
+/** The kinds nobody sleeps on, by the words of their names. */
 const WAY = /(^|[:_])(road|street|track|railway|rail|footpath|path|lane|bridge|pier|stairs?|steps|ladder|ramp|channel|crossing|runway)([_@]|$)/, DOOR = /(^|[:_])(door|gate|doorway)([_@]|$)/, FENCE = /(^|[:_])(fence|hedge|wall)([_@]|$)/;
 /** Records that are no things: the ground, places, rooms and zones. */
 const NOTHING = /:(ground|place|room|zone|world)(@|$)/;
@@ -102,8 +90,8 @@ export function aroundOf(at: readonly [number, number, number], nodes: Iterable<
     if (n.line) { if (FENCE.test(n.kind)) { const l = n.line.map(([x, z]) => put(x, z)); if (box(l, p, 2)) solid.push({ of: n.id, shape: { at: l, open: true, r: .15 } }); } continue; }
     if (!size) continue;
     if (DOOR.test(n.kind)) { out.ways.push({ at: [[x0, z0]], r: Math.max(1, size[0] / 1000) }); continue; }
-    // (a rug or a mat it lies on; a rod or a plank it does not)
-    const k = (n.scale ?? 1e6) / 1e6; if (y0 + size[1] * k / 1000 < y + .03 || y0 > y + .6) continue;
+    // (a rug or a mat it sits on, not a rod or a plank; what hangs over its head is not in its way)
+    const k = (n.scale ?? 1e6) / 1e6; if (y0 + size[1] * k / 1000 < y + .03 || y0 > y + 1) continue;
     const ring = (m: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => put(x * m * k * size[0] / 2, z * m * k * size[2] / 2));
     // under a tree or a roof it is inside what the thing takes up: then only the thing's middle is in its way
     const whole = ring(1); solid.push({ of: n.id, shape: { at: inside(p, whole) ? ring(.3) : whole } });
