@@ -130,6 +130,13 @@ void test('swimmers: only recorded contact makes ripples; fixed slots; same disp
  o.dispose();
 });
 
+void test('#11131 the sky lies on water on a phone too: only glitter and fine ripples hang on the phone\'s switch',()=>{
+ const m=new THREE.MeshStandardMaterial();assert.equal(patchWaterSurface(m),'standard');const f=compile(m,'standard').fragmentShader;
+ const sky=f.split('\n').filter(l=>l.includes('uEdenWaterSky.xyz'));assert.equal(sky.length,1);
+ const at=f.indexOf(sky[0]),before=f.slice(f.lastIndexOf('uWaterDay*uWaterDay;',at),at+sky[0].length);
+ assert.ok(!before.includes('uWaterShimmer'),before);
+});
+
 void test('ripple cost cap: boats afloat ripple too; phone keeps 3 sources and no shimmer; offscreen sources are culled',()=>{
  const o=shore();const scene=new THREE.Scene();scene.add(o.group);scene.updateMatrixWorld(true);
  const camera=new THREE.PerspectiveCamera();camera.position.set(-40,4,0);camera.lookAt(-52,-2,0);
@@ -146,7 +153,7 @@ void test('ripple cost cap: boats afloat ripple too; phone keeps 3 sources and n
  // a crowd fills the desktop slots before any boat
  const crowd=Array.from({length:20},(_,i)=>({id:'c'+i,root:null,p:[-60+i*.5,-2.5,0] as const,activity:'swim'}));
  w.update(scene,camera,crowd,12,1,2);assert.equal(w.stats.swimmers,SWIMMERS);assert.equal(w.stats.boats,0);assert.equal(WATER_DETAIL.uSwimN.value,SWIMMERS);
- // phone tier: at most PHONE_SOURCES sources, Souls and boats together, and no shimmer/sheen/glitter
+ // phone tier: at most PHONE_SOURCES sources, Souls and boats together, and no shimmer/glitter
  const p=new WorldWaterDetail(()=>false,()=>true);p.boats=afloat;p.update(scene,camera,crowd,13,1,0);
  assert.equal(PHONE_SOURCES,3);assert.equal(WATER_DETAIL.uSwimN.value,3);assert.equal(p.stats.swimmers+p.stats.boats,3);
  assert.ok(WATER_DETAIL.uSwimMeta.value.slice(3).every(v=>v.z===0));assert.equal(WATER_DETAIL.uWaterShimmer.value,0);

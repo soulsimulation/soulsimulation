@@ -1,5 +1,7 @@
 // #10946: staying on people in a room. The room is written out: 6 m by 5 m, walls, a roof and one door that opens and shuts, on the
 // page's own map with the indoor camera's own plans (camera/interior.ts); the rays run on the same boxes.
+import { INTERIOR } from '../src/camera/interior.ts';
+import { LOOK } from '../src/scene-stay.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Group } from 'three';
@@ -89,6 +91,7 @@ test('an open door big before the lens costs a place its rank, though it hides n
 test('an open door between the camera and one of them: that place is none while another shows both', async () => {
   const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; w.boxes.push([4.5, 0, 3, 5, 2.1, 3.05]); assert.ok(!w.sees(a, 'bo') && w.sees(a, 'ada')); places(w, [a, b]); w.again(); assert.deepEqual(w.at(), b); w.close();
 });
+test('one step of the search is enough for one look of the indoor camera: with less it would never end', () => { assert.ok(LOOK >= INTERIOR.direct.lead && LOOK >= INTERIOR.direct.body); });
 test('the search is spread over pictures, some 10 ms of each at most, and what was on screen stands till the best is known: when they come in, and when they move', async () => {
   const w = await stay(TWO, OUTSIDE), r = w.inner.rendered, cheap = r.reach, list = r.prepare.bind(r), query = r.drawn.bind(r); let most = 0, busy = 0;
   // (a ray costs 1 ms, to list the scene 8: never both on one picture when they come in)
