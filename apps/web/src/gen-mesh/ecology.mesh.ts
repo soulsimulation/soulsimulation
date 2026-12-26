@@ -8,7 +8,7 @@ import { eachCell, ownReach } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
 import { meshFor, registerMesh, type MeshCtx } from './registry.ts';
-import { blockTest, type BlockCells, type BlockShape } from './block-test.ts';
+import { blockTest, type BlockCells, type BlockShape, type Board } from './block-test.ts';
 import { speciesGeometry } from './species.ts';
 import { vertexMaterial } from './soup.ts';
 import { scatterSight } from './scatter-sight.ts';
@@ -135,7 +135,7 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
     // #8249: a kit thing's floor lying on the ground (a dance floor's tiles, a rug) is too low to be a collider (kit.ts:
     // under 0.3 m), so it has no footprint, but nothing grows through it either: each such shape is blocked, padded as a
     // footprint is (a scattered plant's point is jittered after its test)
-    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) own(o.c, o.half, pad, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id });
+    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) { const p = o.low ? BOARD_PAD : pad; own(o.c, o.half, p, { kind: 'obb', c: o.c, h: [o.half[0] + p, o.half[1] + p], yaw: o.yaw, id: e.id, ...(o.low ? { low: o.low } : {}) }); }
     // #870: a footprinted kit's (or a mesh sidecar's) ground rooms are walkable floor, not colliders, but no meadow either:
     // each floor-0 room polygon is blocked in the thing's world pose (the bake footprint() just made, memoised). Only a
     // def with a footprint has rooms: the rest skip the second bake lookup
@@ -156,19 +156,23 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
 
 /** #8249: the shapes of a kit thing that lie flat on the ground under it (a floor's tiles, a rug, a mat): upright boxes
  *  and cylinders no taller than a collider, their underside within 5 cm of the ground and at least 0.5 m across, as
- *  world boxes. A taller shape has a footprint already; one up in the air (a plate on a table) covers no ground. */
-function groundShapes(model: WorldModel, e: Entity, args: unknown): { c: [number, number]; half: [number, number]; yaw: number }[] {
+ *  world boxes. A taller shape has a footprint already. One above the ground there (a bridge's boards, a plate on a table) goes
+ *  with its height (`low`): the ground under its ends need not be the ground under its middle. */
+const BOARD_PAD = 0.15;   // a blade leans so far
+const BOARD_UP = 1.5;     // no grass or flower is as tall: a board higher above its thing's foot is left out
+function groundShapes(model: WorldModel, e: Entity, args: unknown): GroundShape[] {
   const shapes = flatShapesOf(args, (e.params ?? {}) as Record<string, unknown>); if (!shapes.length) return [];
   const world = e.in.parent === 'world' && model.resolvedDef(e.def)?.form !== 'point', wp = world ? null : model.worldPose(e);
-  const co = wp ? Math.cos(wp.yaw) : 1, si = wp ? Math.sin(wp.yaw) : 0, s = wp?.s ?? 1, out: { c: [number, number]; half: [number, number]; yaw: number }[] = [];
+  const co = wp ? Math.cos(wp.yaw) : 1, si = wp ? Math.sin(wp.yaw) : 0, s = wp?.s ?? 1, out: GroundShape[] = [];
   for (const { at, half, h, yaw } of shapes) {
     const x = wp ? wp.x + (at[0] * co + at[2] * si) * s : at[0], z = wp ? wp.z + (-at[0] * si + at[2] * co) * s : at[2];
-    const under = (wp ? wp.y + (at[1] - h / 2) * s : at[1] - h / 2 + model.terrain.sample(x, z)) - model.terrain.sample(x, z);
-    if (Math.abs(under) > 0.05) continue;
-    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + yaw });
+    const y = model.terrain.sample(x, z), under = wp ? wp.y + (at[1] - h / 2) * s : at[1] - h / 2 + y, lies = Math.abs(under - y) <= 0.05;
+    if (!lies && at[1] - h / 2 > BOARD_UP) continue;
+    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + yaw, ...(lies ? {} : { low: [under, under + h * s] as const }) });
   }
   return out;
 }
+type GroundShape = { c: [number, number]; half: [number, number]; yaw: number; low?: Board };
 type FlatShape = { at: readonly number[]; half: readonly [number, number]; h: number; yaw: number };
 /** The upright, low, wide shapes of a kit in its own frame. They follow from its program and the thing's params alone, so
  *  they are read once for each pair, not for every thing with every change of the world: reading the programs was 0.37 of
