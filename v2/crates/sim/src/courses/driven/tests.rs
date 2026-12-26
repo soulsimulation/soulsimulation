@@ -4,6 +4,8 @@ use super::*;
 use crate::ground::Piece;
 use replica::ids::{Id, Scope};
 
+mod roads;
+
 const M: i64 = 1_000_000;
 
 fn solid(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
@@ -57,6 +59,7 @@ fn yard(x: i64, walls: &[Solid]) -> Ground {
         near: Vec::new(),
         about: Vec::new(),
         from: None,
+        roads: Arc::default(),
     }
 }
 
@@ -381,6 +384,7 @@ fn it_drives_off_out_of_its_own_cut_in_the_walkers_ground() {
             near: vec![wall],
             about: Vec::new(),
             from: Some(([0, 0], make.reach() + M)),
+            roads: Arc::default(),
         };
         for to in [[0, 12 * M], [0, -12 * M], [12 * M, 0], [-12 * M, 0]] {
             let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), to) else {
@@ -789,6 +793,7 @@ fn cut_square(far: i64, walls: &[Solid], tops: Option<Terrain>) -> Ground {
         near: Vec::new(),
         about: Vec::new(),
         from: None,
+        roads: Arc::default(),
     }
 }
 

@@ -12,6 +12,7 @@
 //! - **The way** ([`Seek`]). Bends no tighter than its turning circle, and wider for its speed where there is room, and
 //!   straights, backing where it must, searched in slices off the clock along a line over the open ground. There is said to be no way only where the ground does not join
 //!   the two; then the nearest it can come to is found and said.
+//! - **Roads** ([`Search`]). Where the ground has ways that say they are roads it goes by them, on the side they say.
 //! - **The course** ([`course`]): the way with its headings and its paces, from a stand to a stand, slower in a bend
 //!   ([`BRAKE`], [`SIDEWAYS`]).
 //!
@@ -233,6 +234,8 @@ pub struct Ground {
     /// Where the thing stood when its driver set off, and how near it a place to step off is not asked for: they got on
     /// there, however narrow it is beside it.
     pub from: Option<(Xz, i64)>,
+    /// The ways on it that are roads ([`Search`]).
+    pub roads: Arc<[Road]>,
 }
 
 /// How far `p` is from the four-sided outline `ring`, µm: 0 in it.
@@ -645,7 +648,9 @@ mod blocks;
 #[cfg(test)]
 mod judge;
 mod seek;
+mod ways;
 pub use seek::Seek;
+pub use ways::{Road, Search};
 
 /// The course that goes the way `poses` once from world time `t0`, over the heights `y` gives, from a stand to a stand:
 /// no faster than `make` goes, slower in its bends and backwards, slowed and sped up at [`BRAKE`]. `way-too-short` for
