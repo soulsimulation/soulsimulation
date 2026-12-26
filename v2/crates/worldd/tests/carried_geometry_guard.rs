@@ -1320,6 +1320,69 @@ fn a_lift_held_by_a_body_resumes_at_pace_then_releases_one_set_down() {
     }
 }
 
+/// #11174: somebody holds the lift up from underneath, and others stand wherever the load could go instead. The set-down
+/// that ends the lift says who has to move, the load comes down on nobody, and once they have gone it comes down.
+#[test]
+fn a_held_up_load_with_no_room_beside_says_who_stands_there() {
+    let mut w = Commands::new(false);
+    let load = BTreeMap::from([(1, id(3).to_value())]);
+    w.run(0, Verb::Lift, w.crew, load).unwrap();
+    let start = w.serial as i64 * 1000;
+    let on = |w: &Commands| w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent();
+    for n in 1..=2 {
+        w.tick(start + n * 50_000);
+    }
+    let around = [-2_850, -1_850, -850, 850, 1_850, 2_850]
+        .into_iter()
+        .flat_map(|z| (-2..=2).map(move |x| (x * 2_000, z)));
+    for (n, (x, z)) in (88..).zip(std::iter::once((0, 0)).chain(around)) {
+        let mut other = *w.controller.body(id(4)).unwrap();
+        other.id = id(n);
+        other.pose.position = Vec3::new(x * 1000, 0, z * 1000);
+        let family = Family {
+            name: full("test:walker"),
+            resources: vec![],
+        };
+        w.controller.add(family, other).unwrap();
+    }
+    let mut n = 2;
+    let mut tick = |w: &mut Commands| {
+        n += 1;
+        w.tick(start + n * 50_000);
+        w.engine.reruns()
+    };
+    for _ in 0..110 {
+        assert!(tick(&mut w).is_empty());
+    }
+    w.run(0, Verb::SetDown, w.crew, BTreeMap::new()).unwrap();
+    let mut asked = Vec::new();
+    for _ in 0..400 {
+        asked = tick(&mut w);
+        if !asked.is_empty() {
+            break;
+        }
+    }
+    let [again] = &asked[..] else {
+        panic!("the set-down is answered: {asked:?}")
+    };
+    let said = w.run(0, Verb::SetDown, w.crew, BTreeMap::new());
+    let said = said.expect_err("nowhere takes it");
+    assert_eq!(
+        (again.verb, said.name),
+        (Verb::SetDown, replica::edit::BURIES)
+    );
+    assert!(said.detail.contains(":88 stands where"), "{}", said.detail);
+    assert_eq!(on(&w), Some(w.crew));
+    assert!(w.controller.remove(id(88)));
+    for _ in 0..400 {
+        tick(&mut w);
+        if on(&w) == Some(id(1)) {
+            return;
+        }
+    }
+    panic!("it comes down once they have gone");
+}
+
 /// Two actual lifted loads share a tick. Both isolated steps fit; their relative motion
 /// cannot be kept when the short crew's nearer foot approaches the long load's middle.
 #[test]
