@@ -224,7 +224,8 @@ type Strip = { path: V2[]; ends: V2[][]; bb: [number, number, number, number]; p
 type Road = { path: V2[]; ends: V2[][]; w: number; lines: boolean; dashed: boolean; c: RGB; middle: RGB; poles: { side: number; every: number; h: number } | null };
 type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; murk: number; one: boolean; beach: number; beachP: Paint; wet: { c: RGB; up: number; under: number } | null };
 
-function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
+/** In steps (registry.ts `buildSteps`): a fifth of a second on a desktop, a second on a phone. */
+function* buildFarLand(ctx: MeshCtx): Generator<void, THREE.Object3D | null> {
   const m = ctx.model, P = ctx.params, wp = m.worldPose(ctx.entity), ox = wp.x, oz = wp.z;
   // the terrain picture covers whole tiles, so it can overhang the extent: start where it ends
   const [ex0, ez0, ex1, ez1] = m.ground().extent;
@@ -322,9 +323,12 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         for (let i = 0; i < 4; i++) { const at = landAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
         far.v(x, heightAt(x, z, farSea), z, c, detailAt(x, z, soft, farSea, [], true));
       }
+      yield;
     }
     for (const [of, rows, segs] of [[b, K + 1, SEG], [far, FAR_ROWS, goesOn ? SEG / 2 : 0]] as const) for (let s = 0; s < segs; s++) for (let k = 0; k < rows - 1; k++) { const a = s * rows + k, a2 = (s + 1) * rows + k; of.quad(a, a + 1, a2, a2 + 1); }
+    yield;
     if (goesOn) { past.add(putBeyond(new THREE.Mesh(far.geometry(), beyondMat(base, false)), 0, 'far land: ground beyond')); stats.tris += far.tris; stats.draws++; }
+    yield;
     const mesh = new THREE.Mesh(b.geometry(), landMat(-1)); mesh.name = 'far land: ground';   // a hair farther than what the world paints past its own edge: from a kilometre up the picture could not tell which lies on top
     mesh.receiveShadow = false; mesh.castShadow = false;
     group.add(mesh); stats.tris += b.tris; stats.draws++;
@@ -358,7 +362,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     }
   };
   if (strips.length) {
-    strips.forEach((s, i) => {
+    for (const [i, s] of strips.entries()) {
       const b = new Buf(), hw = s.w / 2;
       const cuts = [-hw, ...s.tracks.flatMap((t) => [t - s.trackW / 2, t + s.trackW / 2]).filter((o) => o > -hw && o < hw), hw].sort((x, y) => x - y);
       const bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[] = [];
@@ -374,11 +378,11 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
         const col = (x: number, z: number, o: number) => mix(besideRing(x, z), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
         if (!s.p.bed) { ribbon(over, straightBeyond(run), bands.map((q) => ({ ...q, col: (x, z, o) => mix(q.col(x, z, o), landAt(x, z, 0), gone(x, z, 2400)), det: ink })), 0.05, 0, 0, rect, Infinity); continue; }
-        ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
+        yield; ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
       }
-      if (goesOn) b.within(cx, cz, R); if (!b.tris) return;
+      if (goesOn) b.within(cx, cz, R); yield; if (!b.tris) continue;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
-    });
+    }
   }
   // ---- the wet strip where the sea ends, as the world states it: on along the shore past the world's own edge, as far as one can
   // tell it from the beach
@@ -438,6 +442,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const all = resample(run.filter(([x, z]) => from(x, z) < 7000), 150), wet = farSea ? all.findIndex(([x, z]) => inPoly(x, z, farSea.poly)) : -1, dry = wet < 0 ? all : all.slice(0, wet);   // it ends at a shore
         if (dry.length > 1) ends.push(() => ribbon(over, dry, [{ o0: -hw, o1: hw, col, det: ink }], 0.08, 0, 0, rect, Infinity));
       }
+      yield;
       if (r.poles) {
         const off = r.poles.side * (hw + 4), H = r.poles.h;
         const pts = resample(r.path, 5); let acc = 0, next = 0, prevTop: [number, number, number][] | null = null;
@@ -455,7 +460,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         }
       }
     }
-    if (goesOn) { over.add(b, cx, cz, OVER_M); for (const end of ends) end(); b.within(cx, cz, R); }
+    if (goesOn) { over.add(b, cx, cz, OVER_M); for (const end of ends) { end(); yield; } b.within(cx, cz, R); }
     if (b.tris) { const mesh = new THREE.Mesh(b.geometry(), landMat(1 + strips.length)); mesh.name = 'far land: roads'; group.add(mesh); stats.tris += b.tris; stats.draws++; }
     if (poleB.tris) { const g = poleB.geometry(); const mesh = new THREE.Mesh(g, poleMat()); mesh.name = 'far land: poles'; group.add(mesh); stats.tris += poleB.tris; stats.draws++; }
     if (wires.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3)); const lines = new THREE.LineSegments(g, wireMat()); lines.name = 'far land: wires'; lines.raycast = () => {}; group.add(lines); stats.draws++; }
@@ -463,10 +468,10 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // ---- shrub mounds: jittered grid inside shrubby strips/areas, clumped by noise, one instanced draw
   {
     const spots: { x: number; z: number; s: number; c: RGB }[] = [], CAP = 2000;
-    const scatter = (bb: [number, number, number, number], p: Paint, inside: (x: number, z: number) => number, k: number) => {
+    const scatter = function* (bb: [number, number, number, number], p: Paint, inside: (x: number, z: number) => number, k: number): Generator<void> {
       if (!p.shrub || p.sh <= 0) return;
       const cell = 100 / Math.sqrt(p.sh);
-      for (let z = bb[1]; z < bb[3] && spots.length < CAP; z += cell) for (let x = bb[0]; x < bb[2] && spots.length < CAP; x += cell) {
+      for (let z = bb[1]; z < bb[3] && spots.length < CAP; z += cell, yield) for (let x = bb[0]; x < bb[2] && spots.length < CAP; x += cell) {
         const jx = x + h01(Math.floor(x), Math.floor(z), k) * cell, jz = z + h01(Math.floor(x), Math.floor(z), k + 1) * cell;
         if (insideRect(jx, jz) || Math.hypot(jx - cx, jz - cz) > R - 30) continue;
         const w = inside(jx, jz); if (w <= 0) continue;
@@ -475,8 +480,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         spots.push({ x: jx, z: jz, s, c: mix(p.shrub, p.mott[(h01(Math.floor(jx), Math.floor(jz), k + 4) * p.mott.length) | 0] ?? p.shrub, 0.25 * h01(Math.floor(jz), Math.floor(jx), k)) });
       }
     };
-    strips.forEach((s, i) => scatter(s.bb, s.p, (x, z) => { const d = lineDist(x, z, s.path, false); return d < s.w / 2 ? 1 - d / (s.w / 2) * 0.5 : 0; }, seed + 201 + i * 7));
-    areas.forEach((a, i) => scatter(a.bb, a.p, (x, z) => (inPoly(x, z, a.poly) ? 0.8 : 0), seed + 301 + i * 7));
+    for (const [i, s] of strips.entries()) yield* scatter(s.bb, s.p, (x, z) => { const d = lineDist(x, z, s.path, false); return d < s.w / 2 ? 1 - d / (s.w / 2) * 0.5 : 0; }, seed + 201 + i * 7);
+    for (const [i, a] of areas.entries()) yield* scatter(a.bb, a.p, (x, z) => (inPoly(x, z, a.poly) ? 0.8 : 0), seed + 301 + i * 7);
     if (spots.length) {
       const geo = shrubGeometry(), inst = new THREE.InstancedMesh(geo, shrubMat(), spots.length), mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
       spots.forEach((sp, i) => { e.set(0, h01(i, 9) * 6.28, 0); q.setFromEuler(e); mtx.compose(new THREE.Vector3(sp.x, heightAt(sp.x, sp.z) - 0.15, sp.z), q, new THREE.Vector3(sp.s, sp.s * (0.45 + h01(i, 11) * 0.25), sp.s * (0.8 + h01(i, 12) * 0.4))); inst.setMatrixAt(i, mtx); inst.setColorAt(i, col.setRGB(sp.c[0], sp.c[1], sp.c[2])); });
@@ -493,12 +498,14 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
     if (goesOn) {
+      yield;
       const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999 }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
       group.addEventListener('removed', () => mat.dispose());
       const p = on.attributes.position, blue = rgb(BED), n = over.pos.length / 3; for (let i = 0; i < p.count; i++) { over.v(p.getX(i), p.getY(i), p.getZ(i), blue); over.idx.push(n + i); }   // its bed, over the ground and over ways that run on under it
       past.add(putBeyond(waterMesh(on, mat, ''), 2, sea.one ? 'far land: sea water beyond' : 'far land: sea beyond')); stats.tris += on.attributes.position.count / 3; stats.draws++;
     }
   }
+  yield;
   if (over.tris) { past.add(putBeyond(new THREE.Mesh(over.geometry(), beyondMat(base, true)), 1, 'far land: ways beyond')); stats.tris += over.tris; stats.draws++; }
   if (goesOn) group.add(past);
   group.userData.farLand = stats;
@@ -811,5 +818,5 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   return group;
 }
 
-registerMesh({ gen: 'far-land/1', world: true, ground: 'edge', build: buildFarLand });
+registerMesh({ gen: 'far-land/1', world: true, ground: 'edge', buildSteps: buildFarLand });
 registerMesh({ gen: 'panorama/1', world: true, ground: 'none', build: buildPanorama });
