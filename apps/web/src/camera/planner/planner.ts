@@ -356,6 +356,8 @@ export class FollowPlanner {
     // getting on or off a ride is another subject (C10): the shot is chosen afresh, and the rig eases to it from where the camera is
     const changed = !!this.shot && !s.jumped && s.kind !== this.kind && (s.kind === 'ride' || this.kind === 'ride');
     this.kind = s.kind;
+    // (Broadcast indoors: the bodies it films, and the places the stage or the drawn scene has given up)
+    if (this.interior) this.interior.direct = this.direct ? { bodies: input.members.map((m): Vec3 => [m.p[0], m.p[1], m.p[2]]), avoid: this.distrusted.filter((d) => d.until > t) } : null;
     const indoors = this.indoors(t, dt, s, view);
     if (indoors) return indoors;
     if (!this.shot || s.jumped || changed || this.fresh) this.pending = null;
@@ -437,8 +439,8 @@ export class FollowPlanner {
     const shot = this.room!, cut = this.pendingCut; this.pendingCut = false;
     const lead = s.centre, feet: Vec3 = [lead[0], lead[1], lead[2]], head: Vec3 = [lead[0], lead[1] + 0.93 * Math.min(s.height, 1.75), lead[2]];
     // the lens follows the Soul's distance, slowly (never on the frame of a cut: the vantage's own lens is set there)
-    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), goal = lensFor(far, I.fill, I.wide);
-    if (cut) this.lens = shot.fov; else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
+    const far = Math.hypot(shot.anchor![0] - lead[0], shot.anchor![2] - lead[2]), most = this.direct ? INTERIOR.direct.fov : Infinity, goal = Math.min(most, lensFor(far, I.fill, I.wide));
+    if (cut) this.lens = Math.min(most, shot.fov); else this.lens += Math.max(-INTERIOR.zoom * dt, Math.min(INTERIOR.zoom * dt, goal - this.lens));
     const { eye, look } = this.rig.step(t, dt, shot, s, this.space, { ...view, fov: this.lens }, head, feet);
     return { eye, look, fov: this.lens, cut, shot: I.kind && I.kind !== 'corner' && I.kind !== 'door' ? `room-${I.kind}` : 'room', reason: this.reason, high: false };
   }

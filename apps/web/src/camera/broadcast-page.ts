@@ -14,6 +14,7 @@ import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './fol
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
 import { Moves, want, type MoveKind } from './broadcast-moves.ts';
+import { INTERIOR } from './interior.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 
@@ -201,7 +202,7 @@ export class BroadcastStage {
     const act = f.entities[b.lead]?.activity, acting = typeof act === 'string' && !PLAIN.test(act), talking = speaking.has(b.lead);
     const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;
-    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(asked ? { ask: { scale: asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
+    const m = this.moves.apply({ t: now, pose: out, aspect: f.aspect, beat: b, kind: b.kind, wide: b.wide, souls: at, cue, want: want(prior), ...(out.shot.startsWith('room') ? { most: INTERIOR.direct.fov } : {}), ...(asked ? { ask: { scale: asked.scale, move: asked.move === 'round' ? 'pull-out' : asked.move } } : {}) });
     this.planned = out;
     // (#6939: an asked scale holds its lens and look after its move ends: without one the page fell back to the
     // planner's own lens, and no close measured C)

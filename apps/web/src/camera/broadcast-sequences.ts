@@ -544,12 +544,27 @@ export class Lens extends Moves {
     // a lens that would crop a Soul of the shot opens until it does not (gently, but on a cut at once)
     // (#7926: in an upright frame, never wider than the lens at which the shot's first Soul fills `upright` of the
     // frame's height: a group too wide for a phone's narrow frame is cropped at its sides, not shown a few pixels tall)
-    const readable = m.aspect < 1 && m.souls.length ? this.fill(m, SCALES.upright, look) : SCALES.max;
+    // (indoors, never wider than `most`: a body or a group that does not fit is cropped)
+    const cap = this.cap(m), readable = Math.min(cap, m.aspect < 1 && m.souls.length ? this.fill(m, SCALES.upright, look) : SCALES.max);
     k = Math.min(k, readable);
     const most = Math.min(readable, pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02)));
     for (let i = 0; i < 20 && k < most && !this.seen(m, a, look, k); i++) k = Math.min(most, k + 0.025);
     this.lens = k;
+    if (cap < Infinity) look = this.keep(m, look, k);
     return { eye, look, fov: pose.fov * k, move };
+  }
+
+  /** The widest lens the shot may be drawn with, as a share of the planner's (Infinity outdoors). */
+  private cap(m: MoveIn): number { return m.most ? m.most / m.pose.fov : Infinity; }
+  /** `look` turned toward the head and chest of the shot's first Soul by as little as keeps them in the picture at lens
+   *  `k` (what a capped lens crops is its feet, and the others at the sides). */
+  private keep(m: MoveIn, look: Vec3, k: number): Vec3 {
+    const p = m.souls[0], { eye, fov } = m.pose;
+    if (!p || headInView(eye, look, fov * k, m.aspect, p)) return look;
+    const at = (w: number): Vec3 => [look[0] + (p[0] - look[0]) * w, look[1] + (p[1] + 1.475 - look[1]) * w, look[2] + (p[2] - look[2]) * w];
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 16; i++) { const w = (lo + hi) / 2; if (headInView(eye, at(w), fov * k, m.aspect, p)) hi = w; else lo = w; }
+    return at(hi);
   }
 
   /** #6509: the point a closer scale centres: a Soul's head and chest (C), its middle (M), the middle of a group
@@ -590,7 +605,7 @@ export class Lens extends Moves {
 
   /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
   private aim(m: MoveIn, a: Ask, look: Vec3): number {
-    if (a.scale === 'W') return m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look)));
+    if (a.scale === 'W') return Math.min(this.cap(m), m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look))));
     return a.scale === 'C' ? this.fill(m, SCALES.C, look, SCALES.close) : this.fill(m, SCALES.M, look);
   }
   /** `least`: the narrowest lens (#6939: a close is reached by a nearer camera, its lens never under `SCALES.close`). */
