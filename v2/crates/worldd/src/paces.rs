@@ -5,7 +5,7 @@
 //! `world.json`, goes on at the paces it had. A world that names none in either goes at the engine's own, and nothing of
 //! this is written.
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use replica::effects::Refusal;
 use replica::rules::json::{self, Value as Json};
@@ -92,19 +92,12 @@ fn set(args: &[String]) -> R<String> {
         }
         _ => return Err(usage.into()),
     };
-    let path = PathBuf::from(arg("--dir").ok_or(usage)?).join("world.json");
-    let io = |e: std::io::Error| format!("{}: {e}", path.display());
-    let Json::Obj(mut meta) = json::parse(&std::fs::read_to_string(&path).map_err(io)?)? else {
-        return Err("world.json is not souls/world/1".into());
-    };
-    if !(meta.iter()).any(|(k, v)| k == "format" && v.str() == Some("souls/world/1")) {
-        return Err("world.json is not souls/world/1".into());
-    }
-    meta.retain(|(k, _)| k != KEY);
     let three = paces.mm().map(|mm| Json::Int(i128::from(mm)));
-    meta.push((KEY.into(), Json::Arr(three.to_vec())));
-    let text = format!("{}\n", Json::Obj(meta).to_json());
-    crate::view_out::write_whole(&path, text.as_bytes()).map_err(why)?;
+    wish(
+        Path::new(arg("--dir").ok_or(usage)?),
+        KEY,
+        Json::Arr(three.to_vec()),
+    )?;
     let cleared = if clear {
         "the engine's own again: "
     } else {
@@ -112,6 +105,23 @@ fn set(args: &[String]) -> R<String> {
     };
     let said = said(&paces);
     Ok(format!("paces: {cleared}{said}, from the next start"))
+}
+
+/// Writes what the host wishes for the world of `dir`, from its next start, into its `world.json`: `key`'s value, in
+/// place of any it had.
+pub(crate) fn wish(dir: &Path, key: &str, value: Json) -> R<()> {
+    let path = dir.join("world.json");
+    let io = |e: std::io::Error| format!("{}: {e}", path.display());
+    let Json::Obj(mut meta) = json::parse(&std::fs::read_to_string(&path).map_err(io)?)? else {
+        return Err("world.json is not souls/world/1".into());
+    };
+    if !(meta.iter()).any(|(k, v)| k == "format" && v.str() == Some("souls/world/1")) {
+        return Err("world.json is not souls/world/1".into());
+    }
+    meta.retain(|(k, _)| k != key);
+    meta.push((key.into(), value));
+    let text = format!("{}\n", Json::Obj(meta).to_json());
+    crate::view_out::write_whole(&path, text.as_bytes()).map_err(why)
 }
 
 /// A speed written in m/s, in whole mm a second: digits, and at most three after a point.
