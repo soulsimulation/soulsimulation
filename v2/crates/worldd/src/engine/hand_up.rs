@@ -1234,6 +1234,35 @@ impl Engine {
                 }
             }
         }
+        if !others.is_empty() {
+            let m = |d: Vec3| (d.x / 1000, d.z / 1000);
+            let mut why: BTreeMap<&str, Vec<(i64, i64)>> = BTreeMap::new();
+            for (&d, served) in ways.iter().zip(&served) {
+                let raised = Some(d).filter(|d| stands(*d, 0, true)).or_else(|| farther(d, 0, true));
+                let w = match (raised, served) {
+                    (None, _) if !clear_of(d, true) => "stranger",
+                    (None, _) => "crew stands nowhere",
+                    (_, Some(None)) => "none above hold it",
+                    (_, None) => "not asked",
+                    _ => "meets something",
+                };
+                why.entry(w).or_default().push(m(d));
+            }
+            let all = tries(axis, load.half_length + 2 * GRIP_REACH);
+            let floor = all.iter().filter(|d| !Engine::no_floor_over(goes, axis, middle, **d)).count();
+            println!("WAYSIN {} at {:?} others {:?}: {} tried, {floor} over a floor, {} reached; {:?}", replica::world_model::show(goes.part), m(middle), others.iter().map(|o| m(*o)).collect::<Vec<_>>(), all.len(), ways.len(), why.iter().map(|(k, v)| (k, v.len(), v.iter().filter(|p| p.0.abs() >= 1800 && p.0 % 100 == 0).collect::<Vec<_>>())).collect::<Vec<_>>());
+            for side in [-1i64, 1] {
+                for aside in [0i64, 300, 600, 900, 1200, 1500] {
+                    let d = Vec3::new(side * 2_000_000, 0, aside * 1000);
+                    let at: Vec<_> = hands.iter().zip(feet).map(|(who, f)| {
+                        let p = Vec3::new(middle.x + d.x + f.x, goes.level, middle.z + d.z + f.z);
+                        let spot = b.runner.controller.body(*who).and_then(|m| b.town.walk_spot(m, goes.ground, p));
+                        (m(p), spot.map(m))
+                    }).collect();
+                    println!("  SIDE {:?} near {} floor {} stands {:?} {at:?}", m(d), near(d), !Engine::no_floor_over(goes, axis, middle, d), (stands(d, 0, false), stands(d, 0, true), farther(d, 0, true).map(m)));
+                }
+            }
+        }
         None
     }
 

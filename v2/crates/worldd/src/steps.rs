@@ -3830,6 +3830,11 @@ impl Engine {
                         })
                 })
             {
+                if out { for (m, (node, point, _)) in free.iter().zip(&places) { if let Some(body) = c.body(m.body) { let at = body.pose.position; if apart(at, *point) > 20_000 {
+                    let r = &b.runner; let rel = |p: Vec3| ((p.x - 65_000_000) / 1000, p.y / 1000, (p.z + 24_000_000) / 1000);
+                    let near: Vec<_> = r.controller.bodies().filter(|o| o.id != m.body && o.pose.frame.node == *node && apart(o.pose.position, *point) < 1_200_000).map(|o| (show(o.id), rel(o.pose.position))).collect();
+                    let gr: Vec<_> = r.granted.iter().filter(|(id, g)| **id != m.body && apart(**g, *point) < 1_200_000).map(|(i, g)| (show(*i), rel(*g))).collect();
+                    println!("STARTOFF {} slot {slot} at {:?} for {:?} on {}: {} mm, spot {:?}, granted {:?}, onto {:?}, near {near:?}, grants {gr:?}", show(m.body), rel(at), rel(*point), show(*node), apart(at, *point) / 1000, b.town.walk_spot(body, *node, *point).map(rel), r.granted.get(&m.body).map(|p| rel(*p)), self.turns.get(&m.body).and_then(|t| t.onto).map(|t| t.1)); } } } }
                 let crews = self.member_crew_kind(&kind);
                 // #7793: a take-apart's crew on a part that stands holds it where it stands: it is formed on the part.
                 let holds = out && self.part_stands(&tree, stock);
@@ -5178,6 +5183,15 @@ impl Engine {
                 let build = parent.unwrap_or(key.0);
                 let kept =
                     self.kept_off(&tree, b, (build, key.1), (node, at), now, parent.is_none());
+                {
+                    let r = &b.runner;
+                    let me = r.controller.body(key.1).map(|m| (m.pose.frame.node, m.pose.position));
+                    let near: Vec<_> = r.controller.bodies().filter(|o| o.id != key.1 && o.pose.frame.node == node && apart(o.pose.position, at) < 1_500_000).map(|o| (show(o.id), o.pose.position.x - at.x, o.pose.position.z - at.z)).collect();
+                    let g = tree.handle(b.town.ground);
+                    let others: Vec<_> = r.granted.iter().filter(|(id, g)| **id != key.1 && apart(**g, at) < 1_500_000).map(|(id, g)| (show(*id), g.x - at.x, g.z - at.z, r.asks.get(id).map(|a| format!("{a:?}")))).collect();
+                    let lie: Vec<_> = g.and_then(|g| tree.children(g)).into_iter().flatten().filter_map(|h| { let n = tree.node(*h)?; let p = n.place()?.position; (apart(Vec3::new(p.x, at.y, p.z), at) < 2_500_000).then(|| (n.kind().as_str().to_owned(), (p.x - at.x) / 1000, p.y / 1000, (p.z - at.z) / 1000)) }).collect();
+                    let gr = b.town.ground; let spot = tree.handle(node).zip(tree.handle(gr)).and_then(|(n, g)| sim::ground::scene::xform_to(&tree, n, g).ok()).and_then(|x| x.point(at).ok()).unwrap_or(at); let abouts: Vec<_> = r.controller.bodies().filter_map(|o| Some((o.id, feet_on(&tree, gr, o)?))).filter(|(_, p)| apart(*p, spot) < 2_500_000).map(|(i, p)| (show(i), (p.x - 65_000_000) / 1000, p.y / 1000, (p.z + 24_000_000) / 1000)).collect(); println!("ABOUTS to ({}, {}, {}): {abouts:?}, shut {:?}", (spot.x - 65_000_000) / 1000, spot.y / 1000, (spot.z + 24_000_000) / 1000, b.unstuck.ladder.shut.get(&key.1).map(|v| v.iter().map(|i| show(*i)).collect::<Vec<_>>())); println!("OFFPLACE {} at {me:?} to {at:?} on {}: granted {:?}, overflow {}, ended {:?}, near {near:?}, lie {lie:?}, others {others:?}, why {:?}", show(key.1), show(node), r.granted.get(&key.1), r.overflow.contains(&key.1), r.ended.get(&key.1), joins.get(key).and_then(|j| b.no_spot.get(j)));
+                }
                 // #9185: a build does what needs another place meanwhile. A crew with its part has no other.
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
