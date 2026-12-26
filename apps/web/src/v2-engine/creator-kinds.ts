@@ -24,7 +24,7 @@ import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
-import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
+import { libraryDef, outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { KIND_COVER } from './source/kind-bounds.ts';
 import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, listOf, type Fields, type StateDef } from './source/kinds-state.ts';
@@ -272,6 +272,17 @@ export function coverFact(v: unknown): CoverFact | undefined {
 
 type Drawn = NonNullable<ReturnType<typeof kindDef>> & { appearance?: {ref:string;hash:string;origins:readonly string[]} };
 /** Whether the layer has a value as it was sent (it keeps the record of the diff it applied). */
+/** #11029: a surface the library draws along a line (a bridge, a pier, a path), laid over an area instead: along the area's
+ *  middle from one short end to the other, as wide as it. Four corners as they lie, else the area's box. So it is one
+ *  bridge of that length; its entry's shape, laid there, has gaps, as its parts keep their size. */
+export function wayOver<N extends { kind: string; line?: number[][]; lineWidth?: number; outline?: number[][] }>(n: N): N {
+  if ((n.line?.length ?? 0) >= 2 || !n.outline || n.outline.length < 3) return n;
+  const def = libraryDef(n.kind); if (def?.form !== 'path' || def.layer !== 'surface') return n;
+  const xs = n.outline.map((p) => p[0]), zs = n.outline.map((p) => p[1]), [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const c = n.outline.length === 4 ? n.outline : [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], side = (i: number) => Math.hypot(c[(i + 1) % 4][0] - c[i][0], c[(i + 1) % 4][1] - c[i][1]);
+  const k = side(0) + side(2) >= side(1) + side(3) ? 1 : 0, middle = (i: number) => [0, 1].map((d) => Math.round((c[i][d] + c[(i + 1) % 4][d]) / 2));
+  return { ...n, line: [middle(k + 2 & 3), middle(k)], lineWidth: Math.round((side(k) + side(k + 2 & 3)) / 2) };
+}
 const holds = (has: unknown, sent: unknown): boolean => has === sent || JSON.stringify(has ?? null) === JSON.stringify(sent ?? null);
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
 /** A thing's state as its def's picture reads it, from its node's fields: plain values only (a timed value's is read
@@ -743,7 +754,7 @@ export class CreatorKinds {
       const eid = entityId(id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
       // imported one is (stream-scene.ts), with no pose of its own; by the world's own roads' def, else the library's
-      const shaped = own || isBody(n) ? undefined : placedDef(n.kind, n), shape = shaped ? shapeOf(shaped, n) : null;
+      const way = own || isBody(n) ? n : wayOver(n), shaped = own || isBody(n) ? undefined : placedDef(n.kind, way), shape = shaped ? shapeOf(shaped, way) : null;
       if (shaped && shape) {
         const ref = old ?? shaped.ref, key = JSON.stringify([ref, shape, tint ?? null]), send = !old && need(shaped);
         live.add(eid);
