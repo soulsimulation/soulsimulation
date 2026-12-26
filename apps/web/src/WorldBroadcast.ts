@@ -692,7 +692,8 @@ export class WorldBroadcast {
       const groups = groupScenes(candidates({ ...input, stories: together }), input.bodies), nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null, said = this.said();
       const live = this.book.update(groups, now, at, members => {
         const lines = members.flatMap(id => said.get(id) ?? []);
-        const facts = this.reader.facts(members, { nodes, at: id => frame[id], mine: id => this.mine.has(id), talk: lines.some(l => !l.private), private: lines.some(l => l.private), past, now: started });
+        const facts = this.reader.facts(members, { nodes, at: id => frame[id], mine: id => this.mine.has(id), // (one alone "speaks" while a line of theirs is just heard; several talk as long as the director says so)
+          talk: lines.some(l => !l.private && (members.length > 1 || l.ago < 8)), private: lines.some(l => l.private), past, now: started });
         return { facts, name: sceneName(facts) };
       }, asked);
       const on = this.book.get(asked), lead = this.subject;
@@ -718,8 +719,8 @@ export class WorldBroadcast {
   }
   /** Who said something a moment ago (the director's own window for a talk), and whether it was for everyone. */
   private said() {
-    const out = new Map<string, { private: boolean }>(), hints = this.hints?.(), now = performance.now();
-    if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && now - sp.since < 40_000) out.set(id, { private: !!sp.private }); }
+    const out = new Map<string, { private: boolean; ago: number }>(), hints = this.hints?.(), now = performance.now();
+    if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && now - sp.since < 40_000) out.set(id, { private: !!sp.private, ago: (now - sp.since) / 1000 }); }
     return out;
   }
   private rows(now: number, live: readonly Scene[] = this.book.on(now)) {

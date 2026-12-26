@@ -3,7 +3,7 @@
 // guess; a private conversation is called by its people and nothing more. The first line of the rule that has its fact is
 // the name, and the second line says what the name leaves out. Plain data in and out; `SceneReader` reads the facts from the
 // stream's nodes.
-import { activityWords, looksLikeId } from './place-names.ts';
+import { activityWords, knownPlace, looksLikeId } from './place-names.ts';
 import { thingWords } from './v2-engine/doing.ts';
 import type { NodeRec } from './v2-engine/source/source.ts';
 import { placedOf } from './v2-engine/world-state.ts';
@@ -20,8 +20,11 @@ export type SceneFacts = {
   load?: { what: string; to: string | null } | null;
   /** What they are aboard of, "Balloon". */
   aboard?: string | null;
-  /** The thing all of them are at, "Supper table". */
+  /** The thing all of them are at, "Supper table"; `bare`: it has no name, these are its kind's words ("Bench"); `going`: it is
+   *  kept for them and they are on their way to it. */
   thing?: string | null;
+  bare?: boolean;
+  going?: boolean;
   /** The named place they are in, or (`near`) the nearest one. */
   place?: string | null;
   near?: boolean;
@@ -74,13 +77,14 @@ export function sceneName(f: SceneFacts): SceneName {
     if (f.doing && !f.idle) return said(7, byPeople(`${who} ${f.doing}`, place), f.doing);
     return said(10, byPeople(who, place), '');
   }
-  const one = f.people[0]?.name ?? souls(1);
+  const one = f.people[0]?.name ?? souls(1), its = f.thing && (f.bare ? `the ${f.thing[0]!.toLowerCase()}${f.thing.slice(1)}` : f.thing);
+  const there = its && (f.going ? `Going to ${its}` : `At ${its}`);
   if (f.load) return said(3, { name: `${one} carrying ${f.load.what}`, detail: line(f.load.to && `For ${f.load.to}`, place), by }, f.load.what);
-  if (f.aboard) return said(4, { name: one, detail: `${f.aboard} ride`, by }, f.aboard);
-  if (f.talk) return said(6, { name: `${one} speaking`, detail: line(f.thing, place), by }, 'talk');
-  if (f.doing && !f.idle) return said(7, { name: `${one} ${f.doing}`, detail: f.thing ?? place, by }, f.doing, f.thing);
-  if (f.thing) return said(8, { name: at(one, f.thing), detail: f.doing ? cap(f.doing) : place, by }, f.thing);
-  if (f.doing) return said(9, { name: `${one}, ${f.doing}`, detail: place, by }, f.doing);
+  if (f.aboard) return said(4, { name: `${one} riding`, detail: f.aboard, by }, f.aboard);
+  if (f.talk) return said(6, { name: `${one} speaking`, detail: line(there, place), by }, 'talk');
+  if (f.doing && !f.idle) return said(7, { name: `${one} ${f.doing}`, detail: there || place, by }, f.doing);
+  if (f.thing && !f.bare && !f.going) return said(8, { name: at(one, f.thing), detail: f.doing ? cap(f.doing) : place, by }, f.thing);
+  if (f.doing) return said(9, { name: `${one}, ${f.doing}`, detail: line(there, place), by }, f.doing);
   return said(10, { name: one, detail: place, by }, '');
 }
 
@@ -94,7 +98,7 @@ export function distinctNames<T extends { name: string; facts: SceneFacts }>(sce
 
 const plain = (kind: string) => kind.split('@')[0]!.split(':').pop()!;
 /** An activity's kind in words: `dance-together` "Dance", `story-circle` "Story circle". */
-export const sharedWords = (kind: string) => cap(plain(kind).replace(/^play[-_]|[-_]together$/, '').replace(/[-_]+/g, ' '));
+export const sharedWords = (kind: string) => cap(plain(kind).replace(/[-_]activity$/, '').replace(/^play[-_]|[-_]together$/, '').replace(/[-_]+/g, ' '));
 const POSTURE = /^(idle|stand|sit|sit-ground|lie|sleep|nap|rest|settle|ride)$/;
 /** What a body is drawn doing, in words, and whether it is only a posture. */
 export function doingWords(activity: string | undefined): { doing: string | null; idle: boolean } {
@@ -108,8 +112,8 @@ type Nodes = ReadonlyMap<string, NodeRec>;
 type Area = { name: string; at: readonly [number, number]; outline: readonly number[][] | null; size: number };
 /** How long the list of named places is used, ms; how near a named thing is "near" (m). */
 const PLACES_MS = 30_000, NEAR_M = 12;
-/** A name fit to be shown: a creator's or an import's words, never an id. */
-const words = (s: string | null | undefined) => { const t = s?.trim(); return t && !looksLikeId(t) && !/[0-9a-f]{8,}|_/.test(t) ? t : null; };
+/** A name fit to be shown, without the remark some put behind it in brackets: a creator's words, or the page's own name for an import's id; never the id. */
+const words = (s: string | null | undefined) => { const t = s?.replace(/\s*\([^()]*\)\s*$/, '').trim(); return !t ? null : knownPlace(t) ?? (/^[a-z0-9]+$/.test(t) || looksLikeId(t) || /[0-9a-f]{8,}|_|^\S+-\S+ /.test(t) ? null : t); };
 const under = (kind: string) => /:(ground|floor|world|root|level|room|humanoid|body)$/.test(kind.split('@')[0]!);
 
 /** Reads a scene's facts from the stream's nodes. What is slow to list (bodies by entity, named places) is kept a while. */
@@ -125,18 +129,19 @@ export class SceneReader {
     const n = got();
     if (n || now - this.bodiesAt < 2000) return n;
     this.bodiesAt = now; this.bodies.clear();
-    for (const x of nodes.values()) if (x.soul || /:(humanoid|body)$/.test(x.kind.split('@')[0]!)) this.bodies.set(this.entityOf(x.id), x.id);
+    for (const x of nodes.values()) if (x.soul || /:(humanoid|body)(@|$)/.test(x.kind)) this.bodies.set(this.entityOf(x.id), x.id);
     return got();
   }
   private placeAt(nodes: Nodes, p: readonly number[], now: number): { place: string; near: boolean } | null {
     if (now - this.areasAt > PLACES_MS) {
       this.areasAt = now; this.areas = [];
       for (const n of nodes.values()) {
-        const name = n.soul ? null : words(n.placeName);
-        if (!name || (!n.outline?.length && !n.creatorNamed)) continue;
+        const name = n.soul || (!n.outline?.length && !n.creatorNamed) ? null : words(n.placeName);
+        if (!name) continue;
         if (n.outline && n.outline.length >= 3) {
-          const xs = n.outline.map((q) => q[0]! / 1000), zs = n.outline.map((q) => q[1]! / 1000), w = Math.max(...xs) - Math.min(...xs), d = Math.max(...zs) - Math.min(...zs);
-          this.areas.push({ name, at: [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...zs) + Math.min(...zs)) / 2], outline: n.outline, size: w * d });
+          const o = placedOf(nodes, n.id)?.p ?? [0, 0, 0], outline = n.outline.map((q) => [q[0]! / 1000 + o[0], q[1]! / 1000 + o[2]]);
+          const xs = outline.map((q) => q[0]!), zs = outline.map((q) => q[1]!), w = Math.max(...xs) - Math.min(...xs), d = Math.max(...zs) - Math.min(...zs);
+          this.areas.push({ name, at: [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...zs) + Math.min(...zs)) / 2], outline, size: w * d });
         } else { const q = placedOf(nodes, n.id)?.p; if (q) this.areas.push({ name, at: [q[0], q[2]], outline: null, size: 0 }); }
       }
       this.areas.sort((a, b) => a.size - b.size);
@@ -173,21 +178,23 @@ export class SceneReader {
     const act = common((n) => link(n, 'souls:member')), node = act ? nodes.get(act) : undefined, grips = node?.carryGrips;
     if (grips) {
       const load = nodes.get(grips.load), run = node!.partOf ? nodes.get(node!.partOf) : undefined, site = run?.parent ? nodes.get(run.parent) : undefined;
-      if (load) out.load = { what: words(load.placeName ?? load.name) ?? thingWords(null, load.kind), to: site && !under(site.kind) ? words(site.placeName ?? site.name) ?? thingWords(null, site.kind) : null };
+      const called = load && words(load.placeName ?? load.name);
+      // (a name written as a common word, "long beam", takes its article)
+      if (load) out.load = { what: called ? (/^[a-z]/.test(called) ? thingWords(null, called) : called) : thingWords(null, load.kind), to: site && !under(site.kind) ? words(site.placeName ?? site.name) ?? thingWords(null, site.kind) : null };
     } else if (node && members.length > 1 && Number(node.fields?.[2] ?? 2) !== 1) out.shared = sharedWords(node.kind);
     const seat = common((n) => n.parent && !under(nodes.get(n.parent)?.kind ?? ':ground') ? n.parent : null), on = seat ? nodes.get(seat) : undefined;
     const used = seat ?? common((n) => link(n, 'souls:reserves')), thing = used ? nodes.get(used) : undefined;
-    const called = thing && (words(thing.placeName) ?? cap(plain(thing.kind).replace(/[-_]+/g, ' ')));
+    const named = thing && words(thing.placeName), called = thing && (named ?? cap(plain(thing.kind).replace(/[-_]+/g, ' ')));
     // (aboard: it goes on a course, or its kind has its own way of being driven)
-    if (on && (on.course || on.roam) && called) out.aboard = called; else if (called) out.thing = called;
+    if (on && (on.course || on.roam) && called) out.aboard = called; else if (called) Object.assign(out, { thing: called, bare: !named, going: !seat && !out.idle && /^(walk|run)/.test(out.doing ?? '') });
     return out;
   }
 }
-/** A point (m) inside an outline (mm). */
+/** A point inside an outline, m. */
 function holds(outline: readonly number[][], x: number, z: number): boolean {
   let hit = false;
   for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
-    const xi = outline[i]![0]! / 1000, zi = outline[i]![1]! / 1000, xj = outline[j]![0]! / 1000, zj = outline[j]![1]! / 1000;
+    const xi = outline[i]![0]!, zi = outline[i]![1]!, xj = outline[j]![0]!, zj = outline[j]![1]!;
     if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) hit = !hit;
   }
   return hit;

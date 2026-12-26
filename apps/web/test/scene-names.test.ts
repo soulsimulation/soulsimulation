@@ -1,0 +1,80 @@
+// #10946: what a scene is called: the first line of the rule whose fact is known; public facts only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { distinctNames, doingWords, peopleWords, sceneName, SceneReader, sharedWords, type SceneFacts } from '../src/scene-names.ts';
+import type { NodeRec } from '../src/v2-engine/source/source.ts';
+const who = (...names: (string | null)[]) => names.map((name, i) => ({ id: `e${i}`, name }));
+const name = (f: SceneFacts) => { const n = sceneName(f); return [n.name, n.detail]; };
+
+test('the rule, line by line', () => {
+  assert.deepEqual(name({ people: who('Ravi', 'Tamsin', 'A', 'B', 'C', 'D', 'E'), shared: 'Dance', place: 'The lake pavilion' }), ['Dance at the lake pavilion', 'Ravi, Tamsin and 5 others']);
+  assert.deepEqual(name({ people: who('Pia', 'Noor', 'Sam', 'X', 'Y'), shared: 'Story circle' }), ['Story circle', 'Pia, Noor, Sam and 2 others']);
+  assert.deepEqual(name({ people: who('Kit', 'Oona', 'Bram'), shared: 'Carry', load: { what: 'a beam', to: 'the workshop' } }), ['Carrying a beam', 'For the workshop · Kit, Oona and Bram']);
+  assert.deepEqual(name({ people: who('Lena', 'Hugo'), aboard: 'Balloon' }), ['Balloon ride', 'Lena and Hugo']);
+  assert.deepEqual(name({ people: who('Bo', 'Cass', 'Mira'), thing: 'Supper table', talk: true }), ['Supper table', 'Talking · Bo, Cass and Mira']);
+  assert.deepEqual(name({ people: who('Juno', 'Otis'), talk: true, place: 'the oak', near: true }), ['Juno and Otis talking', 'Near the oak']);
+  assert.deepEqual(name({ people: who('Marguerite'), doing: 'painting', place: 'Greenhouse' }), ['Marguerite painting', 'Greenhouse']);
+  assert.deepEqual(name({ people: who('Ada'), thing: 'Long table', doing: 'sitting', idle: true }), ['Ada at Long table', 'Sitting']);
+  assert.deepEqual(name({ people: who('Wren'), doing: 'standing', idle: true, place: 'South lawn' }), ['Wren, standing', 'South lawn']);
+  assert.deepEqual(name({ people: who('Kit', 'Oona') }), ['Kit and Oona', '']);
+});
+test('a thing without a name is told by its kind, and one still being walked to is not "at"', () => {
+  assert.deepEqual(name({ people: who('Bo'), thing: 'Bench', bare: true, doing: 'sitting', idle: true, place: 'Campfire clearing' }), ['Bo, sitting', 'At the bench · Campfire clearing']);
+  assert.deepEqual(name({ people: who('Ada'), thing: 'Easel', bare: true, going: true, doing: 'walking', idle: false }), ['Ada walking', 'Going to the easel']);
+});
+test('nothing known: how many, never a number of a scene; names still unknown do not hide the rest', () => {
+  assert.deepEqual(name({ people: who(null, null) }), ['Two Souls', '']);
+  assert.deepEqual(name({ people: who(null), doing: 'standing', idle: true }), ['A Soul, standing', '']);
+});
+test('a private conversation is called by its people and nothing more', () => {
+  assert.deepEqual(name({ people: who('Ada', 'Bo'), private: true, talk: true, thing: 'Supper table', place: 'Kitchen', doing: 'eating', shared: 'Dance' }), ['Ada and Bo', '']);
+  const reader = new SceneReader((n) => n), nodes = new Map([['a', { id: 'a', kind: 'souls:body', name: 'Ada', soul: 's1', links: [['souls:reserves', 't']] }], ['b', { id: 'b', kind: 'souls:body', name: 'Bo', soul: 's2' }], ['t', { id: 't', kind: 'x:table', placeName: 'Secret table', creatorNamed: true }]]) as unknown as Map<string, NodeRec>;
+  const facts = reader.facts(['a', 'b'], { nodes, at: () => ({ p: [0, 0, 0], activity: 'sit' }), mine: () => false, talk: true, private: true, past: false, now: 1e6 });
+  assert.deepEqual(Object.keys(facts).sort(), ['people', 'private'], 'nothing else of it is even read');
+});
+test('a name stays when somebody joins; the second line tells of them', () => {
+  const two = sceneName({ people: who('Bo', 'Cass'), talk: true }), three = sceneName({ people: who('Bo', 'Cass', 'Mira'), talk: true });
+  assert.equal(two.name, three.name); assert.equal(two.sig, three.sig); assert.match(three.detail, /Mira/);
+});
+test('people: the viewer\'s own first, four at most by name, fewer beside a long name', () => {
+  assert.equal(peopleWords([{ id: 'a', name: 'Ada' }, { id: 'b', name: 'Bo', mine: true }]), 'Bo and Ada');
+  assert.equal(peopleWords(who('A', 'B', 'C', 'D')), 'A, B, C and D');
+  assert.equal(peopleWords(who('A', 'B', 'C', 'D', 'E')), 'A, B, C and 2 others');
+  assert.equal(peopleWords(who('A', 'B', 'C', 'D', 'E'), 'Carrying the ridge beam for it'), 'A, B and 3 others');
+  assert.equal(peopleWords(who('Bo', null)), 'Bo and 1 other');
+});
+test('two scenes of one name are told apart by the place, else by somebody in them', () => {
+  const s = (place: string | null, ...n: string[]) => { const facts: SceneFacts = { people: who(...n), thing: 'Supper table', place }; return { name: 'Supper table', facts }; };
+  assert.deepEqual(distinctNames([s('Library', 'Bo'), s('Kitchen', 'Kit')]), ['Supper table, Library', 'Supper table, Kitchen']);
+  assert.deepEqual(distinctNames([s(null, 'Bo'), s(null, 'Kit')]), ['Supper table, Bo', 'Supper table, Kit']);
+  assert.deepEqual(distinctNames([s('Library', 'Bo')]), ['Supper table']);
+});
+test('words of kinds and bodies; an id is never one', () => {
+  assert.equal(sharedWords('eden:dance_together_activity@1220ab'), 'Dance'); assert.equal(sharedWords('eden:high_five_activity@12'), 'High five'); assert.equal(sharedWords('x:story_circle'), 'Story circle');
+  assert.deepEqual(doingWords('sit'), { doing: 'sitting', idle: true }); assert.deepEqual(doingWords('paint'), { doing: 'painting', idle: false }); assert.equal(doingWords(undefined).doing, 'standing');
+});
+
+const box = (x: number, z: number, r: number) => [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]].map((p) => p.map((v) => v * 1000));
+const read = (rows: Record<string, unknown>[], members: string[], at: Record<string, { p: number[]; activity?: string }>, more = {}) => {
+  const nodes = new Map(rows.map((r) => [r.id as string, { parent: null, pos: [0, 0, 0], rot: [1073741824, 0, 0, 0], ...r }])) as unknown as Map<string, NodeRec>;
+  return new SceneReader((n) => n).facts(members, { nodes, at: (id) => at[id], mine: () => false, talk: false, private: false, past: false, now: 1e6, ...more });
+};
+const WORLD = [{ id: 'g', kind: 'x:place', placeName: 'Garden', creatorNamed: true, outline: box(0, 0, 40) }, { id: 'l', kind: 'x:place', placeName: 'Lake pavilion', creatorNamed: true, outline: box(0, 0, 8) },
+  { id: 'i', kind: 'x:place', placeName: 'zone-17-b', outline: box(0, 0, 2) }, { id: 'act', kind: 'x:dance_together_activity@12', fields: { 2: 2 } }, { id: 'bench', kind: 'x:bench@12' }];
+const body = (id: string, name: string, more = {}) => ({ id, kind: 'souls:body', soul: id, name, ...more });
+test('read from the stream: the smallest named place around them, an activity begun, and no machine\'s id', () => {
+  const both = { a: { p: [1, 0, 1], activity: 'dance' }, b: { p: [2, 0, 1], activity: 'dance' } }, link = { links: [['souls:member', 'act']] };
+  const f = read([...WORLD, body('a', 'Ada', link), body('b', 'Bo', link)], ['a', 'b'], both);
+  assert.equal(sceneName(f).name, 'Dance at Lake pavilion');
+  // (asked for, not begun: it is not going on yet)
+  const asked = read([...WORLD.map((r) => r.id === 'act' ? { ...r, fields: { 2: 1 } } : r), body('a', 'Ada', link), body('b', 'Bo', link)], ['a', 'b'], both);
+  assert.equal(asked.shared, undefined);
+  // (a moment of the past: what is drawn and where, not the present's links)
+  assert.equal(read([...WORLD, body('a', 'Ada', link), body('b', 'Bo', link)], ['a', 'b'], both, { past: true }).shared, undefined);
+});
+test('read from the stream: a bench walked to, then sat on', () => {
+  const go = read([...WORLD, body('a', 'Ada', { links: [['souls:reserves', 'bench']] })], ['a'], { a: { p: [30, 0, 0], activity: 'walk' } });
+  assert.deepEqual(name(go), ['Ada walking', 'Going to the bench']);
+  const sat = read([...WORLD, body('a', 'Ada', { parent: 'bench' })], ['a'], { a: { p: [30, 0, 0], activity: 'sit' } });
+  assert.deepEqual(name(sat), ['Ada, sitting', 'At the bench · Garden']);
+});

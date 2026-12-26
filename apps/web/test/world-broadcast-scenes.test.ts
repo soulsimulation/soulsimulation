@@ -1,0 +1,88 @@
+// #10946: Broadcast staying on a scene, with the page's own director, picker and framing (the planner is the stand-in).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WorldBroadcast } from '../src/WorldBroadcast.ts';
+import { channels } from '../src/scene-channels.ts';
+import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
+import { setBuildNodes } from '../src/v2-engine/creator-build.ts';
+import { speakingNow } from '../src/dialogue-speaking.ts';
+import { fakeStage, loaded, type FakeStage } from './broadcast-stage-fake.ts';
+import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+
+// (the page's clock runs with the frames, not with the machine)
+let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
+const ground = { bounds: [-200, -200, 200, 200] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
+const PLACE: Record<string, [number, string]> = { ada: [0, 'paint'], bo: [1.5, 'paint'], cass: [40, 'dance'], dov: [41, 'dance'], eli: [90, 'idle'] };
+type Row = { t: number; key: string; souls: string[]; path: string; stay: string | null; cut: boolean; shot: string };
+async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = false) {
+  const b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
+  const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
+  for (const [id, [x, a]] of Object.entries(PLACE)) put(id, x, a);
+  b.hints = () => ({ soulEntity: (s) => (frame[s.slice(2)] ? s.slice(2) : null), eden: false, past });
+  clock = 0; const off = channels.subscribe(() => {}); await loaded();
+  while (!(b as unknown as { viewsModule: unknown }).viewsModule) await loaded(); // (its town views load by themselves)
+  let t = 0; const rows: Row[] = [], inner = b as unknown as { framing: { souls: string[]; path: string; cut: boolean } | null; choice: { key: string } | null };
+  const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
+  return { b, frame, put, play, stage, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
+}
+const with_ = (rows: Row[], ...ids: string[]) => rows.every((r) => r.souls.length > 0 && r.souls.every((s) => ids.includes(s)));
+
+test('without a press Broadcast is as it was; the line only counts', async () => {
+  const run = async (line: boolean) => { const w = await open(); if (!line) w.close(); const r = w.play(90).map((x) => `${x.key}|${x.souls}|${x.shot}|${x.cut}`); w.close(); return r; };
+  await run(false); // (what Broadcast loads when first asked is there from now on)
+  const plain = await run(false), listed = await run(true);
+  assert.deepEqual(listed, plain);
+});
+test('right: the next scene at once, and only that scene for minutes; right again: the one after', async () => {
+  const w = await open(); w.play(20); assert.equal(channels.read().count, 3);
+  channels.step(1); const first = channels.on, a = w.play(180);
+  assert.equal(channels.on, first); assert.ok(a.slice(1).every((r) => r.key === 'scene:' + first), 'the director holds it');
+  const people = [...new Set(a.flatMap((r) => r.souls))]; assert.ok(with_(a.slice(1), ...people) && people.length <= 2, people.join());
+  assert.equal(a.findIndex((r) => r.key === 'scene:' + first), 0, 'on the very next frame, whatever was cut to a moment ago');
+  w.play(1); channels.step(1); const b = w.play(1); assert.notEqual(channels.on, first); assert.equal(b[0]!.key, 'scene:' + channels.on); assert.ok(!b.some((r) => r.souls.some((s) => people.includes(s))));
+  w.close();
+});
+test('several filmed one at a time take turns', async () => {
+  const w = await open(); w.play(5); channels.step(1); const rows = w.play(MAX_HOLD * 4);
+  assert.equal(new Set(rows.map((r) => r.souls[0])).size, 2); w.close();
+});
+test('a refused shot, or none at all, never leaves the scene: it is shown plainly', async () => {
+  for (const answer of ['reject', null] as const) {
+    const w = await open(); w.play(5); channels.step(1); w.play(5); const id = channels.on; w.stage.answer = answer; const rows = w.play(60);
+    assert.equal(channels.on, id); assert.ok(rows.every((r) => r.key === 'scene:' + id));
+    assert.ok(rows.filter((r) => r.path === 'view' && r.shot.endsWith(':plain')).length > rows.length / 2, `${answer}: shown`); assert.ok(rows.every((r) => r.shot), 'never no picture'); w.close();
+  }
+});
+test('a third joins: the same scene, and it is filmed too', async () => {
+  const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
+  const id = channels.on; w.put('fay', 2.5, 'paint'); const rows = w.play(MAX_HOLD * 6); assert.equal(channels.on, id); assert.ok(rows.some((r) => r.souls.includes('fay'))); assert.ok(with_(rows, 'ada', 'bo', 'fay')); w.close();
+});
+test('the scene ends: the picture stays with it while the line counts, then Broadcast goes on by itself', async () => {
+  const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
+  const id = channels.on; w.play(5); w.put('ada', -60, 'walk'); w.put('bo', 150, 'walk'); w.play(5); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, true); assert.ok(channels.read().ended! > 0);
+  const after = w.play(12); assert.equal(channels.on, null); assert.ok(after.at(-1)!.key && !after.at(-1)!.key.startsWith('scene:')); w.close();
+});
+test('everybody leaves, and nobody is there: no picture is lost and nothing throws', async () => {
+  const w = await open(); w.play(5); channels.step(1); w.play(2); for (const id of Object.keys(w.frame)) delete w.frame[id]; w.play(15);
+  assert.equal(channels.on, null); assert.equal(channels.read().count, 0); channels.step(1); assert.equal(channels.read().nobody, true); w.put('ada', 0, 'paint'); w.play(3); assert.equal(channels.read().count, 1); w.close();
+});
+test('a seek or another camera lets the scene go', async () => { const w = await open(); w.play(5); channels.step(1); w.play(1); w.b.reset(); assert.equal(channels.on, null); w.close(); });
+test('a moment of the past has its scenes as well, without the present\'s names of activities', async () => { const w = await open(undefined, true); w.play(5); assert.equal(channels.read().count, 3); channels.step(1); const id = channels.on; w.play(30); assert.equal(channels.on, id); w.close(); });
+test('private talk: its people\'s names and nothing more', async () => {
+  const w = await open(); setBuildNodes(() => new Map(['ada', 'bo'].map((id) => [id, { id, kind: 'souls:body', name: id, soul: id }])) as never);
+  for (const id of ['ada', 'bo']) speakingNow.set('s_' + id, { colour: '', since: performance.now(), thread: 'p', text: 'the secret', private: true, key: id } as never);
+  w.play(3); const said = JSON.stringify(channels.read()); assert.ok(!/secret|talk|speak/i.test(said), said); w.close();
+});
+
+// The director itself: what it does after the viewer goes back to automatic.
+const bodies = (...at: [string, number, string][]) => at.map(([id, x, activity]) => ({ id, p: [x, 0, 0], activity }));
+test('automatic again: on to something else at once when a cut is due, and not straight back', () => {
+  const d = new WorldDirector(1), all = bodies(['ada', 0, 'paint'], ['bo', 60, 'paint'], ['cass', 120, 'paint']);
+  const at = (now: number, stay = false): DirectorInput => ({ bodies: all, speaking: new Map(), now, landmarks: [], ...(stay ? { stay: { kind: 'subjects', key: 'scene:1', label: 'painting', score: 3, focus: 'ada', members: ['ada'], tier: 1, why: 'stay' } as never } : {}) });
+  for (let t = 0; t < 10; t += .25) d.choose(at(t));
+  for (let t = 10; t < 200; t += .25) assert.equal(d.choose(at(t, true))?.key, 'scene:1');
+  const seen: { t: number; focus: string }[] = [];
+  for (let t = 200; t < 240; t += .25) { const c = d.choose(at(t)); const f = c?.kind === 'subjects' ? c.focus : c?.key ?? ''; assert.ok(!c?.key.startsWith('scene:')); if (seen.at(-1)?.focus !== f) seen.push({ t, focus: f }); }
+  assert.notEqual(seen.at(-1)!.focus, 'ada'); assert.equal(seen.filter((s, i) => i > 0 && s.focus === 'ada').length, 0, JSON.stringify(seen)); assert.ok(seen.find((s) => s.focus !== 'ada')!.t < 208, 'soon ' + JSON.stringify(seen));
+});

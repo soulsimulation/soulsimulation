@@ -46,8 +46,8 @@ export function SceneLine({ phone }: { phone: boolean }) {
   useEffect(() => {
     if (s.presses === pressed.current) return;
     pressed.current = s.presses;
-    if (!phone && s.rows.length > 1) setOpen((o) => o ?? 'press');
-  }, [s.presses, phone, s.rows.length]);
+    if (!phone && s.count > 1) setOpen((o) => o ?? 'press');
+  }, [s.presses, phone, s.count]);
   useEffect(() => {
     if (open !== 'press') return;
     const id = setInterval(() => { if (over.current || list.current?.contains(document.activeElement)) { at = performance.now(); return; } if (performance.now() - at >= SHOWN_MS) setOpen(null); }, 100);
@@ -105,7 +105,7 @@ export function SceneLine({ phone }: { phone: boolean }) {
     const items = [...(list.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])], i = items.indexOf(document.activeElement as HTMLElement);
     items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
   };
-  const choose = (r: SceneRow, byKey: boolean) => { channels.go(r.id); if (phone || byKey) close(); else setOpen('press'); };
+  const choose = (r: SceneRow, byKey: boolean) => { channels.go(r.id); if (phone || byKey) { pressed.current = channels.read().presses; close(); } else setOpen('press'); };
   return <div ref={box} className={`scene-line${on ? ' staying' : ''}${phone ? ' phone' : ''}`} style={left === null ? undefined : { '--scene-left': `${left}px` } as CSSProperties} role="group" aria-label="Scenes">
     <div className="scene-row">
       <div className="scene-pill">
@@ -118,7 +118,7 @@ export function SceneLine({ phone }: { phone: boolean }) {
       {on && <button type="button" className={`scene-auto${ended ? ' ending' : ''}`} onClick={() => { channels.automatic(); setOpen(null); }} aria-label="Back to automatic">{!ended && <Again />}{phone ? 'Automatic' : 'Back to automatic'}{ended && ` in ${s.ended} s`}</button>}
     </div>
     {open && <div ref={list} className="scene-list" onKeyDown={keys} onPointerEnter={() => { over.current = true; }} onPointerLeave={() => { over.current = false; }}>
-      <ul style={s.rows.length > SHOWS ? undefined : { maxHeight: 'none' }}>{s.rows.map((r, i) => <li key={r.id} className={r.idle && !s.rows[i - 1]?.idle && i > 0 ? 'scene-quiet' : undefined}>
+      <ul className={s.rows.length > SHOWS ? 'more' : undefined}>{s.rows.map((r, i) => <li key={r.id} className={r.idle && !s.rows[i - 1]?.idle && i > 0 ? 'scene-quiet' : undefined}>
         <button type="button" disabled={r.ended} aria-current={r.id === s.lit ? 'true' : undefined} onClick={(e) => choose(r, e.detail === 0)}>
           <span className="scene-text"><span className="scene-what">{r.name}</span><span className="scene-who">{r.ended ? 'Has ended' : r.detail}</span></span>{r.mine && <span className="scene-yours">Yours</span>}
         </button></li>)}</ul>
