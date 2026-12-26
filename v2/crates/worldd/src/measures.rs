@@ -154,6 +154,9 @@ impl Default for Hist {
     }
 }
 
+/// TRIAL: the longest tick since the last health was written.
+static WORST: AtomicU64 = AtomicU64::new(0);
+
 impl Hist {
     pub fn record(&self, us: u64) {
         self.buckets[bucket(us)].fetch_add(1, Ordering::Relaxed);
@@ -358,6 +361,7 @@ impl Measures {
             self.last[i].store(*us, Ordering::Relaxed);
         }
         self.ticks.record(total);
+        WORST.fetch_max(total, Ordering::Relaxed);
         if total > BUDGET_US {
             self.over_budget.fetch_add(1, Ordering::Relaxed);
         }
@@ -418,7 +422,8 @@ impl Measures {
         self.ticks.json(&mut o);
         let _ = write!(
             o,
-            ",\"over_budget\":{},\"inverted_stamps\":{},\"last_tick_us\":{{",
+            ",\"worst_since_us\":{},\"over_budget\":{},\"inverted_stamps\":{},\"last_tick_us\":{{",
+            WORST.swap(0, Ordering::Relaxed),
             self.over_budget.load(Ordering::Relaxed),
             self.inverted.load(Ordering::Relaxed)
         );
