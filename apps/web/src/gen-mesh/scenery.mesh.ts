@@ -11,10 +11,12 @@
 // The view's depth buffer (near 0.1, far 2400) cannot hold anything beyond ~2.1 km in front of the sky dome, so the
 // panorama sits exactly there and stands in for everything farther (a large world's longer view: atmosphere/sky-depth.ts). Coordinates: x east, z south; bearings compass.
 import * as THREE from 'three';
+import { centreLine } from '@souls/generators';
 import { TILE_M } from '@souls/ground';
-import type { WorldModel } from '@souls/world-compiler';
+import { obbOverlap, type WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { edgePaint } from './areas.mesh.ts';
+import { overLand } from './soup.ts';
 import { terrainColorFor } from './ground-palette.ts';
 import { isBare } from './playa-mottle.ts';
 import { AIR_CAP_M, seaMurk, waterMaterial, waterMesh } from './water.ts';
@@ -122,6 +124,37 @@ function outsideRect(p: V2[], r: [number, number, number, number]): V2[][] {
   return pieces;
 }
 
+type Rect = [number, number, number, number];
+/** A box that holds nothing: a ribbon cut by it is drawn whole. */
+const NOWHERE: Rect = [1e9, 1e9, 1e9 + 1, 1e9 + 1];
+/** #10987: a painted way where a road of the world ends on its line inside the ground (`ways`: each road's line and how wide it is).
+ *  `on`: from that end out, `inside` as far as the ground's edge and `out` from there; `rest`: what is left of the way. A road that
+ *  reaches the edge, or none on the line, or something in between (`free` says no) leaves the way as it was. */
+export function fromRoadEnds(path: V2[], rect: Rect, w: number, ways: readonly { line: readonly V2[]; w: number }[], free: (inside: V2[]) => boolean = () => true): { on: { inside: V2[]; out: V2[] }[]; rest: V2[] } {
+  const on: { inside: V2[]; out: V2[] }[] = []; let rest = path;
+  const within = ([x, z]: V2) => x > rect[0] && x < rect[2] && z > rect[1] && z < rect[3];
+  const nearest = (p: V2, l: readonly V2[]) => {
+    let d = Infinity, i = 0, t = 0;
+    for (let k = 1; k < l.length; k++) { const [ax, az] = l[k - 1], ex = l[k][0] - ax, ez = l[k][1] - az, n = ex * ex + ez * ez, u = n ? Math.max(0, Math.min(1, ((p[0] - ax) * ex + (p[1] - az) * ez) / n)) : 0, q = Math.hypot(p[0] - ax - ex * u, p[1] - az - ez * u); if (q < d) { d = q; i = k; t = u; } }
+    return { d, i, s: i + t };
+  };
+  for (let side = 0; side < 2; side++) {
+    rest = [...rest].reverse();   // its far end first, then its near one; twice is as it was
+    const piece = outsideRect(rest, rect).at(-1); if (!piece || piece[0] === rest[0] || within(rest[rest.length - 1])) continue;
+    const edge = piece[0], cross = nearest(edge, rest); if (ways.some((o) => nearest(edge, o.line).d <= o.w / 2)) continue;
+    let end: { p: V2; i: number; s: number } | null = null;
+    for (const o of ways) for (const l of [o.line, [...o.line].reverse()]) {
+      if (l.length < 2 || !within(l[0])) continue;
+      const a = nearest(l[0], rest), b = nearest(l[1], rest);   // it ends here, on the way's line, and comes along it from further in
+      if (a.d <= w / 2 && b.d <= w / 2 && b.s < a.s && a.s < cross.s && (!end || a.s > end.s)) end = { p: l[0], i: a.i, s: a.s };
+    }
+    if (!end) continue;
+    const inside: V2[] = [end.p, ...rest.slice(end.i, cross.i), edge]; if (!free(inside)) continue;
+    on.push({ inside, out: piece }); rest = [...rest.slice(0, end.i), end.p];
+  }
+  return { on, rest };
+}
+
 // ---------------------------------------------------------------- materials (shared, cached)
 const mats = new Map<string, THREE.Material>();
 function landMat(offset = 0): THREE.MeshStandardMaterial {
@@ -191,7 +224,8 @@ type Strip = { path: V2[]; ends: V2[][]; bb: [number, number, number, number]; p
 type Road = { path: V2[]; ends: V2[][]; w: number; lines: boolean; dashed: boolean; c: RGB; middle: RGB; poles: { side: number; every: number; h: number } | null };
 type Sea = { poly: V2[]; bb: [number, number, number, number]; level: number; c: string; murk: number; one: boolean; beach: number; beachP: Paint; wet: { c: RGB; up: number; under: number } | null };
 
-function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
+/** In steps (registry.ts `buildSteps`): a fifth of a second on a desktop, a second on a phone. */
+function* buildFarLand(ctx: MeshCtx): Generator<void, THREE.Object3D | null> {
   const m = ctx.model, P = ctx.params, wp = m.worldPose(ctx.entity), ox = wp.x, oz = wp.z;
   // the terrain picture covers whole tiles, so it can overhang the extent: start where it ends
   const [ex0, ez0, ex1, ez1] = m.ground().extent;
@@ -289,9 +323,12 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         for (let i = 0; i < 4; i++) { const at = landAt(x + (h01(s % SEG, k, i) - 0.5) * wide, z + (h01(s % SEG, k, i + 4) - 0.5) * wide, soft); c = [c[0] + at[0] / 4, c[1] + at[1] / 4, c[2] + at[2] / 4]; }
         far.v(x, heightAt(x, z, farSea), z, c, detailAt(x, z, soft, farSea, [], true));
       }
+      yield;
     }
     for (const [of, rows, segs] of [[b, K + 1, SEG], [far, FAR_ROWS, goesOn ? SEG / 2 : 0]] as const) for (let s = 0; s < segs; s++) for (let k = 0; k < rows - 1; k++) { const a = s * rows + k, a2 = (s + 1) * rows + k; of.quad(a, a + 1, a2, a2 + 1); }
+    yield;
     if (goesOn) { past.add(putBeyond(new THREE.Mesh(far.geometry(), beyondMat(base, false)), 0, 'far land: ground beyond')); stats.tris += far.tris; stats.draws++; }
+    yield;
     const mesh = new THREE.Mesh(b.geometry(), landMat(-1)); mesh.name = 'far land: ground';   // a hair farther than what the world paints past its own edge: from a kilometre up the picture could not tell which lies on top
     mesh.receiveShadow = false; mesh.castShadow = false;
     group.add(mesh); stats.tris += b.tris; stats.draws++;
@@ -299,7 +336,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // ---- ribbons: strips (lateral bands with tracks) and roads; triangles inside the extent are dropped (exactly enough:
   // straddling quads are split in 4 up to 3 times), the rest drawn over the ground with a polygon offset
   const inside = (box: number[]) => (x: number, z: number) => x > box[0] && x < box[2] && z > box[1] && z < box[3], insideRect = inside(rect);
-  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect, step = 18, narrow = (_x: number, _z: number) => 1) => {
+  const ribbon = (b: Buf, path: V2[], bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[], lift: number, jag: number, jseed: number, box = rect, step = 18, narrow = (_x: number, _z: number) => 1, landAtY = (x: number, z: number) => heightAt(x, z)) => {
     const pts = resample(path, step), within = box === rect ? insideRect : inside(box);
     for (const piece of outsideRect(pts, box)) {
       if (piece.length < 2) continue;
@@ -311,7 +348,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
           const [px, pz] = piece[i], [nx, nz] = nrm[i];
           const j0 = band.o0 === bands[0].o0 ? (vn1(sAt[i] / 37, jseed) - 0.5) * jag : 0, j1 = band.o1 === bands[bands.length - 1].o1 ? (vn1(sAt[i] / 41, jseed + 5) - 0.5) * jag : 0;
           const ids: number[] = [];
-          const thin = narrow(px, pz); for (const o of [band.o0 + j0, band.o1 + j1]) { const x = px + nx * o * thin, z = pz + nz * o * thin; ids.push(b.v(x, heightAt(x, z) + lift, z, band.col(x, z, o), band.det ?? NO_DET)); }
+          const thin = narrow(px, pz); for (const o of [band.o0 + j0, band.o1 + j1]) { const x = px + nx * o * thin, z = pz + nz * o * thin; ids.push(b.v(x, landAtY(x, z) + lift, z, band.col(x, z, o), band.det ?? NO_DET)); }
           row.push(ids);
         }
         for (let i = 1; i < row.length; i++) {
@@ -325,7 +362,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     }
   };
   if (strips.length) {
-    strips.forEach((s, i) => {
+    for (const [i, s] of strips.entries()) {
       const b = new Buf(), hw = s.w / 2;
       const cuts = [-hw, ...s.tracks.flatMap((t) => [t - s.trackW / 2, t + s.trackW / 2]).filter((o) => o > -hw && o < hw), hw].sort((x, y) => x - y);
       const bands: { o0: number; o1: number; col: (x: number, z: number, o: number) => RGB; det?: Det }[] = [];
@@ -341,11 +378,11 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const [x0, z0] = run[0], gone = (x: number, z: number, to: number) => sstep(0, to, Math.hypot(x - x0, z - z0)), plain = (x: number, z: number) => mix(paintAt(s.p, x, z, 0), s.p.det, s.p.da * 0.3);
         const col = (x: number, z: number, o: number) => mix(besideRing(x, z), plain(x, z), (1 - gone(x, z, 2400)) * (1 - Math.abs(o) / hw) * 0.8);
         if (!s.p.bed) { ribbon(over, straightBeyond(run), bands.map((q) => ({ ...q, col: (x, z, o) => mix(q.col(x, z, o), landAt(x, z, 0), gone(x, z, 2400)), det: ink })), 0.05, 0, 0, rect, Infinity); continue; }
-        ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
+        yield; ribbon(over, strayBeyond(run, seed + i), [{ o0: -hw, o1: 0, col, det: ink }, { o0: 0, o1: hw, col, det: ink }], 0.05, 0, 0, rect, Infinity, (x, z) => 0.5 - 0.3 * gone(x, z, 3500));
       }
-      if (goesOn) b.within(cx, cz, R); if (!b.tris) return;
+      if (goesOn) b.within(cx, cz, R); yield; if (!b.tris) continue;
       const mesh = new THREE.Mesh(b.geometry(), landMat(1 + i)); mesh.name = `far land: strip ${i + 1}`; group.add(mesh); stats.tris += b.tris; stats.draws++;
-    });
+    }
   }
   // ---- the wet strip where the sea ends, as the world states it: on along the shore past the world's own edge, as far as one can
   // tell it from the beach
@@ -364,20 +401,40 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   if (roads.length) {
     const b = new Buf(), poleB = new Buf(), wires: number[] = [], ends: (() => void)[] = [];
     const asphalt = rgb('#4b4c4f'), gravel = rgb('#a39886'), white = rgb('#e8e6df'), yellow = rgb('#d8b23a'), wood = rgb('#6e5b47');
+    // the roads of the world, and the ground they lie on: inside as it is, outside as the ring's
+    const ways = [...m.entities.values()].flatMap((e) => { const d = e.shape && 'path' in e.shape && e.params?.surface !== false ? m.resolvedDef(e.def) : undefined; return d?.make.kind === 'gen' && d.make.gen === 'road/1' ? [{ line: centreLine(e.shape as { path: V2[] }) as V2[], w: num(e.params?.width, num(d.params.width?.default, 6)) }] : []; });
+    const land = overLand((x, z) => m.terrain.sample(x, z)), laid = (x: number, z: number) => {
+      if (insideRect(x, z)) return land(x, z);
+      const ex = Math.max(rect[0] + 0.5, Math.min(rect[2] - 0.5, x)), ez = Math.max(rect[1] + 0.5, Math.min(rect[3] - 0.5, z)); return heightAt(x, z) + (m.terrain.sample(ex, ez) - base) * Math.exp(-Math.hypot(x - ex, z - ez) / 45);
+    };
+    /** Whether nothing stands on a stretch of ground `w` wide. */
+    const freeOf = (line: V2[], w: number) => line.every((p, i) => {
+      if (!i) return true;
+      const [ax, az] = line[i - 1], dx = p[0] - ax, dz = p[1] - az, l = Math.hypot(dx, dz); if (l < 1) return true;
+      for (let q = 0; q < l; q += 200) { const n = Math.min(200, l - q), box = { c: [ax + (dx * (q + n / 2)) / l, az + (dz * (q + n / 2)) / l] as V2, half: [n / 2, w / 2] as V2, yaw: Math.atan2(-dz, dx), y0: -1e3, y1: 1e3 }; for (const id of m.near([box])) if (m.footprintsOf(id).some((o) => obbOverlap(box, o))) return false; }
+      return true;
+    });
     for (const r of roads) {
       const k = r.w / 12.2, sh = 2.2 * k, ln = 3.6 * k, wl = 0.15, yl = 0.12, gap = 0.1, hw = r.w / 2;
       const prof: [number, RGB][] = r.lines ? [[sh, gravel], [wl, white], [ln, asphalt], [yl, yellow], [gap, asphalt], [yl, yellow], [ln, asphalt], [wl, white], [sh, gravel]] : [[sh, gravel], [ln * 2 + 2 * wl + 2 * yl + gap, asphalt], [sh, gravel]];
       let o = -hw; const bands = prof.map(([w, c]) => { const o0 = o; o += w; const col = c === gravel ? (x: number, z: number) => mix(gravel, colourAt(x, z, 0), 0.25) : () => c; return { o0, o1: o, col }; });
       bands[bands.length - 1].o1 = hw;
+      // where a road of the world ends on its line, it goes on from there: over the ground inside in short steps, a lane at a time
+      const { on, rest } = fromRoadEnds(r.path, rect, r.w, ways, (line) => freeOf(line, r.w));
+      const whole = (draw: (path: V2[], box: typeof rect, y?: typeof laid, step?: number, wide?: number) => void, box: typeof rect) => { draw(rest, box); for (const s of on) { draw(resample(s.inside, 2), NOWHERE, laid, 3, 2.5); draw(s.out, NOWHERE, laid); } };
+      const lanes = <T extends { o0: number; o1: number }>(of: T[], wide: number): T[] => of.flatMap((q) => { const n = Math.max(1, Math.ceil((q.o1 - q.o0) / wide)), at = (i: number) => q.o0 + ((q.o1 - q.o0) * i) / n; return n < 2 ? [q] : Array.from({ length: n }, (_, i) => ({ ...q, o0: at(i), o1: at(i + 1) })); });
       if (r.dashed) {
         // as core/street draws one inside the world (roads.mesh.ts): white lines at the edges, a dashed one in the middle, no shoulder
         // it reaches half its width in over the world's edge: a road that crosses the edge aslant ends square there, one corner short
         const box: typeof rect = [rect[0] + hw, rect[1] + hw, rect[2] - hw, rect[3] - hw];
         const e = hw - 0.41, line = rgb('#ece8dc'), dark = r.c, all = [-hw, -hw + 0.29, -e, -0.07, 0.07, e, hw - 0.29, hw], tone = (c: RGB) => () => c;
-        ribbon(b, r.path, [dark, line, dark, null, dark, line, dark].flatMap((c, i) => (c ? [{ o0: all[i], o1: all[i + 1], col: tone(c) }] : [])), 0.08, 0, 0, box);
-        const near = ([x, z]: V2) => Math.max(rect[0] - x, x - rect[2], rect[1] - z, z - rect[3]) < 400, pts = resample(r.path, 3);
-        for (let i = 1, k = 0; i < pts.length; i = k) { k = i + 1; const fine = near(pts[i]); if (!fine) while (k < pts.length && !near(pts[k])) k++; ribbon(b, pts.slice(i - 1, k), [{ o0: -0.07, o1: 0.07, col: tone(fine && i % 2 ? r.middle : dark) }], 0.08, 0, 0, box); }
-      } else ribbon(b, r.path, bands, 0.08, 0, 0);
+        const near = ([x, z]: V2) => Math.max(rect[0] - x, x - rect[2], rect[1] - z, z - rect[3]) < 400;
+        whole((path, box, y, step, wide = Infinity) => {
+          ribbon(b, path, lanes([dark, line, dark, null, dark, line, dark].flatMap((c, i) => (c ? [{ o0: all[i], o1: all[i + 1], col: tone(c) }] : [])), wide), 0.08, 0, 0, box, step, undefined, y);
+          const pts = resample(path, 3);
+          for (let i = 1, k = 0; i < pts.length; i = k) { k = i + 1; const fine = near(pts[i]); if (!fine) while (k < pts.length && !near(pts[k])) k++; ribbon(b, pts.slice(i - 1, k), [{ o0: -0.07, o1: 0.07, col: tone(fine && i % 2 ? r.middle : dark) }], 0.08, 0, 0, box, undefined, undefined, y); }
+        }, box);
+      } else whole((path, box, y, step, wide = Infinity) => ribbon(b, path, lanes(bands, wide), 0.08, 0, 0, box, step, undefined, y), rect);
       const worn = r.dashed ? r.c : mix(asphalt, gravel, 0.3);
       // from afar a road is as pale as the land round it: a dark line to the horizon would read as a scratch
       for (const run of r.ends) {
@@ -385,6 +442,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         const all = resample(run.filter(([x, z]) => from(x, z) < 7000), 150), wet = farSea ? all.findIndex(([x, z]) => inPoly(x, z, farSea.poly)) : -1, dry = wet < 0 ? all : all.slice(0, wet);   // it ends at a shore
         if (dry.length > 1) ends.push(() => ribbon(over, dry, [{ o0: -hw, o1: hw, col, det: ink }], 0.08, 0, 0, rect, Infinity));
       }
+      yield;
       if (r.poles) {
         const off = r.poles.side * (hw + 4), H = r.poles.h;
         const pts = resample(r.path, 5); let acc = 0, next = 0, prevTop: [number, number, number][] | null = null;
@@ -402,7 +460,7 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         }
       }
     }
-    if (goesOn) { over.add(b, cx, cz, OVER_M); for (const end of ends) end(); b.within(cx, cz, R); }
+    if (goesOn) { over.add(b, cx, cz, OVER_M); for (const end of ends) { end(); yield; } b.within(cx, cz, R); }
     if (b.tris) { const mesh = new THREE.Mesh(b.geometry(), landMat(1 + strips.length)); mesh.name = 'far land: roads'; group.add(mesh); stats.tris += b.tris; stats.draws++; }
     if (poleB.tris) { const g = poleB.geometry(); const mesh = new THREE.Mesh(g, poleMat()); mesh.name = 'far land: poles'; group.add(mesh); stats.tris += poleB.tris; stats.draws++; }
     if (wires.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3)); const lines = new THREE.LineSegments(g, wireMat()); lines.name = 'far land: wires'; lines.raycast = () => {}; group.add(lines); stats.draws++; }
@@ -410,10 +468,10 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
   // ---- shrub mounds: jittered grid inside shrubby strips/areas, clumped by noise, one instanced draw
   {
     const spots: { x: number; z: number; s: number; c: RGB }[] = [], CAP = 2000;
-    const scatter = (bb: [number, number, number, number], p: Paint, inside: (x: number, z: number) => number, k: number) => {
+    const scatter = function* (bb: [number, number, number, number], p: Paint, inside: (x: number, z: number) => number, k: number): Generator<void> {
       if (!p.shrub || p.sh <= 0) return;
       const cell = 100 / Math.sqrt(p.sh);
-      for (let z = bb[1]; z < bb[3] && spots.length < CAP; z += cell) for (let x = bb[0]; x < bb[2] && spots.length < CAP; x += cell) {
+      for (let z = bb[1]; z < bb[3] && spots.length < CAP; z += cell, yield) for (let x = bb[0]; x < bb[2] && spots.length < CAP; x += cell) {
         const jx = x + h01(Math.floor(x), Math.floor(z), k) * cell, jz = z + h01(Math.floor(x), Math.floor(z), k + 1) * cell;
         if (insideRect(jx, jz) || Math.hypot(jx - cx, jz - cz) > R - 30) continue;
         const w = inside(jx, jz); if (w <= 0) continue;
@@ -422,8 +480,8 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
         spots.push({ x: jx, z: jz, s, c: mix(p.shrub, p.mott[(h01(Math.floor(jx), Math.floor(jz), k + 4) * p.mott.length) | 0] ?? p.shrub, 0.25 * h01(Math.floor(jz), Math.floor(jx), k)) });
       }
     };
-    strips.forEach((s, i) => scatter(s.bb, s.p, (x, z) => { const d = lineDist(x, z, s.path, false); return d < s.w / 2 ? 1 - d / (s.w / 2) * 0.5 : 0; }, seed + 201 + i * 7));
-    areas.forEach((a, i) => scatter(a.bb, a.p, (x, z) => (inPoly(x, z, a.poly) ? 0.8 : 0), seed + 301 + i * 7));
+    for (const [i, s] of strips.entries()) yield* scatter(s.bb, s.p, (x, z) => { const d = lineDist(x, z, s.path, false); return d < s.w / 2 ? 1 - d / (s.w / 2) * 0.5 : 0; }, seed + 201 + i * 7);
+    for (const [i, a] of areas.entries()) yield* scatter(a.bb, a.p, (x, z) => (inPoly(x, z, a.poly) ? 0.8 : 0), seed + 301 + i * 7);
     if (spots.length) {
       const geo = shrubGeometry(), inst = new THREE.InstancedMesh(geo, shrubMat(), spots.length), mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), col = new THREE.Color();
       spots.forEach((sp, i) => { e.set(0, h01(i, 9) * 6.28, 0); q.setFromEuler(e); mtx.compose(new THREE.Vector3(sp.x, heightAt(sp.x, sp.z) - 0.15, sp.z), q, new THREE.Vector3(sp.s, sp.s * (0.45 + h01(i, 11) * 0.25), sp.s * (0.8 + h01(i, 12) * 0.4))); inst.setMatrixAt(i, mtx); inst.setColorAt(i, col.setRGB(sp.c[0], sp.c[1], sp.c[2])); });
@@ -440,12 +498,14 @@ function buildFarLand(ctx: MeshCtx): THREE.Object3D | null {
     const water = waterMesh(geo, waterMaterial({ color: sea.c, opacity: sea.murk, letGo: goesOn || largeGround([ex0, ez0, ex1, ez1]) ? { x: cx, z: cz, r: R } : null }), sea.one ? 'far land: sea water' : 'far land: sea');
     group.add(water); stats.tris += geo.index ? geo.index.count / 3 : 0; stats.draws++;
     if (goesOn) {
+      yield;
       const on = levelBeyond(farSea!.poly, cx, cz, Math.min(hx, hz), sea.level), mat = beyond(waterMaterial({ color: sea.c, opacity: sea.murk * 0.99999 }), base, true);   // of a material that nothing nearby wears: the page works on those (WorldWaterDetail.ts), and a copy would be worked on twice
       group.addEventListener('removed', () => mat.dispose());
       const p = on.attributes.position, blue = rgb(BED), n = over.pos.length / 3; for (let i = 0; i < p.count; i++) { over.v(p.getX(i), p.getY(i), p.getZ(i), blue); over.idx.push(n + i); }   // its bed, over the ground and over ways that run on under it
       past.add(putBeyond(waterMesh(on, mat, ''), 2, sea.one ? 'far land: sea water beyond' : 'far land: sea beyond')); stats.tris += on.attributes.position.count / 3; stats.draws++;
     }
   }
+  yield;
   if (over.tris) { past.add(putBeyond(new THREE.Mesh(over.geometry(), beyondMat(base, true)), 1, 'far land: ways beyond')); stats.tris += over.tris; stats.draws++; }
   if (goesOn) group.add(past);
   group.userData.farLand = stats;
@@ -758,5 +818,5 @@ function buildPanorama(ctx: MeshCtx): THREE.Object3D | null {
   return group;
 }
 
-registerMesh({ gen: 'far-land/1', world: true, ground: 'edge', build: buildFarLand });
+registerMesh({ gen: 'far-land/1', world: true, ground: 'edge', buildSteps: buildFarLand });
 registerMesh({ gen: 'panorama/1', world: true, ground: 'none', build: buildPanorama });
