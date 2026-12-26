@@ -55,7 +55,7 @@ export class StreamPlayer {
 `);
 // the reader taken out, for a worker opened as `?without`
 const none = join(work, 'none.mjs');
-writeFileSync(none, 'export const toldOf = () => null; export class ToldRows { rows() { return []; } }');
+writeFileSync(none, 'export const toldOf = () => null; export class ToldParts { add() {} next() {} take() { return null; } }');
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL(fake).href, shortCircuit: true }
   : s === './told-record.ts' && c.parentURL?.endsWith('?without') ? { url: pathToFileURL(none).href, shortCircuit: true } : next(s, c)) });
 

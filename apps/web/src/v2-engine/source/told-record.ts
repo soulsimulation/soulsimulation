@@ -152,6 +152,48 @@ export class ToldRows {
   }
 }
 
+/** Rows kept for the next picture, the newest: about half a minute of a busy world. */
+const KEPT = 2000;
+
+/** The rows of a stream's parts on their way to the page. A page may play a part without showing it, and may take its copy of the world
+ *  anew and play parts a second time: each part's rows are read once, in order, and told once, with the first picture that holds the part.
+ *  Of an activity whose node came in a part that was not shown, only its offer is told: its kind is not known then. */
+export class ToldParts {
+  private readonly rows = new ToldRows();
+  private kept: { n: number; to: number; rows: Told[] }[] = [];
+  private count = 0;
+  private last = -1;
+  private to: number | null = null;
+  private all = false;
+
+  /** What part `n` of this generation wrote; nothing if it was read before. The rest as `ToldRows.rows` has it. */
+  add(n: number, wrote: readonly Wrote[], nodes: readonly Seen[], known: (id: string) => string | undefined, to: number): void {
+    if (n <= this.last) return;
+    this.last = n;
+    const rows = this.rows.rows(wrote, nodes, known, to);
+    this.kept.push({ n, to, rows });
+    for (this.count += rows.length; this.count > KEPT && this.kept.length > 1; this.all = false) this.count -= this.kept.shift()!.rows.length;
+  }
+
+  /** The stream's next generation, whose parts are counted from 0 again. `missed`: the last one was not played to its end. */
+  next(missed: boolean): void {
+    this.last = -1;
+    if (missed) { this.kept = []; this.count = 0; this.all = false; } else for (const k of this.kept) k.n = -1;
+  }
+
+  /** The rows of the parts up to `n` that were not taken yet. `to`: up to when the world is told with them; `all`: nothing was left out
+   *  between these and those taken before. Null before any part. */
+  take(n: number): { rows: Told[]; to: number; all: boolean } | null {
+    const out = this.kept.filter((k) => k.n <= n), all = this.all;
+    this.kept = this.kept.slice(out.length);
+    const rows = out.flatMap((k) => k.rows);
+    this.count -= rows.length;
+    this.to = out.at(-1)?.to ?? this.to;
+    this.all = true;
+    return this.to === null ? null : { rows, to: this.to, all };
+  }
+}
+
 /** The rows of a list of log entries (`{2: at, 6: node, 8: events}`), as a history bundle's view holds them (`6: {8}`), as the page's
  *  worker would pass them on: `keep` the same from one list to the next, `nodes` and `known` as `ToldRows.rows` has them, `to` the end of the
  *  time the list covers (left out: its last row's). */
