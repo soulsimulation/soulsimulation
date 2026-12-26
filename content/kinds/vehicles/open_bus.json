@@ -7,7 +7,9 @@
     "step_1": {"role": "stand", "at_mm": [-1900, 0, -2000], "yaw_mdeg": 90000},
     "step_2": {"role": "stand", "at_mm": [-1900, 0, -500], "yaw_mdeg": 90000},
     "step_3": {"role": "stand", "at_mm": [-1900, 0, 1000], "yaw_mdeg": 90000},
-    "step_4": {"role": "stand", "at_mm": [-1900, 0, 2500], "yaw_mdeg": 90000}
+    "step_4": {"role": "stand", "at_mm": [-1900, 0, 2500], "yaw_mdeg": 90000},
+    "wheel": {"role": "grip", "at_mm": [700, 1290, 4620]},
+    "floor_driver": {"role": "contact", "at_mm": [700, 600, 4600]}
   },
   "slots": {
     "seat_1": {
@@ -36,17 +38,16 @@
       "at_mm": [700, 1000, 1000],
       "stand": "step_3",
       "row": "seats",
-      "place": 3
+      "place": 3,
+      "end": "last"
     },
     "seat_4": {
       "admits": "body",
       "posture": "sit",
       "most": 1,
-      "at_mm": [700, 1000, 2500],
+      "at_mm": [700, 1000, 4200],
       "stand": "step_4",
-      "row": "seats",
-      "place": 4,
-      "end": "last"
+      "by_name": true
     }
   },
   "geometry": {"bounds_mm": [2560, 3050, 10130]},
@@ -55,11 +56,22 @@
       "who": "anyone",
       "starts": "act",
       "takes": {
-        "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
+        "seat": {
+          "type": "slot",
+          "of": ["seat_1", "seat_2", "seat_3"],
+          "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}
+        }
       },
       "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}],
       "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
       "effects": [{"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "boarded"}]
+    },
+    "take_the_wheel": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{"need": "slot_free", "slot": "seat_4"}],
+      "steps": [{"step": "walk_to", "point": "seat_4"}, {"step": "sit", "slot": "seat_4"}],
+      "effects": [{"change": "reparent", "what": "actor", "into": "seat_4", "event": "took_the_wheel"}]
     }
   },
   "ride": {
@@ -67,6 +79,7 @@
     "line": {
       "along": ["eden:road", "eden:street", "eden:track"],
       "calls_at": ["eden:tram_stop"],
+      "driver": "seat_4",
       "stands_ms": 20000,
       "waits_ms": 60000
     },
@@ -108,11 +121,13 @@
         {"kind": "box", "at": [700, 940, -2040], "size": [900, 90, 460], "round": 0, "tint": "seat"},
         {"kind": "box", "at": [700, 940, -540], "size": [900, 90, 460], "round": 0, "tint": "seat"},
         {"kind": "box", "at": [700, 940, 960], "size": [900, 90, 460], "round": 0, "tint": "seat"},
-        {"kind": "box", "at": [700, 940, 2460], "size": [900, 90, 460], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 940, 4160], "size": [560, 90, 460], "round": 0, "tint": "seat"},
         {"kind": "box", "at": [700, 1250, -2280], "size": [900, 620, 70], "round": 0, "tint": "seat"},
         {"kind": "box", "at": [700, 1250, -780], "size": [900, 620, 70], "round": 0, "tint": "seat"},
         {"kind": "box", "at": [700, 1250, 720], "size": [900, 620, 70], "round": 0, "tint": "seat"},
-        {"kind": "box", "at": [700, 1250, 2220], "size": [900, 620, 70], "round": 0, "tint": "seat"},
+        {"kind": "box", "at": [700, 1250, 3920], "size": [560, 620, 70], "round": 0, "tint": "seat"},
+        {"kind": "torus", "at": [700, 1290, 4620], "r": 200, "r2": 18, "segments": 14, "tint": "tyre", "pitch": 40000},
+        {"kind": "box", "at": [700, 950, 4760], "size": [60, 640, 60], "round": 0, "tint": "tyre", "pitch": -20000},
         {
           "kind": "cyl",
           "at": [-1050, 480, -3200],
@@ -170,15 +185,17 @@
     }
   },
   "text": {
-    "card": "A bus that goes from stop to stop by itself; it waits for whoever is getting on.",
+    "card": "A bus: it goes from stop to stop while somebody sits at its wheel; others board.",
     "minibus": "minibus",
     "public_transport": "public transport",
     "getting_around": "transport",
     "bus": "bus",
     "coach": "coach",
     "shuttle": "shuttle bus",
-    "howto_board": "Wait at a stop until it stands there, then take a seat; rise at the stop where you get off."
+    "howto_board": "Wait at a stop until it stands there, then take a seat; rise at the stop where you get off.",
+    "howto_drive": "Take the wheel where it stands: it goes from stop to stop for as long as you sit there. Rise at a stop, and it stays there.",
+    "steering_wheel": "steering wheel"
   },
-  "card": {"text": "card", "category": "getting_around", "synonyms": ["bus", "coach", "shuttle", "minibus", "public_transport"]},
-  "howtos": {"board": {"text": "howto_board", "steps": [{"form": "board"}]}}
+  "card": {"text": "card", "category": "getting_around", "synonyms": ["bus", "coach", "shuttle", "minibus", "public_transport"], "parts": [{"name": "steering_wheel", "at": "wheel"}]},
+  "howtos": {"board": {"text": "howto_board", "steps": [{"form": "board"}]}, "drive": {"text": "howto_drive", "steps": [{"form": "take_the_wheel"}]}}
 }

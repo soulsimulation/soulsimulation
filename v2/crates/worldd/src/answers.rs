@@ -7180,6 +7180,12 @@ impl Clock {
             crate::edit_places::withhold_carried(&mut b.slots, self.replica.tree(), b.town.ground);
         }
         let edited = std::mem::take(&mut self.places_edited);
+        // #10926: which of them the world gives nobody unasked, as the world opens and wherever an edit laid places anew.
+        let every: BTreeSet<Id> = match first {
+            true => b.slots.every_place().map(|p| p.thing).collect(),
+            false => edited.clone(),
+        };
+        crate::edit_places::set_by_name(&mut b.slots, self.replica.tree(), &self.boot, every);
         let mut moved = BTreeSet::new();
         for part in self.parts.iter().skip(from) {
             for e in &part.effects {
@@ -10634,7 +10640,9 @@ impl Clock {
                 &b.town,
                 (now, self.tick_us),
                 &|thing| forms.coming(thing),
-                &|who| self.closed.tells_of(live, who, None),
+                (&|who| self.closed.tells_of(live, who, None), &|body| {
+                    self.away.is_gone(acts::soul_of(live, body), now)
+                }),
             );
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
@@ -10970,6 +10978,11 @@ impl Clock {
                 .slots
                 .free_unless(c, body, t, &|s| {
                     self.forms.seat_reserved(b, t, s, body, now)
+                })
+                // #10926: or the place the form names itself is free, one the world gives nobody unasked.
+                .or_else(|| {
+                    crate::edit_places::named_by(tree, &self.boot, t, form)
+                        .filter(|s| !self.forms.seat_reserved(b, t, *s, body, now))
                 })
                 .and_then(|s| b.slots.place_in(t, s))
                 .is_some_and(|p| p.floor == floor),
@@ -11967,6 +11980,26 @@ impl Clock {
         self.note_with(id, ACT_DEADLINE, None, Some(due), now);
     }
 
+    /// That nobody drives what `body` sits in, one that goes from stop to stop only while somebody does (#10926), in words
+    /// for the entry that ends the act that put it there: how the place it is driven from is taken, or who sits there and
+    /// is away.
+    fn nobody_drives(&self, body: Id) -> Option<String> {
+        let slots = &self.bodies.as_ref()?.slots;
+        let on = slots.held_by(body)?;
+        let place = self.engine.as_ref()?.alone(on)?;
+        let ask = match slots.holder_in(on, place) {
+            Some(away) => format!(
+                "{}, who sits where it is driven from, is away",
+                replica::world_model::show(away)
+            ),
+            None => crate::edit_places::asked_by(self.replica.tree(), &self.boot, on, place)?,
+        };
+        Some(format!(
+            "nobody drives {} now, and it stands at its stop until somebody does: {ask}",
+            replica::world_model::show(on)
+        ))
+    }
+
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
     /// answer, a receipt when `done`, else a refusal with `why` as its words (what blocked the walk; a move out of
     /// reach: how far and the reach, #5019 follow-up), which only a blocked walk's entry carries too.
@@ -11998,7 +12031,13 @@ impl Clock {
         self.words_next = why.clone().filter(|_| how == "done");
         if how == "done" && self.words_next.is_none() {
             // #9767: the seat it was given of several equally near, when the act's own thing was named.
-            self.words_next = self.chosen.remove(&id).or(given);
+            let given = self.chosen.remove(&id).or(given);
+            // #10926: and that nobody drives what it has got into, which stands until somebody does.
+            let alone = self.nobody_drives(body);
+            self.words_next = match (given, alone) {
+                (Some(given), Some(alone)) => Some(format!("{given}; {alone}")),
+                (given, alone) => given.or(alone),
+            };
         }
         self.act_next = told;
         self.note(id, FORM_ENDED, Some(&noted), now);
@@ -14085,10 +14124,12 @@ impl Clock {
             && self.bodies.as_ref().is_none_or(|b| !b.slots.any_put_down())
             // #10182: nor while what goes from stop to stop could come to a body that stands on its way.
             && self.engine.as_ref().zip(self.bodies.as_ref()).is_none_or(|(e, b)| {
+                let live = self.replica.tree();
                 !e.lines_awake(
-                    self.replica.tree(),
-                    &b.runner.controller,
+                    live,
+                    (&b.runner.controller, &b.slots),
                     b.town.ground,
+                    &|body, now| self.away.is_gone(acts::soul_of(live, body), now),
                 )
             })
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.

@@ -18,6 +18,8 @@ use std::collections::BTreeSet;
 mod hauled;
 #[path = "line_undo.rs"]
 mod undone;
+#[path = "line_driven.rs"]
+mod wheel;
 
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.
@@ -102,6 +104,25 @@ fn seeded_with(tag: &str, stops: &[&str], more: &[(&str, String)]) -> Line {
 
 /// [`seeded_with`], among `small` small things in the town.
 fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize) -> Line {
+    seeded_as(tag, stops, more, (small, &by_itself(), 2))
+}
+
+/// The entry of the bus as release 0.200 had it: nobody drives it, it goes by itself.
+fn by_itself() -> String {
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/edit_served/bus_by_itself.json");
+    own.to_str().expect("a path").to_owned()
+}
+
+/// The shipped entry of the bus.
+const BUS: &str = "vehicles/open_bus.json";
+
+/// [`seeded_among`] with this entry of the bus and so many Souls.
+fn seeded_as(
+    tag: &str,
+    stops: &[&str],
+    more: &[(&str, String)],
+    (small, bus, souls): (usize, &str, u64),
+) -> Line {
     let mut things = vec![
         road("way", &way(EDGES)),
         thing("bus", [EDGES[1], -84_000], 180_000),
@@ -126,7 +147,7 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
     let ids = stops.iter().copied().chain(["way", "bus", "box"]);
     let ids: Vec<&str> = ids.chain(more.iter().map(|(k, _)| *k)).collect();
     let entries = [
-        "vehicles/open_bus.json",
+        bus,
         "vehicles/tram_stop.json",
         "rest/sleeping_mat.json",
         "floors/round_carpet.json",
@@ -139,7 +160,7 @@ fn seeded_among(tag: &str, stops: &[&str], more: &[(&str, String)], small: usize
         &things,
         &ids,
         "bus",
-        ((56, -96), 2, small),
+        ((56, -96), souls, small),
     )
 }
 
@@ -1447,15 +1468,20 @@ fn i10182_two_lines_whose_ways_cross_wait_for_each_other() {
 
 /// The entry of `kind` says no line any more, as a release brings it to a world that runs.
 fn loses_its_line(l: &Line, kind: &str) {
-    let release = l.w.dir.parent().unwrap().join("release");
-    std::fs::create_dir_all(&release).unwrap();
     let entry = l.w.dir.join(format!("entries/eden.{kind}.json"));
     let mut with = json::parse(&std::fs::read_to_string(&entry).expect("its entry")).unwrap();
     let json::Value::Obj(all) = &mut with else {
         panic!("an entry")
     };
     all.retain(|(k, _)| k != "ride");
-    std::fs::write(release.join(format!("{kind}.json")), with.to_json()).expect("written");
+    takes(l, kind, &with.to_json());
+}
+
+/// The stopped world takes `entry` for the kind `kind`, as it does at a release.
+fn takes(l: &Line, kind: &str, entry: &str) {
+    let release = l.w.dir.parent().unwrap().join("release");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::write(release.join(format!("{kind}.json")), entry).expect("written");
     let (status, out) = entries_cmd("stage", &l.w.dir, &release);
     assert!(status == 0 && out.contains("1 changed"), "{out}");
     supervisor::deploy::swap_entries(&l.w.dir, true).unwrap();

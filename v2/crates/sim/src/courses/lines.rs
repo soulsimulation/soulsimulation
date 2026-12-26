@@ -18,6 +18,9 @@
 //!   at a stop earlier than it said, and never leaves one earlier.
 //! - **Whom it waits for** ([`Line::due`]): a body on its way into or out of one of its places, for as long as that
 //!   takes, and one walking to a place it was given, for [`Section::waits`] at a stop at most.
+//! - **Who drives it** (`driver`, #10926): one whose entry names the place it is driven from goes only while somebody sits
+//!   there. With nobody there it stands at its stop, its clock stopped, for as long as that lasts; between two stops it
+//!   goes on to the next and stands there. One whose entry names none goes by itself.
 //!
 //! - **Several, one behind the other** ([`Car`]): what the first one's entry says it hauls and stands coupled behind it on
 //!   its way goes with it, each on a course of its own that is the first one's so far behind along the way, and keeps its
@@ -78,6 +81,8 @@ pub struct Section {
     pub calls_at: Vec<String>,
     /// The kinds of thing it takes with it where they stand coupled behind it; none for most.
     pub hauls: Vec<String>,
+    /// The number of the place it is driven from: it goes only while somebody sits there. None: it goes by itself.
+    pub driver: Option<u64>,
     /// How long it stands at each stop, and how long at most it waits there for one who is on the way to it, µs.
     pub stands: Micros,
     pub waits: Micros,
@@ -106,10 +111,22 @@ impl Section {
                 .collect();
             (!v.is_empty()).then_some(v)
         };
+        // A place its entry has not, or that no body takes, is none anybody could drive it from.
+        let driver = match line.get("driver") {
+            None => None,
+            Some(name) => {
+                let slots = entry.get("slots").and_then(Json::obj)?;
+                let mut places = (1u64..)
+                    .zip(slots)
+                    .filter(|(_, (_, s))| s.get("admits").and_then(Json::str) == Some("body"));
+                Some(places.find(|(_, (k, _))| Some(k.as_str()) == name.str())?.0)
+            }
+        };
         let s = Section {
             along: names(line.get("along"))?,
             calls_at: names(line.get("calls_at"))?,
             hauls: names(line.get("hauls")).unwrap_or_default(),
+            driver,
             stands: int(line.get("stands_ms"))?,
             waits: int(line.get("waits_ms"))?,
             returns: matches!(ride.get("returns"), Some(Json::Bool(true))),
@@ -977,6 +994,8 @@ pub enum Do {
     Leaves(usize),
     /// It waits for this body.
     Waits(Id),
+    /// Nobody drives it: it stands here until somebody does.
+    Stands,
     /// It waits no longer.
     Goes,
 }
@@ -994,6 +1013,10 @@ pub struct Line {
     /// Until when it waits at this stop for one who walks to it, and takes in anybody new: set by the first it waits for
     /// there, once a stop.
     pub until: Option<Micros>,
+    /// Its entry names a place it is driven from, and nobody sits there ([`Line::drives`]).
+    pub alone: bool,
+    /// It stands at its stop for that, its clock stopped.
+    pub stands: bool,
     /// Nothing is asked of it before this world time.
     pub wake: Micros,
 }
@@ -1006,8 +1029,19 @@ impl Line {
             waiting: None,
             walks: false,
             until: None,
+            alone: false,
+            stands: false,
             wake: Micros::MIN,
         }
+    }
+
+    /// Whether somebody drives it from now on, or it goes by itself: said before [`Line::due`] is asked. At a stop it is
+    /// asked at once when that has changed.
+    pub fn drives(&mut self, driven: bool) {
+        if self.alone == driven && self.at.is_some() {
+            self.wake = Micros::MIN;
+        }
+        self.alone = !driven;
     }
 
     /// Which call it makes next, standing at one or on its way, on `table` at world time `now`.
@@ -1038,6 +1072,7 @@ impl Line {
             let left = self.at.take();
             self.waiting = None;
             self.until = None;
+            self.stands = false;
             let stops = table.next(now, None, 1);
             self.wake = stops.first().map_or(Micros::MAX, |s| s.arrives);
             return left.and_then(|_| self.next(table, now)).map(Do::Leaves);
@@ -1047,16 +1082,30 @@ impl Line {
             self.at = Some(call);
             self.waiting = None;
             self.until = None;
+            self.stands = false;
             return Some(Do::Arrives(call));
         }
+        // Nobody drives it: it stands here whoever gets on or off, and waits for them anew once somebody does.
+        if self.alone {
+            self.waiting = None;
+            self.until = None;
+            if std::mem::replace(&mut self.stands, true) {
+                self.wake = Micros::MAX;
+                return None;
+            }
+            return Some(Do::Stands);
+        }
+        // Somebody drives it again. How long its stop still lasts once its clock runs is not known here, and may be a moment:
+        // who is getting on is asked first.
+        let again = std::mem::take(&mut self.stands);
         // Its clock stands for what is before it: it leaves once that runs again, and is asked then.
-        if self.waiting.is_none() && table.clock.is_some_and(|c| c.to == 0) {
+        if !again && self.waiting.is_none() && table.clock.is_some_and(|c| c.to == 0) {
             return None;
         }
         // Asked from when nobody can begin to board any more: whoever is on the way to it, or begins to get off in its last
         // moments, holds it.
         let last = CROSSING + tick;
-        if self.waiting.is_none() && s.left > last {
+        if !again && self.waiting.is_none() && s.left > last {
             self.wake = now + (s.left - last);
             return None;
         }
@@ -1065,7 +1114,7 @@ impl Line {
             Boarding::Crossing(who) => (who, false),
             Boarding::Coming(who) if now < until => (who, true),
             _ => {
-                if self.waiting.take().is_some() {
+                if self.waiting.take().is_some() || again {
                     return Some(Do::Goes);
                 }
                 return None;

@@ -16,8 +16,8 @@ use replica::pose::{Frame, Quat, Support, Vec3, fixture};
 use replica::world_model::show;
 
 use super::{
-    PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, check_place_reach, clear_spot,
-    next_own, seated_shape, standing_reach,
+    PLACE_BY_NAME, PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, check_place_reach,
+    clear_spot, next_own, seated_shape, standing_reach,
 };
 use crate::controller::{Controller, Part, Stance};
 use crate::ground::Piece;
@@ -1512,6 +1512,86 @@ fn c19_three_bodies_share_a_thing_each_in_its_own_slot() {
         assert_eq!(w.slots.holders(w.chair), vec![b[0], b[2], b[1]]);
         assert_eq!(w.slots.held_by(b[3]), None);
     }
+}
+
+/// #10926: a place the world chooses for nobody, the nearest of three, beside two others. Whoever asks for a place of the
+/// thing and names none is given another; when it alone is free, they are refused, told of it and of how it is asked for.
+/// Whoever names it has it, and after that the thing is full as any other.
+#[test]
+fn i10926_a_place_the_world_chooses_for_nobody_is_taken_by_name_only() {
+    let mut w = world(chair());
+    for (slot, x) in [(2, -600_000), (3, 600_000)] {
+        let mut place = chair();
+        place.slot = slot;
+        let at = PlaceAt {
+            thing: w.chair,
+            point: Vec3::new(x, place.height, 0),
+            place,
+            facing: Quat::IDENTITY,
+            floor: fixture(1),
+            more: Vec::new(),
+            turns: Vec::new(),
+            yaw: 0,
+        };
+        w.slots.add(at).expect("a place");
+    }
+    // Two more, one before the middle place and one out of everybody's way.
+    for (x, z) in [(0, 900_000), (1_500_000, 900_000)] {
+        let id = w.mint.mint().expect("id");
+        let frame = Frame {
+            node: fixture(1),
+            slot: None,
+        };
+        let placed = w.floors[&fixture(1)]
+            .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
+            .expect("placed");
+        w.c.add(family(), placed).expect("added");
+        w.bodies.push(id);
+    }
+    let ask = "slot_1 is free, and the act test:drive takes it";
+    w.slots.set_by_name(w.chair, [(1, ask.to_owned())]);
+    let sit = mv("souls:sit");
+    let asks = |w: &mut World, i: usize, slot: Option<u64>| {
+        let one = Request {
+            body: w.bodies[i],
+            thing: w.chair,
+            slot,
+            mv: &sit,
+            stance: Stance::Sit,
+        };
+        let did = w.slots.commit(
+            &mut w.c,
+            &mut w.due,
+            &mut w.mint,
+            &mut w.moves,
+            &Near,
+            &w.floors,
+            &[one],
+            0,
+        );
+        did.into_iter().next().expect("an answer").1
+    };
+    // The first stands 100 mm from the middle place's line: another is chosen for it.
+    for (i, slot) in [(0, 2), (1, 3)] {
+        asks(&mut w, i, None).expect("a place");
+        assert_eq!(w.slots.holder_in(w.chair, slot), Some(w.bodies[i]));
+    }
+    assert_eq!(w.slots.holder_in(w.chair, 1), None);
+    let only = asks(&mut w, 2, None).expect_err("it is chosen for nobody");
+    assert_eq!(only.name, PLACE_BY_NAME);
+    assert_eq!(
+        only.detail,
+        format!(
+            "{}: every place the world gives by itself is taken; only {ask}",
+            show(w.chair)
+        )
+    );
+    // Both sit by now, out of the way to the middle place.
+    run_near(&mut w, i64::MAX);
+    asks(&mut w, 2, Some(1)).expect("asked for by its name");
+    assert_eq!(w.slots.holder_in(w.chair, 1), Some(w.bodies[2]));
+    let full = asks(&mut w, 3, None).expect_err("all three are taken");
+    assert_eq!(full.name, "place-taken");
 }
 
 #[test]
@@ -6967,6 +7047,58 @@ fn i10182_nobody_new_gets_on_a_line_whose_wait_is_over() {
         held.contains("it stands now for somebody or something"),
         "{held}"
     );
+}
+
+/// #10926: a line that nobody drives is got on at the stop it stands at, however little of that stop was left when it came
+/// to stand there and however far whoever asks has to walk; on its way it is its next stop alone that is named.
+#[test]
+fn i10926_one_that_nobody_drives_is_got_on_where_it_stands_for_as_long_as_it_stands() {
+    use crate::courses::{Course, Shape, Station};
+    const S: i64 = 1_000_000;
+    let mut w = world(chair());
+    let home = w.slots.place(w.chair).expect("the chair").point;
+    let far = Vec3::new(home.x, home.y, home.z + 30 * S);
+    let station = |at| Station { at, dwell: 10 * S };
+    let course = Course {
+        stations: vec![station(home), station(far)],
+        shape: Shape::ThereAndBack,
+        speed: S,
+        t0: 0,
+        within: 300 * S,
+        going: Default::default(),
+    };
+    let [here, there] = [w.bodies[0], w.bodies[1]];
+    let stops = vec![(0, here, home), (1, there, far)];
+    let calls = |w: &mut World, c: &Course| {
+        let done = (w.slots).calls(w.chair, c, home, stops.clone(), 60 * S);
+        done.expect("a course");
+    };
+    let from = |z: i64| Vec3::new(home.x, home.y, home.z + z * S);
+    let asks = |w: &World, now: i64, z: i64| {
+        (w.slots).boardable_from(w.chair, now, from(z), crate::gaits::WALK.speed)
+    };
+    // Its stop has half a second left; undriven, its clock stands still there.
+    let stood = course.clocked(9 * S + S / 2, 0, 0).expect("a clock");
+    calls(&mut w, &course);
+    assert!(
+        asks(&w, 9 * S + S / 2, -400).is_err(),
+        "driven, it is gone before they are there"
+    );
+    w.slots.stays(w.chair, true);
+    calls(&mut w, &stood);
+    assert!(asks(&w, 12 * S, -400).is_ok(), "kept with its calls");
+    assert!(asks(&w, 500 * S, -400).is_ok(), "from far off, and late");
+    assert!(w.slots.boardable(w.chair, 500 * S).is_ok());
+    // On its way to the far stop, asked for from beside the other: it comes there no more by itself.
+    calls(&mut w, &course);
+    let told = asks(&w, 20 * S, -2).expect_err("on its way");
+    let said = format!("is on its way; its next stop is {}, 32 m off", show(there));
+    assert!(told.refusal.detail.contains(&said), "{told}");
+    // Somebody drives it again.
+    w.slots.stays(w.chair, false);
+    let told = asks(&w, 20 * S, -2).expect_err("on its way");
+    let said = format!("is on its way; you are at {}", show(here));
+    assert!(told.refusal.detail.contains(&said), "{told}");
 }
 
 /// #10182, #4932: a walker keeps apart from whoever rides where the thing is now. One who passes the place where a rider
