@@ -514,7 +514,7 @@ export class WorldBroadcast {
     const slow = this.stage?.slow, planned = out && 'planned' in out ? out.planned : null;
     if (!out?.pose || !slow) return out;
     if (!planned && !held) { slow.reset(); return out; }
-    const { position: p, target: q, fov } = out.pose, drawn = slow.draw(wallSeconds, [p[0], p[1], p[2]], [q[0], q[1], q[2]], fov, !!planned?.cut, aspect, e?.p);
+    const { position: p, target: q, fov } = out.pose, drawn = slow.draw(wallSeconds, [p[0], p[1], p[2]], [q[0], q[1], q[2]], fov, !held && !!this.framing?.cut, aspect, e?.p);
     return { ...out, pose: { ...out.pose, target: drawn.look, fov: drawn.fov } };
   }
   /** #7924: the shot on screen measured on the drawn scene (broadcast-empty.ts); one with nothing to see for EMPTY.hold
