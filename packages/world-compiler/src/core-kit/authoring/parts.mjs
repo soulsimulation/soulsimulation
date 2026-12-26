@@ -15,9 +15,9 @@ export const PARTS = {
   // water, garden and yard
   bathtub: 'washing/bathtub', drinking_fountain: 'washing/drinking_fountain', trough: 'washing/trough', washbasin: 'washing/washbasin', bird_table: ['garden/bird_table', 0.1], birdbath: 'garden/birdbath', firewood: 'garden/firewood', sandpit: 'floors/sandpit',
   // what turns, slides or opens over a time
-  rug: 'floors/rug', armchair: 'seating/armchair', office_chair: 'seating/office_chair', pew: 'seating/pew', stool: 'seating/stool',
-  barrel: 'storage/barrel', bin: 'storage/bin', crate: 'storage/crate', dresser: 'storage/dresser', sack: 'storage/sack', toolbox: 'storage/toolbox', wardrobe: 'storage/wardrobe',
-  flagpole: 'signage/flagpole', car_lift: 'vehicles/car_lift', sailboat: 'vehicles/sailboat',
+  rug: 'floors/rug', armchair: 'seating/armchair', office_chair: 'seating/office_chair', pew: 'seating/pew',
+  dresser: 'storage/dresser', sack: 'storage/sack', toolbox: 'storage/toolbox', wardrobe: 'storage/wardrobe',
+  flagpole: 'signage/flagpole', car_lift: 'vehicles/car_lift',
 };
 
 const NEAR = 0.06, GEOMETRY = ['size', 'r', 'r2', 'h', 'polygon', 'profile', 'path', 'yaw', 'pitch', 'roll', 'arc'], TURNS = ['yaw', 'pitch', 'roll'];

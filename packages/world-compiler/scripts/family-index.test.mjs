@@ -22,7 +22,7 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #4932 gave the same three two more: drive and side.
   // #10998 gave core-bowl, core-stove, core-fridge and core-sink the parts, state and looks table of their kind entries.
   // #11005 gave 23 more (tables, seats, books, washing, garden) theirs.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '81176a573853bf49ed5a5808c0e33dad582a5c3261b3027ba68618887df0916e');
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '7e7de33ee44aafa0e1f6270e257aca406e0767773e7f533bf5f5f63d295dcd88');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
