@@ -122,6 +122,7 @@ check() {
   KINDS=$rel/reseed/kinds; n=$(find "$KINDS" -name '*.json' | wc -l | tr -d ' ')
   BODIES=$L/web/assets/bodies/bodies.json; [ -f "$BODIES" ] || no "no $BODIES"
   [ "$(sha256sum "$SRC/facts.json" | cut -c1-64)" = "$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sha256' "$SRC/made.json")" ] || no "facts.json is not the file made.json names"
+  ! grep -qE '"/(Users|home|private|tmp|root|data)/' "$SRC/facts.json" || no "facts.json names a folder of the machine it was made on"
   AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).map((mm)=>(mm+Math.sign(mm)/2)/1000).join()' "$SRC/entry.json")
   say "build ${BUILD:0:12}…, $n library entries, $(stat -c %s "$SRC/facts.json") bytes of facts, people arrive at $AT m"
   if [ -z "$W" ]; then
