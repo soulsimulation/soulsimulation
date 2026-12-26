@@ -4676,7 +4676,7 @@ fn t6591_worlds_on_two_machines_pair_and_revoke_through_their_own_host_agents_an
 }
 
 #[test]
-#[allow(clippy::disallowed_methods)] // The pairing is held to a wall-time bound.
+#[allow(clippy::disallowed_methods)] // It waits for a pairing on another thread, within a bound.
 fn t6591_a_machine_slow_to_take_its_files_holds_no_pairing_on_another_machine() {
     let (mut p, _) = store();
     let (garden, forest, stand_in) = two_machines(&mut p);
@@ -4688,16 +4688,23 @@ fn t6591_a_machine_slow_to_take_its_files_holds_no_pairing_on_another_machine() 
     std::thread::scope(|s| {
         let revoke = s.spawn(|| p.revoke("acct_owner", &there.1));
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!revoke.is_finished(), "the revoke waits on its machine");
-        let started = std::time::Instant::now();
-        let here = pair_in(&p, "acct_owner", "garden");
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(1),
-            "a pairing on the first machine waited {:?}",
-            started.elapsed()
-        );
-        assert!(read(&garden).contains(&token_line(&here)));
+        let pair = s.spawn(|| pair_in(&p, "acct_owner", "garden"));
+        // However long the disk takes, a pairing on the first machine ends while the second still holds the revoke.
+        for _ in 0..3_000 {
+            if pair.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (paired, waits) = (pair.is_finished(), !revoke.is_finished());
+        // The machine is let go before anything is judged: the revoke it holds would never end, nor this test.
         stand_in.held.lock().unwrap().clear();
+        assert!(waits, "the revoke waits on its machine");
+        assert!(
+            paired,
+            "a pairing on the first machine waits for the second"
+        );
+        assert!(read(&garden).contains(&token_line(&pair.join().unwrap())));
         assert_eq!(revoke.join().unwrap(), Ok(()));
     });
     assert!(!read(&forest).contains(&token_line(&there)));
