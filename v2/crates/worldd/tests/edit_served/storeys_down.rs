@@ -636,7 +636,8 @@ impl Down {
 /// The two-storey row's first `set` places, taken down by six joins.
 fn row_comes_down(tag: &str, set: usize, leaves: bool) {
     let plan = ("deck_row_2_storey_2", &[][..]);
-    set_up(tag, plan, (set, 6, None), &|label| Some(lies(label)), false).all_down(&|_| true, leaves);
+    set_up(tag, plan, (set, 6, None), &|label| Some(lies(label)), false)
+        .all_down(&|_| true, leaves);
 }
 
 /// The whole row built by six joins out of parts on the ground, left by all six, and taken down again by six joins, in
