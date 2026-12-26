@@ -30,6 +30,7 @@ import { arrivalGate } from '../../gen-mesh/lazy-assets.ts';
 import { drawnInstead, levelSource, placedModels, placedVersion, type PlacedModel } from '../../gen-mesh/placed-models.ts';
 import { trackShadowProxies } from '../../gen-mesh/shadow-proxy.ts';
 import { compileObject } from '../../gen-mesh/texture-budget.ts';
+import { programThere } from './first-picture.ts';
 import { lookMatches } from './groups/subjects.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
@@ -175,6 +176,7 @@ export class Feeder {
   /** One frame's share; true when the level is on the GPU and its materials have been seen. */
   step({ renderer, scene }: LookFrameContext): boolean {
     if (!this.queue.length) { this.end(); return true; }
+    if (!programThere(renderer, DOT, this.target)) return false; // left out, a draw would take no buffer along (#10212)
     const was = renderer.getRenderTarget(); renderer.setRenderTarget(this.target);
     // a carrier takes one index: many small meshes are many turns of the same frame
     for (let bytes = 0, turn = 0; turn < FEED_TURNS && this.queue.length && (!turn || bytes + this.queue[0].buffer.array.byteLength <= FEED_BYTES); turn++) {
