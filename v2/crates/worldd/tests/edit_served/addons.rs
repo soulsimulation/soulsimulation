@@ -14,7 +14,11 @@ const NONE: &str =
 /// `worldd addon` on the world of `dir`: its line, or why it refused.
 fn addon(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
-    let o = command.args(["addon", "--dir"]).arg(dir).args(args).output();
+    let o = command
+        .args(["addon", "--dir"])
+        .arg(dir)
+        .args(args)
+        .output();
     let o = o.expect("worldd runs");
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
     if o.status.success() {
@@ -114,7 +118,11 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     nine[3] = 9;
     for (name, bytes, why) in [
         ("loops.wasm", module(EVENING, LOOPS), "hatch-over-budget"),
-        ("nine.wasm", module(nine, ANSWERS), "9 is no kind of weather"),
+        (
+            "nine.wasm",
+            module(nine, ANSWERS),
+            "9 is no kind of weather",
+        ),
         ("text.wasm", b"no module".to_vec(), "hatch-module"),
         ("large.wasm", vec![0; (1 << 20) + 1], "addon-too-large"),
         ("Rain.wasm", module(EVENING, ANSWERS), "small letters"),
@@ -123,7 +131,11 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
         println!("{e}");
         assert!(e.contains(why), "{e}");
     }
-    let e = addon(&w.dir, &["--weather", &d.join("no.wasm").display().to_string()]).unwrap_err();
+    let e = addon(
+        &w.dir,
+        &["--weather", &d.join("no.wasm").display().to_string()],
+    )
+    .unwrap_err();
     assert!(e.contains("no such file"), "{e}");
     addon(&w.dir, &[]).expect_err("one of the three");
     assert_eq!(std::fs::read_to_string(&meta).unwrap(), plain);
@@ -160,7 +172,10 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let got = socket_answer(&mut world);
     assert_eq!((got.kind, got.reason.as_str()), (2, REFUSED), "{got:?}");
     let line = state(&w.dir, "used since");
-    assert!(line.starts_with("weather: evening_rain, used since "), "{line}");
+    assert!(
+        line.starts_with("weather: evening_rain, used since "),
+        "{line}"
+    );
     let on = Some("evening_rain".to_owned());
     assert_eq!(until_written(&w.dir, 1), std::slice::from_ref(&on));
     drop(s);
@@ -173,7 +188,10 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     let line = said(&s).expect("it says so");
     assert!(line.contains("skipped since this start"), "{line}");
     let line = state(&w.dir, "skipped since");
-    assert!(line.contains("this world's rule was not taken along"), "{line}");
+    assert!(
+        line.contains("this world's rule was not taken along"),
+        "{line}"
+    );
     drop(s);
 
     // Brought to a server that runs none, its root says none, once.

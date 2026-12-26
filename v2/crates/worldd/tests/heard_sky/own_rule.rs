@@ -11,6 +11,8 @@ use worldd::addons::{FOLDER, Start};
 
 /// Rain from 18:00 to 20:00, clear otherwise.
 const EVENING: [i64; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
+/// The example a player starts from: the same weather.
+const EXAMPLE: &[u8] = include_bytes!("../../../../addons/evening-rain/evening_rain.wasm");
 /// An hour of one-second ticks.
 const HOURS: i64 = 3_600;
 
@@ -102,7 +104,7 @@ fn evenings(days: std::ops::Range<i64>) -> Vec<(i64, String)> {
 #[test]
 fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its_own_sky() {
     let dir = folder("evening");
-    let rule = kept(&dir, "evening_rain", &module(EVENING, ANSWERS));
+    let rule = kept(&dir, "evening_rain", EXAMPLE);
     let set = || asks(&dir, Some(Some(&rule)));
 
     let log = ran(Vec::new(), set(), 72 * HOURS);
@@ -172,7 +174,9 @@ fn a_rule_that_fails_is_a_day_of_the_cores_own_weather() {
     // From 19 Nov 2026 on it crashes: `if day >= 20776 { unreachable }`, its day read at 8.
     assert_eq!(days_from_civil(2026, 11, 19), 20_776);
     let crashes: [&[u8]; 2] = [
-        &[0x41, 8, 0x29, 3, 0, 0x42, 0xa8, 0xa2, 0x01, 0x59, 0x04, 0x40, 0, 0x0b],
+        &[
+            0x41, 8, 0x29, 3, 0, 0x42, 0xa8, 0xa2, 0x01, 0x59, 0x04, 0x40, 0, 0x0b,
+        ],
         ANSWERS,
     ];
     let got = run(&kept(&dir, "crashes", &module(EVENING, &crashes.concat())));

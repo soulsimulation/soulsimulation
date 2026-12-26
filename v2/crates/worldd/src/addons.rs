@@ -95,14 +95,18 @@ fn guarded<T>(of: impl FnOnce() -> Result<T, Refusal>) -> R<T> {
 /// The bytes of the module's file at `path`, at most [`FILE_MOST`].
 fn bytes_at(path: &Path) -> R<Vec<u8>> {
     let io = |e: std::io::Error| match e.kind() {
-        std::io::ErrorKind::NotFound => "addon-missing: this world's rule was not taken along (a fork or a copy \
+        std::io::ErrorKind::NotFound => {
+            "addon-missing: this world's rule was not taken along (a fork or a copy \
              brings no file); set it again with `worldd addon`"
-            .to_owned(),
+                .to_owned()
+        }
         _ => format!("addon-unread: {e}"),
     };
     let mut bytes = Vec::new();
     let file = std::fs::File::open(path).map_err(io)?;
-    file.take(FILE_MOST + 1).read_to_end(&mut bytes).map_err(io)?;
+    file.take(FILE_MOST + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
     if bytes.len() as u64 > FILE_MOST {
         return Err(format!("addon-too-large: more than {FILE_MOST} bytes"));
     }
@@ -160,7 +164,9 @@ pub fn open(start: Option<Start>, tree: &Tree, cal: Option<&Calendar>) -> Opened
     let Some(start) = start else {
         if let Some((named, _)) = &held {
             let name = named.name.as_str();
-            println!("worldd: add-on: this server runs none; the weather's rule {name} is set back to none");
+            println!(
+                "worldd: add-on: this server runs none; the weather's rule {name} is set back to none"
+            );
         }
         return Opened {
             held: None,
@@ -208,7 +214,9 @@ fn date([y, m, d]: [i64; 3]) -> String {
 impl On {
     /// `named`, on since world time `since`, told as the local day of `cal`.
     pub fn new(named: Named, since: Micros, cal: Option<&Calendar>) -> On {
-        let day = cal.and_then(|c| c.local(since).ok()).map(|l| l.div_euclid(DAY_US));
+        let day = cal
+            .and_then(|c| c.local(since).ok())
+            .map(|l| l.div_euclid(DAY_US));
         On {
             named,
             since: day.map_or_else(String::new, |d| date(sky::civil_from_days(d).0)),
@@ -266,16 +274,15 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 fn set(args: &[String]) -> R<String> {
-    let usage = "usage: worldd addon --dir <world folder> (--weather <file.wasm> | --clear | --state)";
+    let usage =
+        "usage: worldd addon --dir <world folder> (--weather <file.wasm> | --clear | --state)";
     let arg = |name: &str| {
         let at = args.iter().position(|a| a == name)?;
         args.get(at + 1)
     };
     let has = |name: &str| args.iter().any(|a| a == name);
     let dir = Path::new(arg("--dir").ok_or(usage)?);
-    let wish = |value| {
-        crate::paces::wish(dir, KEY, Json::Obj(vec![(WEATHER.to_owned(), value)]))
-    };
+    let wish = |value| crate::paces::wish(dir, KEY, Json::Obj(vec![(WEATHER.to_owned(), value)]));
     match (arg("--weather"), has("--clear"), has("--state")) {
         (Some(file), false, false) => {
             if !dir.join("world.json").is_file() {
@@ -308,10 +315,14 @@ fn checked(path: &Path) -> R<(Named, Vec<u8>)> {
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
     if name.is_empty() || name.len() > 40 || !name.bytes().all(plain) {
-        return Err("a rule is called as its file is: small letters, digits, _ and -, at most 40".into());
+        return Err(
+            "a rule is called as its file is: small letters, digits, _ and -, at most 40".into(),
+        );
     }
     let bytes = match bytes_at(path) {
-        Err(e) if e.starts_with("addon-missing") => Err(format!("{}: no such file", path.display())),
+        Err(e) if e.starts_with("addon-missing") => {
+            Err(format!("{}: no such file", path.display()))
+        }
         said => said,
     }?;
     let mut module = vec![SHA2_256, 32];
@@ -352,7 +363,10 @@ fn stands(wish: &Option<Option<Named>>, told: Option<(&Json, u64)>) -> String {
     let mut said = match (text("name"), text("skipped_since"), text("because")) {
         (None, ..) => "weather: the core's own".to_owned(),
         (Some(name), None, _) => {
-            format!("weather: {name}, used since {}", text("on_since").unwrap_or("?"))
+            format!(
+                "weather: {name}, used since {}",
+                text("on_since").unwrap_or("?")
+            )
         }
         (Some(name), Some(since), because) => format!(
             "weather: {name}, skipped since {since}, because {}; the core's own weather instead",
@@ -362,16 +376,23 @@ fn stands(wish: &Option<Option<Named>>, told: Option<(&Json, u64)>) -> String {
     match told {
         None => said.push_str(" (the world has not run yet)"),
         Some((_, age)) if age > FRESH_S => {
-            said.push_str(&format!(" (the world does not run; its last word, {age} s ago)"));
+            said.push_str(&format!(
+                " (the world does not run; its last word, {age} s ago)"
+            ));
         }
         Some(_) => {}
     }
     let module = text("module").and_then(|m| from_hex(m).ok());
     match wish {
         Some(Some(w)) if Some(&w.module) != module.as_ref() => {
-            said.push_str(&format!("; asked for from the next start: {}", w.name.as_str()));
+            said.push_str(&format!(
+                "; asked for from the next start: {}",
+                w.name.as_str()
+            ));
         }
-        Some(None) if module.is_some() => said.push_str("; asked for from the next start: the core's own"),
+        Some(None) if module.is_some() => {
+            said.push_str("; asked for from the next start: the core's own")
+        }
         _ => {}
     }
     said

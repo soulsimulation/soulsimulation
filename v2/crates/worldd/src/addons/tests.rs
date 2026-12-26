@@ -27,8 +27,16 @@ fn the_state_says_used_skipped_and_what_is_asked_for_next() {
     );
     let none = json::parse("{}").unwrap();
     for (wish, told, want) in [
-        (&None, None, "weather: the core's own (the world has not run yet)"),
-        (&rain, Some((&used, 1)), "weather: rain, used since 2026-12-26"),
+        (
+            &None,
+            None,
+            "weather: the core's own (the world has not run yet)",
+        ),
+        (
+            &rain,
+            Some((&used, 1)),
+            "weather: rain, used since 2026-12-26",
+        ),
         (
             &rain,
             Some((&skipped, 1)),

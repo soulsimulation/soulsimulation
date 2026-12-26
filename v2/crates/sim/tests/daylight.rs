@@ -551,7 +551,10 @@ fn b8250_a_real_time_world_runs_on_its_configured_zone_and_a_made_up_calendar_ke
 
 /// A world of real days from local midnight of 18 Nov 2026, five hours behind UTC, whose weather `rule` names.
 fn ruled(rule: impl Fn(&Asked) -> Kinds + Send + 'static) -> World {
-    let mut w = World::new(Config::today(calendar(86_400, [2026, 11, 18], -5, &[]), 2755));
+    let mut w = World::new(Config::today(
+        calendar(86_400, [2026, 11, 18], -5, &[]),
+        2755,
+    ));
     w.sky.set_rule(Some(Box::new(rule)));
     // The rule counts from here: the weather is asked again at once.
     let now = World::sky(&w.tree).expect("the sky");
@@ -613,13 +616,19 @@ fn a_worlds_own_rule_names_its_weather_and_a_day_it_fails_on_is_the_tables() {
 
     // On its second day it fails, or names what is no weather, or leaves the day alone: that day is the table's.
     let plain = {
-        let mut w = World::new(Config::today(calendar(86_400, [2026, 11, 18], -5, &[]), 2755));
+        let mut w = World::new(Config::today(
+            calendar(86_400, [2026, 11, 18], -5, &[]),
+            2755,
+        ));
         w.jump(72 * HOUR);
         weathers(&w)
     };
     let day_two = |all: &[(i64, String)]| -> Vec<(i64, String)> {
         // Past its midnight, where the kind before may be another.
-        all.iter().filter(|c| (25..48).contains(&c.0)).cloned().collect()
+        all.iter()
+            .filter(|c| (25..48).contains(&c.0))
+            .cloned()
+            .collect()
     };
     let bad: [fn() -> Kinds; 3] = [
         || Err("over".to_owned()),
@@ -667,5 +676,9 @@ fn a_rule_that_never_changes_the_weather_is_asked_once_a_day() {
     w.jump(10 * 24 * HOUR);
     assert!(weathers(&w).is_empty());
     assert_eq!(runs(&w) - before, 9, "one written number a day");
-    assert_eq!(asked.load(Ordering::Relaxed), 12, "each day once, and two ahead");
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        12,
+        "each day once, and two ahead"
+    );
 }

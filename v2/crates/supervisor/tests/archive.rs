@@ -231,7 +231,10 @@ fn a_launched_world_is_not_started_for_rules_its_folder_brings_along() {
     std::fs::write(world.join("world.json"), meta).unwrap();
     let out = m.launched(&[("SOULS_SLEEP", "1")]);
     let out = String::from_utf8(out.stdout).unwrap();
-    let line = out.lines().find(|l| l.starts_with("started ")).expect("it ran");
+    let line = out
+        .lines()
+        .find(|l| l.starts_with("started "))
+        .expect("it ran");
     let words: Vec<&str> = line.split(' ').collect();
     assert_eq!(words[1..3], ["serve", "--dir"], "{line}");
     assert!(!words.iter().any(|w| w.contains("addon")), "{line}");
