@@ -51,7 +51,8 @@ const shot=(page,name)=>page.screenshot({path:`${run}/${name}.png`}),key=(page,k
 /** A sideways flick over the picture, as a finger makes it. */
 const swipe=async(page,dx,ms=120,dy=0)=>{const c=await page.context().newCDPSession(page),at=[195,420],t0=Date.now()/1000,send=(type,i)=>c.send('Input.dispatchTouchEvent',{type,timestamp:t0+ms/1000*i/4,touchPoints:type==='touchEnd'?[]:[{x:at[0]+dx*i/4,y:at[1]+dy*i/4}]});await send('touchStart',0);for(let i=1;i<=4;i++)await send('touchMove',i);await send('touchEnd',4);};
 const SIZE={desktop:{width:1280,height:720},phone:{width:390,height:844}},summary={},only=process.env.SCENES_ONLY;
-for(const name of ['desktop','phone'])for(const dark of [false,true]){
+// (side by side, each in a window of its own: most of it is waiting for the line's own clocks)
+const looks=Promise.all(['desktop','phone'].flatMap(name=>[false,true].map(dark=>[name,dark])).map(async([name,dark])=>{
  const page=await open(SIZE[name],{dark}),phone=name==='phone',tag=`${name}${dark?'-dark':''}`,go=()=>phone?swipe(page,-140):key(page,'ArrowRight');
  // Broadcast chooses: how many scenes there are
  await scenes(page,FIVE,'1');await wait(page,300);let s=await read(page);await shot(page,tag+'-1-automatic');
@@ -65,7 +66,7 @@ for(const name of ['desktop','phone'])for(const dark of [false,true]){
  if(phone){await page.touchscreen.tap(195,700);await wait(page,200);}else await wait(page,3300);
  s=await read(page);assert.equal(s.list,null,'the list is gone');assert.equal(s.label,'Supper table','and one stays');assert.match(s.told,/^Supper table, scene 2 of 5\. Talking\. Bo, Cass and Mira\.$/);
  await page.evaluate(()=>window.__show({subs:true}));await picture(page,phone?'supper3':'supper2');await wait(page,200);await shot(page,tag+'-3-staying');await page.evaluate(()=>window.__show({subs:false}));
- if(only==='three'){await page.context().close();continue;}
+ if(only==='three'){await page.context().close();return;}
  // it ends: said once, a count back, then automatic
  await picture(page,'empty');await scenes(page,FIVE.filter((_,i)=>i!==1).map((x,i)=>[...x.slice(0,2),x[2]??0,x[3]??0,[1,3,4,5][i]]),'2');await wait(page,2300);s=await read(page);await shot(page,tag+'-4-ended');
  assert.equal(s.label,'Supper table');assert.equal(s.count,'has ended');assert.match(s.auto,/ in [56] s$/);assert.match(s.told,/^Supper table has ended\. Back to automatic in 8 seconds\.$/);
@@ -77,7 +78,7 @@ for(const name of ['desktop','phone'])for(const dark of [false,true]){
  if(!phone)await page.keyboard.press('ArrowLeft');else{await page.touchscreen.tap(195,800);await swipe(page,140);}await wait(page,250);s=await read(page);assert.equal(s.label,TWELVE[1][0]);assert.ok(s.line.right<=SIZE[name].width-7,'a long name leaves the button in the picture '+JSON.stringify(s.line));await shot(page,tag+'-7-long');
  await page.click('.scene-auto');await scenes(page,[],null);await wait(page,3400);await go();await wait(page,250);s=await read(page);assert.equal(s.nobody,'Nobody is here right now');await shot(page,tag+'-8-nobody');await wait(page,3100);assert.equal((await read(page)).nobody,null);
  summary[tag]=s.told;await page.context().close();
-}
+}));
 if(!only){
  // the keys: only where they are Broadcast's
  const page=await open(SIZE.desktop);await scenes(page,FIVE,'1');await wait(page,200);const at=async()=>(await read(page)).label,press=async k=>{await key(page,k);await wait(page,80);return at();};
@@ -104,4 +105,4 @@ if(!only){
  // the newcomer's hint, once; no slide where motion is reduced
  for(const name of ['desktop','phone']){const h=await open(SIZE[name],{hinted:false,still:true});await scenes(h,FIVE,'1');await wait(h,2400);const a=await read(h);assert.match(a.hint,name==='phone'?/^Swipe sideways/:/press ← → to choose/);await shot(h,name+'-1b-newcomer');await h.reload();await h.waitForFunction(()=>!!window.__show);await scenes(h,FIVE,'1');await h.waitForSelector('.scene-row',{timeout:20000});await wait(h,2600);assert.equal((await read(h)).hint,null,'once');assert.equal(await h.evaluate(()=>getComputedStyle(document.querySelector('.scene-label')).animationName),'none');await h.context().close();}
 }
-assert.deepEqual(errors,[]);writeFileSync(run+'/summary.json',JSON.stringify(summary,null,2));console.log(JSON.stringify({run,summary}));await browser.close();
+await looks;assert.deepEqual(errors,[]);writeFileSync(run+'/summary.json',JSON.stringify(summary,null,2));console.log(JSON.stringify({run,summary}));await browser.close();
