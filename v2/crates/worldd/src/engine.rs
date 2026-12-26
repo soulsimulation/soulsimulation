@@ -2673,7 +2673,9 @@ impl Resting {
 /// seated in the bay by its kind's bounds as `loads` has them, each with the heights it spans above `floor` (the
 /// crew's feet, µm in the ground's frame, as [`sim::activity::carry::node_way`] reads them). A
 /// beam or a joist is too low to be cut out of a walker's ground where it lies, so the ground's own geometry leaves
-/// it out; seated at knee or head height it is still there to a part slid past it. The crew's own node is not read.
+/// it out; seated at knee or head height it is still there to a part slid past it. `but` moves, the crew's own node or
+/// a seated part, and is not read: neither among the seated parts nor, with boxes of its own, among the ground's. The
+/// bay itself, asked where nothing of it moves, leaves out nothing.
 fn bay_fixed(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
@@ -2682,7 +2684,10 @@ fn bay_fixed(
     but: Id,
     floor: i64,
 ) -> Option<Fixed> {
-    let fixed = Fixed::of(tree, ground).ok()?;
+    let mut fixed = Fixed::of(tree, ground).ok()?;
+    if but != bay {
+        fixed = fixed.without(tree, ground, but).ok()?;
+    }
     let (mut quads, mut heights) = (fixed.quads.clone(), fixed.heights.clone());
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
     for &c in tree.children(bh)?.iter() {
@@ -19121,6 +19126,32 @@ mod seated_floor_tests {
                 .heights
                 .contains(&[UP + 850_000, UP + 950_000])
         );
+    }
+
+    /// #9142: what goes into a build may not meet the build's own boxes, nor those of what stands in it, of whatever
+    /// kind: they stay in the way where nothing of it moves. What moves is not in its own way.
+    #[test]
+    fn i9142_a_build_is_in_the_way_of_what_goes_into_it() {
+        let w = testworld::generate(1, 40).expect("a world");
+        let im = import_eden::load(&w.text).expect("the world loads");
+        let (tree, ground) = (&im.tree, im.nodes["ground"]);
+        let all = Fixed::of(tree, ground).unwrap();
+        let own = |id: Id| {
+            let others = all.without(tree, ground, id).unwrap();
+            all.quads.len() - others.quads.len()
+        };
+        let kids = tree.children(tree.handle(ground).unwrap()).unwrap().iter();
+        let things = kids.map(|h| tree.node(*h).unwrap().id());
+        let things: Vec<Id> = things.filter(|id| own(*id) > 0).take(2).collect();
+        let [bay, other] = things[..] else {
+            panic!("two things with boxes of their own: {things:?}");
+        };
+        let met = |but: Id| {
+            let fixed = bay_fixed(tree, &BTreeMap::new(), ground, bay, but, 0).unwrap();
+            fixed.quads.len()
+        };
+        assert_eq!(met(bay), all.quads.len(), "nothing of it moves");
+        assert_eq!(met(other), all.quads.len() - own(other), "one that moves");
     }
 
     /// #8550: a part joined to its holder is met by a carrier's body whatever box it records: its kind's bounds, those
