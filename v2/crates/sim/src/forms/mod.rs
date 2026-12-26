@@ -5766,6 +5766,7 @@ impl Forms {
             Some(Step::WalkTo { .. }) => ("its walk was not over", limits.walk),
             Some(Step::Sit { .. }) => ("it was not in its place", limits.step_move),
             Some(Step::Rise) => ("it could not get up", limits.step_move),
+            Some(Step::Settle { .. }) => ("its move was not over", limits.step_move),
             Some(_) => ("its move was not over", limits.of_move()),
         };
         let words = format!("{what} within {} s; next: ask again", time / 1_000_000);
