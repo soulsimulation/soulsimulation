@@ -14,7 +14,7 @@ env:
 jobs:
   trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,41 +32,53 @@ jobs:
           restore-keys: v2-cargo-deps-${{ runner.os }}-
       - working-directory: v2
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
-      # Every question is asked, also after one failed; the last step answers for all of them.
-      - name: Format, the architecture's rules, clippy, tests
+      - name: The formatter's layout
         working-directory: v2
+        run: cargo fmt --all --check
+      # One ordinary world, run by the build before this change and by this one. Each build runs it twice in the test and
+      # the test is run twice: a build that does not agree with itself says nothing about the other.
+      - name: An ordinary world's log, the build before and this one
         run: |
-          set +e
-          ask() {
-            local name=$1 rc; shift
-            "$@" > "$RUNNER_TEMP/$name.log" 2>&1; rc=$?
-            echo "::group::$name"
-            if [ $rc = 0 ]; then grep -E "^test result|^errands|the front at|at first|^paces: |^worldd pace: |^test .*(paces|arrival|follow|crew)" "$RUNNER_TEMP/$name.log" | cut -c1-300 | head -150
-            else grep -E "^error|^warning|panicked|FAILED|^ *-->" -A8 "$RUNNER_TEMP/$name.log" | cut -c1-400 | head -300; tail -40 "$RUNNER_TEMP/$name.log" | cut -c1-400; fi
-            echo "::endgroup::"
-            echo "EXIT $name=$rc" | tee -a "$RUNNER_TEMP/exits"
-          }
-          ask format cargo fmt --all --check
-          ask arch node tools/arch/check.mjs
-          ask clippy cargo clippy -p replica -p skills -p sim -p worldd --all-targets --locked -- -D warnings
-          ask replica cargo test -p replica --locked --lib
-          ask skills cargo test -p skills --locked
-          ask sim cargo test -p sim --locked --lib
-          ask worldd-units cargo test -p worldd --locked --lib --bins -- --nocapture
-          ask edit-served cargo test -p worldd --locked --test edit_served -- --nocapture paces arrival family
-          ask carry-served cargo test -p worldd --locked --test carry_served
-          ask moves-acts cargo test -p worldd --locked --test moves --test acts
-          df -h . | tail -1
-      # A filter that matches nothing passes: the new tests are counted by name.
+          cat > "$RUNNER_TEMP/print.patch" <<'PATCH'
+          --- a/v2/crates/worldd/src/serve.rs
+          +++ b/v2/crates/worldd/src/serve.rs
+          @@ -14674,6 +14674,12 @@
+                   let a = run(&facts, &entries, &slots);
+                   let b = run(&facts, &entries, &slots);
+                   println!("S10c: logs of {} and {} bytes", a.len(), b.len());
+          +        println!("P1-OFF whole {}", to_hex(&sha256(&a)));
+          +        let records = sim::log::recover(&a).unwrap().records;
+          +        for (n, r) in records.iter().enumerate() {
+          +            let what = if recorder::is_input(r) { "input" } else { "effects" };
+          +            println!("P1-REC {n} {what} {} bytes {}", r.len(), to_hex(&sha256(r)));
+          +        }
+                   assert_eq!(sha256(&a), sha256(&b), "the same inputs write the same log");
+               }
+           
+          PATCH
+          git fetch -q --depth=1 origin b417993e077bb71af95063ca97abe77b8c367a88
+          git worktree add -q --detach "$RUNNER_TEMP/before" b417993e077bb71af95063ca97abe77b8c367a88
+          mkdir -p "$RUNNER_TEMP/before/v2/target"
+          if [ -d v2/target ]; then cp -a v2/target/. "$RUNNER_TEMP/before/v2/target/"; fi
+          for which in before this; do
+            dir=$GITHUB_WORKSPACE; [ $which = this ] || dir=$RUNNER_TEMP/before
+            echo "$which: $(git -C "$dir" log -1 --format=%H)"
+            git -C "$dir" apply "$RUNNER_TEMP/print.patch"
+            for turn in 1 2; do
+              log=$RUNNER_TEMP/$which-$turn.log
+              (cd "$dir/v2" && CARGO_TARGET_DIR="$dir/v2/target" cargo test -p worldd --locked --bins s10c_a_lockstep -- --nocapture) \
+                > "$log" 2>&1 || { tail -60 "$log" | cut -c1-400; exit 1; }
+              grep -oE "S10c: logs of .*|P1-OFF whole.*|test result.*" "$log" | sed "s/^/$which $turn: /"
+              grep -oE "P1-REC .*" "$log" > "$RUNNER_TEMP/$which-$turn.rec"
+              test -s "$RUNNER_TEMP/$which-$turn.rec"
+            done
+          done
       - name: The answer
         run: |
-          cat "$RUNNER_TEMP/exits"
-          for t in a_world_walks_twice_as_fast_and_the_one_beside_it_notices_nothing \
-            a_crew_carries_its_load_past_a_wall_in_a_fast_world_at_the_engines_own_pace \
-            a_follower_catches_a_walker_up_in_a_fast_world the_slowest_walk_a_world_may_have_arrives \
-            a_worlds_own_paces_are_written_once_kept_by_a_fork_and_cleared; do
-            grep -hE "$t" "$RUNNER_TEMP"/{worldd-units,edit-served}.log | head -2 | cut -c1-200
-            grep -qhE "$t" "$RUNNER_TEMP"/{worldd-units,edit-served}.log
+          cd "$RUNNER_TEMP"
+          wc -l before-1.rec this-1.rec
+          for which in before this; do
+            cmp $which-1.rec $which-2.rec || { echo "$which does not agree with itself: this says nothing"; exit 1; }
           done
-          ! grep -E "^EXIT .*=[1-9]" "$RUNNER_TEMP/exits"
-          test "$(grep -c '^EXIT .*=0$' "$RUNNER_TEMP/exits")" = 10
+          if cmp before-1.rec this-1.rec; then echo "THE SAME: every entry, byte for byte"
+          else echo "DIFFERENT, from here on:"; diff before-1.rec this-1.rec | head -20; exit 1; fi

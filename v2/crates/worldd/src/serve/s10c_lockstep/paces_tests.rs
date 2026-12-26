@@ -35,8 +35,8 @@ fn walled_yard() -> (String, Vec<(String, Json)>, BTreeMap<String, u64>) {
             forms.push(("fetch".into(), json::parse(fetch).unwrap()));
         }
     }
-    let chair = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../content/kinds/seating/chair.json");
+    let chair =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/seating/chair.json");
     let chair = json::parse(&std::fs::read_to_string(chair).unwrap()).unwrap();
     let (mut kinds, mut things) = (Vec::new(), Vec::new());
     for (name, x) in [("chair", 36_000), ("bare_chair", 8_000)] {
