@@ -1,0 +1,35 @@
+diff --git a/v2/crates/worldd/src/answers/owed_map.rs b/v2/crates/worldd/src/answers/owed_map.rs
+index 339001ca28..e5560abd4f 100644
+--- a/v2/crates/worldd/src/answers/owed_map.rs
++++ b/v2/crates/worldd/src/answers/owed_map.rs
+@@ -780,8 +780,9 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
+                 .into_iter()
+                 .flatten()
+                 .flat_map(|(node, s)| {
+-                    s.pieces()
+-                        .into_iter()
++                    // One cut again leaves an empty piece at its number (`Map::empty_piece`), which is no ground.
++                    let cut = s.pieces().into_iter();
++                    cut.filter(|p| !p.triangles.is_empty())
+                         .map(move |p| format!("{} {p:?}", show(*node)))
+                 })
+                 .collect();
+@@ -791,6 +792,18 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
+         let (a, b) = (all(own), all(&whole));
+         pieces += b.len();
+         differ += usize::from(a != b);
++        let only = |a: &[String], b: &[String]| -> Vec<String> {
++            let mut only = a.iter().filter(|p| !b.contains(p));
++            only.by_ref().take(3).cloned().collect()
++        };
++        if a != b {
++            let (own, whole) = (only(&a, &b), only(&b, &a));
++            eprintln!("worldd: test-own-town differs for {size:?}: {own:?}, built whole {whole:?}");
++        }
++        let empty: usize = (own.surfaces_for(size).into_iter().flatten())
++            .map(|(_, s)| s.pieces().into_iter().filter(|p| p.triangles.is_empty()).count())
++            .sum();
++        eprintln!("worldd: test-own-empty: at {edited} {size:?} {empty} emptied pieces, {} of ground", a.len());
+     }
+     eprintln!("worldd: test-own-town: at {edited} pieces={pieces} classes that differ={differ}");
+ }
