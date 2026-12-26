@@ -101,9 +101,10 @@
         },
         { "kind": "box", "at": [0, 1550, 970], "size": [920, 60, 40], "round": 0, "tint": "frame" },
         { "kind": "box", "at": [0, 1550, -970], "size": [920, 60, 40], "round": 0, "tint": "frame" },
-        { "kind": "box", "at": [470, 500, 600], "size": [40, 35, 500], "round": 0, "tint": "frame" },
-        { "kind": "box", "at": [470, 800, 600], "size": [40, 35, 500], "round": 0, "tint": "frame" },
-        { "kind": "box", "at": [470, 1100, 600], "size": [40, 35, 500], "round": 0, "tint": "frame" }
+        {"kind": "box", "at": [470, 500, 645], "size": [40, 35, 600], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [470, 800, 645], "size": [40, 35, 600], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [470, 1100, 645], "size": [40, 35, 600], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [470, 866, 345], "size": [40, 768, 40], "round": 0, "tint": "frame"}
       ],
       "round": 15,
       "palette": { "frame": "#c49a63", "linen": "#ece3cf", "quilt": "#b0573a" },

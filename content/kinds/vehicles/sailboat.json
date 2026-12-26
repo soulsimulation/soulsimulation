@@ -81,7 +81,9 @@
         {"kind":"cyl","at":[0,3600,300],"r":60,"h":5800,"segments":6,"tint":"mast"},
         {"kind":"cone","at":[0,3300,-600],"r":1500,"h":4800,"segments":3,"tint":"sail","scale":[30,1000,1000],"yaw":90000,"role":"canopy"},
         {"kind":"cone","at":[0,2900,1500],"r":900,"h":3800,"segments":3,"tint":"jib","scale":[30,1000,1000],"yaw":90000,"role":"canopy"},
-        {"kind":"box","at":[0,1250,-800],"size":[50,50,2200],"round":0,"tint":"mast"}
+        {"kind":"box","at":[0,1250,-800],"size":[50,50,2200],"round":0,"tint":"mast"},
+        {"kind":"box","at":[0,870,2370],"size":[20,340,20],"round":0,"tint":"mast"},
+        {"kind":"cyl","at":[0,5100,900],"r":12,"h":1342,"pitch":116565,"segments":6,"tint":"mast"}
       ],
       "round": 20,
       "palette": {"hull":"#f2efe6","deck":"#a47a4c","mast":"#8a6a4a","sail":"#fbf8f0","jib":"#e9e2d0"},

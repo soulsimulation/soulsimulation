@@ -1,13 +1,13 @@
 // K4 (0.135): a thing on a course (a balloon) is in the takes, where its course has it, so the camera can follow it and
 // the page can frame a ride with it; a Soul in its slot rides with it, standing (bridge.ts, takes.ts).
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { pedallingFeet, steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { recordedTakeChunkSchema } from '@souls/protocol';
-import { V2Bridge, type CourseAt } from './bridge.ts';
+import { entityOf, V2Bridge, type CourseAt } from './bridge.ts';
 import { drivenThings } from './driven-things.ts';
 import { entityId } from './entity-id.ts';
 import { setKindEntries } from './kind-entries.ts';
@@ -161,10 +161,10 @@ test('#10093: a car is drawn only for a ride that does not have its riders in or
   assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: car, engine: car, tram: car }, 'before the page has the entries, a car');
   setKindEntries(new Map(Object.entries(rides).map(([kind, e]) => [`test:${kind}`, new TextEncoder().encode(JSON.stringify(e))])));
   try {
-    // the cable car's cabins and the tram's seats leave the thing, which stays; a wheel would tip its riders out (one with hanging cars
-    // of its own has none drawn all the same: ride-carriers.ts hasOwnCars); the carousel's horses and the engine's cab have theirs.
+    // the cable car's cabins and the tram's seats leave the thing, which stays; the wheel's gondolas go round with
+    // their riders and hang upright (#11025); the carousel's horses and the engine's cab have theirs.
     // On the same page: that it had no entry a part ago is not remembered as "no ride"
-    assert.deepEqual(drawn(), { cable_car: car, big_wheel: car, carousel: own, engine: own, tram: car });
+    assert.deepEqual(drawn(), { cable_car: car, big_wheel: own, carousel: own, engine: own, tram: car });
   } finally { setKindEntries(new Map()); }
 });
 
@@ -306,6 +306,53 @@ test('#4932: looking back, a creator\'s car and boat and the world\'s own bus go
   for (const i of [0, 2, 3]) assert.ok(drivenThings().has(names[i]), `the layer is told that ${things[i].kind} is driven`);
 });
 
+test('#11015: what stands in a driven thing\'s basket goes and turns with it; what its rider holds is not told as a thing on its way', async () => {
+  const { coursePlaces } = await import('./course-samples.ts'), h = BigInt(Math.round(Math.SQRT1_2 * Q));
+  // it goes along z at 2 m/s, a quarter turned; the basket is 0.96 m up and 0.62 m before its middle
+  const goes: CourseAt = (_f, t) => { const s = (Number(t) - T0) / 1e6; return [0n, 0n, BigInt(Math.round(s * 2e6)), 0n, 0n, 2_000_000n, h]; };
+  const at = (id: string, kind: string, parent: string, slot: number | null, more = {}) => ({ id, kind, parent, slot, pos: [0, 0, 0] as [number, number, number], rot, at: null, ...more });
+  const driven = at('w.60', 'eden:bicycle@1', 'w.0', null, { slots: [[1, 0, 850, -200, 0, 1], [2, 0, 960, 620, 0, 3]], course: new Uint8Array([3]), turns: true as const });
+  const nodes = [world, driven, at('w.61', 'eden:loaf@1', 'w.60', 2), { ...body, parent: 'w.60', slot: 1 }, at('w.62', 'eden:cup@1', body.id, 1), at('w.63', 'eden:bench@1', 'w.0', null)];
+  const b = new V2Bridge({ rulesVersion: 'test/1' }); b.receive({ t: 'snapshot', s: { nodes, removed: [] } } as never);
+  for (let n = 0; n < 6; n++) { const p = part(n); b.receive({ ...p, p: { ...p.p, courses: coursePlaces(goes, [driven], p.p.from, p.p.to) } } as never); }
+  const last = b.view.takes.chunks.at(-1)!, us = last.fromTick * TICK_US, s = (us - T0) / 1e6, e = sampleTake(last.take as unknown as Take, 0).entities;
+  const bike = e[entityId('w.60')], loaf = e[entityId('w.61')];
+  assert.deepEqual([Math.hypot(loaf.p[0] - bike.p[0], loaf.p[2] - bike.p[2]), loaf.p[1], loaf.yaw - bike.yaw].map((x) => +x.toFixed(3)), [0.62, 0.96, 0], 'in its basket, turned as it is');
+  assert.ok(Math.abs(bike.p[2] - 2 * s) < 0.02 && bike.p[2] > 1, 'and the bicycle is well under way');
+  assert.deepEqual(['w.62', 'w.63'].map((id) => e[entityId(id)]), [undefined, undefined], 'a cup in the rider\'s hand, a bench beside the road');
+  assert.ok(drivenThings().has(entityId('w.61')), 'the layer draws it where the take has it');
+  const carriers = (last.take as unknown as { finalState: { entities: Record<string, { carrier?: unknown }> } }).finalState.entities;
+  assert.deepEqual(['w.60', 'w.61'].map((id) => !!carriers[entityId(id)].carrier), [true, false], 'nobody rides in a loaf');
+});
+
+// The page frames a rider with what the take marks as a carrier, and with nothing else (LiveWorld.tsx, ride-carriers.ts): so every kind that
+// carries somebody has the mark, live and looking back, under the name the page looks it up by; what lies in one has not.
+test('#11015: every ride of the library is marked as a carrier in the takes, live and looking back, and no load is', async () => {
+  const { coursePlaces, coursesOver } = await import('./course-samples.ts'), { feedBundle } = await import('./history-feed.ts'), { isRecordedCarrier, recordedCarriers } = await import('../ride-carriers.ts');
+  const dir = new URL('../../../../content/kinds/', import.meta.url), rides: { kind: string; vehicle?: object; ride?: { stops?: string[] } }[] = [];
+  for (const f of readdirSync(dir, { recursive: true }) as string[]) if (f.endsWith('.json')) { const e = JSON.parse(readFileSync(new URL(f, dir), 'utf8')); if (e.ride || e.vehicle) rides.push(e); }
+  const names = rides.map((e) => e.kind.slice(5));
+  for (const k of ['balloon', 'rowing_boat', 'open_car', 'open_bus', 'bicycle', 'cable_car', 'big_wheel', 'carousel']) assert.ok(names.includes(k), k);
+  const goes: CourseAt = (_f, t) => [0n, 1_000_000n, BigInt(Math.round((Number(t) - T0) * 2)), 0n, 0n, 2_000_000n];
+  const things = rides.flatMap((e, i) => { const own = new Set(e.ride?.stops).size < 2 /* as the engine: between two stops the seats move, else the thing */, id = `w.${100 + 2 * i}`;
+    const at = { parent: 'w.0', slot: null, pos: [i * 1e7, 0, 0] as [number, number, number], rot, at: null };
+    return [{ ...at, id, kind: `${e.kind}@1`, slots: [[1, 0, 450, 0, 0, 1], [2, 0, 900, 500, 0, 3]], ...(own ? { course: new Uint8Array([1]) } : { seats: { 1: new Uint8Array([1]) } }) },
+      ...(own ? [{ ...at, id: `w.${101 + 2 * i}`, kind: 'eden:loaf@1', parent: id, slot: 2, pos: [0, 0, 0] as [number, number, number] }] : [])]; });
+  const nodes = [world, ...things], on = things.filter((t) => 'course' in t || 'seats' in t);
+  const live = new V2Bridge({ rulesVersion: 'test/1' }); live.receive({ t: 'snapshot', s: { nodes, removed: [] } } as never);
+  for (let n = 0; n < 6; n++) { const p = part(n).p; live.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, on as never, p.from, p.to) } } as never); }
+  const past = new V2Bridge({ rulesVersion: 'test/1' }, undefined, TICKS), end = T0 + 8_000_000;
+  const s = { seq: 1, at: T0, start: T0, length: 8_000_000, next: null, nodes, samples: [], timeline: { from: T0, transitions: [] }, courses: coursesOver(goes, on as never, [], T0, end) };
+  feedBundle(s as unknown as Seeked, past, undefined, () => {}, true, 6 * TICKS * TICK_US);
+  for (let t = T0; t <= T0 + 4_000_000; t += 500_000) past.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: t } });
+  for (const [when, b] of [['live', live], ['looking back', past]] as const) {
+    const take = b.view.takes.chunks.at(-1)!.take as unknown as { entities0?: object; finalState: { entities: object } }, records = { ...take.entities0, ...take.finalState.entities } as Record<string, unknown>;
+    for (const t of things) { const name = 'seats' in t ? `${entityOf(t.id)}#cabin-1` : entityId(t.id), load = t.kind === 'eden:loaf@1';
+      assert.ok(records[name], `${t.kind} is in the take, ${when}`); assert.equal(isRecordedCarrier(records[name]), !load, `${t.kind}, ${when}`); }
+    assert.equal(recordedCarriers(records).length, on.length, when);
+  }
+});
+
 test('#4932: whoever sits in a thing that is driven faces as it stands, under way, parked, as they get up and after it, also when they stay seated for long or sit down in it again', async () => {
   const { coursePlaces } = await import('./course-samples.ts'), start = T0 + 2_000_000, end = T0 + 5_000_000;
   // `by`: they sit down and get up by the world's records of it, half a second each; else they sit in it from the first and are out at once
@@ -422,4 +469,24 @@ test('#4932: the hands of whoever sits where a thing is driven from are on what 
   assert.equal(goesOn.feet!.weight, 1);
   const bench = drawn('eden:piano_bench@1', 'music/piano_bench.json', 1)(0.8);
   assert.deepEqual([bench.hands, bench.feet], [undefined, null], 'a bench is driven by nobody');
+});
+
+// #10758: a boat floats where it is moored, on a course that stands; steered off, on one that goes, and neither says a heading.
+test('#10758: a rowed boat is drawn where the world has it, once it leaves its mooring, and who is in it sits; a balloon\'s rider stands', async () => {
+  const { coursePlaces } = await import('./course-samples.ts');
+  const start = T0 + 2_000_000, home = [16_000_000, -550_000, 166_000_000] as [number, number, number];
+  const goes: CourseAt = (_f, t) => [BigInt(home[0]), BigInt(home[1]), BigInt(home[2] + Math.max(0, Math.round((Number(t) - start) * 1.5))), 0n, 0n, 0n];
+  const boat = { id: 'w.5', kind: 'eden:rowing_boat@1', parent: 'w.0', slot: null, pos: home, rot, at: null, origin: 'e_boat', course: new Uint8Array([4]) };
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, said('eden:rowing_boat@1', 'vehicles/rowing_boat.json'), boat, { ...body, parent: 'w.5', slot: 1 }], removed: [] } } as never);
+  const play = (from: number, to: number) => { for (let n = from; n < to; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, [boat], p.from, p.to) } }); } };
+  play(0, 4); assert.equal(drivenThings().has('e_boat'), false, 'moored: the layer draws it as it lies');
+  play(4, 12); assert.equal(drivenThings().has('e_boat'), true, 'rowed out: where the takes have it');
+  for (const [s, gone] of [[1, 0], [4, 3], [5, 4.5]] as const) {
+    const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
+    assert.deepEqual(f.e_boat.p.map((x) => +x.toFixed(2)), [16, -.55, 166 + gone], `the boat at ${s} s`);
+    const who = f[E], high = (who.state as { seatHeight?: number }).seatHeight;
+    assert.equal(who.activity, 'sit', `seated at ${s} s`); assert.ok(high, 'on a seat');
+    assert.deepEqual([who.p[0], who.p[1] + high!, who.p[2]].map((x) => +x.toFixed(2)), [16, -.16, +(166.1 + gone).toFixed(2)], `at the oars at ${s} s`);
+  }
 });

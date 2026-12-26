@@ -116,7 +116,7 @@ pub const STOPPED_SHORT_MM: u64 = 400;
 /// How near a point another body has taken a walker must stand to be beside that body, mm: within a pace and a body's room
 /// of the point. Its walk is done as near as the crowd allows there, though the never-stuck ladder gave it up (#7115) or
 /// nobody can stand on the point itself (#10036).
-const HELD_BESIDE_MM: u64 = 1_500;
+pub const HELD_BESIDE_MM: u64 = 1_500;
 pub const WALK_AGAIN: u8 = 6;
 /// How near its point another body stands to be named as the one that held a walk off it (A2-4), µm: two rings of the
 /// spot tables (`sim::spots::PITCH`).
@@ -439,6 +439,8 @@ pub struct Bodies {
     shown: BTreeMap<Id, Shown>,
     /// Actual pre-step endpoints of rest-to-motion transitions not yet published. A catch-up may contain several.
     motion_starts: BTreeMap<Id, Vec<(Micros, Pose)>>,
+    /// #11000: the bodies that moved by the drive of their own legs, or over a link they cross, since [`Bodies::stepped`].
+    stepped: BTreeSet<Id>,
     /// The planner thread: route searches and reach distances, off the clock (K18b, #3175).
     planner: Thread,
     /// How long a tick waits for each of the planner's batches: `None` as long as it takes (lockstep, the default),
@@ -845,6 +847,7 @@ impl Bodies {
             climbs: Default::default(),
             shown: BTreeMap::new(),
             motion_starts: BTreeMap::new(),
+            stepped: BTreeSet::new(),
             hearing: Hearing::new(),
             heard: Vec::new(),
             // A test world shortens the wind-down's clocks (seconds: wander, zombie, leg min, leg max, bound).
@@ -3154,10 +3157,11 @@ impl Bodies {
             }
             if let Verdict::No(n) = move_check::check(&ask, &self.seen(world, a.body, &ask)) {
                 // #8933: a sit or a lie on a thing with no free place because nobody can stand at it is said so
-                // (#8794), not told the place is taken.
+                // (#8794), not told the place is taken; nor where the one left is a place taken by name only (#10926).
                 let ground = match &ask {
                     Ask::Sit { thing } | Ask::Lie { thing } if n == "place-taken" => {
-                        self.slots.ground_refused(a.body, *thing, None)
+                        (self.slots.ground_refused(a.body, *thing, None))
+                            .or_else(|| self.slots.only_by_name(*thing))
                     }
                     _ => None,
                 };
@@ -3627,6 +3631,12 @@ impl Bodies {
         self.step_jointly(now, &mut sim::controller::Alone)
     }
 
+    /// The bodies that moved on their own legs since this was last asked (#11000): none of them sits or lies any more
+    /// ([`sim::forms::Forms::stood_by_step`]).
+    pub fn stepped(&mut self) -> BTreeSet<Id> {
+        std::mem::take(&mut self.stepped)
+    }
+
     /// [`Bodies::step`] with `joint`'s crews (#6300): at every tick it catches up, each crew's bodies step together
     /// with what they hold, or stand ([`sim::controller::Controller::step_jointly`]).
     pub fn step_jointly(
@@ -3783,6 +3793,15 @@ impl Bodies {
                     self.motion_starts.remove(&id);
                     continue;
                 };
+                // never one the world or another carries: a passenger, a body stepped aside, a step off a seat
+                let c = &self.runner.controller;
+                if b.linear != Vec3::ZERO
+                    && (c.crossing(id).is_some()
+                        || (!c.carried(id)
+                            && c.input(id).is_some_and(|i| i.velocity != Vec3::ZERO)))
+                {
+                    self.stepped.insert(id);
+                }
                 if b.pose.frame != pose.frame || b.pose.support != pose.support {
                     self.motion_starts.remove(&id);
                 } else if linear == Vec3::ZERO
