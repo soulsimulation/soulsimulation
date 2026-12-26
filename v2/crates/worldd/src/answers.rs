@@ -14097,6 +14097,8 @@ impl Clock {
             && self.engine.as_ref().is_none_or(|e| !e.landing_judged())
             // #9493: an accepted leave that waits for its load is done first, or its time is over (LEAVE_WAITS_MOST).
             && self.leaves_waiting.is_empty()
+            // #10989: what a start found to say of its bodies is written before the world sleeps on.
+            && self.bodies.as_ref().is_none_or(|b| b.wind_log.is_empty())
             && self.bodies.as_ref().is_none_or(Bodies::still)
     }
 
