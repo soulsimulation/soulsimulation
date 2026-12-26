@@ -127,6 +127,7 @@ use replica::encode::{Name, Value};
 use replica::host::{F_SHORT, Progress, Skill};
 use replica::ids::{Id, Minter};
 use replica::intents::{NextStep, Said};
+use replica::kinds::own_moves;
 use replica::moves::Move;
 use replica::pose::Vec3;
 use replica::time::Micros;
@@ -2412,6 +2413,7 @@ impl Forms {
         if let Some(theirs) = anothers(w.tree, &effects, (node, body), &[], noted.leave) {
             return Err(self.theirs(w, body, theirs));
         }
+        let limits = for_own_moves(w, &steps, limits);
         self.open(
             w, body, node, intent, steps, effects, None, limits, now, None, noted,
         )
@@ -2470,6 +2472,7 @@ impl Forms {
             .filter(|d| *d < stages.list.len())
             .unwrap_or(0);
         let steps = stages.list[done].steps.clone();
+        let limits = for_own_moves(w, stages.list.iter().flat_map(|s| &s.steps), limits);
         let long = Long {
             stages,
             at: done,
@@ -5763,15 +5766,40 @@ impl Forms {
             Some(Step::WalkTo { .. }) => ("its walk was not over", limits.walk),
             Some(Step::Sit { .. }) => ("it was not in its place", limits.step_move),
             Some(Step::Rise) => ("it could not get up", limits.step_move),
-            Some(_) => ("its move was not over", limits.step_move),
+            Some(_) => ("its move was not over", limits.of_move()),
         };
         let words = format!("{what} within {} s; next: ask again", time / 1_000_000);
         Some((run, name("deadline-passed"), words, Stated::default()))
     }
 }
 
+/// What a step is given past the length of the movement of a creator's kind it makes.
+const OWN_MARGIN: Micros = 1_000_000;
+
+/// `limits` for a run of `steps`: a step that makes a movement of a creator's kind is given that movement's whole length
+/// and [`OWN_MARGIN`], when that is more than any move is given (#10933).
+fn for_own_moves<'a, G: Geometry, R: Reach>(
+    w: &World<'_, G, R>,
+    steps: impl IntoIterator<Item = &'a Step>,
+    limits: Limits,
+) -> Limits {
+    let longest = (steps.into_iter())
+        .filter_map(|s| match s {
+            Step::Move { name: mv, .. } if own_moves::parts(mv.as_str()).is_some() => {
+                named(w.library, w.tree, mv)
+            }
+            _ => None,
+        })
+        .map(|m| m.phases.iter().map(|p| p.length).sum::<Micros>())
+        .max();
+    Limits {
+        own_move: longest.map_or(0, |l| l.saturating_add(OWN_MARGIN)),
+        ..limits
+    }
+}
+
 /// The longest a run of `steps` takes under `limits`, µs (C20, #3469): each step's own deadline as the runner sets it
-/// (a walk's [`Limits::walk`], a move's or a sit's [`Limits::step_move`]), each pause's length, and two ticks for each
+/// (a walk's [`Limits::walk`], a move's [`Limits::of_move`], a sit's [`Limits::step_move`]), each pause's length, and two ticks for each
 /// step and the run's end, for the wakes that end them. A run the runner leaves running ends by its own name before
 /// then (`deadline-passed`, or its walk's or move's ending).
 pub fn span(steps: &[Step], limits: &Limits) -> Micros {
@@ -5786,8 +5814,9 @@ pub fn span(steps: &[Step], limits: &Limits) -> Micros {
             // A repeated move (a dance for a minute) runs its length and its last move past it.
             Step::Move {
                 repeat: Some(r), ..
-            } => r.saturating_add(limits.step_move),
-            Step::Move { .. } | Step::Sit { .. } | Step::Rise | Step::Settle { .. } => {
+            } => r.saturating_add(limits.of_move()),
+            Step::Move { .. } => limits.of_move(),
+            Step::Sit { .. } | Step::Rise | Step::Settle { .. } => {
                 limits.step_move
             }
             Step::Wait(us) => *us,

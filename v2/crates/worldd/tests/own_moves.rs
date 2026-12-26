@@ -322,6 +322,26 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     drop(process);
 }
 
+/// A movement longer than any of the world's own moves is made to its end, and the act ends well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_movement_of_twelve_seconds_is_made_to_its_end() {
+    let (w, socket, process, scope, mut god) = opened("ownlong", 1).await;
+    let long = raised("[null,[180,90,190]]", "").replace("900000", "11500000");
+    let moves = format!(r#"{{"vigil":{long}}}"#);
+    let kind = god
+        .defines(&w, &board("mine:board", &moves, &step("vigil")))
+        .await;
+    let at = god.places(&w, &kind, 6 * M).await;
+    let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
+    walked(&mut h, &w, 5_600_000);
+    let begun = Instant::now();
+    let got = does(&mut h, "mine:greet", at);
+    println!("after {:?}: {got:?}", begun.elapsed());
+    assert_eq!(got.kind, 1, "kept to its end: {got:?}");
+    assert!(begun.elapsed() >= Duration::from_secs(11));
+    drop(process);
+}
+
 /// An activity of two, `plain`, with `moves` of its own, whose roles each name `mv` and no place: each stays where it
 /// stands.
 fn shared(plain: &str, moves: &str, mv: &str, beat: bool) -> String {
