@@ -26,6 +26,7 @@ import { unreadFormat } from '../stream-format.ts';
 import { ifRead, Moving, roamOf } from './moving.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
 import { gestureEvent } from './move-record.ts';
+import { toldOf, type Told } from './told-record.ts';
 import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
@@ -746,8 +747,10 @@ async function run(stream: URL) {
     let happened: PartRec['happened'] = [];
     try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
     const events = decode(player.events()) as Map<number, unknown>[];
-    const said: SaidRec[] = [], moves: MoveRec[] = [], runEnds: RunEndRec[] = [];
+    const said: SaidRec[] = [], moves: MoveRec[] = [], runEnds: RunEndRec[] = [], told: Told[] = [];
     for (const e of events) {
+      const row = toldOf(e.get(1), e.get(2), e.get(3), num(e.get(4))); // #10941: when things start and end, for the camera
+      if (row) told.push(row);
       if (e.get(1) === SAID_PRIVATELY) {
         const f = e.get(2) as Map<number, unknown>, conv = f.get(1) as IdValue | undefined;
         if (conv) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: 0, reach: 0, ref: `private:${key(conv)}`, words: null,
@@ -773,7 +776,7 @@ async function run(stream: URL) {
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
     try{carryChanges=carryChangesInPart(bytes);}catch(error){carryError=String(error);}
     if (past && unshown) showAll(whole());
-    observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, carryChanges, ...(carryError?{carryError}:{}) }, () => early.after(n, new Set([...removed, ...nodes.map((r) => r.id)])));
+    observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, told, carryChanges, ...(carryError?{carryError}:{}) }, () => early.after(n, new Set([...removed, ...nodes.map((r) => r.id)])));
     shownTo = n;
     return true;
   };
