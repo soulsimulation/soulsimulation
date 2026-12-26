@@ -1,5 +1,6 @@
-// #10941: the worker hands the camera the world's words on starts and ends (`told`). A viewer's page learns nothing by it that the
-// stream did not hand it before, and all else the worker posts is what it posted before the field came, message for message.
+// #10941: the worker hands the camera the world's words on starts and ends (`told`). The page's main thread is given no more about
+// people than the camera needs: nothing of how a private talk began or ended, nor why an offer was over. All else the worker posts
+// is what it posts with this reader taken out.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,14 +12,15 @@ import { pathToFileURL } from 'node:url';
 import { encode } from 'cborg';
 import { PERIOD_US } from './clock.ts';
 import type { PartRec } from './source.ts';
-import { toldOf } from './told-record.ts';
+import { toldOf, ToldRows, type Told, type Wrote } from './told-record.ts';
 
 const id = (n: number): [Uint8Array, number] => [new Uint8Array(16).fill(1), n], key = (n: number) => `${'01'.repeat(16)}.${n}`;
 const F = (o: Record<number, unknown>) => new Map(Object.entries(o).map(([k, v]) => [Number(k), v])), bytes = (s: string) => new TextEncoder().encode(s);
-const WORDS = id(90), ANN = 1, BO = 2, TALK = 30;
+const NOW = Date.now(), WORDS = id(90), ANN = 1, BO = 2, TALK = 30;
 const move = { 1: id(ANN), 2: bytes('souls:wave'), 3: 1, 4: [bytes('souls:hand-left')], 5: id(BO), 6: bytes('souls:argument'), 7: 400_000, 8: [600_000, 900_000] };
 /** A part's events, `[name, node, µs, fields]`, as the world writes them (happenings.test.ts names the Rust code). */
-const EVENTS: [string, number, number, Map<number, unknown>][] = [
+type Ev = [string, number, number, Map<number, unknown>];
+const EVENTS: Ev[] = [
   ['souls:move-started', 0, 100_000, F({ 1: id(BO), 3: [0, 0, 0], 4: id(0), 5: 0, 6: id(ANN) })],
   ['souls:act-deadline', 0, 400_000, F({ 1: id(ANN), 5: 10_600_000 })],
   ['souls:form-started', ANN, 400_000, F({ 1: 7, 2: id(ANN) })],
@@ -46,19 +48,24 @@ export class StreamPlayer {
   query() { return new Uint8Array([0x80]); }
   snapshot() { return new Uint8Array([0x80]); }
   samples() { return '[]'; }
-  events() { return this.n === 1 ? globalThis.__told : new Uint8Array([0x80]); }
+  events() { return globalThis.__told[this.n - 1] ?? new Uint8Array([0x80]); }
   publicHash() { return ''; }
   free() {}
 }
 `);
-registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL(fake).href, shortCircuit: true } : next(s, c)) });
+// the reader taken out, for a worker opened as `?without`
+const none = join(work, 'none.mjs');
+writeFileSync(none, 'export const toldOf = () => null; export class ToldRows { rows() { return []; } }');
+registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: pathToFileURL(fake).href, shortCircuit: true }
+  : s === './told-record.ts' && c.parentURL?.endsWith('?without') ? { url: pathToFileURL(none).href, shortCircuit: true } : next(s, c)) });
 
-/** Every message the worker at `url` posts while it plays two parts, the first with EVENTS. */
-async function posts(url: string): Promise<{ t: string; p?: PartRec }[]> {
+/** Every message the worker opened as `?as` posts while it plays two parts with these events. */
+async function posts(as: string, events: Ev[][]): Promise<{ t: string; p?: PartRec }[]> {
+  const url = new URL(`./worker.ts?${as}`, import.meta.url).href;
   const g = globalThis as unknown as Record<string, unknown>, out: { t: string; p?: PartRec }[] = [];
-  g.__told = encode(EVENTS.map(([name, n, at, fields], i) => F({ 1: name, 2: fields, 3: id(n), 4: at, 5: i })));
+  g.__told = events.map((part) => encode(part.map(([name, n, at, fields], i) => F({ 1: name, 2: fields, 3: id(n), 4: at, 5: i }))));
   const baseline = encode(new Map([[3, new Map([[1, 0]])]])), generation = createHash('sha256').update(baseline).digest('hex'), g0 = `/a/b/c/d/g/${generation}/`;
-  const pointer = JSON.stringify({ newest: 1, newestTo: 2 * PERIOD_US, period: PERIOD_US, anchorWorld: 2 * PERIOD_US, anchorWallMs: Date.now(), header: 'h', baseline: generation, generation });
+  const pointer = JSON.stringify({ newest: 1, newestTo: 2 * PERIOD_US, period: PERIOD_US, anchorWorld: 2 * PERIOD_US, anchorWallMs: NOW, header: 'h', baseline: generation, generation });
   const files: Record<string, BodyInit> = { '/a/b/c/d/pointer': pointer, '/a/headers/h': 'header', [`${g0}baseline`]: baseline, [`${g0}baseline.text`]: encode([]), [`${g0}0`]: '0', [`${g0}1`]: '1', [`${g0}0.text`]: encode([[WORDS, bytes('hello Bo')]]), [`${g0}1.text`]: encode([]) };
   const before = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, self: g.self };
   try {
@@ -73,7 +80,7 @@ async function posts(url: string): Promise<{ t: string; p?: PartRec }[]> {
 }
 
 test('a part has what it had, and `told` beside it; no message comes more, or in another order', async () => {
-  const all = await posts(new URL('./worker.ts?told', import.meta.url).href), parts = all.flatMap((m) => (m.t === 'part' ? [m.p!] : []));
+  const all = await posts('told', [EVENTS]), parts = all.flatMap((m) => (m.t === 'part' ? [m.p!] : []));
   assert.deepEqual(all.map((m) => m.t).filter((t) => t === 'part' || t === 'snapshot' || t === 'error').slice(0, 3), ['snapshot', 'part', 'part']);
   const { told, happened, carryError, ...was } = parts[0]!; // (the stand-in's part files hold no entries: what is read from their bytes says nothing here)
   assert.deepEqual(was, {
@@ -85,6 +92,57 @@ test('a part has what it had, and `told` beside it; no message comes more, or in
   });
   assert.deepEqual(told!.map((e) => e.t), ['walk', 'due', 'act', 'move', 'said', 'private', 'acted', 'walked'], 'in the order they were written, each once');
   assert.deepEqual(parts[1]!.told, []);
+  // the same stream, read by the same worker with the reader taken out
+  const without = await posts('without', [EVENTS]), bare = (l: typeof all) => l.map((m) => (m.p ? { ...m, p: { ...m.p, told: [] } } : m));
+  assert.deepEqual(bare(all), bare(without));
+});
+
+/** A private talk asked for, begun and ended, one asked for in vain, and two offers of a dance: one declined, one never answered. */
+const talk = 'souls:conversation@12', dance = 'souls:dance@34', ASK = 40, LATE = 41, CY = 3;
+const offer = (n: number, at: number, kind: string, asked: number[], until: number): Ev => ['souls:offer', 0, at, F({ 1: id(n), 2: kind, 3: asked.map(id), 4: until, 5: id(ANN) })];
+const PEOPLE: Ev[][] = [[
+  offer(TALK, 111_111, talk, [BO], 60_111_111),
+  ['souls:activity-proposed', 0, 111_112, F({})],
+  ['souls:activity-joined', TALK, 122_222, F({ 1: id(TALK) })],
+  ['souls:activity-started', TALK, 133_333, F({})],
+  ['souls:said-privately', BO, 144_444, F({ 1: id(TALK), 3: [id(ANN)] })],
+  offer(ASK, 200_000, dance, [BO], 20_200_000),
+  ['souls:offer-declined', ASK, 210_000, F({ 1: id(ASK), 2: id(ANN), 3: [id(BO)] })],
+  offer(LATE, 220_000, dance, [CY], 440_000),
+  ['souls:offer-lapsed', LATE, 440_000, F({ 1: id(LATE), 2: id(ANN), 3: [id(CY)] })],
+], [
+  ['souls:activity-left', TALK, 655_555, F({})],
+  ['souls:activity-ended', ANN, 666_666, F({ 1: id(TALK), 2: 'souls:thing-gone' })],
+  offer(TALK + 1, 677_777, talk, [CY], 60_677_777),
+  ['souls:offer-declined', TALK + 1, 688_888, F({ 1: id(TALK + 1), 2: id(ANN), 3: [id(CY)] })],
+]];
+
+test('no message of the worker says when a private talk began or ended, who asked for it, or why an offer was over', async () => {
+  const all = await posts('people', PEOPLE), told = all.flatMap((m) => m.p?.told ?? []);
+  assert.deepEqual(all.filter((m) => m.t === 'error'), []);
+  const said = JSON.stringify(all, (_, v) => (typeof v === 'bigint' ? Number(v) : v));
+  // every time of the talk but its single turn's, the words for an offer's end, and the kind of the talk
+  for (const no of [111_111, 60_111_111, 111_112, 122_222, 133_333, 655_555, 666_666, 677_777, 60_677_777, 688_888, 'souls:conversation', 'declined', 'lapsed', 'thing-gone', key(TALK + 1)]) assert.ok(!said.includes(String(no)), String(no));
+  assert.deepEqual(told, [
+    { t: 'private', at: 144_444, body: key(BO), talk: key(TALK), members: [key(ANN)] },
+    { t: 'offer', at: 200_000, offer: key(ASK), kind: dance, by: key(ANN), asked: [key(BO)], until: 20_200_000, thing: null },
+    { t: 'over', at: 210_000, offer: key(ASK) },
+    { t: 'offer', at: 220_000, offer: key(LATE), kind: dance, by: key(ANN), asked: [key(CY)], until: 440_000, thing: null },
+    { t: 'over', at: 440_000, offer: key(LATE) },
+  ]);
+  assert.deepEqual(all.flatMap((m) => m.p?.said ?? []).map((x) => [x.at, x.length, x.words]), [[144_444, 0, null]], 'the single turn, as before');
+});
+
+test('an offer is over once nobody may still answer; an activity whose kind is not known tells nothing', () => {
+  const at = 5, ask: Wrote = { t: 'offer', at, offer: 'o', kind: dance, by: 'a', asked: ['b', 'c'], until: 90, thing: null, group: true };
+  const no = (who: string): Wrote => ({ t: 'declined', at, offer: 'o', bodies: [who], pair: null }), yes = (until: number | null): Wrote => ({ t: 'joined', at, activity: 'o', offer: 'o', until });
+  const kinds = (wrote: Wrote[], known: Record<string, string> = {}, nodes: { id: string; kind: string; crewMembers?: [] }[] = []) => new ToldRows().rows(wrote, nodes, (n) => known[n]).map((r: Told) => r.t);
+  assert.deepEqual([kinds([ask, no('b')]), kinds([ask, no('b'), no('c')]), kinds([ask, no('b'), yes(null)]), kinds([ask, yes(99)]), kinds([ask, yes(null)])],
+    [['offer'], ['offer', 'over'], ['offer', 'joined', 'over'], ['offer', 'joined'], ['offer', 'joined', 'over']]);
+  const started: Wrote = { t: 'started', at, activity: 'x' }, made: Wrote = { t: 'proposed', at, place: 'g' };
+  assert.deepEqual([kinds([started]), kinds([started], { x: talk }), kinds([started], { x: dance }), kinds([started], {}, [{ id: 'x', kind: talk }])], [[], [], ['started'], []]);
+  const node = (id: string, kind: string) => ({ id, kind, crewMembers: [] as [] });
+  assert.deepEqual([kinds([made]), kinds([made], {}, [node('x', dance)]), kinds([made], {}, [node('x', dance), node('y', talk)])], [[], ['proposed'], []]);
 });
 
 test('of each event only what is named is passed: no words, no length of a private turn, not what stood in the way', () => {

@@ -2,8 +2,8 @@
 // at each), read by the reader the page's worker uses, and fed in half-second parts as the stream gives them.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { toldIn } from '../v2-engine/source/told-record.ts';
-import { KEEP_US, PRIVATE_QUIET_US, TALK_QUIET_US, Happenings, type Happening, type PartLike } from './happenings.ts';
+import { toldIn, ToldRows } from '../v2-engine/source/told-record.ts';
+import { KEEP_US, TALK_QUIET_US, Happenings, type Happening, type PartLike } from './happenings.ts';
 
 const S = 1_000_000, T0 = 1_798_170_000 * S, P = S / 2;
 const scope = new Uint8Array(16).fill(7), id = (n: number) => [scope, n], key = (n: number) => `${'07'.repeat(16)}.${n}`;
@@ -33,12 +33,17 @@ const body = (n: number, more: object = {}) => node(n, 'souls:body@1', { soul: `
 /** An activity's node (replica/src/activity.rs): field 2 its state (1 proposed, 2 started), field 4 its members. */
 const crew = (members: number[], state: 1 | 2, kind = 'souls:dance@ab') => node(ACT, kind, { fields: { 2: state }, crewMembers: members.map((b) => ({ role: 'one', body: key(b), soul: `soul-${b}`, link: `l${b}`, intent: `i${b}` })) });
 
+/** What the page's worker keeps of a stream: one for each `Happenings`. */
+const keeps = new WeakMap<Happenings, { rows: ToldRows; kinds: Map<string, string> }>();
 /** Plays events and node changes in half-second parts, as far as `until` seconds. */
 function play(events: Ev[], until: number, changes: Record<number, Partial<PartLike>> = {}, h = new Happenings(), from = 0): Happenings {
   if (from === 0) h.snapshot({ nodes: [node(ROOT, 'eden:ground@1'), node(BENCH, 'core/bench@1'), body(ANN), body(BO), body(CY)], removed: [] });
+  const keep = keeps.get(h) ?? { rows: new ToldRows(), kinds: new Map<string, string>() }; keeps.set(h, keep);
   for (let t = from; t < until; t += .5) {
     const entries = events.filter(([at]) => t < at && at <= t + .5).map(([at, name, n, f]) => F({ 2: us(at), 6: id(n), 8: [F({ 1: name, 2: F(f) })] }));
-    h.part({ from: us(t), to: us(t) + P, nodes: [], removed: [], ...(changes[t + .5] ?? {}), told: toldIn(entries) });
+    const part = { from: us(t), to: us(t) + P, nodes: [], removed: [], ...(changes[t + .5] ?? {}) };
+    h.part({ ...part, told: toldIn(entries, keep.rows, part.nodes, (n) => keep.kinds.get(n)) });
+    for (const n of part.nodes) keep.kinds.set(n.id, n.kind);
   }
   return h;
 }
@@ -98,6 +103,26 @@ test('sitting goes on after its glide and its run, with no end known, until the 
   assert.deepEqual([only(h, 30.5, 'seat')?.id, h.next(us(30.3), S).filter((n) => n.happening.what === 'seat').map((n) => (n.at - T0) / S)], [s.id, [31.1]]);
 });
 
+test('a sit cut short before it touches the seat leaves no seat open; cut after that, the body sits', () => {
+  // sim/src/slots/mod.rs `cancelled`: before contact (the end of the first phase, moves/sit.diag) the seat is given back, after it the body is left seated
+  const sit = (cut: number, how: 'record' | 'run') => play([run(1, 8, ANN, BENCH), move(1, 8, ANN, 'sit', [1.6, 2], { target: BENCH }),
+    how === 'run' ? ran(cut, 8, ANN, 'souls:left', BENCH) : move(cut, 8, ANN, 'sit', [1.6, 2], { target: BENCH, start: 1, ended: [cut, 'form-ended'] })], 5);
+  for (const how of ['record', 'run'] as const) {
+    assert.deepEqual([only(sit(1.4, how), 5, 'seat'), over(sit(1.4, how), 0, 5, 'seat')], [undefined, [[1.4, how === 'run' ? 'souls:left' : 'form-ended']]]);
+    assert.equal(only(sit(1.8, how), 5, 'seat').target, key(BENCH));
+  }
+  // moving over to another seat, cut: it sits where it sat; a rise cut before it is on its feet: it sits still
+  const h = play([move(1, 8, ANN, 'sit', [1.6, 2], { target: BENCH }), move(4, 9, ANN, 'sit', [4.6, 5], { target: CUP }), ran(4.3, 9, ANN, 'souls:left', CUP)], 5);
+  assert.equal(only(h, 5, 'seat').target, key(BENCH));
+  play([move(6, 10, ANN, 'rise', [6.5, 6.8], { target: BENCH }), move(6.2, 10, ANN, 'rise', [6.5, 6.8], { target: BENCH, start: 6, ended: [6.2, 'form-ended'] })], 8, {}, h, 5);
+  assert.equal(only(h, 8, 'seat').target, key(BENCH));
+});
+
+test('a seat whose thing is taken away is over then: the world writes no rise for it', () => {
+  const h = play([move(1, 8, ANN, 'sit', [1.6, 2], { target: BENCH }), move(1, 9, BO, 'lie', [1.9, 2.5], { target: CUP })], 5, { 4: { removed: [key(BENCH)] } });
+  assert.deepEqual([over(h, 0, 5, 'seat'), h.now(us(5)).map((x) => [x.what, x.who])], [[[4, 'thing-gone']], [['seat', [key(BO)]]]]);
+});
+
 test('a line lasts its true length, and says whom it is said to', () => {
   const h = play([said(1, ANN, 3.5, BO)], 1.5), l = only(h, 1.5, 'line');
   assert.deepEqual([l.who, l.target, l.ends.sure, (l.ends.at! - T0) / S], [[key(ANN)], key(BO), 'known', 4.5]);
@@ -112,42 +137,58 @@ test('a public talk is over eight seconds after its last line ends', () => {
 });
 
 test('a public talk is over when one of two walks off, not when one comes nearer; three talk on', () => {
-  assert.deepEqual(over(play([said(1, ANN, 3, BO), started(5, BO, BENCH)], 8), 0, 8, 'talk'), [[5, 'walked-off']]);
-  assert.deepEqual(over(play([said(1, ANN, 3, BO), started(5, BO, ANN)], 8), 0, 8, 'talk'), []);
-  const h = play([said(1, ANN, 3, BO), said(4, CY, 1, ANN), started(6, BO, BENCH)], 8);
+  // (the world writes a walk's deadline a tick after its start: from it the page knows that there is a way to go)
+  const off = (at: number, to: number) => [started(at, BO, to), due(at + .05, BO, at + 27)];
+  assert.deepEqual(over(play([said(1, ANN, 3, BO), ...off(5, BENCH)], 8), 0, 8, 'talk'), [[5, 'walked-off']]);
+  assert.deepEqual(over(play([said(1, ANN, 3, BO), ...off(5, ANN)], 8), 0, 8, 'talk'), []);
+  const h = play([said(1, ANN, 3, BO), said(4, CY, 1, ANN), ...off(6, BENCH)], 8);
   assert.deepEqual([only(h, 8, 'talk').who, over(h, 0, 8, 'talk')], [[key(ANN), key(CY)], []]);
 });
 
-test('a private talk: who and since when, no line, no length, no guess of its end', () => {
-  // sim/src/speech/mod.rs `private_record`: 1 the activity, 3 its members; no length on purpose
-  const turn = (at: number, b: number): Ev => [at, 'souls:said-privately', b, { 1: id(ACT), 3: [id(ANN), id(BO)] }];
-  const h = play([turn(1, ANN), turn(9, BO)], 10), t = only(h, 10, 'talk');
-  assert.deepEqual({ ...t, id: '' }, { id: '', what: 'talk', name: null, who: [key(BO), key(ANN)], target: null, since: us(1), begun: us(1), ends: { sure: 'open', at: null, by: us(9) + PRIVATE_QUIET_US }, ended: null, private: true });
-  assert.deepEqual([only(h, 10, 'line'), h.next(us(10), 100 * S)], [undefined, []]);
-  // sim/src/activity/mod.rs `ENDED`: 1 the activity, 2 why, at a member's body
-  play([[12, 'souls:activity-ended', ANN, { 1: id(ACT), 2: 'souls:thing-gone' }]], 13, {}, h, 10);
-  assert.deepEqual(over(h, 0, 13, 'talk'), [[12, 'souls:thing-gone']]);
+test('sitting down, lying down or getting up in a talk of two does not end it, though the world writes a move for each', () => {
+  // worldd/src/answers.rs `answer_started`: a sit, a lie and a rise write `move-started` too, and a deadline of one step
+  for (const name of ['sit', 'lie', 'rise']) {
+    const h = play([said(1, ANN, 3, BO), started(5, BO), due(5, BO, 21.4), move(5, 8, BO, name, [5.6, 6], { target: BENCH }), arrived(6, BO)], 8);
+    assert.deepEqual([over(h, 0, 8, 'talk'), only(h, 8, 'talk').who.length, only(h, 8, 'walk')], [[], 2, undefined], name);
+  }
 });
 
-test('an offer: those asked are announced; it ends accepted, declined or lapsed, or by its own time', () => {
+test('a private talk: its single turns and among whom; not when it began or ended, though its node says who is in it', () => {
+  // sim/src/speech/mod.rs `private_record`: 1 the activity, 3 its members; no length on purpose
+  const turn = (at: number, b: number): Ev => [at, 'souls:said-privately', b, { 1: id(ACT), 3: [id(ANN), id(BO)] }];
+  const talk = (members: number[], state: 1 | 2) => ({ nodes: [crew(members, state, 'souls:conversation@12')] }), at = (t: number, name: string, n = ACT): Ev => [t, `souls:activity-${name}`, n, {}];
+  const asks: Ev = [1, 'souls:offer', ROOT, { ...offer(1, ANN, [BO], 61)[3], 2: 'souls:conversation@12' }];
+  const h = play([asks, at(1, 'proposed', ROOT), [2, 'souls:activity-joined', ACT, { 1: id(ACT) }], at(2.5, 'started'), turn(3, ANN), turn(9, BO), at(12, 'left')], 14,
+    { 1: talk([ANN], 1), 2: talk([ANN, BO], 1), 2.5: talk([ANN, BO], 2), 12: talk([ANN], 2), 13: { removed: [key(ACT)] } });
+  assert.deepEqual(h.begun(us(0), us(14)).map((x) => ({ ...x, id: '' })), [[3, ANN, BO], [9, BO, ANN]].map(([t, a, b]) => (
+    { id: '', what: 'turn', name: null, who: [key(a), key(b)], target: null, since: us(t), begun: us(t), ends: { sure: 'known', at: us(t), by: us(t) }, ended: null })));
+  assert.deepEqual([h.now(us(5)), h.announced(us(1.5)), h.next(us(1), 100 * S).map((n) => n.happening.what)], [[], [], ['turn', 'turn', 'turn', 'turn']]);
+  const s = new Happenings(); s.snapshot({ nodes: [body(ANN), body(BO), crew([ANN, BO], 2, 'souls:conversation@12')], removed: [] });
+  assert.deepEqual(s.now(us(0)), []);
+});
+
+test('an offer: those asked are announced; then it is over, and not why: taken, declined, never answered', () => {
   const ask = offer(1, ANN, [BO], 21), h = play([ask], 3);
   assert.deepEqual(h.announced(us(3)).map((a) => [a.what, a.who, a.of.name, a.of.who, (a.of.ends.by! - T0) / S]), [['offer', [key(BO)], 'handshake', [key(ANN)], 21]]);
-  assert.deepEqual(over(play([ask, [4, 'souls:activity-joined', ACT, { 1: id(ACT) }]], 5), 0, 5, 'offer'), [[4, 'accepted']]);
-  assert.deepEqual(over(play([ask, [4, 'souls:offer-declined', ACT, { 1: id(ACT), 2: id(ANN), 3: [id(BO)] }]], 5), 0, 5, 'offer'), [[4, 'declined']]);
-  assert.deepEqual(over(play([ask, [21, 'souls:offer-lapsed', ACT, { 1: id(ACT), 2: id(ANN), 3: [id(BO)] }]], 22), 0, 22, 'offer'), [[21, 'lapsed']]);
-  assert.deepEqual(over(play([ask], 22), 0, 22, 'offer'), [[21, 'lapsed']]);
+  assert.deepEqual(over(play([ask, [4, 'souls:activity-joined', ACT, { 1: id(ACT) }]], 5), 0, 5, 'offer'), [[4, 'over']]);
+  assert.deepEqual(over(play([ask, [4, 'souls:offer-declined', ACT, { 1: id(ACT), 2: id(ANN), 3: [id(BO)] }]], 5), 0, 5, 'offer'), [[4, 'over']]);
+  assert.deepEqual(over(play([ask, [21, 'souls:offer-lapsed', ACT, { 1: id(ACT), 2: id(ANN), 3: [id(BO)] }]], 22), 0, 22, 'offer'), [[21, 'over']]);
+  assert.deepEqual(over(play([ask], 22), 0, 22, 'offer'), [[21, 'over']]);
+  assert.deepEqual(over(play([ask], 5, { 4: { removed: [key(ANN)] } }), 0, 5, 'offer'), [[4, 'over']], 'one who asked and left');
+  const two = play([offer(1, ANN, [BO, CY], 21), [4, 'souls:offer-declined', ACT, { 1: id(ACT), 3: [id(BO)] }]], 5);
+  assert.deepEqual(h.announced(us(3)).length && two.announced(us(5)).map((a) => a.who), [[key(BO), key(CY)]], 'open while one may still answer, and not who said no');
 });
 
 test("a group's offer stays open for the rest as each accept says, and closes with the last", () => {
   const ask = offer(1, ANN, [BO, CY], 21, { 7: 20 * S, 8: us(101) }), h = play([ask, [4, 'souls:activity-joined', ACT, { 1: id(ACT), 2: us(24) }]], 5, { 1: { nodes: [crew([ANN], 1)] }, 4: { nodes: [crew([ANN, BO], 1)] } });
   assert.deepEqual(h.announced(us(5)).map((a) => [a.what, a.who, (a.of.ends.by! - T0) / S]), [['offer', [key(CY)], 24]]);
   play([[6, 'souls:activity-joined', ACT, { 1: id(ACT) }]], 7, { 6: { nodes: [crew([ANN, BO, CY], 1)] } }, h, 5);
-  assert.deepEqual([over(h, 0, 7, 'offer'), only(h, 7, 'activity').who.length], [[[6, 'accepted']], 3]);
+  assert.deepEqual([over(h, 0, 7, 'offer'), only(h, 7, 'activity').who.length], [[[6, 'over']], 3]);
 });
 
 test('a thing given: the offer names it, the give is one moment with its two bodies', () => {
   const h = play([offer(1, ANN, [BO], 21, { 6: id(CUP) }), [5, 'souls:given', ROOT, { 1: id(ACT), 2: id(CUP), 3: id(ANN), 4: id(BO) }]], 6);
-  assert.deepEqual([over(h, 0, 6, 'offer'), over(h, 0, 6, 'give')], [[[5, 'accepted']], [[5, 'done']]]);
+  assert.deepEqual([over(h, 0, 6, 'offer'), over(h, 0, 6, 'give')], [[[5, 'over']], [[5, 'done']]]);
   const [g] = h.begun(us(4), us(6)); assert.deepEqual([g.what, g.who, g.target], ['give', [key(ANN), key(BO)], key(CUP)]);
 });
 
@@ -171,7 +212,7 @@ test('an activity that ends by itself says why: its thing went, nobody started i
 
 test('one who goes from the world ends all it did', () => {
   const h = play([started(1, ANN, BO), said(1, ANN, 3, BO), offer(1, ANN, [CY], 21)], 4, { 2: { removed: [key(ANN)] } });
-  assert.deepEqual([h.now(us(3)), h.over(us(0), us(4)).map((o) => [o.happening.what, o.how])], [[], [['walk', 'gone'], ['line', 'gone'], ['talk', 'gone'], ['offer', 'gone']]]);
+  assert.deepEqual([h.now(us(3)), h.over(us(0), us(4)).map((o) => [o.happening.what, o.how])], [[], [['walk', 'gone'], ['line', 'gone'], ['talk', 'gone'], ['offer', 'over']]]);
 });
 
 test('a page that opens in the middle knows who uses what and who is together, since before it looked', () => {
@@ -179,6 +220,19 @@ test('a page that opens in the middle knows who uses what and who is together, s
   assert.deepEqual(h.now(us(0)).map((x) => [x.what, x.who, x.target, x.since]), [['activity', [key(ANN), key(BO)], key(ROOT), null], ['act', [key(ANN)], key(BENCH), null]]);
   play([ran(3, 5, ANN, 'souls:left', BENCH)], 4, {}, h, .5);
   assert.deepEqual(over(h, 0, 4, 'act'), [[3, 'souls:left']]);
+});
+
+test('an act the first picture shows already and the part after it tells of is one act; a new act replaces the last', () => {
+  // where little happens the newest part is hours old: the first picture is the world after it, and then it is played
+  const h = new Happenings(); h.snapshot({ nodes: [body(ANN, { links: [['souls:reserves', key(BENCH)]] })], removed: [] });
+  play([due(1, ANN, 30), run(1, 5, ANN, BENCH)], 1.5, {}, h, .5);
+  const a = only(h, 1.5, 'act');
+  assert.deepEqual([a.since, a.target, a.ends.by, over(h, 0, 2, 'act')], [us(1), key(BENCH), us(30), []]);
+  play([ran(3, 5, ANN, 'souls:done', BENCH)], 4, {}, h, 1.5);
+  assert.deepEqual([only(h, 4, 'act'), over(h, 0, 4, 'act')], [undefined, [[3, 'souls:done']]]);
+  // one whose end never came does not stay beside the next
+  const g = play([run(1, 5, ANN, BENCH), run(3, 6, ANN, CUP)], 4);
+  assert.deepEqual([only(g, 4, 'act').target, over(g, 0, 4, 'act')], [key(CUP), [[3, 'replaced']]]);
 });
 
 test('the whole picture shown again keeps what it still shows, and ends the walks it passed over', () => {
