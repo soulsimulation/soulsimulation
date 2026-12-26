@@ -404,8 +404,9 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'pick-up': case 'put-down': { const k = Math.sin(Math.PI * Math.min(1, since / 1.5));
       f.lean = 0.9 * S(k); f.hands = [null, [0.25 + 0.25 * k, 0.04, -0.6 - 0.55 * k]]; f.look = 0.5 * k; return f; }
     case 'operate': { const k = S(Math.min(1, since / .55)); f.hands = [null, [.6 * k, -.18, -.3 * k]]; f.lean = .12 * k; f.look = .08; return f; }
-    case 'wave': { const s = Math.sin(t * 7) * 0.12;
-      f.hands = [null, [0.12, 0.28 + s, 0.42]]; return f; }
+    // the mirror of the rigs' own Wave clip, which waves the other arm: the forearm upright over a level upper arm, an open hand;
+    // it swings by the wave's own time (wave-blend.ts), no phase of the person's on top
+    case 'wave': f.hands = [null, [0.03, 0.2 - 0.09 * Math.sin(seconds * 7), 0.37]]; f.curl = [0, 0]; return f;
     // together/1 gestures (ACTIVITIES-v1 §6a): Core faces the body to the partner/target; the arms do the rest
     case 'nod': f.hands = null; f.look = 0.28 * Math.max(0, Math.sin(t * 6)); return f;
     case 'shake-head': f.hands = null; f.side = 0.05 * Math.sin(t * 9); f.look = 0.05; return f;

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { HumanoidKit } from '../../apps/web/src/humanoid/compose.ts';
+import { appearanceFromSeed } from '../../apps/web/src/humanoid/look-seeded.ts';
 import { V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
 import { seededLooksReady } from '../../apps/web/src/v2-engine/take-bodies.ts';
 import { CHARACTER_WIRE } from '../../mars/viewer/app/engine-view/character-wire.ts';
@@ -7,16 +9,17 @@ import { setHumanGround } from '../../mars/viewer/app/engine-view/humans.ts';
 import { templateFromGltf } from '../../mars/viewer/app/engine-view/people.ts';
 import { RecordedGaitContinuity } from '../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../mars/viewer/app/engine-view/take-replay.ts';
-const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 500_000, AT = T0 + 6_000_000, L = 1_200_000;
+const Q = 2 ** 30, T0 = 1_000_000_000_000, PART = 600_000, AT = T0 + 2_700_000, L = 1_200_000;
 const SEAT = 'fixture:seat@1', CUP = 'fixture:cup@1', BODY = 'souls:humanoid@1', enc = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 const family = { kind: BODY, resources: [{ name: 'souls:hand-left', class: 2, slot: 1 }, { name: 'souls:hand-right', class: 2, slot: 2 }] };
 const facing = (deg: number) => { const a = deg * Math.PI / 180; return [Math.round(Math.cos(a / 2) * Q), 0, Math.round(-Math.sin(a / 2) * Q), 0]; };
-type B = { x: number; z: number; to: number; size?: string; seated?: boolean; holds?: 1 | 2; moves?: [string, number, number, (1 | 2)?, number?][]; walk?: [number, number, number] };
+type B = { x: number; z: number; to: number; size?: string; look?: number; seated?: boolean; holds?: 1 | 2; moves?: [string, number, number, (1 | 2)?, number?][]; walk?: [number, number, number] };
 export type Scene = { bodies: B[]; camera: [number, number, number, number, number, number, number]; from: number; until: number };
-let templates: any[] = [];
+let templates: any[] = []; const looks = new Map<string, any>();
 export async function load() {
   await seededLooksReady(); setHumanGround(() => 0); const loader = new GLTFLoader();
   templates = await Promise.all(Object.keys(CHARACTER_WIRE).map(async (name) => { const w = (CHARACTER_WIRE as any)[name], m: any = await loader.loadAsync('/rig/' + w.mesh); m.animations = (await loader.loadAsync('/rig/' + w.clips)).animations; return templateFromGltf(name, m); }));
+  const kit = new HumanoidKit(loader, '/humanoid/'); for (let i = 0; i < 10; i++) looks.set('look' + i, await kit.template(appearanceFromSeed(i * 7919 + 3) as never));
 }
 export function stage(renderer: THREE.WebGLRenderer, s: Scene, w: number, h: number) {
   const b = new V2Bridge({ rulesVersion: 'film/1' }), node = (id: string, parent: string | null, kind: string, pos: number[], extra = {}) => ({ id, parent, kind, pos, slot: null, rot: [Q, 0, 0, 0], at: null, ...extra });
@@ -34,7 +37,8 @@ export function stage(renderer: THREE.WebGLRenderer, s: Scene, w: number, h: num
     b.receive({ t: 'part', p: { number: n, from, to: from + PART, removed: [], samples, moves: moves.filter((m) => m.start >= from && m.start < from + PART), runEnds: [], nodes: [], carryChanges: [] } } as never); }
   const chunks = (b as any).view.takes.chunks.slice().sort((x: any, y: any) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity(), takes = chunks.map((c: any) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) }));
   const picture = () => { const object = new THREE.Mesh(new THREE.CylinderGeometry(.035, .03, .09, 16), new THREE.MeshStandardMaterial({ color: '#b8452e' })); object.geometry.translate(0, .045, 0); return { object, grip: [0, .04, 0], bounds: { min: [-.04, 0, -.04], max: [.04, .09, .04] }, dispose() {} }; };
-  const people = new TakePeople(takes[0].take, { heldPicture: picture as never }); people.setTemplates(templates);
+  const people = new TakePeople(takes[0].take, { heldPicture: picture as never }); people.setTemplates(templates); people.setBodyTemplates(looks);
+  const humans = (people as any).humans, setFrame = humans.setFrame.bind(humans); humans.setFrame = (all: any[], ...more: any[]) => setFrame(all.map((p) => { const i = ids.findIndex((id) => p.id === id || p.id.endsWith(id)), look = s.bodies[i]?.look; return look === undefined ? p : { ...p, bodyModel: 'look' + look }; }), ...more);
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#b9d2e6'); scene.fog = new THREE.Fog('#b9d2e6', 30, 90);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#cfae7c' })); ground.receiveShadow = true; scene.add(ground, new THREE.HemisphereLight('#dfeaf5', '#a88a60', 1.6), people.group);
   const sun = new THREE.DirectionalLight('#fff3dd', 2.4); sun.position.set(6, 9, 5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, far: 40 }); scene.add(sun);

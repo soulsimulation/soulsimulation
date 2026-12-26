@@ -13,6 +13,7 @@ import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
 import { HumanViews, setHumanGround } from '../../../../mars/viewer/app/engine-view/humans.ts';
 import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import type { Arm } from '../../../../mars/viewer/app/engine-view/rig.ts';
 import { RecordedGaitContinuity } from '../../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
 import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 
@@ -62,7 +63,16 @@ function plain<T extends object>({ bodyModel: _, ...p }: T & { bodyModel?: unkno
   if (o.seatGlide?.startSample) o.seatGlide = { ...o.seatGlide, startSample: plain(o.seatGlide.startSample) };
   return p as T;
 }
-type Frame = { s: number; activity: string; hand: 'left' | 'right'; lift: number; aside: number; palms: THREE.Vector3[] };
+type Frame = { s: number; activity: string; hand: 'left' | 'right'; lift: number; aside: number; palms: THREE.Vector3[]; /** how each hand is turned, in the world */ turned: THREE.Quaternion[]; /** of the raised arm */ shape: Shape };
+/** An arm in the body's own axes (ahead, out to its own side, up), from its shoulder: where the palm and the elbow are, where the palm
+ *  faces, and how far its middle finger is bent from the line of the hand, degrees. */
+type Shape = { palm: THREE.Vector3; elbow: THREE.Vector3; faces: THREE.Vector3; bent: number };
+function shapeOf(a: Arm, body: THREE.Quaternion): Shape {
+  const own = body.clone().invert(), out = (v: THREE.Vector3) => { v.applyQuaternion(own); v.z *= -a.side; return v; }, at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+  const from = at(a.upper), wrist = at(a.hand), knuckle = at(a.fingers[5]), tip = at(a.fingers[7]);
+  return { palm: out(a.hand.localToWorld(a.palmLocal.clone()).sub(from)), elbow: out(at(a.lower).sub(from)), faces: out(new THREE.Vector3().crossVectors(a.curlAxis!, a.palmLocal).normalize().applyQuaternion(a.hand.getWorldQuaternion(new THREE.Quaternion()))),
+    bent: tip.sub(knuckle).angleTo(knuckle.clone().sub(wrist)) * 180 / Math.PI };
+}
 /** Every picture from 0.6 s before the wave to 2.4 s after it began, `phase` s into the idle turns. `opens`: the page opens this long
  *  after the wave began, µs, and has nothing of the world's record from before the half second it opens in. */
 function play(tpl: Awaited<ReturnType<typeof template>>, w: Wave, phase = 0, opens?: number): Frame[] {
@@ -83,8 +93,10 @@ function play(tpl: Awaited<ReturnType<typeof template>>, w: Wave, phase = 0, ope
       const [id, bones] = Object.entries(views.bones())[0], root = views.bodyObject(id)!, arms = (bones as unknown as { arms: { side: 'left' | 'right'; palm: [number, number, number] }[] }).arms;
       root.updateMatrixWorld(true);
       const head = root.getObjectByName('Head')!.getWorldPosition(new THREE.Vector3()), palms = arms.map((a) => new THREE.Vector3(...a.palm)), up = palms.map((p) => p.y).indexOf(Math.max(...palms.map((p) => p.y)));
+      const rigged = (views as unknown as { views: Map<string, { arms: Arm[] }> }).views.get(id)!.arms;
       const across = new THREE.Vector3(0, 0, 1).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
-      out.push({ s: (t - at) / 1e6, activity: people.frame!.entities[id].activity!, hand: arms[up].side, lift: palms[up].y - head.y, aside: palms[up].clone().sub(head).dot(across), palms: palms.map((p) => p.clone().sub(root.position)) });
+      out.push({ s: (t - at) / 1e6, activity: people.frame!.entities[id].activity!, hand: arms[up].side, lift: palms[up].y - head.y, aside: palms[up].clone().sub(head).dot(across), palms: palms.map((p) => p.clone().sub(root.position)), turned: rigged.map((a) => a.hand.getWorldQuaternion(new THREE.Quaternion())),
+        shape: shapeOf(rigged[up], root.getWorldQuaternion(new THREE.Quaternion())) });
     }
   } finally { people.dispose(); }
   return out.slice(4); // (a held thing's picture is made from the second frame on)
@@ -92,6 +104,9 @@ function play(tpl: Awaited<ReturnType<typeof template>>, w: Wave, phase = 0, ope
 /** The farthest a hand goes in one picture, m: a hand raised a metre in half a second goes 0.09 at its fastest; a jump is 0.7 and more. */
 const ONE_FRAME = 0.13;
 const farthest = (f: Frame[]) => Math.max(...f.slice(1).flatMap((x, i) => x.palms.map((p, k) => p.distanceTo(f[i].palms[k]))));
+/** The most a hand turns in one picture, degrees: a clap that ends in a cheer turns it by 24; an arm that folds up and flips over, by 70 to 150. */
+const ONE_TURN = 40;
+const quickest = (f: Frame[]) => Math.max(...f.slice(1).flatMap((x, i) => x.turned.map((q, k) => q.angleTo(f[i].turned[k]) * 180 / Math.PI)));
 /** While the hand is up: from half a second in until the act ends. */
 const up = (f: Frame[]) => f.filter((x) => x.s >= 0.5 && x.s <= LASTS / 1e6 - 0.01);
 const swing = (f: Frame[]) => { const a = up(f).map((x) => x.aside); return Math.max(...a) - Math.min(...a); };
@@ -108,8 +123,18 @@ test('#11159: a wave of the library\'s length: the hand is over the head from ha
           assert(up(f).every((x) => x.hand === (hand === 1 ? 'left' : 'right')), 'on the hand the world names');
           assert(swing(f) > 0.1, `it swings ${(swing(f) * 100).toFixed(0)} cm from side to side`);
           assert(farthest(f) < ONE_FRAME, `no hand jumps: ${(farthest(f) * 100).toFixed(1)} cm in one picture`);
+          assert(quickest(f) < ONE_TURN, `no hand flips: ${quickest(f).toFixed(0)} degrees in one picture`);
+          for (const { s, shape } of up(f)) {
+            assert(shape.faces.x > 0.85, `at ${s.toFixed(2)} s the palm faces ${shape.faces.toArray().map((x) => x.toFixed(2))}, not ahead`);
+            assert(shape.bent < 30, `at ${s.toFixed(2)} s the fingers are bent by ${shape.bent.toFixed(0)} degrees`);
+          }
           assert(f.at(-1)!.lift < 0.1 || phase === 0, 'and it is down again half a second after');
         }
+      });
+      await t.test(`${name}: the right hand waves as the left one does, on its own side`, () => {
+        const left = up(play(tpl, { hand: 1 }, 5)), right = up(play(tpl, { hand: 2 }, 5)), mean = (f: Frame[], part: 'palm' | 'elbow') => f.reduce((m, x) => m.add(x.shape[part]), new THREE.Vector3()).divideScalar(f.length);
+        for (const part of ['palm', 'elbow'] as const) assert(mean(left, part).distanceTo(mean(right, part)) < 0.08, `the ${part}: ${mean(left, part).toArray().map((x) => x.toFixed(2))} and ${mean(right, part).toArray().map((x) => x.toFixed(2))}`);
+        assert(Math.abs(swing(left) - swing(right)) < 0.05, `it swings ${(swing(left) * 100).toFixed(0)} and ${(swing(right) * 100).toFixed(0)} cm`);
       });
       await t.test(`${name}: whenever the wave begins, it swings the same`, () => {
         for (const hand of [1, 2] as const) {
@@ -122,6 +147,7 @@ test('#11159: a wave of the library\'s length: the hand is over the head from ha
           const f = play(tpl, { hand, next }, phase);
           assert.equal(f.find((x) => x.s > LASTS / 1e6 + 0.1)!.activity, next);
           assert(farthest(f) < ONE_FRAME, `${hand}, then ${next}: ${(farthest(f) * 100).toFixed(1)} cm in one picture`);
+          assert(quickest(f) < ONE_TURN, `${hand}, then ${next}: the hand turns by ${quickest(f).toFixed(0)} degrees in one picture`);
         }
       });
     }

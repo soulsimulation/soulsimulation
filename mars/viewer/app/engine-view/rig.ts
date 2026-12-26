@@ -189,6 +189,35 @@ export function turn(bone: THREE.Object3D, axis: THREE.Vector3, angle: number, b
   applyWorld(bone, _qs.setFromAxisAngle(axis, angle), below);
 }
 
+/**
+ * #11159: the palm turned by `w` toward the world direction `to` about the forearm, as an arm does it: half in the forearm, half
+ * at the wrist, which stays where it is. A forearm that points along `to` leaves the palm as it is.
+ */
+export function palmToward(arm: Arm, to: THREE.Vector3, w: number) {
+  if (w <= 0 || !arm.curlAxis) return;
+  const along = arm.hand.getWorldPosition(V()).sub(arm.lower.getWorldPosition(V())).normalize();
+  const palm = V().crossVectors(arm.curlAxis, arm.palmLocal).applyQuaternion(arm.hand.getWorldQuaternion(new THREE.Quaternion())).projectOnPlane(along), goal = V().copy(to).projectOnPlane(along);
+  if (palm.lengthSq() < 1e-8 || goal.lengthSq() < 0.04) return;
+  // the less the forearm stands across `to`, the less there is to turn to: nothing where it points along it
+  const angle = Math.atan2(V().crossVectors(palm, goal).dot(along), palm.dot(goal)) * w * smooth((goal.length() - 0.2) / 0.5) * 0.5;
+  turn(arm.lower, along, angle); turn(arm.hand, along, angle);
+}
+
+/**
+ * #11159: where a palm is at share `k` of its way from `from` to `to`, by its shoulder: the straight line; but where that line
+ * would pass close by the shoulder (a hand held up goes down to hang) the arm would fold up and flip over, so the hand goes
+ * around, by the side the arm is on (`out`, a unit vector), as far from the shoulder as it is at either end.
+ */
+export function palmWay(from: THREE.Vector3, to: THREE.Vector3, shoulder: THREE.Vector3, out: THREE.Vector3, k: number): THREE.Vector3 {
+  const line = V().copy(from).lerp(to, k), a = V().subVectors(from, shoulder), b = V().subVectors(to, shoulder), la = a.length(), lb = b.length(), chord = V().subVectors(b, a);
+  const near = V().copy(a).addScaledVector(chord, clamp01(-a.dot(chord) / Math.max(1e-9, chord.lengthSq()))).length(), around = 1 - smooth((near - 0.15) / 0.15);
+  if (around <= 0 || la < 1e-3 || lb < 1e-3) return line;
+  a.divideScalar(la); b.divideScalar(lb);
+  const mid = V().addVectors(a, b).addScaledVector(out, 0.5).normalize();
+  const way = a.multiplyScalar((1 - k) * (1 - k)).addScaledVector(mid, 2 * k * (1 - k)).addScaledVector(b, k * k).normalize();
+  return line.lerp(way.multiplyScalar(la + (lb - la) * k).add(shoulder), around);
+}
+
 /** Set `bone`'s world rotation (its parent stays). */
 export function setWorldQuat(bone: THREE.Object3D, q: THREE.Quaternion) {
   bone.parent!.getWorldQuaternion(_qp);
