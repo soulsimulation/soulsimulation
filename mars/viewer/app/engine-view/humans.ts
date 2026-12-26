@@ -2041,6 +2041,7 @@ export class HumanViews {
       const armW=(i:number)=>cf&&cm?(armSide(v,i)===cm.hand?1:cm.stage==='wash'?cf.left:weight):wf?(armSide(v,i)==='left'?wf.left:1):transferOwns&&armSide(v,i)===v.transfer!.hand?tw!:actSide&&armSide(v,i)===actSide?actW!:weight;
       h.userData.wateringTilt=wf?.tilt??0;h.userData.wateringFlow=wf?.flow??0;h.userData.wateringYaw=wf?.yaw??0;
       const armBase=v.arms.some((_,i)=>armW(i)<1)?v.arms.flatMap((arm,i)=>[...(arm.shoulder?[arm.shoulder]:[]),arm.upper,arm.lower,arm.hand].map(o=>({o,w:armW(i)}))).map(({o,w})=>({o,w,q:o.quaternion.clone(),p:o.position.clone()})):[];
+      if (sitW > 0 && v.rounds) leanToHold(v, targets, sitW * (v.carryWeight ?? 1));
       const k = reachTo(v, targets, pz.rise > 0, BODY_MODEL.maxExtension, undefined, pa, v.carryWeight===undefined?1:HELD_REACH);
       v.arms.forEach((arm, i) => {
         if (!targets[i] && sitW > 0 && !seatHands) handOnThigh(v, i, sitW);
@@ -3679,6 +3680,31 @@ function leanOver(v: View, bend: number, aside: number, down: number, leans: rea
   v.arms.forEach((_, i) => { const k = reaches(armSide(v, i)); if (k < 1) dangle(v, bend, v.arms.map((_, j) => i === j ? 0 : 1), 0, 1 - k); });
   v.rig.holder.updateMatrixWorld(true);
 }
+
+/** #11076: how far whoever sits leans forward at most for what they hold there, rad. */
+const HOLD_LEAN = .7;
+/** #11076: whoever sits and holds something round beyond their arms (a bicycle's bar) leans forward from the hips as far as it
+ *  takes for both hands to be on it, by share `k`, the head kept up; within reach nobody leans. The legs stay. */
+function leanToHold(v: View, targets: readonly (THREE.Vector3 | null)[], k: number) {
+  const sp = v.spine; if (!sp || k <= 0) return;
+  const pivot = (sp.hips ?? sp.abdomen).getWorldPosition(V()), lens = v.arms.map(armLen); let bent = 0;
+  for (let n = 0; n < 6; n++) {
+    let by = 0;
+    v.arms.forEach((arm, i) => { const t = targets[i]; if (!t || !v.rounds![armSide(v, i)]) return;
+      const s = arm.upper.getWorldPosition(V()), to = V().copy(t).sub(s), far = to.length() - lens[i] * HOLD_REACH; if (far <= 0) return;
+      // how much nearer the shoulder comes for each radian: its way about the hips, along the line to the hand
+      const nearer = V().copy(_fwd).multiplyScalar(s.y - pivot.y).addScaledVector(UP, -V().copy(s).sub(pivot).dot(_fwd)).dot(to.normalize());
+      if (nearer > .05) by = Math.max(by, far / nearer); });
+    by = Math.min(by, HOLD_LEAN - bent); if (by < .002) break;
+    bendTorso(sp, by); bent += by;
+  }
+  if (!bent) return;
+  if (k < 1) bendTorso(sp, bent * (k - 1));
+  if (sp.head) turn(sp.head, V().crossVectors(UP, _fwd).normalize(), -bent * k * .8);
+  v.rig.holder.updateMatrixWorld(true);
+}
+/** #11076: how much of its length an arm that holds something round is stretched at most. */
+const HOLD_REACH = .93;
 
 /** #8856: a head that a lean has pitched by `pitch` and turned to the right by `turned` looks at the thing reached for, as far as a neck turns, by share `k`. */
 function lookAtReach(v: View, at: readonly [number, number, number], pitch: number, turned: number, k: number) {
