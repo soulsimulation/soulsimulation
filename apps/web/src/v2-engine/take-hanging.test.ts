@@ -32,7 +32,7 @@ function drawn(entry: { looks: { shape: object } }) {
   const args = parseKitArgs({ shapes: shapeInMetres(entry.looks.shape).shapes, round: 0 }); assert.ok(args.success);
   const obj = buildKit(args.data, { materials: lib, tint: (_k, f) => f }); obj.updateMatrixWorld(true); hangRoles(obj, 'e_thing');
   const v = () => new THREE.Vector3(), m = () => new THREE.Matrix4();
-  const layer = Object.assign(Object.create(WorldEntityLayer.prototype) as object, { carriers: new Map([['e_thing', null]]), drawn: new Map([['e_thing', { obj }]]), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
+  const layer = Object.assign(Object.create(WorldEntityLayer.prototype) as object, { carriers: new Map([['e_thing', null]]), drawn: new Map([['e_thing', { obj }]]), thingInv: m(), seatPoint: v(), invMove: m(), partRest: m(), partMove: m(), partBox: new THREE.Box3(), restPos: v(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: v() }) as unknown as WorldEntityLayer;
   return { obj, layer, hung: obj.children.filter((o) => o.userData.role === 'hang') };
 }
 /** What the takes have of bodies that sit down (at s) and get up again (at s) in a place each, contact half a second later; `more`: what else
