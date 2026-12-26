@@ -13,7 +13,7 @@ rustc --edition 2024 --crate-type cdylib --crate-name "$name" --target wasm32-un
   --emit=link="$built/module" --emit=dep-info="$built/read" rule.rs
 # The compiler's own list of what it read. A reader reads rule.rs, so nothing may come from elsewhere: another file
 # (include!, include_str!, mod) or the environment (env!).
-read=$(grep -E '^# env-dep:|^[^#].*:$' "$built/read" | sort -u)
+read=$(grep -E '^# env-dep:|:$' "$built/read" | sort -u)
 if [ "$read" != rule.rs: ]; then
   echo "v2/addons/$1/rule.rs takes in more than itself (another file, or the environment). An add-on is its rule.rs alone: no module is built." >&2
   exit 1
