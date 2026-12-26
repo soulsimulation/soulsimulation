@@ -111,6 +111,23 @@ export class EntityInstancer {
     pool.meshes[0].getMatrixAt(at(pool, 0, i), out); out.multiply(tmp.copy(pool.parts[0].local).invert());
     return true;
   }
+  /** The thing drawn as copy `place` of one of these meshes (what a ray's hit on it names) and the box round all its parts,
+   *  or null. */
+  copyAt(mesh: THREE.Object3D, place: number): { id: string; box: THREE.Box3 } | null {
+    for (const pool of this.pools.values()) {
+      const k = pool.meshes.indexOf(mesh as THREE.InstancedMesh); if (k < 0) continue;
+      for (const [id, slot] of pool.slots) if (at(pool, k, slot) === place) {
+        const box = new THREE.Box3(), part = new THREE.Box3();
+        pool.meshes.forEach((m, i) => {
+          if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+          m.getMatrixAt(at(pool, i, slot), tmp); box.union(part.copy(m.geometry.boundingBox!).applyMatrix4(tmp.premultiply(m.matrixWorld)));
+        });
+        return { id, box };
+      }
+      return null;
+    }
+    return null;
+  }
   /** Draw calls this instancer adds (one per part per non-empty pool). */
   get draws() { let n = 0; for (const p of this.pools.values()) if (p.slots.size) n += p.parts.length; return n; }
   get instances() { let n = 0; for (const p of this.pools.values()) n += p.slots.size; return n; }
