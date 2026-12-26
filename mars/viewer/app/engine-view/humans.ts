@@ -2445,7 +2445,7 @@ export class HumanViews {
     if(!heldArmBlocked&&(canonicalArmFree||afterReach||!act?.lying&&!inClip&&(!clipBody||lib.cur!.pick.body==='stand')&&v.heldArmOrigin?.hands.every(hand=>handFree(hand)||!works(hand)))&&v.heldArmOrigin){this.blendHeldArmOrigin(v,v.heldArmOrigin,tSec,sourcePose);faces();}
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
-    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined);});
+    if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined,r.age);});
     // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
     if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     this.drawHeld(v);
@@ -3887,6 +3887,9 @@ function reachFrame(seconds: number, id: string, ages: { [hand in 'left' | 'righ
 
 /** #8653: seconds into a reach at which the hand is at the place and goes out no further (activity-poses.ts `reach`). */
 export const REACH_TURN = 0.5;
+/** #11242: seconds into a reach at which the world has the thing go into the hand or out of it, and how long the fingers take to close
+ *  round it after that, or to open before (a listed stand-in: the world says the moment, not how a hand grasps). */
+const REACH_AT = 0.4, GRASP = 0.12;
 /** #8653: the fingers opened by `w` toward the way the palm points, each joint about the axis its finger bends about. */
 function openFingers(arm: Arm, w: number) {
   if (!arm.curlAxis || arm.fingers.length < 16) return;
@@ -3911,7 +3914,7 @@ const REACH_UP = 0.2, REACH_RISE = 0.17, REACH_DOWN = 0.5, REACH_LIFT = 0.25;
  * Drawn last, over the attained pose, in by the reach's own share, so nothing jumps; at the place itself the palm is where
  * the world says.
  */
-function reachOver(v: View, arm: Arm, at: readonly [number, number, number], reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }) {
+function reachOver(v: View, arm: Arm, at: readonly [number, number, number], reach: number, back: boolean, held?: { current: { picture: HeldPicture }; entry: Parameters<typeof heldGripBounds>[1] }, age = 0) {
   const t = palm(arm, V());
   const hangs = held && heldGripBounds(held.current.picture, held.entry)?.min.y, rests = held && heldGripBounds(held.current.picture, { ...held.entry, rot: [1, 0, 0, 0] })?.min.y;
   const goal = V().set(at[0], at[1] + (hangs !== undefined && rests !== undefined ? Math.max(0, rests - hangs) : 0), at[2]), up = goal.y - t.y;
@@ -3935,6 +3938,9 @@ function reachOver(v: View, arm: Arm, at: readonly [number, number, number], rea
   openFingers(arm, 1);
   const lower = smooth((rest - low()) / 0.02);
   if (lower > 0) arm.fingers.forEach((o, k) => o.quaternion.slerp(bent[k], lower));
+  // #11242: a hand that holds something has its fingers round it: they close as it is taken, and open as it is laid down or given.
+  const round = held ? smooth(Math.abs(age - REACH_AT) / GRASP) : 0;
+  if (round > 0) arm.fingers.forEach((o, k) => o.quaternion.slerp(bent[k], round));
   bones.forEach((o, k) => o.quaternion.slerpQuaternions(saved[k], o.quaternion.clone(), w));
   v.rig.holder.updateMatrixWorld(true);
 }
