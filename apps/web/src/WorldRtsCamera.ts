@@ -6,6 +6,7 @@ import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,mov
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { along, choosing, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
+import { PAGE_LENS } from './camera/free-lens.ts';
 import type { Way } from './camera/enter-building.ts';
 import { retryImport } from './retry-import.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
@@ -605,7 +606,7 @@ export class WorldRtsCamera {
     const inner=inside;if(!inner)void loadInside();  // one that comes while this click is being answered is for the next
     const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,nodes=this.o.nodes?.()??null,found=this.pick(e.clientX,e.clientY);if(!found&&!(nodes&&inner?.roomIn(nodes,this.camera.position.toArray())))return;this.o.takeOver();
     const hit=found??{point:this.pointerRay(e.clientX,e.clientY).ray.at(60,new THREE.Vector3()),normal:null};  // the sky: a window leads out all the same (#10951)
-    const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
+    const eye=this.camera.position.toArray(),half=Math.tan(PAGE_LENS*Math.PI/360);  // #11104: the lens it lands with, not Broadcast's, which may still be on
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
     const {world,ready}=this.landingWorld(hit.point),memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
     const next=choosing(world,all=>{

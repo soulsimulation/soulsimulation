@@ -1399,6 +1399,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       cameraLog?.begin();
       if(controls.enabled)controls.update();
       rts.afterControls();  // B2: the head offset over the pivot (controls.update aims at the pivot)
+      if(!shotNamed&&!shotTrack)logicalFov=ownLens(logicalFov,context.current.cameraMode,real,rts.inHand,!!reducedMotionQuery?.matches);  // #11104: your camera goes back from Broadcast's lens to the page's own, not under a hand that drags or zooms; before Follow frames its first picture
       let newFollowed=false;
       if(newFollowOwns&&newFollow&&soulId){const id=s.conn.replica.souls.get(soulId)?.entityId??'';newFollow.planner.viewer={at:tick*dt,own:(mineStandIn??context.current.mySoulIds??[]).includes(soulId)};/* #5837: how it opens */newFollowed=newFollow.frame({id,entities:at.entities,chunks,tick,dt,step:Math.min(.5,real),camera,target:controls.target,fov:logicalFov,aspect:camera.aspect,box:{width:host.clientWidth,height:host.clientHeight,insets:entityLayer.active?context.current.viewportInsets:undefined},roots:visualObstructionRoots(),past:!!past.current});
         if(newFollowed){renderer.domElement.dataset.cameraShot='follow:'+id;const p=newFollow.pose;if(p)cameraLog?.mark({shot:p.shot,reason:p.reason,high:p.high,cut:p.cut,past:!!past.current});}}
@@ -1432,7 +1433,6 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           if('planned' in shot&&shot.planned)cameraLog?.mark({...shot.planned,past:!!past.current});  // C21: the planner's shot, reason and cut
         }
       }
-      if(!shotNamed&&!shotTrack)logicalFov=ownLens(logicalFov,context.current.cameraMode==='manual',real,rts.inHand,!!reducedMotionQuery?.matches);  // #11104: your camera goes back from Broadcast's lens to the page's own, not under a hand that drags or zooms
       if(shotNamed){shotNamed.frame(past.current?.tick??null,now,shotPage);const pose=shotNamed.pose;if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot=shotNamed.said??'';}}  // #6515: a camera the shot names
       if(shotTrack&&shotPoseNow){const pose=shotPoseNow(shotTrack,past.current?.tick??null,now);if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot='track:'+shotTrack.move;}}  // #1963: a planned camera
       refreshCameraGround();

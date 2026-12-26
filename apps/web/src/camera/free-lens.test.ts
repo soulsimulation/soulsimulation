@@ -8,7 +8,8 @@ import { freeLens } from './free-lens.ts';
 
 const source = readFileSync(new URL('../LiveWorld.tsx', import.meta.url), 'utf8');
 const start = source.indexOf("if (context.current.cameraMode === 'broadcast' && !(earlyWanted"), end = source.indexOf('refreshCameraGround();', start);
-const lines = stripTypeScriptTypes(source.slice(start, end));
+const own = source.split('\n').find((l) => l.includes('ownLens(logicalFov'))!;
+const lines = stripTypeScriptTypes(own + '\n' + source.slice(start, end));
 
 type Shot = { pose: { position: number[]; target: number[]; fov: number } };
 /** The lens of every frame: `modes` says who has the camera in each, Broadcast filming with `filmed` degrees. */
@@ -43,6 +44,16 @@ test('Follow, and a camera a shot plans, keep the lens they have; with reduced m
   assert.deepEqual(drawn(34, ['broadcast', 'follow', 'follow']), [34, 34, 34]);
   assert.deepEqual(drawn(34, ['manual', 'manual'], { track: 20 }), [20, 20]);
   assert.deepEqual(drawn(34, ['broadcast', 'manual'], { still: true }), [34, 45]);
+});
+
+test('Follow chosen on the way back has the whole 45 at once, before it frames its first picture', () => {
+  assert.equal(drawn(34, [...frames('broadcast', 1), ...frames('manual', 20), 'follow'])[21], 45);
+  assert.equal(drawn(34, [...frames('broadcast', 1), ...frames('manual', 5), 'follow'], { hand: (i) => i < 6 })[6], 45, 'out of a drag too');
+  assert.ok(source.indexOf(own) < source.indexOf('newFollow.frame('));
+});
+
+test('with reduced motion too the lens waits for the hand', () => {
+  assert.deepEqual(drawn(34, ['broadcast', 'manual', 'manual', 'manual'], { still: true, hand: (i) => i === 1 || i === 2 }), [34, 34, 34, 45]);
 });
 
 test('the hand wins: the lens stays while the viewer drags or zooms, and goes back gently once they let go', () => {
