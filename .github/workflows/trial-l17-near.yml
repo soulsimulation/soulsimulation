@@ -1,6 +1,6 @@
 # Trial, never merged (#10991, #10974): Build's boxes, and a creator's own kinds, on a local world's built page, filmed on a hosted Mac.
-name: trial l17 films
-on: { push: { branches: [trial/l17-look2] } }
+name: trial l17 near
+on: { push: { branches: [trial/l17-near] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: look2, ref: ac52cc6e892b98e05ff8f33016b93b39cdad5e25, worlds: 'hello-hamlet:mends:12' }
+          - { name: near-before, ref: 85bc77fbf80a43249486e6217355cb4e98dfce91, worlds: 'hello-hamlet:near:off hello-hamlet:near:on' }
+          - { name: near-after, ref: ac52cc6e892b98e05ff8f33016b93b39cdad5e25, worlds: 'hello-hamlet:near:off hello-hamlet:near:on' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -25,10 +26,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - run: brew install --quiet caddy ffmpeg > /dev/null; pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet
-      - name: tests
-        if: always()
-        run: |
-          node --import=./tools/test-harness/web-loader.mjs --test-reporter=spec --test apps/web/src/god-ui/*.test.ts* apps/web/src/browser-storage.test.tsx apps/web/src/WorldPreviewGhost.test.ts apps/web/src/v2-engine/creator-kinds.test.ts > tests.txt 2>&1 || echo "::warning::tests failed"; grep -E "^(✖|ℹ (tests|pass|fail))" tests.txt || tail -40 tests.txt
       - name: engine
         run: node v2/tools/dev/engine-build.mjs --env | tee -a "$GITHUB_ENV"
       - name: page
@@ -44,8 +41,8 @@ jobs:
           unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SOUL_CLIENT_SRC=$PWD/.local/client/src TRIAL_LINE=$PWD/.local/trial/.github/trial/l17/line.mjs
           mkdir -p tools/look-proof films; cp .local/trial/.github/trial/l17/*.mjs tools/look-proof/; R=0; K=0
           for j in ${{ matrix.worlds }}; do
-            IFS=: read -r w what hour <<< "$j"; o=films/$K-$what-$hour; mkdir -p $o .local/work-$K
-            printf '{"template":"worlds/templates/%s.json","%s":true,"query":"boxes=1&hour=%s:00","size":[1280,720]}' $w $what $hour > .local/job-$K.json
+            IFS=: read -r w what hour <<< "$j"; q=hour=12:00; [ $hour = on ] && q="boxes=1&$q"; o=films/$K-$what-$hour; mkdir -p $o .local/work-$K
+            printf '{"template":"worlds/templates/%s.json","%s":true,"query":"%s","size":[1280,720]}' $w $what "$q" > .local/job-$K.json
             node --max-old-space-size=4000 tools/look-proof/l17-m1.mjs .local/job-$K.json $o .local/work-$K || R=1
             (cd $o; for f in */; do [ -f "$f/times.json" ] && tar -cf "${f%/}.tar" "$f" && rm -r "$f"; done; true)
             if ls $o/*.tar > /dev/null 2>&1; then node tools/look-proof/film.mjs $o; rm -r $o/*.tar; find $o -mindepth 1 -maxdepth 1 -type d -exec rm -r {} +; fi
