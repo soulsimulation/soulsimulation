@@ -466,7 +466,7 @@ export class FollowPlanner {
     const away = s.jumped && !this.same && far - s.radius > (MOTION.slowMost * MOTION.slide) / 1.875;
     const glide = jumped && this.glide && !!this.shot && !sharp && !away;
     if (!glide) this.rig.reset();
-    this.rig.adopt(view.eye, view.look);
+    this.rig.adopt(view.eye, view.look, s.jumped);
     if (glide) this.rig.calm = true;
     // an opening (C15): the camera is set down afresh, so a high wide may open on the subject, where it has a view
     // (C19: a scene that asks for a high wide, or a big one, opens on the best high wide there is)

@@ -787,6 +787,17 @@ test('Broadcast: a Soul it returns to is cut to when far away, and moved to on a
   assert.ok(Math.abs(wrap(bearing(after) - bearing(before))) >= 30 * DEG || size >= 1.3 || size <= 1 / 1.3, 'near: another framing');
 });
 
+test('Broadcast: a move to another Soul near by keeps the speed of a move, and begins and ends gently (#11022)', () => {
+  // a travelling camera's place rides on its subject through a spring; left on the Soul before, the spring threw the camera
+  // across at 15 to 40 m/s in the move's first second
+  for (const off of [3, 8, 12]) {
+    const { cuts, speed, frames } = returned(off, 1.4);
+    assert.deepEqual(cuts, [], `${off} m away: a move`);
+    assert.ok(speed < 6, `${off} m away: at most ${speed.toFixed(1)} m/s`);
+    assert.ok(jolt(frames) < 0.3, `${off} m away: no jolt, ${jolt(frames).toFixed(2)} m/s in a frame`);
+  }
+});
+
 test('Broadcast: within one scene a beat to one of its members, and back, is a move, never a cut (#5771)', () => {
   // the owner on the C21 reel (#5718, busy Eden): a cut to a slightly different angle of the same two dancers, then a
   // glide back. Two dance 1.6 m apart as one scene; at 10 s Broadcast films one of them closer (a member beat, the
