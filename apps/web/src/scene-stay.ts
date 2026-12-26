@@ -32,6 +32,8 @@ const TURNS = .4, SPRING = 3, LEAD = 1 / 3, ROOM = .7;
 const PER_PICTURE = 6;
 /** Several who stand or sit together under the open sky: a place as in a room, without walls. */
 const OPEN = -1;
+/** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
+export const LOOK = 24;
 /** A scene's row while only the number of scenes is shown. */
 const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle: s.rank === 2, ended: false });
 
@@ -57,9 +59,8 @@ type Judged = { seen: number; worth: number; clear: number };
 type Found = { pose: CameraPose; of: string[]; seen: number; worth: number; rank: number } | null;
 /** A search under way: in which room, for whom, and what the place on screen was worth when it began. */
 type Search = { room: number; ids: string[]; is: Judged; steps: Generator<undefined, Found> };
-/** The indoor camera's choice (camera/interior.ts); `bodyView`: the one for several people at once, where the page has it. */
-type Rooms = Pick<RoomPlans, 'map' | 'look' | 'corner' | 'insideView' | 'nearView' | 'of'> & { most?: number;
-  bodyView?(room: number, bodies: readonly V3[], entry: null, front: number | null, avoid: readonly never[], others: readonly number[], out: { best: Vantage | null }, from: null, clear: null, aspect: number): Iterable<unknown> };
+/** The indoor camera's choice (camera/interior.ts); `bodyView`: the one for several people at once. */
+type Rooms = Pick<RoomPlans, 'map' | 'look' | 'corner' | 'insideView' | 'nearView' | 'of' | 'bodyView' | 'spent' | 'most'>;
 
 export class SceneStay {
   private readonly b: WorldBroadcast; private readonly of: Handed;
@@ -279,7 +280,7 @@ export class SceneStay {
       return lens(ring(Math.min(...ids.map(id => f[id].p[1])) + 1.6, [2.6, 3.6, 5].map(r => r + wide)), [mid[0], mid[1] - .75, mid[2]]); }
     const plan = plans.of(room)!, middle: [number, number, number] = [plan.cx, plan.y0, plan.cz];
     const out: { best: Vantage | null } = { best: null }, found: (Vantage | null)[] = [], one = ids[0];
-    if (plans.bodyView) { for (const _ of plans.bodyView(room, ids.map(p), null, me.yaw, [], this.b.people.filter(x => f[x] && !ids.includes(x)).flatMap(x => [...f[x].p]), out, null, null, aspect)) yield; found.push(out.best); }
+    for (const _ of plans.bodyView(room, ids.map(p), null, me.yaw, [], this.b.people.filter(x => f[x] && !ids.includes(x)).flatMap(x => [...f[x].p]), out, null, null, aspect)) yield; found.push(out.best);
     for (const ask of [() => plans.corner(room, p(one), null, me.yaw), () => plans.insideView(room, p(one), null, me.yaw), ...ids.slice(0, 2).map(id => () => plans.nearView(room, p(id), f[id].yaw, f[id].activity === 'sit')), () => plans.corner(room, middle, null, null), () => plans.insideView(room, middle, null, null, true)]) { yield; found.push(ask()); }
     return lens([...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...ring(Math.min(plan.y0 + 1.6, plan.y1 - .25), [3.4, 2.4, 1.7])]);
   }
@@ -296,9 +297,9 @@ export class SceneStay {
   }
   /** Some steps of it, in one query, the indoor camera's own rays and limits put back after. `whole`: to its end. */
   private goOn(steps: Search['steps'], from: number, whole: boolean): IteratorResult<undefined, Found> {
-    const plans = this.rooms!, { look, most } = plans, r = this.b.rendered;
-    plans.look = (ax, ay, az, bx, by, bz) => r.reach([ax, ay, az], [bx, by, bz]) >= off([ax, ay, az], [bx, by, bz]) - .05; plans.most = Infinity;
-    try { return r.drawn(() => { for (;;) { const n = steps.next(); if (n.done || !whole && performance.now() - from >= PER_PICTURE) return n; } }); } finally { plans.look = look; plans.most = most; }
+    const plans = this.rooms!, { look, most, spent } = plans, r = this.b.rendered;
+    plans.look = (ax, ay, az, bx, by, bz) => r.reach([ax, ay, az], [bx, by, bz]) >= off([ax, ay, az], [bx, by, bz]) - .05;
+    try { return r.drawn(() => { for (;;) { plans.most = plans.spent + LOOK; const n = steps.next(); if (n.done || !whole && performance.now() - from >= PER_PICTURE) return n; } }); } finally { plans.look = look; plans.most = most; plans.spent = spent; }
   }
   private middle(ids: readonly string[]): V3 { const h = ids.map(id => headOf(this.frame[id])); return [0, 1, 2].map(i => h.reduce((a, p) => a + p[i], 0) / h.length) as [number, number, number]; }
   /** It looks where its people are now, as it looked at them when it was chosen. */

@@ -21,8 +21,9 @@ import { TouchHints } from './touch/hints.tsx';
 import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
-import { TimePanel } from './TimePanel.tsx';
-import { loadScenes, quietly, scenesPiece } from './scenes-load.ts';
+import { TimePanel, fetchTimePanel } from './time-panel-part.tsx';
+import { quietly } from './quietly.ts';
+import { loadScenes, scenesPiece } from './scenes-load.ts';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
@@ -81,7 +82,7 @@ export function useViewerInsets(root: RefObject<HTMLDivElement | null>, visible:
 export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationChange, worldTime, connected = true, connecting = false, worldName, followName, selectedName, slots, initial }: { handle: WorldViewerHandle | null; state: WorldViewerState | null; dt: number; navigationOpen: boolean; onNavigationChange: (open: boolean) => void; onNavigationOpen?: () => void; worldTime?: string; worldMinutes?: number | null; connected?: boolean; connecting?: boolean; worldName?: string; followName?: string | null; selectedName?: string | null; slots?: { status: HTMLElement | null; camera: HTMLElement | null }; initial?: InitialWorldProgress | null }) {
   const [cameraNote, setCameraNote] = useState('');
   const zone = useSyncExternalStore(subscribeWorldZone, worldZone, worldZone);   // #1649: a real-time world's own time zone
-  const [hourOpen, setHourOpen] = useState(false);
+  const [hourOpen, setHourOpen] = useState(false), [hourComing, setHourComing] = useState(false);
   const hourButton = useRef<HTMLButtonElement>(null);
   const hourPanel = useRef<HTMLDivElement>(null);
   // like the music and camera menus: a click anywhere else, or Escape, puts the time panel away
@@ -151,6 +152,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const drawnOnce = useRef(false);
   if (state?.shownTick != null && !state.loading) drawnOnce.current = true;
   const arriving = !blocked && (landing || !state || state.shownTick == null || (state.loading && !drawnOnce.current));
+  useEffect(() => arriving ? undefined : fetchTimePanel(), [arriving]);   // the panel's own part, before anybody asks for it
   // REC3: `?place=<id>` frames that place once the world is drawn: an id or a name from Explore's list (a world with
   // its own list is searched for it). A place the world does not have, or a link's place it cannot read, opens the
   // world as usual and says so (`?at=` is framed by LiveWorld with the arrival camera).
@@ -277,10 +279,10 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   };
   const statusBlock = <div className="viewer-history" data-viewer-navigation={state?.manualNavigation ?? ''} data-viewer-input={state?.inputOwned ?? false} data-viewer-mode={state?.cameraMode ?? ''} data-viewer-presentation={state?.presentation ?? ''} data-viewer-tick={state?.shownTick ?? ''} data-viewer-selection={state?.selection.soulId ?? state?.selection.entityId ?? ''} data-viewer-ready={!!handle}>
       <div className="row viewer-status">
-        {line.pill !== null && <button ref={hourButton} type="button" className="time-pill" disabled={arriving} aria-expanded={hourOpen} aria-haspopup="dialog" aria-label={`${pillText}: time controls`} title="Time: go back, pause, play, share this moment" onClick={() => setHourOpen(!hourOpen)}>
-          <span className={pillClass} data-viewer-status data-viewer-live={live && !catchingUp}>{line.pill}</span>
+        {line.pill !== null && <button ref={hourButton} type="button" className="time-pill" disabled={arriving} aria-expanded={hourOpen} aria-busy={hourComing} aria-haspopup="dialog" aria-label={`${pillText}: time controls`} title="Time: go back, pause, play, share this moment" onClick={() => setHourOpen(!hourOpen)}>
+          <span className={pillClass} data-viewer-status data-viewer-live={live && !catchingUp}>{line.pill}{hourComing && ' …'}</span>
         </button>}
-        {hourOpen && !arriving && line.pill !== null && createPortal(<TimePanel handle={handle} state={state} zone={zone} dt={dt} worldClock={worldTime} was={was} nowUs={nowUs} style={panelPlace()} panel={hourPanel} />, document.body)}
+        {hourOpen && !arriving && line.pill !== null && createPortal(<TimePanel coming={setHourComing} handle={handle} state={state} zone={zone} dt={dt} worldClock={worldTime} was={was} nowUs={nowUs} style={panelPlace()} panel={hourPanel} />, document.body)}
         {line.reason && <span role="status" className="warn viewer-reason" title={line.reason}>{line.reason}</span>}
         {/* 0.156: a context the browser never restores (a GPU runner's) left the view paused for good: one plain way out */}
         {settledReason && GRAPHICS_LOST.test(settledReason) && <button type="button" className="graphics-reload" data-graphics-reload onClick={() => location.reload()}>Graphics were reset · Reload</button>}
