@@ -50,7 +50,9 @@ A changed list rebuilds only derived public bundles/indices from the original pr
 hash-addressed bundle keys. Store-only rebuild accepts that same authoritative list; no removal metadata is added
 to the archive and immutable cached objects are never rewritten.
 
-The reader validates the whole observation chain, keeps carry context internally across Return/Settle/Arrive and
+The reader validates the whole observation chain: after each row it hashes again only the buckets of the rows that one
+changed and compares the digest with the row's, and after the last it hashes the whole state once from its values. It
+keeps carry context internally across Return/Settle/Arrive and
 idempotent arrivals, and returns the same live public history state and sampled-motion API as before. Its hash is
 of that returned state. The native reader and the existing WASM `historyAt` caller use the same `state_at` path;
 there is no second transfer or movement implementation.

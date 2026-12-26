@@ -738,6 +738,7 @@ fn projection_reader_matches_whole_checks_and_rolls_back_refusals() {
         );
         assert_eq!(reader.state(), &next);
         assert_eq!(reader.digest(), after);
+        reader.whole().unwrap();
         prior = next;
     }
     assert_eq!(paths, vec![true, true, true, false, false, true, true]);
