@@ -63,13 +63,11 @@ use crate::host::Links;
 use crate::links::climb::{Climb, KindHolds};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
-    Asked, Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
+    Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
     steps_from,
 };
-use crate::mover::{Body, PieceCut, Surface};
-use crate::routes::{
-    CLIMB, HANDS, Hop, Map, Mask, Ready, Route, Scratch, Spot, nearest_dry, on_pieces,
-};
+use crate::mover::{Body, Surface};
+use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_dry, on_pieces};
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Name, Value, encode};
@@ -320,9 +318,6 @@ pub struct Basis {
     /// Where each building's crossings run that the room check held against what stands about them
     /// ([`crate::links::about::Room::near`], #8498): a change there reads it again. Empty with the check off.
     crossed: Arc<BTreeMap<Id, Vec<[i64; 4]>>>,
-    /// What each building asked of the open ground's pieces as it was read ([`Asked`]): one whose every
-    /// answer stands after a change of them is not read again for it (#10130).
-    asked: Arc<BTreeMap<Id, Arc<[Asked]>>>,
     /// The buildings that share a step with another's floor (#3227): never read again alone.
     joined: Arc<BTreeSet<Id>>,
     /// Whether the buildings were read with the room check (#8412, [`Building::read_checked`]): a building read
@@ -366,7 +361,6 @@ impl Basis {
             && Arc::ptr_eq(&self.ends, &other.ends)
             && Arc::ptr_eq(&self.steps, &other.steps)
             && Arc::ptr_eq(&self.crossed, &other.crossed)
-            && Arc::ptr_eq(&self.asked, &other.asked)
             && Arc::ptr_eq(&self.joined, &other.joined)
             && self.classes.len() == other.classes.len()
             && self
@@ -599,9 +593,14 @@ fn bare(b: &Building) -> bool {
 /// they leave it.
 type Group = (Vec<(Building, BTreeMap<Id, Surface>)>, BTreeSet<Id>);
 
+/// The most buildings an edit reads again together for a class (#7076: a building and those it shares a step with,
+/// [`Town::read_again`]); a group larger than this builds the class's whole ground.
+const GROUP: usize = 64;
+
 /// Why a class's whole ground is built when its buildings are not read again by themselves ([`Rebuilt::why`]): one of
-/// them cannot be.
+/// them cannot be, or they share steps with more than [`GROUP`] others.
 const ALONE: &str = "a building that cannot be read alone";
+const MANY: &str = "buildings that share steps with more than 64 others";
 
 /// The buildings on the open ground `gh` of `tree` in the order a whole build reads them (`Map::build_cut`): depth
 /// first, a thing carried and what it holds left out, each thing with a floor among its children.
@@ -792,10 +791,10 @@ impl Rebuilt {
             Fresh::Squares(squares, _, bs) => {
                 bs.iter().any(|(b, _)| b.floors.contains_key(&node))
                     || node == ground
-                        && squares.iter().any(|s| {
+                        && squares.iter().any(|(sq, ..)| {
                             self.before_layout
                                 .squares
-                                .get(&s.at)
+                                .get(sq)
                                 .is_some_and(|v| v.contains(&basis.moved.piece))
                         })
             }
@@ -838,14 +837,22 @@ impl Rebuilt {
         for key in keys {
             if let std::collections::btree_map::Entry::Vacant(entry) = surfaces.entry(key) {
                 let prepared = if key == (Size::Standard, ground) {
-                    if let Fresh::Squares(sq, basis, ..) = &self.fresh {
-                        let mut surface = Surface::new(ground, Vec::new());
+                    if let Fresh::Squares(sq, basis, _) = &self.fresh {
+                        let mut surface = Surface::new(
+                            ground,
+                            sq.iter()
+                                .flat_map(|(_, pcs, ..)| pcs.iter().cloned())
+                                .collect(),
+                        );
                         if let Some(t) = &basis.open.tops {
-                            surface = surface.on_terrain_shared(Arc::clone(t), Vec::new());
+                            surface = surface.on_terrain_shared(
+                                Arc::clone(t),
+                                sq.iter()
+                                    .flat_map(|(_, _, on, _)| on.iter().cloned())
+                                    .collect(),
+                            );
                         }
                         surface.set_headroom(&basis.open.headroom);
-                        let pieces = sq.iter().flat_map(|s| s.surface.iter().cloned());
-                        surface.replace(&[], pieces.collect());
                         (surface, self.before_layout.count)
                     } else {
                         (self.after.surface(key.0, key.1, ground)?, 0)
@@ -889,12 +896,18 @@ impl Rebuilt {
 
     /// The open ground's squares cut again alone (G3b), none when the whole was built.
     pub fn cut_squares(&self) -> Vec<(i32, i32)> {
-        self.fresh.cut().map(Iterator::collect).unwrap_or_default()
+        match &self.fresh {
+            Fresh::Squares(sq, ..) => sq.iter().map(|(k, ..)| *k).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// How many of the open ground's squares were cut again alone (G3b): 0 when none, or when the whole was built.
     pub fn squares(&self) -> usize {
-        self.fresh.cut().map_or(0, Iterator::count)
+        match &self.fresh {
+            Fresh::Squares(sq, ..) => sq.len(),
+            _ => 0,
+        }
     }
 
     /// How many buildings were read again alone: 0 when the whole was built.
@@ -1020,41 +1033,17 @@ impl Recut {
 
 /// A square of the open ground cut again: where it is, its dry pieces, per piece and triangle whether it lies on the
 /// terrain, and its wet pieces (#5602).
-#[derive(Clone)]
-pub struct Square {
-    pub(crate) at: (i32, i32),
-    /// Per dry piece and triangle, whether it lies on the terrain.
-    on: Vec<Vec<bool>>,
-    /// Its dry pieces as the ground's surface holds them.
-    surface: Vec<Arc<PieceCut>>,
-    /// Its pieces as the route map holds them, the wet ones too.
-    pub(crate) map: Ready,
-}
+pub type Square = ((i32, i32), Vec<Piece>, Vec<Vec<bool>>, crate::ground::Wet);
 
 /// The ground a rebuild built: the whole, or what it cut again (read by G2's guard, G2b #3488).
 #[derive(Clone)]
 pub enum Fresh {
     Whole(Box<Assembled>),
     /// The open ground's squares cut again (G3b, #3449): each with its dry pieces and, per piece and triangle,
-    /// whether it lies on the terrain; and the basis as they leave it. One that comes out as it was is put in its place
-    /// too: who stands on it is placed again, and what waits for them to stand still goes on waiting (#10130).
-    Squares(
-        Vec<Square>,
-        Box<Basis>,
-        Vec<(Building, BTreeMap<Id, Surface>)>,
-    ),
+    /// whether it lies on the terrain; and the basis as they leave it.
+    Squares(Vec<Square>, Basis, Vec<(Building, BTreeMap<Id, Surface>)>),
     /// Each touched building read again, with its floors' surfaces.
     Buildings(Vec<(Building, BTreeMap<Id, Surface>)>),
-}
-
-impl Fresh {
-    /// The open ground's squares cut again alone; none when it cut none again.
-    fn cut(&self) -> Option<impl Iterator<Item = (i32, i32)>> {
-        match self {
-            Fresh::Squares(sq, ..) => Some(sq.iter().map(|s| s.at)),
-            _ => None,
-        }
-    }
 }
 
 /// The route map, each node's surface, the buildings, the basis for a rebuild, and each square's pieces of the open
@@ -1101,17 +1090,6 @@ impl Geometry {
     }
 }
 
-/// What an install has no more use for ([`Town::install_then`]): the bases the ground was read from until now. The last
-/// to hold them takes milliseconds to let go of a whole world's, so a clock hands them to another thread (#10130).
-#[derive(Default)]
-pub struct Left(Vec<Basis>);
-
-impl std::fmt::Debug for Left {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Left({})", self.0.len())
-    }
-}
-
 /// One class's geometry as an install writes it: a prepared class's own, or the standard class's (the town's fields).
 struct Installing<'a> {
     map: &'a mut Map,
@@ -1146,7 +1124,7 @@ impl Installing<'_> {
         fresh: &Fresh,
     ) -> Result<(), Refusal> {
         if let Fresh::Squares(sq, ..) = fresh {
-            let keys: Vec<(i32, i32)> = sq.iter().map(|s| s.at).collect();
+            let keys: Vec<(i32, i32)> = sq.iter().map(|(k, ..)| *k).collect();
             let link_of = |id: Id| find_link(link_at, buildings, id).cloned();
             map.check_squares(ground, &keys, &link_of)
                 .map_err(|e| refusal("ground-changed", e))?;
@@ -1157,13 +1135,7 @@ impl Installing<'_> {
     /// The ground `fresh` built put in place: the whole swapped in, or its squares cut again replaced on the route map
     /// and the open ground's surface and each building read again replaced; `after` its basis, `tree` the tree as the
     /// part left it.
-    fn put(
-        self,
-        (tree, ground): (&Tree, Id),
-        (fresh, after): (Fresh, Basis),
-        versions: &Versions,
-        left: &mut Left,
-    ) {
+    fn put(self, tree: &Tree, ground: Id, fresh: Fresh, after: Basis, versions: &Versions) {
         match fresh {
             Fresh::Whole(g) => {
                 let (map, surfaces, buildings, _, square_pieces) = *g;
@@ -1172,30 +1144,32 @@ impl Installing<'_> {
                 *self.buildings = buildings;
                 *self.square_pieces = square_pieces;
             }
-            Fresh::Squares(squares, basis, bs) => {
-                left.0.push(*basis);
-                let (mut gone, mut add, mut numbers) = (Vec::new(), Vec::new(), Vec::new());
-                let mut cut = Vec::with_capacity(squares.len());
-                for s in squares {
-                    gone.extend(self.square_pieces.get(&s.at).into_iter().flatten().copied());
-                    numbers.push((s.at, s.surface.len() as u32));
-                    add.extend(s.surface);
-                    cut.push((s.at, s.map));
-                }
+            Fresh::Squares(squares, _, bs) => {
+                let cut = squares
+                    .iter()
+                    .map(|(sq, pieces, _, wet)| (*sq, pieces.clone(), wet.clone()))
+                    .collect();
                 let (link_at, buildings) = (&*self.link_at, &*self.buildings);
                 let link_of = |id: Id| find_link(link_at, buildings, id).cloned();
                 self.map
                     .replace_squares(ground, versions.of(ground), cut, &link_of)
                     .expect("the same map and links passed check_install before the paired write");
+                let (mut drop, mut add, mut on) = (Vec::new(), Vec::new(), Vec::new());
+                for (sq, pieces, flags, _) in &squares {
+                    drop.extend(self.square_pieces.get(sq).into_iter().flatten().copied());
+                    add.extend(pieces.iter().cloned());
+                    on.extend(flags.iter().cloned());
+                }
                 if let Some(s) = self.surfaces.get_mut(&ground) {
                     // The tops it stands on, new where the terrain or the covers changed (#8366).
                     if let Some(t) = &after.open.tops {
                         s.retop(Arc::clone(t));
                     }
                     s.set_headroom(&after.open.headroom);
-                    let mut next = s.replace(&gone, add);
-                    for (sq, n) in numbers {
-                        self.square_pieces.insert(sq, (next..next + n).collect());
+                    let mut next = s.replace(&drop, add, on);
+                    for (sq, pieces, ..) in &squares {
+                        let n = pieces.len() as u32;
+                        self.square_pieces.insert(*sq, (next..next + n).collect());
                         next += n;
                     }
                 }
@@ -1217,7 +1191,7 @@ impl Installing<'_> {
                 versions,
             ),
         }
-        left.0.push(std::mem::replace(self.basis, after));
+        *self.basis = after;
         *self.link_at = link_index(self.buildings);
         *self.passages = passages_of(self.buildings, ground);
     }
@@ -1236,22 +1210,15 @@ fn put_buildings(
     // The basis's `known` and `reach` for them are the rebuild's (`Rebuilt::after`), installed with it. They are put
     // on the map together: a step from one's floor may end on another's (#7076).
     map.replace_all(bs.iter().map(|(b, _)| b), &|n| versions.of(n));
-    // Where each is in the list, looked for once, not through the whole list for each (#10130).
-    let mut list: BTreeMap<Id, usize> = BTreeMap::new();
-    for (i, b) in buildings.iter().enumerate() {
-        list.entry(b.thing).or_insert(i);
-    }
     for (b, floors) in bs {
         surfaces.extend(floors);
-        let at = list.get(&b.thing).copied();
+        let at = buildings.iter().position(|o| o.thing == b.thing);
         // A building removed (S13), or left with no floor (#5216): it leaves the list, with its floors' surfaces.
         if b.thing != ground && !is_building(tree, b.thing) {
             if let Some(i) = at {
                 for f in buildings.remove(i).floors.keys() {
                     surfaces.remove(f);
                 }
-                list.remove(&b.thing);
-                list.values_mut().filter(|k| **k > i).for_each(|k| *k -= 1);
             }
             continue;
         }
@@ -1264,10 +1231,7 @@ fn put_buildings(
                     }
                 }
             }
-            None => {
-                list.insert(b.thing, buildings.len());
-                buildings.push(b);
-            }
+            None => buildings.push(b),
         }
     }
 }
@@ -1450,7 +1414,7 @@ impl Town {
     }
 
     /// Each prepared class's route map and buildings, as the edit guard keeps them (#6285, `crate::edit::safety`).
-    pub fn class_maps(&self) -> impl Iterator<Item = (Size, &Map, &[Building])> {
+    pub(crate) fn class_maps(&self) -> impl Iterator<Item = (Size, &Map, &[Building])> {
         self.classes
             .iter()
             .map(|(&size, g)| (size, &g.map, g.buildings.as_slice()))
@@ -2133,7 +2097,7 @@ impl Town {
             };
             let mut after = match &fresh {
                 Fresh::Whole(g) => g.3.clone(),
-                Fresh::Squares(_, next, ..) => (**next).clone(),
+                Fresh::Squares(_, next, _) => next.clone(),
                 Fresh::Buildings(_) => basis.clone(),
             };
             if let Some(j) = joined {
@@ -2145,11 +2109,13 @@ impl Town {
                 let mut floors = (*basis.floors).clone();
                 let buildings = match &fresh {
                     Fresh::Squares(squares, _, bs) => {
-                        for s in squares {
-                            let end = layout.count + s.surface.len() as u32;
-                            layout.squares.insert(s.at, (layout.count..end).collect());
-                            layout.count = end;
-                            flags.insert(s.at, s.on.clone());
+                        for (sq, pcs, on, _) in squares {
+                            layout.squares.insert(
+                                *sq,
+                                (layout.count..layout.count + pcs.len() as u32).collect(),
+                            );
+                            layout.count += pcs.len() as u32;
+                            flags.insert(*sq, on.clone());
                         }
                         bs
                     }
@@ -2162,7 +2128,6 @@ impl Town {
                 let mut reaches = (*basis.reach).clone();
                 let mut ends = (*basis.ends).clone();
                 let mut steps = (*basis.steps).clone();
-                let mut asked = (*basis.asked).clone();
                 for (building, surfaces) in buildings {
                     // Removed floors are absent from the canonical tree; stale immutable sources cannot be selected.
                     floors.retain(|id, _| base.handle(*id).is_some());
@@ -2174,9 +2139,7 @@ impl Town {
                         reaches.remove(&building.thing);
                         ends.remove(&building.thing);
                         steps.remove(&building.thing);
-                        asked.remove(&building.thing);
                     } else if building.thing != ground {
-                        asked.insert(building.thing, Arc::clone(&building.asked));
                         known.insert(building.thing, own_links(building));
                         match reach(building) {
                             Some(r) => reaches.insert(building.thing, r),
@@ -2199,7 +2162,6 @@ impl Town {
                 after.reach = Arc::new(reaches);
                 after.ends = Arc::new(ends);
                 after.steps = Arc::new(steps);
-                after.asked = Arc::new(asked);
                 if basis.room {
                     let crossed = Arc::make_mut(&mut after.crossed);
                     for (building, _) in buildings {
@@ -2372,17 +2334,10 @@ impl Town {
             ground_doors(after, basis.index.ground()).map_err(|_| "the ground's doors")?;
         let gates_moved = r.gates_moved || cut_open.doors != open.doors;
         let mut squares = Vec::new();
-        let box_of = |sq: (i32, i32)| {
-            let s = crate::ground::SQUARE * 1000;
-            let (x, z) = (i64::from(sq.0) * s, i64::from(sq.1) * s);
-            [x, z, x + s, z + s]
-        };
-        // The links whose meets on a square cut again changed: their buildings are read again on the new meets.
+        // The links whose meets on a square cut again changed, and every link that meets a square whose pieces changed:
+        // a meet joins the ground only where its middle lies on a piece, so the same meet may gain the ground or lose
+        // it (#8213). Their buildings are read again on the new meets and pieces.
         let mut moved = BTreeSet::new();
-        // And every link that meets a square whose pieces changed: a meet joins the ground only where its middle lies on
-        // a piece, so the same meet may gain the ground or lose it (#8213). Its building is read again where a piece it
-        // asked about is another now.
-        let mut beside = BTreeSet::new();
         // A link whose door on the open ground came, went or is another: the building that holds it names its door.
         for l in open.doors.keys().chain(cut_open.doors.keys()) {
             if open.doors.get(l) != cut_open.doors.get(l) {
@@ -2395,7 +2350,9 @@ impl Town {
             Arc::make_mut(&mut cut_open.headroom).update(sq, &r.headroom);
             let same = open.squares.get(&sq).is_some_and(|old| **old == pieces);
             if !same {
-                reshaped.push(box_of(sq));
+                let s = crate::ground::SQUARE * 1000;
+                let (x, z) = (i64::from(sq.0) * s, i64::from(sq.1) * s);
+                reshaped.push([x, z, x + s, z + s]);
             }
             let old: Vec<Meet> = cut(sq).unwrap_or_default();
             let links = old.iter().chain(&meets).map(|m| m.link);
@@ -2406,10 +2363,8 @@ impl Town {
                         .cloned()
                         .collect::<Vec<_>>()
                 };
-                if of(&old) != of(&meets) {
+                if !same || of(&old) != of(&meets) {
                     moved.insert(l);
-                } else if !same {
-                    beside.insert(l);
                 }
             }
             if old != meets {
@@ -2417,15 +2372,7 @@ impl Town {
                 cut_open.meets.extend(meets.into_iter().map(|m| (sq, m)));
             }
             cut_open.squares.insert(sq, Arc::new(pieces.clone()));
-            let surface = pieces.iter().cloned().zip(on.iter().cloned());
-            squares.push(Square {
-                at: sq,
-                surface: surface
-                    .map(|(p, on)| Arc::new(PieceCut::of(p, on)))
-                    .collect(),
-                map: Ready::of(pieces, wet),
-                on,
-            });
+            squares.push((sq, pieces, on, wet));
         }
         // In the order a whole cut lists them: by square, z then x, and in each square as cut.
         cut_open.meets.sort_by_key(|(s, _)| (s.1, s.0));
@@ -2439,40 +2386,29 @@ impl Town {
         things.extend(crossed_at(after, &basis, filled));
         // A building near the change whose treads read otherwise for it: its floors are read again (#8213).
         things.extend(r.near.iter().filter(|&&k| is_building(after, k)));
-        // Whether the pieces answer a building otherwise than when it was read. Most in a square that changed stand well
-        // apart from what changed there: a tree taken from a yard moves no step into the house (#10130).
-        let now = &basis.open;
-        let on =
-            |sq: (i32, i32), p: [i64; 2]| now.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
-        let square = |sq: (i32, i32)| now.squares.get(&sq).map(|ps| &ps[..]);
-        let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
-        let otherwise = |t: &Id| {
-            let asked = basis.asked.get(t);
-            asked.is_none_or(|asked| !asked.iter().all(|a| a.stands(&on, &near)))
-        };
         let mut unowned = BTreeSet::new();
-        let holder = |l: Id| {
-            let mut known = basis.known.iter();
-            let of = known.find(|(t, ls)| **t != ground && ls.contains(&l));
-            // A floor's outline step that met no open ground before (another thing stood there) is known to no
-            // building: its building is read again on the new meets, as a whole build reads it (#8213).
-            of.map(|(t, _)| *t)
-                .or_else(|| step_holder(after, &basis.index, l))
-        };
-        for (l, moved) in
-            (moved.iter().map(|l| (*l, true))).chain(beside.iter().map(|l| (*l, false)))
-        {
-            match holder(l) {
-                Some(t) if moved || otherwise(&t) => {
-                    things.insert(t);
+        for l in moved {
+            match basis
+                .known
+                .iter()
+                .find(|(t, ls)| **t != ground && ls.contains(&l))
+            {
+                Some((t, _)) => {
+                    things.insert(*t);
                 }
-                Some(_) => {}
-                None => {
-                    unowned.insert(l);
-                }
+                // A floor's outline step that met no open ground before (another thing stood there) is known to no
+                // building: its building is read again on the new meets, as a whole build reads it (#8213).
+                None => match step_holder(after, &basis.index, l) {
+                    Some(t) => {
+                        things.insert(t);
+                    }
+                    None => {
+                        unowned.insert(l);
+                    }
+                },
             }
         }
-        let cut: BTreeSet<(i32, i32)> = squares.iter().map(|s| s.at).collect();
+        let cut: BTreeSet<(i32, i32)> = squares.iter().map(|(sq, ..)| *sq).collect();
         // New tops move where a link's end on the open ground stands (#6817): each building that reaches where the tops
         // differ, or has a link's end there, is read again on them, as a whole build reads it. Not every building
         // that reaches a square cut again is: that read a joined one and built the whole ground (#6815).
@@ -2486,7 +2422,7 @@ impl Town {
         // link's end there is read again on them, as a whole build reads it (#8213: a cabin removed beside another's
         // step moved where that step lands by millimetres).
         for (t, r) in basis.ends.iter() {
-            if reshaped.iter().any(|b| overlap(*r, *b)) && otherwise(t) {
+            if reshaped.iter().any(|b| overlap(*r, *b)) {
                 things.insert(*t);
             }
         }
@@ -2522,14 +2458,15 @@ impl Town {
                 Town::gates(after, ground, &basis, &known).ok_or("the gates cannot be read")?,
             );
         }
-        Ok(Fresh::Squares(squares, Box::new(basis), buildings))
+        Ok(Fresh::Squares(squares, basis, buildings))
     }
 
     /// Each building whose floors are in `touched`, read again from `after` on the open ground of `basis`, with its
     /// floors' surfaces, those it shares a step with read again with it ([`Town::read_again`]), and the open ground's
     /// gates read again when a link joins or leaves one (#7076: a thing set by a doorway may take its way from the
     /// building, and the doorway is then the open ground's own); with the class's `joined` as they leave it. `None`
-    /// when the whole ground must be built: the open ground is touched, a building is new, gone or cannot be read.
+    /// when the whole ground must be built: the open ground is touched, a building is new, gone or cannot be read, or
+    /// its group is too large.
     fn reread(
         before: &BTreeMap<Id, Id>,
         after: &Tree,
@@ -2596,16 +2533,16 @@ impl Town {
 
     /// Each building of `things` read again from `after` on the open ground of `basis`, with its floors' surfaces, and
     /// the buildings that share a step with one of them (#3227) read again with them; with the class's `joined` as
-    /// they leave it. `None` as [`Town::reread`] says. With `cut`, the open ground's squares cut again with it (S13):
-    /// buildings may be new, any number of them (#10130): each is of the group, whose steps are found by its reach as
-    /// it is read now.
+    /// they leave it. `None` as [`Town::reread`] says. With `cut`, the open ground's squares cut again with it (S13): a
+    /// building may be new; more than one new building is built whole (neither's reach is known to the other).
     ///
     /// A step from one building's floor onto another's (`crate::links::floor_joins`) is the first's link with an end on
     /// the second's floor, so neither can be put on the map without the other (#7076). The group is every building of
     /// `things` and, in turn, each building within the reach of one of the group that shares a step with it after the
     /// change or may have before it (both were `joined`); they are read again and put on together
     /// ([`Map::replace_all`]), their steps found among them and every building within their reach, in the order a
-    /// whole build reads them. However many there are (#10130): to read them costs less than the whole ground.
+    /// whole build reads them. A group larger than [`GROUP`] is built whole; with the room check, one with more than
+    /// that besides `things`.
     fn read_again(
         after: &Tree,
         ground: Id,
@@ -2620,6 +2557,9 @@ impl Town {
         let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
         let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
         let about = basis.room.then(|| About::of(after, gh));
+        // With the room check a change by the crossings of very many reads all of those again (#8498), which costs far
+        // less than the whole ground: only what is read besides them counts.
+        let most = GROUP + if basis.room { things.len() } else { 0 };
         let read = |thing: Id| {
             let o = Open {
                 ground,
@@ -2635,10 +2575,15 @@ impl Town {
         };
         // Each building of the group as read now, none for one gone.
         let mut group: BTreeMap<Id, Option<Building>> = BTreeMap::new();
+        let mut new_ones = 0;
         for &thing in things {
             let old = match (basis.known.get(&thing), cut) {
                 (Some(old), _) => old,
                 (None, Some(_)) => {
+                    new_ones += 1;
+                    if new_ones > 1 {
+                        return Err(ALONE);
+                    }
                     group.insert(thing, Some(read(thing).ok_or(ALONE)?));
                     continue;
                 }
@@ -2764,6 +2709,9 @@ impl Town {
                     None => read(o).ok_or(ALONE)?,
                 };
                 group.insert(o, Some(b));
+                if group.len() > most {
+                    return Err(MANY);
+                }
                 queue.push(o);
             }
         }
@@ -2828,7 +2776,6 @@ impl Town {
                     loose: Vec::new(),
                     feet: Vec::new(),
                     room: None,
-                    asked: Arc::default(),
                 };
                 out.push((gone, BTreeMap::new()));
                 continue;
@@ -3070,7 +3017,7 @@ impl Town {
     /// changed ground are listed in [`Town::stale`], and the lines of corners on it are dropped. A refused part
     /// installs nothing.
     pub fn install(&mut self, r: Rebuilt, part: &Part) -> Result<(), Refusal> {
-        self.install_then(&mut Some(r), part, || Ok(())).map(drop)
+        self.install_then(&mut Some(r), part, || Ok(()))
     }
 
     /// The ground the installs cut again since the last call (#8794).
@@ -3086,14 +3033,13 @@ impl Town {
     /// `part`, one that was read from its bytes ([`Part::read`]), and the ground made ready for it put in place.
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
-    /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock. A
-    /// success gives back what the ground was read from until now, for the same (#10130).
+    /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock.
     pub fn install_then<T>(
         &mut self,
         ground: &mut Option<Rebuilt>,
         part: &Part,
         commit: impl FnOnce() -> Result<T, Refusal>,
-    ) -> Result<(T, Left), Refusal> {
+    ) -> Result<T, Refusal> {
         let Some(r) = ground.as_ref() else {
             return Err(refusal("edit.stale", "the prepared ground is taken"));
         };
@@ -3208,16 +3154,21 @@ impl Town {
                 touched.extend(bs.iter().flat_map(|(b, _)| b.floors.keys().copied()));
             }
         }
-        let cut: Option<BTreeSet<(i32, i32)>> = fresh.cut().and_then(|first| {
-            let mut cut: BTreeSet<_> = first.collect();
-            for (f, _) in classes.values() {
-                match f {
-                    Fresh::Whole(_) => return None,
-                    _ => cut.extend(f.cut().into_iter().flatten()),
+        let cut: Option<BTreeSet<(i32, i32)>> = match &fresh {
+            Fresh::Squares(sq, _, _) => {
+                let mut cut: BTreeSet<_> = sq.iter().map(|(k, ..)| *k).collect();
+                let mut whole = false;
+                for (f, _) in classes.values() {
+                    match f {
+                        Fresh::Squares(sq, ..) => cut.extend(sq.iter().map(|(k, ..)| *k)),
+                        Fresh::Whole(_) => whole = true,
+                        Fresh::Buildings(_) => {}
+                    }
                 }
+                (!whole).then_some(cut)
             }
-            Some(cut)
-        });
+            _ => None,
+        };
         let ground = self.ground;
         let floors = touched.iter().copied().filter(|n| *n != ground);
         self.recut.floors.extend(floors);
@@ -3225,12 +3176,11 @@ impl Town {
             Some(cut) => self.recut.squares.extend(cut),
             None => self.recut.whole |= touched.contains(&ground),
         }
-        let mut left = Left::default();
         for (size, (f, _)) in classes {
             let (Some(g), Some(b)) = (self.classes.get_mut(&size), after.classes.get(&size)) else {
                 unreachable!("check_install matched the prepared classes");
             };
-            Installing::of(g).put((&self.tree, ground), (f, b.clone()), &versions, &mut left);
+            Installing::of(g).put(&self.tree, ground, f, b.clone(), &versions);
         }
         Installing {
             map: &mut self.map,
@@ -3241,7 +3191,7 @@ impl Town {
             passages: &mut self.passages,
             square_pieces: &mut self.square_pieces,
         }
-        .put((&self.tree, ground), (fresh, after), &versions, &mut left);
+        .put(&self.tree, ground, fresh, after, &versions);
         self.versions = versions;
         // The wet surfaces follow the map's wet pieces (#3225).
         if self.water.built {
@@ -3310,7 +3260,7 @@ impl Town {
         self.lines.retain(|(_, l)| {
             !(changed(&l.node) || (l.node == ground && touched.contains(&ground) && crosses(l)))
         });
-        Ok((committed, left))
+        Ok(committed)
     }
 
     /// The route map, each node's surface, the buildings and the basis for a rebuild, read from `tree` at `versions`.
@@ -3448,9 +3398,6 @@ impl Town {
             .filter(|(_, s)| !s.is_empty())
             .collect();
         let crossed = (buildings.iter().filter_map(crossings)).collect();
-        let asked = (buildings.iter().filter(|b| b.thing != ground))
-            .map(|b| (b.thing, Arc::clone(&b.asked)))
-            .collect();
         let basis = Basis {
             layout: Arc::new(SurfaceLayout {
                 count: surfaces[&ground].pieces().len() as u32,
@@ -3482,7 +3429,6 @@ impl Town {
             ends: Arc::new(ends),
             steps: Arc::new(steps),
             crossed: Arc::new(crossed),
-            asked: Arc::new(asked),
             joined: Arc::new(joined),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))
@@ -7154,7 +7100,6 @@ mod prepared_transport_tests {
             loose: Vec::new(),
             feet: Vec::new(),
             room: None,
-            asked: Arc::default(),
         };
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
@@ -7194,7 +7139,11 @@ mod prepared_transport_tests {
             panic!("building install")
         };
         live[0].0.links[0].line.clear();
-        live[0].1.get_mut(&floor).unwrap().replace(&[0], Vec::new());
+        live[0]
+            .1
+            .get_mut(&floor)
+            .unwrap()
+            .replace(&[0], Vec::new(), Vec::new());
         let frame = Frame {
             node: floor,
             slot: None,
@@ -7272,7 +7221,6 @@ mod passage_tests {
             loose: Vec::new(),
             feet: Vec::new(),
             room: None,
-            asked: Arc::default(),
         }
     }
 

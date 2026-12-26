@@ -220,8 +220,8 @@ fn edit_under_walk(
     let part = Arc::new(edit(&town));
     let rebuild = || rebuilt(&town, &part);
     let (live, remote) = (rebuild(), rebuild());
-    let (_, left) = (town.install_then(&mut Some(live), &part, || Ok(()))).unwrap();
-    worker.install(Arc::clone(&before), remote, Arc::clone(&part), left);
+    town.install(live, &part).unwrap();
+    worker.install(Arc::clone(&before), remote, Arc::clone(&part));
     let after = Arc::new(town.versions.clone());
     assert_ne!(*after, *before, "the ground changed");
     let node = node_of(&body);
@@ -321,36 +321,36 @@ fn an_open_ground_edit_under_a_planned_walk_is_answered_from_where_the_walker_st
 #[test]
 fn a_building_edit_under_a_planned_walk_is_answered_from_where_the_walker_stands() {
     let (town, nodes) = common::town(b"souls/s13c-building/1");
-    let near = Vec3::new(-40_000_000, 0, 30_000_000);
-    let ground = town.ground;
-    // The building's stairs taken away (K18d's edit): they give the open ground nothing, so no square of it is cut again
-    // and a walker standing there keeps its piece numbers (#10130).
+    // The building's stairs taken away (K18d's edit): the open ground's squares where they met it are cut again (S13),
+    // and a walker standing there, on its way to the building, has piece numbers that are gone.
     let floors = [nodes["building/floor-0"], nodes["building/floor-1"]];
-    let stairs = part(
-        &town,
-        floors
-            .iter()
-            .map(|&node| {
-                (
-                    node,
-                    Change::Set {
+    let edit = move |t: &Town| {
+        part(
+            t,
+            floors
+                .iter()
+                .map(|&node| {
+                    (
                         node,
-                        field: import_eden::F_STAIRS,
-                        to: Value::Array(Vec::new()),
-                        by: None,
-                    },
-                )
-            })
-            .collect(),
-    );
-    assert!(stale_walker(&town, ground, near, &stairs).is_none());
-    // The building itself moved half a metre: the ground beside it changes, and a walker standing there, on its way to
-    // the building, has piece numbers that are gone.
-    let building = nodes["building"];
-    let edit = move |t: &Town| moved(t, building, 500_000);
-    let beside = Vec3::new(-46_000_000, 0, 0);
-    let (body, to) = stale_walker(&town, ground, beside, &edit(&town))
-        .expect("a walker stands on the open ground the building's move changes");
+                        Change::Set {
+                            node,
+                            field: import_eden::F_STAIRS,
+                            to: Value::Array(Vec::new()),
+                            by: None,
+                        },
+                    )
+                })
+                .collect(),
+        )
+    };
+    let ground = town.ground;
+    let (body, to) = stale_walker(
+        &town,
+        ground,
+        Vec3::new(-40_000_000, 0, 30_000_000),
+        &edit(&town),
+    )
+    .expect("a walker stands on the open ground the stairs' removal cuts again");
     let target = Target::new(ground, to);
     let (stale, again, _) = edit_under_walk(town, body, target, to, edit);
     same_as_found_again(&stale, &again, body.id);

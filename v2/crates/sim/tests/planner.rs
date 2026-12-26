@@ -426,7 +426,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
         1,
         "neither refusal installs the worker map"
     );
-    let (_, left) = (town.install_then(&mut Some(live), &part, || Ok(()))).unwrap();
+    town.install(live, &part).unwrap();
     assert_eq!(
         town.tree
             .node(town.tree.handle(door).unwrap())
@@ -435,7 +435,7 @@ fn k18d_committed_connectivity_and_mixed_batches_keep_exact_map_identity() {
         Value::Uint(1),
         "a door opened after preparation remains open"
     );
-    worker.install(Arc::clone(&old_map), remote, Arc::clone(&part), left);
+    worker.install(Arc::clone(&old_map), remote, Arc::clone(&part));
     assert_eq!(
         worker.pending(),
         1,
