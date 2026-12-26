@@ -85,6 +85,25 @@ test('nine who stopped to talk an arm\'s reach apart all sit, each facing as it 
   assert.ok(Math.abs(yaws(night({ nodes: [{ ...soul(1, 0, 0), rot: rot(Math.PI / 2), at: T0 + 7 * S }] }), 1).at(-1)! - Math.PI / 2) < .01, 'as the world has it since');
 });
 
+test('a thing with floors of its own is where they are, and not where its record lies: all five round the bench of the camp sit', () => {
+  // Mars Camp as filmed: the lookout's record lies in the middle of the camp, its floor 13 m away; its kind is 8 m wide as a rule
+  const kind = (name: string, bounds: number[]) => ({ ...base, id: `d.${name}`, kind: 'souls:kind@1', parent: 'w.0', defines: name, entry: new TextEncoder().encode(JSON.stringify({ geometry: { bounds_mm: bounds } })) });
+  const rot = (yaw: number) => [Math.round(Q * Math.cos(yaw / 2)), 0, Math.round(-Q * Math.sin(yaw / 2)), 0], thing = (id: string, name: string, z: number, more: object = {}) => ({ ...base, id, kind: `${name}@1`, parent: 'g.0', pos: [0, 0, z * S], ...more });
+  const deck = (high: number, ring: number[][], solids?: number[][], outline?: number[][]) => [kind('eden:deck', [8000, 1600, 8000]), thing('t.0', 'eden:deck', 0, { solids, outline }), { ...base, id: 'f.0', kind: 'eden:floor@1', parent: 't.0', surfaces: [[high, ring]] }];
+  const square = (x0: number, z0: number, x1: number, z1: number) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], lookout = square(-13300, 6500, -10550, 8300);
+  const five: [number, number, number][] = [[1, 0, -3.142], [-1, 0, 0], [-.5, -.866, 1.047], [.5, -.866, 2.094], [2, 0, -3.142]], bodies = five.map(([x, z, yaw], k) => soul(k, x, z, { ...slept(T0 - S + k), rot: rot(yaw) }));
+  const camp = page([...deck(2000, lookout, undefined, lookout), kind('eden:bench_seat', [1370, 450, 310]), thing('b.s', 'eden:bench_seat', .6), kind('eden:campfire', [4200, 600, 4200]), thing('b.f', 'eden:campfire', 4), ...bodies]);
+  assert.deepEqual(five.map((_, k) => last(camp, k)), five.map(() => 'sleep'));
+  // beside it: the edge of a floor at one's height, and a wall or a post of it, are in the way; under it nothing is
+  const beside = (x: number, ...of: Parameters<typeof deck>) => last(page([...deck(...of), soul(1, x, 0, slept(T0 - S))]), 1), four = square(-2000, -2000, 2000, 2000);
+  assert.equal(beside(2.3, 400, four), 'idle', 'at its edge'); assert.equal(beside(2.7, 400, four), 'sleep', 'clear of it'); assert.equal(beside(2.3, 15, four), 'sleep', 'at the edge of a lawn'); assert.equal(beside(1.7, 2000, four), 'sleep', 'under it');
+  assert.equal(beside(2.5, 15, four, [[2100, 0, 100, 2000, 0, 0, 2800, 1, 0]]), 'idle', 'at its wall'); assert.equal(beside(1.7, 2000, four, [[1900, 0, 60, 60, 0, 0, 2000, 1, 0]]), 'idle', 'at its post'); assert.equal(beside(1.7, 2000, four, [[1900, 0, 60, 60, 0, 1500, 2000, 1, 0]]), 'sleep', 'a beam over its head');
+  assert.equal(beside(0, 15, four, [[400, 0, 60, 60, 0, 0, 2800, 1, 0]]), 'idle', 'in a house, at its stairs or a post');
+  // plants laid on an outline are where it is, too
+  const reeds = (x: number) => last(page([kind('eden:reedbed', [4000, 2000, 3000]), thing('t.0', 'eden:reedbed', 0, { outline: square(10000, -2000, 14000, 2000) }), soul(1, x, 0, slept(T0 - S))]), 1);
+  assert.deepEqual([reeds(1), reeds(9.7)], ['sleep', 'idle']);
+});
+
 test('who came since keeps nobody standing on a page opened later', () => {
   assert.equal(last(page([soul(1, 0, 0, slept(T0 - 3600 * S)), soul(2, .5, 0)]), 1), 'sleep');
   assert.equal(last(page([soul(1, 0, 0, slept(T0 - 3600 * S)), { ...soul(2, .3, 0), at: T0 - 7200 * S }]), 1), 'idle');
