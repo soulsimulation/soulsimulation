@@ -187,7 +187,7 @@ fn judge(
                 .zip(hand_ins.chunks(run))
                 .zip(split.scratches.iter_mut())
                 .map(|((part, hand_ins), scratch)| {
-                    s.spawn(move || {
+                    sim::threads::part(s, move || {
                         let (mut lines, spent) = (Vec::new(), std::cell::Cell::default());
                         let lines = sim::walk::town::Lines::All(&mut lines);
                         let Ok(view) = shared.view_for(size, scratch, lines, &spent) else {
@@ -222,7 +222,7 @@ fn judge(
                 })
                 .collect();
             jobs.into_iter()
-                .flat_map(|j| j.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .flat_map(sim::threads::Part::join)
                 .collect()
         });
         for (k, ends) in ends.into_iter().enumerate() {
