@@ -1,16 +1,19 @@
-// #9623: what ends a throwaway copy, with stand-ins for its programs (the real ones: copy.smoke.mjs).
+// #9623: what ends a copy, thrown away or one that stays (#10887), with stand-ins for its programs (the real ones:
+// copy.smoke.mjs).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { clean, running, script } from './copy.mjs';
+import { began, clean, end, holder, running, script, watch } from './copy.mjs';
 import { fresh, keyOf, record } from './copy-page.mjs';
-import { kept, leftWords, readExport } from './export-file.mjs';
+import { kept, leftWords, readExport, takeModels } from './export-file.mjs';
+import { at, born, hold, past, weighs } from './stays.mjs';
 
-const COPY = join(import.meta.dirname, 'copy.mjs'), RUN = join(import.meta.dirname, 'run.sh');
+const COPY = join(import.meta.dirname, 'copy.mjs'), STAYS = join(import.meta.dirname, 'stays.mjs'), RUN = join(import.meta.dirname, 'run.sh');
 const mine = [], folders = [];
 after(() => { for (const p of mine) p.kill('SIGKILL'); for (const d of folders) rmSync(d, { recursive: true, force: true }); });
 const ended = (p) => p.exitCode !== null || p.signalCode !== null;
@@ -51,6 +54,163 @@ test('clean refuses a folder that is not a copy\'s', async () => {
   for (const d of [plain, unmarked]) { await assert.rejects(clean(d), /is not a copy's folder/); assert.ok(existsSync(d)); }
 });
 
+const SHORT = tmpdir().length > 40 ? '/tmp' : tmpdir();   // a folder that stays has a short path (macOS's own is long)
+/** The folder of a copy that stays, on `port`, its world there (`whole`) or its first start broken off. */
+function stayed(port = 7400, whole = true) {
+  const d = realpathSync(mkdtempSync(join(SHORT, 'pond-')));
+  folders.push(d);
+  mkdirSync(join(d, 'world'));
+  if (whole) writeFileSync(join(d, 'world/world.json'), '{}');
+  writeFileSync(join(d, 'stays'), JSON.stringify({ copy: 'pond-village', port, ...(whole && { born: '2026-12-25T00:00:00.000Z' }) }));
+  return d;
+}
+const held = (d, p) => writeFileSync(join(d, 'run'), JSON.stringify({ pid: p.pid, began: began(p.pid) }));
+
+test('a copy that stays: its end stops its programs and deletes nothing, and leaves a later run and a folder with a longer name alone', async () => {
+  const d = stayed(), beside = `${d}2`, owner = await program('stands in for run.sh'), later = await program('a later run.sh');
+  mkdirSync(beside); folders.push(beside);
+  const [its, other] = [await program(join(d, 'world')), await program(join(beside, 'world'))];
+  writeFileSync(join(d, 'pids'), `${its.pid}\n${other.pid}\n`);
+  assert.deepEqual(running(d), [its.pid], 'what names pond-…2 is not of pond-…');
+  await assert.rejects(clean(d), /is not a copy's folder that goes at its end/);
+  held(d, later);
+  await end(d, owner.pid, { graceMs: 500 });
+  assert.ok(!ended(its) && existsSync(join(d, 'run')), 'the folder is a later run\'s by now');
+  held(d, owner);
+  const before = readdirSync(d).filter((f) => f !== 'run');
+  await end(d, owner.pid, { graceMs: 500 });
+  await until('its program ends', () => ended(its));
+  assert.ok(!ended(other));
+  assert.deepEqual(readdirSync(d), before);
+});
+
+test('a copy that stays is left as it is when run.sh is killed, its programs are not', async () => {
+  const d = stayed(), owner = await program('stands in for run.sh'), p = await program(join(d, 'world'));
+  writeFileSync(join(d, 'pids'), `${p.pid}\n`);
+  held(d, owner);
+  assert.equal(spawnSync(process.execPath, [COPY, 'guard', d, String(owner.pid)], { stdio: 'ignore' }).status, 0);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(!ended(p), 'nothing happens while run.sh runs');
+  owner.kill('SIGKILL');
+  await until('the program ends', () => ended(p));
+  await until('the folder is nobody\'s', () => !existsSync(join(d, 'run')));
+  assert.ok(existsSync(join(d, 'world/world.json')));
+});
+
+test('a second start on a folder whose world runs says where it is, and touches nothing', async () => {
+  const d = stayed(7461), owner = await program('stands in for run.sh'), all = () => readdirSync(d, { recursive: true }).sort();
+  held(d, owner);
+  const before = all();
+  for (const args of [['--dir', d], ['--dir', `${d}/`, '--page'], ['--copy', 'empty', '--dir', d, '--port', '7470']]) {
+    const r = spawnSync('bash', [RUN, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir(), CADDY: 'true' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`this world runs already, at http://127\\.0\\.0\\.1:7461/w/pond-village/, and is left as it is.* or kill ${owner.pid}\n$`));
+  }
+  // From a shell in another language and time zone too: `ps` would give another date there.
+  for (const env of [{ LC_ALL: 'de_DE.UTF-8' }, { TZ: 'Asia/Tokyo' }, { TZ: 'America/New_York', LANG: 'ja_JP.UTF-8' }]) {
+    const r = spawnSync(process.execPath, [STAYS, 'at', d], { encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+    assert.match(r.stdout, /^RUNS=/, `${JSON.stringify(env)}: ${r.stderr}`);
+  }
+  assert.deepEqual([all(), ended(owner)], [before, false]);
+  await assert.rejects(hold(d, process.pid, 'pond-village', 7461), /another start has just taken/);
+  assert.equal(holder(d).pid, owner.pid);
+});
+
+test('where `ps` may not be asked no world is taken for ended: the start refuses, and touches nothing', async () => {
+  const d = stayed(7463), owner = await program('stands in for run.sh'), its = await program(join(d, 'world')), bin = mkdtempSync(join(tmpdir(), 'ps-'));
+  folders.push(bin);
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\necho "ps: Operation not permitted" >&2\nexit 1\n', { mode: 0o700 });
+  held(d, owner);
+  for (const f of ['pids', 'god.up', 'w.sock']) writeFileSync(join(d, f), `${its.pid}\n`);
+  const all = () => readdirSync(d).sort().map((f) => [f, f === 'world' ? '' : readFileSync(join(d, f), 'utf8')]), before = all();
+  for (const args of [['at', d], ['hold', d, String(process.pid), '', '', '4']]) {
+    const r = spawnSync(process.execPath, [STAYS, ...args], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /nobody can tell whether this folder's world runs.*sandbox/);
+  }
+  assert.deepEqual([all(), ended(owner), ended(its)], [before, false, false]);
+});
+
+test('of two starts at once on a folder whose run was killed, one has it', async () => {
+  const port = await new Promise((ok) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+  const d = stayed(port), starts = await Promise.all([1, 2, 3].map((n) => program(`start ${n}`)));
+  writeFileSync(join(d, 'run'), JSON.stringify({ pid: 999_999, began: 'some day' }));
+  const said = await Promise.all(starts.map((p) => new Promise((ok) => {
+    const c = spawn(process.execPath, [STAYS, 'hold', d, String(p.pid), '', String(port), '1'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = ''; c.stderr.on('data', (b) => { err += b; }); c.on('close', (code) => ok(code === 0 ? p.pid : err));
+  })));
+  assert.deepEqual(said.filter((x) => typeof x === 'number'), [holder(d)?.pid], said.join('|'));
+  for (const x of said) if (typeof x === 'string') assert.match(x, /another start has just taken/);
+});
+
+test('a copy that stays keeps its name and address for good, and what cannot be one is refused in words', () => {
+  const d = stayed(7462), fresh = `${d}-new`, plain = realpathSync(mkdtempSync(join(SHORT, 'plain-')));
+  folders.push(plain);
+  writeFileSync(join(plain, 'notes.txt'), 'x');
+  assert.deepEqual(at(d), { dir: d, copy: 'pond-village', port: 7462, born: '2026-12-25T00:00:00.000Z' });
+  assert.deepEqual(at(`${d}/`, 'pond-village', '7462'), at(d));
+  assert.deepEqual(at(fresh, 'empty', ''), { dir: fresh, copy: 'empty', port: 7400, born: '' });
+  assert.ok(!existsSync(fresh), 'looking makes nothing');
+  for (const [args, said] of [
+    [[d, 'empty'], /holds a copy of pond-village, not of empty/], [[d, 'world'], /holds a copy of pond-village, not of world/], [[d, '', '7470'], /7462\/w\/pond-village\/ for good.*leave out --port/],
+    [[plain, 'empty'], /holds something already \(notes\.txt\)/], [[join(plain, 'notes.txt'), 'empty'], /is a file, not a folder/], [[join(plain, 'a b'), 'empty'], /has a space or a sign/],
+    [[join(plain, 'x'.repeat(69)), 'empty'], /at most 68 work/],
+  ]) assert.throws(() => at(...args), said);
+  const moved = join(plain, 'x'.repeat(69));
+  cpSync(d, moved, { recursive: true });
+  assert.throws(() => at(moved), /at most 68 work/, 'one that was moved is looked at too');
+  writeFileSync(join(d, 'stays'), JSON.stringify({ copy: 'world', port: 7462, born: 'x' }));
+  assert.throws(() => at(d, 'world'), /a file is read only once/);
+  rmSync(join(d, 'world/world.json'));
+  assert.throws(() => at(d), /has no world in it any more/);
+  writeFileSync(join(d, 'stays'), '{');
+  assert.throws(() => at(d), /nobody can tell whose folder this is/);
+});
+
+test('a first start broken off before its world was whole begins anew, and one that was whole loses nothing', async () => {
+  const port = await new Promise((ok) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+  const half = stayed(port, false), whole = stayed(port);
+  assert.deepEqual(at(half, 'empty', String(port)), { dir: half, copy: 'empty', port, born: '' }, 'as it is asked for now');
+  for (const d of [half, whole]) {
+    const left = await program(join(d, 'world'));
+    for (const f of ['store', 'home', 'tmp']) mkdirSync(join(d, f));
+    for (const f of ['god.up', 'soul', 'mine.txt']) writeFileSync(join(d, f), '');
+    writeFileSync(join(d, 'pids'), `${left.pid}\n`);
+    writeFileSync(join(d, 'run'), JSON.stringify({ pid: 999_999, began: 'some day' }));   // a run that was killed with its watcher
+    await hold(d, process.pid, 'empty', port, 1);
+    await until('what that run left has ended', () => ended(left));
+    assert.equal(holder(d).pid, process.pid);
+  }
+  assert.deepEqual(readdirSync(half).sort(), ['mine.txt', 'run', 'stays']);
+  assert.deepEqual(readdirSync(whole).sort(), ['home', 'mine.txt', 'run', 'soul', 'stays', 'store', 'world']);
+  assert.deepEqual([half, whole].map((d) => at(d).runs), ['empty', 'pond-village'].map((n) => `http://127.0.0.1:${port}/w/${n}/`));
+  born(half);
+  assert.match(JSON.parse(readFileSync(join(half, 'stays'), 'utf8')).born, /^20/);
+  const busy = stayed(port), s = createServer();
+  writeFileSync(join(busy, 'god.up'), '');
+  await new Promise((ok) => s.listen(port, '127.0.0.1', ok));
+  await assert.rejects(hold(busy, process.pid, '', port, 1), /is taken by another program: this world's address is .* for good/);
+  s.close();
+  assert.deepEqual([existsSync(join(busy, 'run')), existsSync(join(busy, 'god.up'))], [false, true], 'refused, it is nobody\'s, and nothing is removed');
+});
+
+test('a folder says how large it is and from when to when its past goes', () => {
+  const d = stayed(), day = (n, ...files) => { mkdirSync(join(d, 'world/history/bundles', n), { recursive: true }); for (const f of ['index', ...files]) writeFileSync(join(d, 'world/history/bundles', n, f), ''); };
+  mkdirSync(join(d, 'store/.locks'), { recursive: true });
+  writeFileSync(join(d, 'store/.DS_Store'), '');
+  assert.match(weighs(d), /^\d+ MB, no past$/, 'an emptied store is none, whatever the system left in it');
+  mkdirSync(join(d, 'store/world-name'));
+  writeFileSync(join(d, 'store/world-name/pond-village'), '');
+  day('00000000', '00000000000000000000');   // the world's own beginning, before it has a clock
+  assert.match(weighs(d), /^\d+ MB, its past begins now$/);
+  day('00020813', '00001798256520000000-1d96', '00001798256700000000');
+  day('00020814');
+  assert.deepEqual(past(d), { from: 1798256520000, to: 1798256700000, goesOn: true });
+  assert.match(weighs(d), /^\d+ MB, past back to Dec \d+, \d/);
+  rmSync(join(d, 'store'), { recursive: true });
+  assert.match(weighs(d), /past from Dec .* to Dec .*, and no more of it is saved$/);
+});
+
 test('the guard cleans up when run.sh is killed, and not before', async () => {
   const d = folder(), owner = await program('stands in for run.sh'), p = await program(join(d, 'world'));
   writeFileSync(join(d, 'pids'), `${p.pid}\n`);
@@ -62,16 +222,19 @@ test('the guard cleans up when run.sh is killed, and not before', async () => {
   await until('the program ends', () => ended(p));
 });
 
-test('one `ps` that gives no answer ends no healthy copy', async () => {
-  const d = folder(), owner = await program('stands in for run.sh'), bin = mkdtempSync(join(tmpdir(), 'ps-')), n = join(bin, 'n');
-  folders.push(bin);
-  // Its 1st, 4th and 9th answers are empty.
-  writeFileSync(join(bin, 'ps'), `#!/bin/sh\necho x >> ${n}\ncase $(wc -l < ${n} | tr -d ' ') in 1 | 4 | 9) exit 1 ;; esac\nPATH=/bin:/usr/bin exec ps "$@"\n`, { mode: 0o700 });
-  spawnSync(process.execPath, [COPY, 'guard', d, String(owner.pid)], { stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-  await until('the guard has asked twelve times', () => existsSync(n) && readFileSync(n, 'utf8').length >= 24);
+test('an answer that fails to come ends no healthy copy, nor does a machine that gives none', async () => {
+  const d = folder(), owner = await program('stands in for run.sh');
+  let n = 0, silent = false;
+  // Its 1st, 4th and 9th answers about run.sh are empty.
+  const ask = (pid) => (silent || (pid === owner.pid && [1, 4, 9].includes(++n)) ? '' : began(pid)), watching = watch(d, owner.pid, { ask, everyMs: 20 });
+  await until('the watcher has asked twelve times', () => n >= 12);
+  silent = true;
+  await new Promise((r) => setTimeout(r, 300));
   assert.ok(existsSync(d));
+  silent = false;
   owner.kill('SIGKILL');
-  await until('and it still cleans up when run.sh is gone', () => !existsSync(d));
+  await watching;
+  assert.ok(!existsSync(d), 'and it still cleans up when run.sh is gone');
 });
 
 test('--copy refuses what it cannot copy and what would lead it off this machine, and leaves no folder', () => {
@@ -84,7 +247,10 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
   for (const [args, said, env] of [
     [['--copy', 'no-such'], /takes a template's name, one of: .*pond-village/],
     [['--copy', '../eden'], /takes a template's name/],
-    [['--copy', 'pond-village', '--dir', tmp], /leave out --dir/],
+    [['--copy', 'pond-village', '--dir', files], /holds something already \(.*\): a copy that stays takes a new or an empty folder/],
+    [['--copy', 'pond-village', '--dir', join(files, 'none/deeper')], /there is no folder .*none to make deeper in/],
+    [['--page', '--dir', files], /--page goes with --copy, or with the --dir of a copy that stays/],
+    [['--copy', 'pond-village'], /WORLDD_HISTORY_MOST_BYTES is a number of bytes above 0/, { WORLDD_HISTORY_MOST_BYTES: '2GB' }],
     [['--host', '0.0.0.0', '--copy', 'pond-village'], /leave out --host/],
     [['--copy', tmp], /never a world's folder or address/],
     [['--copy', 'https://soul.game/w/eden/'], /never a world's folder or address/],
@@ -153,7 +319,8 @@ test('the copy\'s command opens no other home and asks no other world, and its a
 });
 
 const node = (id, kind, parent, more = {}) => ({ id, kind: `${kind}@1220aa`, parent, fields: {}, ...more });
-const made = (id, entry) => node(id, 'souls:kind', 'w-0', { fields: { 1: 'x', 2: { hex: Buffer.from(typeof entry === 'string' ? entry : JSON.stringify(entry)).toString('hex') } } });
+/** The definition of a kind, under the revision `rev` of its name. */
+const made = (id, entry, rev = 'ab') => node(id, 'souls:kind', 'w-0', { fields: { 1: `${entry.kind ?? 'mine:odd'}@1220${rev}`, 2: { hex: Buffer.from(typeof entry === 'string' ? entry : JSON.stringify(entry)).toString('hex') } } });
 const world = (...nodes) => ({ format: 'souls-world/1', world: 'mine', names: {}, words: {}, nodes: [node('w-0', 'souls:place', null), node('w-1', 'eden:ground', 'w-0'), ...nodes] });
 const on = (frame, support, at = [0, 0, 0]) => ({ frame, at, orientation: [1, 0, 0, 0], support: { which: 1, node: support, height: 0 } });
 const ids = (got) => got.nodes.map((x) => x.id);
@@ -166,8 +333,9 @@ test('what a file holds beside a world\'s things stays out of its copy', () => {
   Object.assign(file, { by: 'someone', names: { [mug]: 'a mug', bb: 3, cc: 'a word nothing uses' }, words: { 'q-2': 'The hut' } });
   file.nodes[0].fields = { 60: 5, 89: 'souls:dusk' };
   const got = kept(file);
-  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-5', 'w-6'], 'no Soul, nothing it held, and a made kind is an entry');
-  assert.deepEqual(got.entries, [lamp]);
+  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-5', 'w-6'], 'no Soul and nothing it held; a kind its creator made is one there too');
+  const [kind] = got.nodes.splice(2, 1);
+  assert.deepEqual([got.own, kind.fields], [1, file.nodes[2].fields]);
   assert.deepEqual([got.nodes[0].fields, got.nodes[2].fields], [{ 89: 'souls:dusk' }, { 7: 1, 8: { hex: mug }, 32: { id: 'w-6' } }]);
   assert.deepEqual([got.left.bodies, got.left.fields], [1, { 'eden:board 30': 1, 'eden:board 31': 1 }]);
   assert.deepEqual([got.names, got.nodes[3].fields[4]], [{ [mug]: 'a mug', [hut]: 'The hut' }, { hex: hut }], 'the words in use, a title by its hash');
@@ -182,17 +350,18 @@ test('what only some may read in a world is not in its copy', () => {
     made('w-7', { kind: 'mine:safe', closed: { audience: { rule: 'owner' }, fields: [] }, state: { code: { n: 31, audience: { rule: 'creator' } } }, links: { keyholder: { audience: { rule: 'owner' } } } }),
     node('w-8', 'mine:safe', 'w-1', { fields: { 31: 4 }, links: [{ id: 'w-10', type: 'mine:keyholder', ends: ['w-8', 'w-2'], owner: 0 }] }), node('w-9', 'eden:mug', 'w-8'),
     node('w-11', 'eden:shed', 'w-1', { fields: { 143: { id: 'p-1' }, 144: 2 } }), node('w-12', 'eden:shed', 'w-1', { fields: { 143: 'group:cooks', 144: 2 } }), node('w-13', 'eden:cup', 'w-1', { pose: on('w-1', 'w-3') }), node('w-14', 'eden:cup', 'w-1', { pose: on('w-1', 'w-2') })));
+  got.nodes = got.nodes.filter((n) => n.id !== 'w-7');
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-5', 'w-6', 'w-8', 'w-11', 'w-12', 'w-14'], 'what stands on a chest stays, what stands on the letter in it goes with it');
   assert.doesNotMatch(JSON.stringify(got), /p-1|cooks|"hex":"ab"/);
   assert.deepEqual(got.nodes.slice(2, -1).map((n) => n.fields), [{ 28: 1 }, {}, { 28: 1 }, {}, {}, {}], 'no owner in any form, and no private mark without one');
   assert.ok(got.nodes.every((n) => !n.links));
-  assert.equal(leftWords(got.nodes.length, got.left), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
+  assert.equal(leftWords({ ...got, own: 0 }), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
 });
 
 test('a kind with no entry here is named when something lies in it: nobody can tell whether it is closed', () => {
   const got = kept(world(node('w-2', 'eden:strongbox', 'w-1'), node('w-3', 'eden:letter', 'w-2'), node('w-4', 'eden:no_such', 'w-1'), node('w-5', 'eden:room', 'w-1'), node('w-6', 'eden:mug', 'w-5')));
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']);
-  assert.equal(leftWords(got.nodes.length, got.left), '7 things; came along, closed or not, for want of an entry here: what is in eden:strongbox');
+  assert.equal(leftWords(got), '7 things; came along, closed or not, for want of an entry here: what is in eden:strongbox');
 });
 
 test('a world exported while Souls talk, offer and carry is copied without what they were doing, a load laid back where it first lay', () => {
@@ -206,7 +375,7 @@ test('a world exported while Souls talk, offer and carry is copied without what 
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-7', 'w-10', 'w-9', 'w-14', 'w-15']);
   const beam = got.nodes[2];
   assert.deepEqual([beam.parent, beam.pose, beam.fields], ['w-1', on('w-1', 'w-1', [7, 0, 9]), {}], 'laid back where it first lay');
-  assert.equal(leftWords(got.nodes.length, got.left), '7 things, 1 load laid back where it first lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
+  assert.equal(leftWords(got), '7 things, 1 load laid back where it first lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
   assert.doesNotMatch(JSON.stringify(got.nodes), /b-[23]/);
 });
 
@@ -220,9 +389,34 @@ test('a file changed by hand is refused in words, with nothing of its own in the
     [world(made('w-2', { kind: '__proto__' })), /names no kind/], [world(made('w-2', `{"kind":"mine:odd","__proto__":{"x":"${secret}"}}`)), /`__proto__`, which no kind has/], [thing(JSON.parse('{"fields":{"__proto__":1}}')), /field __proto__ of a eden:mug/],
     [{ ...world(), names: [secret] }, /its names/], [{ ...world(), nodes: world().nodes.concat(Array.from({ length: 200_000 }, (_, i) => node(`n-${i}`, 'eden:mug', 'w-1'))) }, /at most 200000/],
   ]) assert.throws(() => kept(file), (e) => said.test(e.message) && !e.message.includes(secret) && e.message.length < 200 && e.constructor === Error, String(said));
-  const got = kept(world(made('w-2', { kind: 'mine:lamp' }), made('w-3', { kind: 'mine:l.amp' }), made('w-4', { kind: 'eden:bench' }), made('w-5', { kind: 'mine:lamp', again: 1 })));
-  assert.deepEqual([got.entries.map((e) => e.kind), got.left.kinds], [['mine:lamp', 'mine:l.amp'], ['eden:bench']], 'none is lost without a word');
-  assert.equal(got.entries[0].again, 1, 'the newest record of one');
+});
+
+test('a kind its creator made comes in each of its revisions, and one a release gave that world is this checkout\'s', () => {
+  const shut = { kind: 'mine:lamp', closed: { audience: { rule: 'owner' }, fields: [] } };
+  // A release adds a kind of the library to a running world by its name alone: its definition there is an empty text.
+  const got = kept(world(made('w-2', { kind: 'mine:lamp', text: { card: '' } }), made('w-3', { kind: 'mine:l.amp' }), made('w-4', { kind: 'eden:bench' }), made('w-5', shut, 'cd'),
+    node('w-6', 'souls:kind', 'w-0', { fields: { 1: 'eden:mug@1220ab', 2: { hex: '' } } }), node('w-7', 'eden:mug', 'w-1'), node('w-8', 'mine:lamp', 'w-1'), node('w-9', 'eden:mug', 'w-8')));
+  assert.deepEqual([ids(got), got.own, got.left.kinds], [['w-0', 'w-1', 'w-2', 'w-3', 'w-5', 'w-7', 'w-8'], 3, ['eden:bench']]);
+  assert.equal(leftWords(got), '4 things, 3 kinds its creator made; left out: the contents of 1 closed thing, 1 made kind this checkout has too (eden:bench)', 'what one revision keeps to some is kept');
+});
+
+test('the models its creator\'s kinds are drawn by come along, each checked as a world checks one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'x-')), from = join(dir, 'w.json'), check = join(dir, 'check'), bytes = Buffer.from('a model');
+  folders.push(dir);
+  // As the engine names one (`souls/upload/1`, replica's ids.rs)
+  const hash = `1220${createHash('sha256').update('nsouls/upload/1').update(bytes).digest('hex')}`, other = `1220${'0'.repeat(64)}`;
+  const chair = (id, name, model) => made(id, { kind: `mine:${name}`, looks: { model: `upload:${model}` } });
+  const file = { ...world(chair('w-2', 'chair', hash), chair('w-3', 'stool', hash), chair('w-4', 'sofa', other), chair('w-5', 'eden', 'x')), models: [{ hash, base64: bytes.toString('base64') }, { hash: `1220${'1'.repeat(64)}`, base64: '' }] };
+  const got = kept(file);
+  assert.deepEqual([[...got.models], got.left.shapeless], [[[hash, bytes]], ['mine:sofa']], 'one that no kind of the copy names stays behind');
+  assert.equal(leftWords(got), '2 things, 4 kinds its creator made, 1 model of theirs; drawn without its model, which the file lacks (an older client wrote it): mine:sofa');
+  for (const [models, said] of [[{}, /its models/], [[{ hash, base64: 7 }], /its models/], [[{ hash: '../x', base64: '' }], /its models/], [[{ hash, base64: 'AAAA' }], /the model of mine:chair is not the one its kind names/]]) assert.throws(() => kept({ ...file, models }), (e) => said.test(e.message));
+  const answers = (line) => { writeFileSync(from, JSON.stringify(file)); readExport(dir, from); writeFileSync(check, `#!/bin/sh\n[ "$1" = whole ] || exit 2\necho '${line}'\ncat\n`, { mode: 0o755 }); return () => takeModels(dir, check); };
+  assert.throws(answers('{"ok":false,"code":"upload.triangle-budget"}'), /this engine does not take a model of the file: upload\.triangle-budget/);
+  assert.throws(() => takeModels(dir, join(dir, 'none')), /does not take a model of the file: upload\.check-limit/);
+  assert.throws(answers('{"ok":true}\nmore'), /not as a world keeps one/);
+  answers('{"ok":true}')();
+  assert.deepEqual([readdirSync(join(dir, 'world/uploads')), readFileSync(join(dir, 'world/uploads', hash)), existsSync(join(dir, 'uploads'))], [[hash], bytes, false]);
 });
 
 test('a long chain of things is read in one pass, and nothing of the file names its copy', () => {
@@ -233,13 +427,13 @@ test('a long chain of things is read in one pass, and nothing of the file names 
   folders.push(dir);
   writeFileSync(from, JSON.stringify({ ...world(made('w-2', { kind: 'mine:lamp' }), made('w-3', { kind: 'mine:l.amp' })), world: 'https://q9z.example/w/mine/' }));
   readExport(dir, from);
-  assert.deepEqual([JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, 'left'), 'utf8')], [2, '2 things\n']);
-  assert.deepEqual(['facts.json', 'kinds/made-0.json', 'kinds/made-1.json'].map((f) => /q9z|undefined/.test(readFileSync(join(dir, f), 'utf8'))), [false, false, false]);
+  assert.deepEqual([JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, 'left'), 'utf8')], [4, '2 things, 2 kinds its creator made\n']);
+  assert.doesNotMatch(readFileSync(join(dir, 'facts.json'), 'utf8'), /q9z|undefined/);
   const arrives = () => readFileSync(join(dir, 'at'), 'utf8');
   assert.equal(arrives(), '0,0', 'where Souls arrive is not in it');
   for (const [point, metres] of [[[12500, -4000], '12.5005,-4.0005'], [['x', 1], '0,0']]) {
     const file = world(); file.nodes[0].fields = { 93: point };
-    writeFileSync(from, JSON.stringify(file)); rmSync(join(dir, 'kinds'), { recursive: true }); readExport(dir, from);
+    writeFileSync(from, JSON.stringify(file)); readExport(dir, from);
     assert.equal(arrives(), metres);
   }
   for (const [text, said] of [['{"format":', /not JSON/], ['['.repeat(200_000), /./]]) { writeFileSync(from, text); assert.throws(() => readExport(dir, from), (e) => said.test(e.message) && !/q9z/.test(e.message) && e.constructor === Error); }

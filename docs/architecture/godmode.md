@@ -27,7 +27,8 @@ Binding, from the god lane's tracker [#6390](https://github.com/soulsimulation/s
 
 - **One per world.** The world's directory record names its one creator, a grant `creator-<scope hex>-<counter>`
   that the creating account holds. worldd reads that record at start and on a change, and refuses every other
-  actor's edit `edit.not-the-creator` (`v2/crates/worldd/src/buildsafe.rs`, `Creator`). A pairing never makes a
+  actor's edit `edit.not-the-creator` (`v2/crates/worldd/src/buildsafe.rs`, `Creator`), but for the
+  [operators of the site](#operators-of-the-site). A pairing never makes a
   creator; it only gives an existing one a device.
 - **Pairing.** God Mode's **Connect your agent** gives the owner one line to hand their agent: read
   `<world>/creator.md` and pair with `--creator <grant>` (`apps/web/src/god-ui/GodModal.tsx`, `god-api.ts`
@@ -109,6 +110,13 @@ one waits for the owner's review and is not served. A model's walkable tops are 
 child process and answered as `geometry.floors` rows the creator may copy into a kind. The budget: a model at most
 3 MB and 80,000 triangles with every texture inside it and at most 2,048 px, a picture at most 2 MB.
 
+`GET /v2/uploads` lists the world's uploads, each with its `use`: `now` when a kind names it, `past` when only the
+world's recorded past does, `maybe` for a picture no kind names (a frame, a mural or a screen may show it by its address,
+which is not looked up), else `unused` (`unknown` until the world has said). A file the past needs (`upload.in-past`) and
+such a picture (`upload.maybe-used`) are removed only when the request says so (`{"anyway": true}`). What only the past
+needs takes no room of the world's 200 files. One that is gone comes back, under the same hash, when the same file is
+uploaded again.
+
 ## Kinds of one's own
 
 `define <record.json>` keeps a `souls-entry/1` record (the format of `content/kinds`) in the world as a `souls:kind`
@@ -135,6 +143,45 @@ token (`POST /v2/creator-helper`, `creator.rs`): a creator-scope actor of the cr
 there builds only inside that claim, and only under it; it cannot ask for a helper, and an undo is the creator's
 alone. `build district` lays out plots to claim.
 
+## Operators of the site
+
+An operator of a site can edit its worlds without the creator's seat and without the creator being there: to mend
+one, or to help its creator.
+
+- **Who.** A signed-in account that the site's directory keeps the role for
+  (`v2/crates/directoryd/src/accounts/operators.rs`). Only `directoryd site-operator`, run on the directory's own machine, gives
+  it and takes it away ([runbook](../../v2/docs/runbook/operators.md)); each time leaves a line in its log. No request,
+  no setting and no line in a tokens file does.
+- **As itself, beside the creator.** An operator signs in under an id of its own (`v2/crates/replica/src/operator.rs`),
+  so the creator's seat, devices, sign-in and helpers stay as they are, also while both edit. Each edit is written and
+  told as the operator's: the creator's list of kept edits says so, in words, with when, and the creator can undo it.
+  An undo with no name takes back the asker's own newest edit, never the other's.
+- **From a computer connected as one.** `login <world url> --operator`, approved on the site by the person, makes a
+  connection of its own that ends after 30 days; one Approve makes the next. Neither an ordinary connection nor a web
+  sign-in gets an operator's token, whoever's it is.
+- **For one world, for a short time.** The gateway asks the directory and gives a token for 15 minutes
+  (`v2/crates/gatewayd/src/operator.rs`). It asks again every 15 s while one lives and before each upload; the world
+  asks for each edit. The role gone, the next edit is refused `not-an-operator`; the directory out of reach, an
+  operator is refused with that reason (`operator.not-confirmed`), never let in because nobody knows.
+- **What it can do.** Send edits in batches, undo and redo, list the kept edits, and upload, list and remove the world's
+  files, under every rule a creator's edits are under (BUILDSAFE, claims, limits). Nothing else: no helper, no body to
+  drive, no act of a Soul. The gateway's log says who removed a file.
+- **What stays the creator's.** What is in a closed container or shown to some alone, and the world's claims
+  (`v2/crates/worldd/src/closed/operator.rs`). An operator puts nothing in, changes nothing there by an id, and undoes
+  and redoes nothing there by an edit's number: `operator.not-in-the-open`, `operator.claims`. The id of a thing kept
+  from it gets what an id that never was gets. A container it moves, takes away and brings back whole.
+- **It lets nobody in.** Who sees into a container or reads a kept field goes by a link, a lock or a mark. An operator
+  ties no Soul or body to a thing (`operator.not-in-the-open` where an audience is read by that link, else
+  `operator.rights`). It leaves as they are the state field `locked`, the owner and access marks, the entry that a
+  closed or locked thing borrows, and every Soul's body with what it holds: it ties nothing to a body and puts nothing
+  into its hands (`operator.rights`). Nor does it undo or redo what the creator did so. A thing it places itself it may
+  lock and mark as it is placed. One judge says all this, of every effect that an edit, an undo or a redo is about to
+  write, whichever operation, row or link it comes from.
+- **What it can read.** What any visitor reads. What is in a closed container, a field kept to some, a body that hides,
+  and what Souls say, ask or remember stay out of its copy, so out of an export too; of a kept edit in a closed container it is
+  told only that there is one. A refusal tells it that somebody or something it cannot see is in the way, never who or
+  what; the creator is told.
+
 ## Where the code is
 
 | Part | Where |
@@ -142,7 +189,7 @@ alone. `build district` lays out plots to claim.
 | The command, its verbs and the guide | soul: `src/creator/` (`souls-god.mjs`, `VERBS`), `skills/creator.md`; served as `<world>/creator.md` |
 | The background process | soul: `src/daemon/` (`ops-creator.mjs`, `daemon.mjs`) |
 | Pairing | `v2/crates/directoryd/src/pairing/`; soul `src/pair/here.mjs` |
-| Gateway routes | `v2/crates/gatewayd/src/creator.rs` (session exchange, helpers), `bulk.rs` (large edits), `uploads.rs` |
+| Gateway routes | `v2/crates/gatewayd/src/creator.rs` (session exchange, helpers), `operator.rs`, `bulk.rs` (large edits), `uploads.rs` |
 | The edit and its checks | `v2/crates/replica/src/edit/`, `v2/crates/worldd/src/buildsafe.rs`, `v2/crates/sim/src/edit/` |
 | The page | `apps/web/src/god-ui/` (God Mode, pairing card, forsake), `apps/web/src/v2-engine/creator-socket.ts` |
 

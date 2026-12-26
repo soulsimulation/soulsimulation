@@ -58,6 +58,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   "do":"…"}` with the command to run while the world is stopped. The field is gone at the first start with entries.
   This is decided: a world that stays down is worse than one with a hole. Its things of those kinds keep what the world
   has recorded of them, an act or edit that needs their rules is refused, and they are whole again with the entries.
+- **A world turned to tiles in blocks, or back** (#10197). `health.json` has `"tiles":{"into":"…","state":"…","said":"…"}`
+  in a world whose operator ever asked for it: `into` `blocks` or `one-piece`; `asked`, `begun`, `turning`, `turned` or `refused`, and why. Only an operator's
+  command starts it: [the runbook](deploy-and-roll-back.md#a-worlds-tiles-in-blocks).
 - **An entry file that can't be read** (#10016). The start passes it over, says `worldd: entries.unread: <file>: <why>`
   for each, and `health.json` has `"entries":{"state":"unread","files":<n>,"do":"…"}`. Its kind is as one of a world
   with no entries, above, and every other kind is served. Bring the file back from a backup while the world is stopped;
@@ -323,7 +326,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   put the slice and the limits on a machine live, restarting nothing: `sudo bash v2/tools/ops/memory-bounds.sh apply`
   (it backs up what it replaces and prints the undo, `memory-bounds.sh undo <backup>`); `memory-bounds.sh check` reads
   the effective values back from systemd and the cgroup files. `start_within_s` is how long `deploy` waits for the world to
-  serve (30 s when not listed). Once a build with this and #4069 is installed on production, the hand-added drop-ins
+  serve (120 s when not listed). Once a build with this and #4069 is installed on production, the hand-added drop-ins
   `worldd@<Eden>.service.d/40-memory.conf` and `30-start-timeout.conf` can be removed (`systemctl daemon-reload`
   after): `limits.conf` carries Eden's 4 GB (it sorts after `40-memory.conf`, so it already wins), and worldd's start-up progress replaces the raised start timeout.
   There is never a `CPUQuota`: it throttles the clock and slows world time. `MemoryHigh` stays `infinity`: below the

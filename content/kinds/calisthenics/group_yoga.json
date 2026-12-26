@@ -59,6 +59,8 @@
   },
   "text": {
     "card": "Group yoga for two to eight Souls; join or leave independently.",
+    "stretching": "stretching",
+    "yoga_class": "yoga class",
     "exercise": "exercise",
     "group_yoga": "yoga",
     "rules": "Offer group yoga to nearby standing Souls on the same floor. Invited Souls may accept and walk to their own places through ordinary movement admission. The starter exercises with the group. Each accepted member repeats yoga and may leave independently."
@@ -67,7 +69,10 @@
     "text": "card",
     "category": "exercise",
     "synonyms": [
-      "group_yoga"
+      "group_yoga",
+      "exercise",
+      "stretching",
+      "yoga_class"
     ]
   }
 }

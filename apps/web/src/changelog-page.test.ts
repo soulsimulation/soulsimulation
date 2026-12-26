@@ -90,6 +90,10 @@ await test('text-only page checks reject actual GitHub/API attributes, scripts a
   ]) assert.throws(() => assertTextOnlySelfContained(changelogHtml(`<main>${markup}<!--changelog--></main>`, SAMPLE, '/')), /no script and no subresource/);
 });
 
+/** #8288: the most bytes /changelog and its text twin may have. Older releases are only added while both stay under
+ *  100,000; the newest is always shown whole, and only where it stands alone may it take them to 150,000. */
+const mostBytes = (recent: number) => recent > 1 ? 100_000 : 150_000;
+
 await test('text-only page template plus real CHANGELOG.md: recent releases under 100 KB, every release one click away on its month\'s page', () => {
   const md = readFileSync(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
   const template = readFileSync(new URL('../changelog.html', import.meta.url), 'utf8');
@@ -99,7 +103,7 @@ await test('text-only page template plus real CHANGELOG.md: recent releases unde
   assert.ok(versions.length > 0 && recent >= 1 && recent <= RECENT);
   for (const base of ['/', '/worlds/']) {
     const live = Buffer.byteLength(changelogHtml(template, md, base, journal)), page = changelogHtml(template, md, base);
-    assert.ok(live < 100_000, `#8288 A1: /changelog is ${live} bytes`);
+    assert.ok(live < mostBytes(recent), `#8288 A1: /changelog is ${live} bytes with ${recent} releases in full, of at most ${mostBytes(recent)}`);
     assert.deepEqual([...page.matchAll(/<section class="cl-release" id="v([^"]+)"/g)].map((m) => m[1]), versions.slice(0, recent), 'the newest releases in full');
     // every older release: an anchor here (old /changelog#v… links and the feed's #6353 check still find it) linking its month's page
     for (const v of versions.slice(recent)) assert.match(page, new RegExp(`<a id="v${v.replace(/\./g, '\\.')}" href="${base}changelog/\\d{4}-\\d{2}#v${v.replace(/\./g, '\\.')}">`), v);
@@ -132,6 +136,7 @@ await test('#8288: /changelog shows at most RECENT releases and stops early at a
   assert.ok(!renderChangelog(small, { home: '/', month: '2026-12' }).includes('<h2>Earlier</h2>'));
   assert.equal(recentCount(parseChangelog(many(30, 3))), 3, 'a release that would pass the budget starts the archive');
   assert.equal(recentCount(parseChangelog(many(30, 0))), 1, 'the newest release is always shown');
+  assert.match(renderChangelog(parseChangelog(many(30, 0)), { home: '/' }), /Newest first: the latest release here, every earlier one/);
   assert.throws(() => changelogHtml('<main><!--changelog--></main>', many(30), '/', [], '2025-01'), /no release in 2025-01/);
   const twins = changelogMarkdown(many(30), '/');
   assert.deepEqual([...twins.keys()], ['changelog.md', 'changelog/2026-12.md', 'changelog/2026-11.md', 'changelog/2026-10.md', 'changelog/2026-09.md']);
@@ -147,7 +152,7 @@ await test('#8288: the Markdown twins keep CHANGELOG.md\'s release text as writt
   assert.deepEqual(months, archiveMonths(parseChangelog(md)).map((m) => `changelog/${m}.md`));
   for (const s of sections) assert.equal(months.filter((k) => twins.get(k)!.includes(s + '\n')).length, 1, s.split('\n', 1)[0]);
   assert.ok(twins.get('changelog.md')!.startsWith(md.slice(0, md.search(/^## /m)).trimEnd()), 'the intro, as written');
-  assert.ok(Buffer.byteLength(twins.get('changelog.md')!) < 100_000);
+  assert.ok(Buffer.byteLength(twins.get('changelog.md')!) < mostBytes(recentCount(parseChangelog(md))));
 });
 
 const JOURNAL = {

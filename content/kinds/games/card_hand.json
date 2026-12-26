@@ -95,10 +95,11 @@
   },
   "text": {
     "card": "A hand of cards at a card table; only the Soul holding it sees how many.",
+    "playing_cards": "playing cards",
     "cards": "cards",
     "hand": "hand",
     "howto_draw": "Take up the hand, draw from the pack, then play cards back onto the table."
   },
-  "card": {"text": "card", "category": "cards", "synonyms": ["hand"]},
+  "card": {"text": "card", "category": "cards", "synonyms": ["hand", "playing_cards", "cards"]},
   "howtos": {"draw": {"text": "howto_draw", "steps": [{"form": "take_up"}, {"form": "draw"}, {"form": "play"}]}}
 }

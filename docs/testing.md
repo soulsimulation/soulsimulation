@@ -41,8 +41,8 @@ when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
 
 Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
 the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
-fail at import under a bare `node --test`; that is not a failure of the code. CI runs the suite in three parallel legs,
-`web-0` to `web-2` (`web-suite.sh <leg>`), split by measured seconds per file as the launcher legs are
+fail at import under a bare `node --test`; that is not a failure of the code. CI runs the suite in four parallel legs,
+`web-0` to `web-3` (`web-suite.sh <leg>`), split by measured seconds per file as the launcher legs are
 (`.github/scripts/test-legs.mjs`, #8363); with no leg the script runs everything, as the remote gate does.
 
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
@@ -159,12 +159,18 @@ on the same page, never "could not be loaded"), Back again, From the start, Link
 Broadcast menu, the sound switch, Explore, its places, following a Soul from
 Explore (a world whose Explore lists no Soul passes that step with "no Soul listed in Explore: nothing to follow"),
 New Soul (the dialog opens; nothing is submitted) and Sign in (a sign-in form must appear). A world fails on a
-failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is the
-only exception and is empty. A world still for days has no history index for those days, and the page's walk asks for each on its way back to
+failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is
+empty. Two kinds of 404 pass. One is a file of the world's own (`/w/<slug>/v2/uploads/1220…`) that its creator took away:
+a moment of the past still asks for it. The world as it is now is asked who names the file, on a page of its own opened
+live, 170 s at most in all. Nobody names it: a note. Somebody does, or nobody could be asked: the step fails
+(`settleUploads`). The other 404 that passes: a world still for days has no history index for those days, and the page's walk asks for each on its way back to
 the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when the page found an index on the nearest
 day it read below it with every day between read, the day is not after the world's own today, and the world had no
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
-events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
+events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`).
+A moment of the past that comes only after the old limit (25 s, 45 s in the link's tab), while the page
+said it was loading, passes with a note too. Notes are in the log, in `summary.json` (`notes`) and in the run's warnings.
+A world whose `load` step fails has nothing to click: its remaining steps are not run and
 are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
 context (`webglcontextlost` on a connected canvas) that the page did not release itself (a page's own
 `WEBGL_lose_context.loseContext()`, as when the arrival light ends, is not a loss; #7106) fails its world with one line, "the GPU runner lost the WebGL
@@ -258,9 +264,10 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   its head, so a `merge_group` run of `ci` skips `scope`, `repo`, `qualify` and `smoke`. Two PRs green alone can still
   combine into code that does not build, so `group-check` compiles the combined code: `cargo check --workspace
   --all-targets --locked` of `v2/` and `tsc --noEmit -p apps/web`, each only when the group changed what it builds
-  from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
-  target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
-  the daily full run and the remote gate are the net after merging.
+  from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the runner the repository variable
+  `GROUP_CHECK_RUNNER` names, with its toolchain and cargo target kept there, else on a hosted one, and `ci-ok` waits for
+  it. The push to main that lands it runs its paths' light set; that, the daily full run and the remote gate are the net
+  after merging.
 - **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest`, a kind
   (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
@@ -438,7 +445,8 @@ loaded shared host misses (#1162). One runner instance takes one job at a time, 
 instances online; a leg moves between pools by its flag, and `ci-scope.test.mjs` pins the split. `tools/ci/setup-runners.sh` sets them up on one Linux host, run there as root: N instances, each a
 systemd service under one dedicated unprivileged user, with the label, and Playwright's Chromium system packages when
 the OS has them (not Ubuntu 20.04). It is idempotent, takes the registration token as an argument and names no host;
-its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`.
+its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`. A change from
+a fork always runs on hosted machines, whatever the variables say; `workflow-pipes.test.mjs` holds every workflow to that.
 
 **Wide runner (D5).** One more timed instance, `souls-wide-1` with the label `souls-wide`, runs on the timed-runner host.
 Its service is pinned (systemd `CPUAffinity=`) to the union of the CPUs of `souls-timed-3` to `souls-timed-6`: 12
@@ -663,7 +671,11 @@ into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool l
 change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
 sccache it says so and builds plainly), and shares the result. Cargo judges a source file by its time alone, so before
 it compiles, engine-build gives the time now to every file whose content differs from what the build folder was last
-compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). Run `node v2/tools/dev/engine-build.mjs` alone to
+compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). `run.sh` first looks for a published kit
+of the same version and puts its programs into that folder (`v2/tools/dev/ready.mjs`,
+[a first copy without a build](development.md#a-first-copy-without-a-build)); the kit's WASM package lacks the `vectors`
+exports. `v2/tools/ci.sh` builds its own; `v2/tools/encoding-vectors/run.mjs`, `v2/tools/bench/replica-equal` and
+`v2/tools/import-body/refresh-metadata.mjs`, run by hand, stop with an error without them and need a build. Run `node v2/tools/dev/engine-build.mjs` alone to
 fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
 other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 

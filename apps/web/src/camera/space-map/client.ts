@@ -13,8 +13,8 @@ export type SpaceMapClient = {
   map: SpaceMap;
   /** Hands the worker a stream message; other messages are ignored. */
   feed(msg: { t: string; s?: unknown; p?: unknown; scene?: unknown }): void;
-  /** The last update's build time in the worker, ms, and how many updates arrived. */
-  stats: { lastMs: number; updates: number };
+  /** The last update's build time in the worker, ms, how many updates arrived, and how many of them changed a tile. */
+  stats: { lastMs: number; updates: number; changes: number };
   stop(): void;
 };
 
@@ -32,10 +32,11 @@ export function forMap(msg: { t: string; s?: unknown; p?: unknown; scene?: unkno
 }
 
 export function startSpaceMap(make: () => Worker = () => new Worker(new URL('./space-map.worker.ts', import.meta.url), { type: 'module' })): SpaceMapClient {
-  const map = new SpaceMap(), worker = make(), stats = { lastMs: 0, updates: 0 };
+  const map = new SpaceMap(), worker = make(), stats = { lastMs: 0, updates: 0, changes: 0 };
   worker.addEventListener('message', (e: MessageEvent<SpaceOut>) => {
     if (e.data?.t !== 'tiles') return;
-    map.apply(e.data.u); stats.lastMs = e.data.ms; stats.updates++;
+    const u = e.data.u; if (u.tiles.length || u.gone.length || u.water?.length || u.terrain) stats.changes++;
+    map.apply(u); stats.lastMs = e.data.ms; stats.updates++;
   });
   return {
     map, stats,

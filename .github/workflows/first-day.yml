@@ -104,6 +104,8 @@ jobs:
     env:
       WHAT: ${{ inputs.what || 'walk' }}
       SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+      # as release.yml: each address of a site gets 2.5 s to connect, not Node's 250 ms
+      NODE_OPTIONS: --network-family-autoselection-attempt-timeout=2500
       # as release.yml's look: the NVIDIA cards, not Mesa's software Vulkan
       VK_DRIVER_FILES: /usr/share/vulkan/icd.d/nvidia_icd.json
       VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/nvidia_icd.json
