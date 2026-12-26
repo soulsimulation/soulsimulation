@@ -53,6 +53,34 @@ fn i11232_one_turned_where_it_stands_is_read_anew() {
     l.at("stop_2");
 }
 
+/// Set across its road it is drawn back onto its way and goes on, whether it was moved there so or turned there.
+#[test]
+fn i11232_one_turned_across_its_road_does_what_one_moved_there_does() {
+    let l = seeded("i11232-line-across", &ALL);
+    let (_server, _) = l.serve(&[]);
+    l.at("stop_1");
+    let node = Ref::Node(l.bus);
+    let to = |yaw: i64| Spot {
+        slot: None,
+        position: v3(EDGES[1] * 1_000, 0, -84_000_000),
+        orientation: Quat::from_yaw_mdeg(yaw).unwrap(),
+        support: Support::Surface {
+            surface: l.w.ground,
+            height: 0,
+        },
+    };
+    let at = to(90_000);
+    l.edit(1, Op::Move { node, at });
+    let moved = then(&l, "moved, across its road");
+    l.at("stop_1");
+    let at = to(180_000);
+    l.edit(30, Op::Move { node, at });
+    turns(&l, 60, l.bus, 90_000);
+    let turned = then(&l, "turned across its road");
+    assert_eq!([&moved, &turned], [&(None, true); 2]);
+    l.at("stop_1");
+}
+
 /// Something else in the world is moved while the line stands at a stop, and while it is between two: nothing is written on
 /// the thing for that.
 #[test]
