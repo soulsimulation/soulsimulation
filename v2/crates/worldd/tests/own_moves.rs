@@ -498,9 +498,7 @@ fn shared(plain: &str, moves: &str, mv: &str, beat: bool) -> String {
 
 /// An activity of two, `plain`, with `moves` of its own, whose roles each say `does` and no place.
 fn of_two(plain: &str, moves: &str, does: &str) -> String {
-    let role = format!(
-        r#"{{"need":"required",{does},"places":{{"in":"here","within_mm":6000}}}}"#
-    );
+    let role = format!(r#"{{"need":"required",{does},"places":{{"in":"here","within_mm":6000}}}}"#);
     let link =
         |n: u8| format!(r#"{{"n":{n},"from":"body","most":1,"audience":{{"rule":"everyone"}}}}"#);
     format!(
