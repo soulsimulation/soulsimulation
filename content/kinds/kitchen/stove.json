@@ -128,7 +128,12 @@
       ],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "move", "move": "serve", "at": "over_the_pot", "for_s": 20 }
+        { "step": "move", "move": "serve", "at": "over_the_pot" },
+        { "step": "wait", "us": 5000000 },
+        { "step": "move", "move": "serve", "at": "over_the_pot" },
+        { "step": "wait", "us": 5000000 },
+        { "step": "move", "move": "serve", "at": "over_the_pot" },
+        { "step": "wait", "us": 5000000 }
       ],
       "effects": [
         { "change": "set", "field": "ingredients", "by": -1, "event": "ingredients_used" },
