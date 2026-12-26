@@ -41,7 +41,8 @@
 //!   owner and access marks, a tint, a schedule), which a form could then write past the engine's own checks, or like
 //!   one of the import's 1 to 27 (27 names the entry a thing borrows);
 //! - `kind.collision`: the same full name is already defined (by a node with other bytes, or already the same);
-//! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates (in
+//! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates, or one of
+//!   whose own movements another definition names (#10933) (in
 //!   `edit::check`, and again on the live copy in `edit::confirm`);
 //! - `kind.effects`: a form's effect the world would refuse every time it ran ([`effects_checked`]): a `create` of a
 //!   kind the world neither pins nor defines, or into a slot that does not admit it, or of a kind with solids into a
@@ -81,10 +82,10 @@ pub const BOARD_MOST_MM: i64 = 4_000;
 /// The sections of a record: those the kind loader numbers, those the form runner reads (`forms`,
 /// `roles`), those beside its meaning, and `from`, the short file a record is written from (#6478): the same
 /// sections as a written entry's, so an activity from a short file is defined as it is written (#7307).
-const SECTIONS: [&str; 21] = [
+const SECTIONS: [&str; 22] = [
     "from", "format", "kind", "owner", "state", "links", "points", "slots", "children", "geometry",
     "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
-    "roams",
+    "roams", "moves",
 ];
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
@@ -119,6 +120,8 @@ pub struct Defined {
     /// What the kind is as ground cover, when its record says (`ground`, section 25, #8371), checked as a boot kind's
     /// is ([`crate::world_model::cover_of`]).
     pub cover: Option<crate::world_model::Cover>,
+    /// Its own movements (#10933, `moves`), each named `<full>/<movement>`, as `entry` names them in its steps and roles.
+    pub moves: Vec<crate::moves::Move>,
 }
 
 type Why = (&'static str, String);
@@ -377,8 +380,17 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     "one of required, replaceable, optional",
                 );
             }
-            if v.get("move").is_some() && !name(v.get("move")) {
-                return at(format!("{p}.move"), "a move of content/moves, by name");
+            let of_a_kind = |m: &Json| {
+                m.str()
+                    .is_some_and(|m| super::own_moves::parts(m).is_some())
+            };
+            if v.get("move")
+                .is_some_and(|m| !name(Some(m)) && !of_a_kind(m))
+            {
+                return at(
+                    format!("{p}.move"),
+                    "a movement by its name, or one of another kind by its full name",
+                );
             }
             if let Some(part) = v.get("part") {
                 let pp = format!("{p}.part");
@@ -610,7 +622,8 @@ pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
 }
 
 /// [`read`]; a `new` record's numbers are asked for too ([`numbers_within`]), after the numbers with a rule of
-/// their own (a state field's `n`, the bounds, a body's place), which are refused by that rule's name.
+/// their own (a state field's `n`, the bounds, a body's place), which are refused by that rule's name, and its movements
+/// ([`super::own_moves::check`]), while it still names its own as it was sent.
 fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Defined, Why> {
     if sent.len() > ENTRY_MOST {
         return Err((
@@ -728,6 +741,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     // From here on every amount is within its most, so the kind and the entry say the same.
     if new {
         numbers_within(&entry, "", TOP)?;
+        super::own_moves::check(&entry).or_else(invalid)?;
     }
     within_most(&mut entry);
     // The meaning the kind loader reads: the record less its forms, its roles and what sits beside it.
@@ -737,7 +751,8 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
             .unwrap_or(&[])
             .iter()
             .filter(|(k, _)| {
-                !["forms", "roles", "looks", "text", "card", "ground"].contains(&k.as_str())
+                !["forms", "roles", "looks", "text", "card", "ground", "moves"]
+                    .contains(&k.as_str())
             })
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.
@@ -791,6 +806,9 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         kind.children.insert(super::ways::FLOOR.to_owned());
     }
     let cover = cover_in(&entry, name)?;
+    // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
+    let moves = super::own_moves::moves(&entry, &full);
+    super::own_moves::resolve(&mut entry, &full);
     Ok(Defined {
         full,
         bytes,
@@ -798,6 +816,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         entry,
         state,
         cover,
+        moves,
     })
 }
 
@@ -828,7 +847,8 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// several names a place for each; #10175, [`tops_within`]: its tops read, and lie within it; #10391,
 /// [`not_too_many`]: no more places and boxes than a kind may have; #10434, #10440,
 /// [`numbers_within`]: no number past the most of its kind; [`acts_spelled`]: its acts and their arguments by names an
-/// act is sent with). A stored record is read by [`read`] alone, so a
+/// act is sent with; #10933, [`super::own_moves::check`]: its own movements within their limits, and every movement it
+/// names one there is). A stored record is read by [`read`] alone, so a
 /// revision kept before keeps its bytes and is still found (`stored`, [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     let d = read_as(sent, boot, true)?;

@@ -1194,7 +1194,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
                 Found::Way(_) => "a way",
                 Found::None(_) => "no way",
                 Found::Unsure(_) => "none in time",
-                Found::Full(_) | Found::Taken(_) => "no room there",
+                Found::Full(_) | Found::Taken(_) | Found::Kept(_) => "no room there",
             };
             // Where either comes to, it has room: that is never told to have none.
             if matches!(new, Found::Way(_)) || matches!(old, Found::Way(_)) {
