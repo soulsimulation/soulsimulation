@@ -1069,14 +1069,18 @@ export class WorldEntityLayer {
     const whole = this.carriers.get(id) ?? null, obj = this.drawn.get(id)?.obj;
     if (!obj) return whole;
     const p = this.seatPoint.set(seat[0], seat[1], seat[2]);
-    if (whole) p.applyMatrix4(this.invMove.copy(whole).invert());   // where the seat is on the thing as it rests
+    if (whole) p.applyMatrix4(whole);   // where the seat is on the thing as it is drawn now, like its parts below
+    p.applyMatrix4(this.thingInv.copy(obj.matrixWorld).invert());   // #11201: in the thing's own frame, where a part's box is the same however the thing is turned or rolls on the water
     let part: THREE.Object3D | null = null;
     obj.traverse((o) => {
       if (part || !o.userData.looksRest || !o.parent) return;
+      o.updateWorldMatrix(true, true);   // the frame has moved the thing, not yet its parts
       const r = o.userData.looksRest as { rot: number[]; pos: number[]; scale: number[] };
       this.partRest.compose(this.restPos.fromArray(r.pos), this.restQuat.setFromEuler(this.restEuler.set(r.rot[0], r.rot[1], r.rot[2], o.rotation.order)), this.restScale.fromArray(r.scale)).premultiply(o.parent.matrixWorld);
-      this.partBox.setFromObject(o, true);   // drawn now; brought back to how it was built below
-      this.partBox.applyMatrix4(this.invMove.copy(o.matrixWorld).invert()).applyMatrix4(this.partRest).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
+      this.partBox.makeEmpty();   // drawn now; brought back to how it was built below
+      o.traverse((m) => { const at = (m as THREE.Mesh).geometry?.getAttribute('position'); if (!at) return; this.partMove.multiplyMatrices(this.thingInv, m.matrixWorld); for (let i = 0; i < at.count; i++) this.partBox.expandByPoint(this.restPos.fromBufferAttribute(at, i).applyMatrix4(this.partMove)); });
+      if (this.partBox.isEmpty()) return;
+      this.partBox.applyMatrix4(this.invMove.multiplyMatrices(this.thingInv, o.matrixWorld).invert()).applyMatrix4(this.partMove.multiplyMatrices(this.thingInv, this.partRest)).expandByScalar(SEAT_ON_PART_M); this.partBox.min.y += SEAT_ON_PART_M + SEAT_OVER_UNDERSIDE_M;
       if (this.partBox.containsPoint(p)) part = o;
     });
     if (!part) return whole;
@@ -1084,7 +1088,7 @@ export class WorldEntityLayer {
     if (still(move)) return whole;
     return whole ? move.multiply(whole) : move;
   }
-  private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
+  private readonly thingInv = new THREE.Matrix4(); private readonly seatPoint = new THREE.Vector3(); private readonly invMove = new THREE.Matrix4(); private readonly partRest = new THREE.Matrix4();
   private readonly partMove = new THREE.Matrix4(); private readonly partBox = new THREE.Box3(); private readonly restPos = new THREE.Vector3();
   private readonly restQuat = new THREE.Quaternion(); private readonly restEuler = new THREE.Euler(); private readonly restScale = new THREE.Vector3();
   /** PERF-STREAM: top-level things by name, rebuilt when the world's records change (poseOverride ran a find over every

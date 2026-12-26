@@ -9,9 +9,12 @@ import { WorldEntityLayer } from './WorldEntityLayer.ts';
 import { buildKit } from './gen-mesh/kit.mesh.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { applyLook } from './gen-mesh/vocab-look.ts';
+import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 
 type Moved = { by: string; mm: number[] };
 const kinds = new URL('../../../content/kinds/', import.meta.url), materials = new MaterialLib(), V = () => new THREE.Vector3(), M = () => new THREE.Matrix4();
+/** A layer that draws `obj` as thing `x`, no more than `drawnMoveAt` reads. */
+const layerOf = (obj: THREE.Object3D, carriers: Map<string, THREE.Matrix4 | null>) => Object.assign(Object.create(WorldEntityLayer.prototype), { carriers, drawn: new Map([['x', { obj }]]), seatPoint: V(), thingInv: M(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
 /** Every place whose body is drawn elsewhere than the world has it, by `kind place, state`: the part whose move that is, and how far, mm. */
 const carried = (): Map<string, Moved> => {
   const out = new Map<string, Moved>();
@@ -22,7 +25,7 @@ const carried = (): Map<string, Moved> => {
       const obj = buildKit(def.make.args, { materials, state, tint: (_k: unknown, c: string) => c } as never);
       applyLook(obj, { entity: { id: `x ${label}`, def: def.name, state }, def: { ...def, components: def.components ?? {} }, args: def.make.args, baked: def.size, state, materials, preview: true } as never);
       obj.updateMatrixWorld(true);
-      const layer = Object.assign(Object.create(WorldEntityLayer.prototype), { carriers: new Map([['x', null]]), drawn: new Map([['x', { obj }]]), seatPoint: V(), invMove: M(), partRest: M(), partMove: M(), partBox: new THREE.Box3(), restPos: V(), restQuat: new THREE.Quaternion(), restEuler: new THREE.Euler(), restScale: V() }) as WorldEntityLayer;
+      const layer = layerOf(obj, new Map([['x', null]]));
       for (const [name, s] of places) {
         const at = V().fromArray(s.at_mm!.map((x) => x / 1000)), move = layer.drawnMoveAt('x', at.toArray()); if (!move) continue;
         // (the part is the one that has made this very move from how it was built)
@@ -52,4 +55,35 @@ test('#11201: who is in a thing\'s place goes with the part it sits or lies on, 
   // the see-saw's riders go down and up with their ends (#8444)
   const ends = (state: string) => ['end_1', 'end_2'].map((end) => all.get(`see_saw ${end}, ${state}`)!.mm[1]);
   assert.deepEqual([ends('low_end=end_1 (default)'), ends('low_end=end_2')], [[-251, 250], [250, -251]]);
+});
+
+test('#11201: whoever is in a moored sailboat stays on the seat while the boat rolls, whichever way it lies', () => {
+  const e = JSON.parse(readFileSync(new URL('vehicles/sailboat.json', kinds), 'utf8')), def = defOf(e), up = new THREE.Vector3(0, 1, 0);
+  for (const { label, state } of framesOf(e)) for (const yaw of [0, 0.6, 1.2]) {
+    const obj = buildKit(def.make.args, { materials, state, tint: (_k: unknown, c: string) => c } as never);
+    applyLook(obj, { entity: { id: `x ${label}`, def: def.name, state }, def: { ...def, components: def.components ?? {} }, args: def.make.args, baked: def.size, state, materials, preview: true } as never);
+    const rest = M().compose(V().set(40, 3, -25), new THREE.Quaternion().setFromAxisAngle(up, yaw), V().set(1, 1, 1)), carriers = new Map<string, THREE.Matrix4 | null>([['x', null]]);
+    const layer = layerOf(obj, carriers);
+    for (let k = 0; k < 24; k++) {   // as gen-mesh/motion.ts boatStep draws a boat this long: up to 5 cm of bob, 0.03 rad of roll, 0.011 of pitch, 0.05 of swing
+      obj.rotation.order = 'YXZ'; obj.position.set(40, 3 + 0.05 * Math.sin(k), -25); obj.rotation.set(0.011 * Math.sin(k * 1.7), yaw + 0.05 * Math.sin(k * 0.3), 0.03 * Math.sin(k * 0.9)); obj.updateWorldMatrix(true, false);   // (as the layer's frame does: its parts follow at the draw)
+      const whole = drawnMove(rest, obj.matrixWorld, M()); carriers.set('x', still(whole) ? null : whole);
+      for (const [name, s] of Object.entries(e.slots as Record<string, { at_mm: number[] }>)) {
+        const at = V().fromArray(s.at_mm.map((x) => x / 1000)).applyMatrix4(rest), move = layer.drawnMoveAt('x', at.toArray()), off = at.clone().applyMatrix4(move ?? M()).distanceTo(at.clone().applyMatrix4(whole));
+        assert.ok(off < 1e-3, `${name}, ${label}, yaw ${yaw}, step ${k}: ${Math.round(off * 1000)} mm off the seat`);
+      }
+    }
+  }
+});
+
+test('#8444: whoever rides a part goes with it in the same frame in which the whole thing has moved', () => {
+  const e = JSON.parse(readFileSync(new URL('play/see_saw.json', kinds), 'utf8')), def = defOf(e), { label, state } = framesOf(e)[1];
+  const obj = buildKit(def.make.args, { materials, state, tint: (_k: unknown, c: string) => c } as never);
+  applyLook(obj, { entity: { id: `x ${label}`, def: def.name, state }, def: { ...def, components: def.components ?? {} }, args: def.make.args, baked: def.size, state, materials, preview: true } as never);
+  obj.updateMatrixWorld(true);
+  const carriers = new Map<string, THREE.Matrix4 | null>([['x', null]]), layer = layerOf(obj, carriers);
+  obj.position.set(3, .4, -2); obj.rotation.set(0, .5, .02); obj.updateWorldMatrix(true, false); carriers.set('x', drawnMove(M(), obj.matrixWorld, M()));   // (its parts have the matrices of the frame before)
+  const at = e.slots.end_1.at_mm.map((x: number) => x / 1000), now = layer.drawnMoveAt('x', at)!.clone(); obj.updateMatrixWorld(true);
+  const drawn = V().fromArray(at).applyMatrix4(now), right = V().fromArray(at).applyMatrix4(layer.drawnMoveAt('x', at)!);
+  assert.ok(right.distanceTo(V().fromArray(at).applyMatrix4(carriers.get('x')!)) > .2, 'its end has gone up or down');
+  assert.ok(drawn.distanceTo(right) < 1e-6, `${Math.round(drawn.distanceTo(right) * 1000)} mm behind`);
 });
