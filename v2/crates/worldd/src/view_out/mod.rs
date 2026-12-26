@@ -183,7 +183,7 @@ pub mod io {
         pub(super) static KILL_SYNC_AT: Cell<u64> = const { Cell::new(0) };
         /// A staged kill has come: a dead process removes nothing.
         pub(super) static KILLED: Cell<bool> = const { Cell::new(false) };
-        /// While true, a sync on this thread waits: a disk that answers when the test says so.
+        /// While true, a sync on this thread, or on one beside it, waits: a disk that answers when the test says so.
         pub(super) static HELD: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
             const { std::cell::RefCell::new(None) };
     }
@@ -245,6 +245,42 @@ pub mod io {
     }
     /// A file's sync, counted, and a wait of the stream's own unless inside a [`stage`]; timed when the profile is on.
     pub(super) fn sync(f: &std::fs::File) -> std::io::Result<()> {
+        counted(f, std::fs::File::sync_all)
+    }
+    /// The sync of one of many files, counted as [`sync`]: they are all on the disk once [`flush`] has been asked after
+    /// the last of them. On a Mac this one hands the file to the drive, which may still hold it in its own memory; each
+    /// `sync_all` there makes the drive write out all it holds, whoever's it is. Elsewhere it is `sync_all`.
+    pub(super) fn sync_one(f: &std::fs::File) -> std::io::Result<()> {
+        #[cfg(target_vendor = "apple")]
+        {
+            counted(f, |f| rustix::fs::fsync(f).map_err(Into::into))
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        {
+            sync(f)
+        }
+    }
+    /// What `files`, each synced by [`sync_one`], left with a drive is on it for good: on a Mac, asked once for each drive
+    /// they are on (`fcntl(2)`, `F_FULLFSYNC`: what was synced to the same device before is kept too once it returns).
+    pub(super) fn flush(files: &[&std::fs::File]) -> std::io::Result<()> {
+        #[cfg(target_vendor = "apple")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mut drives = std::collections::BTreeSet::new();
+            for f in files {
+                if drives.insert(f.metadata()?.dev()) {
+                    f.sync_all()?;
+                }
+            }
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        let _ = files;
+        Ok(())
+    }
+    fn counted(
+        f: &std::fs::File,
+        sync: impl Fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         #[cfg(test)]
         if let Some(held) = HELD.with_borrow(Clone::clone) {
             while held.load(std::sync::atomic::Ordering::Acquire) {
@@ -261,14 +297,14 @@ pub mod io {
         }
         let here = HERE.get();
         if here == 0 {
-            return f.sync_all();
+            return sync(f);
         }
         COUNTS[1].fetch_add(1, Relaxed);
         if here == 1 && STAGED.get() == 0 {
             COUNTS[2].fetch_add(1, Relaxed);
         }
         let t = super::prof::on().then(std::time::Instant::now);
-        let done = f.sync_all();
+        let done = sync(f);
         if let Some(t) = t {
             SYNC_NS.fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
         }
@@ -2251,9 +2287,13 @@ fn beside<'scope, T: Send + 'scope>(
     #[cfg(test)]
     let panics = tests::PANICS.take();
     let kind = self::io::kind();
+    #[cfg(test)]
+    let held = self::io::HELD.with_borrow(Clone::clone);
     match std::thread::Builder::new().spawn_scoped(s, move || {
         #[cfg(test)]
         assert!(!panics, "a step a test makes panic");
+        #[cfg(test)]
+        self::io::HELD.set(held);
         self::io::set_kind(kind);
         write()
     }) {
@@ -2396,7 +2436,8 @@ impl<'a> Group<'a> {
         Ok(())
     }
     /// Every file of `groups` synced, on threads beside this one: one wait. A thread a file up to [`SYNC_THREADS`]; past
-    /// it each takes the next when it is done, most often one the disk wrote with the last.
+    /// it each takes the next when it is done, most often one the disk wrote with the last. On a Mac the drive is then
+    /// asked once, for all of them, to write out what it still holds ([`io::flush`]).
     fn sync(groups: &mut [Group<'_>]) -> R<()> {
         let files: Vec<&fs::File> = groups
             .iter()
@@ -2415,18 +2456,19 @@ impl<'a> Group<'a> {
                     .map(|_| {
                         beside(s, move || {
                             while let Some(f) = rest.get(next.fetch_add(1, Ordering::Relaxed)) {
-                                self::io::sync(f).map_err(io)?;
+                                self::io::sync_one(f).map_err(io)?;
                             }
                             Ok(())
                         })
                     })
                     .collect();
-                let mut done = self::io::sync(first).map_err(io);
+                let mut done = self::io::sync_one(first).map_err(io);
                 for h in others {
                     done = done.and(h.join("a file's sync panicked"));
                 }
                 done
-            })
+            })?;
+            self::io::flush(&files).map_err(io)
         })?;
         for p in groups
             .iter_mut()
@@ -2500,8 +2542,12 @@ const TOGETHER: usize = 16;
 /// Bytes past which a step is large: a new generation's seed and baseline (tens of MB in a big world), never a usual
 /// part. A part is not written together with a large step after it: it would be named only once that is on the disk.
 const LARGE: u64 = 1 << 20;
-/// The most threads that sync files beside the part writer's own ([`Group::sync`]).
-const SYNC_THREADS: usize = 31;
+/// The most threads that sync files beside the part writer's own ([`Group::sync`]): with that one, a thread for each file
+/// that [`TOGETHER`] steps write, seven or eight a step. A disk writes in one go what it is asked for at the same time,
+/// and only then what it is asked for after: with 31, a full group waited for a slow disk four times over (#10970). Only
+/// groups that have queued behind a slow disk need them all. Every world of a machine shares its slice's `TasksMax`, so
+/// no more than that; where a thread cannot be had, the files wait in turn.
+const SYNC_THREADS: usize = 127;
 
 /// One step of the public stream's disk writes, in the order the stream's thread made it: done by the part writer's
 /// thread ([`PublicWriter::write_beside`]), those that wait together ([`Disk::together`]), or here, at once, when there is

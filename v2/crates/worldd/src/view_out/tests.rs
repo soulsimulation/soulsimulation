@@ -7957,6 +7957,75 @@ fn a_sync_that_fails_beside_leaves_every_file_unnamed() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// The same whichever file of many is refused: this thread's own, one a thread beside it syncs, a pointer.
+#[test]
+fn whichever_file_of_many_fails_to_sync_none_is_named() {
+    const FILES: usize = 100;
+    for bad in [0, 1, 64, FILES - 1, FILES] {
+        let d = scratch("group-sync-any-fails");
+        let paths: Vec<_> = (0..FILES).map(|k| d.join(k.to_string())).collect();
+        let mut taking = Taking::new();
+        let mut groups = [Group::default()];
+        for p in &paths {
+            groups[0].whole(p, b"a", &mut taking).unwrap();
+        }
+        groups[0].last(&d.join("p"), b"p", &mut taking).unwrap();
+        let g = &mut groups[0];
+        let file = match bad {
+            FILES => g.last.as_mut(),
+            k => g.files.get_mut(k),
+        };
+        file.unwrap().file = Some(fs::File::open("/dev/null").unwrap());
+        assert!(Group::sync(&mut groups).is_err(), "file {bad}");
+        assert_eq!(groups[0].name().unwrap_err().name, "stream-write");
+        assert_eq!(groups[0].name_last().unwrap_err().name, "stream-write");
+        drop(groups);
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 0, "file {bad}: one left");
+        fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+/// #10970: a disk that has answered nothing yet has been asked for every file that sixteen steps write, so it can write
+/// them in one go. Before, it was asked for 32 and for the next only as it answered: four waits for 128.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn a_slow_disk_is_asked_for_every_file_of_a_full_group_at_once() {
+    use std::time::{Duration, Instant};
+    const FILES: usize = TOGETHER * 8;
+    let d = scratch("group-sync-at-once");
+    let paths: Vec<_> = (0..FILES).map(|k| d.join(k.to_string())).collect();
+    let mut taking = Taking::new();
+    let mut groups = [Group::default()];
+    for p in &paths {
+        groups[0].whole(p, b"a", &mut taking).unwrap();
+    }
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    // A thread whose sync waits holds the disk's switch twice, the thread's own and the wait's; this one holds it once.
+    let asked = |held: &Arc<_>| (Arc::strong_count(held) - 1) / 2;
+    let most = std::thread::scope(|s| {
+        let on = Arc::clone(&held);
+        let done = s.spawn(|| {
+            super::io::HELD.set(Some(on));
+            Group::sync(&mut groups)
+        });
+        let until = Instant::now() + Duration::from_secs(30);
+        while asked(&held) < FILES && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let most = asked(&held);
+        held.store(false, std::sync::atomic::Ordering::Release);
+        done.join().unwrap().unwrap();
+        most
+    });
+    assert_eq!(
+        most, FILES,
+        "files the disk was asked for before it answered"
+    );
+    groups[0].name().unwrap();
+    assert_eq!(fs::read_dir(&d).unwrap().count(), FILES);
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// A part writer's thread that ended in a panic has a step undone for good: it is not busy, so a still world's stream
 /// goes on to its next step and learns of the panic there, instead of waiting for it.
 #[test]
