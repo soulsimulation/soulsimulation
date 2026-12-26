@@ -13,10 +13,19 @@ use sim::courses::rides::SeatRun;
 
 /// Flat ground from -32 to 32 m, a pond 1.5 m deep from 8 to 28 m east, and a wall 4 m wide, its west face at -4 m.
 fn flat(kinds: &[(String, Json)], things: &[String]) -> String {
+    flat_over(kinds, things, [-2..2, -2..2])
+}
+
+/// [`flat`], the ground over these tiles of 16 m, x and z.
+fn flat_over(
+    kinds: &[(String, Json)],
+    things: &[String],
+    [xs, zs]: [std::ops::Range<i64>; 2],
+) -> String {
     let zeros = |n: usize| "A".repeat(n / 3 * 4) + ["", "AA==", "AAA="][n % 3];
     let (heights, classes) = (zeros(17 * 17 * 4), zeros(256));
-    let tiles: Vec<String> = (-2..2)
-        .flat_map(|z| (-2..2).map(move |x| (x, z)))
+    let tiles: Vec<String> = zs
+        .flat_map(|z| xs.clone().map(move |x| (x, z)))
         .map(|(x, z)| {
             format!(r#"{{"tx":{x},"tz":{z},"heights":"{heights}","classes":"{classes}"}}"#)
         })
@@ -184,10 +193,11 @@ impl Field {
         self.commits(cut, &part);
         let mine = read.0.iter().find(|d| d.0 == Ref::Node(thing));
         let mine = mine.expect("the thing's own places");
-        let beside = (mine.2.clone(), show(mine.3.iter()), mine.4.clone());
+        let (own, runs, trips) = (mine.2.clone(), show(mine.3.iter()), mine.4.clone());
         let w = &mut self.w;
         read.install(&mut w.slots, &BTreeMap::new(), Some(&mut w.town))
             .unwrap();
+        let beside = (own, runs, trips, given(w.slots.courses_given(), thing));
         let mut judged = BTreeSet::from([thing]);
         if moved {
             let tree = w.town.tree.frozen();
@@ -232,6 +242,7 @@ impl Field {
             own.unwrap_or_default(),
             show(runs.iter().filter(|(t, _)| *t == thing).map(|(_, r)| r)),
             ends.flat_map(|(_, e)| e).collect(),
+            given(crate::places::rides_given(&w.town, &w.kinds), thing),
         );
         let live = std::mem::replace(&mut w.slots, slots);
         let due = std::mem::take(&mut w.due);
@@ -273,12 +284,20 @@ impl Field {
         );
         same("each run", filed.1, beside.1);
         same("trips", format!("{:?}", filed.2), format!("{:?}", beside.2));
+        same("course", filed.3, beside.3);
         out
     }
 }
 
-/// A thing's own boxes, its places' runs and what its trips' ends set back.
-type Beside = (sim::slots::Footprint, String, Vec<(u64, Value)>);
+/// A thing's own boxes, its places' runs, what its trips' ends set back, and the course of its own it is given (#11169).
+type Beside = (sim::slots::Footprint, String, Vec<(u64, Value)>, String);
+
+/// The course `thing` is given among `all`; one that goes on none is given none.
+fn given(all: Vec<(Id, Option<sim::courses::Course>)>, thing: Id) -> String {
+    let of = all.into_iter().rfind(|(t, _)| *t == thing);
+    of.and_then(|(_, c)| c)
+        .map_or_else(String::new, |c| format!("{c:?}"))
+}
 
 fn show<'a>(runs: impl Iterator<Item = &'a SeatRun>) -> String {
     let mut all: Vec<_> = runs.collect();
@@ -402,6 +421,86 @@ fn i10384_an_undo_files_every_shipped_kinds_places_as_a_start_does() {
         first.join("\n")
     );
     assert!(boats >= 4, "{boats} places of boats");
+}
+
+/// #ISSUE: a thing a creator puts down has the boxes its entry gives it, the whole of its bounds where it gives none, not
+/// those of its drawn model as one the world was laid out with. In the open each place of every shipped kind can be taken
+/// all the same; and where a ride or a vehicle is got on or off, on the ground, is never inside its own boxes.
+#[test]
+fn a_placed_thing_of_every_shipped_kind_can_be_got_on() {
+    let kinds = with_places();
+    let text = flat_over(&kinds, &[], [-7..2, -5..5]);
+    let mut f = Field::of(&text, kinds.clone());
+    let ground = f.w.town.ground;
+    let (mut wrong, mut rides) = (Vec::new(), 0);
+    for (i, (kind, entry)) in kinds.iter().enumerate() {
+        let thing = Id::new(Scope([0x7e; 16]), i as u64 + 1).unwrap();
+        let own = replica::kinds::defined::solids_of(entry);
+        let fields = &mut f.things.get_mut(kind).unwrap().1;
+        match own.clone() {
+            Some(v) => fields.insert(import_eden::F_SOLIDS, v),
+            None => fields.remove(&import_eden::F_SOLIDS),
+        };
+        // A boat by the shore, anything else in the open.
+        let boat = crate::courses::boat_speed(entry).is_some();
+        let at = if boat { BY_THE_SHORE } else { [-60_000, 0] };
+        let change = f.create(thing, kind, ground, at);
+        f.writes(thing, change);
+        let at: Vec<PlaceAt> = f.w.slots.places_of(thing).cloned().collect();
+        let judged = crate::place_classes::PlaceClasses::of(&mut f.w.town, &f.w.kinds, &at);
+        for p in &at {
+            let (slot, size) = (p.place.slot, replica::kinds::sizes::Size::Standard);
+            if f.w.slots.no_ground(thing, slot) || judged.cannot(thing, slot, size) {
+                wrong.push(format!("{kind}: nobody can take its place {slot}"));
+            }
+        }
+        if entry.get("ride").is_some() || entry.get("vehicle").is_some() {
+            rides += 1;
+            for (point, by) in within(entry, own.as_ref()) {
+                wrong.push(format!("{kind}: {point} is {by} mm inside its own boxes"));
+            }
+        }
+        f.writes(thing, (thing, Change::Remove { node: thing }));
+    }
+    println!("{} kinds, {rides} to ride", kinds.len());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(rides >= 14, "{rides} to ride");
+}
+
+/// The points on the ground where a body stands to get on or off a thing of `entry` that are nearer to one of its own
+/// boxes (`own`) than the body's middle can be, and by how much, mm.
+fn within(entry: &Json, own: Option<&Value>) -> Vec<(String, i64)> {
+    let row = |v: &Value| -> Vec<i64> {
+        let Value::Array(a) = v else { return Vec::new() };
+        a.iter().map(|v| replica::sky::as_int(v).unwrap()).collect()
+    };
+    let boxes: Vec<Vec<i64>> = match own {
+        Some(Value::Array(rows)) => rows.iter().map(row).collect(),
+        _ => Vec::new(),
+    };
+    let radius = replica::kinds::sizes::Size::Standard.radius_mm();
+    let mut out = Vec::new();
+    for (name, p) in entry.get("points").and_then(Json::obj).unwrap_or(&[]) {
+        if p.get("role").and_then(Json::str) != Some("stand") {
+            continue;
+        }
+        let at: Vec<i64> = (p.get("at_mm").and_then(Json::arr).unwrap().iter())
+            .map(|v| match v {
+                Json::Int(n) => i64::try_from(*n).unwrap(),
+                _ => panic!("a whole mm"),
+            })
+            .collect();
+        for b in &boxes {
+            // Its boxes are square to it (yaw 0), and one a step high or less is stepped onto.
+            let gap = ((at[0] - b[0]).abs() - b[2]).max((at[2] - b[1]).abs() - b[3]);
+            let beside = at[1] < b[6] && at[1] + 1_750 > b[5] && b[6] - at[1] > 220;
+            if beside && gap < radius {
+                assert_eq!(b[4], 0, "{name}: a turned box");
+                out.push((name.clone(), radius - gap));
+            }
+        }
+    }
+    out
 }
 
 /// #10384: ground too far off to board a boat from is told by its distance, without a look at each point in reach:

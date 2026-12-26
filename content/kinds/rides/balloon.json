@@ -10,7 +10,7 @@
     "rider_3": {"admits":"body","most":1,"at_mm":[-200,100,-300],"stand":"door"},
     "rider_4": {"admits":"body","most":1,"at_mm":[-200,100,300],"stand":"door"}
   },
-  "geometry": {"bounds_mm":[6140,9550,6000]},
+  "geometry": {"bounds_mm":[6140,9550,6000],"solids_mm":[[0,0,670,670,0,0,1040]]},
   "forms": {
     "ride": {
       "who": "anyone",

@@ -6103,10 +6103,11 @@ fn serve(args: &[String]) -> R<()> {
     let holds = worldd::places::holds(&town, &kinds);
     let runs = worldd::places::runs(&town, &kinds, &places);
     let mut trips = worldd::places::ride_trips(&town, &kinds, &places);
-    // A ride that flies a loop from its stop and has no course in the tree (a world seeded before its rides flew: Eden's
-    // launch balloon on soul.game) is given its course at the first tick, and its trips end at home as a seeded one's.
+    // A thing whose kind has a course of its own and that has none in the tree from where it stands (a world seeded before
+    // its rides flew: Eden's launch balloon on soul.game; a boat put down before #11169) is given it at the first tick, and
+    // a ride's trips end at home as a seeded one's.
     let given = worldd::places::rides_given(&town, &kinds);
-    for (thing, _) in &given {
+    for (thing, _) in given.iter().filter(|(_, c)| c.is_some()) {
         let node = town.tree.handle(*thing).and_then(|h| town.tree.node(h));
         let ends = node
             .and_then(|n| {

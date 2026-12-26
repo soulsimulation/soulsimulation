@@ -883,36 +883,37 @@ pub fn runs(
     out
 }
 
-/// The rides on `town`'s ground that fly a loop from their stop (their entry in `kinds`, the one the thing names, has a
-/// ride that [`sim::courses::rides::Ride::loops_aloft`]) and have no course in the tree: a world seeded before its
-/// rides flew (soul.game's Eden, whose launch balloon then had neither seats nor a course). Each with the course
-/// `worldd seed` would give it from where it stands, over the terrain beneath it, its lap starting at world time 0;
-/// the world starts it at its first tick ([`sim::slots::Slots::give_course`]).
-pub fn rides_given(town: &Town, kinds: &[(String, Json)]) -> Vec<(Id, sim::courses::Course)> {
+/// The things on `town`'s ground whose kind has a course of its own ([`crate::courses::own_at`]; their entry in `kinds`,
+/// the one the thing names) and that go on none from where they stand: a world seeded before its rides flew (soul.game's
+/// Eden, whose launch balloon then had neither seats nor a course), a boat that was put down or moved before an edit gave
+/// one (#11169). Each with the course `worldd seed` would give it from there, its lap starting at world time 0; the world
+/// starts it at its first tick ([`sim::slots::Slots::give_course`]). `None` for one that a boat had elsewhere and that
+/// lies on dry ground since.
+pub fn rides_given(
+    town: &Town,
+    kinds: &[(String, Json)],
+) -> Vec<(Id, Option<sim::courses::Course>)> {
     let tree = &town.tree;
     let Some(ground) = tree.handle(town.ground) else {
         return Vec::new();
     };
-    let terrain = sim::ground::Terrain::of(tree, town.ground).ok().flatten();
+    let mut waters = None;
     tree.children(ground)
         .unwrap_or(&[])
         .iter()
         .filter_map(|&h| {
             let n = tree.node(h)?;
-            if n.fields().contains_key(&replica::schedule::F_COURSE) {
+            let at = n.place()?.position;
+            let had = crate::carrier::home_of(n.fields());
+            if had.is_some_and(|home| crate::carrier::one_place(home, at)) {
                 return None;
             }
             let name = import_eden::entry_name(n.kind().as_str(), n.fields());
             let (_, entry) = kinds.iter().find(|(k, _)| k == name)?;
-            let ride = sim::courses::rides::Ride::of(entry)?;
-            let home = n.place()?.position;
-            let c = sim::courses::rides::course(
-                &ride,
-                home,
-                |x, z| terrain.as_ref().and_then(|g| g.height_at(x, z)),
-                0,
-            )?;
-            Some((n.id(), c))
+            crate::courses::has_own(entry).then_some(())?;
+            let read = || sim::courses::punts::waters_of(tree, town.ground).unwrap_or_default();
+            let c = crate::courses::own_at(entry, at, waters.get_or_insert_with(read));
+            (c.is_some() || had.is_some()).then_some((n.id(), c))
         })
         .collect()
 }
