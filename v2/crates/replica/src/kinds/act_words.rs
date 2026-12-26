@@ -14,7 +14,7 @@ pub const ACT_WORDS: [&str; 10] = [
 pub const STAGE_WORDS: [&str; 2] = ["steps", "effects"];
 
 /// Refused `kind.invalid`, by where it stands: a word of an act or of a stage that is none of [`ACT_WORDS`] or
-/// [`STAGE_WORDS`], with the nearest one; an act with no step, effect, stage or hatch; and what an act with stages can't
+/// [`STAGE_WORDS`], with the nearest one; an act with no step, effect, stage, hatch or `ends`; and what an act with stages can't
 /// carry, for which it would be refused each time it is done.
 pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
     let no = |at: &str, why: &str| Err(("kind.invalid", format!("{at}: {why}")));
@@ -23,7 +23,8 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
         let at = format!("forms.{form}");
         words_of(f, &ACT_WORDS, &at, "an act")?;
         let Some(stages) = f.get("stages") else {
-            if !some(f, "steps") && !some(f, "effects") && f.get("hatch").is_none() {
+            let does = some(f, "steps") || some(f, "effects");
+            if !does && f.get("hatch").is_none() && f.get("ends").is_none() {
                 return no(
                     &at,
                     "this act would do nothing: give it steps, effects or both, or leave it out",
@@ -37,14 +38,15 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
             }
             continue;
         };
-        let Some(stages) = stages.arr().filter(|s| !s.is_empty()) else {
+        let does = |s: &Json| some(s, "steps") || some(s, "effects");
+        let Some(stages) = stages.arr().filter(|s| s.iter().any(does)) else {
             return no(
                 &format!("{at}.stages"),
                 "is a list of one stage or more, each with its own steps and effects",
             );
         };
-        for k in ["steps", "effects", "hatch"] {
-            if some(f, k) || (k == "hatch" && f.get(k).is_some()) {
+        for k in ["steps", "effects", "hatch", "ends"] {
+            if some(f, k) || (matches!(k, "hatch" | "ends") && f.get(k).is_some()) {
                 return no(
                     &format!("{at}.{k}"),
                     "an act with \"stages\" does only what its stages say: their steps and effects",
@@ -177,6 +179,16 @@ mod tests {
                 "one stage or more",
             ),
             (
+                r#"{"stage": "done", "stages": [{"steps": []}]}"#,
+                "stages:",
+                "one stage or more",
+            ),
+            (
+                r#"{"stage": "done", "ends": "over", "stages": [{"steps": WAIT}]}"#,
+                "ends:",
+                "what its stages say",
+            ),
+            (
                 r#"{"stage": "done", "stages": [{"steps": WAIT}, {"efects": SET}]}"#,
                 "stages.1.efects:",
                 "did you mean \"effects\"?",
@@ -214,6 +226,7 @@ mod tests {
     fn i11112_an_act_that_does_something_is_taken() {
         for act in [
             r#"{"steps": WAIT}"#,
+            r#"{"steps": [], "ends": "over"}"#,
             r#"{"who": "anyone", "starts": "act", "needs": [], "steps": [], "effects": SET}"#,
             r#"{"takes": {"whom": {"type": "thing"}}, "stage": "done", "stages": [
               {"steps": [{"step": "walk_to", "point": {"arg": "whom"}}]}, {"steps": [], "effects": SET}]}"#,
