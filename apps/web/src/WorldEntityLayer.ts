@@ -1691,9 +1691,8 @@ export class WorldEntityLayer {
     return [x0, z0, x1, z1];
   }
 
-  /** #10979: what a page without a view of its own opens on: `viewBounds`, or one settlement of several. The whole still on a page
-   *  that fills in after its first picture: over a town, the first real ground (`settle`) builds all that is missing in one go. */
-  arrivalBox(): [number, number, number, number] { return progressiveNearM() !== null ? this.viewBounds() : placeBox(this.viewBounds(), this.model ? standing(this.model) : []); }
+  /** #10979: what a page without a view of its own opens on: `viewBounds`, or one settlement of several. */
+  arrivalBox(): [number, number, number, number] { return placeBox(this.viewBounds(), this.model ? standing(this.model) : []); }
 
   /** The world's own arrival spot: a top-level thing named `arrival` (Little Martians' flag at the Ceramic Commons), or null. */
   arrivalAt(): [number, number] | null {

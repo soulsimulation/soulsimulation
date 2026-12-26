@@ -46,7 +46,7 @@ test('#10979: a page opens on one of two settlements, never the ground between; 
   assert.deepEqual(two.viewBounds(), [-10, -10, 626, 26]); assert.deepEqual(two.arrivalBox(), [590, -10, 626, 26]);
   assert.deepEqual(one.arrivalBox(), one.viewBounds());
   const g = globalThis as { location?: unknown }, had = Object.getOwnPropertyDescriptor(g, 'location');
-  try { Object.defineProperty(g, 'location', { value: { search: '?nearM=35' }, configurable: true }); assert.deepEqual(two.arrivalBox(), two.viewBounds(), 'a page that fills in opens as before'); }
+  try { Object.defineProperty(g, 'location', { value: { search: '?nearM=35' }, configurable: true }); assert.deepEqual(two.arrivalBox(), [590, -10, 626, 26], 'also a page that fills in'); }
   finally { if (had) Object.defineProperty(g, 'location', had); else delete g.location; }
   two.dispose(); one.dispose();
 });
