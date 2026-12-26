@@ -229,7 +229,7 @@ test('walks do not count in the share, and every kind of scene is counted by its
   const n = counted([...Array(20).fill(j('move', 'move', true)), ...Array(9).fill(j('sit', 'sit', true)), j('ride', 'ride', false)]);
   assert.deepEqual([n.planned, n.happened, n.share, n.walks], [10, 9, 90, { planned: 20, happened: 20 }]);
   assert.deepEqual(poorness({ ...n, never_came: [] }), ['no scene of this kind happened: ride (1 planned), ride: aboard: 0 of 1']);
-  const near = counted([j('short', 'sit', false, { wanted_s: 55, lasted_s: 50.4 }), j('far', 'sit', false, { wanted_s: 55, lasted_s: 30 }), j('mute', 'sit', false, { wanted_s: 55, lasted_s: 60, spoke: false }), j('good', 'sit', true, { wanted_s: 9, lasted_s: 9 }), j('untimed', 'ride', false, { wanted_s: 60 })]);
+  const near = counted([j('short', 'sit', false, { wanted_s: 55, lasted_s: 50.4 }), j('far', 'sit', false, { wanted_s: 55, lasted_s: 30 }), j('mute', 'sit', false, { wanted_s: 55, lasted_s: 60, spoke: false }), j('good', 'sit', true, { wanted_s: 9, lasted_s: 9 }), j('untimed', 'ride', false, { wanted_s: 60 }), j('hug', 'together', false, { wanted_s: 0, lasted_s: 0 })]);
   assert.deepEqual([near.near_misses, near.happened], [[{ scene: 'short', lasted_s: 50.4, wanted_s: 55 }], 1], 'a near miss is named and has not happened');
   assert.deepEqual([{ play: 'together', activity: 'hug' }, { play: 'solo', acts: ['paint:@x'] }, { play: 'sit', lines: [['A', 'x'], ['B', 'y']] }, { play: 'sit' }].map(kindOfScene), ['together hug', 'solo paint', 'sit and talk', 'sit']);
 });
@@ -247,6 +247,10 @@ test('turning to somebody is not getting up, an act the world broke off is told 
   assert.equal(solo(['sow:@bed-2', 'weed:@bed-2']), false, 'done on another thing');
   assert.equal(solo(['build_sandcastle:@pit'], { who: 'c' }), false, 'broken off is not done');
   assert.equal(solo(['play:@drums']), false, 'what one goes on with needs its time');
+  const at = (list, to) => judge({ play: 'solo', from: 0, to, who: ['p'], least: 1, acts: ['paint:@easel', 'wipe:@table'] }, list.map(([from, till, what, thing]) => ({ kind: 'act', what, thing, who: ['p'], begun: from * 1e6, from: from * 1e6, to: till * 1e6 })), (n) => n, 0);
+  assert.deepEqual([at([[50, 71, 'paint', 'easel']], 690).happened, at([[10, 11, 'wipe', 'table'], [360, 361, 'wipe', 'table']], 400).happened], [false, false], 'one painting of 21 s, or two wipes far apart, are no scene of minutes');
+  const painter = at(Array.from({ length: 8 }, (_, i) => [50 + i * 35, 71 + i * 35, 'paint', 'easel']), 400);
+  assert.deepEqual([painter.happened, painter.lasted_s, painter.wanted_s], [true, 266, 200], 'one painting after another is one, the short pauses counted in');
   const mat = happenings([{ at: us(10), t: 'act-began', body: 'e', thing: 'mat' }, { at: us(11), t: 'moves', body: 'e' }, { at: us(12), t: 'act', body: 'e', act: 'yoga', how: 'done', thing: 'mat' }, { at: us(80), t: 'rose', body: 'e' }], { fromUs: 0, toUs: us(100) });
   assert.deepEqual(mat.filter((h) => h.kind === 'stay').map((h) => [h.what, h.from / 1e6, h.to / 1e6]), [['yoga', 12, 80]], 'on the mat until one gets up');
 });

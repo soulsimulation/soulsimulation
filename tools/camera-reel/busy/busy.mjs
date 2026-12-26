@@ -60,7 +60,7 @@ export const WORLD_ENV = { SOULS_STREAM_GENERATION_PARTS: '0' };
  *  page) and waited for before anything is stopped; its failure is logged and costs no recording. `use`: stand-ins, for
  *  the tests. → numbers.json's content; `poor` in it says why a whole recording is still not one to judge by */
 export async function record({ timetable, file, out, work = null, souls, minutes, onBegin = null, use = {} }) {
-  const { start = startWorld, pair = pairSeat, facts: factsFor = exportFacts, covering = historyCovering, copy = cpSync, settleMs = 35_000, readUp = report } = use;
+  const { start = startWorld, pair = pairSeat, facts: factsFor = exportFacts, covering = historyCovering, copy = cpSync, settleMs = 35_000, enterMs = 300_000, againMs = 2000, readUp = report } = use;
   const p = cut(plan(timetable), { souls, minutes });
   if (!p.scenes.length) throw Error('no scene of this timetable fits that cast and length');
   if (existsSync(out) && readdirSync(out).length) throw Error(`${out} already holds something`);
@@ -94,17 +94,31 @@ export async function record({ timetable, file, out, work = null, souls, minutes
     for (let i = 0; i < p.cast.length; i += 4) await Promise.all(p.cast.slice(i, i + 4).map(async (c) => { seats[c.name] = await pair({ world, dir: join(home, 'souls'), label: c.name.toLowerCase(), name: c.name }); }));
     log(`${p.cast.length} clients paired`);
     let t0 = null; const opening = [], now = () => (Date.now() - t0) / 1000;
-    const settle = async (c, gait) => {
-      bodies[c.name] = (await seats[c.name].join()).body;
-      const words = ['act', `walk:${c.home[0]},${c.home[1]}`, `gait=${gait}`, '--wait'], no = bodies[c.name] ? refusal(await seats[c.name].cli(...words)) : { reason: 'never-came', detail: 'it has no body in the world' };
+    // asked again until the body is there or `until` has come: on a busy machine one answer can come before the body does. What the world refuses ends it
+    const answers = {}, refusedIn = {};
+    const enter = async (c, until) => {
+      for (;;) {
+        const { answer, body } = await seats[c.name].join({ ms: 5000 }).catch((e) => ({ answer: { ok: false, reason: 'the command broke', detail: e.message } }));
+        if (body) { if (answers[c.name]) log(`${c.name} is in the world now`); return body; }
+        const no = refusal(answer);
+        answers[c.name] = no ? `${no.reason}${no.detail ? `: ${no.detail}` : ''}` : `no body yet, the join is ${answer.phase ?? 'sent'}, answered ${JSON.stringify(answer.receipt?.answers ?? []).slice(0, 300)}`;
+        if (['refused', 'failed'].includes(answer?.phase)) { refusedIn[c.name] = true; return null; }
+        if (Date.now() + againMs >= until || ending.signal.aborted) return null;
+        log(`${c.name} is not in the world: ${answers[c.name]}; asking again`);
+        await sleep(againMs);
+      }
+    };
+    const settle = async (c, gait, until = Date.now() + enterMs) => {
+      bodies[c.name] = await enter(c, until);
+      const words = ['act', `walk:${c.home[0]},${c.home[1]}`, `gait=${gait}`, '--wait'], no = bodies[c.name] ? refusal(await seats[c.name].cli(...words)) : { reason: 'never-came', detail: `it has no body in the world: ${answers[c.name]}` };
       if (no) opening.push({ at: t0 === null ? null : Math.round(now() * 10) / 10, who: c.name, scene: OPENING, asked: words.join(' '), reason: no.reason, detail: no.detail });
     };
     const failed = (c) => (e) => { log(c.name, e.message); opening.push({ at: null, who: c.name, scene: OPENING, asked: 'join', reason: 'the command broke', detail: e.message }); };
     // those who are there from the start go to where they live before it begins; a later one arrives while it goes on
-    const first = p.cast.filter((c) => !c.joins);
-    for (const c of first) { settle(c, 'run').catch(failed(c)); await sleep(Math.min(1500, settleMs)); }
-    for (let i = 0; i < 60 && first.some((c) => !bodies[c.name]); i++) await sleep(1000);
-    if (first.some((c) => !bodies[c.name])) throw Error(`not in the world: ${first.filter((c) => !bodies[c.name]).map((c) => c.name)}`);
+    const first = p.cast.filter((c) => !c.joins), until = Date.now() + enterMs, absent = () => first.filter((c) => !bodies[c.name]).map((c) => c.name);
+    for (const c of first) { settle(c, 'run', until).catch(failed(c)); await sleep(Math.min(1500, settleMs)); }
+    while (absent().length && !Object.keys(refusedIn).length && Date.now() < until) await sleep(200);
+    if (absent().length) throw Error(`not in the world: ${absent().map((n) => `${n} (${answers[n] ?? 'its first join has not answered'})`).join('; ')}`);
     await sleep(settleMs);
     t0 = Date.now(); began = true;
     log(`begins: ${p.scenes.length} scenes, ${p.cast.length} Souls, ${p.length} s`);

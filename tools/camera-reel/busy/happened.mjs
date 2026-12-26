@@ -18,6 +18,8 @@ import { carryGrips, crewMembers, nativeId } from '../../../apps/web/src/v2-engi
 
 /** The least share of planned scenes that must have happened, in per cent; and the scene name of the walks before zero. */
 export const GOOD_SHARE = 90, OPENING = 'before it begins';
+/** The longest pause between two acts of one Soul, in seconds, in which it is still at it. */
+const PAUSE = 30;
 const num = (v) => (typeof v === 'bigint' ? Number(v) : v), utf8 = new TextDecoder();
 const text = (v) => (v instanceof Uint8Array ? utf8.decode(v) : v ?? null);
 const id = (v) => { try { return nativeId(v); } catch { return null; } };
@@ -219,13 +221,14 @@ export function judge(scene, all, bodyOf, t0, nameOf = (thing) => thing) {
   if (scene.play === 'together') return long(most(mine.filter((h) => h.kind === 'activity' && h.what === scene.activity).map((h) => together(h.members.filter((m) => who.has(m.body)).map((m) => ({ from: Math.max(m.joined, h.from), to: m.left ?? h.to })), from, to))), `in ${scene.activity} together`);
   if (scene.play === 'carry') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'carry' && h.moved >= 2 && (h.held ?? h.to) - h.from >= us).map((h) => h.most)), 'carried it 2 m or more');
   if (scene.play === 'solo') {
-    // each act counts on the thing it was planned for. What goes on for a while (a painting, a drum kit) needs one that
-    // lasts; what is over in a moment (the world takes under a second to sow a bed) has to be done, at least half of the
-    // different ones, and to fill the scene: from the first to the last at least half of its time
+    // each act counts on the thing it was planned for, and one is still at it in a pause of up to PAUSE s between two of
+    // them. So one is at it for a time, and that has to be half of the scene, with at least half of the different acts done
     const acts = new Set(scene.acts.map((a) => { const [, verb, thing] = /^([a-z_]+)(?::@?([^ ]+))?/.exec(a) ?? []; return `${verb} ${thing ?? ''}`; }));
     const did = mine.filter((h) => !h.failed && (h.kind === 'stay' || (h.kind === 'act' && h.begun))).map((h) => ({ from: h.begun ?? h.from, to: h.to, act: h.what === 'unfinished' ? [...acts].find((a) => a.endsWith(` ${nameOf(h.thing)}`)) : [`${h.what} ${nameOf(h.thing)}`, `${h.what} `].find((a) => acts.has(a)) })).filter((h) => h.act);
-    const longest = Math.max(0, ...did.map((h) => h.to - h.from)), done = new Set(did.map((h) => h.act)).size, over = did.length ? Math.max(...did.map((h) => h.to)) - Math.min(...did.map((h) => h.from)) : 0, half = (scene.to - scene.from) * 0.5e6;
-    return { ...yes(longest >= us || (done >= acts.size / 2 && over >= half) ? 1 : 0, 'did it'), how: `the longest act ${r1(longest / 1e6)} s (${wanted} wanted); or ${done} of ${acts.size} different acts done, over ${r1(over / 1e6)} s (${r1(half / 1e6)} wanted)` };
+    const done = new Set(did.map((h) => h.act)).size, half = (scene.to - scene.from) * 0.5e6;
+    let filled = 0, until = -Infinity;
+    for (const h of did.map((x) => ({ from: Math.max(x.from, from), to: Math.min(x.to, to) })).sort((x, y) => x.from - y.from)) { filled += Math.max(0, h.to - (h.from - until <= PAUSE * 1e6 ? until : h.from)); until = Math.max(until, h.to); }
+    return { ...yes(done >= acts.size / 2 && filled >= half ? 1 : 0, 'did it'), wanted_s: r1(half / 1e6), lasted_s: r1(filled / 1e6), how: `at it for ${r1(filled / 1e6)} of ${r1(half * 2e-6)} s (half is wanted); ${done} of ${acts.size} different acts done` };
   }
   if (scene.play === 'move') return yes([...who].filter((b) => mine.filter((h) => h.kind === 'walk' && h.who[0] === b).reduce((s, h) => s + Math.min(1e4, apart(...h.ends)), 0) > 15).length, 'went 15 m or more');
   return { happened: false, how: 'no such play', seen: 0 };
@@ -284,7 +287,7 @@ export const NEAR = 5;
 export function counted(judged) {
   const yes = (l) => l.filter((j) => j.happened).length, scenes = judged.filter((j) => j.play !== 'move'), walks = judged.filter((j) => j.play === 'move');
   return { planned: scenes.length, happened: yes(scenes), share: r1((100 * yes(scenes)) / Math.max(1, scenes.length)), walks: { planned: walks.length, happened: yes(walks) },
-    near_misses: judged.filter((j) => !j.happened && j.spoke !== false && j.wanted_s - j.lasted_s <= NEAR).map((j) => ({ scene: j.scene, lasted_s: j.lasted_s, wanted_s: j.wanted_s })),
+    near_misses: judged.filter((j) => !j.happened && j.spoke !== false && j.lasted_s > 0 && j.wanted_s - j.lasted_s <= NEAR).map((j) => ({ scene: j.scene, lasted_s: j.lasted_s, wanted_s: j.wanted_s })),
     scene_kinds: [...new Set(judged.map((j) => j.kind))].map((kind) => { const l = judged.filter((j) => j.kind === kind), n = yes(l); return { kind, planned: l.length, happened: n, ...(n ? {} : { why: l.map((j) => `${j.scene}: ${j.how}`) }) }; }) };
 }
 
