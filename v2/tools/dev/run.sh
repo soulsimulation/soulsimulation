@@ -47,15 +47,16 @@
 #           the world is stopped: the past is gone then, for good, and the world goes on (stays.mjs).
 #           World time never stops: what the world was stopped for, or the computer slept, it goes through afterwards, and
 #           says so (slept.mjs).
+#           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
+#           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
+#           by this checkout's entry for its kind; the kinds its creator made, and their models, come from the file. What
+#           this engine cannot read ends the run, saying what. What a public
+#           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
+#           copy is `world-copy-<build>` (export-file.mjs).
 #   --back  with --dir <folder>: before another engine than the last runs a copy that stays, a copy of its folder is set
 #           aside in `<folder>.before/`. An engine that cannot open the world leaves the folder as it was; one that opened
 #           it and is no good is left behind with --back <number>, which puts the world from before in its place, says how to
 #           go on with the engine it had, and starts nothing. Without a number it says which there are (before.mjs, #10888).
-#           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
-#           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
-#           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. What a public
-#           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
-#           copy is `world-copy-<build>` (export-file.mjs).
 #   --page  with --copy: its address draws the world as soul.game does. The page (`apps/web`) is built from this checkout,
 #           in seconds and 30 MB, again only when something in the checkout changed; it needs `pnpm install` (600 MB)
 #           and `pnpm assets:pull` (270 MB, no account) first. So a kind whose own shape you changed is drawn changed;
@@ -378,13 +379,13 @@ if [ ! -f world/world.json ]; then
   grep -Eq '^[0-9a-f]{32}-[0-9]+$' creator || die "the directory gave $CREATOR_NAME no principal: $(tail -n 3 logs/directoryd.log)"
   if [ -n "$FACTS" ]; then
     cp -R "$V2/../content/kinds/." seed/entries/ && cp "$FACTS" seed/world.facts.json
-    [ -z "$EXPORT" ] || cp -R kinds/. seed/entries/
   else
     "${RUN[@]}" "$BIN/testworld" --seed 1 --things 0 --out seed > logs/seed.log && mv seed/testworld-s1-t0.facts.json seed/world.facts.json
     cp "$V2/../content/kinds/body/humanoid.json" seed/entries/
   fi
   "${RUN[@]}" "$BIN/worldd" seed --facts "$DIR/seed/world.facts.json" --dir "$DIR/world" --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries "$DIR/seed/entries" \
     --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "${EXPORT:+this engine cannot read that file: }worldd seed failed: $(tail -n 3 logs/seed.log)"
+  [ -z "$EXPORT" ] || node "$V2/tools/dev/copy.mjs" models "$DIR" "$BIN/assets-check" || die "that file is not copied (above)"
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"
 CREATOR=$(cat creator)

@@ -147,3 +147,92 @@ fn what_this_build_cannot_read_is_said() {
         .expect("refused");
     assert!(e.contains("not the ones their hash names"), "{e}");
 }
+
+/// A kind its creator made, as the file holds it under the revision `rev`.
+fn made(id: &str, rev: char, record: &str) -> String {
+    let kind = record.split('"').nth(7).expect("the record's kind");
+    let was = format!("{kind}@1220{}", rev.to_string().repeat(64));
+    let hex = to_hex(record.as_bytes());
+    format!(
+        r#", {{"id": "{id}", "kind": "souls:kind{OLD}", "parent": "ab-0", "fields": {{"1": "{was}", "2": {{"hex": "{hex}"}}}}}}"#
+    )
+}
+
+/// #10891: the kinds its creator made are the creator's in this world too, and every thing is of the revision it was of.
+/// One that names another kind by its revision names this world's; an empty text in one is read as any other.
+#[test]
+fn the_kinds_its_creator_made_are_defined_in_it() {
+    let on = r#"{"which": 1, "node": "ab-1", "height": 0}"#;
+    let cup = |card: &str| {
+        format!(
+            r#"{{"format": "souls-entry/1", "kind": "garden:cup", "owner": "thing", "text": {{"card": "{card}"}}}}"#
+        )
+    };
+    let tap = |creates: &str| {
+        format!(
+            r#"{{"format": "souls-entry/1", "kind": "garden:tap", "owner": "thing", "links": {{"holder": {{"n": 1, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}}, "forms": {{"fill": {{"who": "anyone", "starts": "act", "effects": [{{"change": "create", "kind": "{creates}", "into": "hand"}}]}}}}}}"#
+        )
+    };
+    let was = |kind: &str, rev: char| format!("{kind}@1220{}", rev.to_string().repeat(64));
+    let thing = |id: &str, kind: &str| {
+        node(id, "KIND", "ab-1", "", &at("ab-1", "", 0, on)).replace(&format!("KIND{OLD}"), kind)
+    };
+    // The tap stands before the cup it makes, and both of the cup's revisions are in use.
+    let text = facts(
+        &[
+            thing("ab-2", &was("garden:cup", 'b')),
+            thing("ab-3", &was("garden:cup", 'c')),
+            thing("ab-4", &was("garden:tap", 'd')),
+            thing("ab-5", &was("garden:tap", 'e')),
+            node("ab-6", "t:mug", "ab-1", "", &at("ab-1", "", 0, on)),
+            made("ab-12", 'd', &tap(&was("garden:cup", 'c'))),
+            made("ab-13", 'e', &tap(&format!("t:mug{OLD}"))),
+            made("ab-10", 'b', &cup("")),
+            made("ab-11", 'c', &cup("Blue.")),
+        ]
+        .concat(),
+    );
+    let im = import_eden::load(&text).expect("loads");
+    let own = replica::kinds::defined::nodes(&im.tree);
+    assert_eq!(own.len(), 4);
+    let of = |part: &str| {
+        let mut found = own
+            .iter()
+            .filter(|(_, _, b)| String::from_utf8_lossy(b).contains(part));
+        let (one, more) = (found.next(), found.next());
+        assert!(more.is_none(), "{part}");
+        one.unwrap_or_else(|| panic!("no {part}")).1.clone()
+    };
+    let (plain_cup, blue, mug) = (of(r#""card":"""#), of("Blue."), of("t:mug@"));
+    let of_cup = of(&format!(r#""kind":"{blue}""#));
+    let things: Vec<String> = im
+        .effects
+        .iter()
+        .flat_map(|e| match &e.body {
+            replica::effects::Body::Changes(cs) => cs.clone(),
+            _ => Vec::new(),
+        })
+        .filter_map(|c| match c.change {
+            replica::effects::Change::Create { kind, .. } => Some(kind.as_str().to_owned()),
+            _ => None,
+        })
+        .collect();
+    let mugs = things.iter().find(|k| plain(k) == "t:mug").expect("a mug");
+    assert!(!mugs.ends_with(&OLD[1..]) && mug != of_cup);
+    let named = own.iter().find(|(_, full, _)| *full == mug).unwrap();
+    assert!(String::from_utf8_lossy(&named.2).contains(&format!(r#""kind":"{mugs}""#)));
+    for kind in [&plain_cup, &blue, &of_cup, &mug] {
+        assert_eq!(things.iter().filter(|k| *k == kind).count(), 1, "{kind}");
+        assert!(replica::kinds::defined::defined_named(&im.tree, kind).is_some());
+    }
+
+    // What this build cannot read of one is said, by its name.
+    let bad = cup("").replace(r#""text""#, r#""smell""#);
+    let e = import_eden::load(&facts(&made("ab-10", 'b', &bad)))
+        .err()
+        .expect("refused");
+    assert!(
+        e.contains("this build cannot read the kind garden:cup: kind.invalid"),
+        "{e}"
+    );
+}
