@@ -4346,8 +4346,13 @@ impl Engine {
     /// points of the places its entry has beside those a thing lists ([`added_slot_rows`]: a release added them), and what
     /// a slot of several holds at its one point stood at the slot's places ([`Engine::seated_apart`], #7748). A take,
     /// a seating or a lift while the world runs gives the geometry alone: what it seats chose its place already.
+    ///
+    /// And #11141: the boxes of what was laid along a line before its kind stood up along it ([`crate::decks::stand_up`]).
     pub fn starting_geometry(&self, tree: &Tree, now: Micros) -> R<Vec<Effect>> {
-        self.resting(tree, now, true)
+        let mut effects = self.resting(tree, now, true)?;
+        let souls = crate::buildsafe::souls_in(tree, &self.rules.kinds);
+        effects.extend(crate::decks::stand_up((tree, &self.header, now), &self.entries, &souls));
+        Ok(effects)
     }
 
     /// #9440: asked at every lift, seating and set-down, so it looks up each kind once and only for a thing without
