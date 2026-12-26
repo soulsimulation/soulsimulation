@@ -369,7 +369,7 @@ standing reach above its feet. No carrier is exempt, at any step:
   part less than 50 mm on the plan moves nobody but those walked to their places, and one a few centimetres out of reach
   where it ends, who steps toward its hold, else is refused by name. Beyond that a side carrier walks with the part where the straight way
   beside it is ground it can stand on, else it stands; the front and the back stand while they reach their holds at
-  both ends of the track, else they walk with it. A part that is laid goes into nobody who carries it (#9142): one who
+  both ends of the track, else they walk with it. A part laid by a straight set-in goes into nobody who carries it (#9142): one who
   would stand where it goes more than 60 mm farther into its body than as it set off, and not over its head, walks with
   it too. Where that is no ground, the part goes straight up first and then across (down last, where it goes down), or
   the put is refused `part.way-blocked`, naming the carrier. A carrier who can neither stand within reach nor walk beside the part

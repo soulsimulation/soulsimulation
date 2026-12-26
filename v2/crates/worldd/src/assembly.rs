@@ -944,8 +944,8 @@ fn into_carrier(carrier: Id) -> Refusal {
     way_blocked(
         None,
         format!(
-            "would go into the body of {who}, who carries it and cannot walk beside it there; next: carry it to where it \
-             goes in along its length, then put it again"
+            "would go into the body of {who}, who carries it and cannot walk beside it there; next: carry it nearer to \
+             its place, beside it and not past its end, then put it again"
         ),
     )
     .refusal
@@ -5626,10 +5626,7 @@ impl Assembly {
                                 planned = Some((legs, r));
                                 Ok(w)
                             }
-                            (false, None) => {
-                                swept = Some(r);
-                                Ok(w)
-                            }
+                            (false, None) => Err(r),
                         }
                     }
                     walks => walks,
@@ -5744,6 +5741,14 @@ impl Assembly {
                 let at = admitted_at(
                     &judged, ends, from, end, walkable, &clear, coming, p, &t.refused,
                 )?;
+                // #9142: nor would it go into one of them from there.
+                if let Some(f) = feed.filter(|_| bay && lies) {
+                    let there = (at, from.1);
+                    let crew = carriers_at(&judged, from, there).ok()?;
+                    let turns = (from.1, end.1);
+                    let walks = ways_turning(&crew, ends, at, end.0, turns, walkable).ok()?;
+                    walks_clear(&crew, (there, end), &walks, f.into, walkable).ok()?;
+                }
                 start(at).filter(|_| round).or(Some(at))
             };
             let reads = || feed.map(|f| (f.reads)(tree));
@@ -6060,7 +6065,8 @@ impl Assembly {
             // #5067: refused, it says where the crew's node would be admitted from, nearest where it is: the same
             // admission (`ways`) with the whole crew there, so a client carries it there and asks again.
             (Err(mut r), None)
-                if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
+                if in_carrier
+                    || matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
             {
                 if let Some(p) = look(&*tree, 0, false, &|a, b| {
                     feed.is_none_or(|f| (f.clear)(&*tree, (a, from.1), (b, from.1)).is_ok())
@@ -10432,6 +10438,23 @@ mod tests {
         let over = (Vec3::new(300_000, 2_010_000, 100_000), Quat::IDENTITY);
         let legs = up_and_across(&(), &crew, from, to, &feed);
         assert_eq!(legs, Some(vec![over, to]));
+        // A feed the same way is taken, and one straight there is not: nobody walks on either.
+        let fed_by = |via| {
+            let fed = Fed {
+                before: Vec::new(),
+                via,
+                rise: 0,
+                slide: 0,
+                lowers: false,
+                walks: Vec::new(),
+                lets: Vec::new(),
+                takes: Vec::new(),
+                asides: Vec::new(),
+            };
+            fed_clear(&crew, (from, to), fed, &feed).map_err(|r| r.name)
+        };
+        assert_eq!(fed_by(over).map(|f| f.via), Ok(over));
+        assert_eq!(fed_by(to).map(|f| f.via), Err(WAY_BLOCKED));
         let (crew, from, to) = put(300_000, 100_000, 1_300_000);
         assert_eq!(up_and_across(&(), &crew, from, to, &feed), None);
     }
