@@ -279,7 +279,9 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       if (p.drag) {
         e.stopPropagation(); if (w.controls) w.controls.enabled = true;
         const s = live.current.selected, to = dragTo; dragTo = null;
-        if (s && to && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) move(s, landing(s, to.x, to.z));
+        if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) { if (s && to) move(s, landing(s, to.x, to.z)); return; }
+        const other = pick(e.clientX, e.clientY); // no drag but a click: on another thing near the chosen one it means that one
+        if (other && other !== s) select(e.clientX, e.clientY);
         return;
       }
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6 || live.current.busy) return; // the camera orbited
