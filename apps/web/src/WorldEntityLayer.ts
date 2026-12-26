@@ -90,7 +90,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 /** #8444: how far (m) a seat may be from a moving part, as built, and still ride it (a see-saw's seat is 2 cm over its plank). */
 const SEAT_ON_PART_M = 0.15;
 /** #11201: and how far (m) it is over that part's underside at the least: what hangs above a seat (a furled sail) or lies over a sleeper (a cover) carries nobody. */
-const SEAT_OVER_UNDERSIDE_M = 0.03;
+const SEAT_OVER_UNDERSIDE_M = 0.02;
 
 export type EntitySnapshot = { contract: string; worldId: string; seq: number; counter?: number; seed?: string; constants: WorldModel['constants']; state: WorldModel['state']; ground: Ground; defs: StoredDef[]; entities: Entity[]; tiles: Record<string, string>; assetBytes?: Record<string, number>; builds?: PublicSite[]; buildsRev?: number; now?: number };
 /** #8364 `handed`: the things this diff takes into a hand or sets down from one, drawn there and gone at once (no drop or

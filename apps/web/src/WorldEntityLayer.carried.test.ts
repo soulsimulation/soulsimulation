@@ -8,6 +8,7 @@ import { defOf, framesOf } from '../../../tools/entry/look.mjs';
 import { WorldEntityLayer } from './WorldEntityLayer.ts';
 import { buildKit } from './gen-mesh/kit.mesh.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
+import { hangRoles } from './gen-mesh/hanging.ts';
 import { applyLook } from './gen-mesh/vocab-look.ts';
 import { drawnMove, still } from './v2-engine/drawn-frame.ts';
 
@@ -73,6 +74,20 @@ test('#11201: whoever is in a moored sailboat stays on the seat while the boat r
       }
     }
   }
+});
+
+test('#11134: whoever is on a thin seat goes with it from its first millimetre; whoever is under it, beside it or under a cover does not', () => {
+  // the library's swing, 3 cm from its seat to its lowest point, where the world has it half a millimetre off: a body's place comes in whole ones
+  const e = JSON.parse(readFileSync(new URL('play/swings.json', kinds), 'utf8')), swing = buildKit(defOf(e).make.args, { materials, tint: (_k: unknown, c: string) => c } as never); swing.position.set(13.4, 1.2345, 99); swing.rotation.y = 0.6; swing.updateMatrixWorld(true); hangRoles(swing, 'x');
+  for (const [name, s] of Object.entries(e.slots as Record<string, { at_mm: number[] }>)) for (const angle of [0.002, 0.01, 0.3]) { swing.traverse((o) => { if (o.userData.role === 'hang') o.rotation.x = angle; }); swing.updateMatrixWorld(true);
+    const seat = V().fromArray(s.at_mm.map((x) => x / 1000)).applyMatrix4(swing.matrixWorld); seat.y = Math.floor(seat.y * 1000 + 1e-6) / 1000;
+    assert.ok(layerOf(swing, new Map([['x', null]])).drawnMoveAt('x', seat.toArray()), `${name}, ${angle} rad`); }
+  // a creator's board, 50 by 30 cm and 2 cm thick with its top 0.6 m up, on ropes that end `low` m under that top
+  const goes = (low: number, seat: number[], angle = 0.002) => { const root = new THREE.Group(), part = new THREE.Group(), box = (w: number, h: number, d: number, x: number, y: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d)); m.position.set(x, y, 0); part.add(m); };
+    part.position.y = 2; part.rotation.x = angle; part.userData.looksRest = { rot: [0, 0, 0], pos: [0, 2, 0], scale: [1, 1, 1] }; root.add(part); box(.5, .02, .3, 0, -1.41); box(.02, 1.4 + low, .02, .24, -(1.4 + low) / 2);
+    root.position.set(13.4, 1.2, 99); root.rotation.y = 0.6; root.updateMatrixWorld(true); return !!layerOf(root, new Map([['x', null]])).drawnMoveAt('x', V().fromArray(seat).applyMatrix4(root.matrixWorld).toArray()); };
+  for (const low of [0.03, 0.025, 0.022]) for (const angle of [0.002, -0.01, 0.3]) assert.ok(goes(low, [0, 0.6, 0], angle), `${low * 1000} mm over the lowest point, ${angle} rad`);
+  for (const [where, seat] of Object.entries({ 'with 15 mm of it under them, as under a cover': [0, 0.595, 0], 'just under it': [0, 0.57, 0], 'on the ground under it': [0, 0, 0], 'beside it': [0.45, 0.6, 0], 'behind it': [0, 0.6, -0.35] })) assert.ok(!goes(0.02, seat), where);
 });
 
 test('#8444: whoever rides a part goes with it in the same frame in which the whole thing has moved', () => {
