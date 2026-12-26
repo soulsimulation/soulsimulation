@@ -41,6 +41,7 @@ const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 import { hasTextFaces, otherLook, panelFaces, saysAlready, signState, type SignDef } from './sign-words.ts';
 import { writtenFields } from './written-fields.ts';
+import { boxOnly, built, tellBox } from './bad-shape.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -184,7 +185,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   let args: Json;
   // a role the old page's kit does not know draws still, as a fixed part (kit/2 refuses the def otherwise)
   const parts = shape.shapes.map((p) => { const q = obj(p); if (!q || typeof q.role !== 'string' || ROLES.has(q.role)) return p; const { role: _r, pivot: _p, ...rest } = q; return rest; });
-  try { args = inMetres({ ...(typeof shape.round === 'number' ? { round: shape.round } : {}), shapes: parts }) as Json; } catch { return null; }
+  try { args = inMetres({ ...(typeof shape.round === 'number' ? { round: shape.round } : {}), shapes: parts }) as Json; } catch (e) { tellBox(String(entry.kind), e); return null; }
   const fields = pictured(entry.state);
   // A row of a field the kind keeps to some is left out: the page is told no such field, so its part is drawn as built,
   // always the same (a hand of cards is a fan of a few, however many its player holds).
@@ -212,7 +213,14 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
  *  bounds as one box, named `…-box`, so a look that arrives later for the same kind is a new def. `plan`: the record is
  *  a building plan's (plan-entry.ts) and it draws only what stands for the plan: its marks, its frame (take-parts.ts
  *  `holderFrame`) or its bounds, never a model or kit parts of its own. */
-export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
+/** #10091: a record whose shape cannot be built, or read, is the box of its size, and nothing else of the world waits for
+ *  it (bad-shape.ts). `ours`: an entry of the page's own build, whose shapes its checks have built: not built here again. */
+export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef | null {
+  try { return readKind(full, bytes, ours); }
+  catch (e) { tellBox(full, e); try { return readKind(full, boxOnly(bytes)); } catch { return null; } }
+}
+type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> };
+function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
   if (!entry || entry.format !== 'souls-entry/1') return null;
@@ -227,6 +235,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const own = upload || shapes.length ? null : shapeLook(entry), boxed = !upload && !shapes.length && !own;
   const make = upload ? { kind: 'mesh' as const, asset: upload[2] } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
+  if (make.kind === 'gen' && !boxed && !ours) built(make.args);
   const colours = own ? { ...palette, ...own.palette } : palette;
   // The layer caches definitions by ref. A late world appearance can replace a build's board
   // for the same kind and revision, so both the kind and the actual entry identify the mesh.
@@ -237,7 +246,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
       ...(own?.tags.length ? { tags: own.tags } : {}), ...(own?.components ? { components: own.components } : {}) });
-  } catch { return null; }
+  } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
@@ -393,7 +402,7 @@ export class CreatorKinds {
       // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
       // (take-parts.ts: its bounds, or its looks file without points) never replaces it
       if (n.id.startsWith('entry:') && !n.id.startsWith(APPEARANCE) && this.definers.get(APPEARANCE + n.defines) === n.defines) { this.definers.set(n.id, n.defines); this.read.set(n.id, n.entry); continue; }
-      const d = kindDef(n.defines, n.entry);
+      const d = kindDef(n.defines, n.entry, n.id.startsWith('entry:'));
       if (!d) continue;
       this.definers.set(n.id, n.defines);
       this.read.set(n.id, n.entry);
