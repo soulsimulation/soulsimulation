@@ -414,6 +414,17 @@ since the last daily line: `watcher: <n> runs since <time>; silent <total> over 
 A day of 5-minute runs is about 288; a handful means GitHub dropped the schedule, and that day's numbers were looked at
 that many times only. A watcher that never runs again sends nothing at all: only the missing morning line tells that.
 
+**The watcher tells that it lost its notes (#10050).** `Souls watcher: its notes from the last run could not be read` comes
+once, when its state file was cut, empty or not its own. The file is kept beside it as `<state>.damaged`. Where the copy
+from the run before (`<state>.before`) is there, it goes on from that, and what it told in the run after the copy may come a
+second time. With no copy it begins anew: trouble that stands is told again, and nobody is told that trouble from before is
+over, so ask for the facts (`gh workflow run watch.yml -f mode=facts`). The scheduled workflow carries the state and its
+copy between its runs; the damaged file itself goes with the runner. It deletes the older
+states only once the new one has been read back (`older-states.sh`; the canary and the hourly check do the same with
+their lines); where that failed the log warns, and the next run goes on from the newest that is left. A missing file is a first run and says nothing. A list of machines
+that cannot be read, or has none in it, is an error in every mode (exit 2): the run is red and sends nothing, and the
+machine's own timer tells that no run succeeded.
+
 The first run on or after 07:00 UTC (`--daily-hour`) sends one message, once a day (the day posted is kept in the
 state; a message not delivered is sent again by the next run). That run's log says `"daily":1`. The day's sums are
 made on the machine, by the look, from the supervisor's restart record alone (`look.mjs` `daily()`, each row's `day`:

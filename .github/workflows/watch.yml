@@ -14,6 +14,7 @@
 # The log and the summary are public. A scheduled run prints counts only (looks answered, checks down, messages sent),
 # never a message, the token or the webhook. The state carries between runs in the Actions cache (`watch-state-*`):
 # world ids, check names and counters, nothing secret; what it knows of saved copies is sealed with the look's token.
+# Beside it goes the state of the run before (`state.json.before`, the same kind of file), used when it is damaged (#10050).
 #
 # Dispatch from main:
 #   gh workflow run watch.yml --ref main                                    a run as the schedule makes it
@@ -123,7 +124,18 @@ jobs:
         with:
           node-version: 22
       - name: Restore the state
+        id: state
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'watch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/state.json
+            ${{ runner.temp }}/state.json.before
+          key: watch-state-${{ github.run_id }}
+          restore-keys: watch-state-
+      # A cache is found only by the paths it was saved with: the last state saved without the copy (#10050) is asked for alone.
+      - name: Restore a state saved without its copy
+        if: steps.cfg.outputs.ok == 'true' && env.MODE == 'watch' && steps.state.outputs.cache-matched-key == ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/state.json
@@ -137,7 +149,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SINK: ${{ steps.cfg.outputs.sink }}
         run: |
-          if [ -s "$RUNNER_TEMP/state.json" ]; then echo "state: restored"; else echo "state: none (a first run: it tells what is in trouble now and learns the counters)"; fi
+          if [ -e "$RUNNER_TEMP/state.json" ]; then echo "state: restored"; else echo "state: none (a first run: it tells what is in trouble now and learns the counters)"; fi
           node v2/tools/ops/watch/watch.mjs --instances "$INSTANCES" --state "$RUNNER_TEMP/state.json" --sink "$SINK" --world-list "$WORLD_LIST"
       # #8113: once 58 min have passed since the last ask (the state keeps its time), one run in mode `door`. Bounded and
       # apart: it never fails or slows this run, and an ask that fails is made again by the next run.
@@ -159,21 +171,34 @@ jobs:
         if: steps.watch.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/state.json
+          path: |
+            ${{ runner.temp }}/state.json
+            ${{ runner.temp }}/state.json.before
           key: watch-state-${{ github.run_id }}
       - name: Record the success
         if: steps.watch.outcome == 'success'
         run: node v2/tools/ops/watch/beat.mjs record --instances "$INSTANCES"
+      # Saving ends well even when it saved nothing, so the older states go only once this one has been read back (#10050);
+      # the canary's and the hourly check's lines likewise.
+      - name: Read the state back
+        id: back
+        if: steps.watch.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/state.json
+            ${{ runner.temp }}/state.json.before
+          key: watch-state-${{ github.run_id }}
       - name: Delete the older states
         if: steps.watch.outcome == 'success'
         env:
+          BACK: ${{ steps.back.outputs.cache-hit }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEEP: watch-state-${{ github.run_id }}
-        run: |
-          gh cache list --key watch-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
-            [ "$key" = "$KEEP" ] || gh cache delete "$key"
-          done
+        run: bash v2/tools/ops/watch/older-states.sh
       - name: Test message
         if: steps.cfg.outputs.ok == 'true' && env.MODE == 'test'
         env:
@@ -264,16 +289,23 @@ jobs:
         with:
           path: ${{ runner.temp }}/canary
           key: canary-state-${{ github.run_id }}
+      - name: Read the lines back
+        id: back
+        if: steps.canary.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/canary
+          key: canary-state-${{ github.run_id }}
       - name: Delete the older lines
         if: steps.canary.outcome == 'success'
         env:
+          BACK: ${{ steps.back.outputs.cache-hit }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEEP: canary-state-${{ github.run_id }}
-        run: |
-          gh cache list --key canary-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
-            [ "$key" = "$KEEP" ] || gh cache delete "$key"
-          done
+        run: bash v2/tools/ops/watch/older-states.sh
   # The hourly check (#8113): its own run, asked for by a watch run once an hour (above). In the `production` environment
   # for the test person's ticket, as first-day.yml; the key reaches only the check's step and is never printed.
   door:
@@ -343,13 +375,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/door
           key: door-state-${{ github.run_id }}
+      - name: Read the lines back
+        id: back
+        if: steps.door.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/door
+          key: door-state-${{ github.run_id }}
       - name: Delete the older lines
         if: steps.door.outcome == 'success'
         env:
+          BACK: ${{ steps.back.outputs.cache-hit }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KEEP: door-state-${{ github.run_id }}
-        run: |
-          gh cache list --key door-state- --limit 100 --json key --jq '.[].key' | while read -r key; do
-            [ "$key" = "$KEEP" ] || gh cache delete "$key"
-          done
+        run: bash v2/tools/ops/watch/older-states.sh

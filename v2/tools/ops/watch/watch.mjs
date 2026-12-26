@@ -72,6 +72,10 @@
 // than SILENT_MS (30 min) after the last one tells the gap first (silence()), and the daily line says how many runs
 // there were since the last one and how long the watcher was silent.
 //
+// The state (#10050, readState()): a missing file is a first run. One that cannot be read is kept as `<state>.damaged`, the
+// copy from the run before (`<state>.before`) is used, and it is told once (lostLine()). The scheduled workflow carries
+// both files between its runs. A list of instances that cannot be read, or is empty, ends every mode that needs it with 2.
+//
 //   node watch.mjs --instances <instances.json> --state <state.json> --sink <sink> [--every 60] [--memory-pct 85]
 //     [--disk-pct 10] [--new-world-gb 1] [--reserve-gb 2] [--daily-hour 7] [--world-list <url>]
 //   node watch.mjs --instances <file> --daily [--world-list <url>]           the day's table, markdown; sends nothing
@@ -96,7 +100,8 @@
 // `--copies`, run on the world machine, prints it in full from the files the look reads; it opens no port and writes nothing.
 import { isMain } from '../is-main.mjs';   // the ops folder's copy: the release installs this file too, for beat.mjs's sinks
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { KEPT_LINES, STARTS_WINDOW_MS, directoryBackup, look } from './look.mjs';
 import { money } from '../cost/cost.mjs';
 
@@ -585,6 +590,11 @@ export const silentLine = (g) => `- no run from ${when(g.from)} to ${when(g.to)}
 const runsLine = (r) => `watcher: ${r.count} run${r.count === 1 ? '' : 's'} since ${when(r.since)}; silent ${r.silent_ms ? span(r.silent_ms) : 'never'} over ${span(SILENT_MS)}`
   + `${r.longest_from == null ? '' : `, the longest ${span(r.longest_ms)} from ${when(r.longest_from)}`}`;
 
+/** What is told when the state could not be read (#10050): `from` is the time of the copy used in its place, null when there was none. */
+export const lostLine = ({ from }) => `Souls watcher: its notes from the last run could not be read\n- ${from == null
+  ? 'there was no copy: it began anew, so trouble that stands is told again, and the end of trouble told before is not'
+  : `it went on from its copy of ${when(from)}: what it told after that may come a second time`}`;
+
 /** One run: three looks, then the messages, then the daily message when it is due (`dailyHour`, UTC; null: none,
  *  the command line gives DAILY_HOUR). `send(text)` is true when delivered. Returns the new state. */
 export async function run(instances, state, send, { now = Date.now, dailyHour = null, slugs = null, ...io } = {}) {
@@ -641,7 +651,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
       parts: Object.fromEntries(body.worlds.map((w) => [w.world, w.parts ?? prev?.parts?.[w.world] ?? null])), day_parts: lateParts(prev?.parts, body, prev?.day_parts),
       day_down: [...new Set([...(prev?.day_down ?? []), ...downNow])] };
   }
-  let msgs = [];
+  let msgs = state.notes_lost ? [lostLine(state.notes_lost)] : [];
   if (quiet.gaps.length) msgs.push(`Souls watcher: it was silent, so trouble in that time was not told as it came\n${quiet.gaps.map(silentLine).join('\n')}`);
   if (killed.length) msgs.push(`Souls alert: the kernel ended a world for memory\n${killed.join('\n')}`);
   if (unplanned.length) msgs.push(`Souls alert: a world restarted and nobody planned it\n${unplanned.join('\n')}`);
@@ -664,7 +674,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   }
   const last = { at: t, seen, sent: msgs, delivered, daily: posted, silent_ms: quiet.gaps.reduce((n, g) => n + g.to - g.from, 0) };
   // `door`: when the hourly check (door.mjs, #8113) was last asked for, carried for door.mjs `due`
-  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps }), last,
+  return { checks: delivered ? checks : (state.checks ?? {}), kills: kept, ...(daily ? { daily } : {}), runs, ...(delivered ? {} : { silent: quiet.gaps, ...(state.notes_lost ? { notes_lost: state.notes_lost } : {}) }), last,
     ...(state.door ? { door: state.door } : {}), ...(Object.keys(degraded).length ? { degraded } : {}), ...(Object.keys(behind).length ? { behind } : {}), ...(Object.keys(buckets).length ? { buckets } : {}) };
 }
 
@@ -985,11 +995,64 @@ async function dispatched(instances, mode, since, listUrl, io = {}) {
   return { text: out.join('\n'), code };
 }
 
-const read = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; } };
+/** The list of instances. Throws, with no part of the file in the words, when it cannot be read or names none (#10050). */
+export function readInstances(file) {
+  if (!file) throw new Error('--instances <file> is needed');
+  let list;
+  try { list = JSON.parse(readFileSync(file, 'utf8'))?.instances; } catch (e) { throw new Error(`the list of instances cannot be read (${e.code ?? 'not JSON'})`); }
+  if (!Array.isArray(list) || !list.length) throw new Error('no instances: the list is empty');
+  if (!list.every((i) => typeof i?.name === 'string' && i.name && typeof i.url === 'string' && i.url)) throw new Error('the list of instances has one with no name or no url');
+  return list;
+}
+
+/** A whole state's text and value (every run writes `last.at`); null for a missing file, `{damaged}` for any other. */
+function stateFile(file) {
+  try {
+    const text = readFileSync(file, 'utf8'), state = JSON.parse(text);
+    return Number.isFinite(state?.last?.at) ? { text, state } : { damaged: true };
+  } catch (e) { return e.code === 'ENOENT' ? null : { damaged: true }; }
+}
+
+/** The state the last run left (#10050), and what writeState() needs of it: `text`, the whole file's, and `damaged`. In a
+ *  damaged file's place stands the copy from the run before, with `notes_lost`, which is told and kept until that is delivered.
+ *  Nothing is changed here: a run that is cut off finds the same again. */
+export function readState(file) {
+  const now = stateFile(file);
+  if (!now) return { state: {}, text: null };
+  if (!now.damaged) return now;
+  const written = Math.round(statSync(file).mtimeMs);
+  const whole = stateFile(`${file}.before`);
+  if (!whole || whole.damaged) return { state: { notes_lost: { from: null } }, text: null, damaged: true };
+  const { last } = whole.state;
+  // The damaged file was written by a later run: the watcher was not silent since the copy's.
+  return { state: { ...whole.state, last: { ...last, at: Math.max(last.at, Math.min(written, Date.now())) }, notes_lost: { from: last.at } }, text: whole.text, damaged: true };
+}
+
+/** On the disk before it gets its name, so a stop of the machine leaves the old file or the new one. */
+function writeWhole(file, text) {
+  const fd = openSync(`${file}.tmp`, 'w');
+  try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(`${file}.tmp`, file);
+}
+/** Writes the state, and beside it the copy the next run needs if this one is damaged: the state before it (`text`), or at a
+ *  first run the state itself, so that no older copy is left. A damaged file is kept as `<state>.damaged`. */
+export function writeState(file, state, { text = null, damaged = false } = {}) {
+  const next = JSON.stringify(state);
+  if (damaged) try { copyFileSync(file, `${file}.damaged`); } catch { renameSync(file, `${file}.damaged`); }
+  writeWhole(`${file}.before`, text ?? next);
+  writeWhole(file, next);
+  const dir = openSync(dirname(file), 'r');
+  try { fsyncSync(dir); } finally { closeSync(dir); }
+}
+/** One run with its state read before it and written after it; returns the new state. `key`: stateKey(). */
+export async function runWithState(file, key, instances, send, io = {}) {
+  const was = readState(file), state = await run(instances, openState(was.state, key), send, io);
+  writeState(file, sealState(state, key), was);
+  return state;
+}
 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf(`--${k}`); return i < 0 ? d : argv[i + 1]; };
-  const instances = read(opt('instances')).instances ?? [];
   const judge = { memoryPct: Number(opt('memory-pct', MEMORY_PCT)), diskPct: Number(opt('disk-pct', DISK_PCT)),
     newWorldGb: Number(opt('new-world-gb', NEW_WORLD_GB)), reserveGb: Number(opt('reserve-gb', RESERVE_GB)), dailyHour: Number(opt('daily-hour', DAILY_HOUR)) };
   if (argv.includes('--copies')) {
@@ -1003,10 +1066,11 @@ if (isMain(import.meta.url)) {
     console.log(JSON.stringify({ sent: sent ? 1 : 0 }));
     process.exit(sent ? 0 : 1);
   }
+  let instances;
+  try { instances = readInstances(opt('instances')); } catch (e) { console.error(e.message); process.exit(2); }
   if (argv.includes('--facts') || argv.includes('--report-since') || argv.includes('--daily')) {
     const since = argv.includes('--report-since') ? Date.parse(opt('report-since')) : null;
     if (since !== null && !Number.isFinite(since)) { console.error('--report-since: not a time (give one like 2026-11-30T12:00:00Z)'); process.exit(2); }
-    if (!instances.length) { console.error('no instances'); process.exit(2); }
     const mode = argv.includes('--daily') ? 'daily' : since === null ? 'facts' : 'since';
     const r = await dispatched(instances, mode, since, opt('world-list'), judge);
     console.log(r.text);
@@ -1016,9 +1080,7 @@ if (isMain(import.meta.url)) {
   for (;;) {
     const started = Date.now();
     const slugs = send.public ? await worldList(opt('world-list')) : null;
-    const state = await run(instances, openState(read(statePath), key), send, { ...judge, slugs });
-    writeFileSync(`${statePath}.tmp`, JSON.stringify(sealState(state, key)));
-    renameSync(`${statePath}.tmp`, statePath);
+    const state = await runWithState(statePath, key, instances, send, { ...judge, slugs });
     // Counts only: the log may be public (#6582).
     const looks = instances.reduce((n, i) => n + (state.last.seen[`instance ${i.name}`] ?? []).filter((v) => v === null).length, 0);
     // `daily`: 1 when the day's message was delivered on this run, the watcher's heartbeat (#6527).
