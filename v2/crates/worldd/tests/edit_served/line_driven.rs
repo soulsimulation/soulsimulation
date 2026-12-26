@@ -137,7 +137,10 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     let got = alone(&mut hands[3], DRIVE);
     assert_eq!(got.kind, 1, "at the wheel: {got:?}");
     assert_eq!(l.seat(bodies[3]).1, Some(WHEEL));
-    assert_eq!(told(&l), "", "somebody drives it");
+    // The answer names the bus it was, and says nothing of a driver that is missing.
+    let words = told(&l);
+    assert!(words.contains("open_bus"), "{words}");
+    assert!(!words.contains("nobody drives"), "{words}");
     let twice = hands[4].act(DRIVE, l.bus, BTreeMap::new());
     println!(
         "#10926 the wheel is taken: {} {}",
