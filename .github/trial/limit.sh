@@ -18,8 +18,8 @@ echo "0 $S delay $L 0 0 $L 0 0" | sudo dmsetup create slow
 sudo mkfs.ext4 -q /dev/mapper/slow; mkdir -p "$R/slow"; sudo mount /dev/mapper/slow "$R/slow"; sudo chown "$(id -u):$(id -g)" "$R/slow"
 slow() { sudo dmsetup suspend slow; echo "0 $S delay $L 0 0 $L 0 $1" | sudo dmsetup load slow; sudo dmsetup resume slow; T "each write takes $1 ms"; }
 up() { for _ in $(seq 600); do grep -q "world up\|ended early\|Error" "$1/run.txt" 2>/dev/null && break; sleep 0.5; done; head -1 "$1/run.txt"; }
-pid() { pgrep -f "^$B/worldd serve --dir $1/world " | head -1; }
-tasks() { ls "/proc/$(pid "$1")/task" 2>/dev/null | wc -l; }
+pid() { { pgrep -f "^$B/worldd serve --dir $1/world " || true; } | head -1; }
+tasks() { local p; p=$(pid "$1"); [ -n "$p" ] || { echo 0; return 0; }; { ls "/proc/$p/task" 2>/dev/null || true; } | wc -l; }
 world() { local n=$1 at=$2 s=$3 souls=$4; mkdir -p "$O/$n"
   node v2/tools/bench/late-parts/run.mjs --facts "$R/facts.json" --out "$O/$n" --bin "$R/bin" --seconds "$s" --souls "$souls" --every 5 --world-in "$at" > "$O/$n/run.txt" 2>&1 & }
 for arm in "room new" "tight new" "tight old"; do
