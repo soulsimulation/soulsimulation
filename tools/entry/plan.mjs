@@ -57,11 +57,11 @@ function seat(frame, face, side, y) {
   return hit[0][0];
 }
 
-/** The assembly activity is published from its source entry as `<kind>_activity`. */
-function buildChild(kinds) {
-  const source = need(kinds, 'mars:carry');
+/** An activity whose members are given their work on an assembly, published from its source entry as `<kind>_activity`. */
+function workChild(kinds, name) {
+  const source = need(kinds, name);
   const kind = `${source.kind}_activity`;
-  if (kind !== 'mars:carry_activity') fail('mars:carry must publish mars:carry_activity');
+  if (kind !== `${name}_activity`) fail(`${name} must publish ${name}_activity`);
   const [error] = validateEntry(source);
   if (error) fail(`${source.kind} ${error.path}: ${error.reason}`);
   const roles = Object.keys(source.roles ?? {}).filter(name => name !== 'now' && name !== 'lasts_s');
@@ -165,7 +165,9 @@ export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1
   };
   entry.looks = {shape: groundMarks(entry, kinds)};
   if (joined || storeys === 2) {
-    entry.children = {build: buildChild(kinds)};
+    entry.children = {build: workChild(kinds, 'mars:carry')};
+    // #9142: what is built by joins is taken down by joins too.
+    if (storeys === 2) entry.children.take_apart = workChild(kinds, 'mars:take_apart');
     const [error] = [...validateEntry(entry), ...joinErrors(entry, kinds)];
     if (error) fail(`${error.path}: ${error.reason}`);
   }
