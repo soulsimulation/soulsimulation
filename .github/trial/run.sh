@@ -24,7 +24,7 @@ case $PART in
     cargo build -p assets --bin assets-check 2>&1 | tail -3
     cargo test -p gatewayd --test operator -- --nocapture 2>&1 | tail -60 || red operator
     cargo test -p gatewayd --lib 2>&1 | grep -v "\.\.\. ok$" | tail -80 || red lib
-    for t in creator uploads gateway edits mailbox_put views; do
+    for t in creator uploads kind_model gateway edits mailbox_put views; do
       cargo test -p gatewayd --test $t 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red $t
     done
     ;;
@@ -37,7 +37,7 @@ case $PART in
     cargo test -p worldd --test edit_served operator -- --nocapture 2>&1 | tail -80 || red operator
     cargo test -p worldd --lib closed 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red closed
     cargo test -p worldd --test edit 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red edit
-    for f in kept hidden_edit r17 g1e undo closed_ claim tied_to_hidden named_things; do
+    for f in kept hidden_edit r17 g1e undo closed_ claim tied_to_hidden named_things an_upload_a_gone; do
       cargo test -p worldd --test edit_served $f 2>&1 | grep -v "\.\.\. ok$" | tail -60 || red $f
     done
     ;;
