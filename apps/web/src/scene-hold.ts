@@ -35,6 +35,8 @@ export type HoldFrame = {
   fast?: boolean;
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */
   sees(v: HeldView): boolean; /** Whether another Soul stands before them. */ covered?(v: HeldView): boolean;
+  /** Broadcast's own view does not show them either: the camera does not go there, whatever its reason; null: not known yet. */
+  blind?: boolean | null;
   /** How far they turn to a view: 1 into it, 0 side on, -1 their back (whoever does most). */
   faces?(v: HeldView): number;
   /** null: not known yet (it is looked at in pieces); asked again on the next picture. */
@@ -67,7 +69,7 @@ export class SceneHold {
   /** The view for the screen. `own`: not Broadcast's (it stands, or moves over to it); `cut`: the picture jumps on this frame. */
   step(f: HoldFrame): { view: HeldView; own: boolean; cut: boolean } {
     if (this.since === null || !this.view) return this.take(f, f.change === 'cut');
-    const least = f.quiet ? HOLD.quiet : HOLD.least;
+    const least = f.quiet ? HOLD.quiet : HOLD.least, dark = f.blind !== undefined && f.blind !== false;
     if (this.mode === 'with') {
       const a = polar(this.first!.position, f.at), b = polar(f.view.position, f.at), size = (r: number, v: HeldView) => Math.log(Math.max(.1, r) * Math.tan(v.fov * Math.PI / 360));
       const goes = Math.abs(turn(b.a - a.a)) > HOLD.drift || Math.abs(size(b.r, f.view) - size(a.r, this.first!)) > HOLD.grows;
@@ -75,7 +77,7 @@ export class SceneHold {
       if (passes && !this.gone) { if (f.change) this.since = f.now; if (f.change || f.walks || f.fast) this.first = f.view; this.went(f.view, f.dt); this.view = f.view; return { view: f.view, own: false, cut: f.change === 'cut' }; }
       this.stand(f);
     } else if (this.mode === 'move') {
-      if (f.change === 'cut') this.stand(f);
+      if (f.change === 'cut' || dark && !this.gone && this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) this.stand(f);
       else {
         // (what the way was clear of may have come since: a door, somebody)
         if (f.sees(this.view)) this.lostAt = null; else this.lostAt ??= f.now;
@@ -95,10 +97,10 @@ export class SceneHold {
     if (f.covered?.(v) && !f.covered(f.view)) this.coveredAt ??= f.now; else this.coveredAt = null;
     if (f.faces && f.faces(v) < -.35 && f.faces(f.view) > 0) this.awayAt ??= f.now; else this.awayAt = null;
     const may = f.now - this.turnedAt >= HOLD.turns, back = may && this.awayAt !== null && f.now - this.awayAt >= HOLD.away, front = may && this.coveredAt !== null && f.now - this.coveredAt >= HOLD.covered;
-    const age = f.now - this.since;
+    const age = f.now - this.since, worse = dark || !!f.covered?.(f.view) && !f.covered(v);
     // (hidden or gone: no looking for a way first)
-    if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) return this.take(f, true);
-    if ((back || front || age >= least) && f.now - this.asked >= .5) {
+    if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost && !dark) return this.take(f, true);
+    if (!worse && (back || front || age >= least) && f.now - this.asked >= .5) {
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position);
       const size = (p.r * Math.tan(v.fov * Math.PI / 360)) / Math.max(.01, q.r * Math.tan(f.view.fov * Math.PI / 360));
       const free = round <= HOLD.round && way <= HOLD.far && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));

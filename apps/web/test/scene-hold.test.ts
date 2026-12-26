@@ -71,3 +71,9 @@ test('it turns after somebody who moves a little; a walker\'s own travelling sho
   const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(30), 'cut'); const rows = f.play(3, from(30), null, { at: [0, 1, 1.5] }); assert.ok(Math.abs(rows.at(-1)!.view.target[2] - 1.5) < .05); assert.deepEqual(rows.at(-1)!.view.position, from(0).position);
   const w = film({ walks: true }); w.play(4, from(0), 'cut'); assert.ok(w.play(4, from(3), 'framing').every((r) => !r.own));
 });
+test('hidden, and Broadcast\'s own view shows them no better: the camera stands, also when it is hidden on its slow way there; once that view shows them it goes at once', () => {
+  const hold = new SceneHold(), at = (deg: number): HeldView => ({ position: [7 * Math.cos(deg * Math.PI / 180), 1.6, 7 * Math.sin(deg * Math.PI / 180)], target: [0, 1, 0], fov: 45 }); let t = 0;
+  const play = (s: number, deg: number, f: { sees?: boolean; blind?: boolean | null; cut?: boolean } = {}) => { let cuts = 0; for (let i = 0; i < s * 20; i++) { t += .05; cuts += +hold.step({ now: t, dt: .05, view: at(deg), change: f.cut && !i ? 'cut' : null, at: [0, 1, 0], walks: false, quiet: false, blind: f.blind, sees: () => f.sees ?? true, way: () => true }).cut; } return cuts; };
+  play(1, 0); play(5, 90, { cut: true }); assert.equal(play(20, 90, { sees: false, blind: true }), 0); assert.equal(play(3, 90, { sees: false, blind: null }), 0); assert.equal(play(1.2, 90, { sees: false, blind: false }), 1);
+  play(1, 180, { cut: true }); play(15, 180, { blind: false }); assert.ok(!hold.still, 'on its way'); assert.equal(play(10, 180, { sees: false, blind: true }), 0); assert.ok(hold.still);
+});

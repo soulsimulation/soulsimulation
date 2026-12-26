@@ -500,12 +500,13 @@ export class WorldBroadcast {
     const paced = this.pace.frame(wallSeconds);
     (globalThis as unknown as { __soulsBroadcastEmptyGate?: unknown }).__soulsBroadcastEmptyGate = { paced, p95Ms: Math.round(this.pace.p95 * 1000) };
     // (#7964: a page that does not keep time still measures where the Souls are on the frame, with no ray: an empty wide
-    // costs it nothing to leave; #10946: while the viewer stays on a scene the camera stands, and has to know that it is hidden)
+    // costs it nothing to leave)
     if (out?.pose && this.framing && emptyMode() !== 'off' && this.empty.due(wallSeconds)) {
-      const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, paced || this.stay?.staying ? renderRoots : []);
+      const t = performance.now(); this.watchEmpty(out.pose, this.framing, frame, aspect, wallSeconds, paced ? renderRoots : []);
       // (#7924: the check's own cost per frame it works on, ms, last 600)
       const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
     }
+    if (!paced) this.stay?.slowly(renderRoots, wallSeconds);
     return out;
   }
   /** #7924: the shot on screen measured on the drawn scene (broadcast-empty.ts); one with nothing to see for EMPTY.hold
@@ -553,7 +554,7 @@ export class WorldBroadcast {
     // (#7991: a leave for the camera's place gives that place up for the subject for a while: chosen again, it is filmed
     // from elsewhere)
     if (why !== 'none' && framing.path === 'planner' && id) this.stage?.screen?.(id, [pose.position[0], pose.position[1], pose.position[2]], now + EMPTY.rest);
-    if (this.stay?.staying && key === this.stay.staying.id) { broadcastLog('empty', `${key} ${why}`); this.stay.elsewhere(now); this.empty.reset(); return; }
+    if (this.stay?.staying && key === this.stay.staying.id) { broadcastLog('empty', `${key} ${why}`); this.stay.unseen(now); this.empty.reset(); return; }
     broadcastLog('empty', `${key} ${why}`); this.picker.reject(key, now, true); if (why === 'none') this.picker.restViews(now); this.lastPick = -Infinity; this.refused = key; this.stage?.leave(); this.empty.reset();
   }
   private direct(frame: Record<string, SampledEntity>, records: Record<string, Entity>, scene: SpatialScene | null,
@@ -633,7 +634,7 @@ export class WorldBroadcast {
       return { pose, shot: `${choice.label}:ride-side` }; }
     this.ride = null;
     // (#10946: a plain view gives way to the planner's own shot in its first moments; after that it is a whole shot)
-    const plainly = () => { if (!scenes || wallSeconds >= (on()?.plain ?? -Infinity)) return null; const plain = scenes.plainShot(choice, frame, wallSeconds, renderRoots); if (plain) this.lastTick = tick; return plain; };
+    const plainly = () => { if (!scenes || wallSeconds >= (on()?.plain ?? -Infinity)) return null; const plain = scenes.plainShot(choice, frame, wallSeconds, renderRoots, aspect, dt); if (plain) this.lastTick = tick; return plain; };
     if (scenes?.plainly(wallSeconds)) { const plain = plainly(); if (plain) return plain; }
     if (this.stage) {
       // C21: the planner films the choice (camera/broadcast-page.ts); null holds the view on screen (below)

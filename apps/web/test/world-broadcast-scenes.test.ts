@@ -27,11 +27,13 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
   const put = (id: string, x: number, activity: string) => { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
   for (const [id, [x, a]] of Object.entries(PLACE)) put(id, x, a);
   b.hints = () => ({ soulEntity: (s) => (frame[s.slice(2)] ? s.slice(2) : null), eden: false, past });
+  // (these pictures are 50 ms apart; the page keeps time all the same, till a test says it does not)
+  const pace = { on: true }; (b as unknown as { pace: unknown }).pace = { p95: 0, frame: () => pace.on };
   clock = 0; const off = channels.subscribe(() => {}); await loaded();
   while (!(b as unknown as { viewsModule: unknown }).viewsModule) await loaded(); // (its town views load by themselves)
   let t = 0; const rows: Row[] = [], inner = b as unknown as { framing: { souls: string[]; path: string; cut: boolean } | null; choice: { key: string } | null };
   const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05, drawn); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
-  return { b, frame, put, play, stage, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
+  return { b, pace, frame, put, play, stage, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
 }
 /** Broadcast's part of staying (scene-stay.ts), there from the first picture on. */
 const stayOf = (w: Awaited<ReturnType<typeof open>>) => (w.b as unknown as { stay: unknown }).stay;
@@ -92,8 +94,8 @@ test('a shot of a scene stayed on lasts 15 s and more though the planner cuts ev
   for (const x of Object.values(w.frame)) x.yaw = Math.PI / 2;
   w.play(5); channels.step(1); w.play(1); const cuts = (rows: Row[]) => rows.filter((r) => r.cut).map((r) => r.t), of = cuts(w.play(120)); assert.ok(of.length >= 2 && of.length <= 8, `${of}`);
   for (let i = 1; i < of.length; i++) assert.ok(of[i]! - of[i - 1]! >= 14.9, `${of}`);
-  // (a wall between: nothing is seen from where the camera stands)
-  const from = w.now(), reach = stage.rendered.reach.bind(stage.rendered); stage.rendered.reach = (a, b) => (w.now() < from + 3 ? 0 : reach(a, b)); assert.ok(cuts(w.play(2)).length === 1); stage.rendered.reach = reach;
+  // (a wall between: nothing is seen from where the camera stands; from the planner's place they are)
+  const from = w.now(), reach = stage.rendered.reach.bind(stage.rendered); const eye = (stayOf(w) as { hold: { view: { position: number[] } } }).hold.view.position; stage.rendered.reach = (a, b) => (w.now() < from + 3 && Math.hypot(a[0]! - eye[0]!, a[2]! - eye[2]!) < .1 ? 0 : reach(a, b)); assert.ok(cuts(w.play(2)).length === 1); stage.rendered.reach = reach;
   channels.automatic(); const auto = cuts(w.play(60)); assert.ok(auto.length >= 5, `${auto}`); w.close();
 });
 test('a plain view gives way to the planner\'s shot in its first two seconds; after that it is a whole shot, never one of 8 s', async () => {
