@@ -81,6 +81,56 @@ fn i11232_one_turned_across_its_road_does_what_one_moved_there_does() {
     l.at("stop_1");
 }
 
+/// Which way `thing` faces in the world's tree, in whole steps of 15 degrees.
+fn faces(l: &Line, thing: Id) -> i64 {
+    let (served, _) = served_copy(&l.w);
+    let n = served.tree().node(served.tree().handle(thing).unwrap());
+    let has = n.unwrap().place().unwrap().orientation;
+    let step = |k: &i64| Quat::from_yaw_mdeg(k * 15_000).unwrap() == has;
+    (0..24).find(step).expect("a whole step") * 15
+}
+
+/// Turns it `steps` times by 15 degrees, as the page does: each click from where the world has it by then.
+fn clicks(l: &Line, seq: u64, thing: Id, steps: u64) -> Vec<i64> {
+    let turned = (0..steps).map(|k| {
+        turns(l, seq + 25 * k, thing, (faces(l, thing) + 15) * 1_000);
+        pass(&l.w, Duration::from_millis(700));
+        faces(l, thing)
+    });
+    turned.collect()
+}
+
+/// A creator turns it round with the page's button, a step at a time, and round again. Turned by one step and left so, it
+/// is drawn back onto its way and goes on.
+#[test]
+fn i11232_one_is_turned_round_step_by_step() {
+    let l = seeded("i11232-line-steps", &ALL);
+    let (_server, _) = l.serve(&[]);
+    l.at("stop_1");
+    let stood = where_is(&l.w, l.bus).2;
+    let round = clicks(&l, 1, l.bus, 12);
+    println!("#11232 clicked: {round:?}");
+    let (fault, goes) = then(&l, "clicked round");
+    let want: Vec<i64> = (1..=12).map(|k| (180 + 15 * k) % 360).collect();
+    assert_eq!(round, want);
+    assert_eq!((fault.as_deref(), goes), (Some("line-few-stops"), false));
+    assert_eq!(where_is(&l.w, l.bus).2, stood, "where it stood");
+    let back = clicks(&l, 400, l.bus, 12);
+    println!("#11232 clicked on: {back:?}");
+    assert_eq!(back.last(), Some(&180));
+    assert_eq!(then(&l, "clicked round again"), (None, true));
+    l.at("stop_2");
+    l.at("stop_1");
+    let once = clicks(&l, 800, l.bus, 1);
+    assert_eq!(once, [195], "one step");
+    let back = (0..100).any(|_| {
+        pass(&l.w, Duration::from_millis(100));
+        l.course().is_some()
+    });
+    assert!(back && faces(&l, l.bus) == 180, "back on its way");
+    l.at("stop_2");
+}
+
 /// Something else in the world is moved while the line stands at a stop, and while it is between two: nothing is written on
 /// the thing for that.
 #[test]
