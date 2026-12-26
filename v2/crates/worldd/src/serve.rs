@@ -11,7 +11,8 @@
 //!   `"creator": "<32 hex>-<n>"` (`seed --creator`, G7b #3477) the world takes that creator's edit intents (G1b),
 //!   checked against its own kinds. `world.kinds` keeps the unchanged pinned kinds text and explicit
 //!   `# souls-boot-body <full place kind>` and `# souls-boot-activity <full place kind> <full activity pin>`
-//!   lines for the creator's local checks of the existing boot registrations and admissions. A fork's is written at the
+//!   lines for the creator's local checks of the existing boot registrations and admissions, and the one
+//!   `# souls-things-hold <plain name>` line that says what every kind of things may hold, a floor. A fork's is written at the
 //!   fork from its template and kept by each start: a kind its header pins that a later build makes by another
 //!   revision is served from its line there, never made again by that build's rules (#7715, [`fork_kinds`]).
 //!   `activities.json`
