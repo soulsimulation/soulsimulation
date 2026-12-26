@@ -15,7 +15,7 @@ function farRoads(roads: P[][], also: unknown[] = [], lines: 'dashed' | boolean 
   const w = new WorldModel({ constants: { extent: SIDE, ground: 'land' }, seed: 'road', state: { ground: { palette: 'desert' } } as never });
   for (const d of CORE_KIT as DefInput[]) w.defineDef(d, 'core', 0);
   const far = { op: 'place', def: 'core/far-land@1', p: [0, 0], params: { radius: 2300, areas: [], strips: [], roads: [{ pts: LINE, w: 12, lines }] } };
-  const r = applyBatch(w, { ops: [...also, far, ...roads.map((path) => ({ op: 'path', def: 'core/street@1', path, params: { width: 11, material: 'asphalt', kerb: false, shoulder: 0 } }))] } as never, 'god', 1);
+  const r = applyBatch(w, { ops: [...also, far, ...roads.map((path) => ({ op: 'place', def: 'core/street@1', shape: { path }, params: { width: 11, material: 'asphalt', kerb: false, shoulder: 0 } }))] } as never, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
   const e = [...w.entities.values()].find((x) => (w.resolvedDef(x.def)?.make as { gen?: string }).gen === 'far-land/1')!, def = w.resolvedDef(e.def)!, params: Record<string, unknown> = {};
   for (const [k, f] of Object.entries(def.params)) if ((f as { default?: unknown }).default !== undefined) params[k] = (f as { default?: unknown }).default;
