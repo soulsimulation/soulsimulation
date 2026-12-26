@@ -23,18 +23,18 @@ jobs:
         run: |
           gh run download 51916345244 -R "$GITHUB_REPOSITORY" -n programs-ubuntu-24.04 -D "$RUNNER_TEMP/p"
           tar -xzf "$RUNNER_TEMP/p/programs.tar.gz" -C "$RUNNER_TEMP/p"
-          mkdir "$RUNNER_TEMP/k" && gh release download kit-2.51 -R "$GITHUB_REPOSITORY" -p '*.tar.gz' -D "$RUNNER_TEMP/k" && tar -xzf "$RUNNER_TEMP"/k/*.tar.gz -C "$RUNNER_TEMP/k"
+          mkdir "$RUNNER_TEMP/k" && gh release download kit-2.51 -R "$GITHUB_REPOSITORY" -p souls-kit-2.51.tar.gz -D "$RUNNER_TEMP/k" && tar -xzf "$RUNNER_TEMP/k/souls-kit-2.51.tar.gz" -C "$RUNNER_TEMP/k"
           { echo "V2_BIN=$RUNNER_TEMP/p/bin"; echo "V2_REPLICA_PKG=$RUNNER_TEMP/k/lib"; } >> "$GITHUB_ENV"
           bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
       - name: The branch's client
         if: matrix.client == 'branch'
         run: |
-          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet 4d0e8d8519d74f2bdfdab9f8dcc483d5d380a10d
+          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet c5590df9cc85d90490b8110aa2c4207f310819fb
           npm ci --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.99 --out dist
           { echo "L10_CLIENT=$PWD/dist/client"; echo "L10_KEEP=$RUNNER_TEMP/first.souls.json"; } >> "$GITHUB_ENV"
       - run: npm ci --prefix v2/web --no-audit --no-fund
       - name: The smoke
         run: node v2/tools/dev/copy.smoke.mjs
       - name: An import into another world
-        if: always() && matrix.client == 'branch'
+        if: success() && matrix.client == 'branch'
         run: node v2/tools/dev/l10-import.mjs "$L10_CLIENT" "$RUNNER_TEMP/first.souls.json" 7900
