@@ -45,6 +45,8 @@ function client(w, { refuse = () => null, names = true, asks = true, out = true,
   const stamp = (...ids) => { version++; for (const id of ids) stamps.set(id, version); };
   const within = (id) => { const all = new Set([id]); for (const n of w.nodes) if (all.has(n.parent)) all.add(n.id); return all; };
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), standsOn = (tiles) => w.nodes.find((n) => n.parent === w.nodes[1].id && n.pose && !n.fields[F.LINE] && tiles.has(JSON.stringify([0, 2].map((i) => Math.floor(n.pose.at[i] / 1000 / SIDE)))));
+  // as the engine: no ground is taken out from under an area, wherever it is drawn; only an undo passes over what lay so before
+  const outlined = (tiles) => w.nodes.find((n) => n.parent === w.nodes[1].id && Array.isArray(n.fields[F.OUTLINE]) && ((o) => { const [x0, x1, z0, z1] = [0, 1].flatMap((k) => [Math.min(...o.map((p) => p[k])), Math.max(...o.map((p) => p[k]))]); return [...tiles].some((t) => { const [a, b] = t.split(',').map((v) => v * SIDE); return x0 < a + SIDE && x1 > a && z0 < b + SIDE && z1 > b; }); })(n.fields[F.OUTLINE].map((p) => p.map(Number))));
   const edit = (ops, { at: said, ...more } = {}) => {
     const at = looks ? said : undefined; // a client from before drops the word without a sign
     // made of an export: refused where what it touches, or anything in what it takes away, is another since
@@ -53,7 +55,7 @@ function client(w, { refuse = () => null, names = true, asks = true, out = true,
     for (const o of ops.filter((x) => x.op === 'rows-out')) {
       if (!out) return { ok: false, code: 'edit.batch', detail: 'op is place, move, set, remove, doorway, link or rows' };
       const rows = by(o.node).fields[o.field] ?? [], bad = o.rows.find(([a, b, hash]) => !rows.some((r) => same(r.slice(0, 2), [a, b]) && rowHash(r) === hash.hex)); if (bad) return { ok: false, code: 'edit.rows-changed', detail: `the row (${bad[0]}, ${bad[1]}) is another by now than the one named` };
-      const on = o.field === F.TILES && standsOn(new Set(o.rows.map(([a, b]) => JSON.stringify([a, b])))); if (on) return { ok: false, code: 'edit.terrain-stands-on', detail: `${on.id} stands on ground that is taken out` };
+      const on = o.field === F.TILES && (standsOn(new Set(o.rows.map(([a, b]) => JSON.stringify([a, b])))) ?? outlined(new Set(o.rows.map(([a, b]) => `${a},${b}`)))); if (on) return { ok: false, code: 'edit.terrain-stands-on', detail: `${on.id} stands on ground that is taken out` };
     }
     const names_ = {}, ref = (r) => names_[r] ?? r, e = { first: first++, state: 'made', ...more, placed: [], sets: [], rows: [], gone: [] };
     for (const o of ops) {
@@ -521,10 +523,16 @@ const wideIn = async () => {
   const e = ext(), from = small(), g = groundOf(from), c = client(from), wide = c.by.put({ kind: 'eden:place@1', parent: g.id, fields: { [F.OUTLINE]: [[-70_000, -60_000], [70_000, -60_000], [70_000, 60_000], [-70_000, 60_000]] } });
   const before = structuredClone(c.world), said = await send(e, go(c, { landBytes: 300 })); assert.equal(said.ok, true, JSON.stringify(said)); return { c, e, before, wide };
 };
-test('an old area that is wider than the old ground was keeps no land: all of it goes, by undo and by back', async () => {
-  for (const [out, restart] of [[(c, e) => undo(e, go(c)), false], [(c, e) => back(e, go(c, { send: true })), true]]) {
-    const { c, e, before } = await wideIn(); if (restart) c.restart(); const said = await out(c, e); assert.deepEqual([said.ok, said.things_left ?? 0, said.land_stays], [true, 0, undefined], JSON.stringify(said)); asBefore(c, before);
-  }
+test('an old area that is wider than the old ground was: undo takes all the land, back all but the square out to its corners', async () => {
+  const u = await wideIn(), all = await undo(u.e, go(u.c)); assert.deepEqual([all.ok, all.things_left, all.land_stays], [true, 0, undefined], JSON.stringify(all)); asBefore(u.c, u.before);
+  const { c, e, before, wide } = await wideIn(); c.restart(); const said = await back(e, go(c, { send: true }));
+  assert.deepEqual([said.ok, said.things_left, said.land_stays, said.edge_stays, said.not_as_it_was], [true, 0, undefined, { tiles: 2, under: [{ id: wide, kind: 'eden:place' }] }, undefined], JSON.stringify(said));
+  const g = groundOf(c.world).fields, old = new Set(groundOf(before).fields[F.TILES].map((t) => t.slice(0, 2).join())), isOld = (t) => old.has(t.slice(0, 2).join());
+  assert.deepEqual(g[F.TILES].filter((t) => !isOld(t)).map((t) => t.slice(0, 2).join()).toSorted(), ['-2,-1', '-2,0']); g[F.TILES] = g[F.TILES].filter(isOld); asBefore(c, before);
+});
+test('back takes in one call all the land that can go, also when some has to stay', async () => {
+  const left = []; for (const calls of [1, 3]) { const { c, e } = await townIn(); c.restart(); c.by.put(chairAt(c, -70, -20)); for (let k = 0; k < calls; k++) assert.equal((await back(e, go(c, { send: true }))).ok, true); left.push(groundOf(c.world).fields[F.TILES].length); }
+  assert.equal(left[0], left[1], 'a second and a third call find nothing more'); assert.ok(left[0] < 10, `${left[0]}`);
 });
 test('once somebody has reshaped that area, it holds the land that it lies on, and is named', async () => {
   const { c, e, wide } = await wideIn(); c.by.edit([{ op: 'set', node: wide, field: F.OUTLINE, value: [[-120_000, -60_000], [70_000, -60_000], [70_000, 60_000], [-120_000, 60_000]] }]);
