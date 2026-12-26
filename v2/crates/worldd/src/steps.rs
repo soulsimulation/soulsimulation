@@ -6228,7 +6228,9 @@ impl Engine {
                 {
                     return Ok((Some((part, slot)), places));
                 }
-                let [back, front] = load.places();
+                // Where its crew stands with it in hand, as one that hands it up does: nearer than for one that lies.
+                let crew = crew_of(self.entries.get(plain(goes.kind())))?;
+                let [[back, _], [front, _]] = carry_places(load, crew.as_ref())?;
                 let ends = (2, [front, back]);
                 let got =
                     self.hand_down((tree, b), (plan, slot), &goes, ends, (&who, members), now);
