@@ -2652,7 +2652,8 @@ fn random_edits_of_many_things(seed: u64) {
         let alone = (back.iter())
             .all(|c| !matches!(c, Change::Link { ends, .. } if !ends.iter().all(made)));
         let gone = part_on(&t, node, vec![Change::Remove { node }]);
-        if alone && !rebuilt(&t, &gone).0.whole() {
+        // The building stays: the floors' kinds are read from one that has rooms ([`building_kinds`]).
+        if alone && node != new_id(&t, 1) && !rebuilt(&t, &gone).0.whole() {
             own.push((node, at, back, false));
         }
     }
