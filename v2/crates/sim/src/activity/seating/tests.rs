@@ -1546,3 +1546,63 @@ fn i10278_a_second_activity_that_works_on_one_assembly_is_refused_and_the_open_o
     w.t += 600_000_000;
     opens(&mut w, 2, site).expect("it is past its time");
 }
+
+/// #9142: nor is one of another kind opened there that works on the same parts, as what takes an assembly apart while it
+/// is being built, whichever came first. Who asks is told what ends the open one, not to join it: that is the other
+/// thing.
+#[test]
+fn i9142_what_would_undo_an_open_activity_is_refused_until_that_is_over() {
+    const OTHER: &str =
+        "test:undo@12200000000000000000000000000000000000000000000000000000000000000c19";
+    // A world with an assembly at which the crew and the other kind may be opened, and what opens one.
+    let set = || {
+        let mut w = world();
+        let kinds = [CREW_KIND, OTHER].map(|k| plain(k).to_owned());
+        for place in [w.bay, w.ground] {
+            let place = w.tree.node(w.tree.handle(place).unwrap()).unwrap();
+            let place = place.kind().as_str().to_owned();
+            let admits = &mut w.acts.rules.kinds.get_mut(&place).unwrap().children;
+            admits.extend(kinds.clone());
+        }
+        let mut other = crew_kind();
+        other.name = n(OTHER);
+        let rules = w.acts.rules.kinds[CREW_KIND].clone();
+        w.acts.rules.kinds.insert(OTHER.to_owned(), rules);
+        w.acts.header.kinds.push(other.name.clone());
+        w.acts.kinds.insert(other.name.clone(), other);
+        w.acts.set_worked(kinds.into_iter().collect());
+        w
+    };
+    let opens = |w: &mut W, soul: usize, kind: &str, at: Id| {
+        let ask = w.ask(soul);
+        w.sync();
+        let kind = n(kind);
+        w.acts.propose(&mut w.tree, &mut w.mint, ask, &kind, at)
+    };
+    for (first, then) in [(CREW_KIND, OTHER), (OTHER, CREW_KIND)] {
+        let mut w = set();
+        let (site, ground) = (w.bay, w.ground);
+        opens(&mut w, 0, first, site).expect("the first");
+        let no = opens(&mut w, 1, then, site).expect_err("one would undo the other");
+        assert_eq!(no.name, "activity-open-here");
+        let over = "it ends by itself when nobody joins it; next: ask again then";
+        assert!(no.detail.ends_with(over), "{}", no.detail);
+        assert!(!no.detail.contains("`join"), "{}", no.detail);
+        opens(&mut w, 1, then, ground).expect("on the open ground they share no parts");
+        w.t += 600_000_000;
+        opens(&mut w, 1, then, site).expect("the first is past its time");
+    }
+    // With somebody in it, it is over once they have left, and the refusal says so with the command.
+    let mut w = set();
+    let site = w.bay;
+    let crew = w.crew(site, &[0]);
+    let no = opens(&mut w, 1, OTHER, site).expect_err("somebody is in the first");
+    let over = format!(
+        "with 1 in it, and works on the same parts: one would undo the other; it is over once all who are in it have \
+         left it (`leave {}`); next: ask again then",
+        show(crew)
+    );
+    assert!(no.detail.ends_with(&over), "{}", no.detail);
+    w.leave(crew, 0).expect("left");
+    opens(&mut w, 1, OTHER, site).expect("the first is over");
+}
