@@ -17,6 +17,11 @@ sudo ln -sf "$(command -v node)" /usr/bin/node; sudo ln -sf "$(command -v node)"
 node v2/client/pin.mjs served --out /tmp/client > /dev/null || nay "no served client"
 bash v2/tools/ops/install.sh bundle "$T/.local/install" "$BIN" "$PAGE" "" /tmp/client | tail -1
 sudo env PATH="$PATH" bash .local/install/install.sh apply --from "$T/.local/install" > /tmp/apply 2>&1; say "install: exit $?, $(grep -c '^did' /tmp/apply) changes"; tail -2 /tmp/apply
+if [ "${BB1_PART:-}" = old ]; then
+  # the live machine: the programs no release lays are those of 9 December (v0.158 is the nearest tag)
+  for p in supervisor deploy register-world import-world; do sudo install -m 755 "$T/bin-old/$p" "$L/$p"; done; sudo install -m 755 "$T/bin-old/templates" "$L/publish-template"
+  say "laid over it, from v0.158: supervisor deploy register-world import-world publish-template"
+fi
 sudo sed -i 's#--public-url https://soul.game#--public-url http://127.0.0.1:7320 --test-sign-in#' $E/directory.args
 sudo sed -i "s#^DIRECTORYD_ARGS=.*#& --pairing $D/directory/pairing.sqlite#" $E/directory.args   # by hand on a real machine too: the install leaves it out
 BUILD=$(sudo node -p 'JSON.parse(require("fs").readFileSync("/etc/souls/placement.json")).build')
@@ -92,6 +97,38 @@ if [ "${BB1_PART:-}" = after4 ]; then
   expect ok "step 5" bring 5; how "after step 5"; away "after step 5"; how "archived after step 5"
   expect ok "restore" $A restore bombay-beach; how "restored after step 5"; expect ok "step 6" bring 6
   away "after step 6"; how "archived after step 6"; expect ok "restore" $A restore bombay-beach; how "restored after step 6"
+  kill $launcher 2> /dev/null; say "$([ $bad = 0 ] && echo "ALL AS IT SHOULD BE" || echo "$bad THINGS ARE NOT AS THEY SHOULD BE")"; exit $((bad > 0))
+fi
+
+if [ "${BB1_PART:-}" = old ]; then
+  MORE=(--memory 4G); A="sudo env PATH=$PATH node $L/ops/archive-world.mjs" R=$D/releases/$SHA
+  how() { echo "     its unit: $(systemctl is-active "worldd@$W"), its gateway: $(systemctl is-active "souls-gateway@$W"); listed: $(curl -sS $DIR/v1/worlds | grep -c bombay-beach); $(sudo du -s "$D/worlds/worlds/$W" | cut -f1) KB in its folder"; }
+  others() { units | grep -v "$W" > /tmp/units1; diff /tmp/units0 /tmp/units1 > /dev/null && yes "$1: no other unit started again" || { nay "$1: other units differ"; diff /tmp/units0 /tmp/units1 | head; }; }
+  say "THE WORLD IS PUT IN, with the old programs beside 0.199's scripts"
+  for k in 1 2 3 4 5 6; do expect ok "step $k" bring $k; done; W=$(sudo cat $D/bring-in/bombay-beach/name); how "in"
+  say "THE TOOL AS IT IS"
+  refuses "archive-command-refused" "the tool alone, with the old supervisor" $A archive bombay-beach; expect ok "list" $A list
+  say "THE NEWER SUPERVISOR, as a release stages it"
+  AR=(sudo env PATH="$PATH" node "$T/.local/bb1/archive.mjs" "$R")
+  sudo mkdir -p "$R/launcher"; sudo install -m 755 "$BIN/supervisor" "$R/launcher/supervisor"
+  printf '{"commit":"%s","version":"0.199.0","artifacts":[\n{"name":"supervisor","hash":"%s","bytes":1}\n]}\n' "$SHA" "1220$(printf 0%.0s $(seq 64))" | sudo tee "$R/launcher/files.json" > /dev/null
+  refuses "not the one its release names" "a supervisor its release does not name" "${AR[@]}"
+  printf '{"commit":"%s","version":"0.199.0","artifacts":[\n{"name":"supervisor","hash":"1220%s","bytes":1}\n]}\n' "$SHA" "$(sha256sum "$BIN/supervisor" | cut -c1-64)" | sudo tee "$R/launcher/files.json" > /dev/null
+  refuses "archive-confirmation" "looking alone" "${AR[@]}"; n=$(grep -oE -- '--souls [0-9]+' /tmp/out | tail -1 | cut -d' ' -f2); echo "     the number: ${n:-none}"; how "after looking"
+  refuses "archive-souls-changed" "a wrong number of Souls" "${AR[@]}" --souls 7
+  sudo flock -x "$D/worlds/release.lock" sleep 8 & sleep 1; refuses "archive-release-running" "while a release runs" "${AR[@]}" --souls "${n:-0}"; sleep 8
+  how "after the refusals"; others "after the refusals"
+  for round in 1 2; do
+    say "ARCHIVED, round $round"; expect ok "archive" "${AR[@]}" --souls "${n:-0}"; how "archived"; others "archived"
+    systemctl show "worldd@$W" "souls-gateway@$W" -p Id -p ActiveState -p UnitFileState | paste -sd' ' - | mask; sudo journalctl --no-pager -o cat -n 12 -u souls-place | mask | cut -c1-300
+    sudo node -e 'const k=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log("     the receipt:",Object.keys(k).join(" "),"| data:",k.data?Object.keys(k.data).join(" "):"none, "+k.unmeasured)' "$E/placement-data/archived/$W"
+    refuses "archive-already" "archive once more" "${AR[@]}"
+    [ $round = 1 ] || break
+    say "A COPY OF ITS FOLDER, then RESTORED with the tool alone"
+    sudo sh -c "cd $D/worlds/worlds && tar -cf - $W" | sha256sum | cut -c1-16
+    expect ok "restore" $A restore bombay-beach; how "restored"; others "restored"
+  done
+  expect ok "list" $A list; sudo systemctl --no-pager --failed --plain --no-legend | mask | head -5
   kill $launcher 2> /dev/null; say "$([ $bad = 0 ] && echo "ALL AS IT SHOULD BE" || echo "$bad THINGS ARE NOT AS THEY SHOULD BE")"; exit $((bad > 0))
 fi
 

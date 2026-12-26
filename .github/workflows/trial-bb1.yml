@@ -2,7 +2,7 @@
 name: trial-bb1
 on: { push: { branches: [trial/bb1-bombay] } }
 permissions: { contents: read }
-env: { BRAIN_MODE: fake, BB1_PART: after4 }
+env: { BRAIN_MODE: fake, BB1_PART: old }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   programs:
@@ -25,8 +25,27 @@ jobs:
           mkdir -p ../bin && cd target/release && cp supervisor worldd gatewayd assets-check directoryd register-world deploy gateway-upgrade import-world templates ../../../bin/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: programs, path: bin, retention-days: 3, if-no-files-found: error }
+  old:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: v0.158 }
+      - id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: bin-old, key: bb1-old-v0.158 }
+      - if: steps.kept.outputs.cache-hit != 'true'
+        working-directory: v2
+        run: |
+          export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          cargo build --release --locked -q -p supervisor -p directoryd -p import-world -p templates
+          cargo build --release --locked -q -p ops --bin deploy
+          mkdir -p ../bin-old && cd target/release && cp supervisor register-world deploy import-world templates ../../../bin-old/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: programs-old, path: bin-old, retention-days: 3, if-no-files-found: error }
   rehearse:
-    needs: programs
+    needs: [programs, old]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -37,9 +56,11 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: programs, path: bin }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: programs-old, path: bin-old }
       - name: The page's body files and the world's facts
         run: |
-          chmod +x bin/*
+          chmod +x bin/* bin-old/*
           bash v2/tools/ops/release/prepare.sh "$PWD/.local/page" | tail -2
           pnpm install --frozen-lockfile --ignore-scripts > /dev/null
           node .local/bb1/make.mjs .local/bb1-out | tail -4
