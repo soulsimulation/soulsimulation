@@ -7985,13 +7985,14 @@ fn whichever_file_of_many_fails_to_sync_none_is_named() {
     }
 }
 
-/// #10970: a disk that has answered nothing yet has been asked for every file that sixteen steps write, so it can write
-/// them in one go. Before, it was asked for 32 and for the next only as it answered: four waits for 128.
+/// #10970: a disk that has answered nothing yet has been asked for half the files that sixteen steps write, so a full
+/// group waits for it twice, and for no more: a world takes no more threads than that. With 31 it was four times.
 #[test]
 #[allow(clippy::disallowed_methods)]
-fn a_slow_disk_is_asked_for_every_file_of_a_full_group_at_once() {
+fn a_full_group_waits_for_a_slow_disk_twice_on_no_more_threads_than_a_world_may_take() {
     use std::time::{Duration, Instant};
     const FILES: usize = TOGETHER * 8;
+    const ASKED: usize = SYNC_THREADS + 1;
     let d = scratch("group-sync-at-once");
     let paths: Vec<_> = (0..FILES).map(|k| d.join(k.to_string())).collect();
     let mut taking = Taking::new();
@@ -8009,7 +8010,7 @@ fn a_slow_disk_is_asked_for_every_file_of_a_full_group_at_once() {
             Group::sync(&mut groups)
         });
         let until = Instant::now() + Duration::from_secs(30);
-        while asked(&held) < FILES && Instant::now() < until {
+        while asked(&held) < ASKED && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));
         }
         let most = asked(&held);
@@ -8018,9 +8019,10 @@ fn a_slow_disk_is_asked_for_every_file_of_a_full_group_at_once() {
         most
     });
     assert_eq!(
-        most, FILES,
+        most, ASKED,
         "files the disk was asked for before it answered"
     );
+    assert_eq!(FILES.div_ceil(most), 2, "waits for a full group");
     groups[0].name().unwrap();
     assert_eq!(fs::read_dir(&d).unwrap().count(), FILES);
     fs::remove_dir_all(&d).unwrap();

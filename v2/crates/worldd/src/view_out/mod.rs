@@ -2435,7 +2435,7 @@ impl<'a> Group<'a> {
         self.last = Some(Self::written(path, bytes, None, taking)?);
         Ok(())
     }
-    /// Every file of `groups` synced, on threads beside this one: one wait. A thread a file up to [`SYNC_THREADS`]; past
+    /// Every file of `groups` synced, on threads beside this one. A thread a file up to [`SYNC_THREADS`]: one wait; past
     /// it each takes the next when it is done, most often one the disk wrote with the last. On a Mac the drive is then
     /// asked once, for all of them, to write out what it still holds ([`io::flush`]).
     fn sync(groups: &mut [Group<'_>]) -> R<()> {
@@ -2542,12 +2542,14 @@ const TOGETHER: usize = 16;
 /// Bytes past which a step is large: a new generation's seed and baseline (tens of MB in a big world), never a usual
 /// part. A part is not written together with a large step after it: it would be named only once that is on the disk.
 const LARGE: u64 = 1 << 20;
-/// The most threads that sync files beside the part writer's own ([`Group::sync`]): with that one, a thread for each file
-/// that [`TOGETHER`] steps write, seven or eight a step. A disk writes in one go what it is asked for at the same time,
-/// and only then what it is asked for after: with 31, a full group waited for a slow disk four times over (#10970). Only
-/// groups that have queued behind a slow disk need them all. Every world of a machine shares its slice's `TasksMax`, so
-/// no more than that; where a thread cannot be had, the files wait in turn.
-const SYNC_THREADS: usize = 127;
+/// The most threads that sync files beside the part writer's own ([`Group::sync`]): with that one, half the files that
+/// [`TOGETHER`] steps write, seven or eight a step. A disk writes in one go what it is asked for at the same time, and
+/// only then what it is asked for after: with 31 a full group waited for a slow disk four times over, now twice (#10970).
+/// Not more: the worlds of a machine share its disk, so all are behind at the same moment, and they share their slice's
+/// `TasksMax`, 4,096, too. With the 50 or so of its own that a world has, 63 leave room for 36 worlds. A fixed number,
+/// since a world that asked how many are free would be told the same as all the others at that moment. Where a thread
+/// cannot be had, the files wait in turn.
+const SYNC_THREADS: usize = 63;
 
 /// One step of the public stream's disk writes, in the order the stream's thread made it: done by the part writer's
 /// thread ([`PublicWriter::write_beside`]), those that wait together ([`Disk::together`]), or here, at once, when there is
