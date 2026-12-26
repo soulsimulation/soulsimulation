@@ -4,6 +4,7 @@
 
 import { lookBody, seedOf } from '../humanoid/look.ts';
 import type { BodySlot } from './source/kind-bounds.ts';
+import { roundAt, STEERING_HANDS, type Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { MANIPULATOR, resourcesOf, type DefaultFamily } from './source/family-record.ts';
@@ -17,7 +18,7 @@ export type Pedals = { at: [[number, number, number], [number, number, number]];
 /** A body's place in a thing's slot, as the take draws it: its seat's height over the floor (mm), lying or riding, the
  *  heading it faces out of, and (#6812) `in`, the page's id of the thing whose slot it is, so the body is drawn in that
  *  thing's drawn frame (a boat's bob and roll). */
-export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
+export type Seat = { height: number; lie: boolean; ride?: true; heading?: number; /** #4932: the way it faces at world time t, once its thing was driven off */ turns?: (t: number) => number | null; /** #4932: the way it faced as it was left, where the thing had been driven since */ left?: number; /** #4932: what it steers its thing by, m from its ground point: how far ahead of it, how high, how far to its right */ holds?: [number, number, number]; /** #11076: and what is round there, for the left hand and the right, in the same axes */ rounds?: [Round | null, Round | null]; /** #10414: what it pedals its thing by (`Pedals`) */ pedals?: Pedals; /** #11068: what it drives its thing by, that thing's node, and when it set out and stopped as of world time t */ levers?: Levers & { thing: string; pulls: (t: number) => Pulls | null }; in?: string; /** #8134: the kind of the thing whose slot it is */ of?: string };
 /** #6812: the highest seat (mm over the floor) the page's seated pose reaches with its feet on the floor
  *  (mars/viewer/app/engine-view/humans.ts takes a seat height up to 1.2 m). A higher seat (a carousel's horse) is drawn
  *  with the body's feet off the floor, so its seat is still where the world has the slot. */
@@ -46,6 +47,12 @@ function steeredFrom(entry: unknown): { slot: string; holds?: number[]; line?: t
   if (typeof slot !== 'string' || !Array.isArray(steps)) return null;
   const at = steps.find((s) => s?.step === 'move' && typeof s.at === 'string')?.at as string | undefined, point = at === undefined ? undefined : e.points?.[at];
   return point?.role === 'grip' && spot(point.at_mm) ? { slot, holds: point.at_mm } : null;
+}
+
+/** #11076: what is round where whoever faces the thing's front holds it with both hands, the left and the right. */
+function roundsOf(shapes: unknown, at: number[]): { rounds?: [Round | null, Round | null] } {
+  const [left, right] = [1, -1].map((side) => roundAt(shapes, [at[0] + side * STEERING_HANDS * 500, at[1], at[2]]));
+  return left || right ? { rounds: [left, right] } : {};
 }
 
 /** A contact point is on a crank's part when it is this near the part's middle, mm. */
@@ -91,12 +98,13 @@ export type BodyPlace = BodySlot & { line?: true };
 export function bodySlotsOf(entry: unknown): BodyPlace[] {
   const e = entry as { owner?: unknown; slots?: Record<string, { admits?: unknown; at_mm?: unknown; posture?: unknown; yaw_mdeg?: unknown; most?: unknown }> } | null;
   if (!e || e.owner !== 'thing' || !e.slots || typeof e.slots !== 'object') return [];
-  const steered = steeredFrom(entry), pedals = steered ? pedalsOf(entry) : null, levers = leversOf(entry), driven = (entry as { vehicle?: { drive?: unknown } }).vehicle?.drive;
+  const steered = steeredFrom(entry), pedals = steered ? pedalsOf(entry) : null, levers = leversOf(entry), shapes = (entry as { looks?: { shape?: { shapes?: unknown } } }).looks?.shape?.shapes, driven = (entry as { vehicle?: { drive?: unknown } }).vehicle?.drive;
+  const thick = levers ? roundAt(shapes, levers[0][1])?.r : undefined;
   return Object.entries(e.slots).flatMap(([name, s], i) => {
     if (s?.admits !== 'body' || !Array.isArray(s.at_mm) || s.at_mm.length !== 3 || !s.at_mm.every(Number.isSafeInteger)) return [];
     const posture = s.posture === 'sit' || s.posture === 'lie' ? s.posture : 'stand', yaw = typeof s.yaw_mdeg === 'number' ? s.yaw_mdeg : 0;
     const feet = posture === 'sit' ? feetOf(entry, s.at_mm, yaw) : undefined;
-    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers } : {}), ...(feet === undefined ? {} : { feet }) }];
+    return [{ row: [i + 1, ...s.at_mm, yaw, typeof s.most === 'number' ? s.most : 1], posture, ...(steered?.slot === name ? { ...(steered.holds ? { holds: steered.holds, ...roundsOf(shapes, steered.holds) } : {}), ...(steered.line ? { line: true } : {}), ...(pedals ? { pedals } : {}) } : {}), ...(levers && driven === name ? { levers, ...(thick ? { thick } : {}) } : {}), ...(feet === undefined ? {} : { feet }) }];
   });
 }
 

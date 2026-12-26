@@ -55,6 +55,8 @@ import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
+import { closeRound, layRound } from './hand-round.ts';
+import type { Round } from './round-thing.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
@@ -96,6 +98,7 @@ const even=<T,>(x:T):T=>typeof x==='number'?Math.round(x*1e8)/1e8 as T:Array.isA
   :x&&Object.getPrototypeOf(x)===Object.prototype?Object.fromEntries(Object.entries(x).map(([k,y])=>[k,even(y)])) as T:x;
 
 type Hands = { left?: Vec3; right?: Vec3 };
+type Rounds = { left?: Round | null; right?: Round | null };
 /** #6912: a wave's samples (take-replay.ts `waveSamples`) with the newest one's missing age, or its missing length once it
  *  has ended, taken from the take's record of that wave (`gestureSpan`, world µs) at world µs `now`; else as they are. */
 export function gestureWaves(samples: readonly WaveSample[] | undefined, span: GestureSpan, now: number): readonly WaveSample[] | undefined {
@@ -244,6 +247,7 @@ type View = {
   gripSlot?: string;
   carryWeight?: number;
   pedals?: SampledHuman['pedals'];
+  rounds?: Rounds;
   /** Per leg: where its foot is trodden on (treadOf). */
   treads?: Tread[];
   stoop?: Stoop;
@@ -451,6 +455,8 @@ export type SampledHuman = {
   stoop?: Stoop;
   /** Engine hand points (take field `hands`): arms, posture and held items follow them as in the lab. */
   hands?: Hands;
+  /** #11076: the round thing each hand is on (world m), if it is on one. */
+  rounds?: Rounds;
   /** #10414: the tops of the pedals under its feet (world m), and how far the feet have come to them, 0–1. */
   pedals?: { left: readonly number[]; right: readonly number[]; weight: number };
   /** Activity an eat / serve overlay is layered on (take field `baseActivity`; 'sit' = seated). */
@@ -1293,7 +1299,7 @@ export class HumanViews {
       v.base = base;
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals;
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds;
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;
@@ -2041,6 +2047,14 @@ export class HumanViews {
       // not swing down between 30° and 63° in a fifth of a second; an idle gesture still fading out (folded arms at a
       // pick-up) keeps the free arm until it has gone: hung at the bend's rate, it dropped 0.11 m per 50 ms
       if (sitW <= 0) dangle(v, proneW > 0 ? Math.max(pz.bend * (1 - proneW), pr!.bend * proneW) : pz.bend, k, v.itemPose?.posture ? 0 : DANGLE_FROM, v.itemPose?.posture ? 1 - clamp01(v.variety ?? 0) : 1);
+      // #11076: a hand on a round thing lies across it, and its fingers close on it (below)
+      const rounds = v.arms.map((_, i) => targets[i] && k[i] > 0 && !v.itemPose && !v.handActuator && !cf ? v.rounds?.[armSide(v, i)] ?? null : null);
+      v.arms.forEach((arm, i) => {
+        if (!rounds[i]) return;
+        const bones = [arm.upper, arm.lower, arm.hand], was = bones.map((o) => o.quaternion.clone());
+        targets[i] = layRound(arm, rounds[i]!, BODY_MODEL.maxExtension, h, V().copy(_right).multiplyScalar(arm.side)) ?? targets[i];
+        if (k[i] < 1) { bones.forEach((o, j) => o.quaternion.slerp(was[j], 1 - k[i])); arm.upper.updateMatrixWorld(true); }
+      });
       v.arms.forEach((arm, i) => flat[i] > 0 && k[i] > 0 && flatHand(v, arm, targets[i]!, h.position.y, flat[i] * k[i], pa!.pole(arm, targets[i]!)));
       for(const b of armBase){b.o.quaternion.slerp(b.q,1-b.w);b.o.position.lerp(b.p,1-b.w);}if(armBase.length)h.updateMatrixWorld(true);
       // the drawn mug sits in the drawn hand: the planned pose moved by where the palm actually got to (an arm short of its
@@ -2049,7 +2063,8 @@ export class HumanViews {
         const base=new THREE.Vector3(p.base[0]+dx,p.base[1]+dy,p.base[2]+dz),axis=new THREE.Vector3(...p.axis);
         const q=new THREE.Quaternion().setFromUnitVectors(UP,axis).multiply(new THREE.Quaternion().setFromAxisAngle(UP,-cupYawAt(cm,cs)));
         h.userData.cupPose={item:cm.item,base,q,water:cf.water,outflow:cf.outflow,tilt:cf.tilt,atLips:cf.atLips,lips:cupPlan.marks.lips,rimNear:[p.rimNear[0]+dx,p.rimNear[1]+dy,p.rimNear[2]+dz],palm:[pm.x,pm.y,pm.z],target:p.palm,grip:cf.grip};}
-      closeHands(v, k.map((c, i) => armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]))));
+      closeHands(v, k.map((c, i) => rounds[i] ? 0 : armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]))));
+      v.arms.forEach((arm, i) => rounds[i] && closeRound(arm, rounds[i]!, armW(i) * k[i]));
     } else if (v.sleepPose && pr && v.dims && proneW > 0) {
       // Free contact expression is private to the current rig, never authoritative hands/grips.
       source = 'sleep';
