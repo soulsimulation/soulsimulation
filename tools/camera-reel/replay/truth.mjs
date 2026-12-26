@@ -15,7 +15,7 @@ export function happened(rec) {
   for (const p of rec.parts) { h.part(p); see(h.now(p.to)); see(h.begun(p.from - 1, p.to)); }
   const items = [...all.values()].map(({ x, who }) => {
     const e = endOf(x), over = Number.isFinite(e) && e < rec.toUs;
-    return { what: x.what, name: x.name, who, target: x.target, since: s(x.since) ?? -Infinity, begun: s(x.begun), end: over ? s(e) : last - rec.fromUs / 1e6, ended: over, quiet: x.what === 'talk' && !x.ended && !x.private };
+    return { what: x.what, name: x.name, who, target: x.target, since: s(x.since) ?? -Infinity, begun: s(x.begun), end: over ? s(e) : last - rec.fromUs / 1e6, ended: over, quiet: x.what === 'talk' && !x.ended };
   });
   // a talk is over with its last line, not when the quiet after it has been long enough to say so
   const lines = items.filter((i) => i.what === 'line');

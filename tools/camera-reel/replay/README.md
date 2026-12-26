@@ -79,6 +79,7 @@ not proved the best: a list that beats it shows a fault of the search, and the t
 - The aim of a question is **85 %** of what the reference reaches; the aim of the whole is **90 %** of the reference's.
 - **Reach** of a question: the most a path found for that question alone gets under the hard rules. Where this is not above the 90th in a hundred
   of the fair random director, the recording cannot tell a good director from chance there: the question is no aim in that table, only a number.
+  `rules` keeps its aim always: the random directors keep the hard rules because they are made to, not by luck.
 - The whole is also given with three other sets of weights. Where one of them changes the order of the directors, the table says so.
 
 | Weights | best | air | first15 | first8 | stays | reason | ends | groups | main | rhythm | rules | Sense |
@@ -89,8 +90,8 @@ not proved the best: a list that beats it shows a fault of the search, and the t
 | `events` | 4 | 2 | 3 | 2 | 0 | 0 | 0 | 2 | 1 | 0 | 1 | what is seen counts most |
 
 ### Random directors
-Both keep the three hard rules and draw their shot lengths from those of today's director on the same recording (its choices of 6 to 60 s). They
-draw a body for each shot; where every other body would be a jump back, the shot goes on. Neither takes town views.
+Both keep the three hard rules and draw their shot lengths from those of today's director on the same recording (its shots of 6 to 60 s). They
+draw a body for each shot, always another one; where every other body would be a jump back, the shot goes on. Neither takes town views.
 **`random, all bodies`** draws among all bodies in the world, also those nobody plays, as today's director may: the fair opponent of a director
 that does not know them apart. **`random, Souls`** draws among played Souls only: the fair opponent of one that does. The second is the one
 used for reach.
@@ -125,3 +126,5 @@ one recording; what another recording would say is only known from another recor
   hard rules became `rules`). What counts as an event, a reason, an end or a jump back is unchanged. The random director keeps the hard rules
   and today's shot lengths, and there are two of it. The weights were written down before the whole was computed for anybody;
   the single measures of the first table were known by then.
+- 26 December, after a trial of the new table with four seeds, before the contests: `rules` keeps its aim (see "The reference and the aims"); shots of
+  5.94 s count as 6 s among the lengths the random directors draw from, as they do for the hard rule.

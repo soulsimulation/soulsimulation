@@ -19,7 +19,7 @@ import { gunzipSync, gzipSync, inflateRawSync } from 'node:zlib';
 import { isMain } from '../../lib/is-main.mjs';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { nativeId } from '../../../apps/web/src/v2-engine/source/carry-fields.ts';
-import { toldIn } from '../../../apps/web/src/v2-engine/source/told-record.ts';
+import { ToldRows, toldIn } from '../../../apps/web/src/v2-engine/source/told-record.ts';
 import { publicLinks } from '../../../apps/web/src/v2-engine/source/source.ts';
 import { DAY_US, dayIndexKey, dayIndexOf } from '../../../apps/web/src/v2-engine/history-keys.ts';
 import { TICK_US } from '../../../apps/web/src/v2-engine/tick.ts';
@@ -119,11 +119,12 @@ export function partsOf(seeks, raw, fromUs, toUs) {
       p.samples.push(...t.samples);
     }
     for (const g of s.gestures ?? []) { const p = part(g.at); p.moves.push(...g.moves); p.runEnds.push(...g.runEnds); }
-    const rows = toldIn(b.get(6)?.get(8));
-    for (const r of rows) part(r.at).told.push(r);
-    told.push(...rows);
+    for (const e of b.get(6)?.get(8) ?? []) if (isMap(e) && e.has(8)) { const p = part(num(e.get(2))); (p.log ??= []).push(e); }
     if (s.courses && Object.keys(s.courses).length) for (const [id, flat] of Object.entries(s.courses)) for (let k = 0; k < flat.length; k += 4) { const c = part(flat[k]).courses ??= {}; (c[id] ??= []).push(...flat.slice(k, k + 4)); }
   });
+  // what the world tells of starts and ends, part by part, as the page's worker passes it on (told-record.ts `ToldRows`)
+  const rows = new ToldRows(), kinds = new Map(first.nodes.map((n) => [n.id, n.kind]));
+  for (const p of [...parts.values()].sort((a, b) => a.from - b.from)) { p.told = toldIn(p.log, rows, [...p.nodes.values()], (id) => kinds.get(id), p.to); delete p.log; told.push(...p.told); for (const n of p.nodes.values()) kinds.set(n.id, n.kind); }
   const list = [...parts.values()].sort((a, b) => a.from - b.from).filter((p) => p.from < toUs).map((p, k) => ({ number: k + 1, hash: null, ...p, nodes: [...p.nodes.values()], removed: [...p.removed] }));
   return { first, parts: list, told: told.filter((r) => r.at >= fromUs && r.at < toUs) };
 }
