@@ -546,7 +546,8 @@ export class Lens extends Moves {
     // frame's height: a group too wide for a phone's narrow frame is cropped at its sides, not shown a few pixels tall)
     // (indoors, never wider than `most`: a body or a group that does not fit is cropped)
     const cap = this.cap(m), readable = Math.min(cap, m.aspect < 1 && m.souls.length ? this.fill(m, SCALES.upright, look) : SCALES.max);
-    k = Math.min(k, readable);
+    // (and never wider than leaves it the share `tall`, but for a Soul that would be cropped)
+    k = Math.min(k, readable, m.tall && m.souls.length ? this.fill(m, m.tall, look) : SCALES.max);
     const most = Math.min(readable, pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02)));
     for (let i = 0; i < 20 && k < most && !this.seen(m, a, look, k); i++) k = Math.min(most, k + 0.025);
     this.lens = k;
