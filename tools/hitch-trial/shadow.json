@@ -46,6 +46,28 @@
  ],
  "runs": [
   {
+   "name": "open-desktop",
+   "seconds": 45,
+   "profile": false,
+   "shots": [
+    8,
+    20
+   ]
+  },
+  {
+   "name": "open-phone-1",
+   "seconds": 60,
+   "profile": false,
+   "shots": [
+    8,
+    20
+   ],
+   "phone": true,
+   "cpu": 4,
+   "mbps": 20,
+   "latency": 120
+  },
+  {
    "name": "cut-desktop-1",
    "seconds": 82,
    "from": 46,
@@ -115,29 +137,6 @@
    "every": 11
   },
   {
-   "name": "cut-desktop-4",
-   "seconds": 82,
-   "from": 46,
-   "profile": false,
-   "shots": [],
-   "query": "at=60,2,60&eye=75,10,75",
-   "jumps": [
-    [
-     -1408,
-     1408
-    ],
-    [
-     -22,
-     -180
-    ],
-    [
-     -640,
-     1664
-    ]
-   ],
-   "every": 11
-  },
-  {
    "name": "cut-phone",
    "phone": true,
    "cpu": 4,
@@ -163,6 +162,19 @@
     ]
    ],
    "every": 11
+  },
+  {
+   "name": "open-phone-2",
+   "seconds": 60,
+   "profile": false,
+   "shots": [
+    8,
+    20
+   ],
+   "phone": true,
+   "cpu": 4,
+   "mbps": 20,
+   "latency": 120
   }
  ]
 }

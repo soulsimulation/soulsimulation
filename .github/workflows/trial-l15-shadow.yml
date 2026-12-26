@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: after }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, path: before, ref: d0a77d00f628cac0a51e58d9c05d2732b5551578 }
+        with: { persist-credentials: false, path: before, ref: ec57d6c510097e450c2a7ed60a9c4b0fdb40de55 }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { dest: '${{ runner.temp }}/setup-pnpm', package_json_file: after/package.json }
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
