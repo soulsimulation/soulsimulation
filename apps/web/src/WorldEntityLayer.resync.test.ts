@@ -95,6 +95,12 @@ test('a snapshot behind the socket (a diff applied while it downloaded) removes 
   assert.equal(f.model.entities.has(f.b.id), false, 'what the server no longer has and we did not touch goes');
 });
 
+test('a page on the stream, which never asks for a snapshot, remembers none of its changes', async () => {
+  const f = await fixture(); (f.inner as unknown as { fromStream: boolean }).fromStream = true;
+  f.layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: 11, by: 'god', diff: { upserts: [{ ...f.a, p: [4, 0, 0] }], removes: [f.b.id], defs: [], tiles: [] } } as never]);
+  assert.deepEqual(f.model.get('a')!.p, [4, 0, 0]); assert.equal(f.inner.touched.size, 0);
+});
+
 test('applyEdge remembers what the socket changed, so the next delta reports those ids whatever the worker holds', async () => {
   const f = await fixture();
   f.layer.applyEdge([{ type: 'edge', kind: 'world-diff', seq: 11, by: 'god', diff: { upserts: [{ ...f.a, p: [4, 0, 0] }], removes: [f.b.id], defs: [], tiles: [] } } as never]);
