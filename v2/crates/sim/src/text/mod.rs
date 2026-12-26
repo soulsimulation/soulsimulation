@@ -676,6 +676,31 @@ impl Store {
             .map(|n| (r, n))
     }
 
+    /// As [`Store::write_queued`], under a reference of the caller's own numbering, in a scope that is not the store's:
+    /// for records nothing in the log names, found again by their scope ([`Store::under`]).
+    pub fn write_under(
+        &self,
+        reference: Id,
+        words: &[u8],
+        audience: Audience,
+        author: Id,
+    ) -> R<u64> {
+        self.queue(reference, KIND_TEXT, audience, author, words)
+    }
+
+    /// The records under references of `scope` that are on the disk, in the order they are numbered: each one's
+    /// reference and author, and whether it is removed now.
+    pub fn under(&self, scope: Scope) -> Vec<(Id, Id, bool)> {
+        let ix = lock(&self.index);
+        let durable = lock(&self.shared.q).durable;
+        let mut out: Vec<(Id, Id, bool)> = (ix.entries.iter())
+            .filter(|(r, e)| r.scope() == scope && e.n <= durable)
+            .map(|(r, e)| (*r, e.author, ix.removed.contains_key(r)))
+            .collect();
+        out.sort_by_key(|(r, ..)| r.counter());
+        out
+    }
+
     /// Keeps `words` for `audience` (as resolved when written, T8 rule 1), by `author` (a principal id). Returns
     /// their reference once they are on the disk.
     pub fn write(&self, words: &[u8], audience: Audience, author: Id) -> R<Id> {
