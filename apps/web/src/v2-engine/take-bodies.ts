@@ -96,11 +96,12 @@ const PROP_WORDS: [RegExp, string][] = [
   [/basket/, 'basket'], [/dumbbell/, 'dumbbell'],
 ];
 
-/** The prop the old page draws in the hand for a held thing of `kind`; a thing it has no prop for is drawn as a tool. */
+/** The stand-in the old page's poses know a held thing of `kind` by; `thing`, which draws nothing, for one they have none for (it
+ *  was drawn as a hammer). */
 export function propOf(kind: string): string {
   const name = kind.split('@')[0].split(':').pop()!.toLowerCase();
   for (const [re, prop] of PROP_WORDS) if (re.test(name)) return prop;
-  return 'tool';
+  return 'thing';
 }
 
 /** #8134: the instrument the old page's music pose plays (activity-poses.ts `play-music`: drums, a piano's or a
