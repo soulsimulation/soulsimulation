@@ -7124,7 +7124,7 @@ impl Acts {
 
     /// #9221: ends each link held about a thing ([`AboutLink`]) whose body went beyond its distance or is away, told
     /// which at the thing. One not made yet is kept while its body's form at the thing runs.
-    fn end_about(&mut self, tree: &Tree, out: &mut Untied) {
+    fn end_about(&mut self, tree: &Tree, b: &Bodies, out: &mut Untied) {
         let (forms, away) = (&self.forms, &self.away_stood);
         self.about.retain(|a| {
             let held = ends_at(tree, a.body, soul_of_body(tree, a.body)).find(|l| {
@@ -7149,6 +7149,8 @@ impl Acts {
             } else {
                 return true;
             };
+            let at = |id: Id| tree.handle(id).and_then(|h| tree.node(h)).map(|n| (n.parent(), n.place().map(|p| p.position)));
+            eprintln!("DBG about {why} far {far} within {within} pose {:?} tree {:?} thing {:?}", b.pose(a.body), at(a.body), at(a.node));
             out.links.push((a.node, link));
             out.why.insert(link, why);
             let sets = a.leave_sets(&self.kinds, tree);
@@ -7258,7 +7260,7 @@ impl Acts {
         };
         self.read_ties(tree, b);
         let mut out = Untied::default();
-        self.end_about(tree, &mut out);
+        self.end_about(tree, b, &mut out);
         let mut left: Vec<(Id, Id, Id)> = Vec::new();
         let forms = &self.forms;
         let away = &mut self.away_stood;
