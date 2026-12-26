@@ -25,6 +25,9 @@ import type { Preferred } from './planner/planner.ts';
 
 /** `returning` (#6507): these Souls were on screen in the director's memory and are back. */
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
+  /** #10945: `stays`: the director alone says when the camera leaves these Souls (no other group is filmed meanwhile). `side`: another
+   *  turn within the group on screen: it opens anew, from a clearly different side. */
+  stays?: true; side?: true;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
   tier?: number | null };
 

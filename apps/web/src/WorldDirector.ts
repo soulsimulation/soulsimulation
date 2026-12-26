@@ -51,6 +51,8 @@ export type DirectorInput = {
   /** #6506: what Souls are doing together, from the world's published facts (camera/broadcast-interest.ts); none or
    *  absent until the stage has loaded, and then the choices are exactly as without it. */
   stories?: readonly Story[];
+  /** #10945: the picture's world time (µs), and whether the page plays the past: for camera/directors. */
+  us?: number; past?: boolean;
   /** #6510: the choice on screen, if Souls together (tier 1), has had its close beat (the stage's sequence reached a
    *  close): from then on a fresh tier-2 story may take the camera. Absent: never. */
   closed?: boolean;
@@ -60,7 +62,9 @@ export type DirectorInput = {
 export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean;
   tier?: 1 | 2 | 3 | 4; why?: string; story?: Story;
   /** #6507: these Souls were on screen in the last MEMORY seconds and are back (the planner opens clearly unlike). */
-  returning?: true };
+  returning?: true;
+  /** #10945 (broadcast-programme.ts `ProgrammeChoice`). */
+  stays?: true; side?: true };
 /** #6507: one shot as the rundown closed it, on the director's clock: its choice's key, its Souls (the subject first),
  *  start and end, scale (A/W/M/C), move, view id (a town view) and 20 m place, tier and whether a Soul of the viewer's
  *  was in it. */

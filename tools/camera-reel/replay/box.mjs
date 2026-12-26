@@ -150,5 +150,5 @@ export function shotsOf(rows) {
   return out.map((s) => ({ ...s, from: +s.from.toFixed(2), to: +s.to.toFixed(2) }));
 }
 
-export const DIRECTORS = { today: '', stories: 'director=stories' };
+export const DIRECTORS = { today: '', stories: 'director=stories', newsroom: 'director=newsroom', rota: 'director=rota', ahead: 'director=ahead' };
 export const nameOf = (file) => basename(file).replace(/\.[^.]*$/, '');

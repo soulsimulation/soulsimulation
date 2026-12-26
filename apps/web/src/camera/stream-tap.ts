@@ -11,6 +11,8 @@ export const steerFollow = (): boolean => typeof location !== 'undefined' && new
 /** #6506: `?director=stories` (off by default): Broadcast's director offers what Souls do together first and keeps
  *  their shots at 60 to 70% of the air time (the reel reads 60 to 85%, #7069). Off until the planner films a story with its moving and close shots (#6507). */
 export const storiesFirst = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('director') === 'stories';
+/** #10945: `?director=<name>` for one of the directors that stay while a scene develops (camera/directors/newsroom.ts); null: today's. */
+export const newDirector = (): 'newsroom' | 'rota' | 'ahead' | null => { const d = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('director'); return d === 'newsroom' || d === 'rota' || d === 'ahead' ? d : null; };
 /** #6509: Broadcast covers a choice by sequences of scales and moves (camera/broadcast-sequences.ts), the default since
  *  #7010: on the reel it had fewer wides while Souls act, closes and fewer repeats than the timetable, with the stories
  *  and without. `?shots=timetable` films with broadcast-programme.ts's timetable instead. */

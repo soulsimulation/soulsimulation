@@ -37,6 +37,7 @@ import { overWide } from './broadcast-wides.ts';
 export type ProgrammeChoice = { key: string; focus: string; members: readonly string[]; returning?: true;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
   tier?: number | null;
+  stays?: true; // (#10945: broadcast-programme.ts)
   /** #6510: the story it films; `things`, the things it is about (a Soul and a thing: tier 2). */
   story?: { things: readonly string[] } | null };
 
@@ -289,7 +290,8 @@ export class Sequences {
    *  when it was close; a scene from a fresh angle). Staying is no return. null: not tier 1, or nothing on screen. */
   private stay(t: number, choice: ProgrammeChoice, drawn: (id: string) => boolean): Held | null {
     const cur = this.cur;
-    if (choice.tier !== 1 || !cur || cur.key !== choice.key || !drawn(cur.lead)) return null;
+    if ((choice.tier !== 1 && !choice.stays) || !cur || cur.key !== choice.key || !drawn(cur.lead)) return null;
+    if (choice.stays && cur.kind !== 'scene') return this.shown(cur, t); // (#10945: no other angle of one Soul for staying's sake)
     // (#7010: a stay runs its length: asked again each frame, it went from close to angle and back, frame by frame)
     if (cur.why === 'stay' && t < cur.until) return this.shown(cur, t);
     const [establish, medium, close, , angle] = SEQUENCES.sequence;

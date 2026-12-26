@@ -129,6 +129,7 @@ export class BroadcastStage {
     // round a story made)
     if (this.planned && this.moved && ((same(eye, this.moved.eye) && same(look, this.moved.look)) || this.rounded)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
+    if (choice.side && this.shownKey !== choice.key) this.programme.reset();
     this.screens = this.screens.filter((x) => x.until > now);
     this.follow.avoiding(this.screens.filter((x) => x.subject === choice.focus).map((x) => x.eye));
     // every cut on screen counts in the planner's own limiter too (a start after a change of lead is not counted there)
@@ -147,12 +148,14 @@ export class BroadcastStage {
     this.stuckSince = pose?.reason === 'stuck' ? this.stuckSince ?? now : null;
     const drawn = (id: string) => !!f.entities[id] || this.groups.some((x) => x.id === id);
     // #5708: the groups of three or more Souls, filmed whole now and then whatever the choice
-    const big = this.groups.filter((x) => x.members.length >= 3).map((x) => ({ id: x.id, age: this.t - x.since, cast: x.cast, members: x.members.map((m) => m.id) }));
+    const big = this.groups.filter((x) => x.members.length >= 3 && (!choice.stays || x === g)).map((x) => ({ id: x.id, age: this.t - x.since, cast: x.cast, members: x.members.map((m) => m.id) }));
     // #6509: what the sequences read of the Souls (none for the programme)
     const seq = 'facts' in this.programme ? this.programme : null;
     const talk = seq?.facts(f.entities, group, group ? this.groups.find((x) => x.id === group.id)?.scene.at ?? null : null, choice.focus, now, speaking, prior, mine,
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
-    const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
+    const next = () => this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
+    let b = next();
+    if (choice.stays && 'why' in b && b.why === 'spent') b = next(); // (#10945: its group has broken up, its director stays: from its first beat again)
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;
