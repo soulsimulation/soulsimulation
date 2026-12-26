@@ -96,7 +96,8 @@ test('no place shows both whole: one of them, whole: who speaks, else the one th
     wide = true; assert.equal(cuts(w.play(12)).length, 1); assert.ok(whole(w, 'ada') && whole(w, 'bo')); w.close(); }
 });
 test('a place from which one of them stands before another is none, while another shows all', async () => {
-  const w = await stay({ ...TWO, cy: { at: [4.45, 3.55], to: [4.1, 2.4] } }, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [2, 1.6, 4.4]; assert.ok(!w.sees(a, 'bo') && ['ada', 'bo', 'cy'].every((id) => w.sees(b, id)));
+  const w = await stay({ ...TWO, cy: { at: [4.53, 3.3], to: [4.53, 9] } }, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; // (Cy turns their back to the other place)
+  assert.ok(!w.sees(a, 'bo') && ['ada', 'bo', 'cy'].every((id) => w.sees(b, id)));
   places(w, [a, b], [4.1, 1.4, 2.8]); w.again(); assert.equal(w.inner.stay.staying!.room!.who, 'ada,bo,cy'); assert.deepEqual(w.at(), b); w.close();
 });
 test('they stand up, and their heads leave the picture: after 3 to 4 s one cut to a place that shows them whole, and nothing in between', async () => {
