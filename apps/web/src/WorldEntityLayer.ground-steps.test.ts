@@ -17,7 +17,7 @@ type Inner = { model: WorldModel; seq: number; far: FarGround | null; sectors: M
 const M = 1000, ROUGH = ['1,0', '2,0'], FIVE = ['0,0', '1,0', '2,0', '3,0', '4,0'];
 
 /** 3 km of flat sheets, seen from 200 m beside the field (`at`); two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
-async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]], more: number[][][] = [], at = -200) {
+async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]], more: number[][][] = [], at = -200, miss = 900) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts'); await loadFarGround();
   const model = new WorldModel({ constants: { ground: 'land', extent: 3000 }, seed: 'steps' }); model.library = coreLibrary();
@@ -25,7 +25,7 @@ async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [70
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1; layer.streamFrom(new THREE.Vector3(512, 10, at));
   const sheets = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([x, z]): Sheet & { changed: [number, number][] } => {
     const n = 65 * 65, heights = new Int32Array(n), squares = []; for (let j = 0; j < 65; j++) for (let i = 0; i < 65; i++) if (Math.abs(x * 2048 + i * 32) > 1536 || Math.abs(z * 2048 + j * 32) > 1536) heights[j * 65 + i] = NO_GROUND;
-    for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const q = [x * 8 + i, z * 8 + j]; if (q.every((v) => v >= -6 && v < 6)) squares.push({ x: q[0], z: q[1], hash: `h${q}`, bytes: 1, miss: rough.includes(String(q)) ? 900 : 0 }); }
+    for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const q = [x * 8 + i, z * 8 + j]; if (q.every((v) => v >= -6 && v < 6)) squares.push({ x: q[0], z: q[1], hash: `h${q}`, bytes: 1, miss: rough.includes(String(q)) ? miss : 0 }); }
     return { x, z, hash: 's', bytes: 1, heights, slopeX: new Int16Array(n), slopeZ: new Int16Array(n), steepest: new Uint8Array(n), lowest: new Int32Array(4096), highest: new Int32Array(4096), classes: new Uint8Array(4096), squares, changed: [] };
   });
   let asked: [number, number][] = []; const groundOf = () => { const g = new SheetGround(); g.ask = (l) => { asked = l; }; g.receive({ t: 'sheets', ground: 'g', sheets, gone: [] }); return g; };
@@ -163,15 +163,22 @@ test('under the camera no frame is long either: the ground is shown at once, a s
   assert.ok(shown > 0 && shown <= laid, `${shown} ms, ${laid} ms`); assert.ok(laid - shown < 3000, `it followed after ${laid - shown} ms`); assert.ok(longest < 80, `a frame of ${longest} ms`);
   for (let i = 0; i < 50; i++) frame(); let low = Infinity; self.drawn.get(first.id)!.obj.traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) low = Math.min(low, p.getY(i)); }); assert.ok(low > 1.5); assert.equal(self.ahead.size, 0); layer.dispose();
 });
-test('while wide fields follow the first square near the camera, the second one is made and shown too', async () => {
-  const more = Array.from({ length: 12 }, (_, k) => [[300 + k, 20], [740, 20], [740, 235], [300 + k, 235]]), { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, more, 120);
+test('near the camera too a wide field never lies off the ground that is seen under it, and no frame is long', async () => {
+  const wide = Array.from({ length: 5 }, (_, k) => [[300 + k, 20], [740, 20], [740, 235], [300 + k, 235]]), { self, layer, give, asked, frame, heights } = await world('core/lawn@1', ROUGH, undefined, wide, 120);
+  const makes: string[] = [], inner = self as unknown as { sectorMeshSteps(...a: unknown[]): unknown }, steps = inner.sectorMeshSteps; inner.sectorMeshSteps = function (...a) { makes.push(`${a[0]},${a[1]}`); return steps.apply(this, a); };
+  frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); let n = 0, longest = 0;
+  await slowly(0.5, () => { for (; n < 6000 && !both(self); n++) { const t = performance.now(); frame(); longest = Math.max(longest, performance.now() - t); const at = heights(); ROUGH.forEach((k, i) => assert.ok(Math.abs(at[i] - (self.sectors.has(k) ? 2 : 0)) < 0.5, `frame ${n}: ${at[i]} m on square ${k}, ${self.sectors.has(k) ? 'shown' : 'not shown yet'}`)); } });
+  assert.ok(both(self)); assert.ok(n > 10, `held for ${n} frames`); for (const k of ROUGH) assert.equal(makes.filter((q) => q === k).length, 1, `square ${k} is made once`); assert.ok(longest < 100, `a frame of ${longest} ms`); assert.equal(self.ahead.size, 0); layer.dispose();
+});
+test('while wide fields that lie off by little follow the first square near the camera, the second one is made and shown too', async () => {
+  const more = Array.from({ length: 12 }, (_, k) => [[300 + k, 20], [740, 20], [740, 235], [300 + k, 235]]), { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, more, 120, 50);
   frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); let one = false, idle = 0;
   await slowly(0.5, () => { for (let n = 0; n < 3000 && !both(self); n++) { frame(); if (ROUGH.some((k) => self.sectors.has(k))) { one = true; if (!self.following && !both(self)) idle++; } } });
   assert.ok(one && both(self)); assert.equal(idle, 0, 'the second square waited till every field was laid'); layer.dispose();
 });
 test('small lawns do not wait behind wide fields, though both are built in steps', async () => {
   const wide = Array.from({ length: 6 }, (_, k) => [[300 + k, 20], [740, 20], [740, 235], [300 + k, 235]]), lawns = Array.from({ length: 30 }, (_, k) => { const x = 530 + (k % 10) * 18, z = 40 + Math.floor(k / 10) * 20; return [[x, z], [x + 14, z], [x + 14, z + 9], [x, z + 9]]; });
-  const { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, [...wide, ...lawns], 120), of = (from: number, n: number) => Array.from({ length: n }, (_, k) => self.model.get(`more${from + k}`)!), on = () => self.drawn, first = new Map([...of(0, 36)].map((e) => [e.id, on().get(e.id)!.obj]));
+  const { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, [...wide, ...lawns], 120, 50), of = (from: number, n: number) => Array.from({ length: n }, (_, k) => self.model.get(`more${from + k}`)!), on = () => self.drawn, first = new Map([...of(0, 36)].map((e) => [e.id, on().get(e.id)!.obj]));
   frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); let fields = -1, n = 0;
   await slowly(0.5, () => { for (; n < 4000 && of(6, 30).some((e) => on().get(e.id)!.obj === first.get(e.id)); n++) { frame(); } fields = of(0, 6).filter((e) => on().get(e.id)!.obj !== first.get(e.id)).length; });
   assert.ok(n < 4000, 'some lawn was never laid'); assert.ok(fields < 6, `all ${fields} wide fields came before the last lawn`); layer.dispose();
