@@ -363,10 +363,18 @@ function vendorGroups() {
  *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover.
  *  `KIND_CARDS_URL`: a data file of each kind's one line for people and its open words, read when a thing's card first opens. */
 /** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
- *  and its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). */
+ *  its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). #10973: and its contacts: a hand goes there
+ *  where the world's record of a move names one and no touch point of its own (bridge.ts `touchOf`). */
+const PAGE_POINTS = new Set<unknown>(['stand', 'grip', 'contact']);
 const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
-  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand' || p?.role === 'grip'));
+  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => PAGE_POINTS.has(p?.role)));
   return Object.keys(out).length ? out : null;
+};
+/** #10973: what an entry's forms change, for a kind whose table sounds at an event: which set strikes it (gen-mesh/struck.ts). */
+const pageForms = (e: { looks?: { table?: unknown }; forms?: unknown }) => {
+  if (!Array.isArray(e.looks?.table) || !e.looks.table.some((r) => r?.do === 'sound' && r.event !== undefined)) return {};
+  const forms = Object.entries((e.forms ?? {}) as Record<string, { effects?: unknown }>).filter(([, f]) => Array.isArray(f?.effects));
+  return { forms: Object.fromEntries(forms.map(([k, f]) => [k, { effects: f.effects }])) };
 };
 /** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`). */
 const pageRide = (e: object) => {
@@ -418,18 +426,21 @@ export function kindBounds(): Plugin {
         // #8371: what the kind is as ground cover (a thing or a place), as the world publishes it with the kind
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
         if (typeof e.kind === 'string' && (g?.cover === 'plants' || g?.cover === 'ground')) cover[e.kind] = { cover: g.cover, ...(Array.isArray(g.palettes) ? { palettes: g.palettes.map(String) } : {}) };
-        if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
-        const line = kindCard(e);
+        // #11008: a place with a shape of its own (a bridge, a reed bed) is drawn as it where a creator puts it at a point: of
+        // a place the page gets its size and its look, by the same lines as a thing's, and nothing else
+        const place = e.owner === 'place' && Array.isArray(e.geometry?.bounds_mm) && Array.isArray(e.looks?.shape?.shapes);
+        if (typeof e.kind !== 'string' || (e.owner !== 'thing' && !place)) continue;
+        const line = place ? null : kindCard(e);
         if (line) cards[e.kind] = line;
         // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
         const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
-        if (together > 1) joins[e.kind] = together;
-        const places = bodySlotsOf(e);
+        if (together > 1 && !place) joins[e.kind] = together;
+        const places = place ? [] : bodySlotsOf(e);
         if (places.length) slots[e.kind] = places;
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
         if (!Array.isArray(e.geometry?.bounds_mm)) continue;
         out[e.kind] = e.geometry.bounds_mm as number[];
-        const plan = planPlaces(e);
+        const plan = place ? null : planPlaces(e);
         if (plan) plans[e.kind] = plan;
         // #5766: a text field only where a face of its look shows it (a slide), for world-state.ts to hand its words on
         // #9129: a face that shows one slide of a deck (`shows: {"field", "slide"}`) names the deck's text field, and the
@@ -437,13 +448,13 @@ export function kindBounds(): Plugin {
         const decks = new Map<string, string>();
         for (const x of ((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? [])) { const s = x?.shows as { link?: unknown; field?: unknown; slide?: unknown } | null; if (s && typeof s === 'object' && !('link' in s) && typeof s.field === 'string' && typeof s.slide === 'string') decks.set(s.field, s.slide); }
         const shown = new Set<unknown>([...((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows), ...decks.keys()]);
-        for (const [k, f] of Object.entries((e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
+        for (const [k, f] of Object.entries((place ? {} : e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
           if (typeof f?.n !== 'number' || (f.type !== 'bool' && f.type !== 'int' && f.type !== 'enum' && !(f.type === 'text' && shown.has(k)))) continue;
           const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageForms(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
