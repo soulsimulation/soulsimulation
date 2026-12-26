@@ -2387,11 +2387,7 @@ fn judged_and_put_on(
     let stand = stand_on(t, &r, &who);
     t.install(r, p).expect("the ground is installed");
     let mut anew = whole_of(t);
-    // Where the edit changes land too, who stands on it stands at another height: there only the towns are compared.
-    let land = |c: &ChangeRec| matches!(c.change, Change::Set { field, .. } if field == crate::ground::scene::F_TILES);
-    let land = (p.effects.iter())
-        .any(|e| matches!(&e.body, Changes::Changes(cs) if cs.iter().any(land)));
-    for (b, stays) in stand.iter().filter(|_| !land) {
+    for (b, stays) in &stand {
         let on = b.pose.frame.node;
         if !t.surfaces.contains_key(&on) && refused.contains(&on) {
             continue;
@@ -2936,7 +2932,7 @@ fn other_random_edits_of_many_things_at_once_are_judged_and_put_on_as_on_a_whole
 
 #[test]
 fn random_edits_of_many_things_and_land_are_judged_and_put_on_as_on_a_whole_build() {
-    random_edits_of_many_things(1, 10, true);
+    random_edits_of_many_things(45, 10, true);
 }
 
 #[test]
@@ -3138,8 +3134,12 @@ fn a_cover_moved_under_a_stair_foot_while_land_changes_elsewhere_equals_the_whol
         position: Vec3::new(4_400_000, 0, 0),
         ..from
     };
+    // A box far out, so that the ground is cut as far as the land that changes.
+    let far = Vec3::new(-19_000_000, 0, -19_000_000);
+    let p = boxes_at(&t, 40, &[(far, 100, 100)]);
+    apply(&mut t, &p);
     let (side, flat) = tile_rows(&t);
-    // The last sample of the ground's corner: a cell of 10 m, 12 m and more from the deck's middle.
+    // The last sample of the ground's corner: a cell of 10 m, 10 m and more from the deck's middle each way.
     let corner = |x: i64, z: i64| i64::from((x, z) == (-20_000, -20_000)) * 300;
     let (Value::Array(raised), 1) = bumped(side, &flat, &corner) else {
         panic!("one tile changes")
