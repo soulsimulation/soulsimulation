@@ -254,7 +254,7 @@ impl Parts {
                         link: e.link,
                         act: role.act.clone(),
                         on_beat: role.on_beat,
-                        placed: reached && placed(tree, body, e.other, &role.place),
+                        placed: reached && placed(tree, None, body, e.other, &role.place),
                         on: if role.on_this { e.other } else { body },
                         reach: reach.and_then(|(arg, p)| Some((arg, p?))),
                     });
@@ -298,13 +298,27 @@ fn read(ty: &str, v: &Cbor) -> Option<Json> {
 
 /// #7943: whether `body` stands near `thing` in its place, within `within` µm ([`placed`]'s `here`): the one
 /// definition of a near role's place, read by a role's part and by a member who left its seat (`acts`' ties).
-pub(crate) fn placed_near(tree: &Tree, body: Id, thing: Id, within: i64) -> bool {
-    placed(tree, body, thing, &Place::Here(Some(within)))
+/// `now` is where the body stands this tick, its node and its point there ([`crate::bodies::Bodies::pose`]): the tree has
+/// a walker where its last written motion sample left it, which is behind it while it walks (#10978). None: as the tree has it.
+pub(crate) fn placed_near(
+    tree: &Tree,
+    now: Option<(Id, replica::pose::Vec3)>,
+    body: Id,
+    thing: Id,
+    within: i64,
+) -> bool {
+    placed(tree, now, body, thing, &Place::Here(Some(within)))
 }
 
 /// Whether `body` stands in the role's place on `thing`: in one of its slots, or near it in its place (the place the
 /// thing stands in, or the one what it stands on stands in).
-fn placed(tree: &Tree, body: Id, thing: Id, place: &Place) -> bool {
+fn placed(
+    tree: &Tree,
+    now: Option<(Id, replica::pose::Vec3)>,
+    body: Id,
+    thing: Id,
+    place: &Place,
+) -> bool {
     let node = |id: Id| tree.handle(id).and_then(|h| tree.node(h));
     match place {
         Place::Any => true,
@@ -317,7 +331,10 @@ fn placed(tree: &Tree, body: Id, thing: Id, place: &Place) -> bool {
                 while let Some(n) = at.and_then(node)
                     && out.len() < 64
                 {
-                    at = n.parent();
+                    at = match now {
+                        Some((stands_in, _)) if n.id() == body => Some(stands_in),
+                        _ => n.parent(),
+                    };
                     out.push((n.id(), at));
                 }
                 out
@@ -333,13 +350,14 @@ fn placed(tree: &Tree, body: Id, thing: Id, place: &Place) -> bool {
             }) else {
                 return false;
             };
-            let (Some(a), Some(b)) = (n.place(), t.place()) else {
+            let stands = now.filter(|_| n.id() == body).map(|(_, p)| p);
+            let (Some(a), Some(b)) = (stands.or(n.place().map(|p| p.position)), t.place()) else {
                 return within.is_none();
             };
             within.is_none_or(|w| {
                 let (dx, dz) = (
-                    i128::from(a.position.x - b.position.x),
-                    i128::from(a.position.z - b.position.z),
+                    i128::from(a.x - b.position.x),
+                    i128::from(a.z - b.position.z),
                 );
                 dx * dx + dz * dz <= i128::from(w) * i128::from(w)
             })
@@ -645,9 +663,21 @@ mod tests {
     fn a_holder_beyond_its_roles_within_is_not_in_its_place() {
         let t = tree(true);
         // The third body stands 5 m from the stage, both on the ground.
-        assert!(!placed(&t, id(4), id(1), &Place::Here(Some(2_000_000))));
-        assert!(placed(&t, id(4), id(1), &Place::Here(Some(6_000_000))));
-        assert!(placed(&t, id(4), id(1), &Place::Here(None)));
+        assert!(!placed(
+            &t,
+            None,
+            id(4),
+            id(1),
+            &Place::Here(Some(2_000_000))
+        ));
+        assert!(placed(
+            &t,
+            None,
+            id(4),
+            id(1),
+            &Place::Here(Some(6_000_000))
+        ));
+        assert!(placed(&t, None, id(4), id(1), &Place::Here(None)));
     }
 
     #[test]

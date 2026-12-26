@@ -3820,6 +3820,147 @@ fn i7417_a_seat_left_by_another_act_ends_the_links_from_its_bodys_soul() {
     assert!(acts.ties.is_empty(), "the tie is over");
 }
 
+/// #10978: a link kept only while its body is about the thing (`within_mm`, 1 m) is measured from where the body stands
+/// now. The tree has a walker where its last written motion sample left it: one that stopped 0.844 m from a cello, the
+/// tree still having it at 1.010 m, was dropped in the tick it began. Whoever was let in beyond the reach, beside
+/// somebody in the way, keeps it while it stands there; one that walks off is let go.
+#[test]
+fn i10978_a_player_is_measured_where_it_stands_and_kept_where_it_was_let_in() {
+    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::pose::{Pose, Support};
+    use replica::world_model::{Audience, End};
+    let id = |n| Id::new(Scope([0xc7; 16]), n).unwrap();
+    let (thing, body, held) = (id(1), id(2), id(3));
+    let (x, z) = (-20_000_000, 50_000_000);
+    // The world with a thing at (x, z) and a body the tree has `written` µm east of it, holding the thing's link.
+    let world = |written: i64| {
+        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        let imported = import_eden::load(&generated.text).expect("the imported world");
+        let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+        let ground = imported.nodes["ground"];
+        let mut tree = imported.tree;
+        let kind = tree
+            .children(tree.handle(ground).unwrap())
+            .unwrap()
+            .iter()
+            .filter_map(|h| tree.node(*h))
+            .find(|n| n.place().is_some())
+            .map(|n| n.kind().clone())
+            .unwrap();
+        let made = |node: Id, east: i64| Change::Create {
+            node,
+            kind: kind.clone(),
+            pose: Pose {
+                frame: Frame {
+                    node: ground,
+                    slot: None,
+                },
+                position: Vec3::new(x + east, 0, z),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let name = plain(&kind).to_owned();
+        let link = Change::Link {
+            link: held,
+            ty: Name::new(&replica::audience::link_type(&name, "player")).unwrap(),
+            ends: [body, thing],
+            owner: End::Second,
+            audience: Audience::Everyone,
+        };
+        let next = tree.to_state().next;
+        let entries = [
+            (ground, vec![made(thing, 0), made(body, written)]),
+            (thing, vec![link]),
+        ];
+        let effects: Vec<Value> = entries
+            .into_iter()
+            .zip(next..)
+            .map(|((node, changes), sequence)| {
+                let changes = changes.into_iter().map(|change| ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                });
+                Effect {
+                    envelope: Envelope {
+                        sequence,
+                        at: 0,
+                        cause: Cause::World,
+                        actor: Actor::World,
+                        audience: Audience::Everyone,
+                        node,
+                    },
+                    body: Body::Changes(changes.collect()),
+                    events: None,
+                    rest: Rest::new(),
+                }
+                .to_value()
+            })
+            .collect();
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.hash().to_bytes())),
+            (2, Value::Array(effects)),
+        ])))
+        .unwrap();
+        tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+            .expect("the thing, the body and its link");
+        let entry = replica::rules::json::parse(&format!(
+            r#"{{"kind":"{name}","links":{{"player":{{"from":"body","most":1,"within_mm":1000,"audience":{{"rule":"everyone"}}}}}}}}"#
+        ))
+        .unwrap();
+        let kinds = Json::object([(name.as_str(), entry)]);
+        (
+            tree,
+            Acts::new(kinds, Vec::new(), header, Scope([0x28; 16])),
+        )
+    };
+    // The bodies, that one standing `east` µm east of the thing now.
+    let standing = |east: i64| {
+        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        let imported = import_eden::load(&generated.text).expect("the imported world");
+        let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+        let ground = imported.nodes["ground"];
+        let town = Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0))
+            .expect("the town");
+        let frame = Frame {
+            node: ground,
+            slot: None,
+        };
+        let at = town.surfaces[&ground]
+            .place(body, frame, Vec3::new(x + east, 0, z), Quat::IDENTITY)
+            .unwrap();
+        let mut b = Bodies::new(town, 50_000).expect("the bodies");
+        let family = replica::bodies::Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: Vec::new(),
+        };
+        b.add_body(family, at).unwrap();
+        b
+    };
+    let ended = vec![(thing, held)];
+
+    // Its walk has just ended: 0.844 m off now, 1.010 m off where it was last written.
+    let (tree, mut acts) = world(1_010_000);
+    let out = acts.untie(&tree, Some(&standing(844_000)), 0);
+    assert_eq!(out.links, vec![], "let in and kept: {:?}", out.why);
+    // It walks 3 m off, and the thing is free though the tree still has it near.
+    let out = acts.untie(&tree, Some(&standing(3_000_000)), 50_000);
+    assert_eq!(out.links, ended, "gone: free");
+
+    // Let in 1.3 m off, beside somebody in its way: kept there, let go once it goes on a pace farther.
+    let (tree, mut acts) = world(1_300_000);
+    let out = acts.untie(&tree, Some(&standing(1_300_000)), 0);
+    assert_eq!(out.links, vec![], "kept where it was let in: {:?}", out.why);
+    let out = acts.untie(&tree, Some(&standing(2_000_000)), 50_000);
+    assert_eq!(out.links, ended, "a pace farther off: free");
+}
+
 /// #8187 (Eden's every-act sweep, 13 Dec): a thing drawn over its own area in the world's frame (a garden bed, placed
 /// at the origin, its outline a field) is reached where its walks go, its entry's points laid on its outline, not at
 /// the origin where it is placed (a bed's soil read 188 m off from its middle); and a move out of reach names a place
@@ -5056,6 +5197,81 @@ fn i8297_a_retired_player_leaves_the_table_as_its_own_leave() {
         .acts
         .retire_leaves(&w.tree, w.souls[0], w.bodies[0], 1_000);
     left_the_table_as_its_own_leave(&w, &changes_of(&out), &["guest51"]);
+}
+
+/// #10978: the table's `player` link kept only while near it too (`within_mm`), a retired player's own leave has taken it
+/// down already: it is taken down once, and the table is left as ever. Twice, the world refused the whole leave.
+#[test]
+fn i10978_a_retired_players_link_with_a_distance_is_taken_down_once() {
+    let mut plain = table_held(false);
+    let (soul, body) = (plain.souls[0], plain.bodies[0]);
+    let before = changes_of(&plain.acts.retire_leaves(&plain.tree, soul, body, 1_000));
+    let mut w = table_held(false);
+    let taken = |v: &mut Json, key: &str| match v {
+        Json::Obj(all) => std::mem::replace(
+            &mut all.iter_mut().find(|(k, _)| k == key).expect("there").1,
+            Json::Null,
+        ),
+        _ => panic!("an object"),
+    };
+    fn put(v: &mut Json, key: &str, to: Json) {
+        let Json::Obj(all) = v else {
+            panic!("an object")
+        };
+        all.retain(|(k, _)| k != key);
+        all.push((key.to_owned(), to));
+    }
+    let mut table = content_entry("games/card_table");
+    let mut links = taken(&mut table, "links");
+    let mut player = taken(&mut links, "player");
+    put(&mut player, "within_mm", Json::Int(3_000));
+    put(&mut links, "player", player);
+    put(&mut table, "links", links);
+    let mut kinds = (*w.acts.kinds).clone();
+    put(&mut kinds, "eden:card_table", table);
+    w.acts.kinds = Arc::new(kinds);
+    let out = changes_of(&w.acts.retire_leaves(&w.tree, soul, body, 1_000));
+    let player = replica::effects::Change::Unlink {
+        link: w.links["player51"],
+    };
+    assert_eq!(out.iter().filter(|c| **c == player).count(), 1, "{out:?}");
+    assert_eq!(out, before);
+}
+
+/// #10978: a thing's one leave without a step is done for a holder that walked off only when all it does is set fields
+/// and end that link. One that also links, counts or ends another link sets nothing: it is never done by half.
+#[test]
+fn i10978_a_leave_that_does_more_than_set_fields_is_not_done_by_half() {
+    let stand = |more: &str| {
+        let entry = format!(
+            r#"{{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+              "state": {{ "tune": {{ "n": 28, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {{ "rule": "everyone" }} }},
+                "paid": {{ "n": 29, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {{ "rule": "everyone" }} }} }},
+              "links": {{ "player": {{ "n": 1, "from": "body", "most": 1, "within_mm": 1000, "audience": {{ "rule": "everyone" }} }},
+                "patron": {{ "n": 2, "from": "body", "most": 1, "audience": {{ "rule": "everyone" }} }} }},
+              "forms": {{ "stop": {{ "who": {{ "link": "player" }}, "starts": "act", "needs": [], "steps": [], "effects": [
+                {{ "change": "set", "field": "tune", "to": 0, "event": "stopped" }},{more}
+                {{ "change": "unlink", "link": "player", "from": "actor", "event": "stepped_away" }}] }} }} }}"#
+        );
+        about_leave_sets(
+            &replica::rules::json::parse(&entry).expect("JSON"),
+            "player",
+        )
+    };
+    let silent = (28, replica::encode::Value::Uint(0));
+    assert_eq!(stand(""), vec![silent.clone()]);
+    let set = r#"{ "change": "set", "field": "paid", "to": 1, "event": "paid" },"#;
+    assert_eq!(
+        stand(set),
+        vec![silent, (29, replica::encode::Value::Uint(1))]
+    );
+    for more in [
+        r#"{ "change": "set", "field": "paid", "by": 1, "event": "paid" },"#,
+        r#"{ "change": "link", "link": "patron", "from": "actor", "event": "thanked" },"#,
+        r#"{ "change": "unlink", "link": "patron", "from": "actor", "event": "let_go" },"#,
+    ] {
+        assert_eq!(stand(more), vec![], "{more}");
+    }
 }
 
 /// #8854: a pack with room for two of the four cards a retired or away player holds takes the two; the hand keeps the

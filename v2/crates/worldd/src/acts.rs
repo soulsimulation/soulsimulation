@@ -4218,7 +4218,16 @@ struct AboutLink {
     body: Id,
     node: Id,
     ty: String,
+    /// Where the body stood when the world first saw it hold the link, its node and its point there. A walk to a thing
+    /// may end a little off it, beside whoever is in the way ([`HELD_BESIDE_MM`]), and be done: that body is not
+    /// dropped where it was let in, however near the thing `within_mm` is (#10978).
+    began: Option<(Id, Vec3)>,
 }
+
+/// How far beyond its link's reach a walk to the thing may still end and be done, beside whoever stands in its way, µm.
+const LET_IN_BESIDE: i64 = crate::bodies::HELD_BESIDE_MM as i64 * 1_000;
+/// A body this near where it began to hold the link stands there still, µm (a walker's goal tolerance).
+const STOOD: i64 = crate::bodies::STOPPED_SHORT_MM as i64 * 1_000;
 
 /// How far from its thing one end of the link `name` of `entry` may be and keep it, µm ([`AboutLink`]); none when its
 /// type says no distance.
@@ -4257,6 +4266,18 @@ impl AboutLink {
             link_within(&entry, name)?,
             membership::Membership::read(&entry, name),
         ))
+    }
+
+    /// What the thing's own leave sets for this link ([`about_leave_sets`]), read from its entry as it is now.
+    fn leave_sets(&self, kinds: &Json, tree: &Tree) -> Vec<(u64, replica::encode::Value)> {
+        let entry = tree
+            .handle(self.node)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| entry_as_written(kinds, tree, &n));
+        match (entry, self.ty.split_once(':')) {
+            (Some(entry), Some((_, name))) => about_leave_sets(&entry, name),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -4298,6 +4319,7 @@ fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
                 body,
                 node,
                 ty: replica::audience::link_type(kind, name),
+                began: None,
             })
         })
         .collect()
@@ -4326,12 +4348,71 @@ pub const OUT_OF_REACH: &str = "souls:out-of-reach";
 /// #9221: why a link held only about a thing ended when its Soul's client was away too long.
 pub const AWAY: &str = "souls:away";
 
-/// #6608: a thing a holder left by another act than its own leave by rising: `sets` are written at `node` once none of
-/// its `links` (their full types) is left there, as its own leave by the last holder leaves it.
+/// #6608: a thing a holder left by another act than its own leave (by rising, or for a link held only about the thing,
+/// [`AboutLink`]): `sets` are written at `node` once none of its `links` (their full types) is left there, as its own leave by the last holder leaves it.
 pub struct Leave {
     pub node: Id,
     pub links: Vec<String>,
     pub sets: Vec<(u64, replica::encode::Value)>,
+}
+
+impl Leave {
+    /// The world's entry that writes the sets, once no link of the leave's is left at the thing but those `gone` takes
+    /// down; `None` while another holds one. In the thing's own audience, as its own leave writes it (a set in another
+    /// is refused).
+    pub fn written(self, tree: &Tree, gone: &BTreeSet<Id>, at: Micros) -> Option<Effect> {
+        if tree
+            .links_at(self.node)
+            .iter()
+            .any(|e| !gone.contains(&e.link) && self.links.iter().any(|t| t == tree.ty(e).as_str()))
+        {
+            return None;
+        }
+        let audience = tree
+            .handle(self.node)
+            .and_then(|h| tree.node(h))?
+            .audience();
+        let sets = self
+            .sets
+            .into_iter()
+            .map(|(field, to)| replica::effects::Change::Set {
+                node: self.node,
+                field,
+                to,
+                by: None,
+            });
+        Some(by_world(self.node, audience, sets.collect(), at))
+    }
+}
+
+/// `changes` as one entry of the world's own at `node`.
+fn by_world(
+    node: Id,
+    audience: replica::world_model::Audience,
+    changes: Vec<replica::effects::Change>,
+    at: Micros,
+) -> Effect {
+    Effect {
+        envelope: replica::effects::Envelope {
+            sequence: 0,
+            at,
+            cause: replica::effects::Cause::World,
+            actor: Actor::World,
+            audience,
+            node,
+        },
+        body: Body::Changes(
+            changes
+                .into_iter()
+                .map(|change| replica::effects::ChangeRec {
+                    change,
+                    rest: replica::effects::Rest::new(),
+                })
+                .collect(),
+        ),
+        events: None,
+        rest: replica::effects::Rest::new(),
+    }
 }
 
 impl Tie {
@@ -4375,14 +4456,14 @@ impl Tie {
 
 /// #7943: whether `body` stands within tie `t`'s reach of its thing in its place ([`crate::parts::placed_near`]), a
 /// link of the tie still held there.
-fn near(tree: &Tree, body: Id, t: &Tie) -> bool {
+fn near(tree: &Tree, now: Option<(Id, Vec3)>, body: Id, t: &Tie) -> bool {
     t.near.is_some_and(|r| {
         ends_at(tree, body, t.soul).any(|l| {
             l.other == t.node
                 && tree
                     .link(l.link)
                     .is_some_and(|(ty, ..)| t.links.iter().any(|n| n == ty.as_str()))
-        }) && crate::parts::placed_near(tree, body, t.node, r)
+        }) && crate::parts::placed_near(tree, now, body, t.node, r)
     })
 }
 
@@ -4669,6 +4750,51 @@ fn leave_sets(entry: &Json, made: &[&str]) -> Vec<(u64, replica::encode::Value)>
         }
     }
     out
+}
+
+/// The fields the thing's own leave sets for the link `name`, held only about the thing ([`AboutLink`]): the one form
+/// for that link's holder that takes no step and ends the link (a music stand's `stop`), its `set`s to plain values. The
+/// world writes them when the holder walks off, so a thing left is as its own leave leaves it. A thing with two such
+/// leaves (a question is withdrawn, or marked answered) does not say which a Soul meant by walking off: nothing is set.
+/// Nor when that one leave does anything else (it pays, makes, or takes another link down): it is never done by half.
+fn about_leave_sets(entry: &Json, name: &str) -> Vec<(u64, replica::encode::Value)> {
+    let mut leaves = entry
+        .get("forms")
+        .and_then(Json::obj)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|(_, g)| {
+            let who = g.get("who").and_then(|w| w.get("link")).and_then(Json::str);
+            let steps = g.get("steps").and_then(Json::arr).unwrap_or(&[]);
+            let effects = g.get("effects").and_then(Json::arr).unwrap_or(&[]);
+            who == Some(name)
+                && steps.is_empty()
+                && effects.iter().any(|e| {
+                    e.get("change").and_then(Json::str) == Some("unlink")
+                        && e.get("link").and_then(Json::str) == Some(name)
+                })
+        });
+    let (Some((form, _)), None) = (leaves.next(), leaves.next()) else {
+        return Vec::new();
+    };
+    let Some(kind) = entry.get("kind").and_then(Json::str) else {
+        return Vec::new();
+    };
+    let own = replica::audience::link_type(kind, name);
+    let mut sets = Vec::new();
+    for e in skills::form_runner::bind_effects(entry, form).unwrap_or_default() {
+        match e {
+            skills::form_runner::Effect::Set { field, to } => sets.push((field, to)),
+            skills::form_runner::Effect::Unlink {
+                ty,
+                all: false,
+                to: None,
+                ..
+            } if ty.as_str() == own => {}
+            _ => return Vec::new(),
+        }
+    }
+    sets
 }
 
 /// Every slot argument form `form` takes, as slot `slot` of `on`: what [`tie_of`] reads a restart's seat by.
@@ -6965,19 +7091,55 @@ impl Acts {
                     body,
                     node: target,
                     ty: ty.as_str().to_owned(),
+                    began: None,
                 };
-                if link.current(&self.kinds, tree).is_some() && !self.about.contains(&link) {
+                let known = |a: &AboutLink| (a.body, a.node, &a.ty) == (body, target, &link.ty);
+                if link.current(&self.kinds, tree).is_some() && !self.about.iter().any(known) {
                     self.about.push(link);
                 }
             }
         }
+        self.about.extend(self.about_left(tree));
+    }
+
+    /// The links held about a thing whose Soul has no body in the world: one that left it under an engine that kept
+    /// such a link (0.200). Watched under the Soul's own id, which is nowhere near the thing, so the first
+    /// [`Acts::end_about`] ends each and leaves the thing as its own leave does.
+    fn about_left(&self, tree: &Tree) -> Vec<AboutLink> {
+        let mut out = Vec::new();
+        let mut stack = vec![tree.root()];
+        while let Some(h) = stack.pop() {
+            stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+            for l in tree.links_of(h).unwrap_or(&[]) {
+                let gone = tree.handle(l.other).is_none()
+                    && !tree
+                        .links_at(l.other)
+                        .iter()
+                        .any(|e| plain(tree.ty(e)) == "souls:body-of");
+                let Some((_, [soul, node], replica::world_model::End::Second, _)) =
+                    tree.link(l.link).filter(|_| gone)
+                else {
+                    continue;
+                };
+                let link = AboutLink {
+                    body: soul,
+                    node,
+                    ty: tree.ty(l).as_str().to_owned(),
+                    began: None,
+                };
+                if soul == l.other && link.current(&self.kinds, tree).is_some() {
+                    out.push(link);
+                }
+            }
+        }
+        out
     }
 
     /// #9221: ends each link held about a thing ([`AboutLink`]) whose body went beyond its distance or is away, told
     /// which at the thing. One not made yet is kept while its body's form at the thing runs.
-    fn end_about(&mut self, tree: &Tree, out: &mut Untied) {
+    fn end_about(&mut self, tree: &Tree, b: &Bodies, out: &mut Untied) {
         let (forms, away) = (&self.forms, &self.away_stood);
-        self.about.retain(|a| {
+        self.about.retain_mut(|a| {
             let held = ends_at(tree, a.body, soul_of_body(tree, a.body)).find(|l| {
                 l.other == a.node
                     && matches!(tree.link(l.link), Some((ty,[_,target],replica::world_model::End::Second,replica::world_model::Audience::Everyone))
@@ -6987,7 +7149,15 @@ impl Acts {
                 return forms.at_node(a.body) == Some(a.node);
             };
             let Some((within,membership))=a.current(&self.kinds,tree) else {return false};
-            let far = !crate::parts::placed_near(tree, a.body, a.node, within);
+            let now = b.pose(a.body);
+            let near = |reach| crate::parts::placed_near(tree, now, a.body, a.node, reach);
+            let stood = a.began.or(now);
+            a.began = stood;
+            let stands = stood.zip(now).is_some_and(|((from, was), (on, at))| {
+                let gap = |x: i64, y: i64| i128::from(x - y).pow(2);
+                from == on && gap(was.x, at.x) + gap(was.z, at.z) <= i128::from(STOOD).pow(2)
+            });
+            let far = !near(within) && !(stands && near(within.saturating_add(LET_IN_BESIDE)));
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
@@ -7002,6 +7172,14 @@ impl Acts {
             };
             out.links.push((a.node, link));
             out.why.insert(link, why);
+            let sets = a.leave_sets(&self.kinds, tree);
+            if !sets.is_empty() {
+                out.leaves.push(Leave {
+                    node: a.node,
+                    links: vec![a.ty.clone()],
+                    sets,
+                });
+            }
             // Retain the declaration through the unlink commit, then forget
             // it when the link is gone. A failed write can be tried next tick.
             true
@@ -7101,7 +7279,7 @@ impl Acts {
         };
         self.read_ties(tree, b);
         let mut out = Untied::default();
-        self.end_about(tree, &mut out);
+        self.end_about(tree, b, &mut out);
         let mut left: Vec<(Id, Id, Id)> = Vec::new();
         let forms = &self.forms;
         let away = &mut self.away_stood;
@@ -7131,7 +7309,7 @@ impl Acts {
         self.ties.retain(|body, t| {
             let stood_away = away.contains(body);
             let Some(links) = t.settle(*body, b, forms.at_node(*body), stood_away, |t| {
-                near(tree, *body, t)
+                near(tree, b.pose(*body), *body, t)
             }) else {
                 return true;
             };
@@ -7248,6 +7426,35 @@ impl Acts {
         for node in linked_things(tree, soul, body) {
             self.leave_as_its_own(tree, node, soul, body, &in_use, &mut out, now);
         }
+        // A link held only about a thing goes with its Soul, and the thing is left as its own leave leaves it. One tied
+        // to an activity too is taken down with the body, and one the thing's own leave took down above is done.
+        let mut gone = unlinked(&out);
+        for l in ends_at(tree, body, soul) {
+            let Some((ty, ..)) = tree.link(l.link) else {
+                continue;
+            };
+            let about = AboutLink {
+                body,
+                node: l.other,
+                ty: ty.as_str().to_owned(),
+                began: None,
+            };
+            if !matches!(about.current(&self.kinds, tree), Some((_, None))) || !gone.insert(l.link)
+            {
+                continue;
+            }
+            let unlink = replica::effects::Change::Unlink { link: l.link };
+            let everyone = replica::world_model::Audience::Everyone;
+            out.push(by_world(about.node, everyone, vec![unlink], now));
+            let left = Leave {
+                node: about.node,
+                sets: about.leave_sets(&self.kinds, tree),
+                links: vec![about.ty],
+            };
+            if !left.sets.is_empty() {
+                out.extend(left.written(tree, &gone, now));
+            }
+        }
         out
     }
 
@@ -7261,7 +7468,7 @@ impl Acts {
         t.near.is_some()
             && t.seated
             && !b.slots.holders_in(t.on, t.slot).contains(&body)
-            && near(tree, body, t)
+            && near(tree, b.pose(body), body, t)
     }
 
     /// Whether `body`'s Soul has a form act running or waiting to run (`Forms::running`). A run in a repeated move (a
