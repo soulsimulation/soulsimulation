@@ -42,14 +42,14 @@ function firstPicture({ renderer, scene, camera, make }: Pick<ReturnType<typeof 
   for (; n < 30 && first.waiting; n++) { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.over(); make(); } assert.ok(n < 30); first.detach();
 }
 
-void test('what is built meanwhile is dressed and asked for once, a few at a time, nobody waits, and the first picture needs no other program', async (t) => {
+void test('what is built meanwhile is dressed and asked for once, some at a time, nobody waits, and the first picture needs no other program', async (t) => {
   const w = begin(t), { seen, scene, make, line } = w;
-  for (let i = 0; i < 10; i++) scene.add(thing(kind(i), i - 5)); await until(() => line.length >= 6); await pause(100);
-  assert.equal(line.length, 6, 'a few with the driver, however long it takes'); await pause(100); assert.equal(line.length, 6);
-  make(2); await until(() => line.length === 6); assert.equal(seen.linked, 8, 'as many again as are through');
-  const same = kind(99); scene.add(thing(same, 1), thing(same, 2), thing(kind(98), 0, 1)); for (let i = 0; i < 30 && seen.linked < 12; i++) { make(); await pause(40); } await pause(120);
-  assert.deepEqual([seen.linked, seen.held, seen.drawn, seen.most <= 6], [12, 0, 0, true], 'each once'); make(); await w.end();
-  firstPicture(w); assert.deepEqual([seen.linked, seen.held], [12, 0], 'asked for in vain: none; missing: none'); assert.ok(seen.drawn >= 13);
+  for (let i = 0; i < 20; i++) scene.add(thing(kind(i), i / 2 - 5)); await until(() => line.length >= 16); await pause(100);
+  assert.equal(line.length, 16, 'some with the driver, however long it takes'); await pause(100); assert.equal(line.length, 16);
+  make(2); await until(() => line.length === 16); assert.equal(seen.linked, 18, 'as many again as are through');
+  const same = kind(99); scene.add(thing(same, 1), thing(same, 2), thing(kind(98), 0, 1)); for (let i = 0; i < 30 && seen.linked < 22; i++) { make(); await pause(40); } await pause(120);
+  assert.deepEqual([seen.linked, seen.held, seen.drawn, seen.most <= 16], [22, 0, 0, true], 'each once'); make(); await w.end();
+  firstPicture(w); assert.deepEqual([seen.linked, seen.held], [22, 0], 'asked for in vain: none; missing: none'); assert.ok(seen.drawn >= 23);
 });
 
 void test('only what the first view shows is asked for: not what is beside or behind it, hidden, or a pool without a thing in view; and nothing before the view is known', async (t) => {

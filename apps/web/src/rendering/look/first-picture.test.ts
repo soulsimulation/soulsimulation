@@ -66,7 +66,7 @@ void test('another scene drawn meanwhile waits as ever; drawn through `whole` no
 void test('a picture the first one needs keeps the cover, one it does not need lets it go', () => {
   for (const needed of [true, false]) {
     const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), late = new THREE.Scene(); late.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial())); seen.ready = true; renderer.render(scene, camera); begin(first, renderer);
-    let gone = false; for (let i = 0; i < 9 && !gone; i++) { first.frame(); seen.ready = false; first.whole(() => renderer.render(late, camera), needed); seen.ready = true; first.drawing(scene); renderer.render(scene, camera); first.drawing(null); gone = first.over(); }
+    let gone = false; for (let i = 0; i < 9 && !gone; i++) { seen.ready = false; first.frame(); first.whole(() => renderer.render(late, camera), needed); seen.ready = true; first.drawing(scene); renderer.render(scene, camera); first.drawing(null); gone = first.over(); }
     assert.equal(gone, !needed);
   }
 });
@@ -127,21 +127,28 @@ void test('when the time is up the shadows are there as well before the cover go
   assert.equal(frame(), false); now += 15_100; assert.equal(frame(), false); const last = now; let n = 0; do { now += 50; n++; } while (!frame() && n < 20); assert.ok(n < 20); assert.ok(now - last >= 200 && now - last <= 400, `${now - last}`);
 });
 
-void test('nothing new is begun while the graphics process is still at the last', () => {
-  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, frame = frames(first, renderer, scene, camera); let done = false;
-  for (let i = 0; i < 6; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
-  Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 });
-  begin(first, renderer); frame(); seen.ready = true; frame(); const some = seen.drawn; assert.ok(some > 0); seen.drawn = 0; frame(); assert.equal(seen.drawn, some, 'only what was begun before'); done = true; seen.drawn = 0; frame(); assert.ok(seen.drawn > some); first.stop();
+void test('behind the cover a frame begins with all that are ready, and none is drawn while the graphics process is at them, for as long as the cover may stay', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); t.mock.method(console, 'warn', () => {});
+  for (const answers of [true, false]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, frame = frames(first, renderer, scene, camera); let done = false;
+    for (let i = 0; i < 40; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+    Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 });
+    const had = gl.getProgramParameter as (p: object, what: number) => unknown; let asked = 0, late = 0; gl.getProgramParameter = (p: object, what: number) => { if (what === GL.ACTIVE_UNIFORMS) { asked++; if (seen.drawn) late++; } return had(p, what); };
+    begin(first, renderer); frame(); seen.ready = true; seen.drawn = 0; frame(); assert.ok(seen.drawn >= 40, 'all in one'); assert.ok(asked >= 40 && !late, `${late} of ${asked} asked after a first draw: the page would wait for that`); assert.equal(first.waiting, true, 'and the cover stays until they are done');
+    const rests = () => { first.frame(); return first.rest(); }; now += 14_000; assert.equal(rests(), true, 'four times as long as after the cover'); assert.equal(seen.held, 0);
+    if (answers) done = true; else now += 1100; assert.equal(rests(), false); let n = 0; while (!frame() && n < 9) n++; assert.ok(n < 9, 'then the cover goes'); assert.equal(seen.held, 0); first.detach();
+  }
 });
 
-void test('a page that is slow for itself does not begin with fewer programs in a frame, a driver that is slow does', (t) => {
+void test('after the cover a page that is slow for itself does not begin with fewer programs in a frame, a driver that is slow does', (t) => {
   let now = 1000; t.mock.method(performance, 'now', () => now);
   const run = (page: number, driver: number) => {
-    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, frame = frames(first, renderer, scene, camera), made = new WeakSet<object>(); let until = 0, fresh = 0, most = 0, n = 1;
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, made = new WeakSet<object>(); let until = 0, fresh = 0, most = 0, n = 1;
     for (let i = 0; i < 40; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
     // the driver works on a program in its first draw, on nothing else
     Object.assign(gl, { useProgram: (p: object) => { if (p && !made.has(p)) { made.add(p); fresh++; } }, SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => { until = Math.max(until, now) + fresh * driver; return {}; }, getSyncParameter: () => now >= until ? 3 : 2 });
-    seen.ready = true; begin(first, renderer); for (; n < 400 && !frame(); n++) { most = Math.max(most, fresh); fresh = 0; now += page; } first.detach(); return { n, most };
+    const frame = () => { first.frame(); const whole = first.whole(() => renderer.render(scene, camera)); first.over(); return whole; };
+    seen.ready = true; assert.ok(first.attach(renderer)); for (; n < 400 && !frame(); n++) { most = Math.max(most, fresh); fresh = 0; now += page; } first.detach(); return { n, most };
   };
   const slowPage = run(500, 1), slowDriver = run(20, 100); assert.ok(slowPage.n <= 8, `${slowPage.n} frames`);
   assert.ok(slowDriver.n > 40, `${slowDriver.n} frames`); assert.ok(slowDriver.most <= 10, `${slowDriver.most} at once`);
@@ -151,30 +158,38 @@ void test('a page that is slow for itself does not begin with fewer programs in 
  *  thousand characters; l: one of those that the driver still has from another day. */
 const EDEN = 'ssssssLLLLsLLLLLLLLLsssLLLLLsLLLLLsLLLLLLLsssssss', ALIKE = 'L'.repeat(60), SHORT_BETWEEN = 'L'.repeat(8) + 's'.repeat(12) + 'L'.repeat(30), QUICK_FIRST = 'l'.repeat(6) + 'L'.repeat(30);
 /** A visit with a graphics process that has one line of work: `first` ms for the first draw with a long program, 5 with a short or quick one, `cost` ms for
- *  the scene in every frame. Two frames may wait in it, then the page is held. When the cover went and what was still to be done then, the
- *  longest piece of work, and what the page did. */
+ *  the scene in every frame. Two frames may wait in it, then the page is held. When the cover went and what was still to be done then, for
+ *  how long the page was held at the most, and what it did. */
 function visit(t: TestContext, first: number, cost: number, order: string, page: 'all at once' | 'rests' | 'never answers') {
-  let now = 1000, line = now, cur: object | null = null, longest = 0, frames = 0, rests = 0, drawing = 0; const n = order.length, clock = t.mock.method(performance, 'now', () => now), made = new WeakSet<object>(), ends: number[] = [];
+  let now = 1000, line = now, cur: object | null = null, held = 0, frames = 0, rests = 0, drawing = 0; const n = order.length, clock = t.mock.method(performance, 'now', () => now), made = new WeakSet<object>(), ends: number[] = [];
   const { seen, renderer } = canvas(), scene = new THREE.Scene(), { camera } = world(), picture = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>; seen.ready = true;
   const work = () => { seen.drawn++; line = Math.max(line, now) + cost / n; if (!cur || made.has(cur)) return; made.add(cur); if (order[drawing] === 'L') line += first; else line += 5; };
   Object.assign(gl, { useProgram: (p: object) => { cur = p; }, drawElements: work, SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({ at: line }), getSyncParameter: (f: { at: number }) => page !== 'never answers' && now >= f.at ? 3 : 2 });
   for (let i = 0; i < n; i++) { const m = order[i] !== 's' ? new THREE.MeshPhongMaterial() : new THREE.ShaderMaterial(), o = new THREE.Mesh(new THREE.BoxGeometry(), m); m.defines = { A: i }; o.renderOrder = i; o.onBeforeRender = () => { drawing = i; }; scene.add(o); }
-  const draw = () => { while (ends.length >= 2) now = Math.max(now, ends.shift()!); const from = Math.max(line, now); renderer.render(scene, camera); now += 5; ends.push(line); longest = Math.max(longest, line - from); frames++; };
+  const draw = () => { const from = now; while (ends.length >= 2) now = Math.max(now, ends.shift()!); held = Math.max(held, now - from); renderer.render(scene, camera); now += 5; ends.push(line); frames++; };
   if (page === 'all at once') { draw(); now = line; } else { begin(picture, renderer); for (let i = 0; picture.waiting && i < 9000; i++) { now += 16; picture.frame(); if (picture.rest()) { rests++; continue; } picture.drawing(scene); draw(); picture.over(); } }
-  const after = [picture.waiting, picture.rest()]; picture.detach(); clock.mock.restore(); return { cover: now - 1000, left: Math.max(0, line - now), longest, frames, rests, after };
+  const after = [picture.waiting, picture.rest()]; picture.detach(); clock.mock.restore(); return { cover: now - 1000, left: Math.max(0, line - now), held, frames, rests, after };
 }
-void test('behind the cover a weak card opens hardly later than with everything at once, no frame begins much more than a second of work, and when the cover goes nothing is left but that frame itself', (t) => {
+void test('behind the cover a weak card opens hardly later than with everything at once, the page is held for no longer than a frame of the scene, and when the cover goes nothing is left but that frame itself', (t) => {
   t.mock.method(console, 'warn', () => {});
   for (const [name, first, cost, later] of [['a good card', 80, 10, 300], ['a small laptop', 100, 120, 700], ['a weak card', 100, 400, 1600], ['none', 20, 700, 3000]] as const) for (const [kind, order] of Object.entries({ EDEN, ALIKE, SHORT_BETWEEN, QUICK_FIRST })) {
-    const least = visit(t, first, cost, order, 'all at once').cover, { cover, left, longest, rests, after } = visit(t, first, cost, order, 'rests'), what = `${name}, ${kind}`;
+    const least = visit(t, first, cost, order, 'all at once').cover, { cover, left, held, rests, after } = visit(t, first, cost, order, 'rests'), what = `${name}, ${kind}`;
     assert.ok(cover <= least + later, `${what}: ${cover} ms, ${least} at once`); assert.ok(left <= cost + 10, `${what}: ${left} ms still to do when the cover goes`);
-    assert.ok(longest <= 1500 + cost, `${what}: ${longest} ms in one piece`); assert.ok(rests > 0, what); assert.deepEqual(after, [false, false], 'and then every frame is drawn');
+    assert.ok(held <= cost + 10, `${what}: held for ${held} ms`); assert.ok(rests > 0, what); assert.deepEqual(after, [false, false], 'and then every frame is drawn');
   }
 });
 
-void test('a graphics process that never says it is through: the frames are drawn all the same after three seconds, and the cover goes when the time is up', (t) => {
+void test('a graphics process that never says it is through: the frames are drawn all the same when the time is up, and the cover goes', (t) => {
   const told = t.mock.method(console, 'warn', () => {}), { cover, frames, rests, after } = visit(t, 1, 1, 'L'.repeat(90), 'never answers');
-  assert.ok(cover <= 19_000, `${cover} ms`); assert.ok(frames >= 5 && rests > 9 * frames, `${frames} drawn, ${rests} not`); assert.deepEqual(after, [false, false]); assert.equal(told.mock.calls.length, 1);
+  assert.ok(cover <= 19_000, `${cover} ms`); assert.ok(frames >= 2 && rests > 9 * frames, `${frames} drawn, ${rests} not`); assert.deepEqual(after, [false, false]); assert.equal(told.mock.calls.length, 0, 'nothing was missing');
+});
+
+void test('after the cover a graphics process that never says it is through is waited for no longer than three seconds, then the next are begun', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); const { seen, renderer } = canvas(), { camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, many = new THREE.Scene();
+  Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => 2 }); seen.ready = true; assert.ok(first.attach(renderer));
+  for (let i = 0; i < 12; i++) { const m = new THREE.MeshPhongMaterial(); m.defines = { A: i }; many.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
+  const begun = () => { seen.drawn = 0; first.frame(); first.whole(() => renderer.render(many, camera)); first.over(); return seen.drawn; };
+  let n = 0; while (!begun() && n < 9) n++; assert.ok(n < 9); now += 2900; assert.equal(begun(), 0, 'still waited for'); now += 200; assert.ok(begun() > 0); first.detach();
 });
 
 void test('what is drawn once and kept is drawn again until nothing was left out of it, and only then is it said to be there', () => {
@@ -333,7 +348,7 @@ void test('the page asks the look whether a frame is to be drawn: not while the 
 void test('what was refused in a frame that was not drawn does not hold the cover in the next one', () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>; let done = true; seen.ready = true;
   Object.assign(gl, { SYNC_STATUS: 1, UNSIGNALED: 2, fenceSync: () => ({}), getSyncParameter: () => done ? 3 : 2 });
-  const draw = () => { first.drawing(scene); renderer.render(scene, camera); return first.over(); }; begin(first, renderer); first.frame(); assert.equal(draw(), false, 'all of it is begun, and the card still has to do it'); done = false;
+  const draw = () => { first.drawing(scene); renderer.render(scene, camera); return first.over(); }; begin(first, renderer); first.frame(); assert.equal(draw(), false, 'all of it is asked for'); first.frame(); assert.equal(draw(), false, 'all of it is begun, and the card still has to do it'); done = false;
   for (let i = 0; i < 3; i++) { first.frame(); assert.equal(first.whole(() => {}, true), false, 'a picture the first one needs'); assert.equal(first.rest(), true); }
   done = true; first.frame(); assert.equal(first.whole(() => {}, true), true); assert.equal(first.rest(), false); assert.equal(draw(), true, 'all of it is there'); first.detach();
 });
