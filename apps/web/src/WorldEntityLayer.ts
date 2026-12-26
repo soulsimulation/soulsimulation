@@ -128,6 +128,8 @@ let farGround: typeof import('./FarGround.ts') | null = null;
 const EVERY = { has: () => true };
 /** So long a real square waits for its neighbour where something lies on both; after that it is shown alone. */
 const TOGETHER_MS = 2000;
+/** Real ground so near the camera waits for nothing: it is shown as soon as it is made, and what lies on it changes in that frame. */
+const NEAR_M = 100;
 const squareOf = (tile: string) => tile.split(',').map((v) => Math.floor(Number(v) / SECTOR_TILES)).join(',');
 /** How long the first picture waits for the full ground near its camera; what is late is drawn simply until it comes. */
 const LAND_FIRST_MS = 1500;
@@ -297,22 +299,23 @@ export class WorldEntityLayer {
     const made = this.groundMade, wanted = far.wanted(this.streamEye, this.perM, made.size ? { has: (k) => this.sectors.has(k) || made.has(k) } : this.sectors), want = new Set(wanted);
     for (const key of [...this.sectors.keys()]) if (!want.has(key)) { this.dropSector(key); this.streamStats.sectorsDropped++; }
     for (const key of [...made.keys()]) if (!want.has(key)) this.dropMade(key);
-    if (made.size && performance.now() - this.madeSince > TOGETHER_MS) { this.showMade(); return; }   // however long the next one takes
-    let w = this.groundWork;
-    if (w && !want.has(w.key)) { this.dropGroundWork(); w = null; }
+    if (made.size && (performance.now() - this.madeSince > TOGETHER_MS || [...made.keys()].some((k) => this.underEye(k)))) { this.showMade(); return; }   // however long the next one takes
+    const here = wanted.find((k) => !this.sectors.has(k) && (!this.land || this.land.held(k)) && this.underEye(k)); let w = this.groundWork;
+    if (w && (!want.has(w.key) || here && !this.underEye(w.key))) { this.dropWork(); w = null; }
     if (!w) {
-      const next = made.size ? this.alsoUnder(wanted) : undefined; if (made.size && !next) { this.showMade(); return; }
+      const next = here ?? (made.size ? this.alsoUnder(wanted) : undefined); if (made.size && !next) { this.showMade(); return; }
       const key = next ?? wanted.find((k) => !this.sectors.has(k) && (!this.land || this.land.held(k))); if (!key) { if (this.ahead.size) this.dropAhead(); far.sharpen(this.streamEye, this.farColours()); return; } // all there: a square's finer colours
       const [sx, sz] = key.split(',').map(Number), work: NonNullable<typeof this.groundWork> = { key, mesh: null, ready: false, steps: this.sectorMeshSteps(sx, sz, this.tileRange(), true, TERRAIN_STEP, false, () => { work.ready = true; }) };
       w = this.groundWork = work;
     }
     while (!w.mesh && performance.now() < until) { const r = w.steps.next(); if (r.done) w.mesh = r.value; }
     // what lies on the square is laid on its real ground beside what is seen, a few ms a frame; both change in one frame
-    const lies = !!w.mesh && !!this.land?.rough(w.key);
-    if (lies && !w.laid) { w.lay ??= this.layAhead(w.key); while (!w.laid && performance.now() < until) w.laid = !!w.lay.next().done; if (!w.laid) return; }
+    const near = this.underEye(w.key), lies = !!w.mesh && !!this.land?.rough(w.key);
+    if (lies && !w.laid && !(near && w.ready)) { w.lay ??= this.layAhead(w.key); while (!w.laid && performance.now() < until) w.laid = !!w.lay.next().done; if (!w.laid && !near) return; }
     // a worker finishes its colours: it takes the simple form's place once it looks as it will stay
     if (w.mesh && !w.ready && performance.now() - (w.made ??= performance.now()) > COLOURS_LATE_MS) (w.mesh.userData.finish as () => void)();   // no answer: the colours it has; the finer ones may still come
     if (!w.mesh || !w.ready) return;
+    if (near) { w.lay?.return(undefined); this.groundWork = null; this.placeSector(w.key, w.mesh); this.streamStats.sectors++; if (lies) this.layNow(w.key); return; }
     if (lies) { const lay = this.layAhead(w.key); if (!lay.next().done) { w.lay = lay; w.laid = false; return; } }   // other tiles under them came meanwhile
     made.set(w.key, w.mesh); this.groundWork = null; if (made.size === 1) this.madeSince = performance.now();
     // a road over two squares lies on the real ground of both: they are shown together, or it would hang over the second one
@@ -321,10 +324,16 @@ export class WorldEntityLayer {
   /** Real squares that wait for the one beside them (`alsoUnder`). */
   private readonly groundMade = new Map<string, THREE.Mesh>(); private madeSince = 0;
   private showMade() {
-    const shown = new Set(this.groundMade.keys()); for (const [key, mesh] of this.groundMade) { this.placeSector(key, mesh); this.streamStats.sectors++; } this.groundMade.clear();
-    // what lies only on the square still under way waits for it
-    const later = [...this.ahead].filter(([, p]) => !this.squaresUnder(p.e, p.builder)?.some((k) => shown.has(k))); for (const [id] of later) this.ahead.delete(id);
+    const now = new Set(this.groundMade.keys()); for (const [key, mesh] of this.groundMade) { this.placeSector(key, mesh); this.streamStats.sectors++; } this.groundMade.clear();
+    // what lies only on a square still under way waits for that one
+    const later = [...this.ahead].filter(([, p]) => !this.squaresUnder(p.e, p.builder)?.some((k) => now.has(k))); for (const [id] of later) this.ahead.delete(id);
     if (this.ahead.size) { this.settle(null); this.dropAhead(); } for (const [id, p] of later) this.ahead.set(id, p);
+  }
+  private underEye(key: string): boolean { const { blocks: b } = this.far!, [x, z] = key.split(',').map(Number), e = this.streamEye; return this.far!.distance((z - b.z) * b.nx + x - b.x, e.x, e.y, e.z) <= NEAR_M; }
+  /** The square was shown this moment: what lies on it, and not right yet, is laid on it at once. */
+  private layNow(square: string) {
+    const tiles = new Set(this.sectorTiles(square).map(([x, z]) => `${x},${z}`)), m = this.model!;
+    for (const e of [...m.entities.values()]) { const had = e.in.parent === 'world' ? this.drawn.get(e.id) : undefined, def = had?.world && this.reaches(e, tiles) ? m.resolvedDef(e.def) : undefined, builder = def && this.builderFor(e, def); if (builder && !this.rightHere(had!.obj.userData.laidOn, e, builder)) this.draw(e, false, true); }
   }
   private dropMade(key: string) { const mesh = this.groundMade.get(key); if (mesh) { disposeSector(mesh); this.groundMade.delete(key); } }
   /** The nearest square whose tiles are here, not made yet, on which something lies that was laid for the squares made. */
@@ -340,7 +349,7 @@ export class WorldEntityLayer {
     for (const e of [...m.entities.values()]) {
       if (e.in.parent !== 'world' || !this.drawn.get(e.id)?.world || m.entities.get(e.id) !== e || !this.reaches(e, tiles)) continue;
       const def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def); if (!def || !builder) continue;
-      const on = this.laidOn(e, builder), had = this.ahead.get(e.id); if (this.drawn.get(e.id)!.obj.userData.laidOn === on || had?.e === e && had.laidOn === on) continue;   // it lies on this ground already
+      const had = this.ahead.get(e.id); if (this.rightHere(this.drawn.get(e.id)!.obj.userData.laidOn, e, builder, square) || had?.e === e && this.rightHere(had.laidOn, e, builder, square)) continue;   // it lies on this ground already
       const p = this.partOf(e, def, builder); if (!p) continue;
       try { p.obj = p.steps ? yield* p.steps : builder.build(p.ctx); } catch (error) { p.error = error ?? Error('build failed'); }
       p.done = true; if (had) dropPart(had); this.ahead.set(e.id, p); yield;
@@ -360,6 +369,13 @@ export class WorldEntityLayer {
     for (const k of squares) { const what = land.held(k) ? 'square' : 'sheet'; on += ` ${what[1]}${this.landCame.get(`${what} ${k}`) ?? 0}`; }
     return on;
   }
+  /** Whether a picture laid on `was` lies right wherever real ground is seen or about to be: on the squares shown, made and `making`. */
+  private rightHere(was: string | undefined, e: Entity, builder: MeshBuilder, making?: string): boolean {
+    const on = this.laidOn(e, builder); if (was === undefined || on === undefined) return false; if (was === on) return true;
+    const squares = this.squaresUnder(e, builder); if (!squares) return false;
+    const a = was.split(' '), b = on.split(' '), head = b.length - squares.length; if (a.length !== b.length) return false;
+    return b.every((v, i) => a[i] === v || i >= head && squares[i - head] !== making && !this.sectors.has(squares[i - head]) && !this.groundMade.has(squares[i - head]));
+  }
   /** The squares whose ground a thing's picture is laid on; null: it reads none. */
   private squaresUnder(e: Entity, builder: MeshBuilder): string[] | null {
     const b = shapeBounds(e), side = SECTOR_TILES * TILE_M, [x0, z0, x1, z1] = this.model!.ground().extent, end = (v: number) => Math.ceil(v / side) - 1, out: string[] = [];
@@ -373,7 +389,7 @@ export class WorldEntityLayer {
     if (this.land) this.land.on = null; this.land = land; this.landChanged.clear(); this.landCame.clear(); this.lands++; if (!land) return;
     // a square that is not drawn from its tiles yet is made by groundStep; one it is making is begun again, not finished from two grounds
     land.on = (tiles, what) => {
-      for (const square of new Set([...tiles].map(squareOf))) { const k = `${what} ${square}`; this.landCame.set(k, (this.landCame.get(k) ?? 0) + 1); if (this.groundWork?.key === square) this.dropGroundWork(); this.dropMade(square); }
+      for (const square of new Set([...tiles].map(squareOf))) { const k = `${what} ${square}`; this.landCame.set(k, (this.landCame.get(k) ?? 0) + 1); if (this.groundWork?.key === square) this.dropWork(); this.dropMade(square); }
       for (const k of tiles) if (what === 'sheet' || this.sectors.has(squareOf(k))) this.landChanged.add(k);
     };
   }
@@ -1880,7 +1896,7 @@ export class WorldEntityLayer {
       const m = this.model; void loadFarGround().then((got) => { if (got && m && this.model === m && !this.far && !this.building) this.rebuildTerrain(); });
       return null;
     }
-    if (!onlyTiles) this.dropGroundWork(); else for (const k of new Set([...onlyTiles].map(squareOf))) { if (this.groundWork?.key === k) this.dropGroundWork(); this.dropMade(k); } // begun on the old ground
+    if (!onlyTiles) this.dropGroundWork(); else for (const k of new Set([...onlyTiles].map(squareOf))) { if (this.groundWork?.key === k) this.dropWork(); this.dropMade(k); } // begun on the old ground
     const m = this.model!, now = blocksOf(m.ground().extent), had = this.far?.blocks;
     // the same tiles too: land that a creator adds within the outermost squares is not in what was made without it
     const same = !!had && had.x === now.x && had.z === now.z && had.nx === now.nx && had.nz === now.nz && String(this.far!.tiles) === String(this.tileRange());
@@ -1896,7 +1912,8 @@ export class WorldEntityLayer {
     if (groundRealismFor(palette)) applyWorldRealism(far.mesh, { classify: () => 'ground' });
     return new Set(from.flatMap(([x, y, z]) => far.wanted({ x, y, z }, this.perM, this.sectors)).filter((k) => !this.land || this.land.held(k)));
   }
-  private dropGroundWork() { this.groundWork?.lay?.return(undefined); this.dropAhead(); for (const k of [...this.groundMade.keys()]) this.dropMade(k); if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; }
+  private dropGroundWork() { this.dropWork(); this.dropAhead(); for (const k of [...this.groundMade.keys()]) this.dropMade(k); }
+  private dropWork() { this.groundWork?.lay?.return(undefined); if (this.groundWork?.mesh) disposeSector(this.groundWork.mesh); this.groundWork = null; }
   private dropFar() { this.dropGroundWork(); if (!this.far) return; this.terrainGroup.remove(this.far.mesh); this.far.dispose(); this.far = null; this.viewEnd = 0; }
   private dropSector(key: string) { const mesh = this.sectors.get(key); if (!mesh) return; this.far?.hide(key, false); this.terrainGroup.remove(mesh); disposeSector(mesh); this.sectors.delete(key); this.coarse.delete(key); }
   /** A sector inside the ground's extent (t4-phone-new: the fill draws the ones the arrival skipped). */
@@ -2317,7 +2334,7 @@ export class WorldEntityLayer {
     const builder = this.builderFor(e, def);
     if (!builder) return null;
     // #7047: a picture built in parts between tasks (partsReady) is taken as it was finished
-    const fits = (q: Part | null | undefined): q is Part => !!q?.done && q.m === this.model && q.e === e, ahead = this.ahead.get(e.id), p = fits(ahead) && ahead.laidOn === this.laidOn(e, builder) ? ahead : fits(this.parts) ? this.parts : this.streamParts;
+    const fits = (q: Part | null | undefined): q is Part => !!q?.done && q.m === this.model && q.e === e, ahead = this.ahead.get(e.id), p = fits(ahead) && (ahead.laidOn === this.laidOn(e, builder) || this.rightHere(ahead.laidOn, e, builder)) ? ahead : fits(this.parts) ? this.parts : this.streamParts;
     let made: { obj: THREE.Object3D | null; error?: unknown } | null = null, ctx: MeshCtx;
     this.builtLaidOn = this.laidOn(e, builder);
     if (fits(p)) { if (p === ahead) this.ahead.delete(e.id); else if (p === this.parts) this.parts = null; else this.streamParts = null; made = p; ctx = p.ctx; this.builtLaidOn = p.laidOn; } else ctx = { ...this.ctxFor(e, def), ...(preview ? { preview } : {}) };
@@ -2355,7 +2372,7 @@ export class WorldEntityLayer {
     const m = this.model!, def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def);
     if (!def || !builder?.buildSteps) return true;
     let p = this[at];
-    if (!p || p.m !== m || p.e !== e || p.laidOn !== this.laidOn(e, builder)) { this.dropParts(at); p = this[at] = this.partOf(e, def, builder); if (!p) return true; }
+    if (!p || p.m !== m || p.e !== e || p.laidOn !== this.laidOn(e, builder) && !this.rightHere(p.laidOn, e, builder)) { this.dropParts(at); p = this[at] = this.partOf(e, def, builder); if (!p) return true; }
     if (p.done) return true;
     try { for (;;) { const step = p.steps!.next(); if (step.done) { p.done = true; p.obj = step.value; return true; } if (performance.now() >= until) return false; } }
     catch (error) { p.done = true; p.error = error ?? Error('build failed'); return true; }

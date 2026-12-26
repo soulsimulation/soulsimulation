@@ -16,13 +16,13 @@ type Inner = { model: WorldModel; seq: number; far: FarGround | null; sectors: M
   rebuildTerrain(only?: Set<string>): void; dropFar(): void; landFrom(l: SheetGround | null): void; groundOver(l: SheetGround, extent: number[]): void; groundMade?: Map<string, unknown>; draw(e: Entity, ease: boolean, force?: boolean): void; streamStep(): void };
 const M = 1000, ROUGH = ['1,0', '2,0'], FIVE = ['0,0', '1,0', '2,0', '3,0', '4,0'];
 
-/** 3 km of flat sheets; two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
-async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]], more: number[][][] = []) {
+/** 3 km of flat sheets, seen from 200 m beside the field (`at`); two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
+async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]], more: number[][][] = [], at = -200) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts'); await loadFarGround();
   const model = new WorldModel({ constants: { ground: 'land', extent: 3000 }, seed: 'steps' }); model.library = coreLibrary();
   const r = applyBatch(model, { ops: [{ op: 'place', def: kind, name: 'field', shape: { area } }, ...more.map((a, i) => ({ op: 'place', def: kind, name: `more${i}`, shape: { area: a } }))] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result));
-  const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1; layer.streamFrom(new THREE.Vector3(512, 10, 120));
+  const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1; layer.streamFrom(new THREE.Vector3(512, 10, at));
   const sheets = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([x, z]): Sheet & { changed: [number, number][] } => {
     const n = 65 * 65, heights = new Int32Array(n), squares = []; for (let j = 0; j < 65; j++) for (let i = 0; i < 65; i++) if (Math.abs(x * 2048 + i * 32) > 1536 || Math.abs(z * 2048 + j * 32) > 1536) heights[j * 65 + i] = NO_GROUND;
     for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const q = [x * 8 + i, z * 8 + j]; if (q.every((v) => v >= -6 && v < 6)) squares.push({ x: q[0], z: q[1], hash: `h${q}`, bytes: 1, miss: rough.includes(String(q)) ? 900 : 0 }); }
@@ -32,7 +32,7 @@ async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [70
   let ground = groundOf(); const give = (x: number, z: number, mm = 0) => ground.receive({ t: 'square', ground: 'g', x, z, hash: 'h', tiles: Array.from({ length: 16 }, (_, k) => [x * 4 + k % 4, z * 4 + (k >> 2), new Uint8Array(new Int32Array(65 * 65).fill(mm).buffer), new Uint8Array(0)] as Tile) });
   fixTerrain(model.terrain, ground); self.landFrom(ground); self.dropFar(); self.rebuildTerrain();
   const e = model.get('field')!; for (const x of model.entities.values()) self.draw(x, false);
-  let now = 1000; const frame = (x = 512) => { now += 16; layer.streamFrom(new THREE.Vector3(x, 10, 120)); layer.update(0.016, now); };
+  let now = 1000; const frame = (x = 512) => { now += 16; layer.streamFrom(new THREE.Vector3(x, 10, at)); layer.update(0.016, now); };
   /** A new connection: another ground object, with the same squares to come. */
   const again = () => { ground = groundOf(); self.groundOver(ground, [...model.ground().extent]); };
   /** Somebody shapes the ground 2 km away. */
@@ -123,4 +123,23 @@ test('when the wait is over, what lies only on the square still under way stays 
   frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0);
   let apart = 0; await slowly(1, () => { for (let n = 0; n < 9000 && !both(self); n++) { frame(); if (self.sectors.has('1,0') && !self.sectors.has('2,0')) { apart++; const high = only.filter((e) => top(e) > 1).length; assert.equal(high, 0, `frame ${n}: ${high} fields stand 2 m over the ground seen there`); } } });
   assert.ok(apart > 0, 'the time was over before the second was made'); assert.ok(both(self)); for (const e of only) assert.ok(top(e) > 1.5, 'it lies on the real ground at the end'); assert.equal(self.ahead.size, 0); layer.dispose();
+});
+
+/** Every square is rough, three fields span most of them, and the tiles come one square each `every` ms, the nearest first, on a clock that a
+ *  slow machine would see. When each square was shown, in ms after its own tiles. */
+async function arriving(every: number, ms: number, from: [number, number], during: (w: Awaited<ReturnType<typeof world>>, frame: number) => void = () => {}) {
+  const all: string[] = []; for (let x = -6; x < 6; x++) for (let z = -6; z < 6; z++) all.push(`${x},${z}`);
+  const box = (x0: number, z0: number, x1: number, z1: number) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], w = await world('core/lawn@1', all, box(100, -450, 1500, 500), [box(-900, -900, 700, 100), box(-600, -900, 1000, 150)], from[1]);
+  w.frame(from[0]); const list = [...w.asked()], came = new Map<string, number>(), after = new Map<string, number>();
+  await slowly(ms, () => { const t0 = performance.now(); for (let n = 0, i = 0; n < 4000 && after.size < list.length; n++) {
+    while (i < list.length && performance.now() - t0 >= i * every) { const [x, z] = list[i++]; w.give(x, z, 2 * M); came.set(`${x},${z}`, performance.now()); }
+    during(w, n); w.frame(from[0]); for (const k of w.self.sectors.keys()) if (!after.has(k)) after.set(k, performance.now() - (came.get(k) ?? performance.now()));
+  } }); w.layer.dispose(); return { list: list.map(String), after };
+}
+test('while tiles come one after another, the ground under the camera is shown as soon as it is made', async () => {
+  const { list, after } = await arriving(100, 0.25, [512, 120]), [first] = list; assert.ok(['1,0', '2,0'].includes(first)); assert.ok(after.get(first)! < 400, `${after.get(first)} ms after its tiles`);
+  assert.equal(after.size, list.length, 'all came'); 
+});
+test('somebody who shapes the next square again and again does not keep the ground under the camera away', async () => {
+  const { after } = await arriving(100, 1, [560, 120], (w, n) => { if (n % 15 === 14) w.give(3, 0, n % 2 ? M : 2 * M); }); assert.ok(after.get('2,0')! < 1000, `${after.get('2,0')} ms after its tiles`);
 });
