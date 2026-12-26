@@ -2761,6 +2761,13 @@ impl EditQueue {
         Ok(())
     }
 
+    /// The snapshot that a newer one took the place of, to be let go of by the checker's thread (#10541).
+    fn done_with(&self, was: Option<Arc<buildsafe::BodySnapshot>>) {
+        if let Some(was) = was {
+            let _ = self.sent(CheckJob::Spent(vec![Box::new(was)]));
+        }
+    }
+
     /// `job`, which makes the walkers a new map, to the line of those that do (#10418): behind them, or before them when
     /// it had its turn already and is asked `again`. Whether it `ends` something says who goes first ([`Turns`]).
     #[allow(clippy::result_large_err)]
@@ -3042,7 +3049,7 @@ fn values_brought(brought: Option<String>) -> Option<crate::undo::said::Said> {
 }
 
 /// Only creator records affect this projection. Empty activity and release pins are independent.
-fn definition_basis(tree: &replica::tree::Tree) -> Vec<String> {
+pub(crate) fn definition_basis(tree: &replica::tree::Tree) -> Vec<String> {
     use replica::kinds::defined;
     tree.children(tree.root())
         .unwrap_or_default()
@@ -7186,10 +7193,12 @@ impl Clock {
                         maps,
                         places,
                         found,
+                        defined,
                         would,
                     } = k;
                     let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
-                    let rest = (effects, guard, classes, land, souls, maps, places, found);
+                    let held = (guard, classes, land, souls, maps, places);
+                    let rest = (effects, held, found, defined);
                     spent.push(Box::new(rest));
                     if self.asks_in_turn(job, true) {
                         continue;
@@ -7214,11 +7223,12 @@ impl Clock {
                     maps,
                     places,
                     found,
+                    defined,
                     would,
                 } = k;
                 let of = would.of();
-                let (guard, classes, land, maps, places, _) =
-                    held.insert((guard, classes, land, maps, Some(places), would));
+                let over = (guard, classes, land, maps, Some(places), defined, would);
+                let (guard, classes, land, maps, places, defined, _) = held.insert(over);
                 let changes = effects.iter().flat_map(|e| match &e.body {
                     Body::Changes(cs) => cs.as_slice(),
                     _ => &[],
@@ -7272,8 +7282,19 @@ impl Clock {
                         preview
                             .apply(&crate::undo::part_on(live, list.to_vec())?)
                             .map_err(refused)?;
-                        if definition_basis(live.tree()) != definition_basis(preview.tree()) {
-                            let catalog = engine::Physical::current(&self.boot, preview.tree());
+                        let then = definition_basis(preview.tree());
+                        if definition_basis(live.tree()) != then {
+                            // The check's reading of them, where they are the same ones still.
+                            let read = defined.take().filter(|(of, _)| *of == then);
+                            let catalog = read.map_or_else(
+                                || engine::Physical::current(&self.boot, preview.tree()),
+                                |(_, read)| read,
+                            );
+                            debug_assert!(
+                                catalog
+                                    .reads(&engine::Physical::current(&self.boot, preview.tree())),
+                                "the check read the definitions otherwise"
+                            );
                             catalog.preserves(&self.structure)?;
                             catalog
                                 .structure
@@ -13096,8 +13117,10 @@ impl Clock {
         if let (Some(c), Some(b)) = (&self.edits, &self.bodies)
             && c.walkers.asked()
         {
-            c.walkers
+            let was = c
+                .walkers
                 .offer_map(b, self.replica.version(), c.offered.get());
+            c.done_with(was);
         }
     }
 
@@ -13516,9 +13539,10 @@ impl Clock {
                 w.want();
             }
             let tick = u64::try_from(n).unwrap_or(0);
-            w.offer_map(b, self.replica.version(), tick);
+            let was = w.offer_map(b, self.replica.version(), tick);
             if let Some(c) = &self.edits {
                 c.offered.set(tick);
+                c.done_with(was);
             }
         }
         if let Some(job) = next {
