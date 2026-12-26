@@ -21,6 +21,11 @@ const keysOf = v => (isObj(v) ? Object.keys(v).sort() : []);
 const spelled = n => /^[a-z][a-z0-9_]*$/.test(n) && n.length <= L.name;
 /** A name as a refusal shows it: its start, in quotes, with nothing in it but what may stand in a name. */
 const shown = n => `"${[...n].slice(0, L.name).map(c => (/[A-Za-z0-9_:@/.-]/.test(c) ? c : '?')).join('')}"`;
+/** In a key, in place of a hand's numbers: it is at the point of the thing that the step names (#11060). */
+const POINT = 'point';
+const atPoint = key => (Array.isArray(key?.hands) ? key.hands.flatMap((h, j) => (h === POINT ? [j] : [])) : []);
+/** Whether movement `m` goes to a point of the thing. */
+const toPoint = m => Array.isArray(m?.draw?.keys) && m.draw.keys.some(k => atPoint(k).length > 0);
 const known = n => RULES.common.includes(n) || RULES.engine.includes(n);
 
 /** What is wrong with one movement, the first thing, as `path: why`; null when nothing is. */
@@ -69,7 +74,7 @@ function drawingWrong(p, m, us) {
   }
   if (d.loop !== undefined && typeof d.loop !== 'boolean') return `${p}.loop: true or false`;
   if (!(Array.isArray(d.keys) && d.keys.length >= 1 && d.keys.length <= L.keys)) return `${p}.keys: a list of 1 to ${L.keys} keys`;
-  let before, shape;
+  let before, shape, touch; // the hand at the point, and its first and last key there
   for (const [i, key] of d.keys.entries()) {
     const at = `${p}.keys.${i}`;
     if (!isObj(key)) return `${at}: a table`;
@@ -79,12 +84,12 @@ function drawingWrong(p, m, us) {
     if (before !== undefined && (key.at_permille - before) * us < L.key_gap_us * 1000) return `${at}.at_permille: keys stand in order, at least ${L.key_gap_us} microseconds apart`;
     before = key.at_permille;
     const h = key.hands;
-    const triple = x => x === null || (Array.isArray(x) && x.length === 3 && x.every(n => whole(n, [-1_000_000, 1_000_000])));
-    if (!(h === null || (Array.isArray(h) && h.length === 2 && h.every(triple)))) return `${at}.hands: null, or [left, right], each null or [forward, outward, up] in whole millimetres from its shoulder`;
+    const goal = x => x === null || x === POINT || RULES.places.includes(x) || (Array.isArray(x) && x.length === 3 && x.every(n => whole(n, [-1_000_000, 1_000_000])));
+    if (!(h === null || (Array.isArray(h) && h.length === 2 && h.every(goal)))) return `${at}.hands: null, or [left, right], each null, or [forward, outward, up] in whole millimetres from its shoulder, or a place on its own body: ${RULES.places.join(', ')}, or "${POINT}" of the thing`;
     const s = h === null ? '--' : h.map(x => (x === null ? '-' : 'x')).join('');
     if (shape !== undefined && s !== shape) return `${at}.hands: a hand has a place in every key or in none`;
     shape = s;
-    for (const j of [0, 1]) if (h?.[j] && h[j].reduce((a, n) => a + n * n, 0) > L.hand_mm ** 2) return `${at}.hands.${j}: a hand goes at most ${L.hand_mm} mm from its shoulder`;
+    for (const j of [0, 1]) if (Array.isArray(h?.[j]) && h[j].reduce((a, n) => a + n * n, 0) > L.hand_mm ** 2) return `${at}.hands.${j}: a hand goes at most ${L.hand_mm} mm from its shoulder`;
     if (s !== '--' && !claims('manipulator')) return `${at}.hands: it moves a hand, so the movement claims manipulator`;
     if (key.curl_permille !== undefined) {
       const q = key.curl_permille;
@@ -96,8 +101,19 @@ function drawingWrong(p, m, us) {
       if (!whole(key[k], v.range)) return `${at}.${k}: a whole number from ${v.range[0]} to ${v.range[1]}`;
       if (!claims(v.claims)) return `${at}.${k}: it moves the ${v.claims === 'gaze' ? 'head' : 'body'}, so the movement claims ${v.claims}`;
     }
+    for (const hand of atPoint(key)) {
+      if (touch && !(touch[0] === hand && touch[2] + 1 === i)) return `${at}.hands: one hand goes to the point, once: the keys that say "${POINT}" are next to each other, for the same hand`;
+      touch = [hand, touch?.[1] ?? i, i];
+    }
   }
   if (d.loop === true && d.keys.length > 1 && (d.keys[0].at_permille + 1000 - before) * us < L.key_gap_us * 1000) return `${p}.keys: in a loop the last key is at least ${L.key_gap_us} microseconds before the first comes round again`;
+  if (touch) {
+    const [, from, to] = touch, start = m.phases.start_up_us, said = d.keys[from].at_permille;
+    if (m.effector !== 'hand') return `${p}.keys.${from}.hands: a movement to a point reaches with the hand: "effector": "hand"`;
+    if (d.loop === true) return `${p}.loop: a movement to a point goes there once; write the step again for each time`;
+    if (from === 0 || to + 1 === d.keys.length) return `${p}.keys: the hand comes to the point from a key before it and goes on to one after it`;
+    if (Math.abs(said * us - start * 1000) * 2 > us) return `${p}.keys.${from}.at_permille: the hand is at the point when start_up_us ends, at ${Math.floor((start * 2000 + us) / (us * 2))}, not at ${said}`;
+  }
   return null;
 }
 
@@ -118,16 +134,20 @@ export function nearest(n, own) {
   return [...new Set([...own, ...RULES.common])].map(x => [apart(cut, x), x]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, 3).map(x => x[1]);
 }
 
-/** Every place of an entry that names a movement, in the order the world asks them: `[path, name, step or role, is a role]`. */
+/** Every place of an entry that names a movement, in the order the world asks them: `[path, name, step or role, is a role,
+ *  what the act takes]`. */
 function* namings(entry) {
   for (const f of keysOf(entry.forms)) {
     const form = entry.forms[f];
     if (!isObj(form)) continue;
     const parts = [[`forms.${f}`, form.steps], ...(Array.isArray(form.stages) ? form.stages : []).map((s, i) => [`forms.${f}.stages.${i}`, s?.steps])];
-    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}`, s.move, s, false];
+    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}`, s.move, s, false, form.takes];
   }
   for (const r of keysOf(entry.roles)) if (isObj(entry.roles[r]) && entry.roles[r].move !== undefined) yield [`roles.${r}`, entry.roles[r].move, entry.roles[r], true];
 }
+
+/** Whether a step's `at` is a place of the kind's own thing (#11060): a name, or an argument that chooses among them. */
+const ownPlace = (at, takes) => !isObj(at) || at.arg === undefined || (typeof at.arg === 'string' && isObj(takes) && Object.hasOwn(takes, at.arg) && ['part', 'field'].includes(takes[at.arg]?.type));
 
 /** What is wrong with an entry's own movements and with every movement it names, the first thing as `path: why`, or null. */
 export function ownMovesWrong(entry) {
@@ -136,7 +156,7 @@ export function ownMovesWrong(entry) {
   if (table !== undefined && !(isObj(table) && keysOf(table).length >= 1 && keysOf(table).length <= L.moves)) return `moves: a table of 1 to ${L.moves} movements`;
   if (table !== undefined && typeof entry.kind === 'string' && [...entry.kind].length > L.kind) return `kind: a kind with movements of its own has a name of at most ${L.kind} letters`;
   for (const n of keysOf(table)) { const why = movementWrong(n, table[n]); if (why) return why; }
-  for (const [p, n, s, role] of namings(entry)) {
+  for (const [p, n, s, role, takes] of namings(entry)) {
     if (typeof n !== 'string') return `${p}.move: names a movement`;
     if (n.includes(':')) {
       if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${p}.move: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;
@@ -145,9 +165,15 @@ export function ownMovesWrong(entry) {
       if (known(n)) continue;
       return `${p}.move: there is no movement ${shown(n)}; nearest: ${nearest(n, keysOf(table)).join(', ')}`;
     }
+    const goes = isObj(table) && Object.hasOwn(table, n) && toPoint(table[n]);
+    if (role && goes) return `${p}.move: this movement goes to a point, and only a step names one, with "at"`;
     if (role) continue;
     if (s.step !== 'move') return `${p}.move: only a move step is made with a movement of a world's own`;
-    if (s.at !== undefined) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, or make a common one there (touch, press, stroke)`;
+    if (goes && s.at === undefined) return `${p}.at: this movement goes to a point of the thing: name it`;
+    // A repeated step is one long record, over which the page lays the keys once: the hand would miss the contact.
+    if (goes && s.for_s !== undefined) return `${p}.for_s: a movement to a point goes there once; write the step again for each time`;
+    if (goes && !ownPlace(s.at, takes)) return `${p}.at: this movement goes to a point of the kind's own thing: name one, or take an argument of type part or field`;
+    if (s.at !== undefined && !goes) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, say "point" in its keys, or make a common one there (touch, press, stroke)`;
   }
   return null;
 }
