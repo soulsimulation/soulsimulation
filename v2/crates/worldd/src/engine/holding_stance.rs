@@ -691,8 +691,7 @@ impl Engine {
             {
                 continue;
             }
-            let Some((mut side, best)) =
-                self.incoming(live, (activity, h.load), ground, fresh)
+            let Some((mut side, best)) = self.incoming(live, (activity, h.load), ground, fresh)
             else {
                 continue;
             };

@@ -103,15 +103,17 @@ struct Down {
     read: Reader,
 }
 
+/// Where the part of a place lay before, mm from the site, and its turn; none for a part that nobody carries.
+type Lay<'a> = &'a dyn Fn(&str) -> Option<(i64, i64, i64)>;
+
 /// The first `set` places of the entry `file` (one of the content's constructions, or one of `more`) filled by the
-/// creator, and a take-apart of it joined by `souls` Souls. `lay`: where the part of a place lay before, mm from the
-/// site, and its turn; none for a part that nobody carries. `up`: the place whose floor all of them stand on as they
+/// creator, and a take-apart of it joined by `souls` Souls. `up`: the place whose floor all of them stand on as they
 /// join.
 fn set_up(
     tag: &str,
     (file, more): (&str, &[(&str, String)]),
     (set, souls, up): (usize, u64, Option<&str>),
-    lay: &dyn Fn(&str) -> Option<(i64, i64, i64)>,
+    lay: Lay<'_>,
 ) -> Down {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
