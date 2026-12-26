@@ -33,7 +33,8 @@ const IN_STAGES: &str = r#"{ "who": "anyone", "starts": "act", "takes": { "at": 
     { "steps": [{ "step": "walk_to", "point": "front" }], "effects": PRESSED },
     { "steps": [{ "step": "walk_to", "point": { "arg": "at" } }], "effects": POURED }] }"#;
 /// The same act as a slip has it.
-const SLIPPED: &str = r#"{ "who": "anyone", "starts": "act", "stepps": [{ "step": "walk_to", "point": "front" }] }"#;
+const SLIPPED: &str =
+    r#"{ "who": "anyone", "starts": "act", "stepps": [{ "step": "walk_to", "point": "front" }] }"#;
 
 fn field(r: &Room, thing: &str, field: u64) -> Option<Value> {
     let copy = served_copy(&r.w).0;
@@ -51,7 +52,11 @@ async fn i11112_an_act_in_stages_does_them_with_its_argument() {
     );
     let mut r = room_of(
         "staged-arg",
-        &[("press", press_.as_str()), ("slip", slip.as_str()), ("jar", jar.as_str())],
+        &[
+            ("press", press_.as_str()),
+            ("slip", slip.as_str()),
+            ("jar", jar.as_str()),
+        ],
         &[
             ("press", "test:press", At::Ground(-30, 27)),
             ("jar", "test:jar", At::Ground(-24, 27)),
@@ -61,11 +66,14 @@ async fn i11112_an_act_in_stages_does_them_with_its_argument() {
     .await;
     let began = r.feet(0);
     r.done(0, "test:work", "press", &[("at", "jar")]);
-    let yes = Some(Value::Bool(true));
+    let yes = Some(Value::Uint(1));
     assert_eq!(field(&r, "press", PRESSED), yes, "the first stage's effect");
     assert_eq!(field(&r, "press", POURED), yes, "the last stage's effect");
     assert!(
-        matches!(field(&r, "press", DONE), None | Some(Value::Uint(0) | Value::Int(0))),
+        matches!(
+            field(&r, "press", DONE),
+            None | Some(Value::Uint(0))
+        ),
         "all its stages are done: {:?}",
         field(&r, "press", DONE)
     );
@@ -90,9 +98,18 @@ async fn i11112_an_act_in_stages_does_them_with_its_argument() {
 async fn i11112_an_act_that_would_do_nothing_is_refused_as_its_kind_is_defined() {
     let mut r = room_of("no-act", &[], &[]).await;
     for (act, says) in [
-        (SLIPPED, r#"forms.work.stepps: this world does not know the word "stepps"; did you mean "steps"?"#),
-        (r#"{ "who": "anyone", "takes": { "at": { "type": "thing" } }, "efects": POURED }"#, r#"did you mean "effects"?"#),
-        (r#"{ "who": "anyone", "steps": [], "effects": [] }"#, "forms.work: this act would do nothing"),
+        (
+            SLIPPED,
+            r#"forms.work.stepps: this world does not know the word "stepps"; did you mean "steps"?"#,
+        ),
+        (
+            r#"{ "who": "anyone", "takes": { "at": { "type": "thing" } }, "efects": POURED }"#,
+            r#"did you mean "effects"?"#,
+        ),
+        (
+            r#"{ "who": "anyone", "steps": [], "effects": [] }"#,
+            "forms.work: this act would do nothing",
+        ),
         (
             r#"{ "who": "anyone", "stage": "done", "stages": [{ "steps": [{ "step": "walk_to", "point": "nowhere" }] }] }"#,
             "work: point-unknown",

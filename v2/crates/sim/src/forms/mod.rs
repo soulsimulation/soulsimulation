@@ -656,10 +656,7 @@ pub fn bind_stages_with(
             let one = J::Obj(vec![
                 ("points".into(), part("points")),
                 ("state".into(), part("state")),
-                (
-                    "forms".into(),
-                    J::Obj(vec![(form.to_owned(), J::Obj(own))]),
-                ),
+                ("forms".into(), J::Obj(vec![(form.to_owned(), J::Obj(own))])),
             ]);
             let effects = form_runner::bind_effects_args(&one, form, args)?;
             // A stage commits its sets with the stage field in one entry; F4's amounts, takes and puts are not

@@ -2220,7 +2220,7 @@ mod tests {
         let sent = |form: &str, arg: &str| {
             format!(
                 r#"{{"format": "souls-entry/1", "kind": "yard:glow", "owner": "thing",
-                    "forms": {{"{form}": {{"who": "anyone", "starts": "act", "effects": [],
+                    "forms": {{"{form}": {{"who": "anyone", "starts": "act", "steps": [{{"step": "wait", "us": 1}}],
                         "takes": {{"{arg}": {{"type": "value", "of": ["low", "high"]}}}}}}}}}}"#
             )
         };
