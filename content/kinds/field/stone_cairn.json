@@ -567,7 +567,7 @@
         "do": "slide",
         "axis": "y",
         "at": {
-          "loose": 0,
+          "loose": -140,
           "flat": 0,
           "upright": 180
         }
@@ -631,7 +631,7 @@
         "do": "slide",
         "axis": "y",
         "at": {
-          "loose": 0,
+          "loose": -140,
           "flat": 0,
           "upright": 180
         }
@@ -642,7 +642,7 @@
         "do": "slide",
         "axis": "y",
         "at": {
-          "loose": 0,
+          "loose": -115,
           "flat": 0,
           "upright": 147
         }

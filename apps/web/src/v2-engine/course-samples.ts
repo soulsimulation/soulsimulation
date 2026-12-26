@@ -168,3 +168,19 @@ export function facingAt(flat: readonly number[] | undefined, t: number): number
 /** #4932: where a thing whose course has ended was until its last posted place, played out before it is drawn where it
  *  was put down (the page draws a little behind the records); null after that. */
 export const lastWay = (flat: readonly number[] | undefined, t: number) => (flat && t < flat[flat.length - 4] ? placeAt(flat, t) : null);
+
+/** Two posted places this close, µm, are one: the thing stands. */
+const STANDS_UM = 5_000;
+/** #11068: when the thing whose places are `flat` set out on the way it goes at world time `t` and, if it stands at `t`, when it
+ *  stopped (world µs, to a place's tenth of a second); null where it has not gone in them. `from` 0: it went before the first. */
+export function goesAt(flat: readonly number[] | undefined, t: number): { from: number; to?: number } | null {
+  if (!flat) return null;
+  const goes = (i: number) => i > 0 && Math.hypot(flat[i * 4 + 1] - flat[i * 4 - 3], flat[i * 4 + 2] - flat[i * 4 - 2], flat[i * 4 + 3] - flat[i * 4 - 1]) > STANDS_UM;
+  let i = flat.length / 4 - 1;
+  while (i > 0 && flat[(i - 1) * 4] > t) i--;   // the step that holds t, or the last before it
+  const past = flat[i * 4] < t; let end = i;
+  if (past || !goes(i)) { while (end > 0 && !goes(end)) end--; if (!end) return null; }
+  let first = end; while (goes(first - 1)) first--;
+  const from = first === 1 ? 0 : flat[(first - 1) * 4];
+  return past || end < i ? { from, to: flat[end * 4] } : { from };
+}
