@@ -37,12 +37,23 @@ impl Folder {
     /// A start of the world on this folder, its catalogue `catalogue`. Ada's client goes on after `sent` acts: on
     /// another computer it knows nothing else of what was before.
     fn start(&self, tag: &str, catalogue: Catalogue, sent: u64) -> (Run, Client, Client) {
+        self.start_at(open_ground(), tag, catalogue, sent)
+    }
+
+    /// The same, with Souls arriving at `arrival`.
+    fn start_at(
+        &self,
+        arrival: Vec3,
+        tag: &str,
+        catalogue: Catalogue,
+        sent: u64,
+    ) -> (Run, Client, Client) {
         let wearing = Wearing {
             catalogue,
             born: BTreeMap::new(),
             looks: BTreeMap::new(),
         };
-        let (mut cfg, started) = config(wearing, open_ground(), false);
+        let (mut cfg, started) = config(wearing, arrival, false);
         cfg.text = Some(self.text());
         let (run, mut a, b) = serve_config(tag, (cfg, started), ada(), self.log.clone());
         a.2 = sent;
@@ -171,6 +182,66 @@ fn it_comes_back_in_its_body_and_the_recorded_join_births_the_same_one() {
     fresh.stop();
 }
 
+/// The words of a join's receipt that says it is not what the Soul left in ([`worldd::worn::GONE`]).
+fn gone(frame: &[u8]) -> String {
+    let Value::Map(m) = decode(frame).unwrap().value else {
+        panic!("a frame")
+    };
+    let Some(Value::Map(answer)) = m.get(&2) else {
+        panic!("an answer")
+    };
+    assert_eq!(
+        answer.get(&11),
+        Some(&Value::Array(vec![Value::Text(name(worldd::worn::GONE))]))
+    );
+    let Some(Value::Bytes(said)) = answer.get(&8) else {
+        panic!("no words: {answer:?}")
+    };
+    String::from_utf8(said.clone()).unwrap()
+}
+
+/// Where Souls arrive has no room any more for the body it left in, as far as a birth looks: it is born as a new Soul,
+/// and told so. It was refused at every join, for good.
+#[test]
+fn a_body_with_no_room_where_souls_arrive_keeps_nobody_out() {
+    let folder = Folder::new();
+    let (run, mut a, _) = folder.start("back-tight", catalogue(), 0);
+    a.act(JOIN, Some("Ada")).unwrap();
+    a.act(VERB, Some("big-floater")).unwrap();
+    a.act(LEAVE, None).unwrap();
+    let sent = a.2;
+    run.stop();
+    let (run, mut a, mut b) = folder.start_at(LANES, "back-tight-2", catalogue(), sent);
+    let frame = a.sent(JOIN, Some("Ada"));
+    assert_eq!(
+        answer_of(&frame).map(|e| e.len()),
+        Ok(1),
+        "it is in the world"
+    );
+    let said = gone(&frame);
+    println!("{said}");
+    assert!(said.contains("big-floater") && said.contains("no room"));
+    assert_eq!(wears(&run, ada()), (None, None), "born as a new Soul is");
+    b.act(JOIN, Some("Bo")).unwrap();
+    // Named by the join itself such a body is refused, as before: there somebody asked for it now.
+    b.act(LEAVE, None).unwrap();
+    b.2 += 1;
+    let bytes = intent(b.1, b.2, JOIN, Some("Bo"), answers::now() + 60_000_000);
+    let mut join = Intent::read(&bytes).unwrap();
+    join.parameters
+        .insert(JOIN_BODY, Value::Bytes(hash(LARGE).to_vec()));
+    let bytes = encode(&join.to_value()).unwrap();
+    assert_eq!(
+        answer_of(&b.raw(&bytes)),
+        Err("birth-off-surface".to_owned())
+    );
+    // It left as a new Soul is, and comes back so.
+    a.act(LEAVE, None).unwrap();
+    a.act(JOIN, Some("Ada")).unwrap();
+    assert_eq!(wears(&run, ada()), (None, None));
+    run.stop();
+}
+
 #[test]
 fn a_body_the_world_lost_meanwhile_is_said_with_the_join() {
     let folder = Folder::new();
@@ -192,20 +263,7 @@ fn a_body_the_world_lost_meanwhile_is_said_with_the_join() {
         Ok(1),
         "it is in the world"
     );
-    let Value::Map(m) = decode(&frame).unwrap().value else {
-        panic!("a frame")
-    };
-    let Some(Value::Map(answer)) = m.get(&2) else {
-        panic!("an answer")
-    };
-    assert_eq!(
-        answer.get(&11),
-        Some(&Value::Array(vec![Value::Text(name(worldd::worn::GONE))]))
-    );
-    let Some(Value::Bytes(said)) = answer.get(&8) else {
-        panic!("no words: {answer:?}")
-    };
-    let said = String::from_utf8(said.clone()).unwrap();
+    let said = gone(&frame);
     println!("{said}");
     assert!(said.contains("big-floater") && said.contains("; next: "));
     assert_eq!(wears(&run, ada()), (None, None), "born as a new Soul is");

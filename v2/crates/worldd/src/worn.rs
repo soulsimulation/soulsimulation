@@ -10,17 +10,19 @@
 //!    nor is a first one of a Soul that wore nothing.
 //!    A tick's words are on the disk before its records go to the log, so the log never holds a leave without it. A
 //!    build from before this one opens the store as ever and leaves these records alone.
-//! 2. **What goes first at a birth:** what the join itself carries (`answers::JOIN_BODY`, `JOIN_LOOK`); then a look
-//!    the owner paired the Soul with since it left (the directory's look is another than at the leave); then what it
-//!    wore when it left; then what a Soul is born wearing without any of this ([`first`]).
+//! 2. **What goes first at a birth:** a body the join itself names (`answers::JOIN_BODY`); then a look the owner paired
+//!    the Soul with since it left (the directory's look is another than at the leave); then, where the join carries a
+//!    look (`JOIN_LOOK`), the look it is paired with, else that one; then what it wore when it left; then what a Soul is
+//!    born wearing without any of this ([`first`]).
 //! 3. **The join the world records carries it** ([`recorded`]), so the recorded inputs birth the same body where the
 //!    record is not.
-//! 4. **A body the world no longer has** (its catalogue lost the preset, or its ground is not prepared for that size):
+//! 4. **A record never keeps a Soul out of the world.** A body the world no longer has (its catalogue lost the preset, or
+//!    its ground is not prepared for that size), or one there is no room for where Souls arrive ([`Wardrobe::no_room`]):
 //!    the Soul is born as if it had worn nothing, and the join's receipt says so ([`GONE`]).
 //! 5. **Whose:** the scope is the world's lineage's, so a fork never reads its parent's records; each is found by the
 //!    Soul's own id, never by its owner's. A Soul retired for good has all of its own erased ([`Wardrobe::forget`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::effects::Refusal;
@@ -99,6 +101,8 @@ pub struct Dress {
     pub build: Build,
     /// The words of a join's receipt when it is not what the Soul wore as it left (rule 4).
     pub gone: Option<String>,
+    /// Whether it is by its record of another build than it would be born with otherwise.
+    other_build: bool,
 }
 
 /// What the world knows of a Soul at its birth beside its record.
@@ -135,6 +139,7 @@ impl Known<'_> {
             wears,
             build,
             gone: None,
+            other_build: false,
         }
     }
 }
@@ -241,6 +246,8 @@ pub struct Wardrobe {
     next: u64,
     /// The newest of each Soul with a record on the disk; none where that one is removed or not for this build.
     of: BTreeMap<Id, Option<Kept>>,
+    /// The Souls whose birth waits, for which there was no room in what they wore ([`Wardrobe::no_room`]).
+    tight: BTreeSet<Id>,
 }
 
 impl Wardrobe {
@@ -248,12 +255,12 @@ impl Wardrobe {
     pub fn open(text: &Store, lineage: Scope) -> Wardrobe {
         let scope = scope(lineage);
         let mut next = 0;
-        // Each Soul's newest, whether that one is removed, and whether any of its is not.
+        // Each Soul's newest, whether that one is removed, and whether any of its is not erased.
         let mut newest: BTreeMap<Id, (Id, bool, bool)> = BTreeMap::new();
         for (reference, soul, removed) in text.under(scope) {
             next = reference.counter() + 1;
-            let any = newest.get(&soul).is_some_and(|n| n.2) || !removed;
-            newest.insert(soul, (reference, removed, any));
+            let any = newest.get(&soul).is_some_and(|n| n.2) || removed != Some(Grade::Erased);
+            newest.insert(soul, (reference, removed.is_some(), any));
         }
         let read = |soul: Id, reference| {
             let bytes = text.read(reference, &[soul]).ok()?;
@@ -266,7 +273,12 @@ impl Wardrobe {
                 (soul, kept)
             })
             .collect();
-        Wardrobe { scope, next, of }
+        Wardrobe {
+            scope,
+            next,
+            of,
+            tight: BTreeSet::new(),
+        }
     }
 
     /// Keeps that `soul` left wearing `wears`, paired with the look `paired`. The record is queued, not waited for
@@ -315,10 +327,11 @@ impl Wardrobe {
         let (text, scope) = (Arc::clone(text), self.scope);
         let erase = move || {
             let erased = text.wait(text.marks().0).and_then(|()| {
+                let all = text.under(scope);
                 gone.iter().try_for_each(|soul| {
-                    let theirs: Vec<Id> = (text.under(scope).into_iter())
-                        .filter(|(_, author, removed)| author == soul && !removed)
-                        .map(|(reference, ..)| reference)
+                    let theirs: Vec<Id> = (all.iter())
+                        .filter(|(_, by, removed)| by == soul && *removed != Some(Grade::Erased))
+                        .map(|(reference, ..)| *reference)
                         .collect();
                     text.remove_all(&theirs, *soul, now, Grade::Erased)
                 })
@@ -348,23 +361,65 @@ impl Wardrobe {
         match self.of.get(&soul).and_then(Option::as_ref) {
             Some(k) if !carries && (now.is_none() || now == k.paired) => match &k.wears {
                 None => first(),
+                Some(wears) if self.tight.contains(&soul) => Dress {
+                    gone: Some(no_room(wears)),
+                    ..first()
+                },
                 Some(Wears::Body { hash, name }) if known.build(hash).is_none() => Dress {
                     gone: Some(gone(name)),
                     ..first()
                 },
-                wears => known.dress(wears.clone()),
+                wears => {
+                    let dress = known.dress(wears.clone());
+                    Dress {
+                        other_build: dress.build != first().build,
+                        ..dress
+                    }
+                }
             },
             _ => first(),
         }
+    }
+
+    /// There was no room for `soul` where Souls arrive, dressed in `dress`: whether its birth is to be tried once more,
+    /// as if it had worn nothing (rule 4), which its next [`Wardrobe::dress`] then says.
+    pub fn no_room(&mut self, soul: Id, dress: &Dress) -> bool {
+        dress.other_build && self.tight.insert(soul)
+    }
+
+    /// `soul`'s birth waits no more: it is born, or its join is refused.
+    pub fn answered(&mut self, soul: Id) {
+        self.tight.remove(&soul);
     }
 }
 
 /// The words of a join whose Soul left in the body `name`, which the world no longer has.
 fn gone(name: &str) -> String {
     format!(
-        "you left in the body {name}, which is not among this world's bodies any more, so you came back as a new Soul \
-         does; next: wear another of its bodies, or put on a look"
+        "you left in {}, which is not among this world's bodies any more, so you came back as a new Soul does; next: \
+         wear another of its bodies, or put on a look",
+        body_named(name)
     )
+}
+
+/// The words of a join whose Soul left in `wears`, for which there is no room where Souls arrive.
+fn no_room(wears: &Wears) -> String {
+    let what = match wears {
+        Wears::Body { name, .. } => body_named(name),
+        Wears::Look(_) => "a look of another height".to_owned(),
+    };
+    format!(
+        "you left in {what}, and there is no room for that where Souls arrive now, so you came back as a new Soul does; \
+         next: walk to where there is more room, then put it on again"
+    )
+}
+
+/// A body in words; the world may never have had a name for one.
+fn body_named(name: &str) -> String {
+    match name {
+        "" => "a body".to_owned(),
+        _ => format!("the body {name}"),
+    }
 }
 
 #[cfg(test)]

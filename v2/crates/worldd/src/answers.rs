@@ -8725,6 +8725,7 @@ impl Clock {
                 .into_iter()
                 .partition(|h| h.0 == x.soul);
             l.unborn = rest;
+            self.wardrobe.answered(x.soul);
             taken.push((x.clone(), mine));
         }
         // A birth that found no place after the whole search is withdrawn, and its Soul's waiting intents are refused
@@ -8739,6 +8740,12 @@ impl Clock {
             .filter_map(|s| Some((s, l.life.held_back(s)?)))
             .collect();
         for (soul, why) in held {
+            // What it left in never keeps a Soul out: it is tried once more without it, at the next tick (#11034).
+            if (dressed.get(&soul)).is_some_and(|d| self.wardrobe.no_room(soul, d)) {
+                l.life.try_again(soul);
+                continue;
+            }
+            self.wardrobe.answered(soul);
             l.life.withdraw(soul);
             let (mine, rest) = std::mem::take(&mut l.unborn)
                 .into_iter()

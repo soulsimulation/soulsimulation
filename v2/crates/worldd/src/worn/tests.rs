@@ -121,8 +121,8 @@ fn one_retired_for_good_leaves_no_byte_of_it() {
     w.forget(&text, &[soul(1), soul(3)], 7);
     let bytes = || disks.0.0.lock().unwrap().bytes.clone();
     for _ in 0..400 {
-        if text.under(scope(WORLD)).iter().filter(|r| r.2).count() == 2 && !holds(&bytes(), LEFT_IN)
-        {
+        let erased = text.under(scope(WORLD)).into_iter().filter(|r| r.2.is_some());
+        if erased.count() == 2 && !holds(&bytes(), LEFT_IN) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -134,6 +134,73 @@ fn one_retired_for_good_leaves_no_byte_of_it() {
     let again = Wardrobe::open(&store(&disks), WORLD);
     assert_eq!(again.dress(soul(1), &known).wears, None);
     assert_eq!(again.of.len(), 1);
+}
+
+/// Hidden is not erased: retiring its Soul erases it, also at a later start, and one that is erased already is let be.
+#[test]
+fn one_retired_after_its_record_was_hidden_leaves_no_byte_of_it() {
+    let disks = (Mem::default(), Mem::default());
+    let text = store(&disks);
+    let mut w = Wardrobe::open(&text, WORLD);
+    w.keep(&text, soul(1), look(PAIRED), None);
+    w.keep(&text, soul(1), look(LEFT_IN), None);
+    text.wait(text.marks().0).unwrap();
+    let all: Vec<Id> = (text.under(scope(WORLD)).iter()).map(|r| r.0).collect();
+    text.remove_all(&all[..1], soul(9), 5, Grade::Erased).unwrap();
+    text.remove_all(&all[1..], soul(9), 6, Grade::Hidden).unwrap();
+    drop(text);
+    let text = store(&disks);
+    let bytes = || disks.0.0.lock().unwrap().bytes.clone();
+    let mut w = Wardrobe::open(&text, WORLD);
+    assert!(holds(&bytes(), LEFT_IN), "hidden, and there");
+    assert_eq!(w.dress(soul(1), &known(None, None, None)).wears, None);
+    w.forget(&text, &[soul(1)], 7);
+    for _ in 0..400 {
+        if !holds(&bytes(), LEFT_IN) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!holds(&bytes(), LEFT_IN));
+    assert!(Wardrobe::open(&store(&disks), WORLD).of.is_empty());
+}
+
+/// No room for what it left in: it is tried once more as a new Soul is born, and only where that is another build.
+#[test]
+fn what_a_soul_left_in_never_keeps_it_out() {
+    let text = store(&(Mem::default(), Mem::default()));
+    let mut w = Wardrobe::open(&text, WORLD);
+    let world = wearing(&[("floater", BIG, "large")]);
+    let join = BTreeMap::new();
+    let dress = |w: &Wardrobe, paired| w.dress(soul(1), &known(Some(&join), paired, Some(&world)));
+    let paired = PAIRED.to_vec();
+    for (left, named) in [
+        (Some(body(BIG, "floater")), "the body floater"),
+        (Some(body(BIG, "")), "a body,"),
+        (look(LEFT_IN), "a look of another height"),
+    ] {
+        w.keep(&text, soul(1), left.clone(), Some(&paired));
+        let first = dress(&w, Some(&paired));
+        assert_eq!((&first.wears, &first.gone), (&left, &None));
+        assert!(w.no_room(soul(1), &first), "{named}");
+        let again = dress(&w, Some(&paired));
+        assert_eq!(again.wears, look(PAIRED), "as a new Soul is born");
+        let words = again.gone.clone().expect("said");
+        assert!(words.contains(named) && words.contains("; next: "), "{words}");
+        assert!(!w.no_room(soul(1), &again), "tried once more, not for ever");
+        w.answered(soul(1));
+        assert_eq!(dress(&w, Some(&paired)).wears, left, "the next time it is asked anew");
+    }
+    // One of the build it would be born with anyway has as much room without it: it is refused as any Soul is.
+    w.keep(&text, soul(1), look(PAIRED), None);
+    let same = br##"{"hair":"long","height":1.9}"##.to_vec();
+    w.keep(&text, soul(1), look(&same), Some(&paired));
+    let first = dress(&w, Some(&paired));
+    assert_eq!(first.wears, look(&same));
+    assert!(!w.no_room(soul(1), &first));
+    // A new Soul has nothing to be tried without.
+    let new = w.dress(soul(2), &known(Some(&join), Some(&paired), Some(&world)));
+    assert!(!w.no_room(soul(2), &new));
 }
 
 #[test]
@@ -264,6 +331,12 @@ fn a_body_the_world_no_longer_has_is_said() {
             "{words}"
         );
     }
+    w.keep(&text, soul(1), Some(body(BIG, "")), None);
+    let words = w.dress(soul(1), &known(Some(&join), None, Some(&lost))).gone;
+    assert!(
+        words.is_some_and(|w| w.starts_with("you left in a body, which is not among")),
+        "a name the world never had"
+    );
     // Asked for by a join itself, such a body is refused, as is anything that names none.
     let asked = |v: Value| {
         let join = BTreeMap::from([(JOIN_BODY, v)]);
@@ -314,11 +387,11 @@ fn a_record_reads_as_it_was_written_and_one_of_a_later_form_is_passed_over() {
     assert_eq!(w.dress(soul(1), &known(None, None, None)).wears, None);
     w.forget(&text, &[soul(1)], 7);
     for _ in 0..400 {
-        if text.under(scope(WORLD)).iter().all(|r| r.2) {
+        if text.under(scope(WORLD)).iter().all(|r| r.2.is_some()) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(text.under(scope(WORLD)).iter().all(|r| r.2));
+    assert!(text.under(scope(WORLD)).iter().all(|r| r.2.is_some()));
     assert!(Wardrobe::open(&store(&disks), WORLD).of.is_empty());
 }

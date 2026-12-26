@@ -689,13 +689,13 @@ impl Store {
     }
 
     /// The records under references of `scope` that are on the disk, in the order they are numbered: each one's
-    /// reference and author, and whether it is removed now.
-    pub fn under(&self, scope: Scope) -> Vec<(Id, Id, bool)> {
+    /// reference and author, and how it is removed now.
+    pub fn under(&self, scope: Scope) -> Vec<(Id, Id, Option<Grade>)> {
         let ix = lock(&self.index);
         let durable = lock(&self.shared.q).durable;
-        let mut out: Vec<(Id, Id, bool)> = (ix.entries.iter())
+        let mut out: Vec<(Id, Id, Option<Grade>)> = (ix.entries.iter())
             .filter(|(r, e)| r.scope() == scope && e.n <= durable)
-            .map(|(r, e)| (*r, e.author, ix.removed.contains_key(r)))
+            .map(|(r, e)| (*r, e.author, ix.removed.get(r).map(|x| x.grade)))
             .collect();
         out.sort_by_key(|(r, ..)| r.counter());
         out
