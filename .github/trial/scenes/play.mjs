@@ -193,7 +193,7 @@ async function hands() {
   const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs');
   const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir }), mia = await seat('mia'); let ground = null;
   for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
-  const Z = 60, THINGS = { floor_lamp: -8, rug: -4.5, round_table: -1, counter: 2.5, lamp_post: 5.5, wind_chime: 8, pendant: 11, quilling_board: 14 }, names = Object.keys(THINGS);
+  const Z = 60, THINGS = { floor_lamp: -8, rug: -4.5, round_table: -1, counter: 2.5, lamp_post: 5.5, wind_chime: 8, pendant: 11, quilling_board: 14, rowing_punt: 21 }, names = Object.keys(THINGS);
   say('the creator places them', { answer: brief(await god('batch', JSON.stringify(names.map((k, i) => ({ op: 'place', name: i + 1, kind: `eden:${k}`, in: ground, at: [THINGS[k], 0, Z], yaw: 0 }))))) });
   const at = (k) => [...viewer.nodes.values()].find((n) => n.kind.startsWith(`eden:${k}`) && n.pos && Math.hypot(n.pos[0] / 1e6 - THINGS[k], n.pos[2] / 1e6 - Z) < 0.5);
   if (!await viewer.until(() => names.every(at), 30_000)) say('not all are there', { there: names.filter(at) });
@@ -216,6 +216,10 @@ async function hands() {
   try { const clip = await capture({ url: page.page, out: join(OUT, 'chime-live.mp4'), size: '1280x720', fps: 30, seconds, hour: '13:00', preset: 'veryfast', shot: cameraShot(cam, seconds, 1280 / 720), log: () => {} }); say('heard live', { ended: Date.now(), seconds: clip.seconds, audio: clip.pacing?.audio, errors: clip.pageErrors }); }
   catch (e) { say('not heard', { why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
   on = false; await ringing; say('rung', { rung });
+  // does a rider sit in the punt, as its entry says
+  const boat = at('rowing_punt'), row = Date.now(); say('into the punt', { answer: brief(await mia.cli('act', `row:${clientKey(boat.id)}`, '--wait')) }); await sleep(5000);
+  say('in the punt', { mia: viewer.bodies().filter((b) => b.parent === boat.id || b.parent === clientKey(boat.id)) }); const X = THINGS.rowing_punt;
+  await film('punt', Date.now() - 9000, Date.now() - 500, { fixed: { position: [X + 1.5, 1.7, Z + 4], target: [X, 0.7, Z], fov: 45 } }, 12);
 }
 /** A crowd of seeded Souls that walk among the things of the middle (signed in as tools/bench/capacity/page does), at noon, under a camera that keeps moving. */
 async function crowd() {
