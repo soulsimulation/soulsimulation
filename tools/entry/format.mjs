@@ -518,7 +518,7 @@ export function validateEntry(entry) {
   if (entry.geometry !== undefined) {
     if (!isObj(entry.geometry)) err('geometry', 'an object');
     else {
-      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
+      only(entry.geometry, ['bounds_mm', 'front', 'solids_mm', 'tops', 'floors', 'stairs', 'ladders', 'deck', 'under', 'parts'], 'geometry', err); movingParts(entry, err); vec(entry.geometry.bounds_mm, 'geometry.bounds_mm', err, true);
       // The thing's own walk boxes, [cx, cz, hx, hz, yaw_mdeg, y0, y1] in whole mm, as the engine reads them (solids_of).
       const sol = entry.geometry.solids_mm;
       if (sol !== undefined && !(Array.isArray(sol) && sol.length > 0 && sol.every(r => Array.isArray(r) && r.length === 7 && r.every(isInt) && r[2] >= 0 && r[3] >= 0 && r[5] >= 0 && r[6] > r[5]))) err('geometry.solids_mm', 'a list of walk boxes, each seven whole millimetres [cx, cz, hx, hz, yaw_mdeg, y0, y1]: half sizes and heights none below 0, the top above the bottom');
@@ -536,6 +536,15 @@ export function validateEntry(entry) {
         const b = entry.geometry.bounds_mm, past = (i, k) => 2 * Math.abs(t.at_mm?.[i] ?? 0) + t.size_mm[i] > b[k] + 100;
         if (pair(t.size_mm) && Array.isArray(b) && (t.top_mm > b[1] + 50 || past(0, 0) || past(1, 2))) err(p, 'a top lies within geometry.bounds_mm');
       });
+      // #11070: how a thing laid along a line is walked above the ground (replica::kinds::ways::Deck)
+      const deck = entry.geometry.deck, within = {width_mm: [600, 20000], rise_mm: [0, 10000], over_water_mm: [200, 10000], platform_mm: [1000, 20000]};
+      if (deck !== undefined && !isObj(deck)) err('geometry.deck', 'an object');
+      else if (deck) {
+        only(deck, Object.keys(within), 'geometry.deck', err);
+        for (const [k, [least, most]] of Object.entries(within)) if ((deck[k] !== undefined || k === 'width_mm') && !(isInt(deck[k]) && deck[k] >= least && deck[k] <= most)) err(`geometry.deck.${k}`, `a whole number of mm, ${least} to ${most}`);
+        if (deck.rise_mm !== undefined && deck.over_water_mm !== undefined) err('geometry.deck', 'rise_mm (a hump from bank to bank) or over_water_mm (level, one bank), not both');
+        if (deck.platform_mm !== undefined && deck.over_water_mm === undefined) err('geometry.deck.platform_mm', 'only with over_water_mm: the end that has no bank');
+      }
       if (entry.geometry.front !== undefined && !FRONTS.includes(entry.geometry.front)) err('geometry.front', `one of ${FRONTS.join(', ')}: "z" is the front the frame names, "none" a thing with no front (a round table)`);
       // The ground under its slots (E107): "boxed", the default, blocks the span of its legs up to a seat or a top; "open" never does (a rack's parts).
       if (entry.geometry.under !== undefined && !['boxed', 'open'].includes(entry.geometry.under)) err('geometry.under', '"boxed" (the default) or "open": whether the ground under its slots is blocked');
