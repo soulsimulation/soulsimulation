@@ -181,6 +181,13 @@ fn a_player_is_kept_where_it_was_let_in() {
                     continue;
                 }
                 played += 1;
+                {
+                    let r = replay(&initial, &store);
+                    let at = |i| r.tree().node(r.tree().handle(i).unwrap()).unwrap().place().map(|p| p.position).unwrap();
+                    let (a, b, c) = (at(w1()), at(w2()), at(stand));
+                    let d = |p: Vec3, q: Vec3| (((p.x - q.x) / 1000).pow(2) + ((p.z - q.z) / 1000).pow(2)).isqrt();
+                    println!("DIST {bx},{bz} from {x},{z}: player {} mm from the stand at {},{}; other {}", d(a, c), (a.x - c.x) / 1000, (a.z - c.z) / 1000, d(b, c));
+                }
                 if shown(&replay(&initial, &store), stand) != plays(w1(), "calm") {
                     dropped.push((stand == near(), bx, bz, x, z));
                     continue;
