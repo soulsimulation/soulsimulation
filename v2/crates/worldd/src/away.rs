@@ -15,8 +15,10 @@
 //! - **Asked once.** A Soul away [`GONE_AFTER`] is given to the engine once. One that is the only holder of a part is
 //!   asked again by the engine when its crew changes; one refused for a passing reason (its part on its way up) is
 //!   asked again after [`AGAIN`].
-//! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]): this
-//!   state is not kept over a sleep or a restart, after which the gateway's next whole word starts the count again.
+//! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]).
+//! - **Counted while the world runs** (#10926). Since when a Soul is away is kept over a restart, but nobody can be here
+//!   while the world is down: [`GONE_AFTER`] is counted from the first tick after a start at the earliest
+//!   ([`Away::begins`]). So whoever is back within it finds themselves as they were, however long the world was down.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -108,6 +110,8 @@ pub struct Away {
     since: BTreeMap<Id, Micros>,
     /// When each away Soul is next given to the engine, and the Soul.
     due: BTreeSet<(Micros, Id)>,
+    /// The first tick since the world started, once it has come.
+    begun: Option<Micros>,
 }
 
 impl Default for Away {
@@ -126,7 +130,21 @@ impl Away {
             here: BTreeSet::new(),
             since: BTreeMap::new(),
             due: BTreeSet::new(),
+            begun: None,
         }
+    }
+
+    /// The world runs a tick at `now`: at its first since it started, whoever is away gets the whole time again from
+    /// here, as nobody could be back before it.
+    pub fn begins(&mut self, now: Micros) {
+        if self.begun.is_some() {
+            return;
+        }
+        self.begun = Some(now);
+        self.due = std::mem::take(&mut self.due)
+            .into_iter()
+            .map(|(at, soul)| (at.max(now + self.after), soul))
+            .collect();
     }
 
     /// A presence frame on gateway connection `conn`: the input to record and apply at the next tick, or `None` when
@@ -224,7 +242,10 @@ impl Away {
 
     /// Whether `soul`'s client has been away [`GONE_AFTER`] at `now`, as far as the world knows.
     pub fn is_gone(&self, soul: Id, now: Micros) -> bool {
-        self.known && self.since(soul).is_some_and(|at| now - at >= self.after)
+        let (Some(since), Some(begun), true) = (self.since(soul), self.begun, self.known) else {
+            return false;
+        };
+        now - since.max(begun) >= self.after
     }
 
     /// The Souls away [`GONE_AFTER`] or more by `now` not yet given to the engine (or due again), with since when;
@@ -346,6 +367,7 @@ mod tests {
     fn i10926_a_soul_is_gone_from_two_minutes_on_until_it_is_back() {
         let s = id(1);
         let mut a = Away::default();
+        a.begins(0);
         let ends = |a: &Away, at: Micros| a.is_gone(s, at);
         assert!(!ends(&a, 10 * GONE_AFTER), "unknown until told");
         let word = |a: &mut Away, here: bool, whole: bool, now: Micros| {
@@ -405,5 +427,28 @@ mod tests {
         back.carried(&w.to_value()).expect("it reads");
         assert_eq!(back.to_value(), w.to_value());
         assert_eq!((back.since(a), back.since(b)), (None, Some(0)));
+    }
+
+    /// #10926: a world down for an hour gives everybody away the whole time again from its first tick, whether they
+    /// went before it stopped or are not there as it starts; since when they are away stays what it was.
+    #[test]
+    fn i10926_the_time_a_world_is_down_counts_for_nobody() {
+        let (a, b) = (id(1), id(2));
+        let mut before = Away::default();
+        let i = before.told(1, vec![(a, false), (b, true)], true);
+        before.apply(&i.expect("a whole word"), 0);
+        let mut w = Away::default();
+        w.carried(&before.to_value()).expect("it reads");
+        let start = 3_600 * MICROS_PER_SECOND;
+        assert!(!w.is_gone(a, start), "not before its first tick");
+        w.begins(start);
+        assert!(w.gone(start).is_empty());
+        let i = w.told(1, vec![(a, false), (b, false)], true);
+        w.apply(&i.expect("a whole word"), start + 5);
+        assert!(!w.is_gone(a, start + GONE_AFTER - 1));
+        assert!(w.gone(start + GONE_AFTER - 1).is_empty());
+        assert!(w.is_gone(a, start + GONE_AFTER));
+        assert_eq!(w.gone(start + GONE_AFTER), vec![(a, 0)]);
+        assert_eq!(w.gone(start + 5 + GONE_AFTER), vec![(b, start + 5)]);
     }
 }

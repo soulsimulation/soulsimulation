@@ -409,3 +409,91 @@ fn i10926_a_driver_gone_over_a_restart_gives_up_the_wheel_at_the_next_stop() {
 fn i10926_a_driver_gone_before_a_restart_gives_up_the_wheel_at_the_next_stop() {
     over_a_restart("line-gone-before", true);
 }
+
+/// Someone at the wheel under way, a world whose absent are gone after 10 s, and its gateway: whose client has been away
+/// for 8 s if `away`. Stopped there.
+fn stopped_with_a_driver(name: &str, away: bool) -> (Line, Id) {
+    let l = driven(name, 1);
+    let (_server, _) = l.serve_in(&[], &TEN_SECONDS);
+    let mut hand = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let body = goes(&l, &mut hand, [EDGES[1] + 6_000, -98_000]);
+    let mut gate = Gate(connect_socket(&l.socket));
+    gate.says(&l, &[], true);
+    l.until("it stands", stands);
+    let got = hand.act(DRIVE, l.bus, BTreeMap::new());
+    assert_eq!(got.kind, 1, "at the wheel: {got:?}");
+    l.between(2_000);
+    if away {
+        gate.says(&l, &l.w.souls, false);
+        pass(&l.w, Duration::from_secs(8));
+    }
+    drives(&l, body, "as the world stops");
+    (l, body)
+}
+
+const TEN_SECONDS: [(&str, &str); 3] = [
+    ("WORLDD_TEST_CLOCK", "1"),
+    ("WORLDD_TEST_MAP", "1"),
+    ("WORLDD_GONE_AFTER_MS", "10000"),
+];
+
+/// `body` is at the wheel, and the line says of nobody that they are gone.
+fn drives(l: &Line, body: Id, when: &str) {
+    let said = (l.seat(body).1, l.says().alone);
+    assert_eq!(said, (Some(WHEEL), None), "{when}");
+}
+
+/// #10926: a restart itself takes nobody's place. One away as the world starts again, whether they went with it or 8 s
+/// before it stopped, is at the wheel still when they are back within the time, and after that.
+#[test]
+fn i10926_one_back_in_time_after_a_restart_is_where_they_were() {
+    for (name, away) in [("line-back", false), ("line-back-before", true)] {
+        let (l, body) = stopped_with_a_driver(name, away);
+        let (_server, _) = l.serve_in(&[], &TEN_SECONDS);
+        let mut gate = Gate(connect_socket(&l.socket));
+        gate.says(&l, &l.w.souls, true);
+        pass(&l.w, Duration::from_secs(8));
+        drives(&l, body, "the time before the start is not counted");
+        gate.says(&l, &[], false);
+        pass(&l.w, Duration::from_secs(60));
+        drives(&l, body, "back in time");
+    }
+}
+
+/// #10926: the same of a world that was down for an hour by the machine's clock, which it runs on then.
+// The waits are real: the world's own clock is what the hour is told by.
+#[allow(clippy::disallowed_methods)]
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the machine-clock step (WORLDD_TEST_CLOCK_STEP) is a debug build's only"
+)]
+fn i10926_one_back_in_time_after_an_hour_without_the_world_is_where_they_were() {
+    let (l, body) = stopped_with_a_driver("line-back-hour", true);
+    let stopped = l.now();
+    let real = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let real = i64::try_from(real.as_micros()).unwrap();
+    let step = l.w.dir.with_file_name("clock-step");
+    std::fs::write(&step, (stopped + 3_600 * M - real).to_string()).unwrap();
+    CLOCKS.lock().unwrap().remove(&l.w.dir);
+    let envs = [
+        ("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap()),
+        ("WORLDD_TEST_MAP", "1"),
+        ("WORLDD_GONE_AFTER_MS", "10000"),
+    ];
+    let server = serve_args(&l.w, &l.socket, None, &[], &envs);
+    server.line("listening ", 120);
+    let mut gate = Gate(connect_socket(&l.socket));
+    gate.says(&l, &l.w.souls, true);
+    std::thread::sleep(Duration::from_secs(5));
+    let parts = logged_all(&l.w);
+    let times = parts.iter().flat_map(|p| &p.effects).map(|e| e.envelope.at);
+    let down = times.max().unwrap() - stopped;
+    assert!(down >= 3_600 * M, "SETUP: an hour on: {down}");
+    drives(&l, body, "the hour is not counted");
+    gate.says(&l, &[], false);
+    std::thread::sleep(Duration::from_secs(12));
+    drives(&l, body, "back in time");
+}

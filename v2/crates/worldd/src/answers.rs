@@ -14159,6 +14159,7 @@ impl Clock {
     }
 
     fn take_presence(&mut self, now: Micros) {
+        self.away.begins(now);
         let mut told = false;
         for i in std::mem::take(&mut self.presence) {
             let embodied: Vec<Id> = self
@@ -15359,8 +15360,8 @@ pub fn start<S: Storage + 'static>(
     // World time starts as real time, µs from the Unix epoch (rate one); tick n starts at n ticks from it. The logged
     // mappings follow, and the configured rate's (E7b).
     let (line, mapping, publish) = timeline(&world, cfg.rate, real0, tick_us)?;
-    // #5378: whose clients are away, rebuilt as the checkpoint carried it and each presence word logged after it, at
-    // its tick: a restart frees each Soul on the same time as the run before it would have.
+    // #5378: whose clients are away and since when, rebuilt as the checkpoint carried it and each presence word logged
+    // after it, at its tick. How long that is counts from this start's first tick (#10926, `Away::begins`).
     let mut away_state = crate::away::Away::after(cfg.gone_after);
     if let Some(a) = &carried_away
         && away_state.carried(a).is_none()
