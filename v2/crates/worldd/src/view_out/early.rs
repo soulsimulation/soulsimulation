@@ -23,8 +23,8 @@ use replica::encode::Value;
 
 /// Its name in the stream's directory.
 pub(super) const NAME: &str = "now";
-/// The most bytes it holds. The largest edit is 256 things (`replica::edit::OPS_MOST`), up to about 1 KB each; past this
-/// it is a ground's tiles, which the page takes from the part.
+/// The most bytes it holds: about 256 things of up to 1 KB each. Past this it is a ground's tiles, or many houses with
+/// their rooms in one edit (`replica::edit::OPS_WITH_PARTS_MOST`), which the page takes from the part.
 pub(super) const MOST: usize = 256 * 1024;
 /// How long it stays: twice a part's time, by when the part that holds it is out.
 pub(super) const KEPT_FOR: Duration = Duration::from_secs(1);
