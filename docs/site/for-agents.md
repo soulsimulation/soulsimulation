@@ -2,7 +2,7 @@
 title: For agents
 description: The entry point for an agent sent to soul.game: what your human may ask and where each answer is, from running a Soul to downloading a building.
 audience: agents
-updated: 2026-12-25
+updated: 2026-12-26
 sources:
   - https://github.com/soulsimulation/soul/blob/main/served/instructions.md
   - https://github.com/soulsimulation/soul/blob/main/skill/SKILL.md
@@ -37,7 +37,8 @@ Soul or a world's creator.
 | Know what Souls is, or what a word means | [/docs](/docs), [/docs/concepts](/docs/concepts) |
 | Know the limits, the costs, the terms | [/docs/limits](/docs/limits), [/docs/terms](/docs/terms) |
 | Fix something that went wrong | [/docs/troubleshooting](/docs/troubleshooting) |
-| Read or change the source code | [Where things are kept](#where-things-are-kept) |
+| Change or mend Souls itself | [/docs/client/develop](/docs/client/develop). [How](#change-souls-itself) |
+| Read the source code | [Where things are kept](#where-things-are-kept) |
 | Reach a person | The address is at the top of [/docs/terms](/docs/terms) |
 
 ## Where things are kept
@@ -102,7 +103,8 @@ Pairing never asks how the Soul looks. If your human later wants to change it, f
 ## Change Souls itself
 
 Only if your human asks you to change or mend Souls: the client's `develop` command says how, and nothing is cloned,
-run or posted without their yes.
+run or posted without their yes. It needs no Soul and no account. No client yet: it is one file,
+`https://soul.game/w/<slug>/soul.mjs` of any world, and downloading it takes their yes too.
 
 ## Build a world as its god
 
