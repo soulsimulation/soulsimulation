@@ -3921,6 +3921,24 @@ fn has_words(v: &Value) -> bool {
 /// checker waits for the snapshot however long the tick takes, so the same inputs write the same log (S10c).
 const FRESH_WAIT: Duration = Duration::from_millis(100);
 
+/// Takes back the body the log has for `soul` (its `souls:body-of` link, after a restart): whether it has one.
+fn takes_back(life: &mut Life, tree: &replica::tree::Tree, soul: Id) -> bool {
+    let found = tree
+        .links_at(soul)
+        .iter()
+        .filter(|e| tree.ty(e).as_str() == BODY_OF)
+        .find_map(|e| {
+            let (_, [body, _], _, _) = tree.link(e.link)?;
+            tree.handle(body)?;
+            Some((body, e.link))
+        });
+    let Some((body, link)) = found else {
+        return false;
+    };
+    life.adopt(soul, body, link);
+    true
+}
+
 /// The body an intent drives: the Soul's own, or the one a creator names.
 fn body_of(intent: &Intent) -> Result<Id, &'static str> {
     match (intent.actor, intent.body) {
@@ -8404,23 +8422,7 @@ impl Clock {
         if l.life.body_of(soul).is_some() {
             return None;
         }
-        let tree = self.replica.tree();
-        let found = tree
-            .links_at(soul)
-            .iter()
-            .filter(|e| tree.ty(e).as_str() == BODY_OF)
-            .find_map(|e| {
-                let (_, [body, _], _, _) = tree.link(e.link)?;
-                tree.handle(body)?;
-                Some((body, e.link))
-            });
-        match found {
-            Some((body, link)) => {
-                l.life.adopt(soul, body, link);
-                None
-            }
-            None => Some(soul),
-        }
+        (!takes_back(&mut l.life, self.replica.tree(), soul)).then_some(soul)
     }
 
     /// #3784: each embodied Soul's wind-down word, compared with what the gateways were last told; only a change is
@@ -14157,6 +14159,9 @@ impl Clock {
     }
 
     fn take_presence(&mut self, now: Micros) {
+        // #10926: the newest tick due, as `opened` has it: what loading took and the ticks owed are over by then.
+        let from = self.newest_due.map_or(now, |due| due.max(now));
+        self.away.begins(from);
         let mut told = false;
         for i in std::mem::take(&mut self.presence) {
             let embodied: Vec<Id> = self
@@ -14182,6 +14187,14 @@ impl Clock {
         if gone.is_empty() {
             return;
         }
+        // One who has not been back since the world started has its body in the log only.
+        if let Some(l) = self.life.as_mut() {
+            for &(soul, _) in &gone {
+                if l.life.body_of(soul).is_none() {
+                    takes_back(&mut l.life, self.replica.tree(), soul);
+                }
+            }
+        }
         for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);
         }
@@ -14195,6 +14208,16 @@ impl Clock {
                 .life
                 .as_ref()
                 .map_or(Some(soul), |l| l.life.body_of(soul));
+            // #10926: one who drives what goes from stop to stop keeps their place until that stands at a stop, and is then
+            // stood up beside it, so that another can drive. Asked again until they are off.
+            if let Some(body) = body
+                && let Some(idle) = e.wheel_idle(&b.slots, body)
+            {
+                if idle {
+                    started.extend(b.stand_away(self.replica.tree(), body));
+                }
+                self.away.again(soul, now);
+            }
             // #9143: one who has gone holds no place in a line for a role: those behind it move up.
             if let Some(body) = body {
                 crate::orders::gone(b, body, now);
@@ -15339,8 +15362,8 @@ pub fn start<S: Storage + 'static>(
     // World time starts as real time, µs from the Unix epoch (rate one); tick n starts at n ticks from it. The logged
     // mappings follow, and the configured rate's (E7b).
     let (line, mapping, publish) = timeline(&world, cfg.rate, real0, tick_us)?;
-    // #5378: whose clients are away, rebuilt as the checkpoint carried it and each presence word logged after it, at
-    // its tick: a restart frees each Soul on the same time as the run before it would have.
+    // #5378: whose clients are away and since when, rebuilt as the checkpoint carried it and each presence word logged
+    // after it, at its tick. How long that is counts from the first tick on (#10926, `Away::begins`).
     let mut away_state = crate::away::Away::after(cfg.gone_after);
     if let Some(a) = &carried_away
         && away_state.carried(a).is_none()
