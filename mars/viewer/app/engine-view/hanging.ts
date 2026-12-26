@@ -20,17 +20,18 @@ export type Hangs = { pivot: P3; axis: 'x' | 'z'; under: number; phase: number; 
 export const SWUNG = 0.42, ROCKED = 0.09; const GROWS = 3;
 /** How long it takes to its full way again when getting up is broken off, µs. */
 export const STAYS = 1_000_000;
-/** How far whoever is in it reaches from under the line it hangs by, m: a sitter's feet before them, half of one who lies
- *  there; and how far to either side of its way something has to be to be clear of it, m. */
-const FEET_OUT = 0.6, LYING = 0.4, CLEAR = 0.45, BESIDE = 0.4, BODY = 0.25;
+/** How far whoever is in it reaches from under the line it hangs by, m: a sitter's feet before them, their back behind them, half of one
+ *  who lies there; and how far to either side of its way something has to be to be clear of it, m. */
+const FEET_OUT = 0.6, BACK_OUT = 0.25, LYING = 0.4, CLEAR = 0.45, BESIDE = 0.4, BODY = 0.25;
 const ease = (k: number) => { const u = Math.min(1, Math.max(0, k)); return u * u * (3 - 2 * u); };
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 /** One beat to and fro, s. */
 export const hangBeat = (under: number) => 2 * Math.PI * Math.sqrt(under / 9.81);
 
-/** How far a place `under` its pivot may go, rad, when the first thing in its way is `room` m from under the line it hangs by. */
-export const roomAngle = (under: number, room: number, aside?: boolean) => Math.asin(Math.min(1, Math.max(0, (room - (aside ? LYING : FEET_OUT)) / under)));
+/** How far a place `under` its pivot may go, rad, when the first thing in its way is `room` m from under the line it hangs by;
+ *  `behind`: it is behind whoever sits there, where their feet don't reach. */
+export const roomAngle = (under: number, room: number, aside?: boolean, behind?: boolean) => Math.asin(Math.min(1, Math.max(0, (room - (aside ? LYING : behind ? BACK_OUT : FEET_OUT)) / under)));
 /** Whether something this far to the side of its way (m, to its nearest) is in it: 1 in it, 0 clear of it, eased between. */
 export const inTheWay = (beside: number) => 1 - ease((beside - CLEAR) / BESIDE);
 
@@ -56,7 +57,7 @@ function forBodies(h: Hangs, id: string, me: Shown, all: Readonly<Record<string,
     const o = all[other]; if (other === id || o.state?.seatIn === me.state?.seatIn || o.state?.present === false) continue;
     const x = o.p[0] - me.p[0], z = o.p[2] - me.p[2]; if (Math.abs(x) > 4 || Math.abs(z) > 4 || Math.abs(o.p[1] - me.p[1]) > 2) continue;
     const ahead = x * c + z * n, side = z * c - x * n, [along, beside] = h.aside ? [side, ahead] : [ahead, side];
-    const w = inTheWay(Math.abs(beside)); if (w > 0) most += (Math.min(most, roomAngle(h.under, Math.abs(along) - BODY, h.aside)) - most) * w;
+    const w = inTheWay(Math.abs(beside)); if (w > 0) most += (Math.min(most, roomAngle(h.under, Math.abs(along) - BODY, h.aside, along < 0)) - most) * w;
   }
   return most;
 }
