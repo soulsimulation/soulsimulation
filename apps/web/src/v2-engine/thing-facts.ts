@@ -12,6 +12,7 @@ import { placedOf } from './world-state.ts';
 import { internalWhat } from '../named-locations.ts';
 import { hasTextFaces, type SignDef } from './sign-words.ts';
 import { DECK, wordsHanded } from '../gen-mesh/kits/slide.ts';
+import { marksOf, workRows } from '../gen-mesh/kits/work.ts';
 
 type Json = Record<string, unknown>;
 /** A node as the reader keeps it (source/source.ts NodeRec), the fields read here. */
@@ -96,8 +97,8 @@ export function thingName(n: ThingNode): string {
 }
 
 /** A deck's rule between two slides is an empty line on a card, `|` ends a line as it does on a face, and a line that names a
- *  library picture is no words. */
-const written = (w: string) => plainLines(w.split(/\r\n?|\n|\|/).map((l) => (l.trim() === DECK.rule || /^\s*picture:/i.test(l) ? '' : l)).join('\n'));
+ *  library picture is no words. A drawing set in rows keeps the spaces that make it one (work.ts). */
+const written = (w: string) => marksOf(w) ? workRows(w).join('\n') : plainLines(w.split(/\r\n?|\n|\|/).map((l) => (l.trim() === DECK.rule || /^\s*picture:/i.test(l) ? '' : l)).join('\n'));
 
 /** The words on a thing, in full: what its face shows now (nothing, while it is dark), else its open words fields as the
  *  stream has them, else those its sign is drawn with (words that came with the world; none once it is wiped). */

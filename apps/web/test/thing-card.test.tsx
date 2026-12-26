@@ -192,6 +192,7 @@ test('a sign\'s words: the stream\'s in full, what a screen shows now, else thos
   showWords(id, 'follows.slide', null); assert.equal(facts(tv)!.words, undefined, 'dark: not its own old words'); forgetText(id);
   const b2 = entityId('b2'); showWords(b2, 'words', null); assert.equal(thingFacts(b2, { 'eden:pin_board': ['A board.', ['words', 28]] }, world(node('b2', 'eden:pin_board@1')), printed, none)!.words, 'NOTICES\nMarket on Friday', 'a painted sign shows its print, whatever its empty field says'); forgetText(b2);
   assert.equal(facts(node('f1', 'eden:picture_frame@1', { texts: { 28: '/v1/media/1.webp', 29: 'The pond', 30: 'Ivo' } }))!.words, 'The pond\nIvo', 'an address is no words');
+  const set = '　🟡\n🟡🟤🟡\n　🟩'; assert.equal(facts(node('p1', 'eden:chair@1'), { state: { text: set } })!.words, set, 'a drawing keeps the spaces that make it one');
 });
 
 test('no card for a body, a frame, an area, the ground, something gone or an id that is no entity\'s; one that comes later is found', () => {
