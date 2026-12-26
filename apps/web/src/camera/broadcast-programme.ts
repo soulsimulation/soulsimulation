@@ -28,6 +28,8 @@ export type ProgrammeChoice = { key: string; focus: string; members: readonly st
   /** #10945: `stays`: the director alone says when the camera leaves these Souls (no other group is filmed meanwhile). `side`: another
    *  turn within the group on screen: it opens anew, from a clearly different side. */
   stays?: true; side?: true;
+  /** #10945: with `stays`: for how long the picture on screen has stood (s; the hold's, not the planner's), and which of them spoke or moved just now. */
+  held?: number; acts?: string;
   /** 1: Souls together (a conversation, a pair, an activity): it is never spent (#6883). */
   tier?: number | null };
 

@@ -5,8 +5,8 @@
 // Plain data in and out: no page, no clock. Times are the world's, in seconds.
 import type { Happening, Happenings } from '../happenings.ts';
 
-/** What the page knows of a body. `node`: its id in the world's facts; `ride`: the moving thing that holds it; `plays`: the instrument that does. */
-export type SceneBody = { id: string; node: string; p: readonly number[]; asleep?: boolean; ride?: string | null; plays?: string | null };
+/** What the page knows of a body. `node`: its id in the world's facts; `ride`: the moving thing that holds it. */
+export type SceneBody = { id: string; node: string; p: readonly number[]; asleep?: boolean; ride?: string | null };
 /** Something in a scene that began: together, or by one Soul at a thing (`target`). */
 export type Begun = { id: string; at: number; who: readonly string[]; target: string | null; together: boolean; talk: boolean };
 export type Scene = {
@@ -20,8 +20,12 @@ export type Scene = {
   begun: Begun[];
   /** All of an activity one of them is on the way to, or in: those already there too. */
   kin: string[];
+  /** One of them has joined others for something that has not begun yet. */
+  soon: boolean;
   /** Who spoke or moved last. */
   lead: string;
+  /** ... within the last STIR s; null: nobody has. */
+  acts: string | null;
   /** When something new was last seen or heard of it. */
   news: number;
   /** For how long nobody has said a word, where all they do is sit after a talk that may go on; null: they do more than that. */
@@ -33,25 +37,20 @@ export type Scene = {
 };
 
 /** What one Soul does: `idle` sits or stands; `way` walks, or does something over in a moment; `does` something of its own or with
- *  others; `pause` its talk has fallen quiet and nobody has left; `stirs` it speaks or moves in what it does with others; `soon`
- *  (`ahead`) it is about to begin. */
-export const DOING = { asleep: .05, idle: .5, way: 1, pause: 1.8, soon: 1.85, does: 2, stirs: 3 };
-/** Under BRIEF s a thing is over before a viewer has found it. Who moved within STIR s, or spoke within TALK s, still stirs. People at a table are
+ *  others; `pause` its talk has fallen quiet and nobody has left; `stirs` it speaks or moves in what it does with others. */
+export const DOING = { asleep: .05, idle: .5, way: 1, pause: 1.8, does: 2, stirs: 3 };
+/** Who joined others for something is about to begin it, for SOON s after the last of them joined. Under BRIEF s a thing is over before a viewer has found it. Who moved within STIR s, or spoke within TALK s, still stirs. People at a table are
  *  silent for up to PAUSE s and go on. A line to nobody by name, with a Soul within NEAR m, may open a talk: the two are watched for OPENS s. A thing handed over is on for GIVE s. Who talks again within
  *  SAME s goes on with the talk they were in: it began when they first came into it. */
-export const BRIEF = 4, STIR = 10, TALK = 25, PAUSE = 30, OPENS = 12, GIVE = 3, SAME = 60;
+export const BRIEF = 4, SOON = 60, STIR = 10, TALK = 25, PAUSE = 30, OPENS = 12, GIVE = 3, SAME = 60;
 /** Side by side: within NEAR m, on one floor; no more than CROWD Souls are one scene for that reason alone. Members of an activity who are farther
  *  than REACH m from its middle are still on their way. */
 export const NEAR = 3.5, FLOOR = 2.5, CROWD = 8, REACH = 12;
 /** Interest falls to LEAST while nothing new happens, half of the way every HALF s. */
 export const LEAST = .6, HALF = 25;
-/** `ahead`: a Soul on its way to a thing is about to begin when it is this near (m; a few seconds' walk), an invitation for this long (s). */
-export const SOON = 7, ASKED = 20;
 
 const S = 1e6;
 export class Scenes {
-  private readonly ahead: boolean;
-  constructor(ahead = false) { this.ahead = ahead; }
   /** Who was in each activity when last asked, when that last changed, and whether it grew. */
   private crews = new Map<string, { who: string; n: number; more: boolean; at: number }>();
   /** What holds each Soul that is held, and since when (from the first look on: long ago). */
@@ -60,11 +59,10 @@ export class Scenes {
   private talks = new Map<string, { at: number; last: number }>();
   reset(): void { this.talks.clear(); this.crews.clear(); this.holds.clear(); this.looked = false; }
 
-  /** `place`: where a thing is (m), for `ahead`. */
-  at(h: Pick<Happenings, 'now' | 'over'>, t: number, bodies: readonly SceneBody[], place: (id: string) => readonly number[] | null = () => null): Scene[] {
-    const n = bodies.length, level = new Float64Array(n), stir = new Float64Array(n).fill(-Infinity), spoke = new Float64Array(n).fill(-Infinity), news = new Float64Array(n).fill(-Infinity), kin = new Map<number, Set<string>>(), joint = new Uint8Array(n), walks = new Uint8Array(n);
+  at(h: Pick<Happenings, 'now' | 'over'>, t: number, bodies: readonly SceneBody[]): Scene[] {
+    const n = bodies.length, level = new Float64Array(n), stir = new Float64Array(n).fill(-Infinity), spoke = new Float64Array(n).fill(-Infinity), news = new Float64Array(n).fill(-Infinity), kin = new Map<number, Set<string>>(), soon = new Set<number>(), joint = new Uint8Array(n), walks = new Uint8Array(n);
     const up = new Int32Array(n), size = new Int32Array(n).fill(1), index = new Map<string, number>(), begun: (Begun & { of: number })[] = [], until = new Float64Array(n), ends = new Float64Array(n);
-    for (let i = 0; i < n; i++) { index.set(bodies[i].node, i); up[i] = i; level[i] = bodies[i].asleep ? DOING.asleep : bodies[i].ride || bodies[i].plays ? DOING.does : DOING.idle; if (level[i] >= DOING.does) ends[i] = Infinity; }
+    for (let i = 0; i < n; i++) { index.set(bodies[i].node, i); up[i] = i; level[i] = bodies[i].asleep ? DOING.asleep : bodies[i].ride ? DOING.does : DOING.idle; if (level[i] >= DOING.does) ends[i] = Infinity; }
     const root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
     const join = (a: number, b: number) => { const x = root(a), y = root(b); if (x !== y) { up[y] = x; size[x] += size[y]; } };
     const far = (a: number, b: number) => { const p = bodies[a].p, q = bodies[b].p; const x = p[0] - q[0], z = p[2] - q[2]; return Math.abs(p[1] - q[1]) > FLOOR ? Infinity : Math.sqrt(x * x + z * z); };
@@ -92,14 +90,16 @@ export class Scenes {
     const long = new Uint8Array(n);
     for (const x of now) if (x.what === 'move' && (known(x) - s(x.since) >= BRIEF || t - s(x.since) >= BRIEF)) for (const i of here(x)) long[i] = 1;
     for (const x of now) if (x.what === 'walk') for (const i of here(x)) { walks[i] = 1; raise(i, DOING.way); goes(i, known(x)); heard(i, s(x.since)); }
-    // one who has just got on a thing that moves, or sat down to an instrument, has begun something
+    // one who has just got on a thing that moves has begun something
     for (let i = 0; i < n; i++) {
-      const b = bodies[i], thing = b.ride ?? b.plays;
+      const b = bodies[i], thing = b.ride;
       if (!thing) { this.holds.delete(b.id); continue; }
       let x = this.holds.get(b.id); if (x?.thing !== thing) this.holds.set(b.id, x = { thing, at: this.looked ? t : -Infinity });
       heard(i, x.at); if (x.at > -Infinity) begun.push({ id: thing, at: x.at, who: [b.id], target: thing, together: false, talk: false, of: i });
     }
     this.looked = true;
+    for (const [id, x] of this.talks) if (t - x.last > SAME) this.talks.delete(id);
+    if (this.holds.size > n) { const there = new Set(bodies.map((b) => b.id)); for (const id of this.holds.keys()) if (!there.has(id)) this.holds.delete(id); }
     // what was over lately: a word or a movement still counts for a while; what ended is news; a talk that fell quiet may go on
     for (const { happening: x, at } of over) {
       const who = here(x), end = at / S;
@@ -130,7 +130,6 @@ export class Scenes {
         for (const i of who) {
           raise(i, on && !brief ? DOING.does : DOING.way); goes(i, known(x)); heard(i, on ? began : s(x.since));
           if (on && !brief && Number.isFinite(began)) begun.push({ id: x.id, at: began, who: [bodies[i].id], target: x.target, together: false, talk: false, of: i });
-          if (!on && this.ahead && x.target) { const q = place(x.target), p = bodies[i].p; if (q && Math.hypot(p[0] - q[0], p[2] - q[2]) <= SOON) raise(i, DOING.soon); }
         }
       } else if (x.what === 'talk') together(who, DOING.does, x, s(x.since));
       else if (x.what === 'activity') {
@@ -139,14 +138,11 @@ export class Scenes {
         // (who has joined and is still far off is on the way there: no part of the picture yet)
         const mid = [0, 2].map((k) => { const v = who.map((i) => bodies[i].p[k]).sort((a, b) => a - b); return v[v.length >> 1]; });
         const at = who.filter((i) => Math.hypot(bodies[i].p[0] - mid[0], bodies[i].p[2] - mid[1]) <= REACH);
-        together(at, on && !brief ? DOING.does : this.ahead && at.length > 1 ? DOING.soon : DOING.way, x, on ? began : s(x.since));
+        together(at, on && !brief ? DOING.does : DOING.way, x, on ? began : s(x.since));
         const crew = this.crews.get(x.id)!, all = new Set(who.map((i) => bodies[i].id));
         for (const i of at) heard(i, crew.at);
-        for (const i of who) kin.set(i, all);
+        for (const i of who) { kin.set(i, all); if (!on && who.length > 1 && t - (crew.at > -Infinity ? crew.at : s(x.since)) < SOON) soon.add(i); }
         if (crew.more && at.length > 1) begun.push({ id: x.id, at: crew.at, who: at.map((i) => bodies[i].id), target: null, together: true, talk: false, of: at[0] });
-      } else if (x.what === 'offer' && this.ahead && t - s(x.since) < ASKED) {
-        const all = [...who, ...(x.asked ?? []).flatMap((b) => index.get(b) ?? [])].filter((i, k, a) => far(i, a[0]) <= REACH);
-        if (all.length > 1) for (const i of all) { raise(i, DOING.soon); heard(i, s(x.since)); join(all[0], i); }
       }
     }
     for (const i of said) if (!joint[i] && !walks[i]) {
@@ -181,7 +177,7 @@ export class Scenes {
       l.forEach((i, k) => { sum += own[i] / (k + 1); if (news[i] > last) last = news[i]; if (until[i] > t && until[i] > mid) mid = until[i]; if (level[i] >= DOING.does) does = true; if (spoke[i] > word) word = spoke[i]; });
       for (const i of core) { if (ends[i] > end) end = ends[i]; if (spoke[i] > spoke[lead] || (spoke[i] === spoke[lead] && stir[i] > stir[lead])) lead = i; }
       const fresh = LEAST + (1 - LEAST) * .5 ** (Math.max(0, t - last) / HALF);
-      const sc: Scene = { members: l.map((i) => bodies[i].id), core: core.map((i) => bodies[i].id), worth: sum * fresh, level: most, begun: [], kin: [...new Set(core.flatMap((i) => [...kin.get(i) ?? []]))], lead: bodies[lead].id, news: last, quiet: !does && level[l[0]] === DOING.pause ? t - word : null, until: mid > t ? mid : null, ends: most >= DOING.way && Number.isFinite(end) && end > t ? end : null };
+      const sc: Scene = { members: l.map((i) => bodies[i].id), core: core.map((i) => bodies[i].id), worth: sum * fresh, level: most, begun: [], kin: [...new Set(core.flatMap((i) => [...kin.get(i) ?? []]))], soon: l.some((i) => soon.has(i)), lead: bodies[lead].id, acts: t - Math.max(stir[lead], spoke[lead]) <= STIR ? bodies[lead].id : null, news: last, quiet: !does && level[l[0]] === DOING.pause ? t - word : null, until: mid > t ? mid : null, ends: most >= DOING.way && Number.isFinite(end) && end > t ? end : null };
       out.push(sc); of.set(r, sc);
     }
     for (const { of: i, ...b } of begun) of.get(root(i))!.begun.push(b);

@@ -9,21 +9,21 @@ import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
 const ground = { bounds: [-200, -200, 200, 200] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
 type V = [number, number, number];
-/** Two in talk by the origin, one 60 m off. The planner cuts to their other side every 8 s (they face both). */
-async function open(stays: boolean) {
+/** Two in talk by the origin, one 60 m off. The planner cuts to their other side every `every` s (they face both). */
+async function open(stays: boolean, clear = false, every = 8) {
   const stage: FakeStage = { answer: 'shot', calls: 0 }, b = new WorldBroadcast(fakeStage(stage), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {};
   for (const [id, x] of [['ann', 0], ['bob', 1.5], ['cid', 60]] as const) { frame[id] = { p: [x, 0, 0], yaw: 0, pitch: 0, roll: 0, activity: 'idle', state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; }
   clock = 0; b.hints = () => ({ soulEntity: () => null, eden: false, past: false }); await loaded();
-  let on = 'ann', told: number[] = [], t = 0, late = false, was = '', cutAt = 0, deg = 0; const cuts: number[] = [], eyes: V[] = [];
+  let on = 'ann', told: number[] = [], t = 0, late = false, was = '', cutAt = 0, deg = 0; const cuts: number[] = [], moves: number[] = [], at: number[] = [], eyes: V[] = [];
   const inner = b as unknown as { picker: object; framing: { cut: boolean; souls: string[] } | null; stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean }; souls: string[]; lead: string } }; rendered: { reach(): number; clear(): boolean } };
-  inner.rendered.reach = () => 1e9; inner.rendered.clear = () => false; // (nothing stands in the way of a look; no way round is free)
+  inner.rendered.reach = () => 1e9; inner.rendered.clear = () => clear; // (nothing stands in the way of a look; a way round is free, or none is)
   inner.picker = { openingShown: false, choose: () => ({ kind: 'subjects', key: 'k:' + on, label: 'talk', score: 1, focus: on, members: on === 'ann' ? ['ann', 'bob'] : [on], phase: 'talk', twoShot: false, since: 0, ...(stays ? { stays: true } : {}) }),
-    reject() {}, remember() {}, noteCut: () => told.push(t), noteFresh() {}, restViews() {}, reset() {} };
+    reject() {}, remember() {}, noteCut: () => told.push(t), noteMove: () => moves.push(t), noteFresh() {}, restViews() {}, reset() {} };
   const shot = inner.stage.shot.bind(inner.stage);
-  inner.stage.shot = (...a) => { const s = shot(...a), who = late ? 'ann' : on, x = frame[who].p[0]; s.pose.cut = was !== who || t - cutAt >= 8; if (s.pose.cut) { was = who; cutAt = t; deg = deg === 50 ? -50 : 50; }
+  inner.stage.shot = (...a) => { const s = shot(...a), who = late ? 'ann' : on, x = frame[who].p[0]; s.pose.cut = was !== who || t - cutAt >= every; if (s.pose.cut) { was = who; cutAt = t; deg = deg === 50 ? -50 : 50; }
     s.souls = who === 'ann' ? ['ann', 'bob'] : [who]; s.lead = who; s.pose.look = [x, 1.4, 0]; s.pose.eye = [x + 6 * Math.cos(deg * Math.PI / 180), 1.6, 6 * Math.sin(deg * Math.PI / 180)]; return s; };
-  const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) eyes.push([...s.pose.position] as V); } };
-  return { play, cuts, eyes, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
+  const play = (seconds: number) => { for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); if (inner.framing?.cut) cuts.push(t); if (s?.pose) { eyes.push([...s.pose.position] as V); at.push(t); } } };
+  return { play, cuts, moves, at, eyes, told, go: (id: string, slow = false) => { on = id; late = slow; }, arrive: () => { late = false; }, now: () => t };
 }
 const gaps = (c: number[]) => c.slice(1).map((x, i) => x - c[i]);
 
@@ -39,4 +39,10 @@ test('the next choice is on screen at once, by one cut, and not before the plann
   assert.ok(w.eyes.at(-1)![0] < 20 && w.cuts.length - n <= 1, 'the old picture until then, not a cut a frame');
   const m = w.cuts.length; w.arrive(); w.play(10);
   assert.equal(w.cuts.length, m + 1); assert.ok(w.cuts.at(-1)! - at < 3.2); assert.ok(w.eyes.at(-1)![0] > 50);
+});
+test('its director hears of a slow move round them on every frame of it, and of none while the camera stands', async () => {
+  const w = await open(true, true, 10); w.play(60); assert.ok(w.moves.length > 40, `${w.moves.length} frames`);
+  const goes = w.eyes.slice(1).map((e, i) => ({ t: w.at[i + 1], far: Math.hypot(e[0] - w.eyes[i][0], e[2] - w.eyes[i][2]) })).filter((x) => x.far > .01 && x.far < 1), told = new Set(w.moves.map((t) => t.toFixed(2)));
+  assert.ok(goes.length > 40, `${goes.length} frames`); assert.ok(goes.every((x) => told.has(x.t.toFixed(2))), 'the camera goes and nobody is told');
+  const cuts = await open(true, false, 10); cuts.play(60); assert.equal(cuts.moves.length, 0, 'cuts only: no move');
 });

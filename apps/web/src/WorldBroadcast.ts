@@ -500,7 +500,7 @@ export class WorldBroadcast {
     // (#10945: and while a director that stays holds its choice)
     const on = this.staying ?? steadyOn;
     if (!on || framing?.path === 'ride') { if (this.steadied && this.framing && !held) this.framing = { ...this.framing, cut: true }; this.hold.reset(); this.steadied = false; }
-    else if (shot?.pose && !held && this.framing) { const calm = this.calmly(on, shot.pose, 'planned' in shot ? !!shot.planned?.cut : !!framing?.cut, 'planned' in shot, frame, aspect, wallSeconds, movementDt, renderRoots); if (calm) { shot = { ...shot, pose: calm } as typeof shot; steady = true; } }
+    else if (shot?.pose && !held && this.framing) { const calm = this.calmly(on, shot.pose, 'planned' in shot ? !!shot.planned?.cut : !!framing?.cut, 'planned' in shot, frame, aspect, wallSeconds, movementDt, renderRoots); if (calm) { shot = { ...shot, pose: calm } as typeof shot; steady = true; if (steadyOn && this.steadied && !this.hold.still) this.picker.noteMove?.(wallSeconds); } }
     if (hushed && !held && (jumped || this.framing?.cut)) { this.cutClock = wallSeconds; this.picker.noteCut(wallSeconds); }
     // (#6506 A5: a record is stamped with its frame's time, the clock its cuts are decided on, on the epoch's scale: stamped
     // when the frame's work was done, two cuts MIN_CUT apart read 5.99 s apart on the reel)
@@ -667,7 +667,7 @@ export class WorldBroadcast {
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
       // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
       if (this.staying && this.hold.age(wallSeconds) >= HOLD.long && wallSeconds - this.staying.anew >= HOLD.quiet) { this.staying.anew = wallSeconds; this.begunAnew = false; }
-      const anew = this.staying ? this.staying.anew > -Infinity : !!this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
+      const anew = this.staying ? this.staying.anew > -Infinity : !!this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice.stays ? { ...choice, held: this.steady?.id === choice.key ? this.hold.age(wallSeconds) : 0 } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
       const film = () => this.stage!.shot(told, { id: focus, entities: this.staying ? only(frame, choice.members) : withSouls(frame, records), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
