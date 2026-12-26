@@ -1,0 +1,48 @@
+# Trial, never merged (how boats lie in the water): scenes of a fresh local world with scripted Souls, filmed on a hosted Mac,
+# which has a graphics card and Chrome.
+name: trial l4 films
+on: { push: { branches: ['trial/l4-float'] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  films:
+    strategy: { fail-fast: false, matrix: { scene: [float] } }
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: brew install --quiet caddy ffmpeg > /dev/null; pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet
+      - name: engine
+        run: node v2/tools/dev/engine-build.mjs --env | tee -a "$GITHUB_ENV"
+      - name: with the change
+        run: |
+          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp
+          pnpm build 2>&1 | tail -3
+          W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
+          (cd $W && V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn && node $W/../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG $W/node_modules/.page-build/inputs.json)
+          (cd apps/web && pnpm exec playwright install chromium > /dev/null)
+          mkdir -p films/after looks/bin; cp .github/trial/line.mjs looks/bin/line.mjs
+          export LOOKS_ROOT=$PWD/looks LOOKS_OUT=$PWD/films/after SOULS_REPLICA_PKG=$V2_REPLICA_PKG LV_CHROME_ARGS=--use-angle=metal SCENE_OF=after
+          node .github/trial/scenes/play.mjs float || echo "THE SCENE FAILED"
+      - name: main
+        run: |
+          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp
+          rm -rf .local/scene-float; cp .github/trial/motion-before.ts apps/web/src/gen-mesh/motion.ts; rm apps/web/src/gen-mesh/afloat.ts apps/web/src/gen-mesh/afloat.test.ts
+          pnpm build 2>&1 | tail -3
+          W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
+          (cd $W && V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn && node $W/../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG $W/node_modules/.page-build/inputs.json)
+          (cd apps/web && pnpm exec playwright install chromium > /dev/null)
+          mkdir -p films/before looks/bin; cp .github/trial/line.mjs looks/bin/line.mjs
+          export LOOKS_ROOT=$PWD/looks LOOKS_OUT=$PWD/films/before SOULS_REPLICA_PKG=$V2_REPLICA_PKG LV_CHROME_ARGS=--use-angle=metal SCENE_OF=before
+          node .github/trial/scenes/play.mjs float || echo "THE SCENE FAILED"
+      - if: always()
+        run: rm -f films/*/*.webm; ls -l films/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: 'films-${{ matrix.scene }}', path: films, retention-days: 14, if-no-files-found: warn }
