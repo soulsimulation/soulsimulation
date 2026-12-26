@@ -41,6 +41,8 @@ export class SceneHold {
   private from: HeldView | null = null; private began = 0; private lasts = 0;
   /** The camera stands (it is not moving over to Broadcast's view). */
   get still(): boolean { return this.mode === 'hold'; }
+  /** How long the shot on screen has run (s). */
+  age(now: number): number { return this.since === null ? 0 : now - this.since; }
   reset(): void { this.mode = 'with'; this.since = this.view = this.lostAt = null; this.gone = false; }
   /** The shot on screen shows nothing (Broadcast measured it): it is left at once. */
   lose(): void { this.gone = true; }

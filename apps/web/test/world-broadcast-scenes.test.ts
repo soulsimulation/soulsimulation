@@ -86,6 +86,12 @@ test('a plain view gives way to the planner\'s shot in its first two seconds; af
   const w = await open(), press = () => { w.stage.answer = null; w.stage.calls = 0; channels.step(1); }; w.play(5); press(); assert.equal(w.play(1.2).at(-1)!.path, 'view'); w.stage.answer = 'shot'; assert.equal(w.play(.3).at(-1)!.path, 'planner');
   press(); const at = w.now(); w.play(5); w.stage.answer = 'shot'; const rows = w.play(60), first = rows.find((r) => r.path === 'planner')!; assert.ok(first.t - at >= HOLD.least, `${first.t - at}`); w.close();
 });
+test('nothing new for a minute: the planner is asked for another framing of the same people, once a minute at most', async () => {
+  const w = await open(), stage = (w.b as unknown as { stage: { shot(...a: unknown[]): unknown; leave(): void } }).stage, shot = stage.shot.bind(stage), leave = stage.leave.bind(stage), left: number[] = []; let back = 0;
+  stage.shot = (...a) => { if ((a[0] as { returning?: true }).returning) back ||= w.now(); return shot(...a); }; stage.leave = () => { left.push(w.now()); leave(); };
+  w.play(5); while (!channels.read().on || w.play(.1).at(-1)!.souls[0] !== 'eli') channels.step(1); const from = w.now(); left.length = 0; back = 0;
+  w.play(HOLD.long - 2); assert.deepEqual([left.length, back], [0, 0]); w.play(HOLD.long + 3); assert.ok(back - from >= HOLD.long - 1); assert.ok(left.length >= 1 && left.length <= 2, `${left}`); w.close();
+});
 test('two at work stop and only stand there: the scene stayed on goes on with both', async () => {
   const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
   const id = channels.on, count = channels.read().count; w.put('ada', 0, 'idle'); w.put('bo', 1.5, 'idle'); w.play(20); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, false); assert.equal(channels.read().count, count); w.close();

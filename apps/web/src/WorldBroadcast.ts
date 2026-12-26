@@ -339,7 +339,7 @@ export class WorldBroadcast {
   private scenesAt = -Infinity;
   private staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
-    plainAt: number; settled: boolean; seen: Map<string, number> } | null = null;
+    plainAt: number; settled: boolean; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number } | null = null;
   /** #7926: when the lead's share of the frame was last measured (wall seconds). */
   private sharedAt = -Infinity;
   /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
@@ -648,7 +648,9 @@ export class WorldBroadcast {
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
       // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
-      const anew = this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
+      // (#10946: and one stayed on that has stood its longest, with nothing new from the planner)
+      if (this.staying && this.hold.age(wallSeconds) >= HOLD.long && wallSeconds - this.staying.anew >= HOLD.quiet) { this.staying.anew = wallSeconds; this.begunAnew = false; }
+      const anew = this.staying ? this.staying.anew > -Infinity : this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
       if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
       const film = () => this.stage!.shot(told, { id: focus, entities: this.staying ? only(frame, choice.members) : withSouls(frame, records), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
@@ -724,7 +726,7 @@ export class WorldBroadcast {
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came) { this.stage?.leave(); this.cutClock = -Infinity; this.blank = null; this.refused = null; this.round = null; this.tracker.reset(); }
-      on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, seen: new Map() };
+      on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, seen: new Map(), anew: -Infinity };
     }
     // (nobody of it is here any more: the last picture stays while the line counts down)
     if (!here.length) return this.choice?.kind === 'subjects' && this.choice.key === on.id ? this.choice : null;
