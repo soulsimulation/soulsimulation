@@ -273,7 +273,8 @@ test('recorded wave overlap keeps its dedicated owner when the earlier tail expi
           try{fresh.show(tick*take.dt,tick*take.dt);assert(palms.every((p,i)=>Math.hypot(...p.map((n,j)=>n-fresh.bones(id)[id].arms[i].palm[j]))<.0003),'a fresh seek preserves the same wave-owned overlap through expiry');}finally{fresh.dispose();}
         }
       }
-      assert(max<=.08,'existing wave owner keeps the unchanged 80 mm / 50 ms palm bound');t.diagnostic(JSON.stringify({rig:name,gap:gap*take.dt,maxPalmStep:max}));
+      // #11159: a hand that goes up in half a second covers up to 0.27 m in a tick of 50 ms (0.08 while the arm took 2 s)
+      assert(max<=.28,'the wave owner keeps the hand within the way an arm goes up in half a second, 280 mm / 50 ms');t.diagnostic(JSON.stringify({rig:name,gap:gap*take.dt,maxPalmStep:max}));
     }finally{people.dispose();}
   }
 });
