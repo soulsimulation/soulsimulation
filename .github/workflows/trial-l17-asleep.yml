@@ -2,7 +2,7 @@
 name: trial l17 asleep
 on: { push: { branches: [trial/l17-asleep-run] } }
 permissions: { contents: read }
-env: { BRAIN_MODE: fake, WORLDD_WIND_DOWN: '40,30,5,9,70' }
+env: { BRAIN_MODE: fake, WORLDD_WIND_DOWN: '40,30,5,9,70', SOULS_STREAM_GENERATION_PARTS: '20' }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   films:
