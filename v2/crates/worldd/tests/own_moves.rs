@@ -726,3 +726,48 @@ async fn two_make_a_greeting_of_several_movements_in_order_and_together() {
     assert!(one.windows(2).all(|m| m[0].1 < m[1].1), "in order");
     drop(process);
 }
+
+/// #10932: a creator's movement of the hands alone is made while its Soul walks, as a wave is (intents rule 10, #4171):
+/// the act ends in the middle of the way, and the walk goes on to its own end. One that leans takes the legs, so the walk
+/// ends for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_creators_movement_of_the_hands_is_made_on_the_way_and_the_walk_goes_on() {
+    let (w, socket, process, scope, mut god) = opened("ownwalk", 1).await;
+    let salute = raised("[null,[180,90,190]]", "");
+    let leans = salute
+        .replace(
+            r#""at_permille":500,"#,
+            r#""at_permille":500,"lean_mrad":200,"#,
+        )
+        .replace(r#"["manipulator"]"#, r#"["manipulator","locomotion"]"#);
+    let table = format!(r#"{{"salute":{salute},"bow_low":{leans}}}"#);
+    let bend = format!(
+        r#""forms":{{"bend":{{"who":"anyone","starts":"act","steps":[{}]}},"#,
+        step("bow_low")
+    );
+    let entry = board("mine:board", &table, &step("salute")).replace(r#""forms":{"#, &bend);
+    let full = god.defines(&w, &entry).await;
+    let at = god.places(&w, &full, 9 * M).await;
+    let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
+    walked(&mut h, &w, 5 * M);
+    let body = body_of(&w, h.soul);
+    let mut on_the_way = |verb: &str, to: i64| {
+        h.walk_to(w.ground, v3(to, 0, 7 * M));
+        std::thread::sleep(Duration::from_millis(1_500));
+        h.send(verb, at, BTreeMap::new());
+        let first = socket_end(&mut h.s);
+        let since = Instant::now();
+        let second = socket_end(&mut h.s);
+        let after = since.elapsed();
+        println!("{verb} on the way: {first:?}, then after {after:?} {second:?}");
+        (first, second, after)
+    };
+    let (saluted, walk, after) = on_the_way("mine:greet", 14 * M);
+    assert_eq!((saluted.kind, walk.kind), (1, 1), "both are done");
+    assert!(after > Duration::from_secs(1), "it walked on for {after:?}");
+    let (walk, bent, _) = on_the_way("mine:bend", 5 * M);
+    assert_eq!((walk.reason.as_str(), bent.kind), ("claim-taken", 1));
+    let [salute, low] = ["salute", "bow_low"].map(|n| format!("{full}/{n}"));
+    assert_eq!(names(&made(&w, body)), [&*salute, &*low]);
+    drop(process);
+}
