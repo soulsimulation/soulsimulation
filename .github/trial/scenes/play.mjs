@@ -251,7 +251,10 @@ async function crowd() {
   const wire = await import('replica'), { createHash } = await import('node:crypto'), { readFileSync } = await import('node:fs'), W = page.world;
   const own = readFileSync(join(W.dir, 'world/tokens'), 'utf8').trim(), tokens = readFileSync(join(W.dir, 'world/souls.tokens'), 'utf8').trim().split('\n');
   writeFileSync(join(W.dir, 'world/tokens'), [own, ...tokens.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n'); await sleep(5000);
-  const targets = [...viewer.nodes.values()].filter((n) => /^eden:/.test(n.kind) && n.pos && n.name !== 'ground' && Math.hypot(n.pos[0], n.pos[2]) < 26e6 && Math.hypot(n.pos[0], n.pos[2]) > 1e6 && !/ground|path|hill|water/.test(n.kind)).map((n) => clientKey(n.id));
+  const mid = (k) => { const v = viewer.bodies().filter((b) => b.pos).map((b) => b.pos[k] / 1e6).sort((x, y) => x - y); return v[v.length >> 1]; }, C = [mid(0), mid(1), mid(2)], far = (q) => Math.hypot(q[0] / 1e6 - C[0], q[2] / 1e6 - C[2]);
+  const ground = [...viewer.nodes.values()].filter((n) => /ground/.test(n.kind)).map((n) => n.id); let targets = [], R = 8;
+  for (; R < 40 && targets.length < 12; R += 2) targets = [...viewer.nodes.values()].filter((n) => /^eden:/.test(n.kind) && n.pos && ground.includes(n.parent) && far(n.pos) < R && !/ground|path|hill|water|road/.test(n.kind)).map((n) => clientKey(n.id));
+  say('they gather', { C: C.map((x) => +x.toFixed(1)), within: R, targets: targets.length });
   const scope = Buffer.from(JSON.parse(readFileSync(join(W.dir, 'world/world.json'), 'utf8')).souls_scope, 'hex'), count = { on: 0, ended: 0, refused: 0 }, stops = [];
   for (const token of tokens) {
     const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]); let ws, seq = 0n, step, timer, on = true, signed = false;
@@ -265,22 +268,67 @@ async function crowd() {
       ws.onclose = () => { clearTimeout(timer); if (on) timer = setTimeout(begin, 1000 + Math.random() * 3000); }; };
     begin(); stops.push(() => { on = false; clearTimeout(timer); ws.close(); });
   }
-  await sleep(75_000); const near = viewer.bodies().filter((b) => b.pos && Math.hypot(b.pos[0], b.pos[2]) < 30e6).length; say('the crowd walks', { souls: tokens.length, targets: targets.length, ...count, bodiesNearTheMiddle: near });
+  const near = () => viewer.bodies().filter((b) => b.pos && far(b.pos) < 22).length; for (const t = Date.now(); near() < 0.85 * tokens.length && Date.now() - t < 300_000;) await sleep(3000);
+  await sleep(12_000); say('the crowd walks', { souls: tokens.length, ...count, within22m: near() });
   // away from the crowd, round to it in half a second, along it, away and back again
-  const eye = [0, 2.6, 17], P = (at, position, target) => ({ at, position, target, fov: 55 });
-  const cam = { path: [P(0, eye, [0, 2, 60]), P(1.5, eye, [0, 2, 60]), P(2, eye, [0, 1, 0]), P(3.5, [-9, 2.4, 11], [2, 1, 0]), P(5, [-13, 2.2, 0], [0, 1, 0]), P(5.4, [-13, 2.2, 0], [-60, 2, 0]), P(6.4, [-13, 2.2, 0], [-60, 2, 0]), P(6.8, [-13, 2.2, 0], [0, 1, 0]), P(9, [-6, 2.2, -9], [3, 1, 2]), P(11, [4, 2.2, -10], [0, 1, 4]), P(12, [9, 2.4, -6], [0, 1, 4])] };
-  const to = Date.now(), from = to - 12_000;
-  await place(); await start(); const v = { eye: [0, 2.6, 17], at: [0, 2, 60] }, a = await open(v), towards = { eye: [0, 2.6, 17], at: [0, 1, 0] };
-  for (let k = 0; k < 4; k++) { await go(a.p, v); await sleep(3500); await cut(a.p, towards, `crowd-cut-${k}`); await sleep(1000); await still(a.p, `crowd-late-${k}`); }
-  say('cuts to the crowd', { people: (await people(a.p)).length, errors: a.con.errors.slice(0, 5) }); await a.close(); await end(); stops.forEach((f) => f());
-  await film('crowd-moving', from, to, cam, 24, '12:00'); await film('crowd-real-speed', from, to, cam, 60, '12:00', false);
+  const at = (x, y, z) => [C[0] + x, C[1] + y, C[2] + z], P = (t, position, target) => ({ at: t, position: at(...position), target: at(...target), fov: 55 });
+  const path = [P(0, [0, 3, 17], [0, 2, 60]), P(0.8, [0, 3, 17], [0, 2, 60]), P(1.3, [0, 3, 17], [0, 1, 0]), P(3, [-9, 2.6, 11], [2, 1, 0]), P(5, [-13, 2.4, 0], [0, 1, 0]), P(5.4, [-13, 2.4, 0], [-60, 2, 0]), P(6, [-13, 2.4, 0], [-60, 2, 0]), P(6.4, [-13, 2.4, 0], [0, 1, 0]), P(8.2, [-6, 2.4, -9], [3, 1, 2]), P(10, [4, 2.4, -10], [0, 1, 4])];
+  await place(); await start(); const v = { eye: at(0, 3, 17), at: at(0, 2, 60) }, a = await open(v), towards = { eye: at(0, 3, 17), at: at(0, 1, 0) };
+  for (let k = 0; k < 4; k++) { await go(a.p, v); await sleep(3500); await go(a.p, towards); await sleep(60); await still(a.p, `crowd-cut-${k}`); await sleep(1200); await still(a.p, `crowd-late-${k}`); }
+  // every picture under the moving camera: how far each Soul in view is drawn (its hips) from where the page's own record has it then
+  const seen = await a.p.evaluate((path) => new Promise((done) => {
+    const s = window.__soulsEntity, c = s.camera, rows = []; let root = s.layer.group, drew = s.renderer.info.render.frame, pic = 0; while (root.parent) root = root.parent; const t0 = performance.now(), lerp = (a, b, u) => a.map((x, i) => x + (b[i] - x) * u);
+    const hips = new Map(), bone = (e) => { let b = hips.get(e); const o = root.getObjectByName(e); if (!o) return null; if (!b || !b.parent) { b = null; o.traverse((x) => { if (!b && x.isSkinnedMesh) b = x.skeleton.bones[0]; }); if (b) hips.set(e, b); } return b; };
+    const step = () => {
+      const t = (performance.now() - t0) / 1000; if (t > 40) return done(rows); requestAnimationFrame(step);
+      if (s.renderer.info.render.frame !== drew) { drew = s.renderer.info.render.frame; pic++;
+        const f = s.transportFrame?.()?.entities ?? {}, off = []; let inView = 0, none = 0;
+        for (const x of window.__soulsV2.souls.values()) { const p = f[x.entityId]?.p; if (!p) continue; const v = c.position.clone().set(p[0], p[1] + 1, p[2]), d = v.distanceTo(c.position); v.project(c); if (Math.abs(v.x) > 1 || Math.abs(v.y) > 1 || v.z > 1 || d > 60) continue; inView++; const b = bone(x.entityId); if (!b) { none++; continue; } const e = b.matrixWorld.elements; off.push(Math.hypot(e[12] - p[0], e[14] - p[2])); }
+        off.sort((x, y) => y - x); rows.push([+t.toFixed(3), inView, none, +(off[0] ?? 0).toFixed(3), +(off[off.length >> 1] ?? 0).toFixed(3)]); }
+      const w = t % 10, k = Math.max(1, path.findIndex((q) => q.at > w)), A = path[k - 1], B = path[k] ?? A, u = B === A ? 1 : (w - A.at) / (B.at - A.at), e = u * u * (3 - 2 * u), T = lerp(A.target, B.target, e);
+      s.controls.target.set(...T); c.position.set(...lerp(A.position, B.position, e)); c.lookAt(...T); c.updateMatrixWorld();
+    };
+    requestAnimationFrame(step);
+  }), path);
+  writeFileSync(join(OUT, 'crowd-rows.json'), JSON.stringify(seen)); const inV = seen.filter((r) => r[1]);
+  say('under a moving camera', { pictures: seen.length, withPeople: inV.length, mostInView: Math.max(0, ...seen.map((r) => r[1])), notDrawn: Math.max(0, ...inV.map((r) => r[2])), farthestOff: Math.max(0, ...inV.map((r) => r[3])), over60cm: inV.filter((r) => r[3] > 0.6).length, errors: a.con.errors.slice(0, 3).map((x) => String(x).slice(0, 60)) });
+  const to = Date.now() - 2000; await a.close(); await end(); stops.forEach((f) => f());
+  await film('crowd-moving', to - 10_000, to, { path }, 60, '12:00');
+}
+
+/** Three things a viewer sees, each filmed at 60 pictures a second: a picture painted, a boat rowed off, hands at a lamp and a table. */
+async function gene() {
+  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs');
+  const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir }); let ground = null;
+  const [june, sol, mia] = [await seat('june'), await seat('sol'), await seat('mia')], E = 'street-easel-1', BOAT = 'land-west-lake-rowboat', cuts = [], cut3 = (name, from, to, cam) => cuts.push([name, from, to, cam]);
+  await viewer.until(() => node(E) && node(BOAT), 60_000); const e = clientKey(node(E).id), b = clientKey(node(BOAT).id);
+  for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
+  const Z = 60, X = { floor_lamp: -8, round_table: -4 }; say('the creator places them', { answer: brief(await god('batch', JSON.stringify(Object.keys(X).map((k, i) => ({ op: 'place', name: i + 1, kind: `eden:${k}`, in: ground, at: [X[k], 0, Z], yaw: 0 }))))) }); await god.quit();
+  const at = (k) => clientKey([...viewer.nodes.values()].find((n) => n.kind.startsWith(`eden:${k}`) && n.pos && Math.hypot(n.pos[0] / 1e6 - X[k], n.pos[2] / 1e6 - Z) < 0.5).id);
+  // the easel
+  say('June at the easel', { answer: brief(await june.cli('act', `walk:${e}`, '--wait')) });
+  let t = Date.now(); say('June has painted', { answer: brief(await june.cli('act', `paint:${e}`, `picture=${FLOWERS}`, 'title=Five Flowers in a Pot', '--wait')) }); let done = Date.now(); await sleep(1500); await june.cli('act', 'walk:70,-8', '--wait'); await sleep(2500);
+  const front = view(E, [0.75, 1.5, 1.75]); cut3('paint', done - 3500, done + 5000, { fixed: { position: front.eye, target: front.at, fov: 45 } });
+  // the boat
+  await sol.cli('act', 'walk:-120,26', '--wait'); await sol.cli('act', `walk:${b}`, 'gait=run', '--wait'); let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt'); say('at the oars', { answer: brief(on) }); await sleep(3000);
+  const { courseAt } = await import('replica'), where = () => { const n = node(BOAT); return n?.course ? Array.from(courseAt(n.course, BigInt(Date.now()) * 1000n)).slice(0, 3).map((x) => Number(x) / 1e6) : n.pos.map((x) => x / 1e6); }, went = [];
+  t = Date.now(); void sol.cli('act', `carrier:steer:${b}`, 'x=-140', 'z=-37').then((x) => say('Sol rows', { answer: brief(x) })); while (Date.now() - t < 20_000) { went.push([Date.now(), where()]); await sleep(100); }
+  const off = went.find(([, p]) => Math.hypot(p[0] - went[0][1][0], p[2] - went[0][1][2]) > 0.05)?.[0] ?? t; say('the boat goes', { after: off - t, to: went.at(-1)[1] }); const pos = (m) => (went.find(([w]) => w >= m) ?? went.at(-1))[1];
+  cut3('row-near', off - 2500, off + 6500, { fixed: { position: [-124, 4.5, 28], target: [-132, -1, 12], fov: 50 } });
+  const keys = []; for (let k = 0; k <= 9; k++) { const p = pos(off + 4000 + k * 1000); keys.push({ at: k, position: [p[0] - 5.2, p[1] + 2.1, p[2] + 2.4], target: [p[0], p[1] + 0.6, p[2]], fov: 50 }); } cut3('row-along', off + 4000, off + 13_000, { path: keys, smooth: true });
+  // the hands
+  for (const [name, k, form, stand, eye, look] of [['lamp', 'floor_lamp', 'switch_on', [0, 0.45], [1.5, 1.5, 0.75], [0, 1.2, 0.2]], ['table', 'round_table', 'wipe', [0, 1], [1.9, 1.5, 0.7], [0, 0.95, 0.5]]]) {
+    await mia.cli('act', `walk:${X[k] + stand[0]},${Z + stand[1]}`, '--wait'); await sleep(1500); const t0 = Date.now(), answer = brief(await mia.cli('act', `${form}:${at(k)}`, '--wait')); await sleep(1800); say(name, { answer });
+    cut3(name, t0 - 700, Date.now() - 300, { fixed: { position: [X[k] + eye[0], eye[1], Z + eye[2]], target: [X[k] + look[0], look[1], Z + look[2]], fov: 45 } });
+  }
+  await sleep(4000); for (const [name, from, to, cam] of cuts) await film(name, from, to, cam, 60);
 }
 let bad = 0;
 try {
   if (what === 'crowd') process.env.V2_SEED_SOULS = '80';
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff, hands, crowd, follow }[what] ?? easel)();
+  await ({ boat, works, castoff, hands, crowd, follow, gene }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);

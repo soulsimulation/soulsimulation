@@ -1,13 +1,13 @@
-# Trial, never merged (#10690, #10765, #10973, #10990): scenes of a fresh local world with scripted Souls, filmed on a hosted Mac,
+# Trial, never merged (#10690, #10765, #10968, #10973, #10990): scenes of a fresh local world with scripted Souls, filmed on a hosted Mac,
 # which has a graphics card and Chrome.
 name: trial l4 films
-on: { push: { branches: [trial/l4-release] } }
+on: { push: { branches: ['trial/l4-gene-*'] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   films:
-    strategy: { fail-fast: false, matrix: { scene: [follow, castoff] } }
+    strategy: { fail-fast: false, matrix: { scene: [gene, crowd] } }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -30,7 +30,7 @@ jobs:
         run: |
           unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp
           mkdir -p films looks/bin; cp .github/trial/line.mjs looks/bin/line.mjs
-          export LOOKS_ROOT=$PWD/looks LOOKS_OUT=$PWD/films SOULS_REPLICA_PKG=$V2_REPLICA_PKG LV_CHROME_ARGS=--use-angle=metal SCENE_OF=trial/l4-release
+          export LOOKS_ROOT=$PWD/looks LOOKS_OUT=$PWD/films SOULS_REPLICA_PKG=$V2_REPLICA_PKG LV_CHROME_ARGS=--use-angle=metal SCENE_OF=${{ github.ref_name }}
           node .github/trial/scenes/play.mjs ${{ matrix.scene }}
       - if: always()
         run: rm -f films/*.webm; ls -l films
