@@ -15,7 +15,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22.18 }
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile; node tools/assets/pull.mjs --set web,runtime --quiet
       - run: |
           pnpm --filter @souls/web build > $RUNNER_TEMP/build.txt 2>&1 || { tail -40 $RUNNER_TEMP/build.txt; exit 1; }
           mkdir -p out; node tools/test-harness/bundle-budget/budget.mjs --check > out/check.txt || true
