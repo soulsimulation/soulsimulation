@@ -6,7 +6,9 @@
 #
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>] [--client <folder>]
 #   v2/tools/dev/run.sh --copy <template or export file> [--page] [--at <x,z>] [--port <n>] [--client <folder>]
-#   either with --plan: says what it would download and build, with sizes, and does nothing
+#   v2/tools/dev/run.sh --copy <template or export file> --dir <folder> [...]   a copy that stays; from then on:
+#   v2/tools/dev/run.sh --dir <folder> [--page]
+#   each with --plan: says what it would download and build, with sizes, and does nothing
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
@@ -14,7 +16,8 @@
 #
 #   --port  the page's port (default 7400); the directory, the gateway and the origin take the next three.
 #   --dir   everything the run writes (default <repo>/.local/v2-dev): the world's folder, the accounts, the logs
-#           (`logs/`). A folder that already holds a world serves it again; a new folder seeds a new world.
+#           (`logs/`). A folder that already holds a world serves it again; a new folder seeds a new world. With --copy,
+#           and for a folder made so, see "a copy that stays" below.
 #   --host  the page's host (default 127.0.0.1). The dev sign-in is for loopback only: with any other host the
 #           directory refuses to start and so does this command, before anything listens.
 #   --client a local served client build (the output of the Soul repository's served/build.mjs --out).
@@ -31,8 +34,15 @@
 #           engine change"). It lives in a new folder of the system's temporary folder, holds one test Soul already
 #           paired (`<folder>/soul look`), its creator's commands are `<folder>/god`, for this copy alone, and it is gone
 #           when this command ends, however it ends (copy.mjs). Its world is named `<template>-copy-<build>` and every
-#           answer carries `X-Souls-Copy`. Its programs get none of the shell's environment. No --dir, --facts,
-#           --bodies, --stock or --host beside it.
+#           answer carries `X-Souls-Copy`. Its programs get none of the shell's environment. No --facts, --bodies,
+#           --stock or --host beside it. While it runs it keeps its past, in its own folder.
+#           With --dir <folder>, new or empty, it is a copy that stays (#10887): named `<template>`, and at its end its
+#           programs and its Soul end and the folder is left as it is, also when this command is killed. `--dir <folder>`
+#           alone goes on with it: the same address and port, the same Soul, and the past of every run since the first.
+#           Each start says how large the folder is and how far back the past goes. The past's saved minutes have a limit,
+#           2 GB unless WORLDD_HISTORY_MOST_BYTES says another number: over it the oldest hours keep their first minute.
+#           The folder grows all the same; the way out is to delete `<folder>/store` and `<folder>/world/history` while
+#           the world is stopped: the past is gone then, for good, and the world goes on (stays.mjs).
 #           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
 #           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
 #           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. What a public
@@ -70,26 +80,28 @@
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
 PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= PAGE= PLAN= EXPORT= AT= GIVEN= WORLD=dev
+FOLDER= PORTED= STAYS= BORN=   # --dir as given, --port as given; whether the copy stays, and since when its world is there
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
-    --port) PORT=$2; shift 2 ;;
+    --port) PORT=$2 PORTED=$2; shift 2 ;;
     --copy) [ "$#" -gt 1 ] || { echo "run.sh: --copy needs a template's name or a world's export file" >&2; exit 2; }; COPY=$2; shift 2 ;;
     --page) PAGE=1; shift ;;
     --plan) PLAN=1; shift ;;
     --at) [[ "${2:-}" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "run.sh: --at needs <x>,<z> in metres" >&2; exit 2; }; AT=$2; shift 2 ;;
-    --dir) GIVEN+=" $1" DIR=$2; shift 2 ;;
+    --dir) DIR=$2 FOLDER=$2; shift 2 ;;
     --host) GIVEN+=" $1" HOST=$2; shift 2 ;;
     --client) [ "$#" -gt 1 ] && [ -d "$2" ] || { echo "run.sh: --client needs a built client folder" >&2; exit 2; }; CLIENT=$(cd "$2" && pwd); shift 2 ;;
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,49p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,58p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65532 ] || die "--port is a number from 1024 to 65532"
-[ -z "$PAGE" ] || [ -n "$COPY" ] || die "--page goes with --copy"
+[ -z "$FOLDER" ] || { [ -z "$COPY" ] && [ ! -e "$DIR/stays" ]; } || STAYS=1
+[ -z "$PAGE" ] || [ -n "$COPY$STAYS" ] || die "--page goes with --copy, or with the --dir of a copy that stays"
 [ -z "$PAGE" ] || [ "$PORT" -le 65500 ] || die "--port is at most 65500 with --page"
 command -v node > /dev/null || die "node is not on PATH: 22.18 or newer is needed (https://nodejs.org)"
 node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' || die "node $(node --version) is too old: 22.18 or newer is needed"
@@ -102,29 +114,57 @@ ready() {
 # How the run starts a program (RUN): with the shell's environment, or for a copy with an empty one, so no store,
 # backup, sign-in or model key set in the shell reaches it, its id written in the copy's folder before it begins.
 RUN=(env)
-if [ -n "$COPY" ]; then
-  if [ -f "$COPY" ]; then
-    EXPORT=$(cd "$(dirname "$COPY")" && pwd)/$(basename "$COPY") TEMPLATE=$V2/../worlds/templates/empty COPY=world
+if [ -n "$COPY$STAYS" ]; then
+  if [ -z "$COPY" ]; then
+    :   # its folder says what it is, below
+  elif [ -f "$COPY" ]; then
+    EXPORT=$(cd "$(dirname "$COPY")" && pwd)/$(basename "$COPY") COPY=world
   else
-    TEMPLATE=$V2/../worlds/templates/$COPY
-    [[ "$COPY" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] && [ -f "$TEMPLATE/facts.json" ] ||
+    [[ "$COPY" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] && [ -f "$V2/../worlds/templates/$COPY/facts.json" ] ||
       die "--copy takes a template's name, one of: $(cd "$V2/../worlds/templates" && ls -d */facts.json | sed 's|/facts.json||' | paste -sd' ' -); or the file a world's creator wrote with \`god export\`, never a world's folder or address"
     [ -z "$AT" ] || die "--at goes with an export file: the template says where Souls arrive"
   fi
-  [ -z "$GIVEN" ] || die "--copy makes its own folder and world on this machine only: leave out$GIVEN"
+  [ -z "$GIVEN" ] || die "a copy is of its template or file, on this machine only: leave out$GIVEN"
   [ -z "${V2_PUBLIC_URL:-}" ] || die "a copy has no public address: unset V2_PUBLIC_URL"
+  # A copy that stays: is it running already, and what does its folder hold? Asked before anything is written.
+  if [ -n "$STAYS" ]; then
+    FOUND=$(node "$V2/tools/dev/stays.mjs" at "$DIR" "$COPY" "$PORTED") || exit 1
+    found() { sed -n "s/^$1=//p" <<< "$FOUND"; }
+    DIR=$(found DIR)
+    if [ -n "$(found RUNS)" ]; then
+      echo "run.sh: this world runs already, at $(found RUNS), and is left as it is. Its Soul: $DIR/soul look. To stop it: Ctrl-C where it was started, or kill $(found PID)"
+      exit
+    fi
+    COPY=$(found COPY) PORT=$(found PORT) BORN=$(found BORN)
+    [ -z "$BORN" ] || [ -z "$AT" ] || die "--at goes with a world's first start"
+  fi
+  TEMPLATE=$V2/../worlds/templates/$COPY
+  [ "$COPY" != world ] || TEMPLATE=$V2/../worlds/templates/empty
   FACTS=$TEMPLATE/facts.json
+  [ -n "$BORN" ] || [ -f "$FACTS" ] || die "this checkout has no template $COPY any more, and the first start of $DIR was broken off: give a new folder"
   [ -z "$PLAN" ] || { ready --plan; exit; }
-  # A world's sockets have at most 104 bytes for their path (macOS), the Soul's among them.
-  T=${TMPDIR:-/tmp} T=${T%/}
-  [ ${#T} -le 50 ] || T=/tmp
-  DIR=$(cd "$(mktemp -d "$T/souls-copy.XXXXXX")" && pwd)
-  echo "$COPY" > "$DIR/copy"
-  trap 'node "$V2/tools/dev/copy.mjs" clean "$DIR"' EXIT
-  trap 'exit 0' INT TERM HUP
+  MOST=${WORLDD_HISTORY_MOST_BYTES:-2000000000}
+  [[ "$MOST" =~ ^[1-9][0-9]*$ ]] || die "WORLDD_HISTORY_MOST_BYTES is a number of bytes above 0"
+  # What ends the copy, however this command ends: its programs, and the folder too unless it stays.
+  over() { if [ -n "$STAYS" ]; then node "$V2/tools/dev/copy.mjs" end "$DIR" $$; else node "$V2/tools/dev/copy.mjs" clean "$DIR"; fi; }
+  if [ -n "$STAYS" ]; then
+    node "$V2/tools/dev/stays.mjs" hold "$DIR" $$ "$COPY" "$PORT" $((PAGE ? 7 : 4)) || exit 1
+    trap over EXIT
+    trap 'exit 0' INT TERM HUP
+  else
+    # A world's sockets have at most 104 bytes for their path (macOS), the Soul's among them.
+    T=${TMPDIR:-/tmp} T=${T%/}
+    [ ${#T} -le 50 ] || T=/tmp
+    DIR=$(cd "$(mktemp -d "$T/souls-copy.XXXXXX")" && pwd)
+    echo "$COPY" > "$DIR/copy"
+    trap over EXIT
+    trap 'exit 0' INT TERM HUP
+  fi
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
-  if [ -n "$EXPORT" ]; then
+  if [ -n "$BORN" ]; then
+    :   # its world is there: nothing of a template or a file is read any more
+  elif [ -n "$EXPORT" ]; then
     node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"
     FACTS=$DIR/facts.json AT=${AT:-$(cat "$DIR/at")}
   else
@@ -170,7 +210,7 @@ if [ -z "${CI:-}" ] && [ -z "${V2_BIN:-}" -o -z "${V2_REPLICA_PKG:-}" ]; then
   SHARED=$(node "$V2/tools/dev/engine-build.mjs" --env) || die "engine-build.mjs failed"
   BIN=${V2_BIN:-$(sed -n 's/^V2_BIN=//p' <<< "$SHARED")} PKG=${V2_REPLICA_PKG:-$(sed -n 's/^V2_REPLICA_PKG=//p' <<< "$SHARED")}
 fi
-for b in worldd gatewayd directoryd testworld assets-check; do
+for b in worldd gatewayd directoryd testworld assets-check ${COPY:+register-world}; do
   [ -x "$BIN/$b" ] && continue
   [ -z "${V2_BIN:-}" ] || die "V2_BIN has no $b"
   # Two builds: `--bin` narrows a build to that binary alone, so one command with it would build only assets-check.
@@ -205,7 +245,7 @@ stop() {
   trap - EXIT INT TERM
   [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2> /dev/null || true
   wait 2> /dev/null || true
-  [ -z "$COPY" ] || { cd / && node "$V2/tools/dev/copy.mjs" clean "$DIR"; }
+  [ -z "$COPY" ] || { cd / && over; }
 }
 trap stop EXIT
 trap 'exit 0' INT TERM
@@ -252,11 +292,12 @@ until_ready() {
   die "$name was not ready in 60 s: $(tail -n 3 "logs/$name.log")"
 }
 
-# The build the gateway names: none for a plain run; for a copy the hash of its worldd, as a hosted world's is.
+# The build the gateway names: none for a plain run; for a copy the hash of its worldd, as a hosted world's is. A
+# throwaway copy has it in its name too; one that stays is on another build some day, and its Soul knows it by its name.
 BUILD=1220$(printf '%064d' 0)
 if [ -n "$COPY" ]; then
   BUILD=1220$( (command -v sha256sum > /dev/null && sha256sum "$BIN/worldd" || shasum -a 256 "$BIN/worldd") | cut -c1-64)
-  WORLD=$COPY-copy-${BUILD:4:8}
+  [ -n "$STAYS" ] && WORLD=$COPY || WORLD=$COPY-copy-${BUILD:4:8}
 fi
 
 # The world: N2's test world and the body's family from the repository's own entries, its creator the test person
@@ -289,6 +330,25 @@ fi
 CREATOR=$(cat creator)
 # the folder's creator stays the one it was seeded with (a folder seeded before creator-name was Ada's)
 CREATOR_NAME=$(cat creator-name 2> /dev/null || echo Ada)
+# A copy's past: its own folder is the store its world ships its records to, without which a world writes no history. The
+# world's creator stands in it before the world first asks (register-world), else every edit is `edit.not-the-creator`.
+# It is made once, at the world's birth, and never again: an empty one beside an older world knows no creator, and a
+# world whose log no longer begins at its start would not start with it (`restart-gap`).
+SERVE=("$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock")
+if [ -n "$COPY" ]; then
+  if [ -z "$BORN" ]; then
+    mkdir -p store
+    "${RUN[@]}" env DIRECTORYD_WORLD_STORE="$DIR/store" "$BIN/register-world" "$WORLD" --instance "$(node -p 'JSON.parse(require("fs").readFileSync("world/world.json", "utf8")).name')" \
+      --creator "$CREATOR" >> logs/seed.log 2>&1 || die "the copy's past has no creator: $(tail -n 3 logs/seed.log)"
+    [ -z "$STAYS" ] || node "$V2/tools/dev/stays.mjs" born "$DIR"
+  fi
+  if [ -e "store/world-name/$WORLD" ]; then   # what register-world wrote: an emptied store may still hold a file of the system's
+    SERVE=(env WORLDD_HISTORY_MOST_BYTES="$MOST" "${SERVE[@]}" --store "folder:$DIR/store")
+  else
+    echo "run.sh: $DIR/store is gone or emptied: the world goes on where it was, and saves no more of its past" >&2
+    [ ! -d world/history ] || echo "run.sh: the minutes saved until then can still be looked at; they are $DIR/world/history, which can be deleted too while the world is stopped" >&2
+  fi
+fi
 # The owner's messages (R13): the directory keeps them, the gateway gives them to the Souls' sockets, sharing a key.
 [ -f mailbox.key ] || od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > mailbox.key
 
@@ -301,7 +361,7 @@ until_ready directoryd said logs/directoryd.log "listening on $DIRECTORY"
 # The world's folder and socket by their full paths: a `pkill -f` aimed at another run's world then cannot match this
 # one (the same relative words in every run's command line let one run's cleanup stop every local world).
 rm -f w.sock
-start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
+start worldd "${SERVE[@]}"
 WORLDD=$((${#PIDS[@]} - 1))
 # its ready signal: the "listening <socket>" line it prints once it serves (views/world.json can come after it, below)
 until_up worldd said logs/worldd.log "listening $DIR/w.sock"
@@ -375,7 +435,7 @@ restart_world() {
   # #8388: ready at its next "listening" line, for as long as it runs
   local before
   before=$(heard logs/worldd.log "listening $DIR/w.sock")
-  "${RUN[@]}" "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
+  "${RUN[@]}" "${SERVE[@]}" >> logs/worldd.log 2>&1 &
   PIDS[$WORLDD]=$!
   while kill -0 "${PIDS[$WORLDD]}" 2> /dev/null; do
     [ "$(heard logs/worldd.log "listening $DIR/w.sock")" -gt "$before" ] && echo "restarted worldd" && return 0
@@ -389,16 +449,22 @@ echo "ready $BASE"
 echo "world $BASE/w/$WORLD/   signed in as $CREATOR_NAME: $BASE/w/$WORLD/?as=$CREATOR_NAME   logs: $DIR/logs"
 if [ -n "$COPY" ]; then
   FROM=$(git -C "$V2" rev-parse --short=10 HEAD 2> /dev/null || echo "no commit") CHANGED=$(git -C "$V2/.." status --porcelain -- v2 content 2> /dev/null | wc -l | tr -d ' ')
-  echo "copy  a throwaway copy of $COPY on the engine of ${V2_BIN:+V2_BIN, not }this checkout: commit $FROM and $CHANGED changed file(s) in v2/ and content/; build $BUILD"
+  echo "copy  a $([ -n "$STAYS" ] && echo "copy of $COPY that stays," || echo "throwaway copy of $COPY") on the engine of ${V2_BIN:+V2_BIN, not }this checkout: commit $FROM and $CHANGED changed file(s) in v2/ and content/; build $BUILD"
+  [ -e soul.paired ] && WHICH="the Soul it had" || WHICH="one test Soul"
   if COPY_PKG=$PKG node "$V2/tools/dev/copy.mjs" soul "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
-    echo "soul  $DIR/soul look   (then: act <id> --wait, say, help; one test Soul, paired with this copy only)"
+    echo "soul  $DIR/soul look   (then: act <id> --wait, say, help; $WHICH, paired with this copy only)"
     echo "god   $DIR/god map   (then: describe, place, move, remove; this copy's creator, on this machine, and no other world's)"
   else
     echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
   fi
   [ -z "$PAGE" ] || echo "page  $BASE/w/$WORLD/   (open it in a browser: the world drawn by this checkout's page, live)"
   [ -z "$EXPORT" ] || echo "from  your file, its kinds as this checkout has them: $(cat left)"
-  echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
+  if [ -n "$STAYS" ]; then
+    echo "folder  $DIR: $(node "$V2/tools/dev/stays.mjs" weighs "$DIR")"
+    echo "end   Ctrl-C stops it: its programs and its Soul end, the folder stays. To go on: v2/tools/dev/run.sh --dir $DIR${PAGE:+ --page}"
+  else
+    echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
+  fi
 fi
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a
 # SIGTERM from outside this run, which a world server answers with no line of its own).

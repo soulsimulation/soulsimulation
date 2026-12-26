@@ -1,17 +1,20 @@
 // #9623: `run.sh --copy pond-village` with real local programs and no mind: a Soul walks in the copy, every answer names
 // the copy and its build, nothing of the shell's environment is in its programs, nothing listens off this machine, and
 // however it ends (stopped, killed, a program of it fallen over) no process and no folder is left. The second copy is of
-// the first one's world as its creator exported it, its kinds named as another release would name them.
+// the first one's world as its creator exported it, its kinds named as another release would name them. The last stays
+// (`--dir`, #10887): it is built in, stopped, killed and gone on with, its past is read as the page reads it, and it goes
+// on without that past too.
 // Run as pair.smoke.mjs is; V2_BIN, V2_REPLICA_PKG and V2_WEB name prebuilt ones.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freePorts } from '../../../tools/playtest/arena/new-engine/world.mjs';
-import { running } from './copy.mjs';
+import { hookOnce } from '../../../tools/playtest/observer/new-engine/stream.mjs';
+import { holder, running } from './copy.mjs';
 import { kept } from './export-file.mjs';
 
 const PLANTED = 'folder:/planted-by-the-smoke';
@@ -19,12 +22,17 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const started = [];
 process.on('exit', () => { for (const p of started) if (p.exitCode === null && p.signalCode === null) p.kill('SIGTERM'); });
 
+const RUN = join(import.meta.dirname, 'run.sh');
 async function copy(...of) {
-  const port = await freePorts(undefined, undefined, 5), t0 = Date.now();
-  const p = spawn('bash', [join(import.meta.dirname, 'run.sh'), '--copy', ...(of.length ? of : ['pond-village']), '--port', String(port)],
-    { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const port = await freePorts(undefined, undefined, 5);
+  const c = await begin(['--copy', ...(of.length ? of : ['pond-village']), '--port', String(port)]);
+  console.log(`a copy of ${/\.json$/.test(of[0]) ? 'an export' : 'pond-village'} in ${c.took} s, ${c.ids.length} processes`);
+  return Object.assign(c, { port });
+}
+async function begin(args, env = {}) {
+  const t0 = Date.now(), p = spawn('bash', [RUN, ...args], { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED, ...env }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   started.push(p);
-  const c = { p, port, out: '' };
+  const c = { p, out: '' };
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { c.out += d; });
   c.closed = new Promise((ok) => p.on('close', ok));
   while (!/^end /m.test(c.out)) { assert.ok(p.exitCode === null && Date.now() - t0 < 210_000, c.out); await sleep(100); }
@@ -34,7 +42,7 @@ async function copy(...of) {
   c.build = /build (1220[0-9a-f]{64})/.exec(c.out)[1];
   c.ids = running(c.dir);
   assert.ok(c.ids.length >= 6, `its five programs and its Soul's client: ${c.ids}`);
-  console.log(`a copy of ${of[0] ? 'an export' : 'pond-village'} in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${c.ids.length} processes`);
+  c.took = ((Date.now() - t0) / 1000).toFixed(1);
   return c;
 }
 const soul = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
@@ -187,3 +195,81 @@ process.kill(world, 'SIGKILL'); await c.closed;
 assert.match(c.out, /worldd ended with exit status 137/);
 assert.match(c.out, new RegExp(`listening ${c.dir}/w\\.sock`), 'the last of its log is printed');
 await nothingLeft(c, 'its world killed');
+
+// A copy that stays (#10887). Its past is read as the page reads it, with the page's own history worker, over the
+// address the world serves it at: a bundle's opening state, then its changes up to the moment asked for.
+const PKG = process.env.V2_REPLICA_PKG ?? join(import.meta.dirname, '../../target/wasm-load/pkg');
+let heard, seq = 0;
+async function moment(c, ms) {
+  if (!heard) {
+    hookOnce(PKG);
+    globalThis.self = { postMessage: (m) => heard(m) };
+    heard = () => {};
+    await import('../../../apps/web/src/v2-engine/history-worker.ts');
+  }
+  const base = new URL(Object.values(JSON.parse(readFileSync(join(c.dir, 'routes.json'), 'utf8')).worlds)[0].history, c.world).href;
+  const m = await new Promise((ok) => { heard = (m) => m.t !== 'ahead' && ok(m); globalThis.self.onmessage({ data: { base, seq: ++seq, at: ms * 1000, now: Date.now() * 1000 } }); });
+  assert.equal(m.t, 'seeked', `${new Date(ms).toISOString()}: ${m.message}`);
+  const now = new Map(m.s.nodes.map((n) => [n.id, n]));
+  for (const t of m.s.timeline.transitions.filter((t) => t.at <= ms * 1000)) { for (const n of t.nodes) now.set(n.id, n); for (const id of t.removed) now.delete(id); }
+  return now;
+}
+const over = async (c, how) => { for (const end = Date.now() + 25_000; c.ids.some(alive) || holder(c.dir); await sleep(100)) assert.ok(Date.now() < end, `${how}: left ${c.ids.filter(alive)}`); assert.ok(existsSync(join(c.dir, 'world/world.json'))); console.log(`${how}: no process left, the folder stays`); };
+const dir = join(realpathSync(mkdtempSync(join(tmpdir().length > 40 ? '/tmp' : tmpdir(), 'stays-'))), 'pond'), port = await freePorts(undefined, undefined, 5);
+c = await begin(['--copy', 'pond-village', '--dir', dir, '--port', String(port)]);
+assert.deepEqual([c.dir, c.world], [dir, `http://127.0.0.1:${port}/w/pond-village/`], 'its name holds no build');
+assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
+const its = soul(c, 'status').soul, ground = open(c), done = (a) => { assert.ok(a.ok, JSON.stringify(a)); return a; };
+const bench = done(god(c, 'place', 'eden:bench', '--at', '-6,0,-4', '--in', ground, '--title', 'Bench that stays')).names[1];
+await sleep(1500); const before = Date.now(); await sleep(1500);
+done(god(c, 'move', bench, '--at', '-9,0,-4'));
+const hill = done(god(c, 'land', 'hill', '--at', '60,-60', '--height', '6', '--radius', '20')).names[1];
+await sleep(1500); const after = Date.now();
+// A second start beside it says where it is, and ends; the first and its Soul go on.
+const twice = spawnSync('bash', [RUN, '--dir', dir], { encoding: 'utf8' });
+assert.deepEqual([twice.status, twice.stdout.includes(`runs already, at ${c.world}`)], [0, true], twice.stdout + twice.stderr);
+assert.equal(soul(c, 'act', 'bank-bench', '--wait').phase, 'done');
+c.ids = running(dir);
+process.kill(-c.p.pid, 'SIGINT'); await c.closed;
+await over(c, 'Ctrl-C');
+
+c = await begin(['--dir', dir]);
+console.log(`gone on with in ${c.took} s: ${/^folder .*: (.*)$/m.exec(c.out)?.[1]}`);
+assert.match(c.out, /^folder .* MB, past back to /m);
+const same = soul(c, 'status');
+assert.deepEqual([c.world, same.soul, same.connected], [`http://127.0.0.1:${port}/w/pond-village/`, its, true], 'the same address, the same Soul');
+const page = (id) => id.replace(/-(\d+)$/, '.$1'), metres = (n) => n?.pos.map((um) => um / 1e6);
+// The minute that was open at the stop, which may hold both moments, is in the past again some seconds after a start.
+let then;
+for (const end = Date.now() + 20_000; !(then = await moment(c, after)).has(page(hill)) && Date.now() < end;) await sleep(1000);
+const was = await moment(c, before);
+assert.deepEqual([metres(was.get(page(bench))), was.has(page(hill))], [[-6, 0, -4], false], 'before the change');
+assert.deepEqual([metres(then.get(page(bench))), then.has(page(hill))], [[-9, 0, -4], true], 'and after it, both from before the stop');
+done(god(c, 'move', bench, '--at', '-12,0,-4'));
+c.ids = running(dir);
+process.kill(-c.p.pid, 'SIGKILL');
+await over(c, 'killed');
+
+// Its past deleted: with the log whole, and, on a server that gives its log back early, with one that no longer begins at
+// the world's beginning. Either way the world goes on and takes its creator's edits. Emptied by hand: a file the system
+// keeps in a folder is still there.
+for (const f of readdirSync(join(dir, 'store'))) rmSync(join(dir, 'store', f), { recursive: true });
+writeFileSync(join(dir, 'store/.DS_Store'), '');
+const early = join(dir, '../early'), bin = process.env.V2_BIN ?? join(import.meta.dirname, '../../target/debug');
+mkdirSync(early);
+for (const f of readdirSync(bin)) if (f !== 'worldd') symlinkSync(join(bin, f), join(early, f));
+writeFileSync(join(early, 'worldd'), `#!/bin/sh\n[ "$1" = serve ] && set -- "$@" --checkpoint-every 20000 --compact-after 4096\nexec '${join(bin, 'worldd')}' "$@"\n`, { mode: 0o700 });
+for (const [log, env] of [['whole', { V2_BIN: early }], ['trimmed', {}]]) {
+  c = await begin(['--dir', dir], env);
+  assert.match(c.out, /store is gone or emptied: the world goes on where it was, and saves no more of its past/);
+  assert.match(c.out, /^folder .* and no more of it is saved$/m);
+  assert.equal(existsSync(join(dir, 'world/log.cut')), log === 'trimmed');
+  assert.equal(soul(c, 'status').soul, its);
+  done(god(c, 'move', bench, '--at', log === 'whole' ? '-6,0,-5' : '-6,0,-6'));
+  for (const end = Date.now() + 60_000; log === 'whole' && !existsSync(join(dir, 'world/log.cut'));) { assert.ok(Date.now() < end, 'the log was never trimmed'); soul(c, 'act', 'mother-duck', '--wait'); soul(c, 'act', 'bank-bench', '--wait'); }
+  c.ids = running(dir);
+  process.kill(-c.p.pid, 'SIGINT'); await c.closed;
+  await over(c, `without its past, its log ${log}`);
+}
+assert.deepEqual(readdirSync(join(dir, 'store')), ['.DS_Store'], 'a world gets no second past');
+rmSync(join(dir, '..'), { recursive: true });
