@@ -3279,6 +3279,176 @@ mod makes {
         assert!(x < 0 && z.abs() < 550, "behind it: {x}, {z}");
         assert_eq!(put.judged, put.asked + 1);
     }
+
+    /// #9535, a measure: what one place costs in Eden, in the dead end built on its open ground near its middle, 100 m
+    /// and 250 m east: every place judged, then as a served world stops. `EDEN_FACTS` names the exported facts.
+    // How long a place takes is what this prints.
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    #[ignore = "a measure: needs the generated Eden facts file (EDEN_FACTS); run with --release"]
+    fn i9535_what_one_place_costs_in_eden() {
+        use std::time::Instant;
+        let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS"));
+        let Import {
+            tree,
+            mut rules,
+            nodes,
+            ..
+        } = import_eden::load(&text.expect("the facts")).expect("Eden loads");
+        let g = nodes["ground"];
+        let node = tree.node(tree.handle(g).unwrap()).unwrap();
+        let kind = node.kind().as_str().to_owned();
+        let ground_kind = rules.kinds.get_mut(&kind).expect("its kind");
+        let more = ["body", "thing"].map(str::to_owned);
+        ground_kind.children.extend(more);
+        rules.kinds.extend(ours());
+        let header = import_eden::header(nodes["world"], &rules).expect("a header");
+        let next = tree.next();
+        let mut copy = Replica::restored(header.clone(), tree, next);
+        let town_of = |copy: &Replica| {
+            let doors = Doors::new(header.clone(), rules.clone(), copy.tree().next());
+            Town::new(copy.tree().frozen(), g, doors).expect("Eden's town")
+        };
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+
+        // Level ground 8 m square with nothing on it, the nearest to each of the three.
+        let bare = town_of(&copy);
+        let high = |x: i64, z: i64| {
+            let at = Vec3::new(x, 0, z);
+            let b = bare.surfaces[&g].place(id(1), frame, at, Quat::IDENTITY);
+            b.ok().map(|b| b.pose.position.y)
+        };
+        let clear = |x: i64, z: i64| {
+            let y = high(x, z)?;
+            let level = |dx: i64, dz: i64| {
+                high(x + dx * 500_000, z + dz * 500_000).is_some_and(|h| (h - y).abs() < 20_000)
+            };
+            let all = (-8..=8).all(|dx| (-8..=8).all(|dz| level(dx, dz)));
+            all.then_some(Vec3::new(x, y, z))
+        };
+        let mut steps: Vec<(i64, i64)> = (-15..=15)
+            .flat_map(|x| (-15..=15).map(move |z| (x, z)))
+            .collect();
+        steps.sort_by_key(|(x, z)| x * x + z * z);
+        let near = |east: i64| {
+            let mut at = steps.iter().map(|(x, z)| (east + x * 3, z * 3));
+            at.find_map(|(x, z)| clear(x * 1_000_000, z * 1_000_000))
+        };
+        let spots: Vec<Vec3> = [0, 100, 250].into_iter().filter_map(near).collect();
+        assert!(!spots.is_empty(), "no level open ground");
+
+        // The passage at each, its maker with the crate in hand, and the other Soul behind it.
+        let (mut effects, mut bodies) = (Vec::new(), Vec::new());
+        for (k, at) in spots.iter().enumerate() {
+            let (n, body) = (next + 3 * k as u64, 100 + 10 * k as u64);
+            let rows = PASSAGE.map(|r| Value::Array(r.map(mm).to_vec())).to_vec();
+            let walls = BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(rows))]);
+            let hand = (id(body), Some(1));
+            effects.push(create(n, id(body), BODY, g, *at));
+            effects.push(create_with(n + 1, id(body + 1), RACK, g, *at, walls));
+            let held = id(body + 2);
+            effects.push(create_in(n + 2, held, VESSEL, hand, Vec3::ZERO, crate_box()));
+            for (who, back) in [(id(body), 0), (id(body + 3), 900_000)] {
+                bodies.push(Who {
+                    soul: who,
+                    body: who,
+                    pose: Pose {
+                        frame,
+                        position: Vec3::new(at.x - back, at.y, at.z),
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: g,
+                            height: 0,
+                        },
+                    },
+                    has: sim::routes::HANDS,
+                    crossing: None,
+                    rise: None,
+                    held_at: None,
+                });
+            }
+        }
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(copy.header().hash().to_bytes())),
+            (2, Value::Array(effects)),
+        ])))
+        .unwrap();
+        copy.apply(&Part::read(&part).unwrap()).expect("they stand");
+        let mut town = town_of(&copy);
+
+        let (none, classes) = (Closed::of(&[]), BTreeMap::new());
+        for (k, at) in spots.iter().enumerate() {
+            let ask = worldd::setdown::Ask {
+                id: id(99),
+                soul: ada(),
+                body: id(100 + 10 * k as u64),
+                thing: id(102 + 10 * k as u64),
+                word: replica::kinds::place::Word::Here,
+                anchor: None,
+                facing: replica::kinds::place::Facing::AsItWas,
+                planned: 0,
+                at: 1_000_000,
+                clock: 1_000_000,
+            };
+            for served in [false, true] {
+                let mut mint = Minter::new(Scope([0x6b; 16]));
+                let said = (&Json::Null, &none);
+                let before = sim::edit::safety::cuts();
+                let mut asked = vec![Instant::now()];
+                let got = if served {
+                    worldd::setdown::check(
+                        &ask,
+                        &copy,
+                        said,
+                        Some(&mut town),
+                        &rules,
+                        &mut mint,
+                        &bodies,
+                        &classes,
+                        Vec::new(),
+                    )
+                } else {
+                    worldd::setdown::check_while(
+                        &ask,
+                        &copy,
+                        said,
+                        Some(&mut town),
+                        &rules,
+                        &mut mint,
+                        &bodies,
+                        &classes,
+                        Vec::new(),
+                        &mut || {
+                            asked.push(Instant::now());
+                            true
+                        },
+                    )
+                };
+                let all = asked[0].elapsed();
+                let judged = sim::edit::safety::cuts() - before;
+                let mut each: Vec<Duration> = asked.windows(2).map(|w| w[1] - w[0]).collect();
+                let first = each.first().copied();
+                each.sort_unstable();
+                let (middle, longest) = (each.get(each.len() / 2), each.last());
+                let said = match got {
+                    Ok(c) => format!("put at {:?}", c.at),
+                    Err(t) => {
+                        let r = t.words_only();
+                        format!("{}: {}", r.name, r.detail)
+                    }
+                };
+                println!(
+                    "#9535 Eden ({}, {}) m, served {served}: {judged} places in {all:?}; one: first {first:?}, \
+                     middle {middle:?}, longest {longest:?}; {said}",
+                    at.x / 1_000_000,
+                    at.z / 1_000_000,
+                );
+            }
+        }
+    }
 }
 
 /// #6520: the form's half of a `create` into `here`. Served: a Soul's form whose effects make things where its body
