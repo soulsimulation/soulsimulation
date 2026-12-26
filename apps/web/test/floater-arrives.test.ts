@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { FloaterView } from '../../../mars/viewer/app/engine-view/floaters.ts';
+import { WorldSoulAvatars, soulAvatars } from '../src/SoulAvatars.ts';
 
 const R = 0.35, BODY = { family: 'floater', model: 'verdelis', radius: R } as const;
 /** A view whose body arrives when the test says so, on a clock of the test's own. */
@@ -47,4 +48,16 @@ test('leaving during the change leaves nothing behind; the next one starts with 
 
 test('a body out of the picture during the change is whole when it is back', async (t) => {
   const p = page(t, () => 0.4); p.picture(); await p.arrives(); p.picture(); p.view.update({}, 0); assert.equal(p.ball(), undefined); assert.equal(p.view.object('m')!.visible, false); p.picture(); assert.ok(Math.abs(reach(p) - Math.hypot(1, 2, 1.4) / 2) < 1e-6);
+});
+
+test('no portrait is taken while the body grows out of the sphere: the one before stays, the next is of the body alone', async (t) => {
+  const p = page(t, () => 0.4), g = globalThis as { document?: unknown }, had = g.document; t.after(() => { g.document = had; soulAvatars.images.delete('soul'); soulAvatars.sources.delete('soul'); });
+  g.document = { createElement: () => ({ getContext: () => ({ createImageData: () => ({ data: new Uint8ClampedArray(96 * 96 * 4) }), putImageData() {} }), toDataURL: () => 'data:image/png;base64,' }) };
+  const taken: number[] = [], renderer = { autoClear: false, getRenderTarget: () => null, getViewport: (v: unknown) => v, getScissor: (v: unknown) => v, getScissorTest: () => false, setRenderTarget() {}, setViewport() {}, setScissor() {}, setScissorTest() {},
+    render(scene: THREE.Scene) { let n = 0; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) n++; }); taken.push(n); }, readRenderTargetPixelsAsync: async () => {} };
+  const avatars = new WorldSoulAvatars(renderer as never), look = () => avatars.capture('soul', 'k', p.view.object('m')!, true, performance.now()), of = () => soulAvatars.sources.get('soul')?.model;
+  p.picture(); await look(); assert.deepEqual([taken, of()], [[1], 'stand-in']);
+  await p.arrives(); await look(); for (let i = 0; i < 20; i++) { p.picture(); await look(); }
+  assert.ok(p.ball(), 'still changing'); assert.deepEqual([taken, of()], [[1], 'stand-in'], 'nothing drawn, and nothing called the body\'s');
+  while (p.ball()) p.picture(); p.picture(); await look(); assert.deepEqual([taken, of()], [[1, 1], 'verdelis']);
 });
