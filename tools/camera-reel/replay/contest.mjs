@@ -119,6 +119,11 @@ const ranLine = (r) => r ? `${r.commit}${r.query ? ` ?${r.query}` : ', no query'
 /** What a director ran with over several contests, and whether that is one director: the same code and query everywhere, switched on. */
 export const ranIn = (contests, d) => ({ line: [...new Set(contests.map((c) => ranLine(c.ran?.[d])))].join(' / '), one: new Set(contests.map((c) => c.ran?.[d] ? `${c.ran[d].code} ${c.ran[d].query}` : 'unknown')).size === 1 && !!contests[0].ran?.[d] && !contests.some((c) => c.like?.includes(d)) });
 
+/** What the random directors draw from: the shot lengths of these viewings within the hard rules, and how many bodies a framing has. Where they never cut or show nobody: the shortest length, one body. */
+export function drawnFrom(viewings) {
+  const lengths = viewings.flatMap((l) => { const c = l.filter((p) => p.cut); return c.slice(1).map((x, k) => x.t - c[k].t); }).filter((l) => l >= RULES.least - .06 && l <= RULES.most + .06), sizes = viewings.flatMap((l) => l.map((p) => p.souls.length)).filter(Boolean);
+  return { lengths: lengths.length ? lengths : [RULES.least], sizes: sizes.length ? sizes : [1] };
+}
 /** What `--again` can't use: the directors of a stored contest whose code, query or recording is another one now, so that all their viewings are held anew. */
 export const notTaken = (old, ran) => Object.keys(ran).flatMap((d) => { const apart = old?.[d] ? ['code', 'query', 'rec'].filter((q) => old[d][q] !== ran[d][q]) : []; return apart.length ? [`NOTHING OF ${d} IS TAKEN FROM BEFORE: ${apart.map((q) => `its ${q} was "${old[d][q]}" and is "${ran[d][q]}"`).join(', ')}`] : []; });
 /** Why these contests can't be compared, or null: counted by other sums, or by an unknown one. `now`: this checkout's. */
@@ -168,7 +173,7 @@ async function main() {
   const span = { from: 0, to: seconds }, ceiling = mostInterest(truth, span).interest, search = { ...span, ceiling, tries: 30_000, rounds: 6 };
   const many = (lists) => { const all = lists.map((l) => score(l, truth, { ceiling })), o = {}; for (const a of all) for (const [k, v] of Object.entries(a)) (o[k] ??= []).push(v); return o; };
   const wholes = new Map(names.map((d) => [d, jobs.filter((j) => j.d === d && j.what === 'whole')])), todays = (wholes.get('today') ?? []).map((j) => pictures(j.shots)); if (!todays.length) throw new Error('the random directors take their shot lengths and framings from today: have it among the directors');
-  const lengths = todays.flatMap((l) => { const c = l.filter((p) => p.cut); return c.slice(1).map((x, k) => x.t - c[k].t); }).filter((l) => l >= RULES.least - .06 && l <= RULES.most + .06), sizes = todays.flatMap((l) => l.map((p) => p.souls.length)).filter(Boolean);
+  const { lengths, sizes } = drawnFrom(todays);
   const bodies = Object.entries(shown.frame(shown.first).records).filter(([, r]) => r.kind === 'human').map(([id]) => id), table = {}, distinct = {}, ALL = 'random, all bodies', SOULS = 'random, Souls', PLAIN = 'random, held 60 s';
   for (const [d, who] of [[ALL, [...new Set([...truth.ids, ...bodies])]], [SOULS, truth.ids]]) { const l = Array.from({ length: seeds }, (_, s) => randomDirector(truth, s + 1, { lengths, sizes, bodies: who, seconds })); table[d] = { ...many(l), list: listNumbers(l) }; distinct[d] = different(l); }
   { const l = Array.from({ length: seeds }, (_, s) => plainDirector(truth, s + 1, { seconds })); table[PLAIN] = { ...many(l), list: listNumbers(l) }; distinct[PLAIN] = different(l); }

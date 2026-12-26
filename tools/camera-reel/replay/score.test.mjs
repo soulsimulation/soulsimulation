@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, plainDirector, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
-import { against, countedApart, different, everyRecording, duel, listNumbers, notTaken, ranIn, verdict } from './contest.mjs';
+import { against, countedApart, different, drawnFrom, everyRecording, duel, listNumbers, notTaken, ranIn, verdict } from './contest.mjs';
 import { changedSince, codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
 import { Lens } from './box.mjs';
@@ -365,6 +365,10 @@ test('the switch: a misspelt query films as today, or as its checkout without th
   const it = (whole, own, bare = []) => notSwitchedOn([v('today', 'whole', 1, [1]), v('today', 'whole', 2, [2]), v('today', 'tie', 1, [3], ['me']), v('rota', 'whole', 1, whole[0]), v('rota', 'whole', 2, whole[1]), v('rota', 'tie', 1, own, ['me']), v('rota', 'camera', 1, [99]), ...bare]);
   assert.deepEqual(it([[1], [2]], [3]), ['rota'], 'as today'); assert.deepEqual(it([[1], [8]], [3]), [], 'one seed is another'); assert.deepEqual(it([[1], [2]], [9]), [], "another only for one's own Souls");
   const bare = [v('rota', 'bare', 1, [7], null, 'whole'), v('rota', 'bare', 1, [9], ['me'], 'tie')]; assert.deepEqual(it([[7], [8]], [9], bare), ['rota'], 'as its own checkout does without'); assert.deepEqual(it([[7], [8]], [6], bare), [], "but for one's own Souls");
+});
+test('the random directors draw from what they are given, and from the least where a director never cut and showed nobody', () => {
+  const at = (t, souls, cut = true) => ({ t, souls, cut }); assert.deepEqual(drawnFrom([[at(0, ['a']), at(20, ['a', 'b']), at(30, [], false), at(45, [])]]), { lengths: [20, 25], sizes: [1, 2] });
+  const { lengths, sizes } = drawnFrom([[at(0, [])]]); assert.equal(lengths.length, 1); assert.ok(lengths[0] > 0); assert.deepEqual(sizes, [1]);
 });
 test('the switch: lists are taken again only for the same code, query and recording', () => {
   const o = { what: 'whole', seed: 1, fps: 20, seconds: 60 }, ran = { commit: 'c1', code: 'k', query: 'director=rota', rec: 'r' }, k = sameKey(o, ran);
