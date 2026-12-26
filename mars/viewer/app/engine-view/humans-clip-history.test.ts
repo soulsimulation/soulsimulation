@@ -259,22 +259,23 @@ test('recorded wave overlap keeps its dedicated owner when the earlier tail expi
   const [{TakePeople},{Runtime},{Spatial},{emptyWorld,human},{TakeRecorder},{openGround}]=await Promise.all([
     import('./take-replay.ts'),import('../../engine/runtime/runtime.ts'),import('../../engine/spatial/service.ts'),
     import('../../engine/world/factory.ts'),import('../../engine/take/recorder.ts'),import('../../engine/test/frame-fixtures.ts')]);
-  for(const name of ['casual','woman'])for(const gap of [16,21]){
+  for(const name of ['casual','woman'])for(const gap of [2,16,21]){
     const scene=openGround(),world=emptyWorld('wave-owned-overlap',scene),id='wave_boundary',body=human(id,0,0);world.entities[id]=body;
     const runtime=new Runtime(world,new Map(),{spatial:new Spatial(scene)},[]),recorder=new TakeRecorder(runtime,{rulesVersion:'wave-owned-overlap'});
     for(let tick=0;tick<220;tick++){body.human!.activity=tick>=17&&tick<65||tick>=65+gap&&tick<113+gap?'wave':'idle';runtime.step();}
-    const take=recorder.finish(),people=new TakePeople(take),rig=await template(name);people.setTemplates([rig]);let previous:number[][]|undefined,max=0;
+    const take=recorder.finish(),people=new TakePeople(take),rig=await template(name);people.setTemplates([rig]);let previous:number[][]|undefined,max=0,held=0;
     try{
       for(let tick=10;tick<210;tick++){
         people.show(tick*take.dt,tick*take.dt);const palms=people.bones(id)[id].arms.map(a=>a.palm);
-        if(previous)for(let arm=0;arm<2;arm++)max=Math.max(max,Math.hypot(...palms[arm].map((n,j)=>n-previous![arm][j])));previous=palms;
+        if(previous)for(let arm=0;arm<2;arm++){const step=Math.hypot(...palms[arm].map((n,j)=>n-previous![arm][j]));max=Math.max(max,step);if(tick>(gap<10?65:77+gap)&&tick<=113+gap)held=Math.max(held,step);}previous=palms;
         if(tick>=65+gap&&tick<=65+gap+8){
           const fresh=new TakePeople(take);fresh.setTemplates([rig]);
           try{fresh.show(tick*take.dt,tick*take.dt);assert(palms.every((p,i)=>Math.hypot(...p.map((n,j)=>n-fresh.bones(id)[id].arms[i].palm[j]))<.0003),'a fresh seek preserves the same wave-owned overlap through expiry');}finally{fresh.dispose();}
         }
       }
       // #11159: a hand that goes up in half a second covers up to 0.27 m in a tick of 50 ms (0.08 while the arm took 2 s)
-      assert(max<=.28,'the wave owner keeps the hand within the way an arm goes up in half a second, 280 mm / 50 ms');t.diagnostic(JSON.stringify({rig:name,gap:gap*take.dt,maxPalmStep:max}));
+      assert(max<=.28,'the wave owner keeps the hand within the way an arm goes up in half a second, 280 mm / 50 ms');// a hand that is up only swings, also as the earlier wave's tail expires; and a wave right after another keeps it up
+      assert(held<=(gap<10?.12:.08),`the hand stays up: ${held.toFixed(3)} m in a tick`);t.diagnostic(JSON.stringify({rig:name,gap:gap*take.dt,maxPalmStep:max,held}));
     }finally{people.dispose();}
   }
 });
