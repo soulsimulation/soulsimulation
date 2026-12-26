@@ -99,7 +99,8 @@ export const TUNING = {
    *  from in front lasts the whole forecast, and the camera stayed behind for 8 s with a cut to give). */
   faceLasts: 2.5,
   /** The body covered in the drawn scene for this long is tired of as a view from behind is; a shot taken for that
-   *  has `coveredAge` seconds before the next is (where nothing shows the body, the camera does not hunt). */
+   *  has `coveredAge` seconds before the next is (where nothing shows the body, the camera does not hunt). Another body
+   *  standing in front of it, by the bodies' places, is moved from once it has been there `covered` seconds (#9072). */
   covered: 1.5, coveredAge: 5,
   /** A view from behind for a destination coming near is held this long at most (the scorecard's "behind" is 6 s). */
   arrive: 6.5,
@@ -860,7 +861,11 @@ export class FollowPlanner {
     // (#7906: and so is one with another body standing in front of the subject, by the bodies' places: it is moved
     // from to a shot with no one in front, and where there is none the camera stays where it is)
     this.blockedSince = cur.blocked ? this.blockedSince ?? t : null;
-    const covered = (this.coveredSince !== null && t - this.coveredSince >= T.covered) || (this.blockedSince !== null && t - this.blockedSince >= T.covered);
+    // (#9072: a body standing in front, by the bodies' places, is moved from without the wait a shot is given: the
+    // shot moved to has nobody in front, so the camera does not hunt. The release's first day held the company in front
+    // of a Soul that had just sat down for the 5 s a shot taken as it sat was given, and its still showed the company.)
+    const bodyIn = this.blockedSince !== null && t - this.blockedSince >= T.covered;
+    const covered = (this.coveredSince !== null && t - this.coveredSince >= T.covered) || bodyIn;
     const behindTired = behind && t - (this.behindSince ?? t) >= (t - s.moment < 2 * T.turned ? T.turned : T.behind);
     const tired = covered || behindTired;
     // C15: a change of shot is for a natural moment (a turn, a start, a stop, a beat) or for a shot that has had a long
@@ -905,7 +910,7 @@ export class FollowPlanner {
     }
     if (!better) { this.betterSince = null; return; }
     this.betterSince ??= t;
-    if (t - this.betterSince >= T.steady && age >= (behindTired || settling || came ? 1.5 : covered ? T.coveredAge : moment && !still ? T.ageMoment : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
+    if (t - this.betterSince >= T.steady && age >= (behindTired || settling || came || bodyIn ? 1.5 : covered ? T.coveredAge : moment && !still ? T.ageMoment : still && beat ? (better.shot.kind === 'close' || shot.kind === 'close' ? 1.5 : T.stillGap) : T.age)) {
       const c = this.confirmed(t, s, [better], undefined, true);
       if (!c) return;
       // how the camera goes there. To and from a close shot, and at a beat or on a long hold of a still subject: by a

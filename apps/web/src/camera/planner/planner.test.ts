@@ -1058,6 +1058,30 @@ test('#5389: two drags in one frame both count', () => {
     assert.equal(frames.filter((f) => f.cut).length, 0, 'by a move, not a cut');
   });
 
+  test('#9072: a body that steps in front of a Soul just after the camera has changed shot is moved from within 4 s', () => {
+    // the release's first day, "Sit on a bench": the camera changed shot as the Soul sat, the company stood in front of
+    // the seat, and the shot was held for the 5 s a shot is given before the next (`coveredAge`): the still taken then
+    // showed the company and not the seated Soul. A body in front by the bodies' places is no reason to wait for that.
+    const walk = along([[-8, 0], [0, 0]]), stop = 8 / 1.4, dt = 1 / 60, planner = new FollowPlanner(mapOf());
+    const changes = () => Object.values(planner.stats.changes).reduce((a, b) => a + b, 0);
+    let view = VIEW, placed: Vec3[] = [], from = -1, cleared = -1, seen = 0, changedAt = -1;
+    for (let i = 0; i < 30 * 60; i++) {
+      const t = i * dt, p = walk(t);
+      const pose = planner.update(t, dt, input(walk, t, 1, { others: placed }), view);
+      view = { ...view, eye: pose.eye, look: pose.look };
+      // a second after the first change of shot once it has stopped, a body stands 1.5 m from it on the line to the camera
+      if (changedAt < 0 && t > stop && seen && changes() > seen) changedAt = t;
+      if (from < 0 && changedAt >= 0 && t >= changedAt + 1) {
+        const e = pose.eye, b = Math.atan2(e[2] - p[2], e[0] - p[0]);
+        placed = [[p[0] + Math.cos(b) * 1.5, 0, p[2] + Math.sin(b) * 1.5]]; from = t;
+      }
+      if (t > stop && !seen) seen = changes();
+      if (from >= 0 && t > from + 0.5 && cleared < 0 && !blocked({ ...pose, t, p }, placed)) cleared = t - from;
+    }
+    assert.ok(from >= 0, 'the camera changed shot after the Soul stopped');
+    assert.ok(cleared >= 0 && cleared < 4, `seen past the body after ${cleared < 0 ? 'never' : cleared.toFixed(1) + ' s'}`);
+  });
+
   test('#7906: with a body in front from every bearing, the camera stays nearest to where it was', () => {
     let placed: Vec3[] = [];
     const { frames, settled } = follow((b) => (placed = ring(0.8, 12, b)));
