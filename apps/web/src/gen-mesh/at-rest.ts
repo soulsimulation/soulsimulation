@@ -70,9 +70,12 @@ export function atRest(ctx: MeshCtx): MeshCtx | null {
 /** The name of the picture a thing in use shares with those in the same state; null when it has one of its own. */
 export function alike(ctx: MeshCtx): string | null {
   const table = ctx.args?.looks_table as LookRow[] | undefined, parts = still(ctx);
-  if (!parts || table!.some((r) => r.range && r.range[1] - r.range[0] > FEW)) return null;
+  if (!parts) return null;
+  const now = lookOf(ctx)!.state, kinds = (ctx.def.state ?? {}) as Record<string, { default?: unknown }>;
+  // a number with many states is shared where it is as its kind has it: nobody has touched those (a trough as it was filled)
+  if (table!.some((r) => r.range && r.range[1] - r.range[0] > FEW && (now[r.field] ?? kinds[r.field]?.default) !== kinds[r.field]?.default)) return null;
   // what the table does not read but the picture shows (a hearth's `lit`, a lamp's `on`) is part of the name; an amount is not shared
-  const more = Object.entries(lookOf(ctx)!.state).filter(([k]) => !table!.some((r) => r.field === k));
+  const more = Object.entries(now).filter(([k]) => !table!.some((r) => r.field === k));
   if (more.some(([, x]) => typeof x === 'number')) return null;
   // a part with a role the table does not name may be moved by other hands
   return (ctx.args.shapes as Shape[]).every((s) => s.role === undefined || parts[s.role]) ? JSON.stringify(more.length ? [parts, more] : parts) : null;

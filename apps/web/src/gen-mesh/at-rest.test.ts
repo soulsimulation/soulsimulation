@@ -44,6 +44,10 @@ test('a recoloured thing and one with many states are left alone', () => {
   assert.equal(made('fridge', { open: false, tint: '#336699' }).key, null);
   const wide = structuredClone((FAMILY_KITS.find((d) => d.name === 'core-bowl')!.make as { args: Record<string, unknown> }).args); (wide.looks_table as { range?: number[] }[])[0].range = [0, 400];
   assert.equal(made('bowl', { food: 2 }, { args: wide }).key, null, 'nor is one of hundreds of states');
+  for (const [name, state] of [['trough', { water: 200_000 }], ['birdbath', { water: 500 }]] as const) {
+    const a = made(name, {}); assert.ok(a.key && a.shared, `${name}: as its kind has it, it is shared`); assert.equal(a.meshes, 2);
+    assert.equal(made(name, state).key, null, `${name}: with some water gone it has a picture of its own`);
+  }
 });
 
 /** What is seen of a thing: each visible mesh's colour, glow and size. */
