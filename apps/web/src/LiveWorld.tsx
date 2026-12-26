@@ -162,7 +162,7 @@ import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
 import { thingTarget } from './v2-engine/thing-facts.ts';
-import { WorldBroadcast, directed, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
+import { WorldBroadcast, directed, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';import { staysOnArrival } from './camera/broadcast-opening.ts';
 import { LiveClock } from './live-clock.ts';
 import { liveDelay, serverTickAt, stepLive } from './live-target.ts';
 // P1 phones: old worlds' captured-scene content is a lazy chunk (old-scene-kit.ts); an old world's page fetches it at once
@@ -557,8 +557,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       else if(entityView.current){controls.target.fromArray(entityView.current.target);camera.position.fromArray(entityView.current.eye);if(entityView.current.pending){camera.lookAt(controls.target);arrivalPending={eye:entityView.current.eye,target:entityView.current.target};return;}if(entityView.current.broadcast&&context.current.cameraMode==='broadcast'){camera.lookAt(controls.target);return;}}  // DIRECTOR2: a re-mount (a new Soul, a reconnect) left a broadcast viewer on 'your camera' with no input  // a re-mount (welcome, reconnect) keeps the person's camera (and an undecided arrival stays undecided)
       else{  // the orbit target is the centre of the screen and of what was built: no panel-dependent shift (Gene: off-centre pivot on small screens)
         const pose=adopted?.target&&adopted.eye?{target:adopted.target,eye:adopted.eye,opening:adopted.opening??null}:worldArrivalPose(entityLayer,camera.aspect);controls.target.fromArray(pose.target);camera.position.fromArray(pose.eye);broadcast.opening=pose.opening;  // P7f: one arrival camera (arrival-shot.ts): the poster's, and with Souls the broadcast's first shot starts from it
-        camera.lookAt(controls.target);arrivalPending={eye:camera.position.toArray(),target:controls.target.toArray()};return;}  // R4-LIVE: broadcast if Souls live here (decided once the welcome lists them), as on /w/eden
+        camera.lookAt(controls.target);arrivalPending=firstPicture={eye:camera.position.toArray(),target:controls.target.toArray()};return;}  // R4-LIVE: broadcast if Souls live here (decided once the welcome lists them), as on /w/eden
       camera.lookAt(controls.target);context.current.cameraMode='manual';context.current.setCameraMode('manual');};  // lane W1: at once, not at React's next render: the socket's takes now arrive during the build, and a broadcast frame in between moved a ?shot's eye/at camera
+    let firstPicture:{eye:[number,number,number];target:[number,number,number]}|null=null;  // #10979: where a page without a view of its own opens; the camera stays on it while a phone builds the rest
     let arrivalPending:{eye:[number,number,number];target:[number,number,number]}|null=null,arrivalWelcome:number|null=null;
     // #10212: where frameEntityWorld will put the camera, as soon as the world's records are here (the look asks for the programs of what stands in
     // that view while the rest is built). A guess: another view only means that other programs were asked for early
@@ -641,7 +642,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
     const soulEntity=(id:string)=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,mineStandIn=broadcastMineStandIn();
     const water:import('./WorldBroadcast.ts').WaterAt=(x,z)=>entityLayer.readGround((_,m)=>{const level=waterLevel(m.ground(),x,z);return level===null?null:{level,ground:m.terrain.peek(x,z)};});  // who stands in deep water is no shot of its own
-    broadcast.hints=()=>({chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,water,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
+    broadcast.hints=()=>({sleep:()=>past.current?null:new Map([...context.current.sim.conn.replica.souls.values()].map(x=>[x.entityId,x.body?.state==='asleep'])),undrawn:()=>new Set(standIns.children.map(x=>x.name)),first:earlyWanted&&entityLayer.filling?firstPicture:null,chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,water,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
     // #6515: what a shot's named camera asks of the page: its own Follow, its own Broadcast (seeded), its own framing (aimAt)
     const shotBody=(body:string)=>{const e=body.startsWith('v2_')?body:entityOf(body.replace(/-(\d+)$/,'.$1'));return [...context.current.sim.conn.replica.souls.values()].find(x=>x.id===body||x.entityId===e)??null;};
     const shotPage:import('./WorldShotTrack.ts').NamedCameraPage={
@@ -1407,7 +1408,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const coveredNote = area ? null : viewportNote(host.clientWidth, host.clientHeight, context.current.viewportInsets);
       if (!!coveredNote !== coveredNoted) { coveredNoted = !!coveredNote; if (coveredNote) console.warn('[viewer] world view covered', { box: [host.clientWidth, host.clientHeight], insets: context.current.viewportInsets }); }
       // P7 lever D: an early arrival stays on the near world it drew until the rest is built (a cut to a Soul before that
-      // showed hollow ground)
+      // showed hollow ground); #10979: once the page draws live, Broadcast films that picture meanwhile (hints.first), and nothing else; nor behind
+      // the card (staysOnArrival; the advanced view, which has no speech over the world, has none)
       // P7f: nor before it knows whether Souls live here (a world without them stays on its arrival view; the welcome decides)
       // phone arrival: nor, in a world with Souls, until its first live frame and no Soul marked by a stand-in (1.5 s at
       // most; 20 s in all): the arrival view holds, then cuts to a Soul drawn as itself, with no town tour between (its
@@ -1415,8 +1417,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const firstLivePending=earlyWanted&&!past.current&&s.conn.replica.souls.size>0&&now<20_000&&(liveAt===null?!['failed','cancelled'].includes(initialGate?.snapshot().stage??''):standIns.children.length>0&&now<liveAt+1500);
       // a recording drawn before the stream has listed anyone (a moment link's, moment-link.ts landingNow) has its own
       // people: the broadcast frames them from its first frame, not from the arrival's view until the stream speaks (one cut)
+      const opening = { filling: entityLayer.filling, picture: !!firstPicture, live: liveAt !== null, past: !!past.current, card: !arrivalCardDone && !!context.current.publishSpeechAnchors };
       broadcastChunks=chunks;  // C21: read by Broadcast's planner (?broadcast=new) in the sample below
-      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && entityLayer.filling) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
+      if (context.current.cameraMode === 'broadcast' && !(earlyWanted && staysOnArrival(opening)) && !firstLivePending && !(arrivalPending && !s.conn.replica.souls.size && !past.current)) {
         const shot = broadcast.sample(at.entities, records, base ?? (entityLayer.active ? openGroundScene(entityLayer.groundExtent()) : null), at.tick, dt, area?.aspect ?? camera.aspect, now / 1000, step,visualObstructionRoots());
         if (shot?.pose) {
           camera.position.fromArray(shot.pose.position);
