@@ -28,7 +28,7 @@ import {loadOf,setCarryPage,setNativeBodyEntities} from './carry-page.ts';
 import { bundledEntries, CarriedParts } from './take-parts.ts';
 import { setAssetSource } from '../gen-mesh/gltf-assets.ts';
 import { historyBase, setV2History, V2History } from './history.ts';
-import { streamReadUrl } from './stream-cdn.ts';
+import { nearHost, streamReadUrl } from './stream-cdn.ts';
 import { arrivalMark } from '../arrival-marks.ts';
 import { forgetAllText } from '../gen-mesh/kits/slide.ts';
 import { claimEarlyReader, replicaUrl, takeEarlyScene, v2Stream } from './early-stream.ts';
@@ -129,7 +129,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const replica = replicaUrl(PAGE_CONFIG?.v2Replica);
       // R2: the old page's rewind reads this world's past from its history export (history.ts)
       const past = historyBase(stream, PAGE_CONFIG);
-      const history = past ? new V2History(past, () => makeHistoryReader(replica), frame, hour, parts) : null;
+      const history = past ? new V2History(past, () => makeHistoryReader(replica, nearHost(PAGE_CONFIG, location.search)), frame, hour, parts) : null;
       if (history) setV2History(history);
       // W2: the world's first picture from the stream, for a world with no captured snapshot (stream-scene.ts)
       const fromStream = SceneFromStream.of(conn.welcome?.worldId ?? 'v2', world);

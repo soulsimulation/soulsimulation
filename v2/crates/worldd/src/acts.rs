@@ -249,11 +249,20 @@ fn place_full(thing: Id, within: i64, by: &[Option<Id>]) -> String {
     )
 }
 
-/// The runner's limits for a form's run here: the walk's [`WALK_MOST`], the rest the runner's own. A run's act is
-/// given their sum as its deadline (`sim::forms::span`).
-pub fn limits() -> Limits {
+/// The longest a form's walk may take in a world that walks at `walk` µm a second (#8641): [`WALK_MOST`], and in a
+/// slower world than the engine's own as much longer as its walk is slower, so the same way still ends by arriving.
+fn walk_most(walk: i64) -> Micros {
+    WALK_MOST * crate::bodies::WALK / walk.min(crate::bodies::WALK)
+}
+
+/// The runner's limits for a form's run here: the walk's [`walk_most`], its walks at the pace of `bodies`' world
+/// ([`Bodies::paces`], #8641), the rest the runner's own. A run's act is given their sum as its deadline
+/// (`sim::forms::span`).
+pub fn limits(bodies: Option<&Bodies>) -> Limits {
+    let speed = bodies.map_or(crate::bodies::WALK, |b| b.paces().walk());
     Limits {
-        walk: WALK_MOST,
+        walk: walk_most(speed),
+        speed,
         ..Limits::default()
     }
 }
@@ -276,15 +285,17 @@ pub(crate) struct Walk {
 /// A gateway walk's time once its route is planned: the route at its gait's `speed` (µm a second), plus half again for
 /// bends and yielding (at least 5 s), but never less than the route at walking speed, plus 5 s per crossing or door. So
 /// a run is told less time than a walk for the same way (trial 0.137), and a run held to walking pace (behind walkers,
-/// at a door) still ends done, never by the clock. No total cap: a long walk that keeps moving ends done; C21's watch
-/// ends one that stalls, and the intent's expiry still bounds it.
-fn walk_span(length_mm: u64, links: usize, speed: i64) -> Micros {
+/// at a door) still ends done, never by the clock. `walk` is its world's walking pace: where that is slower than the
+/// engine's own it is the walking speed meant here, and where it is faster the engine's own stays it, for a loaded crew
+/// goes no faster and others may walk behind one (#8641). No total cap: a long walk that keeps moving ends done; C21's
+/// watch ends one that stalls, and the intent's expiry still bounds it.
+fn walk_span(length_mm: u64, links: usize, speed: i64, walk: i64) -> Micros {
     let travel = |speed: i64| travel_time(length_mm, speed);
     let at_gait = travel(speed);
     // Half the free time at the gait for bends and yielding, at least 5 s; at least the walking time; 5 s per link.
     at_gait
         .saturating_add((at_gait / 2).max(5_000_000))
-        .max(travel(crate::bodies::WALK))
+        .max(travel(walk.min(crate::bodies::WALK)))
         .saturating_add(
             i64::try_from(links)
                 .unwrap_or(i64::MAX)
@@ -340,8 +351,10 @@ impl Walk {
         if !self.planned
             && let Some(metrics) = b.runner.route_metrics(self.body, self.order)
         {
+            let walk = b.paces().walk();
+            let span = walk_span(metrics.length_mm, metrics.links, self.speed, walk);
             planned = Some(Planned {
-                due: now.saturating_add(walk_span(metrics.length_mm, metrics.links, self.speed)),
+                due: now.saturating_add(span),
                 expected: now.saturating_add(travel_time(metrics.walked_mm, self.speed)),
             });
             self.planned = true;
@@ -5038,6 +5051,21 @@ fn a_thing_here(tree: &Tree, n: &replica::tree::NodeRef<'_>) -> bool {
             .any(|e| plain(tree.ty(e)) == "souls:body-of")
 }
 
+/// Whether `node` is a body (a Soul's, or of a body's kind) and form `form` of its `entry` changes it: any effect but a
+/// thing handed on, which leaves the body it is asked at as it was.
+fn writes_on_a_body(tree: &Tree, node: Id, entry: &Json, form: &str) -> bool {
+    let is_body = entry.get("owner").and_then(Json::str) == Some("family")
+        || (tree.links_at(node).iter()).any(|e| plain(tree.ty(e)) == "souls:body-of");
+    let effects = entry
+        .get("forms")
+        .and_then(|f| f.get(form)?.get("effects")?.arr())
+        .unwrap_or(&[]);
+    is_body
+        && effects
+            .iter()
+            .any(|e| e.get("change").and_then(Json::str) != Some("reparent"))
+}
+
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
 const NEAR_MM: i64 = 1_500;
 
@@ -5263,16 +5291,17 @@ fn away_back(
 /// another way. One that goes from stop to stop says the stop nearest to who asks, at `from`, and when it stands there
 /// (#10182).
 fn under_way_refusal(
-    slots: Option<&sim::slots::Slots>,
+    bodies: Option<&Bodies>,
     carrier: Id,
     now: Micros,
     from: Option<Vec3>,
 ) -> Told {
-    if let (Some(s), Some(from)) = (slots.filter(|s| s.has_stops(carrier)), from)
-        && let Err(e) = s.boardable_from(carrier, now, from, crate::bodies::WALK)
+    if let (Some(b), Some(from)) = (bodies.filter(|b| b.slots.has_stops(carrier)), from)
+        && let Err(e) = (b.slots).boardable_from(carrier, now, from, b.paces().walk())
     {
         return e;
     }
+    let slots = bodies.map(|b| &b.slots);
     let rest = slots.and_then(|s| s.next_rest(carrier, now));
     let back = rest.map_or_else(
         || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
@@ -7913,6 +7942,15 @@ impl Acts {
                 continue;
             };
             let entry: &Json = &entry;
+            // What an act of a body's own kind writes on that body (its posture) is its own Soul's to say: refused by
+            // name before anything starts. One that writes nothing there (a wave) is done as before.
+            if *node != body && writes_on_a_body(tree, *node, entry, form) {
+                first.get_or_insert(refusal(
+                    "not-permitted",
+                    "who may: the Soul whose body it is; next: do it at your own body, or ask that Soul",
+                ));
+                continue;
+            }
             // A whole number the form takes as a `count`, an `int` or a `duration` is that value (#3703, #3713); any
             // other is a slot of the node by number (C12).
             let (counts, slots) = numbers(entry, form, &args.slots);
@@ -8323,9 +8361,8 @@ impl Acts {
                         _ => None,
                     };
                     if let Some(carrier) = away {
-                        let slots = bodies.as_deref().map(|b| &b.slots);
                         let from = body_measured(tree, body, body_at);
-                        let e = under_way_refusal(slots, carrier, now, from);
+                        let e = under_way_refusal(bodies.as_deref(), carrier, now, from);
                         if first.is_none() {
                             next = e.next;
                         }
@@ -8644,7 +8681,7 @@ impl Acts {
                     .find_map(|t| under_way(tree, slots, *t, now).filter(|c| !riding(*c)))
             {
                 let from = body_measured(tree, body, body_at);
-                let e = under_way_refusal(slots, carrier, now, from);
+                let e = under_way_refusal(bodies.as_deref(), carrier, now, from);
                 (first, next) = (Some(e.refusal), e.next);
                 continue;
             }
@@ -8774,7 +8811,7 @@ impl Acts {
             let from = body_measured(tree, body, body_at);
             let boards = bodies.as_deref().map(|b| match from {
                 Some(from) => {
-                    let walk = crate::bodies::WALK;
+                    let walk = b.paces().walk();
                     b.slots.boardable_from(*node, now, from, walk)
                 }
                 None => b.slots.boardable(*node, now),
@@ -8991,6 +9028,7 @@ impl Acts {
                 on_spot = at.is_some();
                 to_stand = at.map(|at| (key, on, name, at));
             }
+            let limits = limits(bodies.as_deref());
             let r = self.with(tree, bodies.as_deref_mut(), (tick, now), |forms, w| {
                 if !picked && hatched.is_none() && all.is_empty() {
                     return forms.commit(
@@ -9002,7 +9040,7 @@ impl Acts {
                         &entry,
                         form,
                         intent,
-                        limits(),
+                        limits,
                         now,
                     );
                 }
@@ -9071,10 +9109,7 @@ impl Acts {
                     intent,
                     steps,
                     effects,
-                    Limits {
-                        on_spot,
-                        ..limits()
-                    },
+                    Limits { on_spot, ..limits },
                     now,
                 )
             });
@@ -9707,6 +9742,7 @@ impl Acts {
                     ),
                 };
                 let none = skills::form_runner::Args::new();
+                let limits = limits(bodies.as_deref());
                 match crate::needs::check(
                     tree,
                     bodies.as_deref(),
@@ -9723,7 +9759,7 @@ impl Acts {
                     Ok(()) => self.with(tree, bodies, (tick, t.due), |forms, w| {
                         let steps = skills::form_runner::bind(&entry, name)?;
                         let effects = skills::form_runner::bind_effects(&entry, name)?;
-                        forms.start(w, node, node, intent, steps, effects, limits(), t.due)
+                        forms.start(w, node, node, intent, steps, effects, limits, t.due)
                     }),
                 }
             }
@@ -9998,13 +10034,13 @@ mod gateway_walk_tests {
     fn a_gateway_walks_route_time_includes_margin_and_links_with_no_ceiling() {
         let walk = crate::bodies::WALK;
         // 10 s of walking, 5 s of margin, and the ladder's 15 s climb (0.133 N1).
-        assert_eq!(walk_span(14_000, 0, walk), 30_000_000);
-        assert_eq!(walk_span(14_000, 2, walk), 40_000_000);
-        assert!(walk_span(20_000, 0, walk) > 14_000_000);
-        assert!(walk_span(70_000, 0, walk) >= 75_000_000);
+        assert_eq!(walk_span(14_000, 0, walk, walk), 30_000_000);
+        assert_eq!(walk_span(14_000, 2, walk, walk), 40_000_000);
+        assert!(walk_span(20_000, 0, walk, walk) > 14_000_000);
+        assert!(walk_span(70_000, 0, walk, walk) >= 75_000_000);
         // A 600 m route is not capped at the old 180 s: 429 s of walking, plus half again.
-        assert!(walk_span(600_000, 0, walk) > 600_000_000);
-        assert_eq!(walk_span(u64::MAX, usize::MAX, walk), Micros::MAX);
+        assert!(walk_span(600_000, 0, walk, walk) > 600_000_000);
+        assert_eq!(walk_span(u64::MAX, usize::MAX, walk, walk), Micros::MAX);
     }
 
     #[test]
@@ -10012,7 +10048,7 @@ mod gateway_walk_tests {
         // #6621: 14 m at walking pace is 10 s expected; its deadline is 30 s.
         let walk = crate::bodies::WALK;
         assert_eq!(travel_time(14_000, walk), 10_000_000);
-        assert!(travel_time(14_000, walk) < walk_span(14_000, 0, walk));
+        assert!(travel_time(14_000, walk) < walk_span(14_000, 0, walk, walk));
         assert!(
             travel_time(140_000, crate::bodies::speed(Some("run"))) < travel_time(140_000, walk)
         );
@@ -10023,7 +10059,8 @@ mod gateway_walk_tests {
     fn trial_0137_a_run_is_told_less_time_than_a_walk_for_the_same_way() {
         // 140 m: 100 s walking, 50 s margin, 15 s ladder. A run's 35 s and 17.5 s margin are under the walking time,
         // so it is given the 100 s a run held to walking pace takes, and the ladder's 15 s.
-        let span = |gait: Option<&str>| walk_span(140_000, 0, crate::bodies::speed(gait));
+        let walk = crate::bodies::WALK;
+        let span = |gait: Option<&str>| walk_span(140_000, 0, crate::bodies::speed(gait), walk);
         assert_eq!(span(None), 165_000_000);
         assert_eq!(span(Some("run")), 115_000_000);
         assert!(span(Some("jog")) < span(None) && span(Some("run")) <= span(Some("jog")));
@@ -10031,6 +10068,23 @@ mod gateway_walk_tests {
             span(Some("wade")) > span(None),
             "a slower gait is given more"
         );
+    }
+
+    /// #8641: in a slow world a run held to that world's walk still ends by its arrival; in a fast one a walker behind a
+    /// loaded crew, which keeps the engine's own pace, does.
+    #[test]
+    fn a_walk_is_never_given_less_than_the_way_behind_the_slowest_walker_of_its_world() {
+        let own = crate::bodies::WALK;
+        for (walk, run) in [(own / 2, own), (own * 2, own * 2), (own, 4_000_000)] {
+            let slowest = travel_time(140_000, walk.min(own));
+            assert!(
+                walk_span(140_000, 0, run, walk) > slowest,
+                "a walk of {walk}"
+            );
+        }
+        // A form's walk: as far as ever in a slow world, and never less time than before.
+        let most = [own / 2, own, own * 2].map(walk_most);
+        assert_eq!(most, [2 * WALK_MOST, WALK_MOST, WALK_MOST]);
     }
 }
 
