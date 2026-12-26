@@ -15,10 +15,10 @@ import { catalogueOf, pinnedKinds, searchKinds } from '../v2-engine/creator-cata
 import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
-import { EditPreview, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, floorUnder, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
 
 type Entity = { layer?: { group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
-  renderer?: { domElement: HTMLCanvasElement }; controls?: { enabled: boolean } };
+  renderer?: { domElement: HTMLCanvasElement; compile?(o: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): unknown }; controls?: { enabled: boolean } };
 const world = () => (window as unknown as { __soulsEntity?: Entity }).__soulsEntity ?? null;
 /** An arrow key's step, metres. */
 const STEP = 1;
@@ -125,6 +125,11 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const hit = ray.intersectObjects(terrain(), false)[0];
       return hit ? hit.point.clone() : ray.ray.intersectPlane(flat, new THREE.Vector3());
     };
+    /** Where a thing would stand under the pointer: on the floor of the room the camera is in, else on the ground. */
+    const spotAt = (x: number, y: number): { at: THREE.Vector3; yaw: number; room?: string } | null => {
+      const g = groundAt(x, y), nodes = boxed && buildNodes(), f = nodes ? floorUnder(nodes, ray.ray.origin, ray.ray.direction) : null; // (groundAt has aimed the ray)
+      return f ?? (g && { at: g, yaw: 0 });
+    };
     /** The ground's height at (x, z), or null off it. */
     const heightAt = (x: number, z: number) => { ray.set(new THREE.Vector3(x, 1000, z), down); return ray.intersectObjects(terrain(), false)[0]?.point.y ?? null; };
     /** The thing under the pointer: the entity a hit names, else the thing standing nearest where the ray lands. */
@@ -151,6 +156,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     /** Where `id` lands at (x, z): its height over the ground kept, as a move on the open ground does. */
     const landing = (id: string, x: number, z: number): [number, number, number] | null => {
       const p = buildNodes() && placedAt(buildNodes()!, id); if (!p) return null;
+      if (boxed && buildNodes()!.get(buildNodes()!.get(id)!.parent!)?.outline?.length) return [x, p[1], z]; // in a room: its floor is level, whatever the ground below does
       const h0 = heightAt(p[0], p[2]), h1 = heightAt(x, z);
       return [x, h0 !== null && h1 !== null ? p[1] + h1 - h0 : p[1], z];
     };
@@ -174,7 +180,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     // a ring on the selected thing, and where a drag would put it: interface only, never the thing itself
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.85, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffb02e', depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
     // the boxes (edit-preview.ts), where this page shows them: under the pointer, and at the place asked for
-    const boxed = previewBoxes() ? new EditPreview({ scene: () => world()?.scene, drawn: (e) => world()?.layer?.drawn?.get(e) }) : null;
+    const boxed = previewBoxes() ? new EditPreview({ scene: () => world()?.scene, drawn: (e) => world()?.layer?.drawn?.get(e), warm: (o) => { if (w.scene) w.renderer?.compile?.(o, camera, w.scene); } }) : null;
     /** The box of thing `id` at `to` (where it stands, if not said), turned by `by`; null when the page can't say how large it is. */
     const boxOfThing = (id: string, to?: readonly number[] | null, by = 0): Box | null => {
       const nodes = buildNodes(), n = nodes?.get(id), at = n && placedOf(nodes!, id), size = n && kindSize(n.kind, live.current.entries);
@@ -216,8 +222,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const { mode: m, kind: k, selected: s, busy: b, entries: list } = live.current;
       if (b) { boxed!.aim(null); return; }
       if (press?.drag && !press.from && s && dragTo) { boxed!.aim(boxOfThing(s, landing(s, dragTo.x, dragTo.z))); return; }
-      const size = m === 'place' && k && over && !press ? kindSize(k, list) : null, g = size && over ? groundAt(over.x, over.y) : null;
-      boxed!.aim(size && g ? { at: [g.x, g.y, g.z], yaw: 0, size } : null);
+      const size = m === 'place' && k && over && !press ? kindSize(k, list) : null, g = size && over ? spotAt(over.x, over.y) : null;
+      boxed!.aim(size && g ? { at: g.at.toArray(), yaw: g.yaw, size } : null);
     };
     if (boxed) aiming = requestAnimationFrame(follows);
 
@@ -240,7 +246,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       if (boxed) over = e.target === canvas ? { x: e.clientX, y: e.clientY } : null;
       if (!press?.drag) return;
       e.stopPropagation();
-      const g = groundAt(e.clientX, e.clientY); if (!g) return;
+      const g = press.from ? groundAt(e.clientX, e.clientY) : spotAt(e.clientX, e.clientY)?.at; if (!g) return;
       dragTo = g;
       if (press.from) { if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) showBox(press.from, g); return; }
       ring.visible = !boxed; ring.position.set(g.x, g.y + 0.05, g.z);
@@ -267,12 +273,12 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       }
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6 || live.current.busy) return; // the camera orbited
       if (live.current.mode === 'place') {
-        const nodes = buildNodes(), g = groundAt(e.clientX, e.clientY), k = live.current.kind;
+        const nodes = buildNodes(), stands = spotAt(e.clientX, e.clientY), g = stands?.at, k = live.current.kind;
         if (!nodes || !g || !k) return;
-        const op = placeOp(nodes, k, [g.x, g.y, g.z]);
+        const op = placeOp(nodes, k, [g.x, g.y, g.z], stands.room);
         if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
         const size = kindSize(k, live.current.entries);
-        void shown(size && { at: [g.x, g.y, g.z], yaw: 0, size }, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
+        void shown(size && { at: g.toArray(), yaw: stands.yaw, size }, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
         return;
       }
       select(e.clientX, e.clientY);

@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { KIND_BOUNDS } from '../v2-engine/source/kind-bounds.ts';
 import { setPreviewed } from '../v2-engine/previewed.ts';
+import { isPlace, type BuildNode } from '../v2-engine/creator-build.ts';
+import { placedOf } from '../v2-engine/world-state.ts';
 
 /** Whether this page shows the boxes. Off for everybody until they are approved; `?boxes=1` shows them. */
 export const PREVIEW_BOXES = false;
@@ -20,6 +22,32 @@ const sizeOf = (mm: unknown): Size | null => Array.isArray(mm) && mm.length === 
 export function kindSize(kind: string, entries: readonly unknown[] | null = null, bounds: Readonly<Record<string, number[]>> = KIND_BOUNDS): Size | null {
   const k = plain(kind), e = entries?.find((x) => (x as { kind?: unknown } | null)?.kind === k) as { geometry?: { bounds_mm?: unknown } } | undefined;
   return sizeOf(bounds[k]) ?? sizeOf(e?.geometry?.bounds_mm);
+}
+
+/** The floor under the pointer of the room `eye` is in (its nearest one below), looking along `along`: where a thing would
+ *  stand, how the room is turned, and the room. Null outside every room, or where the ray meets no floor of it. */
+export function floorUnder(nodes: ReadonlyMap<string, BuildNode>, eye: THREE.Vector3, along: THREE.Vector3): { at: THREE.Vector3; yaw: number; room: string } | null {
+  let best: { at: THREE.Vector3; yaw: number; room: string; up: number } | null = null;
+  for (const n of nodes.values()) {
+    if (!n.outline?.length || n.parent === null || isPlace(nodes, n)) continue;
+    const f = placedOf(nodes, n.id), up = f ? eye.y - f.p[1] : -1;
+    if (!f || up <= 0 || up > STOREY_M || (best && best.up <= up)) continue;
+    const holds = (x: number, z: number) => { const dx = x - f.p[0], dz = z - f.p[2], c = Math.cos(f.yaw), s = Math.sin(f.yaw); return inside(n.outline!, (dx * c - dz * s) * 1000, (dx * s + dz * c) * 1000); };
+    if (!holds(eye.x, eye.z) || along.y >= -1e-4) continue;
+    const at = eye.clone().addScaledVector(along, up / -along.y);
+    if (holds(at.x, at.z)) best = { at, yaw: f.yaw, room: n.id, up };
+  }
+  return best && { at: best.at, yaw: best.yaw, room: best.room };
+}
+/** Higher over a floor than this is not in its room. */
+const STOREY_M = 5;
+function inside(o: readonly (readonly number[])[], x: number, z: number): boolean {
+  let is = false;
+  for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
+    const [xi, zi] = o[i] as [number, number], [xj, zj] = o[j] as [number, number];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) is = !is;
+  }
+  return is;
 }
 
 /** Why a thing can't stand where it was asked to, in plain words, by the world's name for it. */
@@ -38,7 +66,9 @@ export function refusedPlainly(said: string): string {
 
 /** What of the page's layer is read here (WorldEntityLayer `drawn`): never written. */
 export type DrawnThing = { obj: THREE.Object3D; t0: number; dur: number; removing?: boolean };
-export type Ports = { scene(): THREE.Object3D | undefined; drawn(entity: string): DrawnThing | undefined; frame?(f: () => void): number; stop?(n: number): void; now?(): number };
+export type Ports = { scene(): THREE.Object3D | undefined; drawn(entity: string): DrawnThing | undefined; frame?(f: () => void): number; stop?(n: number): void; now?(): number;
+  /** Has the browser make the programs for what is in `o`, so that the first box does not hold up a picture. */
+  warm?(o: THREE.Object3D): void };
 
 /** Aimed at, asked for, about to go, refused. */
 const COLOUR = { aim: 0xe8f7ff, asked: 0x74dcff, going: 0xffb02e, refused: 0xff5b4a } as const;
@@ -116,7 +146,7 @@ export class EditPreview {
     this.shapes = [box, mark];
     this.aimed = new BoxPicture(box, mark); this.out = new BoxPicture(box, mark);
     this.group.name = 'edit-preview'; this.group.add(this.aimed.group, this.out.group);
-    this.said();
+    this.said(); ports.warm?.(this.group);
     const turn = () => { this.frame(); this.raf = this.next(turn); };
     this.raf = this.next(turn);
   }

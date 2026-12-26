@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { EditPreview, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, floorUnder, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
+import type { BuildNode } from '../v2-engine/creator-build.ts';
 import { previewedAt } from '../v2-engine/previewed.ts';
 
 const box: Box = { at: [3, 1, -2], yaw: 0.5, size: [1.6, 0.9, 0.5] };
@@ -63,4 +64,16 @@ test('closing Build leaves nothing in the scene', () => {
 test('a refusal is said in plain words, with its name; one without such words is left as it was', () => {
   assert.equal(refusedPlainly('Refused: edit.overlaps-thing'), 'It can\'t stand there: something is there already. (edit.overlaps-thing)');
   for (const s of ['Refused: edit.root', 'Refused: edit.in-use (a Soul is using that thing: wait until it is done)', 'The world did not answer.']) assert.equal(refusedPlainly(s), s);
+});
+
+test('in a room a thing stands on its floor, turned as the room is; outside it, or past its walls, on the ground', () => {
+  const half = Math.SQRT1_2 * 2 ** 30, node = (id: string, kind: string, parent: string | null, at: number[], more = {}) => [id, { id, kind, parent, pos: at.map((v) => v * 1e6), rot: [2 ** 30, 0, 0, 0], ...more }] as unknown as [string, BuildNode];
+  const outline = [[-4000, -2000], [4000, -2000], [4000, 2000], [-4000, 2000]];
+  const nodes = new Map([node('w', 'x:world', null, [0, 0, 0]), node('g', 'x:ground', 'w', [0, 0, 0]), node('p', 'x:place', 'g', [0, 0, 0], { outline: [[-90000, -90000], [90000, -90000], [90000, 90000], [-90000, 90000]] }),
+    node('h', 'x:house', 'g', [10, 1, 0], { rot: [half, 0, half, 0] }), node('r', 'x:room', 'h', [0, 0.1, 0], { outline }), node('up', 'x:room', 'h', [0, 3.1, 0], { outline })]);
+  const look = (eye: number[], to: number[]) => { const e = new THREE.Vector3(...eye as [number, number, number]); return floorUnder(nodes, e, new THREE.Vector3(...to as [number, number, number]).sub(e).normalize()); };
+  const f = look([10, 2.7, 3], [10.5, 1.1, -3])!; // the house is turned a quarter: 8 m long along z
+  assert.equal(f.room, 'r'); assert.ok(Math.abs(f.yaw - Math.PI / 2) < 1e-6); assert.ok(f.at.distanceTo(new THREE.Vector3(10.5, 1.1, -3)) < 1e-6);
+  assert.equal(look([10, 5.7, 3], [10, 4.1, 0])!.room, 'up', 'the nearest floor below');
+  assert.equal(look([10, 2.7, 3], [13, 1.1, 3]), null); assert.equal(look([20, 2.7, 0], [10, 1.1, 0]), null); assert.equal(look([10, 2.7, 3], [10, 2.7, -3]), null);
 });
