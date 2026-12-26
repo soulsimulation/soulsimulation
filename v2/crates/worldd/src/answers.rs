@@ -2706,7 +2706,7 @@ fn crews_effects(parts: &[PartChecked]) -> impl Iterator<Item = &Effect> {
 struct Again {
     /// The edit as it was sent, with its reserved ids and where they end. Shared with the checker's thread, which works on
     /// a copy of its own. None for an undo or a redo: what it was found from comes back with its check.
-    edit: Option<(Arc<Edit>, Minter, u64)>,
+    edit: Option<(Arc<Sent>, Minter, u64)>,
     /// How often it was looked at again whole, and how often only the bodies about it were placed again.
     whole: u32,
     placed: u32,
@@ -2931,8 +2931,22 @@ impl CheckJob {
     }
 }
 
+/// An edit as it was sent, and what it says stands here already of the file it brings in (#11065).
+struct Sent {
+    edit: Edit,
+    stood: Option<edit::Stood>,
+}
+
+impl std::ops::Deref for Sent {
+    type Target = Edit;
+
+    fn deref(&self) -> &Edit {
+        &self.edit
+    }
+}
+
 enum CheckJob {
-    Edit(Id, Arc<Edit>, Minter, u64),
+    Edit(Id, Arc<Sent>, Minter, u64),
     /// A creator's undo or redo (#3694): the asker, whether a redo, and what the clock's history previewed.
     Undo(Box<(Id, Actor, bool, sim::edit::undo::Preview)>),
     /// A Soul's set-down (#3604).
@@ -3240,7 +3254,7 @@ fn reserve_edit(
 enum Taken {
     Form(Act),
     Move(Asked),
-    Edit(Edit),
+    Edit(Sent),
     /// An undo (false) or a redo (true), and the `first` of the edit it means when it names one.
     Undo(bool, Option<u64>),
     Engine(engine::Act),
@@ -5384,9 +5398,13 @@ impl Clock {
                     (true, Ok(edit::wire::Asked::RedoOf(f))) => Ok(Taken::Undo(true, Some(f))),
                     (true, Ok(edit::wire::Asked::Batch(_, step))) => {
                         match edit::wire::edit_of(&intent, id) {
-                            Some(e) => {
+                            Some(edit) => {
                                 named_step = step;
-                                Ok(Taken::Edit(e))
+                                let stood = edit::wire::stood(&intent.parameters);
+                                Ok(Taken::Edit(Sent {
+                                    edit,
+                                    stood: stood.unwrap_or_default(),
+                                }))
                             }
                             None => Err("intent.not-an-edit"),
                         }
@@ -5808,7 +5826,7 @@ impl Clock {
         &mut self,
         job: CheckJob,
         id: Id,
-        edit: Option<(Arc<Edit>, Minter, u64)>,
+        edit: Option<(Arc<Sent>, Minter, u64)>,
         (actor, sequence): (Actor, u64),
     ) {
         if self.asks_in_turn(job, false) {
@@ -10609,6 +10627,7 @@ impl Clock {
         let orders = std::mem::take(&mut b.orders.log);
         let mut wind = std::mem::take(&mut b.wind_log);
         let sit_waits = std::mem::take(&mut b.sit_waits);
+        let stepped = b.stepped();
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
         for (id, walk) in &mut self.walks {
@@ -10645,6 +10664,15 @@ impl Clock {
         if !wind.is_empty() {
             skills::wind_down::say(&mut wind, self.replica.tree());
             self.write_own(wind, "the wind-down");
+        }
+        // #11000: whoever walks sits, kneels or lies no more, before this tick's acts are decided and land.
+        let tree = self.replica.tree();
+        let stood = self.forms.forms.stood_by_step(tree, &stepped, now);
+        if !stood.is_empty() && self.try_own(stood.clone()).is_err() {
+            // One the world refuses takes no other's with it.
+            for one in stood {
+                self.write_own(vec![one], "a posture ended by a step");
+            }
         }
         // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
         // due a tick after its wait's bound.
@@ -16578,7 +16606,8 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
         let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
             continue;
         };
-        if !defined::is_definition(kind.as_str()) {
+        // One defined by its pin alone has no record: its rules are the release's (#11113).
+        if !defined::is_definition(kind.as_str()) || b.is_empty() {
             continue;
         }
         let no = |detail: String| Refused {
@@ -16933,8 +16962,10 @@ fn edit_checker(
                 // The creator whose test is told when this job's result is on the clock's queue ([`tests::sent`]).
                 #[cfg(test)]
                 let sent_for = world.as_ref().map(|w| w.creator);
-                let (id, e, reserved, reserved_end) = match job {
-                    CheckJob::Edit(id, e, reserved, end) => (id, Edit::clone(&e), reserved, end),
+                let (id, (e, stood), reserved, reserved_end) = match job {
+                    CheckJob::Edit(id, e, reserved, end) => {
+                        (id, (e.edit.clone(), e.stood.clone()), reserved, end)
+                    }
                     // An undo or a redo (#3694): the creator, G2's rule and the maps on its previewed part.
                     CheckJob::Undo(job) => {
                         let (id, actor, redo, would) = *job;
@@ -17540,10 +17571,15 @@ fn edit_checker(
                                         &mut e, &copy, world, &structure,
                                     )?;
                                     let checked = edit::check(e, &copy, world)?;
+                                    let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;
                                     Ok(checked)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
+                                .and_then(|c| {
+                                    crate::made_things::checked(&c.edit, &entries, copy.tree())
+                                        .map(|()| c)
+                                })
                                 .map(|c| (basis, update, physical, brought, c))
                         }
                         Ok(None) => Err(Refused {
@@ -18285,14 +18321,14 @@ mod tests {
         let mut persisted = batch(boot.clone(), boot.clone(), boot.clone());
         persisted.ops = vec![place(1, live.clone(), Ref::Node(root), Some(1))];
         assert_eq!(extra(&persisted), 1);
-        for n in 2..edit::OPS_MOST as u64 {
+        for n in 2..edit::OPS_WITH_PARTS_MOST as u64 {
             persisted
                 .ops
                 .push(place(n, live.clone(), Ref::Node(root), Some(n)));
         }
         assert_eq!(extra(&persisted), 1);
         persisted.ops.push(place(
-            edit::OPS_MOST as u64,
+            edit::OPS_WITH_PARTS_MOST as u64,
             live.clone(),
             Ref::Node(root),
             Some(1),
@@ -21426,14 +21462,19 @@ mod tests {
     }
 
     fn an_edit(id: Id) -> CheckJob {
-        let e = Edit {
+        let edit = Edit {
             claim: None,
             intent: id,
             actor: Actor::Creator(id),
             planned: 0,
             ops: Vec::new(),
         };
-        CheckJob::Edit(id, Arc::new(e), Minter::new(id.scope()), 0)
+        CheckJob::Edit(
+            id,
+            Arc::new(Sent { edit, stood: None }),
+            Minter::new(id.scope()),
+            0,
+        )
     }
 
     fn in_line(job: CheckJob, ends: bool) -> InLine {

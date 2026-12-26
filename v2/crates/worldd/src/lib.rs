@@ -39,6 +39,7 @@ pub mod held_way;
 pub mod kept_ways;
 pub mod lines;
 pub mod loose;
+mod made_things;
 pub mod measures;
 pub mod moves;
 pub mod needs;

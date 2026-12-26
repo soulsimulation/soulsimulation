@@ -5,7 +5,7 @@
 // up from the back or lying down, the plank tilting up from the feet or down to them, Sitting_Enter / Sitting_Exit), and
 // a procedural activity frame eases in after it, or crossfades from the one before. It observes the record only:
 // where the body is stays the engine's; only how it is posed over the next second follows the change.
-import { activityFrame, ACTIVITY_OVERLAYS, FACE_DOWN, LYING, type ActivityFrame, type HandGoal } from './activity-poses.ts';
+import { activityFrame, ACTIVITY_OVERLAYS, FACE_DOWN, LYING, type ActivityFrame, type HandGoal, type OwnShare } from './activity-poses.ts';
 
 /** The posture an activity holds the body in. */
 export type PostureKind = 'stand' | 'back' | 'front' | 'seat' | 'ground';
@@ -188,13 +188,21 @@ export function blendFrames(prev: ActivityFrame | null, cur: ActivityFrame | nul
   k = Math.max(0, k);
   const near = (k >= 0.5 ? cur : prev) ?? cur ?? prev!, mix = (a = 0, b = 0) => a + (b - a) * k;
   const hands: [HandGoal | null, HandGoal | null] = [null, null], w: [number, number] = [0, 0];
+  const places: [OwnShare | null, OwnShare | null] = [null, null];
   for (const i of [0, 1] as const) {
     const pg = prev?.hands?.[i] ?? null, cg = cur?.hands?.[i] ?? null, pw = prev?.handW?.[i] ?? 1, cw = cur?.handW?.[i] ?? 1;
-    if (pg && cg) { hands[i] = [mix(pg[0], cg[0]), mix(pg[1], cg[1]), mix(pg[2], cg[2])]; w[i] = mix(pw, cw); }
-    else if (cg) { hands[i] = cg; w[i] = cw * k; }
-    else if (pg) { hands[i] = pg; w[i] = pw * (1 - k); }
+    const pp = prev?.places?.[i], cp = cur?.places?.[i];
+    if (pg && cg && (pp || cp)) {
+      // #11059: a goal that is partly a place on the body itself: each part in its share, the numbers in what is left
+      const rest = (p?: OwnShare | null) => 1 - Object.values(p ?? {}).reduce((sum, x) => sum + x, 0), a = rest(pp) * (1 - k), b = rest(cp) * k, all = a + b;
+      hands[i] = all > 1e-9 ? [(pg[0] * a + cg[0] * b) / all, (pg[1] * a + cg[1] * b) / all, (pg[2] * a + cg[2] * b) / all] : cg; w[i] = mix(pw, cw);
+      const to: OwnShare = places[i] = {};
+      for (const at of new Set([...Object.keys(pp ?? {}), ...Object.keys(cp ?? {})]) as Set<keyof OwnShare>) to[at] = mix(pp?.[at], cp?.[at]);
+    } else if (pg && cg) { hands[i] = [mix(pg[0], cg[0]), mix(pg[1], cg[1]), mix(pg[2], cg[2])]; w[i] = mix(pw, cw); }
+    else if (cg) { hands[i] = cg; w[i] = cw * k; places[i] = cp ?? null; }
+    else if (pg) { hands[i] = pg; w[i] = pw * (1 - k); places[i] = pp ?? null; }
   }
-  const out: ActivityFrame = { ...near, pairedContact: !!(prev?.pairedContact || cur?.pairedContact), hands: hands[0] || hands[1] ? hands : null, handW: w, rootHands: undefined, lying: lying ? { ...lying, raise: mix(prev?.lying?.raise, cur?.lying?.raise) } : null,
+  const out: ActivityFrame = { ...near, pairedContact: !!(prev?.pairedContact || cur?.pairedContact), hands: hands[0] || hands[1] ? hands : null, handW: w, rootHands: undefined, places: places[0] || places[1] ? places : undefined, lying: lying ? { ...lying, raise: mix(prev?.lying?.raise, cur?.lying?.raise) } : null,
     feetOut: mix(prev?.feetOut, cur?.feetOut), hop: mix(prev?.hop, cur?.hop), lean: mix(prev?.lean, cur?.lean), side: mix(prev?.side, cur?.side), look: mix(prev?.look, cur?.look) };
   if (prev?.mouth !== undefined || cur?.mouth !== undefined) out.mouth = mix(prev?.mouth, cur?.mouth);
   if (prev?.lookYaw !== undefined || cur?.lookYaw !== undefined) out.lookYaw = mix(prev?.lookYaw, cur?.lookYaw);
