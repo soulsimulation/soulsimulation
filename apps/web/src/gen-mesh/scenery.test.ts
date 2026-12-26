@@ -105,6 +105,17 @@ test('#10837: a range spans one turn at most, whatever its bearings say; one tha
   const sea = drawn(0, 90, { from: 135, to: 225 }); for (const wet of [{ from: 3.6e9 + 135, to: 225 }, { from: 135, to: 225 - 3.6e9 }]) assert.deepEqual(drawn(0, 90, wet).color, sea.color, JSON.stringify(wet));
 });
 
+test('#10837: the shore of a far sea is reckoned from its bearings too, however many turns they lie back', () => {
+  const land = { ...(MARS_FAR_LAND as object), sea: { pts: [[-1000, 1600], [2000, 1700], [2000, 30_000], [-30_000, 30_000], [-30_000, 1600]], level: -1.2 } };
+  const shore = (water: unknown) => {
+    const w = world(1200, land, { ...(MARS_PANORAMA as object), water }), t = process.cpuUsage(), { obj } = build(w, 'far-land/1'), { user } = process.cpuUsage(t);
+    return { at: (obj.getObjectByName('far land: sea beyond') as THREE.Mesh).geometry.attributes.position.array, s: user / 1e6 };
+  };
+  const sea = shore({ from: 100, to: 262 }); assert.notDeepEqual(shore({ from: 185, to: 262 }).at, sea.at, 'the bearings say where the shore is');
+  // about as far back as an edit may say (1e12): a page that counts the turns takes seconds for it
+  const back = shore({ from: 100, to: 262 - 360 * 2.7e9 }); assert.deepEqual(back.at, sea.at); assert.ok(back.s < sea.s + 1, `${back.s} s, not ${sea.s}`);
+});
+
 test('panorama/1: every range drawn, layered far to near, within budget; sea bearings carry water', () => {
   const w = world(), { obj } = build(w, 'panorama/1');
   const mesh = obj.children[0] as THREE.Mesh, st = mesh.userData.panorama as { tris: number; ranges: number };

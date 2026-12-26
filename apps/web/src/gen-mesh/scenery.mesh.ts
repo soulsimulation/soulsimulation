@@ -562,7 +562,7 @@ const DEG = Math.PI / 180;
 const OPEN_M = 12_000, OPEN_TO_M = 3_000_000, SEA_POINTS = 48;
 /** The bearings between which the world's panorama says there is water. */
 function waterOf(m: WorldModel): { from: number; to: number } | null {
-  for (const e of m.entities.values()) { const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'panorama/1') continue; const w = (e.params?.water ?? d.params.water?.default) as Record<string, unknown> | null | undefined; if (!w) return null; const from = num(w.from, 135); let to = num(w.to, 225); while (to <= from) to += 360; return { from, to }; }
+  for (const e of m.entities.values()) { const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'panorama/1') continue; const w = (e.params?.water ?? d.params.water?.default) as Record<string, unknown> | null | undefined; if (!w) return null; const from = num(w.from, 135); return { from, to: bearingAfter(from, num(w.to, 225)) }; }
   return null;
 }
 export function openSea(m: WorldModel, wet: { from: number; to: number } | null = null): V2[] | null {
