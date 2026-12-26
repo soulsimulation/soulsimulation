@@ -132,15 +132,17 @@ fn duel(act: &str) -> String {
             r#"{{ "n": {n}, "from": "body", "most": 1, "audience": {{ "rule": "everyone" }} }}"#
         )
     };
-    let role =
-        r#"{ "need": "required", "places": { "in": "here", "within_mm": 12000 } }"#;
+    let role = r#"{ "need": "required", "places": { "in": "here", "within_mm": 12000 } }"#;
     let more = format!(
         r#""links": {{ "first": {}, "second": {} }}, "roles": {{ "first": {role}, "second": {role} }}, "forms""#,
         link(1),
         link(2)
     );
-    press("yard:duel", &act.replace(r#""anyone""#, r#"{ "link": "first" }"#))
-        .replace("\"forms\"", &more)
+    press(
+        "yard:duel",
+        &act.replace(r#""anyone""#, r#"{ "link": "first" }"#),
+    )
+    .replace("\"forms\"", &more)
 }
 
 /// The activity kind of `plain` as the world serves it once it is defined, as an intent names it.
@@ -190,7 +192,11 @@ async fn i11112_an_act_of_a_creators_own_activity_does_what_it_says_too() {
     let other = body_of(&r.w, r.w.souls[1]);
     let at = r.made["duel"];
     let side = Value::Text(Name::new("yard:first").unwrap());
-    let offer = BTreeMap::from([(1, kind), (2, side), (3, Value::Array(vec![other.to_value()]))]);
+    let offer = BTreeMap::from([
+        (1, kind),
+        (2, side),
+        (3, Value::Array(vec![other.to_value()])),
+    ]);
     let got = r.hands[0].act("activity:offer", at, offer);
     assert_eq!(got.kind, 1, "offered: {got:?}");
     let activity = created_by(&r.w, &got.entries, "yard:duel_activity@");
