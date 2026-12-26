@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A large world no longer goes back to full sharpness, and slows down for two minutes, a few seconds after it opens.
+A large world no longer returns to full sharpness by mistake a few seconds after it opens, which made it slow for up to two minutes.

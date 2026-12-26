@@ -48,7 +48,7 @@ test('a size that proved too much is given back after ten seconds and left alone
   assert.ok(changes(log, 9.9), JSON.stringify(log)); assert.ok(ups.length <= 4, JSON.stringify(log)); assert.ok(ups.slice(1).every((e, i) => e.t - ups[i].t > 120), JSON.stringify(log));
 });
 test('where the pixels are not what takes the time it stays, or goes back to, sharp', () => {
-  const { ratio, log } = visit([[60, () => 34]]); assert.equal(ratio, 2, JSON.stringify(log)); assert.ok(log.length <= 3 && log.at(-1)!.t < 25, JSON.stringify(log));
+  for (const ms of [34, 40, 45, 60]) { const { ratio, log } = visit([[60, () => ms]]); assert.equal(ratio, 2, `${ms} ${JSON.stringify(log)}`); assert.ok(log.length <= 3 && log.at(-1)!.t < 25, `${ms} ${JSON.stringify(log)}`); }
 });
 test('a machine far too slow goes under one pixel a point only as far as 30 a second need', () => {
   const of = (full: number) => (r: number) => 4 + full * r * r / 4;
@@ -70,6 +70,9 @@ test('the first look counts the quicker pictures only, so what comes after it do
   // Little Martians on an M1 Pro: 29 ms a picture between first draws, then 30 to 33 at 1.6 and 36 at 2
   let n = 0; const { ratio, log } = visit([[1.6, () => ++n % 3 ? 29 : 80], [100, (r) => costs(MARTIANS, r) * 0.95]]);
   assert.ok(log.length > 1 && log[0].t < 2 && log[0].ratio > 1.5, JSON.stringify(log)); assert.ok(log.every((e) => e.ratio < 1.7) && ratio <= 1.44, JSON.stringify(log));
+});
+test('a machine still busy when the second step is due comes back soon as well', () => {
+  const { ratio, log } = visit([[15, () => 34], [40, (r) => costs(EASY, r)]]); assert.equal(ratio, 2, JSON.stringify(log)); assert.ok(log.at(-1)!.t < 35, JSON.stringify(log));
 });
 test('another view right after the first step is not taken for what the pixels cost: Eden stays as sharp as it was before', () => {
   // the page's own film: the views after the step are up to a fifth dearer than the one before it
