@@ -7,17 +7,23 @@ somebody who does not know which film is which says which one they would keep wa
 node tools/camera-reel/films/film.mjs --recording <folder> --from 0 --to 300 --hour 12:00 --out a.mp4
 node tools/camera-reel/films/film.mjs --recording <folder> --from 0 --to 300 --hour 12:00 --query director=stories --out b.mp4
 node tools/camera-reel/films/pair.mjs --first today=a.mp4 --second stories=b.mp4 --out pair
-#   a fresh reader gets pair/round-1, another one pair/round-2; each follows its BRIEF.md and writes answer.json
+node tools/camera-reel/films/reader.mjs hand --pair pair --round 1 --to <folder elsewhere>
+node tools/camera-reel/films/reader.mjs hand --pair pair --round 2 --to <folder elsewhere>
+#   each copy goes to a fresh reader of its own, who follows its BRIEF.md and writes answer.json there
 node tools/camera-reel/films/reader.mjs check --pair pair
 ```
 
 | File | What it does |
 |---|---|
-| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, and the cuts) and `.run.json` (every setting). |
-| `sheets.mjs` | A film as pictures: one every 2 s, a sheet a minute, and the pictures round every jump. |
-| `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. |
-| `reader.mjs` | The reader's brief, the check of its answers, the verdict (JSON and a paragraph), and the reader's own test. |
+| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, and the cuts) and `.run.json` (the recording, the build, the query, the seed, the span and lead, light, weather, size, rate, graphics and browser, and what went wrong). It gives up at a deadline and leaves nothing half done. |
+| `sheets.mjs` | A film as pictures: one every 2 s, a sheet a minute. With `--cuts` also the pictures round each cut of the film's list, for whoever works on the director. |
+| `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. It refuses two films that differ in more than build and query, and a take that is not whole, and says why. |
+| `reader.mjs` | A copy of one round for its reader, the brief, the check of the answers, the verdict (JSON and a paragraph), and the reader's own test. |
 | `stream.mjs` | The recorded live stream, given out again as it was at any moment. |
+
+A reader gets a copy that `hand` made, never the pair's folder: `key.json` lies in it. Put the copy where the path tells
+nothing either: not in a checkout, not in a folder named for the task. Nothing a reader is given says how
+often a film cuts. That tells two directors apart before anybody has looked.
 
 ## Why the live page, not the replay
 
@@ -26,8 +32,15 @@ events belong to the present (`camera/follow-page.ts` `groupsIn`, `past`). A dir
 together would be judged without its facts. So the film is made of the live page. It reads the stream the world wrote then,
 part by part as each was written, and its clock says it is then. It knows nothing the world had not said by that moment.
 
-What differs from a visitor's page: nobody is signed in, so no Soul is the viewer's own and
-Broadcast leans to nobody's; the picture is the world alone, without the page's bar, captions or subtitles, and it draws exactly 30 times a second.
+## What differs from a visitor's page
+
+- Nobody is signed in, so no Soul is the viewer's own, and Broadcast does not lean to one.
+- The weather is clear unless `--query weather=...` says otherwise, and the light is `--hour`'s, not the world's.
+- Every part of the stream comes a tenth of a second after its time, never late and never lost. A visitor's connection
+  has delays, and Broadcast then learns of things later than here.
+- The page draws exactly 30 times a second, however slow the machine is.
+- Broadcast begins 5 s before the film does, and those 5 s are not in it: its first choice is not seen being made.
+- The picture is the world alone, without the page's bar, captions or subtitles, and there is no sound.
 
 ## What a recording must have
 
@@ -36,19 +49,41 @@ keeps only its stream's newest generations, about two minutes of a busy world ea
 `SOULS_STREAM_GENERATION_PARTS=0`: one generation, all of it kept. `film.mjs` says which seconds it has if they are too few.
 `cast.json` beside it, if there, gives the names and the moment the seconds count from.
 
+Untried: the late minutes of a long generation. The page starts from the generation's beginning and plays every part up to
+its moment, about 3,000 of them near the end of half an hour, before it shows anything. It may need a longer `--lead`.
+
 The page must be built, and the library's media and the viewer's files be there (`pnpm assets:pull`,
 `node tools/assets/mars-web.mjs`).
 
+## How many pairs
+
+Two readers see a pair, with the letters the other way round. If both only guess, they still keep the same film in half of
+all pairs. So **one pair proves nothing**, whichever film it names. Film several pairs of different minutes, better of
+different recordings:
+
+| All pairs name the same side | Readers who guess do that | Readers with a steady taste that has nothing to do with the question |
+|---|---|---|
+| 3 pairs | 3.1 % | 25 % |
+| 6 pairs | under 0.1 % | 3.1 % |
+
+Three is the least a contest needs, and six settles it. Say beforehand how many it will be. A pair that ends in "no
+difference" names neither side, and the contest then has not been won.
+
 ## Does the reader count?
 
-Before its verdicts mean anything, a reader must agree with choices people made earlier. Make each of those pairs with
-`--chosen <name>`, let it answer them like any other, then:
+Before its verdicts mean anything, a reader must agree with choices a person made, in words that are on record. Make each
+of those pairs with `--chosen <name>`, let it answer them like any other, then:
 
 ```sh
 node tools/camera-reel/films/reader.mjs test --pair known-1 --pair known-2 --pair known-3
 ```
 
-One miss and it is dropped. A reader who keeps the same letter in both rounds chose the order, not the film: that is
-"no difference". One who saw only the sheets saw no motion, and its verdict says nothing about timing.
+It counts with at least three different pairs, all right in both orders, or at least five with one wrong. One who guesses
+passes either way once in 64 (1.6 %). Until there are three such pairs no reader counts, and a verdict is an opinion.
+There is one so far: the owner preferred main's camera to that of #5850, in a film of a Follow on a phone. It is no
+Broadcast film, so it says little about directors.
+
+A reader who keeps the same letter in both rounds chose the order, not the film: that is "no difference". One who saw only
+the sheets saw no motion, and its verdict says nothing about timing.
 
 Tests: `node --test tools/camera-reel/films/films.test.mjs`.

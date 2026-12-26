@@ -3,15 +3,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, shotList, workerClock } from './film.mjs';
-import { mergeCuts, minutesOf } from './sheets.mjs';
-import { rounds, unlike } from './pair.mjs';
-import { brief, faults, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, within, workerClock } from './film.mjs';
+import { cutPictures, minutesOf } from './sheets.mjs';
+import { flaws, rounds, unlike } from './pair.mjs';
+import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
 const T0 = 1_700_000_000_000_000, HALF = 500_000, sha = (b) => createHash('sha256').update(b).digest();
 /** A world's folder with the recovery records of `generations`, each a list of parts' ends (half seconds after T0). */
@@ -78,30 +78,86 @@ test('the list has what the film shows, and a jump of the picture is a cut whate
   assert.deepEqual(cutsOf(list), [6, 9]);
 });
 
-test('sheets: a sheet a minute, a picture every 2 s, one entry a cut', () => {
+test('sheets: a sheet a minute, a picture every 2 s; every cut keeps its own two pictures, however close the next', () => {
   assert.deepEqual(minutesOf(180).map((m) => [m.from, m.to, m.pictures]), [[0, 60, 30], [60, 120, 30], [120, 180, 30]]);
   assert.deepEqual(minutesOf(61).length, 1);
   assert.deepEqual(minutesOf(70).at(-1), { from: 60, to: 70, pictures: 5 });
-  assert.deepEqual(mergeCuts([3, 9.1], [3.1, 6, 0, 30], 30), [3, 6, 9.1]);
+  assert.deepEqual(cutPictures([1.23, 9.1, 9.13, 9.23], 30, 30), [36, 37, 272, 273, 273, 274, 276, 277]);
+  assert.deepEqual(cutPictures([0, 30], 30, 30), []);
 });
 
-test('a pair is one span, seed and light, and the second round has the letters the other way round', () => {
-  const probe = { seconds: 30, fps: 30, width: 1280, height: 720 }, run = { from_us: 1, from: 0, to: 30, seed: 1, hour: '12:00', query: 'x=1' };
-  assert.deepEqual(unlike({ probe, run }, { probe, run: { ...run, query: 'x=2' } }), []);
-  assert.match(unlike({ probe, run }, { probe, run: { ...run, seed: 2 } }).join(), /seed 1 and 2/);
-  assert.match(unlike({ probe, run: null }, { probe: { ...probe, seconds: 31 }, run: null }).join(), /length/);
+test('a take that hangs is given up, and one whose encoder dies ends with the reason', { timeout: 20_000 }, async () => {
+  await assert.rejects(within(new Promise(() => {}), 20, 'the film'), /the film was not done/);
+  assert.equal(await within(Promise.resolve(4), 1000, 'x'), 4);
+  const dead = encoder(process.execPath, ['-e', 'console.error("no space");process.exit(3)']);
+  await assert.rejects((async () => { for (;;) { await dead.write(Buffer.alloc(1 << 20)); await new Promise((r) => setTimeout(r, 5)); } })(), /ended with 3: no space/);
+  await assert.rejects(dead.end(), /ended with 3/);
+  const deaf = encoder(process.execPath, ['-e', 'setTimeout(()=>{},60000)']), stuck = (async () => { for (;;) await deaf.write(Buffer.alloc(1 << 20)); })();
+  setTimeout(deaf.kill, 100);
+  await assert.rejects(stuck, /SIGKILL/);
+  await assert.rejects(encoder('no-such-program', []).end(), /ENOENT/);
+  const fine = encoder(process.execPath, ['-e', 'process.stdin.resume()']); await fine.write(Buffer.from('x')); await fine.end();
+});
+
+test('only what a recording cannot answer is let pass as missing', () => {
+  for (const p of ['/__sim/worlds.json', '/__sim/worlds/recorded', '/w/recorded/v1/world/visitors', '/w/recorded/v1/world/seq']) assert.match(p, NO_SITE);
+  for (const p of ['/modular/environment/animated-punk.glb', '/w/recorded/asset-view/aa.glb', '/w/recorded/v1/scene']) assert.doesNotMatch(p, NO_SITE);
+});
+
+const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0 }, parts_late: 0, errors: [], missing: [] };
+const both = (b, more) => unlike({ name: 'x', probe, run }, { name: 'y', probe, run: b === null ? null : { ...run, ...b } }, more).join('; ');
+
+test('a pair differs in build and query only, and the second round has the letters the other way round', () => {
+  assert.equal(both({ query: 'x=2', build: { page: 'q' }, recording: { name: 'a copy', stream: 'aa' } }), '');
+  assert.match(both({ seed: 2 }), /seed 1 and 2/);
+  assert.match(both({ recording: { name: 'r', stream: 'bb' } }), /stream aa and bb/);
+  assert.match(both({ lead: 60, browser: '2' }), /lead 40 and 60; browser 1 and 2/);
+  assert.match(unlike({ name: 'x', probe, run }, { name: 'y', probe: { ...probe, seconds: 31 }, run }).join(), /length/);
   for (const coin of [0, 1]) { const [a, b] = rounds(['x', 'y'], coin); assert.deepEqual([a.A, a.B], [b.B, b.A]); }
   assert.notDeepEqual(rounds(['x', 'y'], 0), rounds(['x', 'y'], 1));
+});
+
+test('a take that is not whole makes no pair, and the reason is said', () => {
+  assert.deepEqual(flaws(run), []);
+  for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ past: true }, /replay/],
+    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ build: undefined }, /name no build/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
+  assert.match(both(null), /only one has its settings/);
+  const bare = { name: 'x', probe, run: null };
+  assert.match(unlike(bare, bare).join(), /only a pair chosen earlier may do without/);
+  assert.deepEqual(unlike(bare, bare, { known: true }), []);
 });
 
 const scene = (from, to, more = {}) => ({ from, to, who: 'one on a bench', moved: 'her hands', responded: 'nobody', attention: 'the fire', follow: true, hidden: 'nothing', ...more });
 const answer = (keep, more = {}) => ({ schema: SCHEMA, looked_at: 'sheets', films: { A: [scene(0, 14), scene(14, 30)], B: [scene(0, 30, { follow: false, hidden: 'her face' })] }, keep, why: 'I saw two of them carry something and wanted more.', not_seen: '', ...more });
 const key = { rounds: rounds(['x', 'y'], 0), seconds: 30 };
 
-test('the brief names no film and gives every sheet and question', () => {
-  const text = brief({ A: { seconds: 30, minutes: [{ file: 'minute-1.png' }], cuts: [3], cut_files: ['cuts-1.png'] }, B: { seconds: 30, minutes: [{ file: 'minute-1.png' }], cuts: [], cut_files: [] } });
-  for (const s of ['A/minute-1.png', 'A/cuts-1.png', 'B/minute-1.png', 'who acted', 'What moved', 'Who responded', 'during the wait', 'without explaining text', 'hidden', 'keep watching', SCHEMA]) assert.ok(text.includes(s), s);
-  assert.doesNotMatch(text, /director|stories|seed|Broadcast/i);
+test('the brief says the same of both films, and not how either was made or how often it cuts', () => {
+  const text = brief({ seconds: 70, minutes: 2 });
+  for (const s of ['A/minute-2.png', 'B/minute-2.png', 'who acted', 'What moved', 'Who responded', 'during the wait', 'without explaining text', 'hidden', 'keep watching', SCHEMA]) assert.ok(text.includes(s), s);
+  assert.doesNotMatch(text, /director|stories|seed|Broadcast|jump|\bcuts?\b(?! off)/i);
+  const [a, b] = ['A', 'B'].map((l) => text.split('\n').find((x) => x.startsWith(`- **${l}**`)).replaceAll(l, '_'));
+  assert.equal(a, b);
+});
+
+/** A pair's folder as pair.mjs leaves it, without the films' contents. */
+function made(t, more = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const r of [1, 2]) for (const l of ['A', 'B']) { mkdirSync(join(dir, 'pair', `round-${r}`, l), { recursive: true }); writeFileSync(join(dir, 'pair', `round-${r}`, l, 'minute-1.png'), ''); writeFileSync(join(dir, 'pair', `round-${r}`, `${l}.mp4`), `${r}${l}`); writeFileSync(join(dir, 'pair', `round-${r}`, 'BRIEF.md'), 'read'); }
+  writeFileSync(join(dir, 'pair/key.json'), JSON.stringify({ ...key, films: { main: { sha256: 'm' }, new: { sha256: 'n' } }, rounds: rounds(['main', 'new'], 0), ...more }));
+  return dir;
+}
+test('a reader gets a copy of its round alone, away from the key, and its answer is found there', (t) => {
+  const dir = made(t), pair = join(dir, 'pair'), copies = [1, 2].map((r) => hand(pair, r, join(dir, 'readers')));
+  assert.deepEqual(readdirSync(copies[0]).sort(), ['A', 'A.mp4', 'B', 'B.mp4', 'BRIEF.md']);
+  assert.match(basename(copies[0]), /^films-[0-9a-f]{6}$/);
+  assert.equal(readFileSync(join(copies[1], 'A.mp4'), 'utf8'), '2A');
+  assert.throws(() => hand(pair, 1, join(pair, 'x')), /a key lies above/);
+  assert.throws(() => hand(pair, 1, join(dir, 'street-main')), /names the film "main"/);
+  assert.equal(check(pair).counts, false);
+  writeFileSync(join(copies[0], 'answer.json'), JSON.stringify(answer('A'))); writeFileSync(join(copies[1], 'answer.json'), JSON.stringify(answer('B')));
+  assert.equal(check(pair).keep, 'main');
+  assert.ok(existsSync(join(pair, 'verdict.json')));
 });
 
 test('an answer counts only when it tells both films whole', () => {
@@ -117,16 +173,21 @@ test('a film is kept when both readers keep it; an answer that turns with the or
   const kept = verdict(key, [answer('B'), answer('A')]);
   assert.equal(kept.keep, 'y');
   assert.deepEqual(kept.films.y.map((f) => f.followed_share), [0, 1]);
-  assert.match(paragraph(kept), /would keep watching "y".*nothing here says anything about timing/s);
+  assert.match(paragraph(kept), /would keep watching "y".*One pair proves nothing.*nothing here says anything about timing/s);
   const turned = verdict(key, [answer('A'), answer('A')]);
   assert.deepEqual([turned.keep, turned.turned_with_order], ['no difference', true]);
   assert.match(paragraph(turned), /the order chose/);
   assert.equal(verdict(key, [answer('A'), answer('none')]).keep, 'no difference');
 });
 
-test('a reader counts when it keeps every film chosen earlier', () => {
-  const v = (k1, k2) => verdict({ ...key, chosen: 'x' }, [answer(k1), answer(k2)]);
-  assert.deepEqual(testReader([v('A', 'B'), v('A', 'B')]), { counts: true, agreed: 2, of: 2 });
-  assert.deepEqual(testReader([v('A', 'B'), v('A', 'A')]), { counts: false, agreed: 1, of: 2 });
+test('a reader counts with three different known pairs all right, or five with one wrong, and with nothing less', () => {
+  const v = (n, right = true) => verdict({ ...key, chosen: 'x', films: { x: { sha256: `${n}` }, y: { sha256: `${n}'` } } }, right ? [answer('A'), answer('B')] : [answer('A'), answer('A')]), counts = (...vs) => testReader(vs).counts;
+  assert.equal(counts(v(1), v(2), v(3)), true);
+  assert.deepEqual(testReader([v(1)]), { counts: false, agreed: 1, of: 1, why: '1 of at least 3 different pairs' });
+  assert.match(testReader([v(1), v(1), v(1)]).why, /there twice/);
+  assert.equal(counts(v(1), v(2), v(3, false)), false);
+  assert.equal(counts(v(1), v(2), v(3), v(4, false)), false);
+  assert.equal(counts(v(1), v(2), v(3), v(4), v(5, false)), true);
+  assert.equal(counts(v(1), v(2), v(3), v(4, false), v(5, false)), false);
   assert.throws(() => testReader([verdict(key, [answer('A'), answer('B')])]), /--chosen/);
 });
