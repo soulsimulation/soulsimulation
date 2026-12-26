@@ -301,3 +301,10 @@ test('#10950 a large mesh that changes every frame does not hold the wheel up: a
     const [x,y]=f.px(f.rts.pivot);assert.ok(Math.hypot(x-at[0],y-at[1])<=1,'under the mouse');
   }finally{performance.now=now;f.done();}
 });
+
+test('#10950 the wheel at a house of 1.5 million triangles, not prepared yet: its box stands in, the eye stops before it',()=>{
+  for(const n of [300,600]){const f=page({eye:[0,20,60],target:[0,4,0]});try{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(20,12,10,n,n,8),new THREE.MeshBasicMaterial());m.position.set(0,6,0);f.things.add(m);f.things.updateMatrixWorld(true);
+    for(let i=0;i<40;i++)f.wheel(W/2,H/2,-120,1,1);f.frame(60);assert.ok(f.camera.position.z>5&&f.camera.position.distanceTo(f.rts.pivot)>=NEAR_LIMIT-.01,`${n}: ${f.camera.position.toArray()}`);
+  }finally{f.done();}}
+});

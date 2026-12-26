@@ -7,7 +7,7 @@ import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls, WorldNavigation } from '../WorldNavigation.ts';
 import { WorldRtsCamera } from '../WorldRtsCamera.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
-import { flightSeconds, LANDING, type Body } from './landing.ts';
+import { choosing, flightSeconds, landing, LANDING, type Body, type Click, type LandingWorld } from './landing.ts';
 
 type Ground = (x: number, z: number) => number | null;
 /** x, underside, z (its middle), width, height, depth. */
@@ -31,7 +31,7 @@ function page({ ground = flat, boxes = [], bodies = [], size = DESK, eye, at, re
   const navigation = new WorldNavigation(canvas, camera, () => controls.target, () => ({ mode: 'manual', navigation: 'orbit', lifecycle: chosen }), () => { const t = controls.target.clone(); controls.dispose(); controls = make(t); });
   const send = (type: string, x: number, y: number, o: object = {}) => { for (const to of type === 'dblclick' ? [canvas] : [canvas, doc]) to.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { clientX: x, clientY: y, pageX: x, pageY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons: 0, ...o })); };
   const f = {
-    camera, rts, canvas, W, H, send, choose(s: string) { chosen = s; },
+    camera, rts, canvas, W, H, send, boxes, controls: () => controls, choose(s: string) { chosen = s; },
     frame(n = 1) { for (let i = 0; i < n; i++) { navigation.update(FRAME); rts.update(FRAME); controls.update(); rts.afterControls(); const raised = cameraGround.apply(camera, scene); if (raised > 0 && !rts.raised(raised)) camera.lookAt(controls.target); camera.updateMatrixWorld(); } },
     click(x: number, y: number) { send('pointerdown', x, y); send('pointerup', x, y); rts.clickPivot({ clientX: x, clientY: y, pointerType: 'mouse' }); },
     /** Two clicks and the browser's own dblclick, the mouse still. */
@@ -48,11 +48,14 @@ function page({ ground = flat, boxes = [], bodies = [], size = DESK, eye, at, re
   f.frame(2); return f;
 }
 type F = ReturnType<typeof page>;
-const land = (f: F) => f.frame(Math.ceil(1.7 / FRAME));
+const land = (f: F) => { for (let i = 0; i < 200 && f.rts.landing; i++) f.frame(); assert.ok(!f.rts.landing, 'landed'); f.frame(5); };
+/** Inside a box, or nearer to it than `near`. */
+const within = (boxes: readonly Box[], p: { x: number; y: number; z: number }, near = 0) => boxes.some(([x, y, z, w, h, d]) => Math.abs(p.x - x) < w / 2 + near && Math.abs(p.z - z) < d / 2 + near && p.y > y - near && p.y < y + h + near);
 /** The acceptance of #10950, wherever one lands. */
 function good(f: F, what: string, floor: number, open = 3) {
   const v = f.view(), over = v.p.y - floor; assert.ok(over >= 1.5 && over <= 2, `${what}: ${over.toFixed(2)} m over the floor`); assert.ok(v.pitch >= -8.01 && v.pitch <= 0.01, `${what}: pitch ${v.pitch.toFixed(1)}`);
   assert.ok(Math.abs(new THREE.Vector3().setFromMatrixColumn(f.camera.matrixWorld, 0).y) < 1e-9, `${what}: level`);
+  assert.ok(!within(f.boxes, v.p, 0.3), `${what}: inside something solid`);
   for (const dy of [-10, 0, 10]) for (const dp of [0, 8]) { const a = (v.yaw + dy) * DEG, b = (v.pitch + dp) * DEG, d = f.ray(v.p, new THREE.Vector3(Math.sin(a) * Math.cos(b), Math.sin(b), -Math.cos(a) * Math.cos(b)), open); assert.equal(d, null, `${what}: something ${d?.toFixed(2)} m ahead (${dy}, ${dp})`); }
   return v;
 }
@@ -180,4 +183,57 @@ test('after a landing the next drag turns round the pressed place, and the wheel
     const place = f.under(700, 400)!; f.rts.touchFly(700, 400); land(f); const v = good(f, 'a double tap', 0); assert.ok(f.rts.pivot.distanceTo(place) < 0.05);
     const [x, y] = f.px(place); f.send('pointerdown', x, y); f.frame(); assert.ok(f.view().p.distanceTo(v.p) < 1e-6 && Math.abs(f.view().yaw - v.yaw) < 1e-3, 'a press moves nothing'); f.send('pointermove', x + 200, y, { buttons: 1 }); f.frame(2); f.send('pointerup', x + 200, y); f.frame(30); assert.ok(Math.hypot(...f.px(place).slice(0, 2).map((n, i) => n - [x, y][i])) < 2 && f.view().p.distanceTo(v.p) > 1);
   } finally { f.done(); }
+});
+
+const HOUSE: Box = [0, 0, -10, 12, 7, 10], HOLLOW: Box[] = [[0, 0, -5.125, 12, 3.2, 0.25], [0, 0, -14.875, 12, 3.2, 0.25], [-5.875, 0, -10, 0.25, 3.2, 9.5], [5.875, 0, -10, 0.25, 3.2, 9.5], [0, 3.2, -10, 12, 0.25, 10]];
+test('a wall clicked on foot, from 3 to 15 m, and the grass at its foot: one stays before the house', () => {
+  for (const [name, boxes] of [['a solid house', [HOUSE]], ['a house with rooms', HOLLOW], ['a hut', [[0, 0, -7.5, 5, 3, 5]]]] as [string, Box[]][]) for (const size of [DESK, PHONE]) for (const from of [3, 5, 7, 15]) for (const y of [0.9, 1.7, 2.6]) {
+    const what = `${name}, ${from} m, ${y} m up`, f = page({ size, boxes, eye: [0.5, 1.7, from - 5], at: [1, y, -5] }); try {
+      const at = f.under(f.W / 2, f.H / 2)!; f.twice(f.W / 2, f.H / 2); land(f); const v = good(f, what, 0, 2.4);
+      assert.ok(v.p.z > -3, `${what}: before the wall`); assert.ok(f.inPicture(at), `${what}: in the picture`); assert.ok(Math.abs(((v.yaw + 540) % 360) - 180) < 45, `${what}: facing it`); assert.ok(v.p.distanceTo(at) < Math.max(from, 3) + 0.7, `${what}: no step back`);
+    } finally { f.done(); }
+  }
+  for (const z of [-4.95, -4.8, -4.6, -4]) for (const eye of [[0, 1.7, 2], [3, 1.7, 0], [0, 30, 20]]) { const f = page({ boxes: [HOUSE], eye, at: [0, 0, z] }); try { f.twice(800, 450); land(f); assert.ok(!within(f.boxes, f.camera.position, 0.3) && f.camera.position.z > -5, `grass ${z} from ${eye}`); } finally { f.done(); } }
+});
+
+test('in towns of closed boxes no click lands in one', () => {
+  let seed = 11, walls = 0; const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+  for (let i = 0; i < 1500; i++) {
+    const street = 7 + rnd() * 14, boxes: Box[] = []; for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) if (rnd() > 0.15) boxes.push([b * (14 + street / 2), 0, a * (12 + street), 8 + rnd() * 6, 3 + rnd() * 13, 8 + rnd() * 6]);
+    // a drawn box: a ray meets it from without only
+    const solid = (o: readonly number[], u: readonly number[], far: number) => { let first = Infinity, side = 0; for (const [x, y, z, w, h, d] of boxes) { const lo = [x - w / 2, y, z - d / 2], hi = [x + w / 2, y + h, z + d / 2]; let t0 = -Infinity, t1 = Infinity, k = 0; for (let j = 0; j < 3; j++) { if (Math.abs(u[j]) < 1e-12) { if (o[j] < lo[j] || o[j] > hi[j]) t0 = Infinity; continue; } const p = Math.min((lo[j] - o[j]) / u[j], (hi[j] - o[j]) / u[j]); if (p > t0) { t0 = p; k = j; } t1 = Math.min(t1, Math.max((lo[j] - o[j]) / u[j], (hi[j] - o[j]) / u[j])); } if (t0 <= t1 && t0 >= 0 && t0 < first) { first = t0; side = k; } } return first <= far ? { first, side } : null; };
+    const up = rnd() < 0.5 ? 1.7 : 5 + rnd() * 90, eye = [(rnd() - 0.5) * 80, up, (rnd() - 0.5) * 80] as const; if (within(boxes, { x: eye[0], y: up, z: eye[2] }, 0.5)) continue;
+    const yaw = rnd() * 2 * Math.PI, pitch = up < 2 ? 0.1 - rnd() * 0.3 : -0.1 - rnd() * 1.4, u = [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)] as const, hit = solid(eye, u, 300); if (!hit) continue; walls++;
+    const world: LandingWorld = { bodies: [], ground: (x, z) => (Math.abs(x) < 200 && Math.abs(z) < 200 ? 0 : null), solid: (o, d, far) => solid(o, d, far)?.first ?? null }, normal = [0, 0, 0] as [number, number, number]; normal[hit.side] = -Math.sign(u[hit.side]);
+    const to = landing({ eye, yaw, point: [eye[0] + u[0] * hit.first, up + u[1] * hit.first, eye[2] + u[2] * hit.first], normal, half: 0.4142, aspect: 16 / 9 } as Click, world); assert.ok(to, `${i}: a place`); assert.ok(!within(boxes, { x: to.eye[0], y: to.eye[1], z: to.eye[2] }, 0.3), `${i}: in a house`);
+  }
+  assert.ok(walls > 500, `${walls} walls and roofs`);
+});
+
+test('a place in a packed crowd: at eye height beside the crowd, looking at it', () => {
+  const crowd = Array.from({ length: 400 }, (_, i) => person((i % 20) - 9.5, Math.floor(i / 20) - 9.5, 0)), f = page({ eye: [0, 40, 30], at: [0, 0, 0], bodies: crowd }); try {
+    f.twice(800, 450); land(f); const v = good(f, 'a crowd', 0); assert.ok(f.inPicture(new THREE.Vector3())); assert.ok(crowd.every((b) => Math.hypot(b.at[0] - v.p.x, b.at[2] - v.p.z) > LANDING.body), 'in nobody');
+  } finally { f.done(); }
+});
+
+test('a place at one\'s feet: no step back, the view goes down as far as needed, at most 25 degrees', () => {
+  for (const [z, seen] of [[0.6, false], [1.5, false], [2, true], [3, true]] as const) { const f = page({ eye: [0, 1.7, z], at: [0, 0, 0] }); try {
+    const was = f.camera.position.z;  // OrbitControls keeps 2 m from the point looked at
+    f.twice(800, 450); land(f); const v = f.view(); assert.ok(Math.hypot(v.p.x, v.p.z) <= was + 0.01, `${z}: no step back, ${v.p.toArray()}`); assert.ok(v.pitch >= -25.01 && v.pitch < (z < 3 ? -11 : -3), `${z}: ${v.pitch}`); assert.equal(f.inPicture(new THREE.Vector3()), seen, `${z}: in the picture`);
+  } finally { f.done(); } }
+});
+
+test('another view taken during a landing ends it: the overview, a framing', () => {
+  const f = page({ eye: [0, 80, 60], at: [0, 0, 0] }); try {
+    f.twice(800, 450); f.frame(20); assert.ok(f.rts.landing); f.canvas.dispatchEvent(new Event('blur')); f.camera.position.set(100, 120, 100); f.controls().target.set(0, 0, 0); f.camera.lookAt(0, 0, 0);
+    f.frame(100); assert.ok(!f.rts.landing); assert.ok(f.camera.position.distanceTo(new THREE.Vector3(100, 120, 100)) < 0.1, f.camera.position.toArray().join()); assert.equal(f.canvas.style.filter ?? '', '');
+  } finally { f.done(); }
+});
+
+test('the choice in slices: the same answer as at once, a few rays a frame; a model that is never ready is not waited for', () => {
+  const now = performance.now; let t = 0, rays = 0, most = 0; try {
+    const world: LandingWorld = { bodies: [], ground: () => 0, solid: (o, d, far) => { rays++; t += 1; return d[1] < 0 && o[1] / -d[1] <= far ? o[1] / -d[1] : null; } }, click: Click = { eye: [0, 40, 40], yaw: 0, point: [0, 0, 0], normal: null, half: 0.4142, aspect: 16 / 9 }, once = landing(click, world);
+    performance.now = () => t; const next = choosing(world, (w) => landing(click, w), 5); let found = null, slices = 0; for (; !found && slices < 500; slices++) { rays = 0; found = next(); most = Math.max(most, rays); }
+    assert.deepEqual(found!.chosen, once); assert.ok(most <= 7 && slices > 3, `${most} rays in a slice, ${slices} slices`);
+  } finally { performance.now = now; }
 });

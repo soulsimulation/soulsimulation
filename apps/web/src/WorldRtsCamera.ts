@@ -5,8 +5,8 @@ import { editableEvent,manualCameraKeys,manualDirection,manualGear,manualTurn,MA
 import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,moveWish,type ColumnRay } from './WorldCameraSpeed.ts';
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
-import { along, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
-import { enterBuilding } from './camera/enter-building.ts';
+import { along, choosing, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
+import { enterBuilding, roomIn } from './camera/enter-building.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
 import type { V3 } from './camera/place-shot.ts';
 
@@ -52,6 +52,8 @@ const FLY_SECONDS = .8, MARKER_SECONDS = .9;
 const DIP_SECONDS = .36, DIP_DARK = .12;
 /** #10951: on the way into a building the eye first goes on toward what was clicked, this long and to this far before it, and the dark falls over the last DIP_DARK of it. */
 const APPROACH_SECONDS = .5, APPROACH_STOP = 1.5;
+/** #10950: a frame's share for choosing a landing (ms), and the frames it waits for large models' triangle cells. */
+const CHOOSE_MS = 8, CHOOSE_FRAMES = 60;
 /** C1 zoom. One wheel notch (100 px) moves the eye ZOOM_PER_PIXEL*100 ≈ 12% of the way toward (or away from) the point
  * under the cursor, eased over ~ZOOM_EASE s; a trackpad pinch (ctrl+wheel) counts 10x per pixel like OrbitControls. */
 export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08;
@@ -153,27 +155,51 @@ export function farLimit(extent: readonly [number, number, number, number] | nul
 }
 
 /** #10950: a flight that sets the visitor down: its view goes from `from` to `to`; `lead`: how the height goes ahead (null: a dip to dark). */
-type Land = { from: { yaw: number; pitch: number }; to: Landing; lead: number | null; /** #10951: with a dip, where the eye is when the picture is dark, and when that is. */ via?: V3; dark?: number };
+type Land = { from: { yaw: number; pitch: number }; to: Landing; lead: number | null; /** #10951: with a dip, where the eye is when the picture is dark, and when that is. */ via?: V3; dark?: number;
+  /** Still choosing where: the eye waits, a slice a frame. */ seek?: () => (() => void) | null };
 /** Drawn, and nothing that the camera sees through (glass, mist). */
 const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible || p.userData.cameraTransparent) return false; return true; };
 /** What hides the view: no body, no label. */
 const hides = (o: THREE.Object3D) => (o as THREE.Mesh).isMesh && !o.userData.soulId && !o.userData.body && [(o as THREE.Mesh).material].flat().some((m) => !!m && m.visible && (!m.transparent || m.opacity >= .5));
 
+/** #10950: whether the large meshes of `root` have their triangle cells; else they are gone on with for `ms`. */
+function cellsReady(root: THREE.Object3D, ms: number): boolean {
+  const until = performance.now() + ms, ray = new THREE.Raycaster(), at = new THREE.Vector3(), m = new THREE.Matrix4(); let all = true;
+  root.traverse((o) => { if (all && large(o)) { const g = (o as THREE.Mesh).geometry; if (!g.boundingBox) g.computeBoundingBox(); m.copy(o.matrixWorld); const many = o as THREE.InstancedMesh; if (many.isInstancedMesh) { if (!many.count) return; many.getMatrixAt(0, m); m.premultiply(o.matrixWorld); }
+    ray.ray.origin.copy(g.boundingBox!.getCenter(at).applyMatrix4(m)); ray.ray.direction.set(0, -1, 0); all = RAYS.ready([o], ray, Math.max(0, until - performance.now())); } });
+  return all;
+}
+/** From this many triangles on, a mesh's cells are made in slices (WorldVisibilityInstances, SLICE). */
+const large = (o: THREE.Object3D) => { const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null; return !!g && ((g.index ?? g.attributes.position)?.count ?? 0) / 3 >= 16384; };
+
+type Near = { o: THREE.Object3D; /** Balls round it, its children and each copy of it, in the world (x, y, z, radius); null: every ray asks it. */ balls: number[] | null };
+/** #10950: the balls round an object, its children and its copies; false: something in it answers rays in its own way. */
+function ballsOf(o: THREE.Object3D, add: (b: THREE.Sphere) => void): boolean {
+  if (o.raycast === THREE.Mesh.prototype.raycast || o.raycast === THREE.InstancedMesh.prototype.raycast) {
+    const g = (o as THREE.Mesh).geometry, many = o as THREE.InstancedMesh, one = new THREE.Sphere(), at = new THREE.Matrix4(); if (!g.boundingSphere) g.computeBoundingSphere();
+    if (!many.isInstancedMesh) add(one.copy(g.boundingSphere!).applyMatrix4(o.matrixWorld)); else for (let i = 0; i < many.count; i++) { many.getMatrixAt(i, at); add(one.copy(g.boundingSphere!).applyMatrix4(at.premultiply(o.matrixWorld))); }
+  } else if (o.raycast !== THREE.Object3D.prototype.raycast) return false;
+  return o.children.every((child) => ballsOf(child, add));
+}
 /** #10950: of `roots`, the drawn objects within `reach` of the line from `a` to `b`. A landing asks some hundred rays, and each would walk them all. */
-function drawnNear(roots: readonly THREE.Object3D[], a: THREE.Vector3, b: THREE.Vector3, reach: number): THREE.Object3D[] {
-  const out: THREE.Object3D[] = [], line = new THREE.Line3(a, b), sphere = new THREE.Sphere(), on = new THREE.Vector3();
+function drawnNear(roots: readonly THREE.Object3D[], a: THREE.Vector3, b: THREE.Vector3, reach: number): Near[] {
+  const out: Near[] = [], line = new THREE.Line3(a, b), on = new THREE.Vector3();
   const walk = (o: THREE.Object3D) => {
     if (!o.visible || o.userData.cameraTransparent) return;
-    if (o.raycast !== THREE.Object3D.prototype.raycast) {
-      const stock = o.raycast === THREE.Mesh.prototype.raycast ? (o as THREE.Mesh).geometry : null, ball = stock ? stock.boundingSphere ?? (stock.computeBoundingSphere(), stock.boundingSphere) : null;
-      if (!ball) { out.push(o); return; }  // a ray of its own, or many copies: as it is, with its children
-      sphere.copy(ball).applyMatrix4(o.matrixWorld);
-      if (!(line.closestPointToPoint(sphere.center, true, on).distanceTo(sphere.center) > sphere.radius + reach)) { out.push(o); return; }
-    }
-    for (const child of o.children) walk(child);
+    if (o.raycast === THREE.Object3D.prototype.raycast) { for (const child of o.children) walk(child); return; }
+    const balls: number[] = [], all = ballsOf(o, ({ center, radius }) => { if (!(line.closestPointToPoint(center, true, on).distanceTo(center) > radius + reach)) balls.push(center.x, center.y, center.z, radius); });
+    if (!all || balls.length) out.push({ o, balls: all && !balls.some(Number.isNaN) ? balls : null });
   };
   for (const root of roots) if (shown(root)) walk(root);
   return out;
+}
+/** Whether the ray's piece of length `far` comes to one of the balls. */
+function comesTo(balls: readonly number[], from: V3, dir: V3, far: number): boolean {
+  for (let i = 0; i < balls.length; i += 4) {
+    const x = balls[i] - from[0], y = balls[i + 1] - from[1], z = balls[i + 2] - from[2], r = balls[i + 3] + .01, s = Math.max(0, Math.min(far, x * dir[0] + y * dir[1] + z * dir[2]));
+    if ((x - dir[0] * s) ** 2 + (y - dir[1] * s) ** 2 + (z - dir[2] * s) ** 2 <= r * r) return true;
+  }
+  return false;
 }
 
 /** #10189: clicks, double clicks and the wheel find what is under them by the page's triangle cells. */
@@ -385,6 +411,17 @@ export class WorldRtsCamera {
     }
     const land=this.pickLand(x,y);return land&&{point:land,normal:null};
   }
+  /** The first thing under the pointer that needs no waiting: a large mesh without its triangle cells is its box. The land counts too, and
+   *  a box the eye is in (the land's own mesh has one) does not. */
+  private pickLate(x:number,y:number):THREE.Vector3|null{
+    const land=this.pickLand(x,y),ray=this.pointerRay(x,y),eye=ray.ray.origin.clone(),box=new THREE.Box3(),at=new THREE.Vector3();let first=land;
+    const take=(p:THREE.Vector3)=>{const d=p.distanceTo(eye);if(d>.5&&(!first||d<first.distanceTo(eye)))first=p.clone();};
+    RAYS.under(this.o.pickRoots(),ray,o=>{
+      if(!shown(o))return false;if(!large(o)||cellsReady(o,0))return true;
+      if(!(o as THREE.InstancedMesh).isInstancedMesh){box.setFromObject(o);if(!box.containsPoint(eye)&&ray.ray.intersectBox(box,at))take(at);}return false;
+    },h=>{if((h.object as THREE.Mesh).isMesh)take(h.point);});
+    return first;
+  }
   private pickLand(x:number,y:number):THREE.Vector3|null{
     this.camera.updateMatrixWorld();const {ray}=this.pointerRay(x,y),far=Math.max(600,this.farLimit()*1.5),scene=this.o.scene(),ground=scene?cameraGround.along(scene,ray.origin,ray.direction,far):null;if(ground)return ground;
     const g=ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3());return g&&ray.origin.distanceTo(g)<far?g:null;
@@ -403,8 +440,8 @@ export class WorldRtsCamera {
   }
   /** #10949: the first thing under the pointer becomes the pivot; the eye and the view stay. A press ends what is left of an earlier
    * drag's glide. The wheel lets it run out, unless its point is farther off than the last: the same turn would be a leap there. */
-  private pivotAt(x:number,y:number,wheel=false,land=false){
-    this.adopt();const eye=this.camera.position,was=eye.distanceTo(this.pivot),point=this.withinReach(land?this.pickLand(x,y):this.pickPoint(x,y),x,y);
+  private pivotAt(x:number,y:number,wheel=false,late=false){
+    this.adopt();const eye=this.camera.position,was=eye.distanceTo(this.pivot),point=this.withinReach(late?this.pickLate(x,y):this.pickPoint(x,y),x,y);
     this.choosePivot(point,wheel&&eye.distanceTo(point)<=was*1.25);this.markerAge=0;
   }
   private choosePivot(point:THREE.Vector3,glide=false){
@@ -545,23 +582,39 @@ export class WorldRtsCamera {
   /** #10950, double click or double tap: down to a person's height before what is under the pointer, looking ahead (camera/landing.ts). */
   flyToPointer(e: { clientX: number; clientY: number }) {
     if (this.enabledNow() === false) return;
-    const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,nodes=this.o.nodes?.()??null,found=this.pick(e.clientX,e.clientY);if(!found&&!nodes)return;
+    const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,nodes=this.o.nodes?.()??null,found=this.pick(e.clientX,e.clientY);if(!found&&!(nodes&&roomIn(nodes,this.camera.position.toArray())))return;this.o.takeOver();
     const hit=found??{point:this.pointerRay(e.clientX,e.clientY).ray.at(60,new THREE.Vector3()),normal:null};  // the sky: a window leads out all the same (#10951)
     const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
-    const world=this.landingWorld(hit.point),entry=enterBuilding({click,world,nodes,thing:focus&&'node' in focus?focus.node??null:null});  // #10951: does this click mean "go inside", or out again?
-    if(entry==='stay'||!entry&&!found)return;this.o.takeOver();
-    if(entry){this.flyToShot(entry.to,new THREE.Vector3(...entry.pivot),entry.how==='doorstep'?wayThere(world,eye,entry.to.eye):null,hit.point);return;}
-    const to=landing(click,world);if(!to){this.flyTo(hit.point);return;}
-    this.flyToShot(to,hit.point,wayThere(world,eye,to.eye));
+    const {world,ready}=this.landingWorld(hit.point),memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
+    const next=choosing(world,w=>{
+      const entry=enterBuilding({click,world:w,nodes,thing,memo});  // #10951: does this click mean "go inside", or out again?
+      if(entry==='stay'||!entry&&!found)return 'stay' as const;
+      const to=entry&&!entry.met?null:landing(click,w),there=!entry||!!to&&roomIn(nodes!,to.eye,memo)===entry.room;  // a thing or the floor in the room: the landing before it, when that is in the room
+      if(entry&&!there)return {to:entry.to,place:new THREE.Vector3(...entry.pivot),lead:entry.how==='doorstep'?wayThere(w,eye,entry.to.eye):null,toward:hit.point};
+      return to&&{to,place:hit.point,lead:wayThere(w,eye,to.eye),toward:null};
+    },CHOOSE_MS,ready);
+    const seek=()=>{const at=next()?.chosen;return at===undefined?null:()=>{if(at&&at!=='stay')this.flyToShot(at.to,at.place,at.lead,at.toward);else{this.flight=null;if(!at)this.flyTo(hit.point);}};},now=seek();if(now){now();return;}
+    const view=this.camera.getWorldDirection(new THREE.Vector3()),here={yaw:this.heading(),pitch:pitchOf(view)};
+    this.flyToShot({eye,...here},hit.point);Object.assign(this.flight!,{seconds:Infinity,land:{from:here,to:{eye,...here},lead:1,seek}});
   }
+  /** A landing is on its way, or being chosen. */
+  get landing(){return !!this.flight?.land;}
   /** The way the picture is turned, by its right hand: looking down, the gaze has none. */
   private heading(){this.camera.updateMatrixWorld();const right=new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld,0);return Math.atan2(right.z,right.x);}
-  private landingWorld(place:THREE.Vector3):LandingWorld{
-    const roots=drawnNear(this.o.solids?.()??this.o.pickRoots(),this.camera.position,place,45),scene=this.o.scene(),ray=this.columnCaster;
-    return {bodies:this.o.bodies?.()??[],ground:(x,z)=>scene?cameraGround.heightAt(scene,x,z):null,solid:(from,dir,far)=>{
+  private landingWorld(place:THREE.Vector3):{world:LandingWorld;ready:(ms:number)=>boolean}{
+    let roots=drawnNear(this.o.solids?.()??this.o.pickRoots(),this.camera.position,place,45),waited=0,prepared=false;const scene=this.o.scene(),ray=this.columnCaster,met:THREE.Object3D[]=[];
+    const ready=(ms:number)=>{
+      if(prepared)return true;const until=performance.now()+ms;waited++;
+      const late=roots.filter(({o})=>!cellsReady(o,Math.max(0,until-performance.now())));if(late.length&&waited<=CHOOSE_FRAMES)return false;
+      if(late.length)roots=roots.filter(x=>!late.includes(x));return prepared=true;  // one that changes every frame is never ready
+    };
+    const world:LandingWorld={bodies:this.o.bodies?.()??[],ground:(x,z)=>scene?cameraGround.heightAt(scene,x,z):null,solid:(from,dir,far)=>{
       ray.camera=this.camera;ray.near=0;ray.far=far;ray.ray.origin.fromArray(from);ray.ray.direction.fromArray(dir);
-      let first=Infinity;RAYS.under(roots,ray,hides,h=>{if(h.distance<first&&shown(h.object))first=h.distance;});return first===Infinity?null:first;}};
+      // only the objects this piece of a ray can come to
+      met.length=0;for(const {o,balls} of roots)if(!balls||comesTo(balls,from,dir,far))met.push(o);
+      let first=Infinity;RAYS.under(met,ray,hides,h=>{if(h.distance<first&&shown(h.object))first=h.distance;});return first===Infinity?null:first;}};
+    return {world,ready};
   }
   /** #892: a touch tap on the ground while following: take the camera (Free) and glide the pivot to the tapped point. */
   flyToGround(e: { clientX: number; clientY: number }): boolean {
@@ -619,12 +672,14 @@ export class WorldRtsCamera {
   update(seconds: number): boolean {
     const dt = Number.isFinite(seconds) ? Math.max(0, Math.min(.1, seconds)) : 0;
     if(this.leftAt!==null)this.lifted+=this.camera.position.y-this.leftAt;
+    if(this.flight?.land&&(this.o.mode()!=='manual'||this.written&&(this.camera.position.distanceTo(this.written.eye)>.01||this.o.controls().target.distanceTo(this.written.target)>.01)))this.flight=null;  // #10950: Follow, Broadcast, the overview or a framing took the view
     this.aimed=!!this.flight&&!this.flight.land;if(!this.flight&&this.dimmed)this.dim(1);const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
     let changed = false;
     if (mode !== 'manual') { if (this.lookActive()) this.look = { yaw: 0, pitch: 0 }; }
     else if (this.pressed && this.enabledNow() !== false) { const at = this.pressed; this.pressed = null; this.pivotAt(at.x, at.y); }  // the drag took Broadcast over
     if (this.flight) {
-      const f = this.flight; f.t = Math.min(1, f.t + dt / (f.seconds ?? FLY_SECONDS));
+      let f = this.flight; f.t = Math.min(1, f.t + dt / (f.seconds ?? FLY_SECONDS));
+      const go=f.land?.seek?.();if(go){go();f=this.flight;f.t=Math.min(1,dt/(f.seconds??FLY_SECONDS));}
       if (f.land) this.stepLanding(f, f.land);
       else { const k = f.t * f.t * (3 - 2 * f.t); pivot.lerpVectors(f.fromT, f.toT, k); this.camera.position.lerpVectors(f.fromP, f.toP, k); this.camera.lookAt(pivot); }
       this.markerAge = 0; changed = true;
@@ -720,7 +775,8 @@ export class WorldRtsCamera {
   }
   /** The zoom's fixed point: the first thing under the cursor (withinReach), which becomes the pivot. Null: a large model there has
    * no triangle cells yet; they are made CELLS_MS a frame, and the wheel's steps wait for them (the resting mouse mostly has: WorldHover), but
-   * CELLS_FRAMES frames at most: a mesh that changes every frame never has any. Then the ground under the mouse is the point. */
+   * CELLS_FRAMES frames at most: a mesh that changes every frame never has any. Then the box round such a
+   * mesh stands in for it: the eye stops before it, never goes through. */
   private zoomAnchorPoint(target:THREE.Vector3):THREE.Vector3|null{
     if(!this.zoomAnchor){
       const at=this.zoomAt;let ready=true;if(at&&this.zoomWaited<CELLS_FRAMES){this.camera.updateMatrixWorld();if(!RAYS.ready(this.o.pickRoots(),this.pointerRay(at.x,at.y),CELLS_MS)){this.zoomWaited++;return null;}this.zoomWaited=0;}else ready=false;

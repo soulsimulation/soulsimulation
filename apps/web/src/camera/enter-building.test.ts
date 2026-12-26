@@ -10,7 +10,7 @@ import { createWorldOrbitControls } from '../WorldNavigation.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
 import { WorldRtsCamera } from '../WorldRtsCamera.ts';
 import { buildingOf, ENTER, enterBuilding, roomsOf, stands, type Building, type Entry, type Room } from './enter-building.ts';
-import type { Body, Click, LandingWorld } from './landing.ts';
+import { choosing, type Body, type Click, type LandingWorld } from './landing.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import type { V3 } from './place-shot.ts';
 
@@ -112,6 +112,14 @@ test('out again: a window (upstairs too) and the front door lead out in front of
 });
 test('a cellar under the land the camera cannot be in: the room over it', () => {
   const p = place(house([node('f-1', 'floor', 'house', [0, 0, 0]), node('cellar', 'room', 'f-1', [0, -2.8, 0], { outline: oblong(7.8, 6), fields: { 9: 2600 } } as Partial<MapNode>)])), e = enterBuilding({ click: { eye: [1, 1.7, 16], yaw: 0, point: [1, -0.4, 3.1], normal: [0, 0, 1], half: HALF, aspect: DESK }, world: p.w, nodes: p.nodes, thing: 'house' }); assert.ok(e && e !== 'stay' && e.how === 'inside'); assert.ok(e.to.eye[1] > 1.4);
+});
+test('chosen a slice a frame, the answer is the same one, and the rooms are read once', () => {
+  let reads = 0; const p = place(house()), nodes = new Map(p.nodes); nodes.values = () => { reads++; return Map.prototype.values.call(nodes) as ReturnType<typeof nodes.values>; };
+  for (const [eye, at] of [[[1, 1.7, 16], [2, 4.5, 3]], [[3, 30, 9], [1, 6, 0]], [[1, 4.6, -1], [2, 4.6, 3]]] as [V3, V3][]) {
+    const c = click(p.w, eye, at), memo = new Map<string, unknown>(), next = choosing(p.w, (w) => enterBuilding({ click: c, world: w, nodes, thing: null, memo }), 0); reads = 0;
+    let got = next(), slices = 1; for (; !got && slices < 9999; slices++) got = next(); assert.ok(got && slices > 5, `${slices} slices`); assert.equal(reads, 2, 'the rooms once and the house once');
+    assert.deepEqual(got.chosen, enterBuilding({ click: c, world: p.w, nodes: p.nodes, thing: null }));
+  }
 });
 test('nobody is set down in a house that goes about', () => { assert.equal(into(place(house()), [2, 1.7, 16], [2, 1.6, 3]) === null, false); const nodes = house([], { course: new Uint8Array(1) } as Partial<MapNode>); assert.equal(roomsOf(nodes).length, 0); });
 
