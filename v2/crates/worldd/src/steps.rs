@@ -2278,7 +2278,7 @@ fn comes_down_past(span: i64, half: i64, radius: i64) -> bool {
     span / 2 >= half + radius
 }
 
-/// A joist, 1.829 m: as two take it up off the ground, and as they stand with it in their hands from a floor above.
+/// A part 1.829 m long: as two take it up off the ground, and as they stand with it in their hands from a floor above.
 #[test]
 fn i9142_a_part_is_put_down_only_where_its_own_carriers_leave_it_room() {
     let down = |each: i64| comes_down_past(2 * each * 1_000, 914_500, 280_000);

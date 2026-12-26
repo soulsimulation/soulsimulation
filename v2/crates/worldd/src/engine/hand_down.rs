@@ -94,7 +94,7 @@ pub(super) fn handed_out(
         .handle(part)
         .zip(tree.handle(ground))
         .ok_or_else(unread)?;
-    let bay = tree.node(ph).and_then(|n| n.parent()).ok_or_else(unread)?;
+    let holder = tree.node(ph).and_then(|n| n.parent()).ok_or_else(unread)?;
     let at = sim::ground::scene::xform_to(tree, ph, gh).map_err(|_| unread())?;
     // As a take measures it: one that lies by its middle, any other by its origin.
     let middle = match load.lies_along(at.rot)? {
@@ -113,7 +113,7 @@ pub(super) fn handed_out(
     let held = load.held_at(slot.0, slot.1)?;
     let floor = t.to.0.y - held.carried;
     // Judged against what a way in is: the part goes out where it came in.
-    let fixed = bay_fixed(tree, loads, ground, bay, part, floor).ok_or_else(unread)?;
+    let fixed = bay_fixed(tree, loads, ground, holder, part, floor).ok_or_else(unread)?;
     let clear = |_: &Tree, a: (Vec3, Quat), b: (Vec3, Quat)| {
         sim::activity::carry::node_way(&fixed, &held, floor, a, b)
     };
