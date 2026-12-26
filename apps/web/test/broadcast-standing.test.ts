@@ -80,3 +80,24 @@ test('in deep water is told by the water over the ground there; where the page c
   assert.equal(inDeepWater([20, 12.4, 0], 'walk', lake), false, 'on a pier over it'); assert.equal(inDeepWater([20, 11.9, 0], 'sit', lake), false, 'in a boat');
   assert.equal(inDeepWater([20, 12, 0], 'idle', undefined), false); assert.equal(inDeepWater([20, 12, 0], 'idle', () => null), false);
 });
+
+test('a body that is nobody\'s beside a Soul is no company of it: the planner films neither a scene with it nor it alone, whichever director chooses', async () => {
+  // the real stage (camera/broadcast-page.ts), whose finder makes a group of bodies that stand together
+  const g = globalThis as unknown as { Worker?: unknown; location?: unknown; window?: unknown }, was = g.location; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.window ??= globalThis;
+  const url = (search: string) => { g.location = { search, pathname: '/w/test/', href: `http://127.0.0.1/w/test/${search}` }; };
+  try {
+    url(''); const page = await import('../src/camera/broadcast-page.ts');
+    for (const search of ['', '?director=stories']) for (const beside of ['a Soul', 'nobody\'s']) {
+      url(search);
+      const frame = { v2_b_1: at([0, 0, 0], 'paint'), v2_b_2: at([60, 0, 0], 'read'), v2_b_3: at([2.2, 0, 0]), v2_b_4: at([0, 0, 2.2]) } as Record<string, SampledEntity>;
+      const records = Object.fromEntries(Object.keys(frame).map((id) => [id, { kind: 'human', human: { activity: 'idle', level: 0, ...(beside !== 'a Soul' && /[34]$/.test(id) ? { empty: true } : {}) } }])) as unknown as Record<string, Entity>;
+      class Stage extends page.BroadcastStage { constructor(seed: number) { super(seed); for (const id in frame) this.follow.world.nodeOf.set(id, `b.${id.slice(5)}`); } }
+      const c = new WorldBroadcast({ load: async () => ({ ...page, BroadcastStage: Stage }) as never, retryMs: 0 }, 1), filmed = new Set<string>();
+      c.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [] }); await loaded(); await loaded();
+      (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
+      for (let t = 0; t < 90; t += .1) { c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .1); for (const id of (c as unknown as { framing: { souls: string[] } | null }).framing?.souls ?? []) filmed.add(id); }
+      const say = `${beside} beside, ${search || 'the director as it is'}: ${[...filmed].join()}`;
+      assert.ok(filmed.has('v2_b_1'), say); assert.equal(filmed.has('v2_b_3') || filmed.has('v2_b_4'), beside === 'a Soul', say);
+    }
+  } finally { g.location = was; }
+});
