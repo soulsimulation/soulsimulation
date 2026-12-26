@@ -24,7 +24,7 @@ function machine() {
   return { root, authority };
 }
 
-test("the repo's config gives Eden 4G, 2G kept from reclaim and a 600 s start bound, and no other world anything", () => {
+test("the repo's config gives Eden 4G, 2G kept from reclaim and a 600 s start bound, Bombay Beach 4G, and no other world anything", () => {
   const worlds = parseConfig(readFileSync(repoConfig, 'utf8'));
   assert.deepEqual(Object.keys(worlds), ['eden', 'bombay-beach']);
   assert.equal(render('eden', worlds.eden), `${HEADER} (world eden); edit that file, not this one.\n[Service]\nMemoryMax=4G\nMemoryLow=2G\nEnvironment=WORLD_START_WITHIN_S=600\n`);

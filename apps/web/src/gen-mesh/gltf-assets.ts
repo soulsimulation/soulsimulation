@@ -20,6 +20,7 @@ import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
+import { early } from './lazy-assets.ts';
 import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
 
 /** Whose loader reads the files: the one LiveWorld hands over, or the page's own, whose code comes with the first model (gltf-loader.ts). `key`: what a
@@ -73,10 +74,25 @@ function load(sha: string, prepare: (g: GLTF) => void, ready?: Promise<unknown>)
   });
   return entry.p;
 }
+/** #10877: files downloaded before their place is free (lazy-assets.ts), by address, until `download` takes them. One that failed waits here too: it is
+ *  heard once, by its load, as any other. Only for a world that is shown: when it is left its manager aborts them, and it hands its loader back. */
+const ahead = new Map<string, { bytes: Promise<ArrayBuffer>; own: AbortController; world: AbortSignal }>();
+early.fetch = (sha, size) => {
+  const url = assetUrl(sha); if (!shared || shared.manager === THREE.DefaultLoadingManager || cache.has(sha) || ahead.has(url)) return null;
+  const world = shared.manager.abortController.signal, own = new AbortController(), bytes = fetchInWorker(url, own.signal, size); if (!bytes) return null;
+  const gone = () => { if (ahead.get(url)?.own === own) ahead.delete(url); own.abort(world.reason); };
+  bytes.catch(() => {}); world.addEventListener('abort', gone, { once: true });
+  ahead.set(url, { bytes, own, world });
+  return () => { if (ahead.get(url)?.own === own) { world.removeEventListener('abort', gone); gone(); } };
+};
+function takeEarly(url: string, world: AbortSignal): Promise<ArrayBuffer> | null {
+  const file = ahead.get(url); if (file?.world !== world) return null;
+  ahead.delete(url); return file.bytes;
+}
 /** loadAsync, with the bytes downloaded in a worker when one is available (asset-fetch.ts); the loader's manager sees
  *  the same itemStart / itemEnd (and itemError) as FileLoader gives it. */
 function download(r: Reader, url: string, ready?: Promise<unknown>): Promise<GLTF> {
-  const { manager } = r, bytes = fetchInWorker(url, manager.abortController.signal);
+  const { manager } = r, world = manager.abortController.signal, bytes = takeEarly(url, world) ?? fetchInWorker(url, world);
   const there = r.loader && !ready ? null : Promise.all([loaderOf(r), ready]).then(([l]) => l); there?.catch(() => {});   // asked for now, beside the file; whoever reads hears if it failed
   const read = (use: (l: GLTFLoader) => Promise<GLTF>) => there ? there.then(use) : use(r.loader!);
   if (!bytes) return read((l) => l.loadAsync(url));
