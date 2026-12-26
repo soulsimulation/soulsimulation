@@ -4311,6 +4311,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
 mod added_kind_made;
 #[path = "edit_served/added_place.rs"]
 mod added_place;
+#[path = "edit_served/addons.rs"]
+mod addons;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
 #[path = "edit_served/asked_places.rs"]
@@ -14550,6 +14552,8 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
 mod outline_slots;
 #[path = "edit_served/paces.rs"]
 mod paces;
+#[path = "heard_sky/rule_module.rs"]
+mod rule_module;
 
 /// Where a deck bay's beam carriers stand along the beam as the bay is built, mm from the bay's middle: beyond the
 /// beam's ends, outside the frames and clear of the frames' holders (#6940). A holder stands beside its frame's edge,

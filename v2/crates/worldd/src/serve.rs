@@ -5576,7 +5576,7 @@ fn serve(args: &[String]) -> R<()> {
     let dir = PathBuf::from(arg(args, "--dir").ok_or(
         "usage: worldd serve --dir <world folder> [--socket <path>] [--checkpoint-every <bytes>] \
          [--compact-after <bytes>] [--store <store>] [--machine <name>] [--directory <file>] [--rate <num>/<den>] \
-         [--sleep <alarm socket> [--world-name <name>]]",
+         [--sleep <alarm socket> [--world-name <name>]] [--addons]",
     )?);
     // A folder whose restore was cut off lacks files that no later check names (#9580): it is not started.
     directoryd::backup::finished(&dir).map_err(refusal)?;
@@ -6441,6 +6441,15 @@ fn serve(args: &[String]) -> R<()> {
     cfg.paces = worldd::paces::wished(&meta).unwrap_or_else(|e| {
         eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
         None
+    });
+    // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
+    // that does not read leaves the rule the root names.
+    cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
+        dir: dir.clone(),
+        asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
+            eprintln!("worldd: add-on: {e}; the world keeps the rule it had");
+            None
+        }),
     });
     let ground = built.ground;
     cfg.join = Some(Join {
