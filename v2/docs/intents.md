@@ -214,6 +214,11 @@ prove interrupted pending operations or crash replay.
    neither an act nor a wait in it, and reads the words. **Left out means "read the words", never "there is no
    step"**: a thing to find that no kind is named for, a hand to empty, an argument to choose, a wait of no known
    length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
+   A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
+   step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
+   do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
+   names the kind gave its fields, values, places and forms. A reader takes the step from 4; 8 says the four in
+   one, for a reader that knows no parts.
    Today the refusals of a kind's needs (`worldd::needs`) carry one, and those of a thing the act chooses by itself
    and finds none of (`thing.none-selected`).
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
@@ -410,7 +415,13 @@ where it stepped off.
     which thing, in what, whether that is a closed container, whether it was undone or redone since, and by whom; at
     most 64, the older ones counted), or refused `edit.not-the-creator`: only the world's creator is told, since the
     public event index keeps silent on a closed container. Who that is the world reads each 30 s, so a hand-over counts
-    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An undo's or
+    within that time; before its first read it refuses `edit.creator-not-read-yet`, which means ask again. An operator of
+    the site (`replica::operator`, `docs/architecture/godmode.md`) edits, undoes and redoes beside the creator, as an
+    actor of its own, `1: 2` with an id whose counter is 2^45 or more. The world asks the site's directory for each such
+    edit: `not-an-operator` when it says no, `operator.not-confirmed` when it cannot be asked. It is told the kept edits
+    too, but of what is in a closed container only that there is more. What is in one, or shown to some alone, it neither
+    changes, undoes nor redoes (`operator.not-in-the-open`), and an id kept from it gets what an id that never was gets;
+    nor the claims (`operator.claims`). Its refusals say "somebody" or "something you cannot see" for what is hidden. An undo's or
     redo's receipt lists its own entries (rule 8), and the edit it turned is the one whose `first` is among them.
     An undo takes back what its edit wrote and still reads as the edit left it; what has changed since stays and is
     named (rule 8, #10401). A removed thing comes back with its pending timers, due when they were. An undo is in the
@@ -433,6 +444,12 @@ where it stepped off.
     both name the Soul. One that is not there to turn, for it was turned already, is refused `undo.not-kept`. So one
     sent a second time after a late answer, or after an edit from the creator's other window, never reaches an edit that
     was not meant. A world before it refuses `9` unread, as above.
+    An undo or a redo with no name is of the newest edit of the asker's own side: the creator's, or that operator's of
+    the site. One of the other side is turned by its name alone, and the receipt says then whose edit it was and how long
+    ago it was made (rule 8: `souls:operators-edit`, to an operator `souls:creators-edit`). What the other side wrote
+    since stays, for a redo too, and a new edit clears the redo of its own side alone. Where all of the asker's newest
+    edit stays, some of it by the other side's, it is not turned and is the next one still: the answer says so, and that
+    an older one is turned by its name.
     This adds a kind and two optional answer fields and changes no other kind's bytes
     (`goldens.txt`): additive, as the coordinator decided on #3362, so the protocol stays version 1.
 16. **A set-down is a form verb, `hands:set-down`** (E4's caller, #3604): its target is the thing the actor's body
@@ -445,8 +462,10 @@ where it stepped off.
     `setdown.place-taken` where others took its place each time it was planned again: ask again,
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
-    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. By a thing that stands on another's
+    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. `here` is in front
+    of the body, the way it faces, then beside it, then behind it, in each the nearest place first; what lies past a
+    wall, a fence or anything else that stands between comes last. A place where it would bury a Soul or shut one in
+    is passed over for the next. With none left the refusal says what is in the way and one next step. By a thing that stands on another's
     top (`next_to`, `against`, `in_front_of`, `behind`) what is at most 550 mm high and has room on that top when it is
     empty goes on that same top, or is refused `setdown.no-room` with the next step (#10338); what is higher or larger
     goes on the ground by it. It is put down only within the

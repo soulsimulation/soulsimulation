@@ -56,6 +56,9 @@ test('undo and redo are the creator\'s souls:edit intents ({5: 1}, {5: 2}); the 
   const r = dec(sent.at(-1)!);
   assert.deepEqual([...(r.get(4) as Map<number, unknown>)], [[5, 2]]);
   assert.equal((r.get(6) as unknown[])[3], 9, 'planned against the newest version an answer carried');
+  s.frame(answer(101, 1, 10));
+  void s.edit({ undo: 'undo', of: 42 });
+  assert.deepEqual([...(dec(sent.at(-1)!).get(4) as Map<number, unknown>)], [[5, 1], [9, 42]], 'one edit by its number (#10541)');
 });
 
 test('a refusal is answered by name; a stale weather is sent once more against the newer version', async () => {

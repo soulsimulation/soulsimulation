@@ -1517,6 +1517,37 @@ fn neighbouring_helpers_each_build_inside_their_own_area_however_a_thing_is_turn
     by(&mut w, house, "c:house", held(1_000)).expect("a slot inside");
     let r = by(&mut w, house, "c:house", held(4_000));
     stays_inside(r, 2, "place 0 of name 3 reaches 2000 mm over");
+    // A link's row is no slot of it, whatever number is free: 1 m from a slot with no point is 1 m from the thing, and
+    // inside, where 1 m from the row's 3 m is not.
+    let first = numbers(&[&[0, 0, 0, 0, 0]]);
+    let Value::Array(rows) = first.clone() else {
+        unreachable!("rows")
+    };
+    let ops = vec![
+        on_root(1, 8_000),
+        with(
+            place(2, &cr, Ref::New(1), spot(0, None)),
+            0,
+            vec![(13, first)],
+        ),
+        place(3, &key, Ref::New(2), spot(1_000_000, Some(1))),
+        Op::Link {
+            name: 4,
+            ty: Name::new("eden:follows").expect("a name"),
+            ends: [Ref::New(2), Ref::New(1)],
+            owner: replica::world_model::End::First,
+            field: 13,
+            row: [3_000, 0, 0, 0].map(mm).to_vec(),
+            door: None,
+            bare: false,
+        },
+        Op::Rows {
+            node: Ref::New(2),
+            field: 13,
+            rows,
+        },
+    ];
+    by(&mut w, house, "c:house", ops).expect("a link's row beside a slot's");
     w.close();
 }
 
@@ -2030,6 +2061,157 @@ fn a_doorway_lies_in_a_helpers_area_from_end_to_end_and_its_doors_are_of_doorway
     }
 }
 
+/// Rows are told apart by their first two values, and a link's row begins with the link's id: whatever rows a helper
+/// lays beside it in one edit, or takes out again, the link's own is judged.
+#[test]
+fn a_links_row_is_judged_whatever_rows_a_helper_lays_beside_it() {
+    use replica::world_model::End;
+    let mut g = Grounds::new([-5_000, -5_000, 5_000, 5_000]);
+    let [house, floor, room, door] = [
+        "testworld:building",
+        "eden:floor",
+        "eden:room",
+        "testworld:door",
+    ]
+    .map(|k| g.kind(k));
+    let ground = Ref::Node(g.ground);
+    let row = |x: i64, half: i64| {
+        let row = [x, 0, half, 100, 0, 0, 2_000, 0, 0].map(mm);
+        vec![Value::Array(row.to_vec())]
+    };
+    // A wall from 3 to 5 m of the house's middle, and 3 to 4 m with the doorway in it.
+    let (closed, open) = (row(4_000, 1_000), row(3_500, 500));
+    // The house, whose floor and first room each have a row of their own, then `ops`.
+    let build = |ops: Vec<Op>| {
+        let (at, own) = (spot(0, None), numbers(&[&[1, 1]]));
+        let wall = vec![(12, Value::Array(closed.clone()))];
+        let mut all = vec![
+            with(place(1, &house, ground, at), 0, wall),
+            with(
+                place(2, &floor, Ref::New(1), at),
+                0,
+                vec![(21, own.clone())],
+            ),
+            with(place(3, &room, Ref::New(2), at), 0, vec![(22, own)]),
+            place(4, &room, Ref::New(2), at),
+            place(5, &door, Ref::New(3), at),
+        ];
+        all.extend(ops);
+        all
+    };
+    let beside = |node: u64, field: u64, first: &Value, second: Value| Op::Rows {
+        node: Ref::New(node),
+        field,
+        rows: vec![Value::Array(vec![first.clone(), second])],
+    };
+    let id = |n: u64| Id::new(Scope([0; 16]), n).expect("an id").to_value();
+    let firsts = [mm(0), id(0), id(1)];
+    // What was not refused for reaching out, all of it at once.
+    let mut missed = Vec::new();
+    let mut out = |r: Result<Committed, Refused>, op: usize, words: &str, beside: &[Value]| {
+        let says = r.map(|_| ()).map_err(|r| (r.op, r.name, r.detail));
+        let refused = matches!(&says, Err((at, name, why))
+            if *at == Some(op) && *name == "edit.outside-claim" && why.contains(words));
+        if !refused {
+            missed.push(format!(
+                "{words}, operation {op}, beside {beside:?}: {says:?}"
+            ));
+        }
+    };
+
+    // A doorway, its middle half a metre from the edge.
+    let doorway = |width: i64| Op::Doorway {
+        name: 6,
+        door: Ref::New(5),
+        from: Ref::New(3),
+        to: Ref::New(4),
+        at: [4_500, 0],
+        yaw: 0,
+        width,
+        height: 2_000,
+        wall: Ref::New(1),
+        closed: closed.clone(),
+        open: open.clone(),
+    };
+    let laid = |width: i64, firsts: &[Value]| {
+        let rows = firsts.iter().map(|first| beside(3, 22, first, mm(0)));
+        build(std::iter::once(doorway(width)).chain(rows).collect())
+    };
+    let words = "doorway 1 of name 3 reaches 1000 mm over";
+    for first in firsts.chunks(1) {
+        out(g.help(laid(3_000, first)), 6, words, first);
+    }
+    out(g.help(laid(3_000, &firsts)), 8, words, &firsts);
+    g.help(laid(900, &firsts)).expect("a doorway inside");
+
+    // A stair along the edge, 4 m wide.
+    let line = points(&[[0, 4_000], [3_000, 4_000]]);
+    let stairs = || text("eden:stairs");
+    let flight = |width: i64| {
+        let row = [stairs(), mm(0), mm(width), mm(0), mm(3_000)];
+        let row = row.into_iter().chain([line.clone()]);
+        row.collect::<Vec<Value>>()
+    };
+    let link = |ends: [Ref; 2], row: Vec<Value>| Op::Link {
+        name: 6,
+        ty: Name::new("eden:stairs").expect("a name"),
+        ends,
+        owner: End::First,
+        field: 21,
+        row,
+        door: None,
+        bare: false,
+    };
+    let new = [Ref::New(2), Ref::New(3)];
+    let stair = link(new, flight(4_000));
+    let words = "stair 1 of name 2 reaches 1000 mm over";
+    for one in firsts.chunks(1) {
+        let first = &one[0];
+        let mut ops = vec![stair.clone(), beside(2, 21, first, stairs())];
+        out(g.help(build(ops.clone())), 6, words, one);
+        // And with the row beside it taken out again.
+        let hash = replica::edit::row_hash(&Value::Array(vec![first.clone(), stairs()]));
+        let hash = Value::Bytes(hash.expect("a row's hash").to_vec());
+        ops.push(Op::RowsOut {
+            node: Ref::New(2),
+            field: 21,
+            rows: vec![Value::Array(vec![first.clone(), stairs(), hash])],
+        });
+        out(g.help(build(ops)), 7, words, one);
+    }
+    // Beside a link's row too short to be told from others, what rows make cannot be read.
+    let ops = vec![link(new, vec![]), beside(2, 21, &mm(2), stairs())];
+    out(g.help(build(ops)), 6, "cannot be read", &[]);
+
+    // A row of changed cells begins as the row that it changes: the floor has one that begins with an id, and a stair
+    // inside. The next edit changes that row's cells and lays the stair over the edge, beside another link's.
+    let grid = |first: u8| {
+        let mut bytes = vec![0; 256];
+        bytes[0] = first;
+        vec![id(0), stairs(), Value::Bytes(bytes)]
+    };
+    let rows = |node: Ref, rows: Vec<Value>| Op::Rows {
+        node,
+        field: 21,
+        rows,
+    };
+    let ops = vec![
+        rows(new[0], vec![Value::Array(grid(0))]),
+        link(new, flight(900)),
+    ];
+    let built = g.help(build(ops)).expect("a stair inside");
+    let there = [2, 3].map(|n| Ref::Node(built.names[&n]));
+    let cells = replica::edit::cells::write(&grid(0), &grid(2)).expect("a cells row");
+    let mut wide = vec![built.names[&6].to_value()];
+    wide.extend(flight(4_000));
+    let ops = vec![
+        link(there, flight(900)),
+        rows(there[0], vec![cells, Value::Array(wide)]),
+    ];
+    out(g.help(ops), 1, "reaches 1000 mm over", &firsts[1..2]);
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
 #[test]
 fn what_a_tilted_thing_has_high_up_lies_in_a_helpers_area_where_the_tilt_puts_it() {
     const FAR: i64 = 3_000_000;
@@ -2538,6 +2720,84 @@ fn a_links_row_never_goes_into_the_worlds_claims_plans_or_zones() {
     w.close();
 }
 
+/// The world's own fields are the lead's, by a link's row as by a set, whichever list it is: a helper whose claim holds
+/// the world's middle writes a link's row there only as a stair or a doorway, inside its area.
+#[test]
+fn a_helpers_link_writes_no_row_into_the_worlds_own_fields() {
+    use replica::edit::claims::{F_CLAIMS, F_KIND_WORDS};
+    use replica::world_model::End;
+    use sim::ground::scene::F_DOORWAYS;
+    use sim::links::F_STAIRS;
+    let mut w = W::new();
+    let room = kind(&w.header, "souls:room");
+    let v = w.live.version();
+    let built = w
+        .edit(
+            w.creator(),
+            v,
+            vec![
+                place(1, &room, Ref::Node(w.root), spot(5_000, None)),
+                set_root(
+                    w.root,
+                    F_CLAIMS,
+                    Value::Array(vec![claim_row("c:house", "part:house", [-10, -10, 10, 10])]),
+                ),
+            ],
+        )
+        .expect("built and claimed");
+    let (inside, root) = (built.names[&1], w.root);
+    let link = |field: u64, first: bool, bare: bool| Op::Link {
+        name: 9,
+        ty: Name::new("eden:follows").unwrap(),
+        ends: match first {
+            true => [Ref::Node(root), Ref::Node(inside)],
+            false => [Ref::Node(inside), Ref::Node(root)],
+        },
+        owner: if first { End::First } else { End::Second },
+        field: if bare { 0 } else { field },
+        row: match bare {
+            true => Vec::new(),
+            false => vec![Value::Uint(1)],
+        },
+        door: None,
+        bare,
+    };
+    let own = [F_KIND_WORDS, 102, replica::sky::F_DAY_S, 130, 4_000];
+    for field in own {
+        for first in [true, false] {
+            let (v, log) = (w.live.version(), w.log_hash());
+            let what = format!("field {field}, first {first}");
+            let ops = vec![link(field, first, false)];
+            let done = w.edit_under(w.creator(), v, ops, Some("c:house"));
+            let Err(r) = done else {
+                panic!("{what}: written");
+            };
+            let says = (r.op, r.name);
+            assert_eq!(says, (Some(0), "edit.outside-claim"), "{what}: {r:?}");
+            assert_eq!(w.log_hash(), log, "refusals write nothing");
+        }
+    }
+    // What a link may have there: nothing of a field, or a stair's or a doorway's row.
+    for (what, op) in [
+        ("bare", link(0, true, true)),
+        ("a stair", link(F_STAIRS, true, false)),
+        ("a doorway", link(F_DOORWAYS, true, false)),
+    ] {
+        let v = w.live.version();
+        let done = w.edit_under(w.creator(), v, vec![op], Some("c:house"));
+        done.unwrap_or_else(|r| panic!("{what}: {r:?}"));
+    }
+    // And the lead, under no claim and with none at the link's ends, as before.
+    let elsewhere = vec![claim_row("c:house", "part:house", [20, 20, 30, 30])];
+    let v = w.live.version();
+    let claims = set_root(root, F_CLAIMS, Value::Array(elsewhere));
+    w.edit(w.creator(), v, vec![claims]).expect("moved");
+    let v = w.live.version();
+    w.edit(w.creator(), v, vec![link(4_000, true, false)])
+        .expect("the lead's");
+    w.close();
+}
+
 #[test]
 fn a1_a2_plans_and_claims_are_checked_before_they_are_recorded() {
     use replica::edit::claims::{F_CLAIMS, F_DISTRICTS};
@@ -2767,6 +3027,44 @@ fn tint_of(live: &Replica, id: Id) -> Option<Value> {
         return None;
     };
     fields.get(&replica::tint::F_TINT).cloned()
+}
+
+/// #4932: a creator makes a thing a road and takes that back; what does not read is refused by name, set whole or as a
+/// row, with nothing written.
+#[test]
+fn i4932_how_a_road_is_driven_is_set_whole_and_checked() {
+    use replica::road::{F_ROAD, read};
+    let mut w = W::new();
+    let (_, cr, _) = w.furnish();
+    let says = |n: &[u64]| Value::Array(n.iter().map(|n| Value::Uint(*n)).collect());
+    let set = |to: Value| {
+        vec![Op::Set {
+            node: Ref::Node(cr),
+            field: F_ROAD,
+            to,
+        }]
+    };
+    for ok in [says(&[2]), says(&[1, 1]), says(&[])] {
+        let v = w.live.version();
+        w.edit(w.creator(), v, set(ok.clone())).expect("it reads");
+        assert!(read(&ok).is_ok());
+    }
+    let (log, v) = (w.log_hash(), w.live.version());
+    let row = vec![Op::Rows {
+        node: Ref::Node(cr),
+        field: F_ROAD,
+        rows: vec![says(&[2, 1])],
+    }];
+    for bad in [
+        set(Value::Uint(2)),
+        set(says(&[3])),
+        set(says(&[2, 2])),
+        row,
+    ] {
+        let r = w.edit(w.creator(), v, bad).expect_err("malformed");
+        assert_eq!((r.op, r.name), (Some(0), "edit.road-malformed"));
+    }
+    assert_eq!(w.log_hash(), log, "nothing refused reached the log");
 }
 
 /// #5006 review: the world's arrival is set whole and checked as a place; rows into it, or a link's row, would skip

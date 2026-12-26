@@ -73,7 +73,7 @@ use crate::routes::{
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Name, Value, encode};
-use replica::host::{F_GRANTED, F_TURNS, Seen};
+use replica::host::{F_GRANTED, F_TURNS, STEP_TURNS, Seen};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Support, Vec3};
@@ -827,8 +827,15 @@ impl Rebuilt {
             .filter(|b| self.affects(b, ground))
             .cloned()
             .collect();
-        for before in &affected {
-            let key = (before.build.size, before.moved.pose.frame.node);
+        let mut keys: Vec<_> = affected
+            .iter()
+            .map(|b| (b.build.size, b.moved.pose.frame.node))
+            .collect();
+        // The squares cut again are few: kept with nobody on them too, for who comes there before the write (#10418).
+        if matches!(self.fresh, Fresh::Squares(..)) {
+            keys.push((Size::Standard, ground));
+        }
+        for key in keys {
             if let std::collections::btree_map::Entry::Vacant(entry) = surfaces.entry(key) {
                 let prepared = if key == (Size::Standard, ground) {
                     if let Fresh::Squares(sq, basis, ..) = &self.fresh {
@@ -940,12 +947,12 @@ impl RebindSurfaces {
     }
 
     /// Places exactly these bodies on the kept surfaces: their current point, unchanged; refused when a body's
-    /// class or node has no kept surface, or the placing would change its support.
+    /// class or node has no kept surface, or the placing would change its support. A few lookups for each, no rule
+    /// check and no search: the clock places those again who walked on since (#10418).
     pub fn place(
         &self,
         bases: &[crate::controller::BuildBasis],
     ) -> Result<Vec<crate::controller::PreparedRebind>, NotPlaced> {
-        crate::commit::off_clock();
         let mut out = Vec::with_capacity(bases.len());
         for before in bases {
             let key = (before.build.size, before.moved.pose.frame.node);
@@ -1657,6 +1664,34 @@ impl Town {
             },
         };
         in_passage_by(buildings, passages, self.ground, node, p, more)
+    }
+
+    /// Every way in or up that starts on the open ground, as lines there and how near each nobody stands, µm: what
+    /// [`Town::in_passage_by`] asks for one point, for many at once (#9142). Within a doorway its whole width counts.
+    pub fn passages_on_ground(&self) -> Vec<Passage> {
+        let mut out = Vec::new();
+        for &(bi, li) in self
+            .passages
+            .on
+            .get(&self.ground)
+            .map_or(&[][..], |v| &v[..])
+        {
+            let b = &self.buildings[bi as usize];
+            let l = &b.links[li as usize];
+            if l.kind == Kind::Step && l.nodes[0] == l.nodes[1] {
+                continue;
+            }
+            let ends = l.ends.iter().flatten().filter(|e| e.floor == self.ground);
+            out.extend(ends.map(|e| ([e.a, e.b], CLEARS.0)));
+            let wide = match l.kind {
+                Kind::Step => 0,
+                _ => l.width / 2,
+            };
+            let at = |p: Vec3| b.place.point(p).unwrap_or(p);
+            let line = l.line.windows(2).map(|s| [at(s[0]), at(s[1])]);
+            out.extend(line.map(|s| (s, wide + CLEARS.1)));
+        }
+        out
     }
 
     /// Keep active followers the same distance from strangers as walkers. Memberships come from the live
@@ -3048,6 +3083,7 @@ impl Town {
         !self.recut.is_empty()
     }
 
+    /// `part`, one that was read from its bytes ([`Part::read`]), and the ground made ready for it put in place.
     /// All map and tree input checks precede the paired live write. Its refusal rolls the town tree back;
     /// its success leaves only installation of already checked geometry, with no fallible input check.
     /// `ground` is taken by a success alone: a refusal leaves it with the caller, who may let go of it off its clock. A
@@ -3097,6 +3133,7 @@ impl Town {
         // #7607: by the predicate the prerequisites were judged by (a thing's words, never an activity's members), and
         // only an effect this leaves with no change goes: one that had none keeps its place.
         let mut emptied = Vec::with_capacity(p.effects.len());
+        let mut whole = true;
         for e in &mut p.effects {
             let mut gone = false;
             if let replica::effects::Body::Changes(cs) = &mut e.body {
@@ -3107,6 +3144,7 @@ impl Town {
                     }
                     _ => true,
                 });
+                whole &= cs.len() == had;
                 gone = had > 0 && cs.is_empty();
             }
             emptied.push(gone);
@@ -3119,12 +3157,28 @@ impl Town {
         for (k, e) in p.effects.iter_mut().enumerate() {
             e.envelope.sequence = self.doors.next + k as u64;
         }
-        let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
+        // The part was read from its bytes: whole, and with nothing before it, it reads back as itself under the town's
+        // numbers. So it is taken as it is, and the clock doesn't write a land edit's rows out and read them back once
+        // more (#10541). A debug build does, and compares.
+        let again = |p: &Part| {
+            let bytes = encode(&p.to_value()).map_err(|e| refusal("encoding", e.to_string()))?;
+            Part::read(&bytes)
+        };
+        if copied > 0 || !whole {
+            p = again(&p)?;
+        } else {
+            debug_assert!(
+                again(&p).is_ok_and(|read| {
+                    (&read.header, &read.effects, &read.rest) == (&p.header, &p.effects, &p.rest)
+                }),
+                "a part taken as it is reads back otherwise"
+            );
+        }
         // #7607: the nodes copied in are the world's, as it admitted them: applied, not judged again; the part's own
         // effects are committed with the map's rules.
         let committed = self.tree.commit_copied_then(
             &self.doors.header,
-            &Part::read(&bytes)?,
+            &p,
             copied,
             &self.doors.rules,
             commit,
@@ -4457,6 +4511,9 @@ fn passage_indexed(
     }
     most
 }
+
+/// A way in or up as a line on the open ground, and how near it nobody stands, µm ([`Town::passages_on_ground`]).
+pub type Passage = ([Vec3; 2], i64);
 
 /// The passage's clearances [`in_passage_but`] tests (µm): [`CLEAR`] round a link's end on a floor, and half
 /// [`CLEAR`] past its width along its line.
@@ -6828,13 +6885,21 @@ fn link_seen(
     if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns.contains(&link)) {
         return None;
     }
-    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
-    if let Some(who) = turns?.state(l).and_then(|s| s.granted) {
+    let state = turns?.state(l);
+    let kind = match tree.link(link) {
+        Some(t) => t.0.clone(),
+        // A step between two floors is no link of the tree: its turns are read once it has stood still (#10258).
+        None if state.is_some_and(|s| s.stood) => Name::new(l.kind.move_name())?,
+        None => return None,
+    };
+    let turns = if l.kind == Kind::Step { STEP_TURNS } else { 1 };
+    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(turns))]);
+    if let Some(who) = state.and_then(|s| s.granted) {
         fields.insert(F_GRANTED, who.to_value());
     }
     Some(Seen {
         id: link,
-        kind: tree.link(link)?.0.clone(),
+        kind,
         parent: None,
         position: Vec3::ZERO,
         fields,
@@ -6863,8 +6928,10 @@ impl Links for Town {
         }))
     }
 
+    /// A step that has stood still is none (#10258): its turns are its walkers' alone, and a crossing of it lands as one
+    /// of any other step does.
     fn in_turns(&self, link: Id) -> bool {
-        self.read_link(link).is_some()
+        self.tree.link(link).is_some() && self.read_link(link).is_some()
     }
 
     fn end_room(&self, body: Id, link: Id) -> Option<i64> {

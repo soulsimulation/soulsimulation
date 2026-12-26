@@ -43,6 +43,13 @@ export function divideLight(sun: number, sky: number, share: number, least = 0):
 }
 /** How much of `skyLeast` counts with the sun this high (its direction's y): all of it from 35 degrees up, none under 15. */
 export const skyKeeps = (up: number) => { const t = Math.min(1, Math.max(0, (up - 0.259) / (0.574 - 0.259))); return t * t * (3 - 2 * t); };
+/** The night exposure up to which a world's night sky is helped, below. */
+const NIGHT_LEVEL = 1.5;
+/** How much more light the night sky gives (hemisphere light, its map and the soft fill; never the sun, lamps or fires) where a world is
+ *  drawn through Neutral at a low night exposure: that curve takes most from what is darkest, and unlit ground goes darker than the page
+ *  has it. The same rule for every world; 1 by day, with the page's own curve, and from an exposure of `NIGHT_LEVEL` up. */
+export const nightLift = (tone: { curve: string; nightExposure: number }, day: number) =>
+  tone.curve === 'neutral' ? 1 + (Math.max(1, NIGHT_LEVEL / Math.max(tone.nightExposure, 1)) - 1) * (1 - Math.min(1, Math.max(0, day))) : 1;
 export const luma = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722;
 
 /** The multipliers now set, so that the page's own light can be read back out of what they left; and the light of the sky on flat
@@ -54,16 +61,17 @@ registerLookPatch(sunShadePatch);
 registerLookFrame({
   id: 'light', order: -100,
   start: ({ light: daylight }) => () => { daylight.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; },
-  frame: ({ light: lights, daylight, record: { light: k, environment } }) => {
-    const day = daylight ?? 1; let sun = k.sun, hemi = 1 + (k.hemi - 1) * day;
+  frame: ({ light: lights, daylight, record: { light: k, environment, tone } }) => {
+    const day = daylight ?? 1, lift = nightLift(tone, day); let sun = k.sun, hemi = 1 + (k.hemi - 1) * day;
     const shared = k.sunShare > 0 || (environment.on && environment.hold), page = shared ? flat(lights, divided) : null;
     if (page) {
-      const by = divideLight(page.sun * sun, page.sky * hemi, k.sunShare, k.skyLeast * skyKeeps(page.up)); sun *= by.sun; hemi *= by.sky;
+      const by = divideLight(page.sun * sun, page.sky * hemi, k.sunShare, k.skyLeast * skyKeeps(page.up)); sun *= by.sun; hemi *= by.sky * lift;
       // a sun that moves on changes the shares by a hair each frame: the page's light is worked out anew when it shows
       if (close(sun, divided.sun) && close(hemi, divided.hemi)) { sun = divided.sun; hemi = divided.hemi; }
     }
+    if (!page) hemi *= lift;
     divided.sun = sun; divided.hemi = hemi; divided.sky = page ? page.sky * hemi : 0;
-    lights.setLookScale(sun, hemi, k.fill); calm.uCalmLand.value = k.calmLand;
+    lights.setLookScale(sun, hemi, k.fill * Math.round(lift * 500) / 500); calm.uCalmLand.value = k.calmLand;
   },
 });
 const calm = { uCalmLand: { value: 0 } }, LAND = ['entity-terrain *'];

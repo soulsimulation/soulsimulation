@@ -159,6 +159,19 @@ impl Kind {
         })
     }
 
+    /// What a Soul is told it is, in plain words.
+    pub fn called(self) -> &'static str {
+        match self {
+            Kind::Doorway => "doorway",
+            Kind::Stairs => "stairs",
+            Kind::Ramp => "ramp",
+            Kind::Ladder => "ladder",
+            Kind::Step => "step",
+            Kind::Wade | Kind::Swim => "water's edge",
+            Kind::Boarding => "way on board",
+        }
+    }
+
     /// The move that crosses it (contract T4).
     pub fn move_name(self) -> &'static str {
         match self {

@@ -31,7 +31,10 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     light: { sun: 1.45, hemi: 0.72, wholeShadows: true }, // shadows: #10211
 
     // light from the sky and the ground, #9591
-    environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4, nightSky: 2.1, anisotropy: tiered(8, 0) },
+    environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4,
+      // the neutral curve keeps a quarter of what is this dark: the open land needs that least light to be as light by night as
+      // without the look
+      nightSky: 2.1, nightLeast: 0.07, nightColour: '#d4e2ff', anisotropy: tiered(8, 0) },
 
     // tone curve, #9593
     tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
@@ -79,7 +82,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
 
     // ground, #9942
     ground: {
-      of: ['entity-terrain *', 'lawn *', 'far land: ground'], tended: ['lawn garden-soil'], earth: true, plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
+      of: ['entity-terrain *', 'lawn *', 'far land: ground', 'far land: ground beyond'], tended: ['lawn garden-soil'], earth: true, plants: ['kit plant foliage', 'grown forms'], // leaves the world draws, and the plants of #9941: what they are, not which
       rocks: ['scatter*mars-rock-litter*', 'scatter*mars-boulder*', 'scatter*slab-outcrop*', 'scatter*basalt-blocks*'], instead: ['scatter*sand-ripples*'],
       ripples: 1, crust: 0.9, lumps: 1, grains: 1, sparkle: 0, bedrock: 1, stones: 1, stoneColors: ['#6b5c55', '#786459', '#856a5c', '#8c6e5e', '#977766'],
       dustColor: '#a17f69', sandColor: '#574a43', rockColor: '#a48c79', sand: 0.85, own: 0.12, ownTended: 0.62, tendedLight: 0.68,
@@ -134,9 +137,11 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     light: { calmLand: 0.5 },
     // caravans up to 3 m high stand here: their tops are ground seen from above, not roofs of rooms, or a pale island lies round their wheels at 17:10
     bounce: { cut: 3 },
-    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35 },
+    tone: { curve: 'neutral', exposure: 1.12, nightExposure: 1.35, nightColour: 0.5 },
     sky: { kind: 'page' },
     air: { tint: '#fff1de' },
     ground: { of: [] },
+    // dry lake bed at one's feet: the land, and what is laid over it as one picture of a hundred metres (11 points a metre), #10808
+    dirt: { of: ['entity-terrain *', 'far land: ground', 'mesh *camp-ground*'], tracks: ['tire-tracks *'], sparkle: 0.3 },
   },
 };

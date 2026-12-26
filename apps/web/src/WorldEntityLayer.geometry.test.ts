@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary, type Entity } from '@souls/world-compiler';
 import { StreamRing } from './StreamRing.ts';
+import { unseen } from './rendering/newly-come.ts';
 
 type Drawn = { obj: THREE.Object3D; world: boolean; inst?: string; frozen?: unknown };
 type Inner = { model: WorldModel; ring: StreamRing; now: number; drawn: Map<string, Drawn>; geoRefs: Map<THREE.BufferGeometry, number>; geometryOwners: Map<THREE.Object3D, unknown>;
@@ -96,4 +97,16 @@ test('lazy children are retained, shared between owners and detached from listen
   f.inner.unload(f.a.id); assert.equal(f.disposals(), 0);
   f.inner.unload(f.b.id); assert.equal(f.disposals(), 1);
   a.add(new THREE.Mesh(f.geometry, f.material)); assert.equal(f.inner.geometryOwners.size, 0, 'a detached abandoned load cannot re-register ownership');
+});
+
+test('only what comes where nothing stood is new: by itself, in a pool of still or of moving things, also when its model comes later; a thing built anew never is', async t => {
+  const f = await fixture(); t.after(() => { f.layer.dispose(); f.material.dispose(); });
+  const root = (id: string) => f.inner.drawn.get(id)!.obj, pool = (key: string) => f.layer.instancer.group.children.find((o) => o.name.startsWith(`instances:${key}:`))!, late = (id: string) => { const m = new THREE.Mesh(f.geometry, new THREE.MeshBasicMaterial()); root(id).add(m); return m; };
+  f.inner.draw(f.a, false); assert.ok(unseen(root('a').children[0]) && unseen(late('a')));
+  f.inner.build = () => { const o = new THREE.Group(); o.userData.fills = Promise.resolve(); return o; }; f.inner.draw(f.a, false, true); assert.equal(unseen(late('a')), false, 'its model comes later, and the old one goes then');
+  let key = 'one'; f.inner.build = () => { const o = f.object(); o.userData.instanceKey = key; return o; };
+  f.inner.draw(f.b, false); assert.ok(unseen(pool('one'))); f.inner.draw(f.b, false, true); assert.equal(unseen(pool('one')), false); key = 'other'; f.inner.draw(f.b, false, true); assert.equal(unseen(pool('other')), false);
+  f.layer.motionInstancing = true; f.inner.build = () => f.object(); const moving = f.layer.motionInstancer.group.children;
+  const c = { ...f.a, id: 'c', name: 'c', def: 'core/banner@1' } as Entity; f.model.insert(c); f.inner.draw(c, false); assert.ok(moving.length && moving.every(unseen));
+  f.inner.draw(c, false, true); assert.ok(moving.length && !moving.some(unseen));
 });

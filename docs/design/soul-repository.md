@@ -83,10 +83,27 @@ Today the client reaches outside its folder in three ways, and the kit replaces 
 `kit-<version>`, with `kit.json` beside it and inside it:
 
 ```json
-{ "version": "2.14", "protocol": 2, "commit": "<40 hex>",
+{ "version": "2.51", "protocol": 2, "commit": "<40 hex>",
+  "sources": { "v2": "<git tree, 40 hex>", "content": "<git tree, 40 hex>" }, "platforms": ["linux-x64"],
   "library": { "sha256": "<of replica_bg.wasm>", "exports": ["WasmReplica", "WasmCopy", "wire_hello", "..."] },
   "files": [{ "name": "lib/replica_bg.wasm", "bytes": 0, "sha256": "..." }] }
 ```
+
+`sources` says what the programs were built from: the git trees of `v2/` and `content/`. Any checkout can compare them with its
+own, which is how `run.sh` tells whether a kit fits it. Older kits do not have it.
+
+**Programs for Apple silicon Macs** are a file of their own beside the kit, `souls-kit-<version>-darwin-arm64.tar.gz` with its
+`.sha256`. It holds `bin/darwin-arm64/` with the same six programs, and nothing else. `kit.json` does not name it: the file comes
+later or not at all, and whoever wants it asks for it by its name. The reasons:
+
+- **A release never waits for a Mac.** `kit-mac.yml` is a run of its own that starts when the run that published the kit is over. As
+  a job of `kit.yml`, which a release calls, it would hold the release's run and with it the next release step and a rollback.
+- **A red build costs nothing but the file.** The kit is out, its page says that there are none for Macs while the file is missing, and
+  a Mac builds the engine as before. The next release run tries again, for the last three kits.
+- **They are the kit's programs.** The build is of the kit's own commit, and the pack refuses it when its `sources` are not the kit's.
+  A file once published is never replaced, because pins name it by hash.
+- **They are not signed.** An Apple developer's signature needs an account and a key. Programs fetched by a program start without one
+  ([development](../development.md#a-first-copy-without-a-build)). The `.sha256` finds a broken download, no more.
 
 **Its version** is `<protocol>.<n>`. The first number is the wire protocol the library speaks (`PROTOCOL` in
 `v2/crates/replica/src/intents.rs`, 2 today). The second counts kits, one up each time.
@@ -107,9 +124,10 @@ build). Between releases, `kit.yml` is started by hand on main when a client cha
    protocol number are additive, and a client that uses something new must cope with a world that does not have it
    yet.
 
-On a Mac, where the kit's programs do not run, `SOULS_KIT=<folder>` points `soul`'s tests at a folder laid out the
-same way from a local build of this repository. The same switch lets one lane try both halves of a paired change
-before either is merged.
+`soul`'s pin can name the Mac file too (`programs.darwin-arm64`: its address and sha256), and `soul`'s tests then start
+those programs on a Mac. Without it, and on any other machine the kit has none for, `SOULS_KIT=<folder>` points `soul`'s
+tests at a folder laid out the same way from a local build of this repository. The same switch lets one lane try both
+halves of a paired change before either is merged.
 
 ## 4. The `soul` release
 

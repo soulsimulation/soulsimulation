@@ -1,0 +1,18 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:wall_lean_gas",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Two gas bottles, a cool box and a bucket beside a wall.",
+    "supplies": "supplies",
+    "gas_bottles": "gas bottles",
+    "propane": "propane",
+    "gas_tanks": "gas tanks",
+    "cool_box": "cool box",
+    "cooler": "cooler",
+    "bucket": "bucket"
+  },
+  "card": { "text": "card", "category": "supplies", "synonyms": ["gas_bottles", "propane", "gas_tanks", "cool_box", "cooler", "bucket"] }
+}
