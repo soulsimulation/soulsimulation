@@ -2196,6 +2196,12 @@ mod makes {
     /// The world as built, the maker's body at [`spot`], and a sheet round it of `cover`'s boxes (`[cx, cz, hx, hz]`,
     /// mm from the maker, 10 mm high: walked over, but no piece may overlap one).
     fn here(cover: &[[i64; 4]]) -> Here {
+        let low = |[cx, cz, hx, hz]: &[i64; 4]| [*cx, *cz, *hx, *hz, 0, 0, 10];
+        here_among(&cover.iter().map(low).collect::<Vec<_>>())
+    }
+
+    /// [`here`], among boxes given whole (N1's solids, mm from the maker).
+    fn here_among(boxes: &[[i64; 7]]) -> Here {
         let mut kinds = Kinds::default();
         let loaded = kinds.load(&MAKES);
         assert_eq!(loaded.len(), MAKES.len(), "{:?}", kinds.refused());
@@ -2217,13 +2223,9 @@ mod makes {
         let g = ground();
         let next = copy.tree().to_state().next;
         let mut effects = vec![create(next, maker(), BODY, g, spot())];
-        if !cover.is_empty() {
-            let rows = cover
-                .iter()
-                .map(|[cx, cz, hx, hz]| {
-                    Value::Array([*cx, *cz, *hx, *hz, 0, 0, 10].map(mm).to_vec())
-                })
-                .collect();
+        if !boxes.is_empty() {
+            let row = |r: &[i64; 7]| Value::Array(r.map(mm).to_vec());
+            let rows = boxes.iter().map(row).collect();
             effects.push(create_with(
                 next + 1,
                 id(21),
@@ -3105,6 +3107,171 @@ mod makes {
             feet.iter().all(near),
             "made at the controller's pose: {feet:?}"
         );
+    }
+
+    /// A passage 1.1 m wide between walls 2 m thick, the way the maker faces: closed 1.4 m behind it, open 3 m before it.
+    /// A crate anywhere in it leaves nobody room to pass, and nothing past its walls is within the maker's reach.
+    const PASSAGE: [[i64; 7]; 3] = [
+        [-200, -1_550, 3_200, 1_000, 0, 0, 2_500],
+        [-200, 1_550, 3_200, 1_000, 0, 0, 2_500],
+        [-2_400, 0, 1_000, 2_550, 0, 0, 2_500],
+    ];
+
+    /// What a set-down of a crate-sized thing in the maker's hand came to.
+    struct Put {
+        got: Result<worldd::setdown::Checked, Refusal>,
+        /// How many places were judged, each with one cut of the ground.
+        judged: u64,
+        /// How often it was asked whether to look on.
+        asked: u64,
+    }
+
+    /// The maker sets a crate-sized thing down `here` among `boxes`, `behind` it another Soul, if any, mm back. `most`:
+    /// how many refused places it looks past, or as long as a served world lets it.
+    fn puts_crate(boxes: &[[i64; 7]], behind: Option<i64>, most: Option<u64>) -> Put {
+        let mut h = here_among(boxes);
+        let next = h.copy.tree().next();
+        let held = create_in(
+            next,
+            id(23),
+            VESSEL,
+            (maker(), Some(1)),
+            Vec3::ZERO,
+            crate_box(),
+        );
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(h.copy.header().hash().to_bytes())),
+            (2, Value::Array(vec![held])),
+        ])))
+        .unwrap();
+        h.copy
+            .apply(&Part::read(&part).unwrap())
+            .expect("in its hand");
+        // The world names a body's Soul by the body itself (`worldd::buildsafe`).
+        let mut bodies = vec![Who {
+            soul: maker(),
+            ..h.who()
+        }];
+        if let Some(back) = behind {
+            let mut other = h.who();
+            (other.soul, other.body) = (id(98), id(98));
+            other.pose.position.x -= back * 1_000;
+            bodies.push(other);
+        }
+        let ask = worldd::setdown::Ask {
+            id: id(99),
+            soul: ada(),
+            body: maker(),
+            thing: id(23),
+            word: replica::kinds::place::Word::Here,
+            anchor: None,
+            facing: replica::kinds::place::Facing::AsItWas,
+            planned: 0,
+            at: 1_000_000,
+            clock: 1_000_000,
+        };
+        let (none, classes) = (Closed::of(&[]), BTreeMap::new());
+        let (said, town) = ((&Json::Null, &none), Some(&mut h.town));
+        let (mut asked, before) = (0, sim::edit::safety::cuts());
+        let got = match most {
+            Some(most) => worldd::setdown::check_while(
+                &ask,
+                &h.copy,
+                said,
+                town,
+                &h.rules,
+                &mut h.mint,
+                &bodies,
+                &classes,
+                Vec::new(),
+                &mut || {
+                    asked += 1;
+                    asked <= most
+                },
+            ),
+            None => worldd::setdown::check(
+                &ask,
+                &h.copy,
+                said,
+                town,
+                &h.rules,
+                &mut h.mint,
+                &bodies,
+                &classes,
+                Vec::new(),
+            ),
+        };
+        Put {
+            got: got.map_err(replica::effects::Told::words_only),
+            judged: sim::edit::safety::cuts() - before,
+            asked,
+        }
+    }
+
+    const NO_WAY_OUT: &str = "it would leave you no way out";
+    const TO_ROOM: &str = "; next: walk to where there is room, and set it down there (`here`)";
+
+    /// Where it was put down, mm from the maker.
+    fn placed(got: Result<worldd::setdown::Checked, Refusal>) -> [i64; 2] {
+        let c = got.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        [(c.at.x - spot().x) / 1_000, (c.at.z - spot().z) / 1_000]
+    }
+
+    /// #9535: in a dead end with another Soul behind it, each place before a Soul shuts it in, and each costs a cut of
+    /// the ground. It is told so once its time is up, not after all of them: those who ask next wait for it.
+    #[test]
+    fn i9535_a_set_down_in_a_dead_end_is_answered_in_time() {
+        let whole = puts_crate(&PASSAGE, Some(900), Some(u64::MAX));
+        let r = whole.got.err().expect("no place does");
+        println!("#9535 {} places: {}: {}", whole.judged, r.name, r.detail);
+        assert_eq!(r.name, "edit.would-cut-off");
+        let all = ", or has no room, at every place near";
+        assert_eq!(r.detail, format!("{NO_WAY_OUT}{all}{TO_ROOM}"));
+        assert!(whole.judged >= 20, "a long search: {}", whole.judged);
+
+        let short = puts_crate(&PASSAGE, Some(900), Some(4));
+        let r = short.got.err().expect("its time is up");
+        assert_eq!((short.judged, short.asked), (5, 5));
+        assert_eq!(r.name, "edit.would-cut-off");
+        assert_eq!(r.detail, format!("{NO_WAY_OUT}{TO_ROOM}"));
+    }
+
+    /// #9535: a served world's own limit is half a second, and what the place it is at takes.
+    // How long an answer takes is what this times.
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    fn i9535_a_served_world_stops_looking_after_half_a_second() {
+        let from = std::time::Instant::now();
+        let one = puts_crate(&PASSAGE, Some(900), Some(0));
+        let build = from.elapsed();
+        assert_eq!(one.judged, 1);
+        let from = std::time::Instant::now();
+        let put = puts_crate(&PASSAGE, Some(900), None);
+        let took = from.elapsed();
+        println!("#9535 {} places, {took:?}, one {build:?}", put.judged);
+        // The world is built each time, and a busy machine is no fault.
+        assert!(took < Duration::from_secs(2) + build * 4, "{took:?}");
+        let r = put.got.err().expect("no place does");
+        assert_eq!(r.name, "edit.would-cut-off");
+        assert!(r.detail.starts_with(NO_WAY_OUT), "{}", r.detail);
+        assert!(r.detail.ends_with(TO_ROOM), "{}", r.detail);
+    }
+
+    /// #9535: an ordinary set-down is as it was: on open ground the first place does, before the body, and nothing asks
+    /// for the time. In the dead end with nobody behind, the search still goes on to the room behind the body.
+    #[test]
+    fn i9535_an_ordinary_set_down_takes_its_first_place_as_before() {
+        for most in [Some(0), None] {
+            let put = puts_crate(&[], None, most);
+            assert_eq!((put.judged, put.asked), (1, 0));
+            let [x, z] = placed(put.got);
+            assert!(x > 0 && x < 1_000 && z.abs() < x, "before it: {x}, {z}");
+        }
+        let put = puts_crate(&PASSAGE, None, Some(u64::MAX));
+        let [x, z] = placed(put.got);
+        println!("#9535 behind it at {x}, {z} after {}", put.judged);
+        assert!(x < 0 && z.abs() < 550, "behind it: {x}, {z}");
+        assert_eq!(put.judged, put.asked + 1);
     }
 }
 

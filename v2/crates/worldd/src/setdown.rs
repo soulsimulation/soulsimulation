@@ -32,6 +32,7 @@ use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Refusal, Rest, Told, TransferRec,
 };
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
@@ -532,12 +533,39 @@ pub(crate) fn stood(
         .collect()
 }
 
+/// How long a set-down looks for a place that comes down on nobody and shuts nobody in: judging one costs a cut of the
+/// ground round it, in a dead end none of the many near may do, and every other set-down and edit asked meanwhile
+/// waits for the same thread.
+const LOOKS_FOR: Duration = Duration::from_millis(500);
+
+/// [`check_while`], looking on for [`LOOKS_FOR`].
+// A limit on this thread's own work, in real time: read off the clock thread, and nothing of it is written.
+#[allow(clippy::disallowed_methods, clippy::too_many_arguments)]
+pub fn check(
+    a: &Ask,
+    copy: &Replica,
+    said: (&Json, &Closed),
+    town: Option<&mut Town>,
+    rules: &Rules,
+    mint: &mut Minter,
+    bodies: &[Who],
+    classes: &BTreeMap<Id, Size>,
+    souls: Vec<Who>,
+) -> Result<Checked, Told> {
+    let began = Instant::now();
+    let mut on = || began.elapsed() < LOOKS_FOR;
+    check_while(
+        a, copy, said, town, rules, mint, bodies, classes, souls, &mut on,
+    )
+}
+
 /// Checks `a` off the clock thread on `copy` and the checker's `town` (its open ground's), with `bodies` the Souls'
 /// bodies as G2 judges them (the controller's where it holds them), `classes` each body's size class where it is not
 /// the standard (the clock's snapshot), and `souls` the copy's. `entries` are the world's, by kind, and
-/// `closed` the closed kinds among them: a table its Soul may not see is never named as the next step.
+/// `closed` the closed kinds among them: a table its Soul may not see is never named as the next step. `on`: asked after
+/// each place that G2's rule refuses, whether to go on to the next.
 #[allow(clippy::too_many_arguments)]
-pub fn check(
+pub fn check_while(
     a: &Ask,
     copy: &Replica,
     (entries, closed): (&Json, &Closed),
@@ -547,6 +575,7 @@ pub fn check(
     bodies: &[Who],
     classes: &BTreeMap<Id, Size>,
     souls: Vec<Who>,
+    on: &mut dyn FnMut() -> bool,
 ) -> Result<Checked, Told> {
     let town = town.ok_or_else(|| refusal("setdown.no-ground", "the zone has no open ground"))?;
     let pose = bodies.iter().find(|w| w.body == a.body).map(|w| w.pose);
@@ -596,8 +625,8 @@ pub fn check(
     let none = |_: &Name| None;
     let unseen = |id| closed.hidden_from(&tree, id, a.body);
     // A place where G2's rule refuses it is passed over for the next nearest; the first one's refusal is said only
-    // where none is left.
-    let (mut from, mut first): (usize, Option<Unsafe>) = (0, None);
+    // where none is left, or it has looked for long enough.
+    let (mut search, mut first): (e4::Search, Option<Unsafe>) = Default::default();
     let (planned, part, guard) = loop {
         // #8843: a body of another class out of reach is sent to a point on its own class's ground.
         let planned = town.with_grounds(reach.size, |_, ground, sized| {
@@ -611,10 +640,10 @@ pub fn check(
                 header,
                 mint: &mut *mint,
             };
-            e4::plan_from(&mut w, &ask, a.at, a.clock, from)
+            e4::plan_from(&mut w, &ask, a.at, a.clock, &mut search)
         });
         // #8833: a place out of reach, with where to stand for it as a fact beside the words.
-        let (planned, next) = match (planned, first.take()) {
+        let (planned, more) = match (planned, first.take()) {
             (Err(_), Some(u)) => return Err(in_the_way(&u, a.body, true).into()),
             (Err(n), None) => return Err(far_told(n, open)),
             (Ok(p), u) => {
@@ -641,11 +670,10 @@ pub fn check(
         if ![BURIES, CUTS_OFF].contains(&u.name) {
             verdict(&v)?;
         }
-        let Some(next) = next else {
-            return Err(in_the_way(u, a.body, false).into());
-        };
-        from = next;
-        first.get_or_insert_with(|| u.clone());
+        let first = first.get_or_insert_with(|| u.clone());
+        if !more || !on() {
+            return Err(in_the_way(first, a.body, false).into());
+        }
     };
     // Then a thing that would rest inside another thing's solid (#8001), as `sim::setdown::judge_on` refuses it.
     let found = safety::overlaps(&tree, header, town.ground, &part)
