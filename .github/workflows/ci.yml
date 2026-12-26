@@ -16,19 +16,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { at: main, ref: 8a511f91847d3ed92edd8d1d13de0d58c4bd9e89, arm: left }
-          - { at: C1, ref: a4e8f2a3f7512ee1baf0e782713a1a383fa6f4cf, arm: left }
-          - { at: C2, ref: 901c2d43ef97441537c45e15f778b7a5ef9312d7, arm: left }
-          - { at: A, ref: e6db51d9bc174194691d54d5cd87039a3125cf65, arm: left }
-          - { at: S, ref: a7b1ebeac1498167c9cf1dec4eabb75f7d573334, arm: left }
-          - { at: B, ref: 765d94fe12cda1bce3a9beea5d5fcf6714f70789, arm: left }
-          - { at: C, ref: 692c218fca0c716baae91d4ae527b5ba705d0137, arm: left }
-          - { at: D, ref: 13f327fa7c1d1d89d9d15cb4736a7dba5d0e7d58, arm: left }
-          - { at: E, ref: 73f32af0e48f1ea754eb2b6817b9422a13a012c6, arm: left }
+          - { at: B, ref: 765d94fe12cda1bce3a9beea5d5fcf6714f70789, arm: left, v: '' }
+          - { at: C, ref: 692c218fca0c716baae91d4ae527b5ba705d0137, arm: left, v: '' }
+          - { at: C ladder, ref: 692c218fca0c716baae91d4ae527b5ba705d0137, arm: left, v: 'ladder' }
+          - { at: C fixed, ref: 692c218fca0c716baae91d4ae527b5ba705d0137, arm: left, v: 'fixed' }
     env:
       BRAIN_MODE: fake
       SERVED_ECHO: "1"
       ARM: ${{ matrix.arm }}
+      V: ${{ matrix.v }}
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_INCREMENTAL: "0"
       RUST_BACKTRACE: "0"
@@ -53,7 +49,7 @@ jobs:
         run: |
           set -e
           if [ "$ARM" = rd ]; then python3 trial/rd_patch.py new; python3 trial/dbg.py; fi
-          python3 trial/mark.py; git diff --stat | tail -3
+          python3 trial/mark.py; python3 trial/trace.py; git diff --stat | tail -3
       - name: compiles
         if: ${{ !cancelled() }}
         working-directory: v2
@@ -120,7 +116,7 @@ jobs:
           echo "=== $row exit $r; through a carrier refused $(grep -ac "THROUGH CARRIER" /tmp/row.log) times"; grep -aE "THROUGH CARRIER|INSTEAD|no clear way" /tmp/row.log | head -60
           grep -aE "^error" -A14 /tmp/row.log | head -60
           sed -n '/^running /,$p' /tmp/row.log > /tmp/said.log
-          grep -aE "^START|^RESULT|OUT |LIES |PLACED|LOST|BACK |LEAVES|LEFT|GOES |WALKED|^STOOD|^IN THE|^HOLDS|^NOT DOWN|^HANDED|waits|NUM |^test " /tmp/said.log | cut -c1-3000 | tail -500
-          echo "--- the end of $row"; tail -80 /tmp/said.log | cut -c1-20000
+          grep -aE "^START|^TR |^RD |^RESULT|OUT |LIES |PLACED|LOST|BACK |LEAVES|LEFT|GOES |WALKED|^STOOD|^IN THE|^HOLDS|^NOT DOWN|^HANDED|waits|NUM |^test " /tmp/said.log | cut -c1-900 | tail -1500
+          echo "--- the end of $row"; tail -12 /tmp/said.log | cut -c1-20000
           grep -q "^test result: ok. 0 passed" /tmp/row.log && { echo "no test ran"; r=1; }
           exit $r
