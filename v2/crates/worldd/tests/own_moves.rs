@@ -727,9 +727,36 @@ async fn two_make_a_greeting_of_several_movements_in_order_and_together() {
     drop(process);
 }
 
+/// The baby of the creators' help: carried in one hand, and rocked with the hand that holds it, eight seconds unless told.
+const BABY: &str = r#"{"format": "souls-entry/1", "kind": "mine:baby", "owner": "thing",
+ "points": {"grip": {"role": "grip", "at_mm": [0, 70, 0]}}, "geometry": {"bounds_mm": [170, 140, 100]},
+ "moves": {"rock": {"claims": ["manipulator"], "blocks": ["manipulator"], "cancels_on": ["claim_taken"],
+   "effector": "hand", "reach_mm": 700, "uses_held": true, "phases": {"start_up_us": 500000, "recovery_us": 2500000},
+   "draw": {"loop": true, "keys": [{"at_permille": 0, "hands": [null, [260, -60, -200]]},
+     {"at_permille": 500, "hands": [null, [260, 60, -160]]}]}}},
+ "forms": {"take": {"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true}],
+     "steps": [{"step": "take"}], "effects": [{"change": "reparent", "what": "this", "into": "actor_hand", "event": "taken"}]},
+   "rock": {"who": "holder", "starts": "act", "takes": {"for": {"type": "count"}}, "needs": [{"need": "held_by_actor"}],
+     "steps": [{"step": "move", "move": "rock", "for_s": {"arg": "for", "default": 8}}], "effects": []}},
+ "motion": {"how": "one_hand"}, "loose": {"ever": true}}"#;
+
+/// `verb` at `thing`, sent a second and a half after a walk to `to` on the open ground: the first of the two that ends,
+/// then the other and how long after.
+fn on_the_way(h: &mut Hand, w: &Seeded, verb: &str, thing: Id, to: i64) -> (Got, Got, Duration) {
+    h.walk_to(w.ground, v3(to, 0, 7 * M));
+    std::thread::sleep(Duration::from_millis(1_500));
+    h.send(verb, thing, BTreeMap::new());
+    let first = socket_end(&mut h.s);
+    let since = Instant::now();
+    let second = socket_end(&mut h.s);
+    let after = since.elapsed();
+    println!("{verb} on the way: {first:?}, then after {after:?} {second:?}");
+    (first, second, after)
+}
+
 /// #10932: a creator's movement of the hands alone is made while its Soul walks, as a wave is (intents rule 10, #4171):
 /// the act ends in the middle of the way, and the walk goes on to its own end. One that leans takes the legs, so the walk
-/// ends for it.
+/// ends for it. A baby in the hand is rocked on the way, and on after the walk has ended, until its own time is over.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_creators_movement_of_the_hands_is_made_on_the_way_and_the_walk_goes_on() {
     let (w, socket, process, scope, mut god) = opened("ownwalk", 1).await;
@@ -748,26 +775,32 @@ async fn a_creators_movement_of_the_hands_is_made_on_the_way_and_the_walk_goes_o
     let entry = board("mine:board", &table, &step("salute")).replace(r#""forms":{"#, &bend);
     let full = god.defines(&w, &entry).await;
     let at = god.places(&w, &full, 9 * M).await;
+    let baby_kind = god.defines(&w, BABY).await;
+    let baby = god.places(&w, &baby_kind, 12 * M).await;
     let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
     walked(&mut h, &w, 5 * M);
     let body = body_of(&w, h.soul);
-    let mut on_the_way = |verb: &str, to: i64| {
-        h.walk_to(w.ground, v3(to, 0, 7 * M));
-        std::thread::sleep(Duration::from_millis(1_500));
-        h.send(verb, at, BTreeMap::new());
-        let first = socket_end(&mut h.s);
-        let since = Instant::now();
-        let second = socket_end(&mut h.s);
-        let after = since.elapsed();
-        println!("{verb} on the way: {first:?}, then after {after:?} {second:?}");
-        (first, second, after)
-    };
-    let (saluted, walk, after) = on_the_way("mine:greet", 14 * M);
+    let (saluted, walk, after) = on_the_way(&mut h, &w, "mine:greet", at, 14 * M);
     assert_eq!((saluted.kind, walk.kind), (1, 1), "both are done");
     assert!(after > Duration::from_secs(1), "it walked on for {after:?}");
-    let (walk, bent, _) = on_the_way("mine:bend", 5 * M);
+    let (walk, bent, _) = on_the_way(&mut h, &w, "mine:bend", at, 5 * M);
     assert_eq!((walk.reason.as_str(), bent.kind), ("claim-taken", 1));
     let [salute, low] = ["salute", "bow_low"].map(|n| format!("{full}/{n}"));
     assert_eq!(names(&made(&w, body)), [&*salute, &*low]);
+
+    walked(&mut h, &w, 11_400_000);
+    let got = does(&mut h, "mine:take", baby);
+    assert_eq!(got.kind, 1, "the baby is taken up: {got:?}");
+    let (walk, rocked, after) = on_the_way(&mut h, &w, "mine:rock", baby, 5 * M);
+    assert_eq!((walk.kind, rocked.kind), (1, 1), "both are done");
+    assert!(after > Duration::from_secs(1), "rocked on for {after:?}");
+    let then = made(&w, body);
+    let rock = format!("{baby_kind}/rock");
+    println!("made: {:?}", &then[2..]);
+    assert!(then[2..].iter().any(|(n, _)| *n == rock));
+    let (copy, _) = served_copy(&w);
+    let t = copy.tree();
+    let n = t.node(t.handle(baby).unwrap()).unwrap();
+    assert_eq!(n.parent(), Some(body), "the baby is still in the hand");
     drop(process);
 }
