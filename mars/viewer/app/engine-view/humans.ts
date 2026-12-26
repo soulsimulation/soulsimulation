@@ -78,6 +78,7 @@ import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
+import { ASLEEP, asleepPose, asleepWeight } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
 import { handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
@@ -2273,6 +2274,9 @@ export class HumanViews {
     if (v.pedals && v.pedals.weight > 0 && v.dims && v.legs.length >= 2) pedalLegs(v, v.pedals);
     const freeContacts=noOwner||freeFloor&&freeBody&&!engineHands&&!gripping&&!v.handHold&&!v.rps&&!v.partner&&!v.propWanted&&!v.prop?.obj.visible&&!v.shore&&!waterFrom&&sitW===0;
     if (freeContacts && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
+    // #11075: asleep on the ground (or just woken there), over whatever the frame has
+    const asleep = ASLEEP.get(v.activity), woken = asleep ? undefined : ASLEEP.get(v.prevAct ?? '');
+    if ((asleep || woken) && freeBody && v.spine) asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h }, (asleep ?? woken)!, h.name, tSec, asleepWeight((asleep ?? woken)!, v.since ?? Infinity, !asleep), (part) => groundNeed(v, v.cur.p[1], part === 'trunk'));
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
@@ -3188,6 +3192,12 @@ export function restNeed(v: View, layout: string, bench: number, floor: number):
   const refs: GatheredRefs = [];
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
   v.restCache = { key, n: 0, refs };
+  return need;
+}
+/** #11075: how far the whole body, limbs too, must rise to rest just on the ground under each part of it. */
+function groundNeed(v: View, floor: number, trunk: boolean): number {
+  let need = -Infinity;
+  for (const refs of [v.surf.body, ...(trunk ? [] : [...v.surf.leg?.values() ?? [], ...v.surf.foot.values(), ...v.surf.hand.values()])]) if (refs) eachSkinnedWorld(refs, _vp, (p) => { need = Math.max(need, groundUnder(p.x, p.z, floor) + .008 - p.y); });
   return need;
 }
 /** Lowest point (world y) of these vertices as rendered now (bone world matrices up to date): lowest-point.ts. */

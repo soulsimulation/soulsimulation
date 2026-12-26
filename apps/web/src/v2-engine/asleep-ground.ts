@@ -15,7 +15,7 @@ export type Around = { within: P[][] | null; ways: Shape[]; solid: Shape[] };
 export type Lay = { from: number; to: number; turn: number | null };
 
 /** Half the length from hips to head or heels, and half the width, that a lying body takes, m. */
-const HALF = .72, WIDE = .3;
+const HALF = .8, WIDE = .3;
 /** The furthest its own angle is from the way it faced (radians), and the steps in which it looks for another. */
 const OWN = 1.3, STEP = Math.PI / 16;
 
@@ -102,7 +102,8 @@ export function aroundOf(at: readonly [number, number, number], nodes: Iterable<
     if (n.line) { if (FENCE.test(n.kind)) { const l = n.line.map(([x, z]) => put(x, z)); if (box(l, p, 2)) solid.push({ of: n.id, shape: { at: l, open: true, r: .15 } }); } continue; }
     if (!size) continue;
     if (DOOR.test(n.kind)) { out.ways.push({ at: [[x0, z0]], r: Math.max(1, size[0] / 1000) }); continue; }
-    const k = (n.scale ?? 1e6) / 1e6; if (y0 + size[1] * k / 1000 < y + .12 || y0 > y + .6) continue;
+    // (a rug or a mat it lies on; a rod or a plank it does not)
+    const k = (n.scale ?? 1e6) / 1e6; if (y0 + size[1] * k / 1000 < y + .03 || y0 > y + .6) continue;
     const ring = (m: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => put(x * m * k * size[0] / 2, z * m * k * size[2] / 2));
     // under a tree or a roof it is inside what the thing takes up: then only the thing's middle is in its way
     const whole = ring(1); solid.push({ of: n.id, shape: { at: inside(p, whole) ? ring(.3) : whole } });

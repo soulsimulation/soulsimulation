@@ -412,8 +412,8 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'reach': { const k = env(0.4, 0.7); f.hands = [null, [0.1 + 0.4 * k, 0.04, -0.6 + 0.3 * k]]; f.lean = 0.12 * k; f.look = 0.3 * k; f.reach = k; return f; }
     case 'touch': { const k = env(0.35, 0.9); f.hands = [null, [0.1 + 0.4 * k, 0.04, -0.6 + 0.3 * k]]; f.lean = 0.1 * k; f.look = 0.2 * k; return f; }
     case 'lie': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.42, 0.1, -0.3], [0.42, 0.1, -0.3]]; return f;
-    // #11075: asleep on the ground, each in a way of its own: the arms at the sides, on the belly or behind the head
-    case 'sleep': { const way = Math.floor(idPhase(id) * 3), a: HandGoal = way === 0 ? [0.16, 0.1, -0.52] : way === 1 ? [0.3, -0.12, 0.06] : [-0.04, 0.02, 0.3]; f.lying = { face: 'back', raise: 0 }; f.hands = [a, a]; return f; }
+    // #11075: asleep on the ground: flat, as it lies down first; asleep-pose.ts then curls it up
+    case 'sleep': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.16, 0.1, -0.52], [0.16, 0.1, -0.52]]; return f;
     case 'nap': f.lying = { face: 'back', raise: 0 }; f.hands = [[0.3, -0.12, 0.06], [0.34, -0.08, 0.06]]; return f;
     case 'situps': { const k = S(tri(t * 0.55)); f.lying = { face: 'back', raise: 1.1 * k }; f.hands = [[0.1, -0.12, 0.15], [0.1, -0.12, 0.15]]; return f; }
     case 'bench-press': { const k = S(tri(t * 0.45)); f.lying = { face: 'back', raise: 0 }; f.hands = [[0.22 + 0.38 * k, 0.16, -0.02], [0.22 + 0.38 * k, 0.16, -0.02]]; return f; }
