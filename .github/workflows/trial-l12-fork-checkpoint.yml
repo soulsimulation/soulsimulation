@@ -1,0 +1,88 @@
+# TRIAL, never merged: a copied world's first checkpoint (#10936).
+name: trial-l12-fork-checkpoint
+on:
+  push:
+    branches: [trial/l12-fork-checkpoint]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '0'
+jobs:
+  trial:
+    name: ${{ matrix.arm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [checks, many-1, many-2, without-the-mend]
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+        working-directory: /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+        working-directory: v2
+      - name: checks
+        if: matrix.arm == 'checks'
+        working-directory: v2
+        run: |
+          cargo fmt --all --check > /dev/null 2>&1 && echo "layout: right" || { cargo fmt --all; echo "PATCH-BEGIN"; git diff -- '*.rs'; echo "PATCH-END"; }
+          ask() {
+            local name=$1 rc; shift
+            "$@" > "$RUNNER_TEMP/$name.log" 2>&1; rc=$?
+            echo "::group::$name"
+            if [ $rc = 0 ]; then grep -E "^test result|first_checkpoint|fork_start|^the archive|it starts again" "$RUNNER_TEMP/$name.log" | cut -c1-300 | head -60
+            else grep -E "^error|^warning|panicked|FAILED|^ *-->" -A14 "$RUNNER_TEMP/$name.log" | cut -c1-400 | head -300; tail -40 "$RUNNER_TEMP/$name.log" | cut -c1-300; fi
+            echo "::endgroup::"
+            echo "EXIT $name=$rc" | tee -a "$RUNNER_TEMP/exits"
+          }
+          ask arch node tools/arch/check.mjs
+          ask clippy cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings
+          ask sim cargo test -p sim --locked --lib checkpoint -- --nocapture
+          ask unit cargo test -p worldd --locked --lib --bins
+          ask forks cargo test -p worldd --locked --test edit_served -- --nocapture --test-threads=4 fork
+          ask archive cargo test -p worldd --locked --test serve -- --nocapture --test-threads=4 fork i9833 r17
+          cat "$RUNNER_TEMP/exits"
+          ! grep -E "^EXIT .*=[1-9]" "$RUNNER_TEMP/exits" && [ "$(grep -c '^EXIT .*=0$' "$RUNNER_TEMP/exits")" = 6 ]
+      - name: the mend taken out
+        if: matrix.arm == 'without-the-mend'
+        working-directory: v2
+        run: |
+          sed -i '/cfg.first_checkpoint = off/d' crates/worldd/src/serve.rs
+          git diff --stat; [ "$(git diff --numstat | awk '{print $1"-"$2}')" = 0-1 ] || exit 1
+      - name: many times, six at once
+        if: matrix.arm != 'checks'
+        working-directory: v2
+        run: |
+          own=fork_start::a_copied_world_killed_before_its_archive_is_stored_starts_again
+          paces=paces::a_worlds_own_paces_are_written_once_kept_by_a_fork_and_cleared
+          cargo test -p worldd --test edit_served --locked --no-run 2>&1 | tee /tmp/build.log | tail -2
+          bin=$(sed -n 's/.*Executable.*(\(.*\))$/\1/p' /tmp/build.log | tail -1); case $bin in /*) ;; *) bin=$PWD/$bin ;; esac; ls -l "$bin" || exit 1
+          cd crates/worldd
+          many() { # <test> <rounds>
+            local t=$1 rounds=$2 red=0 ran=0 k c l end=$(( $(date +%s) + 1500 )); rm -rf /tmp/w
+            for k in $(seq 1 $rounds); do [ $(date +%s) -lt $end ] || break
+              for c in 1 2 3 4 5 6; do mkdir -p /tmp/w/$k-$c; ( TMPDIR=/tmp/w/$k-$c SERVED_ECHO=1 "$bin" --nocapture --test-threads=1 --exact $t > /tmp/w/$k-$c.log 2>&1 ) & done; wait
+              for c in 1 2 3 4 5 6; do l=/tmp/w/$k-$c.log; if grep -aq "1 passed" $l; then ran=$((ran+1)); [ $k-$c = 1-1 ] && grep -aE "^the archive|it starts again|^test " $l; elif grep -aq "1 failed" $l; then ran=$((ran+1)); red=$((red+1)); [ $red -le 3 ] && { echo "--- RED $k-$c"; tail -n 40 $l | cut -c1-400; }; grep -aqE "archive-source-missing" $l && echo "that line" >> /tmp/w/that; else echo "did not run"; tail -5 $l; fi; rm -rf /tmp/w/$k-$c; done
+            done
+            echo "RED $red of $ran, with archive-source-missing: $(cat /tmp/w/that 2>/dev/null | wc -l): $t"
+            last_red=$red; last_ran=$ran
+          }
+          if [ "${{ matrix.arm }}" = without-the-mend ]; then
+            many $own 2; r=$last_red n=$last_ran
+            many $paces 4
+            [ $n = 12 ] && [ $r = 12 ]
+          else
+            many $own 4; r=$last_red n=$last_ran
+            many $paces 12
+            [ $n = 24 ] && [ $r = 0 ] && [ $last_ran = 72 ] && [ $last_red = 0 ]
+          fi
