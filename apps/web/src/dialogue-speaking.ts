@@ -45,6 +45,28 @@ export function wantAnchors(ids:readonly string[]){
   anchorsWanted.ids=new Set(ids);anchorsWanted.version++;
 }
 
+/** #10938: how speech is shown (subtitles.ts). While it isn't bubbles, no Soul gets a pop-up or a dot; under subtitles a small mark
+ *  in the speaker's own colour stands over the head of whoever they show. `thread`: the conversation a click on it opens. */
+export type SpeechMark={colour:string;thread:string};
+export const speechShown:{look:'bubbles'|'subtitles'|'off';marks:ReadonlyMap<string,SpeechMark>}={look:'bubbles',marks:new Map()};
+export function showSpeech(look:'bubbles'|'subtitles'|'off',marks:ReadonlyMap<string,SpeechMark>=new Map()){
+  const was=speechShown.marks;if(look===speechShown.look&&marks.size===was.size&&[...marks].every(([id,m])=>was.get(id)?.colour===m.colour&&was.get(id)?.thread===m.thread))return;
+  speechShown.look=look;speechShown.marks=marks;speakingClock.version++;
+}
+/** #10938: where the wanted speakers' heads are (world metres), and where in the picture (-1 to 1 from its middle, `ahead` metres
+ *  before the camera): LiveWorld writes it with the anchors. */
+export type HeadPlace={p:readonly[number,number,number];x:number;y:number;ahead:number;distance:number};
+export const headPlaces=new Map<string,HeadPlace>();
+export function placeHeads(points:readonly{soulId:string;point:readonly[number,number,number]}[],camera:{matrixWorldInverse:{elements:ArrayLike<number>};projectionMatrix:{elements:ArrayLike<number>}}){
+  headPlaces.clear();const v=camera.matrixWorldInverse.elements,m=camera.projectionMatrix.elements;
+  for(const {soulId,point:p} of points){
+    const [x,y,z]=[0,1,2].map(i=>v[i]*p[0]+v[i+4]*p[1]+v[i+8]*p[2]+v[i+12]),w=Math.max(.01,Math.abs(z));
+    headPlaces.set(soulId,{p,x:(m[0]*x+m[8]*z)/w,y:(m[5]*y+m[9]*z)/w,ahead:-z,distance:Math.hypot(x,y,z)});
+  }
+}
+/** Whether a pop-up could stand over `soulId` now: drawn, on the screen and near (paintSpeakingDot's own test). */
+export const bubbleCould=(soulId:string,now:number)=>{const s=seen.get(soulId);return !!s?.eligible&&now-s.at<1_000;};
+
 /** Requests from a pop-up or dot click: open the dock on this thread. */
 export const dialogueRequests=new EventTarget();
 export const requestSoulConversations=(soulId:string)=>dialogueRequests.dispatchEvent(new CustomEvent('open-soul',{detail:soulId}));
@@ -65,6 +87,10 @@ function chosen(now:number){
 }
 const clip=(text:string)=>text.length>160?text.slice(0,157).trimEnd()+'…':text;
 
+function headDot(label:HTMLElement){
+ const dot=document.createElement('span');dot.dataset.speakingDot='';dot.className='dialogue-head-dot';dot.title='Speaking: click to see the conversation';
+ dot.addEventListener('click',e=>{e.stopPropagation();if(dot.dataset.thread)requestThread(dot.dataset.thread);});label.append(dot);return dot;
+}
 /** Paint (or clear) the pop-up and the small speaking dot in one Soul's speech bubble (`label`, the element at its
  * head). Cheap when nothing changed; one style read. `distance` is the camera distance in metres (unknown = near);
  * `shown`, whether the Soul is drawn on screen (default: `label` itself is displayed). */
@@ -73,7 +99,7 @@ const clip=(text:string)=>text.length>160?text.slice(0,157).trimEnd()+'…':text
 export function bubbleShows(label:Element):boolean{for(const c of label.children)if(!(c as HTMLElement).hidden)return true;return false;}
 export function paintSpeakingDot(label:HTMLElement,soulId:string,enabled:boolean,now=performance.now(),distance?:number,shown?:boolean){
  let dot=label.querySelector<HTMLElement>(':scope > [data-speaking-dot]'),pop=label.querySelector<HTMLElement>(':scope > [data-speech-popup]');
- const s=enabled?speakingNow.get(soulId):undefined,age=s?now-s.since:Infinity;
+ const s=enabled&&speechShown.look==='bubbles'?speakingNow.get(soulId):undefined,mark=enabled&&speechShown.look==='subtitles'?speechShown.marks.get(soulId):undefined,age=s?now-s.since:Infinity;
  const drawn=shown??(label.style.display!=='none'&&label.style.visibility!=='hidden');
  seen.set(soulId,{at:now,eligible:drawn&&(distance===undefined||!Number.isFinite(distance)||distance<=POPUP_NEAR_M)});
  if(seen.size>400)for(const [id,v] of seen)if(now-v.at>5_000)seen.delete(id);
@@ -90,12 +116,12 @@ export function paintSpeakingDot(label:HTMLElement,soulId:string,enabled:boolean
   pop.classList.toggle('fading',age>popupMs(s.text)-POPUP_FADE_MS);
   if(pop.hidden){pop.hidden=false;}label.classList.add('dialogue-popping');label.classList.toggle('dialogue-popping-private',!!s.private);label.style.setProperty('--thread',s.colour);
  }else if(pop&&!pop.hidden){pop.hidden=true;label.classList.remove('dialogue-popping','dialogue-popping-private');}
+ if(mark){dot??=headDot(label);dot.dataset.thread=mark.thread;const state=`${mark.colour}|mark`;if(dot.dataset.state!==state){dot.dataset.state=state;dot.style.setProperty('--thread',mark.colour);dot.classList.remove('pulse');dot.classList.add('mark');}if(dot.style.opacity)dot.style.opacity='';dot.hidden=false;return;}
  // The dot marks a recent speaker whose line got no pop-up (a distant one); a line that popped up leaves none.
  if(!s||age>SPEAKING_SHOW_MS||showPop||popped.get(soulId)===lineKey){if(dot&&!dot.hidden)dot.hidden=true;return;}
- if(!dot){dot=document.createElement('span');dot.dataset.speakingDot='';dot.className='dialogue-head-dot';dot.title='Speaking: click to see the conversation';
-  dot.addEventListener('click',e=>{e.stopPropagation();if(dot!.dataset.thread)requestThread(dot!.dataset.thread);});label.append(dot);}
+ dot??=headDot(label);
  const pulse=age<SPEAKING_PULSE_MS,state=`${s.colour}|${pulse}`;dot.dataset.thread=s.thread;
- if(dot.dataset.state!==state){dot.dataset.state=state;dot.style.setProperty('--thread',s.colour);dot.classList.toggle('pulse',pulse);}
+ if(dot.dataset.state!==state){dot.dataset.state=state;dot.style.setProperty('--thread',s.colour);dot.classList.toggle('pulse',pulse);dot.classList.remove('mark');}
  const opacity=String(Math.max(0,Math.min(1,(SPEAKING_SHOW_MS-age)/DOT_FADE_MS)));if(dot.style.opacity!==opacity)dot.style.opacity=opacity;
  if(dot.hidden)dot.hidden=false;
 }
