@@ -498,7 +498,7 @@ pub const PRUNE_GRACE: Duration = Duration::from_secs(600);
 /// that name it too (`unnames`, #9226). The seed says the rule (field 17 = 2; 1 is `hides` alone), and a generation
 /// goes by the rule it began with until its next: one begun before keeps its own, and the next begins by this one,
 /// with no hand-off. A release recovers a stream only when it works out the same public state, so a switch back must
-/// lead to one that knows the rule: 0.197 is the first that reads the 2, and this is on from the release after it.
+/// lead to one that knows the rule: 0.197 is the first that reads the 2, and this is on from the release after 0.200.
 /// `SOULS_STREAM_UNNAMES=0` turns it off for one served world.
 const UNNAMES_NEW: bool = true;
 
