@@ -1660,8 +1660,8 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
     "phases": { "start_up_us": 500000, "recovery_us": 900000 },
     "draw": { "keys": [
       { "at_permille": 0, "hands": [null, [60, 20, -600]] },
-      { "at_permille": 300, "hands": [null, [180, 90, 190]], "curl_permille": [0, 300] },
-      { "at_permille": 700, "hands": [null, [180, 90, 190]], "curl_permille": [0, 300] },
+      { "at_permille": 300, "hands": [null, "brow"], "curl_permille": [0, 0] },
+      { "at_permille": 700, "hands": [null, "brow"], "curl_permille": [0, 0] },
       { "at_permille": 1000, "hands": [null, [60, 20, -600]] } ] }
   }
 },
@@ -1682,6 +1682,10 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   `curl_permille` (`[left, right]`, how far each hand is closed, 1000 a fist). Or `{"clip", "mode": "loop" | "once",
   "fit_us", "body": "stand"}`, a clip of the list in [content/own-moves.json](../../content/own-moves.json). A pose built
   into the page is not open to it: to use one, name the common move.
+- **A hand at the Soul's own body** ([#11059](https://github.com/soulsimulation/soulsimulation/issues/11059)): in a key, in
+  place of a hand's three numbers, `"brow"`, `"mouth"`, `"heart"` or `"hip"`, the hand's own side of it. The page finds the
+  place on each body, and it goes along when the body leans or bows its head. Between a word and numbers the hand goes from
+  the one to the other. Never another body's: that needs the other's own yes.
 - **What it draws, it claims:** `manipulator` for a hand, `gaze` for `look_mrad`, `locomotion` for the lean, the hop, the
   side lean and the feet, all three for a clip. One hand drawn is made with that hand when it holds nothing, else with
   the other; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with

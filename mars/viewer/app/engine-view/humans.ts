@@ -48,6 +48,7 @@ import { LIFT_HAND } from '../../engine/construction/raise.ts';
 import { DT } from '../../engine/runtime/runtime.ts';
 import { createRig, libAction, type Rig, type Template } from './people.ts';
 import { MIRRORED } from './mirror-clip.ts';
+import type { OwnPlace } from './own-drawings.ts';
 import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
@@ -587,8 +588,11 @@ const SEATED = new Set(['sit', 'sit-down', 'stand-up']);
 const OVERLAYS = new Set(['eat', 'serve', 'drink', ...ACTIVITY_OVERLAYS]);
 /** Soul Actions 44: the lips from the rig's head bone, in the body frame of a 1.75 m body (scaled by height). */
 const CUP_LIPS = { fwd: 0.1, up: 0.02 } as const;
-/** #2197: where the eating palm stops, from the head bone: in front of the chin, with the food above it at the lips. */
-const EAT_PALM = { fwd: 0.11, up: -0.06, side: 0.02 } as const;
+/** Where the palm stops at the body itself, from a bone, m: ahead, up and to the hand's own side. `mouth` (#2197): in front of the
+ *  chin, with what is eaten above it at the lips. The others are words of a creator's movement (#11059), the elbow `out` or not. */
+const OWN_PALM: Record<OwnPlace, { on: 'head' | 'torso' | 'hips'; fwd: number; up: number; side: number; out?: 1 }> = {
+  mouth: { on: 'head', fwd: 0.11, up: -0.06, side: 0.02 }, brow: { on: 'head', fwd: 0.09, up: 0.05, side: 0.145, out: 1 },
+  heart: { on: 'torso', fwd: 0.13, up: 0.12, side: 0 }, hip: { on: 'hips', fwd: 0.04, up: 0.08, side: 0.17, out: 1 } };
 /** #8301: how far above the point the world says an eating hand touches (its bowl's rim) the palm is drawn, m: a
  *  stand-in for the spoon between them; it moves the hand only up, never off the point across. The page has no list of
  *  its stand-ins in one place yet (each is listed where it is drawn, as hold-line-pose.ts lists its own): this is its
@@ -1803,7 +1807,13 @@ export class HumanViews {
       const t = carryPoint(i,current,entry);
       return biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head ? t.lerp(mouthPalm(i),biteK) : t;
     };
-    const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
+    // #11059: `bent`: the frame whose lean and look the place goes along with (the head is bowed after the arms are drawn)
+    const ownPalm = (i: number, at: OwnPlace, bent?: ActivityFrame) => {
+      const p = OWN_PALM[at], bone = v.spine![p.on]!.getWorldPosition(V()), out = (bent ? V() : bone).addScaledVector(_fwd,p.fwd).addScaledVector(UP,p.up).addScaledVector(_right,armSide(v,i)==='left'?-p.side:p.side);
+      if (bent && p.on !== 'hips') out.applyAxisAngle(_right,-bent.lean-(p.on==='head'?bent.look:0)).applyAxisAngle(_fwd,bent.side);
+      return bent ? out.add(bone) : out;
+    };
+    const mouthPalm = (i: number) => ownPalm(i,'mouth');
     const carryPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const arm = v.arms[i], out = armSide(v,i) === 'left' ? -1 : 1, shoulder = arm.upper.getWorldPosition(V());
       const target = shoulder.clone().addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
@@ -2054,10 +2064,12 @@ export class HumanViews {
           } else if(at)t.lerp(at,out.k);
         }
         if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
+        const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5;
+        if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[])if(at[p]!>1e-6){sum+=at[p]!;t.lerp(ownPalm(i,p,act),at[p]!/sum);if(OWN_PALM[p].out)elbow+=.5*at[p]!;}}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
-        if(!act.piano)armTo(arm, t, wgt, 0.98, h, V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, -0.5).addScaledVector(_fwd, -0.2));
+        if(!act.piano)armTo(arm, t, wgt, 0.98, h, V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2));
         for(const b of saved){b.o.position.lerpVectors(b.p,b.o.position,weight);b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),weight);}
       });
       const fingerBase=act.handW?v.arms.map(arm=>[...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone()}))):null;

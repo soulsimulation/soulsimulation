@@ -7,7 +7,9 @@
 // The page's lists of drawings are made once, when it loads. A world's own come later, with its definitions, so a fixed
 // number of ids is in those lists from the start (`OWN_ONCE`, `OWN_LOOPS`) and each movement takes the next free one.
 
-type Hand = readonly [number, number, number];
+/** #11059: where on its own body a hand is told to go by a word, the hand's own side of it. */
+export type OwnPlace = 'brow' | 'heart' | 'hip' | 'mouth';
+type Hand = readonly [number, number, number] | OwnPlace;
 /** A key of a drawing (activity-poses.ts `DrawKey`), and beside it the side lean, the feet and how far the hands close. */
 export type OwnKey = {
   at_permille: number; hands: readonly [Hand | null, Hand | null] | null;
@@ -21,6 +23,7 @@ export type OwnDrawing = { us: number; loop: boolean; seated: boolean; keys?: re
 export const OWN_LIMITS = {
   us: [500_000, 60_000_000], keys: 64, key_gap_us: 100_000, hand_mm: 700,
   values: { feet_mm: [0, 320], hop_mm: [0, 320], lean_mrad: [-60, 550], look_mrad: [-200, 450], side_mrad: [-280, 280] },
+  places: ['brow', 'heart', 'hip', 'mouth'],
   clips: ['Crouch_Idle_Loop', 'Dance_Loop', 'Fixing_Kneeling', 'Idle_FoldArms_Loop', 'Idle_LookAround_Loop', 'Idle_No_Loop',
     'Idle_Tired_Loop', 'Wave', 'Yes'],
 } as const;
@@ -56,6 +59,7 @@ const whole = (v: unknown, least: number, most: number): v is number => Number.i
 
 function handOf(v: unknown): Hand | null | undefined {
   if (v === null) return null;
+  if (typeof v === 'string') return OWN_LIMITS.places.find((p) => p === v);
   if (!Array.isArray(v) || v.length !== 3 || !v.every((n) => whole(n, -OWN_LIMITS.hand_mm, OWN_LIMITS.hand_mm))) return undefined;
   const [x, y, z] = v as [number, number, number];
   return Math.hypot(x, y, z) <= OWN_LIMITS.hand_mm ? [x, y, z] : undefined;

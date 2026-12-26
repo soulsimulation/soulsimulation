@@ -47,6 +47,8 @@ struct Rules {
     values: BTreeMap<String, (i128, i128, String)>,
     engine: Vec<String>,
     common: Vec<String>,
+    /// Where on its own body a hand may be told to go by a word.
+    places: Vec<String>,
     clips: Vec<String>,
 }
 
@@ -94,6 +96,7 @@ fn read_rules() -> Option<Rules> {
             .collect::<Option<_>>()?,
         engine: words("engine")?,
         common: words("common")?,
+        places: words("places")?,
         clips: words("clips")?,
     })
 }
@@ -388,9 +391,11 @@ fn key_of(at: &str, key: &Json, m: &Json) -> Result<(i128, [bool; 2]), String> {
     };
     // Far past any arm, so that the squares below stay small.
     let mm = |v: &Json| whole(Some(v), -1_000_000, 1_000_000);
+    // A place on its own body (#11059) is no way from the shoulder: within any arm, so 0 here.
     let place = |v: &Json| -> Option<Option<[i128; 3]>> {
         match v {
             Json::Null => Some(None),
+            Json::Str(s) if r.places.contains(s) => Some(Some([0; 3])),
             Json::Arr(a) => match a.as_slice() {
                 [x, y, z] => Some(Some([mm(x)?, mm(y)?, mm(z)?])),
                 _ => None,
@@ -408,7 +413,8 @@ fn key_of(at: &str, key: &Json, m: &Json) -> Result<(i128, [bool; 2]), String> {
     };
     let Some(hands) = hands else {
         return Err(format!(
-            "{at}.hands: null, or [left, right], each null or [forward, outward, up] in whole millimetres from its shoulder"
+            "{at}.hands: null, or [left, right], each null, or [forward, outward, up] in whole millimetres from its shoulder, or a place on its own body: {}",
+            r.places.join(", ")
         ));
     };
     for (j, h) in hands.iter().enumerate() {

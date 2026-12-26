@@ -1,0 +1,122 @@
+// #11059: in a key of a creator's movement a word (brow, mouth, heart, hip) in place of a hand's three numbers: the hand goes
+// to that place of the body it is drawn on, whatever its size, and along with its lean and its bowed head. By the way of a bite.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {activityFrame, onRecordedHand, type ActivityFrame} from './activity-poses.ts';
+import {CHARACTER_WIRE} from './character-wire.ts';
+import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
+import {OWN_LIMITS, drawnFrom, learnOwn, ownActivity, type OwnPlace} from './own-drawings.ts';
+import {templateFromGltf} from './people.ts';
+import {blendFrames} from './posture-transition.ts';
+
+const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
+async function template(name: string) {
+  const loader = new GLTFLoader();
+  loader.register(() => ({name:'own-places-material', loadMaterial:async()=>new THREE.MeshStandardMaterial()}));
+  const read = async (file:string) => {const b=await readFile(rigDir+'/'+file);return loader.parseAsync(b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength),'');};
+  const wire=CHARACTER_WIRE[name as keyof typeof CHARACTER_WIRE];
+  const mesh=await read(wire.mesh), clips=await read(wire.clips);
+  mesh.animations=clips.animations;
+  return templateFromGltf(name,mesh);
+}
+
+const DOWN = [60, 20, -600], phases = { start_up_us: 1_000_000, recovery_us: 1_000_000 }, KIND = 'test:yard@1220cc';
+type Hand = number[] | OwnPlace | null;
+const there = (hands: [Hand, Hand], more = {}) => { const home = hands.map((h) => h && DOWN); return { phases, draw: { keys: [{ at_permille: 0, hands: home }, { at_permille: 400, hands, ...more }, { at_permille: 600, hands, ...more }, { at_permille: 1000, hands: home }] } }; };
+learnOwn(KIND, Object.fromEntries(OWN_LIMITS.places.flatMap((p) => [
+  [p, there([p, p])], [`${p}_bowed`, there([p, p], { look_mrad: 450 })], [`${p}_leant`, there([p, p], { side_mrad: 280, lean_mrad: 200 })],
+]).concat([['one', there([null, 'brow'])], ['left', there(['brow', null])], ['from_hip', there(['hip', 'heart'])]])));
+const id = (name: string) => { const a = ownActivity(`${KIND}/${name}`); assert(a, name); return a; };
+const frame = (name: string, since: number) => activityFrame(id(name), 'idle', 3, 'ada', { since })!;
+
+test('a word is a hand\'s goal: a share of the place, and the numbers of the other key for the rest', () => {
+  assert.equal(drawnFrom(there([null, 'knee' as OwnPlace])), null, 'no such place');
+  assert.deepEqual([frame('one', 1).places, frame('one', 0).places?.[1]], [[null, { brow: 1 }], { brow: 0 }]);
+  const way = frame('one', .4); // half way up, by time
+  assert.deepEqual([way.places, way.hands], [[null, { brow: .5 }], [null, [.06, .02, -.6]]]);
+  // written for the left hand alone it is drawn as the right one, and on the hand the world names
+  assert.deepEqual(frame('left', 1).places, [null, { brow: 1 }]);
+  assert.deepEqual(onRecordedHand(frame('left', 1), 'left')!.places, [{ brow: 1 }, null]);
+});
+
+test('a crossfade between two such movements has each in its share', () => {
+  const a = frame('one', 1), b = frame('from_hip', 1), half = blendFrames(a, b, .5)!;
+  assert.deepEqual([half.places, half.handW], [[{ hip: 1 }, { brow: .5, heart: .5 }], [.5, 1]]);
+  const plain = { ...a, places: undefined, hands: [null, [.3, 0, 0]] } as ActivityFrame, part = blendFrames(plain, a, .25)!;
+  assert.deepEqual([part.places, part.hands![1]!.map((n) => +n.toFixed(9))], [[null, { brow: .25 }], [.3, 0, 0]], 'the numbers are the plain one\'s alone');
+  assert.equal(blendFrames(plain, plain, .5)!.places, undefined);
+});
+
+/** Skin of the body whose strongest bone is one of `bones`, world metres. */
+function skin(root: THREE.Object3D, bones: RegExp): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  root.traverse((object) => {
+    const mesh = object as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || mesh.userData.bodyDraw) return;
+    const g = mesh.geometry, at = g.getAttribute('skinIndex'), w = g.getAttribute('skinWeight');
+    if (!at || !w) return;
+    for (let i = 0; i < g.getAttribute('position').count; i++) {
+      let k = 0; for (let j = 1; j < 4; j++) if (w.getComponent(i, j) > w.getComponent(i, k)) k = j;
+      if (bones.test(mesh.skeleton.bones[at.getComponent(i, k)]?.name ?? '')) out.push(mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld));
+    }
+  });
+  assert(out.length > 20, `skin of ${bones}`);
+  return out;
+}
+const nearest = (from: THREE.Vector3[], to: THREE.Vector3[]) => Math.min(...from.map((a) => Math.min(...to.map((b) => a.distanceTo(b)))));
+
+test('on each visitor the hand comes to the place, also bowed and leant, and never through the head', async t => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) await t.test(name, async () => {
+      const views = new HumanViews(); views.setTemplates([await template(name)]);
+      const who = 'places-' + name;
+      const draw = (move: string, since: number) => {
+        views.setFrame([{ id: who, p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, baseActivity: 'idle', activity: id(move), activityAge: since, prevActivity: 'idle' } as SampledHuman], 20 + since); views.render(1);
+        return views.bodyObject(who)!;
+      };
+      try {
+        for (const place of OWN_LIMITS.places) for (const how of ['', '_bowed', '_leant']) {
+          const body = draw(place + how, 1), at = (bone: string) => body.getObjectByName(bone)!.getWorldPosition(new THREE.Vector3());
+          const face = place === 'brow' || place === 'mouth', on = skin(body, face ? /^Head$/ : place === 'heart' ? /^(Torso|Abdomen|Neck)$/ : /^(Hips|Body|Abdomen|UpperLeg[LR])$/);
+          for (const side of ['L', 'R']) {
+            const hand = skin(body, face ? new RegExp(`^(Index|Middle)[34]${side}$`) : new RegExp(`^(Wrist|(Index|Middle|Ring|Pinky)[12])${side}$`)), gap = nearest(hand, on);
+            console.log(name, place + how, side, `${Math.round(gap * 1000)} mm`, 'hand', at('Middle4' + side).sub(at('Head')).toArray().map((n) => Math.round(n * 1000)).join(' '));
+            assert(gap < .04, `${name}: ${place}${how}, ${side}: ${Math.round(gap * 1000)} mm from the skin`);
+          }
+        }
+        for (let s = 0; s <= 2; s += .05) {
+          const body = draw('brow', s), head = body.getObjectByName('Head')!.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, .1, 0));
+          for (const side of ['L', 'R']) assert(body.getObjectByName('Wrist' + side)!.getWorldPosition(new THREE.Vector3()).distanceTo(head) > .12, `${name}: ${side} at ${s.toFixed(2)} s`);
+        }
+      } finally { views.clear(); }
+    });
+  } finally { setHumanGround(null); }
+});
+
+test('a bite comes to the mouth where it did before', async () => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) {
+      const views = new HumanViews(); views.setTemplates([await template(name)]);
+      try {
+        let seen = 0;
+        for (let s = 1; s < 12; s += .05) {
+          const f = activityFrame('eat', 'sit', 40, 'eater', { since: s });
+          views.setFrame([{ id: 'eater', p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, baseActivity: 'sit', activity: 'eat', activityAge: s, seatHeight: .45 } as SampledHuman], 40); views.render(1);
+          if (!f || f.mouth === undefined || f.mouth < .999) continue;
+          seen++;
+          const bones = Object.values(views.bones())[0] as unknown as { head: number[]; arms: { side: string; palm: number[] }[] }, palm = bones.arms.find((a) => a.side === 'right')!.palm;
+          // #2197: 0.11 m ahead of the head's bone, 0.06 under it and 0.02 to the hand's side: at yaw 0 ahead is +x and the right is +z
+          const want = [bones.head[0] + .11, bones.head[1] - .06, bones.head[2] + .02], off = Math.hypot(...palm.map((n, i) => n - want[i]));
+          assert(off < .002, `${name} at ${s.toFixed(2)} s: ${(off * 1000).toFixed(1)} mm off`);
+        }
+        assert(seen > 0, `${name} takes no bite`);
+      } finally { views.clear(); }
+    }
+  } finally { setHumanGround(null); }
+});

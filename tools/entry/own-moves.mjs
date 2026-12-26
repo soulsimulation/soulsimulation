@@ -79,12 +79,12 @@ function drawingWrong(p, m, us) {
     if (before !== undefined && (key.at_permille - before) * us < L.key_gap_us * 1000) return `${at}.at_permille: keys stand in order, at least ${L.key_gap_us} microseconds apart`;
     before = key.at_permille;
     const h = key.hands;
-    const triple = x => x === null || (Array.isArray(x) && x.length === 3 && x.every(n => whole(n, [-1_000_000, 1_000_000])));
-    if (!(h === null || (Array.isArray(h) && h.length === 2 && h.every(triple)))) return `${at}.hands: null, or [left, right], each null or [forward, outward, up] in whole millimetres from its shoulder`;
+    const goal = x => x === null || RULES.places.includes(x) || (Array.isArray(x) && x.length === 3 && x.every(n => whole(n, [-1_000_000, 1_000_000])));
+    if (!(h === null || (Array.isArray(h) && h.length === 2 && h.every(goal)))) return `${at}.hands: null, or [left, right], each null, or [forward, outward, up] in whole millimetres from its shoulder, or a place on its own body: ${RULES.places.join(', ')}`;
     const s = h === null ? '--' : h.map(x => (x === null ? '-' : 'x')).join('');
     if (shape !== undefined && s !== shape) return `${at}.hands: a hand has a place in every key or in none`;
     shape = s;
-    for (const j of [0, 1]) if (h?.[j] && h[j].reduce((a, n) => a + n * n, 0) > L.hand_mm ** 2) return `${at}.hands.${j}: a hand goes at most ${L.hand_mm} mm from its shoulder`;
+    for (const j of [0, 1]) if (Array.isArray(h?.[j]) && h[j].reduce((a, n) => a + n * n, 0) > L.hand_mm ** 2) return `${at}.hands.${j}: a hand goes at most ${L.hand_mm} mm from its shoulder`;
     if (s !== '--' && !claims('manipulator')) return `${at}.hands: it moves a hand, so the movement claims manipulator`;
     if (key.curl_permille !== undefined) {
       const q = key.curl_permille;

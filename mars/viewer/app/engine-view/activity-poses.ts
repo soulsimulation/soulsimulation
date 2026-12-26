@@ -7,7 +7,7 @@ import {storytellingPose} from './storytelling-pose.ts';
 import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 import type {ConsumeMove} from './held-entry.ts';
-import { OWN_LOOPS, OWN_ONCE, ownDrawing } from './own-drawings.ts';
+import { OWN_LOOPS, OWN_ONCE, ownDrawing, type OwnPlace } from './own-drawings.ts';
 // Body activities (ACTIVITIES-v1, Core `mars:pose_v1`) as a cosmetic, random-access renderer layer: hand goals
 // relative to each shoulder, whole-body layouts (sitting on the ground, lying on the back), procedural cycles for
 // exercise/dance ids, and small hand props. Pure function of (activity, base, prop, seconds, id): canonical
@@ -102,10 +102,12 @@ instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:s
   accompanist?: Accompanist | null; released?: number; priorAge?:number;
   /** #6486: a drawing made of keys, played in place of a pose (a drawing file's `keys`, or the activity's own). */
   keys?: KeyedDrawing };
+/** A hand in a key: its goal from the shoulder, a place on the body itself (#11059), or none. */
+type KeyHand = readonly [number, number, number] | OwnPlace | null;
 /** #6486: one key of a drawing file (`content/draws`): at a thousandth of the move's own length, each hand's goal from
  *  its shoulder in millimetres (as HandGoal; null leaves that arm, or both, to the base posture), the torso lean and
  *  the head pitch in milliradians, the hop in millimetres. */
-export type DrawKey = { at_permille: number; hands: readonly [readonly [number, number, number] | null, readonly [number, number, number] | null] | null; lean_mrad?: number; look_mrad?: number; hop_mm?: number;
+export type DrawKey = { at_permille: number; hands: readonly [KeyHand, KeyHand] | null; lean_mrad?: number; look_mrad?: number; hop_mm?: number;
   /** #10933: the side lean in milliradians (+ to the right), each foot's way out from the middle, and how far each hand closes. */
   side_mrad?: number; feet_mm?: number; curl_permille?: readonly [number, number] };
 /** A drawing made of keys over the move's own length (`us`, its phases); `loop` repeats it for as long as its record runs. */
@@ -141,6 +143,7 @@ export { PIANO_FADE };
 
 /** One hand goal relative to that arm's shoulder: [forward, outward (+ away from the body midline), up] metres. */
 export type HandGoal = readonly [number, number, number];
+export type OwnShare = Partial<Record<OwnPlace, number>>;
 export type ActivityFrame = {
   /** This frame owns a physical contact with another body, rather than merely an aimed look/gesture. */
   pairedContact?: boolean;
@@ -154,6 +157,9 @@ export type ActivityFrame = {
   /** #8364: 0–1, how far the reaching hand is at the point the world names (a take's thing, a put's rest: humans.ts). */
   reach?: number;
   hands: [HandGoal | null, HandGoal | null] | null;
+  /** #11059: [left, right]: how much of a hand's goal (of 1) is each place on the body itself, which humans.ts finds on its own
+   *  bones; `hands` has the rest. */
+  places?: [OwnShare | null, OwnShare | null];
   /** #8653: [left, right]: that hand's goal is only where it rests while the other does the work. When it holds a thing it
    *  keeps it where a carried thing is held instead (humans.ts). */
   rest?: [boolean, boolean];
@@ -201,7 +207,7 @@ export const WAVE_CLIP_HAND = 'left';
 export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' | undefined): ActivityFrame | null {
   if (!f || hand !== 'left' || !f.hands || (f.hands[0] && !f.rest?.[0]) || !f.hands[1]) return f;
   const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
-  return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}),
+  return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}), ...(f.places ? { places: swap(f.places) } : {}),
     ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}) };
 }
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
@@ -222,6 +228,8 @@ function singFrame(f: ActivityFrame, seconds: number, opts: FrameOpts): Activity
 
 export function gameArmBlend(g:RecordedGame,tick:number,dt:number):number{const unit=(v:number)=>S(Math.max(0,Math.min(1,v)));return g.releaseTick===undefined?unit((tick-(g.joinedAt??g.since??tick))*dt/1.2):(g.releaseFrom??1)*(1-unit((tick-g.releaseTick)*dt/1.2));}
 
+/** Where a hand is when both keys around a moment name a place on the body, for a body that has no such bone (mm). */
+const AHEAD = [200, 0, 0] as const;
 /** #6486: a drawing's keys at `since` seconds into its move: each value eased from one key to the next; before the first
  *  key it holds the first, after the last the last, unless it loops (the last eases back into the first). */
 function keyed(f: ActivityFrame, d: KeyedDrawing, since: number): ActivityFrame {
@@ -232,8 +240,17 @@ function keyed(f: ActivityFrame, d: KeyedDrawing, since: number): ActivityFrame 
   else if (i > 0) { a = ks[i - 1]; b = ks[i]; k = S((at - a.at_permille) / (b.at_permille - a.at_permille)); }
   else if (d.loop && ks.length > 1) { b = ks[0]; const span = b.at_permille + 1000 - a.at_permille, from = at >= a.at_permille ? at - a.at_permille : at + 1000 - a.at_permille; k = span > 0 ? S(from / span) : 0; }
   const mix = (p = 0, q = 0) => p + (q - p) * k;
-  const hand = (h: 0 | 1): HandGoal | null => { const p = a.hands?.[h], q = b.hands?.[h]; return p && q ? [mix(p[0], q[0]) / 1000, mix(p[1], q[1]) / 1000, mix(p[2], q[2]) / 1000] : null; };
+  const places: [OwnShare | null, OwnShare | null] = [null, null];
+  const hand = (h: 0 | 1): HandGoal | null => {
+    const p = a.hands?.[h], q = b.hands?.[h];
+    if (!p || !q) return null;
+    // #11059: a place on the body itself has a share and no numbers: between it and a key with numbers `hands` has those
+    for (const [w, s] of [[p, 1 - k], [q, k]] as const) if (typeof w === 'string') { const l = places[h] ??= {}; l[w] = (l[w] ?? 0) + s; }
+    const n = typeof p !== 'string' ? p : typeof q !== 'string' ? q : AHEAD, m = typeof q !== 'string' ? q : n;
+    return [mix(n[0], m[0]) / 1000, mix(n[1], m[1]) / 1000, mix(n[2], m[2]) / 1000];
+  };
   f.hands = a.hands && b.hands ? [hand(0), hand(1)] : null;
+  if (places[0] || places[1]) f.places = places;
   f.lean = mix(a.lean_mrad, b.lean_mrad) / 1000; f.look = mix(a.look_mrad, b.look_mrad) / 1000; f.hop = mix(a.hop_mm, b.hop_mm) / 1000;
   f.side = mix(a.side_mrad, b.side_mrad) / 1000; f.feetOut = mix(a.feet_mm, b.feet_mm) / 1000;
   if (ks.some((key) => key.curl_permille)) f.curl = [0, 1].map((h) => mix(a.curl_permille?.[h], b.curl_permille?.[h]) / 1000) as [number, number];
