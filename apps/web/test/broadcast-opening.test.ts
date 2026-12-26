@@ -107,3 +107,11 @@ test('the director is told who was there as the page opened, and not of who came
   const film = (ids: string[], from: number, to: number) => { for (let t = from; t < to; t += .1) b.sample(Object.fromEntries(ids.map((id, i) => [id, soul(i * 50, 5, 'idle')])) as never, Object.fromEntries(ids.map(id => [id, human])) as never, scene, 100 + tick++, .05, 16 / 9, t, .016); };
   film(['a', 'b'], 0, 12); assert.deepEqual(told.at(-1), ['a', 'b']); film(['a', 'b', 'c'], 12, 14); assert.deepEqual(told.at(-1), ['a', 'b']); film(['b', 'c'], 14, 15); assert.deepEqual(told.at(-1), ['b']);
 });
+
+test('by day, nobody awake: a sleeper at once and now and then; an awake Soul whose figure still loads is somebody awake (#11099)', async () => {
+  const far = [{ ...hall[0], p: [-170, 12, 30] as [number, number, number], target: [-200, 2, 0] as [number, number, number] }, { ...hall[0], id: 'god:barn', p: [-170, 12, 90] as [number, number, number], target: [-200, 2, 60] as [number, number, number] }];
+  const p = await page(['a', 'b'], () => ({ views: far, daylight: .8 }), 'sleep'), seen = filmed(p, 0, 120);
+  assert.ok(seen[0], seen.join()); assert.ok(seen.includes('') && seen.filter(Boolean).length >= 2, seen.join());
+  let late = new Set(['b']); const q = await page(['a', 'b'], () => ({ views: far, daylight: .8, undrawn: () => late }), 'sleep', { b: 'idle' });
+  assert.deepEqual(filmed(q, 0, 4), [''], 'not the sleeper: b is awake'); late = new Set(); filmed(q, 4, 11); assert.equal(q.inner.choice?.focus, 'b', 'b, once its figure is there');
+});
