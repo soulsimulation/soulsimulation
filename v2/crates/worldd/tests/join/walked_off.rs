@@ -176,6 +176,13 @@ fn an_act_done_on_the_knees_keeps_them_until_it_is_over() {
     let from = last_at(&run, body);
     a.act("eden:crawl", Some(body), thing("place", base()))
         .expect("crawls");
+    // A form with stages is answered before its last stage: up to 20 s for the rise that ends it.
+    for _ in 0..200 {
+        if told(&run, body).last().is_some_and(|(p, _)| p == "stand") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let (gone, all) = (flat(from, last_at(&run, body)), told(&run, body));
     println!("crawled {gone} µm: {all:?}");
     assert!(gone > 2_000_000);
