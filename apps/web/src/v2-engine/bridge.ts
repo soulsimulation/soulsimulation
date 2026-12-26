@@ -16,7 +16,7 @@ import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
-import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
+import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
@@ -30,6 +30,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
+import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { rowOnOutline } from '../gen-mesh/on-outline.ts';
@@ -1020,9 +1021,18 @@ export class V2Bridge {
         // #4932: whoever sits where the thing is driven from holds what it is steered by
         const declared = this.declaredSlot(thing, slot), high = seat.height;
         const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];
-        if (declared?.holds && row && !row[4]) seat.holds = from(declared.holds);
+        if (declared?.holds && row && !row[4]) {
+          seat.holds = from(declared.holds);
+          // #11076: and what is round there: its hands lie across it (hand-round.ts)
+          if (declared.rounds) { const round = (x: Round | null): Round | null => x && { at: from(x.at), along: [x.along[2], x.along[1], -x.along[0]], r: x.r / 1000 }; seat.rounds = [round(declared.rounds[0]), round(declared.rounds[1])]; }
+        }
         // #10414: and has its feet on the pedals, if the thing has any
         if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };
+        // #11068: and its hands on the two levers it is driven by, while it goes (levers.ts)
+        if (declared?.levers && row) {
+          const m = (at: readonly number[]) => [at[0] / 1000, at[1] / 1000, at[2] / 1000] as const, [a, b] = declared.levers;
+          seat.levers = { at: [[m(a[0]), m(a[1])], [m(b[0]), m(b[1])]], seat: [row[1] / 1000, (row[2] - high) / 1000, row[3] / 1000, (row[4] ?? 0) / 180_000 * Math.PI], ...(declared.thick ? { r: declared.thick / 1000 } : {}), thing: frame, pulls: (t) => goesAt(this.places.get(frame), t) };
+        }
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out); let went = false;

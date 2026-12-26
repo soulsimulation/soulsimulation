@@ -8,6 +8,7 @@
 // extrapolation), faces the way it moves (the old take's yaw: atan2(dz, dx)), and walks while it moves.
 
 import { heldAt, heldEntriesAt, instrumentOf, postureOf, type Held, type Seat } from './take-bodies.ts';
+import type { Levers, Pulls } from '../../../../mars/viewer/app/engine-view/levers.ts';
 import type { HeldSet, ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { GESTURES, LOOPS, SEATED_GESTURES, riseLand, consumeAt, glideOf, gestureHandAt, loopHandAt, moveHandAt, juggleAt, pointAimAt, gestureNow, pressAt, touchAt, otherTouchAt, takenAt, reachesAt, reachesCut, REACH, REACH_IN, REACH_HOLD, REACH_OUT, type Gesture, type SeatMove } from './take-gestures.ts';
 import { juggleBallsOut } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
@@ -636,7 +637,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
     let baseActivity: string | null | undefined;
     let activity = '', speedQ: number | null = -1, heading = b.heading, p: [number, number, number] = b.samples[0].p;
     let pressKey: string | undefined, pointKey: string | undefined, touchKey: string | undefined, otherKey: string | undefined, takenKey: string | undefined, reachKey: string | undefined, seatMoveKey: string | undefined, spanKey: string | undefined, gestureHand: 'left' | 'right' | null | undefined, loopHand: 'left' | 'right' | null | undefined, moveHand: 'left' | 'right' | null | undefined;
-    let steersKey: string | undefined, pedalsKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
+    let steersKey: string | undefined, pedalsKey: string | undefined, leversKey: string | undefined, juggleKey: string | undefined, onBeat: string | null | undefined, instrument: string | null | undefined;
     let heldSet: HeldSet | undefined;
     let consume: ConsumeMove | undefined;
     let seatH: number | null | undefined, prop: string | null | undefined, partner: string | null | undefined, hold: string | null | undefined, seatIn: string | null | undefined, inSlot: number | undefined;
@@ -748,12 +749,15 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
       // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
       // thing in a hand takes them from it, until that is over
-      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null;
-      const nextSteers = steers ? { at: steers, since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
+      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null, rounds = steers && seat!.rounds;
+      const nextSteers = steers ? { at: steers, ...(rounds ? { rounds } : {}), since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
       if (k < ticks && steersNow !== (steersKey ?? 'null')) { changes.push([k, b.entity, 'steersBy', nextSteers]); steersKey = steersNow; }
       // #10414: and its feet on the pedals, whatever its hands do: from when it sits there until it begins to get up
       const pedalled = pedalledBy(b, t), pedalsNow = JSON.stringify(pedalled);
       if (k < ticks && pedalsNow !== (pedalsKey ?? 'null')) { changes.push([k, b.entity, 'pedals', pedalled]); pedalsKey = pedalsNow; }
+      // #11068: or its hands on the levers it drives its thing by, while that goes
+      const pulled = nextProp || nextHeldSet?.entries.length ? null : leveredBy(b, t), leversNow = JSON.stringify(pulled);
+      if (k < ticks && leversNow !== (leversKey ?? 'null')) { changes.push([k, b.entity, 'levers', pulled]); leversKey = leversNow; }
       const climb = climbs.length ? climbAt(climbs, b.samples, t) : null;
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
@@ -848,6 +852,18 @@ function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): (NonNull
   if (m && t < m.land && m.kind !== 'rise') return null;
   if (m?.kind === 'rise' && m.cut === undefined && t < m.land) return { ...seat.pedals, since: 0, until: m.start };
   return { ...seat.pedals, since: m ? m.cut ?? m.land : 0 };
+}
+
+/** #11068: the levers of a body that sits where its thing is driven from by two, from when the thing sets out (levers.ts). A
+ *  move of its own with a hand (a wave), but for the one it steers its thing by, takes the hands off them until it is over, as
+ *  a stop does; `until`: they go off because it gets up. Pure. */
+function leveredBy(b: Pick<Body, 'samples' | 'seatMoves' | 'gestures'>, t: number): { at: Levers['at']; seat: Levers['seat']; pulls: Pulls; until?: number; r?: number } | null {
+  const seat = seatAt(b.samples, t), own = seat?.levers && !seat.ride && !seat.lie ? seat.levers : null, goes = own?.pulls(t); if (!own || !goes) return null;
+  const pulls = { ...goes };
+  for (const g of b.gestures ?? []) if (g.start <= t && g.target !== own.thing && g.start < (pulls.to ?? Infinity)) { if (g.end <= t) pulls.from = Math.max(pulls.from, g.end); else pulls.to = g.start; }
+  if (pulls.to !== undefined && pulls.to <= pulls.from) return null;
+  const m = seatMoveRec(b.seatMoves, t);
+  return { at: own.at, seat: own.seat, ...(own.r ? { r: own.r } : {}), pulls, ...(m?.kind === 'rise' && m.cut === undefined && t < m.land ? { until: m.start } : {}) };
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's

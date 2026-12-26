@@ -57,6 +57,8 @@ import {BODY_DRAW,mergeRigBody,setBodyMerged} from './body-merge.ts';
 import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
+import { closeRound, layRound } from './hand-round.ts';
+import type { Round } from './round-thing.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, palmToward, palmWay, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
 import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachDown, reachTurn, shoulderAt, SQUAT_HIP, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
 import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
@@ -98,6 +100,7 @@ const even=<T,>(x:T):T=>typeof x==='number'?Math.round(x*1e8)/1e8 as T:Array.isA
   :x&&Object.getPrototypeOf(x)===Object.prototype?Object.fromEntries(Object.entries(x).map(([k,y])=>[k,even(y)])) as T:x;
 
 type Hands = { left?: Vec3; right?: Vec3 };
+type Rounds = { left?: Round | null; right?: Round | null };
 /** #6912: a wave's samples (take-replay.ts `waveSamples`) with the newest one's missing age, or its missing length once it
  *  has ended, taken from the take's record of that wave (`gestureSpan`, world µs) at world µs `now`; else as they are. */
 export function gestureWaves(samples: readonly WaveSample[] | undefined, span: GestureSpan, now: number): readonly WaveSample[] | undefined {
@@ -248,6 +251,7 @@ type View = {
   gripSlot?: string;
   carryWeight?: number;
   pedals?: SampledHuman['pedals'];
+  rounds?: Rounds;
   /** Per leg: where its foot is trodden on (treadOf). */
   treads?: Tread[];
   stoop?: Stoop;
@@ -455,6 +459,8 @@ export type SampledHuman = {
   stoop?: Stoop;
   /** Engine hand points (take field `hands`): arms, posture and held items follow them as in the lab. */
   hands?: Hands;
+  /** #11076: the round thing each hand is on (world m), if it is on one. */
+  rounds?: Rounds;
   /** #10414: the tops of the pedals under its feet (world m), and how far the feet have come to them, 0–1. */
   pedals?: { left: readonly number[]; right: readonly number[]; weight: number };
   /** Activity an eat / serve overlay is layered on (take field `baseActivity`; 'sit' = seated). */
@@ -514,6 +520,8 @@ export type SampledHuman = {
   activityAge?: number;
   /** Immutable prior drawn context at the newest activity boundary, including any still-visible origin. */
   clipOrigin?: ClipOrigin;
+  /** #11068: its hands are on what it drives, which goes with the body. */
+  steered?: boolean;
   /** Recorded seat before departure, retained separately from the current (now absent) seat. */
   seatOrigin?: { height?: number; tick?: number; phase?: number; sample?: SampledHuman };
   /** #6871: the world's glide of a recorded sit or rise this body is in, or within ACT_BLEND past: where the world has
@@ -1301,7 +1309,7 @@ export class HumanViews {
       v.base = base;
       v.grip = f.grip;
       v.gripSlot = f.gripSlot;
-      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals;
+      v.carryWeight = f.carryWeight; v.stoop = f.stoop; v.pedals = f.pedals; v.rounds = f.rounds;
       v.on = f.on;
       v.frame = frameCtx(f.on, act, (id) => parts[id], this.climbs);
       v.holdLine = f.holdLine; v.holdTime = f.holdTime;
@@ -2061,6 +2069,7 @@ export class HumanViews {
       const armW=(i:number)=>cf&&cm?(armSide(v,i)===cm.hand?1:cm.stage==='wash'?cf.left:weight):wf?(armSide(v,i)==='left'?wf.left:1):transferOwns&&armSide(v,i)===v.transfer!.hand?tw!:actSide&&armSide(v,i)===actSide?actW!:weight;
       h.userData.wateringTilt=wf?.tilt??0;h.userData.wateringFlow=wf?.flow??0;h.userData.wateringYaw=wf?.yaw??0;
       const armBase=v.arms.some((_,i)=>armW(i)<1)?v.arms.flatMap((arm,i)=>[...(arm.shoulder?[arm.shoulder]:[]),arm.upper,arm.lower,arm.hand].map(o=>({o,w:armW(i)}))).map(({o,w})=>({o,w,q:o.quaternion.clone(),p:o.position.clone()})):[];
+      if (sitW > 0 && v.rounds) leanToHold(v, targets, sitW * (v.carryWeight ?? 1));
       const k = reachTo(v, targets, pz.rise > 0, BODY_MODEL.maxExtension, undefined, pa, v.carryWeight===undefined?1:HELD_REACH);
       v.arms.forEach((arm, i) => {
         if (!targets[i] && sitW > 0 && !seatHands) handOnThigh(v, i, sitW);
@@ -2069,6 +2078,14 @@ export class HumanViews {
       // not swing down between 30° and 63° in a fifth of a second; an idle gesture still fading out (folded arms at a
       // pick-up) keeps the free arm until it has gone: hung at the bend's rate, it dropped 0.11 m per 50 ms
       if (sitW <= 0) dangle(v, proneW > 0 ? Math.max(pz.bend * (1 - proneW), pr!.bend * proneW) : pz.bend, k, v.itemPose?.posture ? 0 : DANGLE_FROM, v.itemPose?.posture ? 1 - clamp01(v.variety ?? 0) : 1);
+      // #11076: a hand on a round thing lies across it, and its fingers close on it (below)
+      const rounds = v.arms.map((_, i) => targets[i] && k[i] > 0 && !v.itemPose && !v.handActuator && !cf ? v.rounds?.[armSide(v, i)] ?? null : null);
+      v.arms.forEach((arm, i) => {
+        if (!rounds[i]) return;
+        const bones = [arm.upper, arm.lower, arm.hand], was = bones.map((o) => o.quaternion.clone());
+        targets[i] = layRound(arm, rounds[i]!, BODY_MODEL.maxExtension, h, V().copy(_right).multiplyScalar(arm.side)) ?? targets[i];
+        if (k[i] < 1) { bones.forEach((o, j) => o.quaternion.slerp(was[j], 1 - k[i])); arm.upper.updateMatrixWorld(true); }
+      });
       v.arms.forEach((arm, i) => flat[i] > 0 && k[i] > 0 && flatHand(v, arm, targets[i]!, h.position.y, flat[i] * k[i], pa!.pole(arm, targets[i]!)));
       for(const b of armBase){b.o.quaternion.slerp(b.q,1-b.w);b.o.position.lerp(b.p,1-b.w);}if(armBase.length)h.updateMatrixWorld(true);
       // the drawn mug sits in the drawn hand: the planned pose moved by where the palm actually got to (an arm short of its
@@ -2077,7 +2094,8 @@ export class HumanViews {
         const base=new THREE.Vector3(p.base[0]+dx,p.base[1]+dy,p.base[2]+dz),axis=new THREE.Vector3(...p.axis);
         const q=new THREE.Quaternion().setFromUnitVectors(UP,axis).multiply(new THREE.Quaternion().setFromAxisAngle(UP,-cupYawAt(cm,cs)));
         h.userData.cupPose={item:cm.item,base,q,water:cf.water,outflow:cf.outflow,tilt:cf.tilt,atLips:cf.atLips,lips:cupPlan.marks.lips,rimNear:[p.rimNear[0]+dx,p.rimNear[1]+dy,p.rimNear[2]+dz],palm:[pm.x,pm.y,pm.z],target:p.palm,grip:cf.grip};}
-      closeHands(v, k.map((c, i) => armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]))));
+      closeHands(v, k.map((c, i) => rounds[i] ? 0 : armW(i)*(expression?.kind === 'planted-dance' ? 0 : c * (1 - flat[i]))));
+      v.arms.forEach((arm, i) => rounds[i] && closeRound(arm, rounds[i]!, armW(i) * k[i]));
     } else if (v.sleepPose && pr && v.dims && proneW > 0) {
       // Free contact expression is private to the current rig, never authoritative hands/grips.
       source = 'sleep';
@@ -2579,7 +2597,7 @@ export class HumanViews {
         try {
           for(let i=start;i>=0;i--){
             const source=sources[i],prior=sources[i+1];
-            const sample={...source.sample,id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,
+            const sample={...source.sample,...handsAlong(source.sample,v.cur.p,v.cur.yaw),id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,
               ...(origin&&prior?{clipOrigin:{age:prior.age,sample:prior.sample,drawn:origin}}:{})};
             if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
             evaluator.setFrame([sample],boundary-source.offset);talkAs(evaluator.views.get(h.name),v,boundary-source.offset);
@@ -3699,6 +3717,31 @@ function leanOver(v: View, bend: number, aside: number, down: number, leans: rea
   v.rig.holder.updateMatrixWorld(true);
 }
 
+/** #11076: how far whoever sits leans forward at most for what they hold there, rad. */
+const HOLD_LEAN = .7;
+/** #11076: whoever sits and holds something round beyond their arms (a bicycle's bar) leans forward from the hips as far as it
+ *  takes for both hands to be on it, by share `k`, the head kept up; within reach nobody leans. The legs stay. */
+function leanToHold(v: View, targets: readonly (THREE.Vector3 | null)[], k: number) {
+  const sp = v.spine; if (!sp || k <= 0) return;
+  const pivot = (sp.hips ?? sp.abdomen).getWorldPosition(V()), lens = v.arms.map(armLen); let bent = 0;
+  for (let n = 0; n < 6; n++) {
+    let by = 0;
+    v.arms.forEach((arm, i) => { const t = targets[i]; if (!t || !v.rounds![armSide(v, i)]) return;
+      const s = arm.upper.getWorldPosition(V()), to = V().copy(t).sub(s), far = to.length() - lens[i] * HOLD_REACH; if (far <= 0) return;
+      // how much nearer the shoulder comes for each radian: its way about the hips, along the line to the hand
+      const nearer = V().copy(_fwd).multiplyScalar(s.y - pivot.y).addScaledVector(UP, -V().copy(s).sub(pivot).dot(_fwd)).dot(to.normalize());
+      if (nearer > .05) by = Math.max(by, far / nearer); });
+    by = Math.min(by, HOLD_LEAN - bent); if (by < .002) break;
+    bendTorso(sp, by); bent += by;
+  }
+  if (!bent) return;
+  if (k < 1) bendTorso(sp, bent * (k - 1));
+  if (sp.head) turn(sp.head, V().crossVectors(UP, _fwd).normalize(), -bent * k * .8);
+  v.rig.holder.updateMatrixWorld(true);
+}
+/** #11076: how much of its length an arm that holds something round is stretched at most. */
+const HOLD_REACH = .93;
+
 /** #8856: a head that a lean has pitched by `pitch` and turned to the right by `turned` looks at the thing reached for, as far as a neck turns, by share `k`. */
 function lookAtReach(v: View, at: readonly [number, number, number], pitch: number, turned: number, k: number) {
   const head = v.spine?.head; if (!head) return;
@@ -4341,4 +4384,13 @@ function nearestOnSegment(a: THREE.Vector3, b: THREE.Vector3, q: THREE.Vector3, 
   const y = a.y + ab.y * t;
   if (y > maxY && Math.abs(ab.y) > 1e-6) t = clamp01(Math.min(t, (maxY - a.y) / ab.y));
   return a.clone().addScaledVector(ab, t);
+}
+
+/** #11068: hands on a thing that goes with the body (`rounds`, steered) are kept about the body while an earlier pose of it is drawn where it is now. */
+function handsAlong(s: SampledHuman, p: readonly number[], yaw: number): Partial<SampledHuman> {
+  if (!s.steered || !s.hands) return {};
+  const a = yaw - s.yaw, c = Math.cos(a), n = Math.sin(a), turn = (q: readonly number[]) => [c * q[0] - n * q[2], q[1], n * q[0] + c * q[2]] as [number, number, number];
+  const go = (q?: readonly number[]) => { if (!q) return undefined; const d = turn([q[0] - s.p[0], q[1] - s.p[1], q[2] - s.p[2]]); return [p[0] + d[0], p[1] + d[1], p[2] + d[2]] as [number, number, number]; };
+  const round = (r: any) => r && { ...r, at: go(r.at), along: turn(r.along) }, r = (s as any).rounds;
+  return { hands: { left: go(s.hands.left), right: go(s.hands.right) }, ...(r ? { rounds: { left: round(r.left), right: round(r.right) } } : {}) } as Partial<SampledHuman>;
 }
