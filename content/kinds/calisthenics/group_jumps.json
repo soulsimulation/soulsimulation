@@ -58,6 +58,8 @@
   },
   "text": {
     "card": "Group jumps for two to eight Souls; join or leave independently.",
+    "workout": "workout",
+    "hopping": "hopping",
     "exercise": "exercise",
     "group_jumps": "group jumps",
     "rules": "Offer group jumps to nearby standing Souls on the same floor. Invited Souls may accept and walk to their own places through ordinary movement admission. The starter jumps with the group. Each accepted member repeats jumps and may leave independently."
@@ -66,7 +68,10 @@
     "text": "card",
     "category": "exercise",
     "synonyms": [
-      "group_jumps"
+      "group_jumps",
+      "exercise",
+      "workout",
+      "hopping"
     ]
   }
 }

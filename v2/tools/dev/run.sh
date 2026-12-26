@@ -6,6 +6,7 @@
 #
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>] [--client <folder>]
 #   v2/tools/dev/run.sh --copy <template or export file> [--page] [--at <x,z>] [--port <n>] [--client <folder>]
+#   either with --plan: says what it would download and build, with sizes, and does nothing
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
@@ -43,6 +44,8 @@
 #           one the page has an older drawing of is not (docs/development.md, "Try an engine change"). One more program,
 #           the page's launcher, on port + 4, ends with the copy (copy-page.mjs, #9856).
 #   --at    with an export file, where Souls arrive (`<x>,<z>` in metres), in place of where the file has it.
+#   --plan  with the options of the run it is about: prints what that run would download and build on this machine, with
+#           sizes, and ends. It asks which kits are published and writes nothing. Exit 1: the run would stop, and why.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
 # The world page (apps/web, what soul.game draws) is here only for a copy (--page): on soul.game the launcher serves it, and locally
@@ -54,9 +57,11 @@
 # Soul stands in it until one joins: a client pairs against the directory (port + 1) and a test person approves, as
 # client/served/e2e/world.test.mjs does.
 #
-# What it needs: `caddy` and `node` on PATH (CADDY names another caddy). Its programs (release) and replica's WASM
-# package are this engine version's shared build (`engine-build.mjs`: built once per v2/ version on this machine, and
-# only when that version is new); in CI, what is missing it builds, as `tools/ci.sh` does (`cargo build`, into
+# What it needs: `node` and `git` on PATH. What else is missing it says before it begins, then fetches (`ready.mjs`,
+# #9473): `caddy`, when there is none on PATH new enough (CADDY names another), and the engine's programs, when a
+# published kit was built from the same v2/ and content/ and has them for this machine. Else they are built here. Its
+# programs (release) and replica's WASM package are this engine version's shared build (`engine-build.mjs`: once per
+# version on this machine); in CI, what is missing it builds, as `tools/ci.sh` does (`cargo build`, into
 # target/debug, and target/wasm-load/pkg). The page is this checkout's: built (`vite build`) at a start when what it is
 # built from changed since its last build, else reused (`page-reuse.mjs`, #8388).
 # Prebuilt instead: V2_BIN names the folder holding worldd, gatewayd, directoryd, testworld and assets-check (the
@@ -64,13 +69,14 @@
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
-PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= PAGE= EXPORT= AT= GIVEN= WORLD=dev
+PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= PAGE= PLAN= EXPORT= AT= GIVEN= WORLD=dev
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT=$2; shift 2 ;;
     --copy) [ "$#" -gt 1 ] || { echo "run.sh: --copy needs a template's name or a world's export file" >&2; exit 2; }; COPY=$2; shift 2 ;;
     --page) PAGE=1; shift ;;
+    --plan) PLAN=1; shift ;;
     --at) [[ "${2:-}" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "run.sh: --at needs <x>,<z> in metres" >&2; exit 2; }; AT=$2; shift 2 ;;
     --dir) GIVEN+=" $1" DIR=$2; shift 2 ;;
     --host) GIVEN+=" $1" HOST=$2; shift 2 ;;
@@ -78,16 +84,21 @@ while [ $# -gt 0 ]; do
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,52p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,49p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65532 ] || die "--port is a number from 1024 to 65532"
 [ -z "$PAGE" ] || [ -n "$COPY" ] || die "--page goes with --copy"
 [ -z "$PAGE" ] || [ "$PORT" -le 65500 ] || die "--port is at most 65500 with --page"
-CADDY=${CADDY:-caddy}
-command -v "$CADDY" > /dev/null || die "caddy is not on PATH (CADDY names another)"
-command -v node > /dev/null || die "node is not on PATH"
+command -v node > /dev/null || die "node is not on PATH: 22.18 or newer is needed (https://nodejs.org)"
+node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' || die "node $(node --version) is too old: 22.18 or newer is needed"
+# What this run lacks, said and then fetched (ready.mjs). An outside front door serves a client of its own.
+ready() {
+  [ -z "$PAGE" ] || set -- "$@" --page
+  [ -z "$CLIENT" ] && [ -z "${V2_PUBLIC_URL:-}" ] || set -- "$@" --no-client
+  node "$V2/tools/dev/ready.mjs" "$@"
+}
 # How the run starts a program (RUN): with the shell's environment, or for a copy with an empty one, so no store,
 # backup, sign-in or model key set in the shell reaches it, its id written in the copy's folder before it begins.
 RUN=(env)
@@ -103,6 +114,7 @@ if [ -n "$COPY" ]; then
   [ -z "$GIVEN" ] || die "--copy makes its own folder and world on this machine only: leave out$GIVEN"
   [ -z "${V2_PUBLIC_URL:-}" ] || die "a copy has no public address: unset V2_PUBLIC_URL"
   FACTS=$TEMPLATE/facts.json
+  [ -z "$PLAN" ] || { ready --plan; exit; }
   # A world's sockets have at most 104 bytes for their path (macOS), the Soul's among them.
   T=${TMPDIR:-/tmp} T=${T%/}
   [ ${#T} -le 50 ] || T=/tmp
@@ -112,8 +124,6 @@ if [ -n "$COPY" ]; then
   trap 'exit 0' INT TERM HUP
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
-  # The drawn page first: what it lacks is said before the engine is built.
-  [ -z "$PAGE" ] || node "$V2/tools/dev/copy-page.mjs" build "$DIR" || exit 1
   if [ -n "$EXPORT" ]; then
     node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"
     FACTS=$DIR/facts.json AT=${AT:-$(cat "$DIR/at")}
@@ -125,6 +135,11 @@ elif [ -n "$AT" ]; then
   die "--at goes with --copy and an export file"
 fi
 AT=${AT:-0,0}
+[ -z "$PLAN" ] || { ready --plan; exit; }
+READY=$(ready) || exit 1
+CADDY=$(sed -n 's/^CADDY=//p' <<< "$READY")
+# The drawn page first: what it lacks is said before the engine is built.
+[ -z "$PAGE" ] || node "$V2/tools/dev/copy-page.mjs" build "$DIR" || exit 1
 mkdir -p "$DIR/logs"
 DIR=$(cd "$DIR" && pwd)
 BASE=http://$HOST:$PORT

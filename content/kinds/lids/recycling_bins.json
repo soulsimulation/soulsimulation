@@ -443,9 +443,13 @@
     }
   },
   "text": {
-    "card": "Three recycling bins: lift their lids to put rubbish in, then let them down."
+    "card": "Three recycling bins: lift their lids to put rubbish in, then let them down.",
+    "trash": "trash",
+    "rubbish": "rubbish",
+    "garbage_bin": "garbage bin",
+    "waste": "waste"
   },
   "card": {
-    "text": "card"
+    "text": "card", "synonyms": ["trash", "rubbish", "garbage_bin", "waste"]
   }
 }

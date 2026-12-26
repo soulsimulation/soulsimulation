@@ -4,6 +4,8 @@ use super::*;
 use crate::ground::Piece;
 use replica::ids::{Id, Scope};
 
+mod roads;
+
 const M: i64 = 1_000_000;
 
 fn solid(x: i64, z: i64, hx: i64, hz: i64) -> Solid {
@@ -57,6 +59,7 @@ fn yard(x: i64, walls: &[Solid]) -> Ground {
         near: Vec::new(),
         about: Vec::new(),
         from: None,
+        roads: Arc::default(),
     }
 }
 
@@ -283,6 +286,34 @@ fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
     assert!(len([near[0] - 10 * M, near[1] - 5 * M]) < 3 * M, "{near:?}");
 }
 
+/// A point close before a wall, as where a road ends at the foot of a jetty, is ground, and wide enough for a round as wide
+/// as the car; the car has room there in no heading. That is known before any way there is looked for, and the place
+/// named is come to. A point it has room at in one heading, and one with no room anywhere near, are for the search.
+#[test]
+fn a_point_with_no_room_for_it_is_known_before_a_way_is_looked_for() {
+    let stands = |ground: &Ground, to: Xz| {
+        let mut s = Stand::new(ground.clone(), car(), to);
+        (0..1_000).find_map(|_| s.go(8)).expect("it ends")
+    };
+    let wall = yard(60, &[solid(52 * M, 0, M, 15 * M)]);
+    let to = [49_800_000, 0];
+    let mut s = Seek::new(wall.clone(), car(), at(0, 0, 90_000), to);
+    let found = (0..10_000).find_map(|_| s.go(16)).expect("it ends");
+    println!("driven: {} poses asked in vain, {found:?}", s.asked());
+    assert!(!matches!(found, Found::Way(_)), "{found:?}");
+    let near = stands(&wall, to).expect("another place");
+    assert!(len([near[0] - to[0], near[1] - to[1]]) < 4 * M, "{near:?}");
+    assert!(near.iter().all(|v| v % 100_000 == 0), "as it is said");
+    let way = seek(&wall, &car(), at(0, 0, 90_000), near);
+    assert!(matches!(way, Found::Way(_)), "{way:?}");
+    // In the open; in a bay as wide as it needs; and in the middle of a block.
+    let sides = [-1, 1].map(|k| solid(45 * M, k * 6_400_000, 6 * M, 4 * M));
+    assert_eq!(stands(&wall, [20 * M, 0]), None);
+    assert_eq!(stands(&yard(60, &sides), [45 * M, 0]), None);
+    let block = yard(60, &[solid(40 * M, 0, 12 * M, 12 * M)]);
+    assert_eq!(stands(&block, [40 * M, 0]), None);
+}
+
 /// Shut in on wide ground, and a way round a wall. No slice reads more of the ground than its share, so what else is asked
 /// has its turn, and where slices end changes nothing of what is found.
 #[test]
@@ -381,6 +412,7 @@ fn it_drives_off_out_of_its_own_cut_in_the_walkers_ground() {
             near: vec![wall],
             about: Vec::new(),
             from: Some(([0, 0], make.reach() + M)),
+            roads: Arc::default(),
         };
         for to in [[0, 12 * M], [0, -12 * M], [12 * M, 0], [-12 * M, 0]] {
             let Found::Way(way) = seek(&ground, &make, at(0, 0, 0), to) else {
@@ -789,6 +821,7 @@ fn cut_square(far: i64, walls: &[Solid], tops: Option<Terrain>) -> Ground {
         near: Vec::new(),
         about: Vec::new(),
         from: None,
+        roads: Arc::default(),
     }
 }
 
@@ -1115,6 +1148,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
     let of = |name: &str, n: u64| std::env::var(name).map_or(n, |n| n.parse().expect("a number"));
     let mut count: std::collections::BTreeMap<(&str, &str), usize> = Default::default();
     let (mut quick, mut slow, mut longest) = (0, 0, 0);
+    let mut rooms = 0;
     // Of the ways that both find: how long they are in all, mm, and the most one is longer now, in hundredths.
     let (mut long, mut more) = ([0, 0], 0);
     // `PARKED`: only the yards it stands in with its own boxes cut out of the ground and others beside them, or none.
@@ -1151,7 +1185,15 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
                 Found::Way(_) => "a way",
                 Found::None(_) => "no way",
                 Found::Unsure(_) => "none in time",
+                Found::Full(_) => "no room there",
             };
+            // Where either comes to, it has room: that is never told to have none.
+            if matches!(new, Found::Way(_)) || matches!(old, Found::Way(_)) {
+                let mut s = Stand::new(ground.clone(), make.clone(), to);
+                let full = (0..1_000).find_map(|_| s.go(8)).expect("it ends");
+                assert_eq!(full, None, "{to:?} has room");
+                rooms += 1;
+            }
             let goes = |f: &Found| match f {
                 Found::Way(w) => {
                     let w = w.windows(2);
@@ -1188,6 +1230,7 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
         "driven: before and now {count:?}; {slow} us before, {quick} us now, the longest {longest} us; the ways both find are {} mm in all before and {} now, one at most {more} per cent longer",
         long[0], long[1]
     );
+    println!("driven: a way there was found {rooms} times, and it had room there each time");
 }
 
 /// Where the car of the served test (`v2/crates/worldd/tests/driven.rs`) stood when it was stopped on its first way, how it

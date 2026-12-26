@@ -70,11 +70,11 @@ export const realismMacro = (x: number, z: number) => edenNoise(x * 0.045, z * 0
 export const coverPalette = (palette: string | undefined) => !!PALETTE[palette ?? 'grass'];
 
 /** The world's cover index: its palette, blocked ground and areas by 32 m cell. `blocked` is the scatters' own test. */
-export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCell: number): CoverIndex {
+export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCell: number, all: Iterable<Entity> = model.entities.values()): CoverIndex {
   const palette = (model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass';
   const areas = new Map<string, Area[]>();
   const world = model.ground().extent, put = (a: Area) => eachCell(a.bb, AREA_CELL, world, (gx, gz) => { const k = `${gx},${gz}`; const l = areas.get(k); if (l) l.push(a); else areas.set(k, [a]); });
-  for (const e of model.entities.values()) {
+  for (const e of all) {
     const poly = coverOutline(e); if (!poly) continue;
     const def = model.resolvedDef(e.def); if (!def) continue;
     const kind = areaKind(e, def, coverOf(e)); if (!kind) continue;

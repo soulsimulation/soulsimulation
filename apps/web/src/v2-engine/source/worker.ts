@@ -30,6 +30,7 @@ import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
+import { drop } from './unread.ts';
 import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
@@ -127,7 +128,7 @@ async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uin
   const res = await fetch(url, { cache, ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
   if (res.status === 404) await notThere?.(res);
-  if (!res.ok) return null;
+  if (!res.ok) { drop(res); return null; }
   if (!head || !res.body) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader(), came: Uint8Array[] = [];
   let size = 0, looked = false;
@@ -413,6 +414,7 @@ async function run(stream: URL) {
   const ground = land = new FarGround({
     file: async (hash) => {
       const res = await fetch(new URL(`g/${active}/f/${hash}`, stream), { signal: AbortSignal.timeout(GROUND_MS) });
+      if (!res.ok) drop(res);
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`refused (${res.status})`);
       return new Uint8Array(await res.arrayBuffer());
@@ -914,7 +916,7 @@ async function run(stream: URL) {
       try {
         const res = await fetch(new URL('pointer', stream), { cache: 'no-store', signal: AbortSignal.timeout(READ_MS) });
         no = !res.ok && res.status !== 404;
-        if (res.ok) b = new Uint8Array(await res.arrayBuffer());
+        if (res.ok) b = new Uint8Array(await res.arrayBuffer()); else drop(res);
       } catch (e) { failed = e; no = true; }
       answered = Date.now();
       while (busy) await new Promise<void>((go) => { waiting = go; });

@@ -6,6 +6,7 @@
 //! - **Who:** the world's one creator, and nobody else (`edit.not-the-creator`).
 //! - **Marks:** an owner or access mark (`who_may::F_OWNER`, `F_ACCESS`, #3700) reads as one (`edit.owner-malformed`),
 //!   and a tint (`tint::F_TINT`, 0.134 R4) as rows of a part and a colour (`edit.tint-malformed`).
+//! - **Roads:** how a way is driven (`road::F_ROAD`, #4932) reads as that (`edit.road-malformed`).
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
 //!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
 //!   ground may lie anywhere on it (#10541).
@@ -870,6 +871,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     if let Err(why) = crate::tint::check(*f, v) {
                         return refuse(here, "edit.tint-malformed", why);
                     }
+                    if let Err(why) = crate::road::check(*f, v) {
+                        return refuse(here, "edit.road-malformed", why);
+                    }
                     let itself = || reach::DRAWN.iter().any(|f| initial_fields.contains_key(f));
                     let laid = laid(*f, k, Some(*parent), &itself);
                     if let Err(why) = reach::check(*f, v, laid).and(reach::points(*f, None, v)) {
@@ -945,6 +949,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 if let Err(why) = crate::tint::check(*field, to) {
                     return refuse(here, "edit.tint-malformed", why);
+                }
+                if let Err(why) = crate::road::check(*field, to) {
+                    return refuse(here, "edit.road-malformed", why);
                 }
                 let laid = laid(*field, &k, parent, &|| drawn(*node));
                 if let Err(why) = reach::check(*field, to, laid) {
@@ -1059,6 +1066,9 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 if let Err(why) = crate::tint::check(*field, &to) {
                     return refuse(here, "edit.tint-malformed", why);
                 }
+                if let Err(why) = crate::road::check(*field, &to) {
+                    return refuse(here, "edit.road-malformed", why);
+                }
                 let laid = laid(*field, &k, parent, &|| drawn(*node));
                 if let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid) {
                     return refuse(here, reach::TOO_LARGE, why);
@@ -1109,6 +1119,13 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                         here,
                         "edit.tint-malformed",
                         "a tint's rows are [part, rgb], never a link's",
+                    );
+                }
+                if *field == crate::road::F_ROAD {
+                    return refuse(
+                        here,
+                        "edit.road-malformed",
+                        "how a road is driven is set whole, never a link's row",
                     );
                 }
                 if *field == crate::arrival::F_ARRIVAL {

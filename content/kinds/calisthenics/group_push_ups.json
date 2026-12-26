@@ -59,6 +59,8 @@
   },
   "text": {
     "card": "Group push-ups for two to eight Souls; join or leave independently.",
+    "workout": "workout",
+    "press_ups": "press-ups",
     "exercise": "exercise",
     "group_push_ups": "push-ups",
     "rules": "Offer group push-ups to nearby standing Souls on the same floor. Invited Souls may accept and walk to their own places through ordinary movement admission. The starter exercises with the group. Each accepted member repeats push-ups and may leave independently."
@@ -67,7 +69,10 @@
     "text": "card",
     "category": "exercise",
     "synonyms": [
-      "group_push_ups"
+      "group_push_ups",
+      "exercise",
+      "workout",
+      "press_ups"
     ]
   }
 }
