@@ -47,3 +47,11 @@ test('#10979: a page opens on one of two settlements, never the ground between; 
   assert.deepEqual(one.arrivalBox(), one.viewBounds());
   two.dispose(); one.dispose();
 });
+
+test('new ground under a town that is still filling in draws again only what stands there already (#10979)', async () => {
+  const layer = await layerWith([{ id: 'here', p: [0, 0], boxes: [] }, { id: 'later', p: [20, 0], boxes: [] }]), l = layer as unknown as { filling: boolean; drawn: Map<string, unknown>; draw(e: { id: string }): void; settle(tiles: Set<string>): void };
+  const drew: string[] = [], had = l.drawn; l.drawn = new Map([['here', {}]]); l.draw = (e) => { drew.push(e.id); };
+  l.filling = true; l.settle(new Set(['0,0'])); assert.deepEqual(drew.splice(0), ['here'], 'the fill draws the rest, in its slices');
+  l.filling = false; l.settle(new Set(['0,0'])); assert.deepEqual(drew, ['here', 'later']);
+  l.drawn = had; layer.dispose();
+});
