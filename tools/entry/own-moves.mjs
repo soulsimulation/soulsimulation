@@ -110,7 +110,7 @@ function drawingWrong(p, m, us) {
   if (touch) {
     const [, from, to] = touch, start = m.phases.start_up_us, said = d.keys[from].at_permille;
     if (m.effector !== 'hand') return `${p}.keys.${from}.hands: a movement to a point reaches with the hand: "effector": "hand"`;
-    if (d.loop === true) return `${p}.loop: a movement to a point goes there once; what repeats it is the step`;
+    if (d.loop === true) return `${p}.loop: a movement to a point goes there once; write the step again for each time`;
     if (from === 0 || to + 1 === d.keys.length) return `${p}.keys: the hand comes to the point from a key before it and goes on to one after it`;
     if (Math.abs(said * us - start * 1000) * 2 > us) return `${p}.keys.${from}.at_permille: the hand is at the point when start_up_us ends, at ${Math.floor((start * 2000 + us) / (us * 2))}, not at ${said}`;
   }
@@ -134,16 +134,20 @@ export function nearest(n, own) {
   return [...new Set([...own, ...RULES.common])].map(x => [apart(cut, x), x]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, 3).map(x => x[1]);
 }
 
-/** Every place of an entry that names a movement, in the order the world asks them: `[path, name, step or role, is a role]`. */
+/** Every place of an entry that names a movement, in the order the world asks them: `[path, name, step or role, is a role,
+ *  what the act takes]`. */
 function* namings(entry) {
   for (const f of keysOf(entry.forms)) {
     const form = entry.forms[f];
     if (!isObj(form)) continue;
     const parts = [[`forms.${f}`, form.steps], ...(Array.isArray(form.stages) ? form.stages : []).map((s, i) => [`forms.${f}.stages.${i}`, s?.steps])];
-    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}`, s.move, s, false];
+    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}`, s.move, s, false, form.takes];
   }
   for (const r of keysOf(entry.roles)) if (isObj(entry.roles[r]) && entry.roles[r].move !== undefined) yield [`roles.${r}`, entry.roles[r].move, entry.roles[r], true];
 }
+
+/** Whether a step's `at` is a place of the kind's own thing (#11060): a name, or an argument that chooses among them. */
+const ownPlace = (at, takes) => !isObj(at) || at.arg === undefined || (typeof at.arg === 'string' && isObj(takes) && Object.hasOwn(takes, at.arg) && ['part', 'field'].includes(takes[at.arg]?.type));
 
 /** What is wrong with an entry's own movements and with every movement it names, the first thing as `path: why`, or null. */
 export function ownMovesWrong(entry) {
@@ -152,7 +156,7 @@ export function ownMovesWrong(entry) {
   if (table !== undefined && !(isObj(table) && keysOf(table).length >= 1 && keysOf(table).length <= L.moves)) return `moves: a table of 1 to ${L.moves} movements`;
   if (table !== undefined && typeof entry.kind === 'string' && [...entry.kind].length > L.kind) return `kind: a kind with movements of its own has a name of at most ${L.kind} letters`;
   for (const n of keysOf(table)) { const why = movementWrong(n, table[n]); if (why) return why; }
-  for (const [p, n, s, role] of namings(entry)) {
+  for (const [p, n, s, role, takes] of namings(entry)) {
     if (typeof n !== 'string') return `${p}.move: names a movement`;
     if (n.includes(':')) {
       if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${p}.move: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;
@@ -166,6 +170,9 @@ export function ownMovesWrong(entry) {
     if (role) continue;
     if (s.step !== 'move') return `${p}.move: only a move step is made with a movement of a world's own`;
     if (goes && s.at === undefined) return `${p}.at: this movement goes to a point of the thing: name it`;
+    // A repeated step is one long record, over which the page lays the keys once: the hand would miss the contact.
+    if (goes && s.for_s !== undefined) return `${p}.for_s: a movement to a point goes there once; write the step again for each time`;
+    if (goes && !ownPlace(s.at, takes)) return `${p}.at: this movement goes to a point of the kind's own thing: name one, or take an argument of type part or field`;
     if (s.at !== undefined && !goes) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, say "point" in its keys, or make a common one there (touch, press, stroke)`;
   }
   return null;

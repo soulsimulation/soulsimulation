@@ -1701,11 +1701,13 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   to each other, for one hand, `"point"` in place of its numbers: `"hands": [null, "point"]`. The step names the point, as
   for a common move: `{"step": "move", "move": "ring_wide", "at": "rim"}`; one that names none is refused, and so is a role.
   The first such key is the contact, at the end of `start_up_us`; the hand comes to it from the key before, rests on the
-  point until the last such key and goes on to the key after. `effector` is `hand`, without `loop`. As for a
-  common move, the Soul first walks up to the thing; the world measures to the point or to the thing's nearest side,
-  whichever is nearer, and farther than `reach_mm` is refused `out-of-reach`. So keep the point at a height an arm comes
-  to: at the foot of a tall thing the hand only reaches toward it. Only a point of the kind's own
-  thing: another kind cannot use such a movement by its full name.
+  point until the last such key and goes on to the key after. `effector` is `hand`, without `loop`, and the step has
+  no `for_s`: write the step again for each time. The point's `role` is `contact`, or it rides on a moving part: at
+  any other place the act is done and no hand is drawn going there. An argument may choose the point when its type is
+  `part` or `field`. As for a common move, the Soul first walks up to the thing; the world measures to the point or to
+  the thing's nearest side, whichever is nearer, and farther than `reach_mm` is refused `out-of-reach`. So keep the
+  point at a height an arm comes to: at the foot of a tall thing the hand only reaches toward it. Only a point of the
+  kind's own thing: another kind cannot use such a movement by its full name.
 - **What it draws, it claims:** `manipulator` for a hand, `gaze` for `look_mrad`, `locomotion` for the lean, the hop, the
   side lean and the feet, all three for a clip. One hand drawn is made with that hand when it holds nothing, else with
   the other; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with
