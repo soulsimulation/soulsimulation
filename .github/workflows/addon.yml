@@ -58,5 +58,6 @@ jobs:
       - name: 'Step 2: two throwaway worlds, with it and without it'
         working-directory: v2
         run: |
-          cargo test -p worldd --test heard_sky --locked --no-fail-fast -- --nocapture handed_in own_rule
+          cargo test -p worldd --test heard_sky --locked -- --nocapture handed_in | tee "$RUNNER_TEMP/said"
+          grep "days in a world with" "$RUNNER_TEMP/said" >> "$GITHUB_STEP_SUMMARY"
           echo "Steps 1 and 2 hold. Next an agent reads every line of it (develop guide addon), and then a maintainer decides. This is no permission to run anywhere." >> "$GITHUB_STEP_SUMMARY"

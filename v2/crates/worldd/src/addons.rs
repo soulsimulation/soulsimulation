@@ -329,8 +329,8 @@ pub struct Tried {
     module: Loaded,
     /// The most steps it took for one of them.
     steps: u64,
-    /// How many days its folder's own test names ([`check`]).
-    days: usize,
+    /// The days its folder's own test names ([`check`]).
+    pub days: Vec<i64>,
 }
 
 /// Days asked before a rule is taken: a year from 1 Jan 2027.
@@ -358,7 +358,7 @@ impl Tried {
             self.named.name.as_str(),
             self.bytes.len(),
             self.steps,
-            self.days
+            self.days.len()
         )
     }
 }
@@ -382,7 +382,7 @@ fn checked(path: &Path) -> R<Tried> {
         named: Named { name, module },
         bytes,
         steps: 0,
-        days: 0,
+        days: Vec::new(),
     };
     for day in TRIED {
         let (_, steps) = (tried.answer(day, 1))
@@ -425,8 +425,8 @@ pub fn check(dir: &Path) -> R<Tried> {
                 "days.json: {on} is {want}, and the rule answers {got}"
             ));
         }
+        tried.days.push(day);
     }
-    tried.days = days.len();
     Ok(tried)
 }
 

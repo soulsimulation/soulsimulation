@@ -2,14 +2,14 @@
 //! own test holds, and in two throwaway worlds, one with it and one without, it does nothing while it is off and gives
 //! the weather it answers, and changes nothing else, while it is on.
 
-use super::own_rule::{asks, folder, kept, ran};
+use super::own_rule::{asks, folder, kept, ran_under};
 use super::rule_module::{ANSWERS, module};
 use super::*;
 use std::path::Path;
 use std::time::Instant;
 use worldd::addons::check;
 
-/// Three days, in the world's seconds.
+/// How many days each world runs.
 const DAYS: i64 = 3;
 const KINDS: [&str; 6] = ["clear", "cloudy", "rain", "wind", "fog", "storm"];
 
@@ -43,22 +43,27 @@ fn each_add_on_does_nothing_while_off_and_only_its_weather_while_on() {
         let name = rule.named.name.as_str().to_owned();
         let home = folder(&format!("handed-in-{name}"));
         let named = kept(&home, &name, &rule.bytes);
+        // From the first day its own test names on which it has an answer, for one may be for the summer alone.
+        let seed = sky().seed;
+        let answers = |day: &&i64| rule.answer(**day, seed).unwrap().0.is_some();
+        let first = *(rule.days.iter().find(answers)).unwrap_or(&rule.days[0]);
         let run = |start| {
             let began = Instant::now();
-            (ran(Vec::new(), start, DAYS * 86_400), began.elapsed())
+            let log = ran_under(sky_from(first), Vec::new(), start, DAYS * 86_400);
+            (log, began.elapsed())
         };
 
         // Off, on a server that runs add-ons and with its module in the world's folder: the same world, byte for byte.
-        let (without, took_without) = run(None);
-        assert!(run(asks(&home, None)).0 == without, "{name}: off");
+        let (without, took_first) = run(None);
+        let (off, took_off) = run(asks(&home, None));
+        assert!(off == without, "{name}: off");
 
         let (with, took) = run(asks(&home, Some(Some(&named))));
-        println!("{DAYS} days with {name}: {took:?}, without: {took_without:?}");
+        let took_off = took_off.min(took_first);
+        println!("{DAYS} days in a world with {name}: {took:?}, without it: {took_off:?}");
         assert_eq!(others(&with), others(&without), "{name}: only the weather");
-        let sky = sky();
-        let first = sky.cal.local(0).unwrap().div_euclid(DAY_US);
         for day in 0..DAYS {
-            let (kinds, _) = rule.answer(first + day, sky.seed).unwrap();
+            let (kinds, _) = rule.answer(first + day, seed).unwrap();
             for (slot, kind) in kinds.iter().flatten().enumerate() {
                 let at = (day * 24 + slot as i64 * 2) * HOUR;
                 let want = format!("souls:{}", KINDS[usize::from(*kind)]);
