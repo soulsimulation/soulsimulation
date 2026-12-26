@@ -113,7 +113,7 @@ child process and answered as `geometry.floors` rows the creator may copy into a
 `GET /v2/uploads` lists the world's uploads, each with its `use`: `now` when a kind names it, `past` when only the
 world's recorded past does, `maybe` for a picture no kind names (a frame, a mural or a screen may show it by its address,
 which is not looked up), else `unused` (`unknown` until the world has said). A file the past needs (`upload.in-past`) and
-such a picture (`upload.maybe-used`) are removed only when the creator says so (`{"anyway": true}`). What only the past
+such a picture (`upload.maybe-used`) are removed only when the request says so (`{"anyway": true}`). What only the past
 needs takes no room of the world's 200 files. One that is gone comes back, under the same hash, when the same file is
 uploaded again.
 
