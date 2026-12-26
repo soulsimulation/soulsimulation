@@ -57,6 +57,8 @@ fn main() {
         Some("seed") => std::process::exit(serve::seed(&args)),
         // Where a world's joining Souls arrive: a place its facts name.
         Some("arrival") => std::process::exit(serve::set_arrival(&args)),
+        // How fast a walk, a jog and a run go in a world (#8641).
+        Some("pace") => std::process::exit(worldd::paces::run(&args)),
         // A running world's entries brought up to a release's (`entries_upgrade`), by the release's move.
         Some("entries") => std::process::exit(entries_upgrade::run(&args)),
         // One person's words taken out of what a stopped world serves (W7, #2826).

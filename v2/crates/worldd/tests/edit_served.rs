@@ -14542,6 +14542,8 @@ fn a_frame_turned_as_the_bay_is_not_raised_into_a_slot_that_declares_a_quarter_t
 
 #[path = "edit_served/outline_slots.rs"]
 mod outline_slots;
+#[path = "edit_served/paces.rs"]
+mod paces;
 
 /// Where a deck bay's beam carriers stand along the beam as the bay is built, mm from the bay's middle: beyond the
 /// beam's ends, outside the frames and clear of the frames' holders (#6940). A holder stands beside its frame's edge,

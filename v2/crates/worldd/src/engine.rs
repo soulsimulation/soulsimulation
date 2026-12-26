@@ -15612,6 +15612,19 @@ impl Engine {
         loaded.then_some(a)
     }
 
+    /// Tells the bodies which of them carry a load with their crew (#8641): their walks keep the engine's own pace
+    /// ([`Bodies::pace`]), which is what [`CREW_PACE`] and the room a carry asks for are reckoned for. Before every walk
+    /// a tick starts. A world that goes at the engine's own paces is told nothing: there it makes no difference.
+    pub(crate) fn tell_laden(&self, b: &mut Bodies) {
+        if *b.paces() == sim::gaits::Paces::default() {
+            return;
+        }
+        let members = (self.activities.memberships()).flat_map(|(.., m)| m.iter().map(|m| m.body));
+        b.laden = members
+            .filter(|m| self.loaded_crew(*m).is_some())
+            .collect();
+    }
+
     /// #7773: what an intent of `body` (`verb` at `target`) is refused while it holds a part or a load with no claims,
     /// a restart having not given them back: nothing else would stop its walk or its hands, and the part would stand
     /// held by nobody. The crew's own verbs at it, a decline, any `activity:leave` and speech are taken, as

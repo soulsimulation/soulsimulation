@@ -58,11 +58,13 @@ const MOVED_ON: i64 = 200_000;
 /// A walk after a leader stops once its follower, beside it, is this near it on its floor, µm, and the follower takes
 /// its place up again by its skill. Its skill closes only from within `skills::close::LET_GO`; this is inside that by
 /// what a walking leader gains in the ticks between the walk's stop and the skill's first step (three ticks at a
-/// walk's pace, 0.2 m, and as much again).
-const BACK_IN: i64 = skills::close::LET_GO - 300_000;
+/// walk's pace, 0.2 m, and as much again): more in a world whose walk is faster (#8641), less where it is slower.
+fn back_in(b: &Bodies) -> i64 {
+    skills::close::LET_GO - 300_000 * b.paces().walk() / crate::bodies::WALK
+}
 
-/// The gait of a walk after a leader on the follower's own floor: faster than the leader walks, so each walk ends
-/// nearer it than the last.
+/// The gait of a walk after a leader on the follower's own floor: faster than the leader walks (in every world,
+/// `sim::gaits::JOG_OVER`), so each walk ends nearer it than the last.
 const AFTER: &str = sim::gaits::JOG.name;
 
 /// How much farther apart than two bodies of today's size `follower` and `leader` stand at their nearest, µm: a
@@ -210,7 +212,7 @@ impl Walks {
                 let near = beside
                     && same
                     && stood.zip(led).is_some_and(|(f, l)| {
-                        apart(f.1, l.1) <= BACK_IN + room(b, follower, leader)
+                        apart(f.1, l.1) <= back_in(b) + room(b, follower, leader)
                     });
                 if back || near {
                     // Read as an ended walk at the next tick, its legs free by then.
