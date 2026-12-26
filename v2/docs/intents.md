@@ -260,7 +260,9 @@ the seat stands on (E106), and one riding a seat that moves is read in the ride'
 
 On an assembly, an activity whose members the world gives their work there (a build on its plan) is open once: a second of
 its kind, proposed or offered, is refused `activity-open-here` (#10278). The refusal names the open one, how many are in it,
-and the join, or that it has no free place. Anywhere else any number may be open.
+and the join, or that it has no free place. One of another kind that works on the same parts (taking an assembly apart
+while it is being built, or the other way round) is refused by the same name until the open one is over (#9142). Anywhere
+else any number may be open.
 
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
 whole crew), any other walk or act is refused `in-a-crew` (try `activity:leave`), and a step asked again once done

@@ -1546,3 +1546,41 @@ fn i10278_a_second_activity_that_works_on_one_assembly_is_refused_and_the_open_o
     w.t += 600_000_000;
     opens(&mut w, 2, site).expect("it is past its time");
 }
+
+/// #9142: nor is one of another kind opened there that works on the same parts, as what takes an assembly apart while it
+/// is being built, whichever came first. Who asks is told to wait, not to join: that is the other thing.
+#[test]
+fn i9142_what_would_undo_an_open_activity_is_refused_until_that_is_over() {
+    const OTHER: &str =
+        "test:undo@12200000000000000000000000000000000000000000000000000000000000000c19";
+    for (first, then) in [(CREW_KIND, OTHER), (OTHER, CREW_KIND)] {
+        let mut w = world();
+        let bay = w.tree.node(w.tree.handle(w.bay).unwrap()).unwrap();
+        let bay = bay.kind().as_str().to_owned();
+        let kinds = [CREW_KIND, OTHER].map(|k| plain(k).to_owned());
+        let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
+        admits.extend(kinds.clone());
+        let mut other = crew_kind();
+        other.name = n(OTHER);
+        let rules = w.acts.rules.kinds[CREW_KIND].clone();
+        w.acts.rules.kinds.insert(OTHER.to_owned(), rules);
+        w.acts.kinds.insert(other.name.clone(), other);
+        let (site, ground) = (w.bay, w.ground);
+        let opens = |w: &mut W, soul: usize, kind: &str, at: Id| {
+            let ask = w.ask(soul);
+            w.sync();
+            let kind = n(kind);
+            w.acts.propose(&mut w.tree, &mut w.mint, ask, &kind, at)
+        };
+        w.acts.set_worked(kinds.into_iter().collect());
+        let open = opens(&mut w, 0, first, site).expect("the first");
+        let no = opens(&mut w, 1, then, site).expect_err("one would undo the other");
+        assert_eq!(no.name, "activity-open-here");
+        let next = format!("next: ask again once {} is over", show(open));
+        assert!(no.detail.ends_with(&next), "{}", no.detail);
+        assert!(!no.detail.contains("`join"), "{}", no.detail);
+        opens(&mut w, 1, then, ground).expect("on the open ground they share no parts");
+        w.t += 600_000_000;
+        opens(&mut w, 1, then, site).expect("the first is past its time");
+    }
+}
