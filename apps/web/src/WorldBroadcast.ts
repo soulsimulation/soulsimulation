@@ -15,7 +15,7 @@ import { sequencesOn, storiesFirst } from './camera/stream-tap.ts';
 import type { BroadcastStage, StageRound } from './camera/broadcast-page.ts';
 import { Tracker } from './broadcast-tracking.ts';
 import type { Sequences } from './camera/broadcast-sequences.ts';
-import { FIRST, firstView, Waiting, wantedOf, type FirstPicture, type FirstView } from './camera/broadcast-opening.ts';
+import { FIRST, firstPose, firstView, Waiting, wantedOf, type FirstPicture, type FirstView } from './camera/broadcast-opening.ts';
 import { errorText, retryImport } from './retry-import.ts';
 import type { ChunkLike } from './camera/follow-page.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
@@ -560,7 +560,7 @@ export class WorldBroadcast {
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
     if (!people.length) { this.want = []; // nobody here at all: the town tour (Eden), else nothing to direct
       const hints = this.hints?.(), v = this.viewsOf(hints);this.lastTick = tick;
-      if (!hints?.first) this.first = null; else if (this.first) return this.firstShot(wallSeconds, hints.daylight ?? null, renderRoots, this.first);
+      if (!hints?.first) this.first = null; else if (this.first) return this.firstShot(wallSeconds, this.first);
       return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
     }
     // VF1: WorldDirector decides what is worth watching and for how long (4x a second; cheap, no rays).
@@ -605,7 +605,7 @@ export class WorldBroadcast {
     if (choice.kind === 'landmark') { // nothing interesting: the cinematic town tour (now and then where the people are)
       this.lastTick = tick;
       const hints = this.hints?.();
-      if (this.first && choice.landmark.id === FIRST) return this.firstShot(wallSeconds, hints?.daylight ?? null, renderRoots, this.first);
+      if (this.first && choice.landmark.id === FIRST) return this.firstShot(wallSeconds, this.first);
       const v = this.viewsOf(hints);
       if (!v) { this.choice = null; return null; }
       const prefer = v.views.find(x => x.id === choice.landmark.id) ?? null;
@@ -729,8 +729,12 @@ export class WorldBroadcast {
     }
     return riderPose(c, this.ride.azimuth);
   }
-  /** #10979: the page's first picture and the moves of it: it is on screen as it stands, so its aim is not lifted. */
-  private firstShot(now: number, daylight: number | null, roots: readonly THREE.Object3D[], v: FirstView) { return { ...this.tourShot(now, daylight, v.views[0], roots, v.tour), asShown: true as const }; }
+  /** #10979: the page's first picture, pushed in on slowly (firstPose): it is on screen as it stands, so its aim is not lifted. */
+  private firstShot(now: number, v: FirstView) {
+    const cut = v.since === null, at = v.since ??= now; this.opening = null;
+    this.framing = { path: 'view', id: 'push:' + FIRST, cut, key: 'view:' + FIRST, why: 'view', souls: [], move: 'push' };
+    return { pose: firstPose(v.views[0], now - at) as CameraPose, shot: 'tour:push:' + FIRST, asShown: true as const };
+  }
   /** A tour pose; a new move is checked once against the drawn scenery (clear path, target in sight). */
   private tourShot(wallSeconds: number, daylight: number | null, prefer: TourView | null, renderRoots: readonly THREE.Object3D[], tour: WorldTour = this.tour) {
     let prepared = false;

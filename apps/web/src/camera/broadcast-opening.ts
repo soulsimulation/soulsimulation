@@ -2,7 +2,8 @@
 // - A Soul whose figure isn't drawn yet (a plain stand-in marks it) waits: another Soul, or a place, is filmed. After
 //   FIGURE_WAIT s it waits no longer, after FIGURE_ALONE s where there is nothing else to film, so no picture waits for good.
 // - While only the ground round a page's first picture is built (a phone's, WorldEntityLayer.filling), that picture is the
-//   one view there is, and the camera is at work on it: a slow push from where it stands, then the tour's other moves.
+//   one view there is, and the camera is at work on it: a slow push toward what it looks at. No ray is asked: the first rays
+//   of a large scene cut its meshes into cells, which held a slow phone's picture for 8 s while it was still building.
 import { WorldTour, type TourView } from '../WorldTour.ts';
 import { candidates, OPENING, type DirectorInput } from '../WorldDirector.ts';
 
@@ -41,9 +42,15 @@ export const wantedOf = (input: DirectorInput, undrawn: ReadonlySet<string>): st
 /** The id of the view that is the page's first picture. */
 export const FIRST = 'world:first';
 export type FirstPicture = { eye: readonly number[]; target: readonly number[] };
-export type FirstView = { tour: WorldTour; views: readonly TourView[]; landmarks: readonly TourView[] };
+/** Its push, `seconds` in: from the picture as it stands, ever slower, at most PUSH of the way. */
+const PUSH = .2, PUSH_S = 40;
+export function firstPose(v: TourView, seconds: number): { position: [number, number, number]; target: [number, number, number]; fov: number } {
+  const k = PUSH * (1 - Math.exp(-Math.max(0, seconds) / PUSH_S)), at = (i: number) => v.p[i] + (v.target[i] - v.p[i]) * k;
+  return { position: [at(0), at(1), at(2)], target: [...v.target], fov: 45 };
+}
+export type FirstView = { since: number | null; tour: WorldTour; views: readonly TourView[]; landmarks: readonly TourView[] };
 /** The first picture as the one view of a tour. */
 export function firstView(p: FirstPicture, seed: number): FirstView {
   const at = (v: readonly number[]) => [v[0], v[1], v[2]] as [number, number, number], views = [{ id: FIRST, label: 'Overview', p: at(p.eye), target: at(p.target) }];
-  return { tour: new WorldTour(views, seed), views, landmarks: views };
+  return { since: null, tour: new WorldTour(views, seed), views, landmarks: views };
 }
