@@ -12,6 +12,9 @@ use carried_aside::Because;
 #[path = "engine/lies_there.rs"]
 mod lies_there;
 pub(super) use lies_there::Lies;
+#[path = "engine/lies_above.rs"]
+pub(crate) mod lies_above;
+use lies_above::lies_above;
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
@@ -614,7 +617,9 @@ impl Engine {
         let on_it = nearest(at, &|p, room| apart(p, at) < room);
         // Only an ordinary station can use the nearby places. Once per
         // refusal, at most two fine rings. These lookups grant no walk.
+        // #9142: too low for its head, it is another's to go to, whatever room there is beside it.
         if station
+            && !low
             && from.is_none()
             && on_it.is_none()
             && let Some(points) = station_points(b, body, node, at)
@@ -2749,6 +2754,7 @@ impl Engine {
         self.stations_off.retain(|a, _| active(a));
         self.choices.0.retain(|a, _| active(a));
         self.hand_ups.retain(|a, _| active(a));
+        self.fetches.retain(|a| self.activities.started(*a), now);
         self.hand_up_plans
             .retain(|plan| live.handle(*plan).is_some());
         self.beside.retain(|a, _| self.carries.contains_key(a));
@@ -3360,6 +3366,22 @@ impl Engine {
                     }
                 }
             }
+            // Nor is anybody idle up there in the way of a part that lies there and is fetched down.
+            if child.is_none()
+                && let Some((part, _)) = job
+                && let Some(ground) = site
+                && lies_above(&tree, part, (plan, ground))
+            {
+                let mut over: Vec<&Member> = free.iter().skip(places.len()).copied().collect();
+                over.retain(|m| {
+                    let up = stands(c, m.body).is_ok_and(|(on, _)| on_build(&tree, plan, on));
+                    up && !c.carried(m.body) && self.fetches.sent_down(part, m.body)
+                });
+                if !over.is_empty() {
+                    let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
+                    self.step_clears.extend(steps);
+                }
+            }
             // No place left to fill and nobody in a crew of it any more: the build is finished, and its members stand
             // back from it.
             let crewed = |&a: &Id| member_parent(&tree, a) == Some(activity);
@@ -3835,6 +3857,7 @@ impl Engine {
         if self.asm.as_ref().is_none_or(passed) {
             return Ok(vec![]);
         }
+        let up = lies_above(tree, stock, (plan, ground)) || on_build(tree, plan, ground);
         // Where the part passes as it is lifted: none where that is not known, as on another floor than its crew's.
         let front = self.activities.members(crew).and_then(|m| m.first());
         let rise = || {
@@ -3844,7 +3867,7 @@ impl Engine {
             let load = self.loads.get(plain(n.kind().as_str()))?;
             let way = lift_room::rise(load, (at.position, at.orientation), feet.y)?;
             let way = carry_room::Sweep::new(load, load.held().ok()?, way)?;
-            (on == ground).then_some(way)
+            (on == ground && !up).then_some(way)
         };
         let rise = rise();
         // (nobody free is in a place)
@@ -3880,7 +3903,23 @@ impl Engine {
             .map(|(id, _)| id)
             .or_else(|| on_floor_of(tree, stock, others.filter_map(foot)));
         let clear = sent.and_then(|(_, place)| place);
+        let kept_off = self.fetches.gives_up(crew, now);
         let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
+        if on.is_none()
+            && let Some(refusal) = kept_off
+        {
+            let empty = Value::Array(vec![]);
+            let clear = vec![(carry::F_GOAL, empty.clone()), (carry::F_LOAD, empty)];
+            self.set_goal(tree, now, crew, clear)?;
+            self.collect(None);
+            let reason = crate::assembly::Stated {
+                refusal,
+                tested: None,
+            };
+            let joins = self.build_joins(parent);
+            let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
+            return Err(asm.skip(tree, (plan, slot), reason, joins, None, now));
+        }
         let Some(on) = on else {
             // Its hands are empty until the take, so nothing else is counted of this crew yet.
             asm.unstalled(crew);
@@ -5208,7 +5247,7 @@ impl Engine {
         }
     }
 
-    /// The parts that lie loose on ground `gh`, no crew has claimed and all `members` of the build at `plan` may see:
+    /// The parts that lie loose on ground `gh` or on a floor of the build, no crew has claimed and all `members` of the build at `plan` may see:
     /// each with its kind and how many carry it.
     fn loose_stock<'a>(
         &'a self,
@@ -5217,10 +5256,11 @@ impl Engine {
         (plan, members): (Id, &[Member]),
         claims: &BTreeSet<Id>,
     ) -> Vec<(Id, &'a str, u64)> {
-        let lying = tree.children(gh).unwrap_or(&[]).iter();
+        let lying = tree.children(gh).unwrap_or(&[]).iter().copied();
         lying
+            .chain(lies_above::on_floors(tree, plan))
             .filter_map(|h| {
-                let n = tree.node(*h)?;
+                let n = tree.node(h)?;
                 let (k, load) = self.loads.get_key_value(plain(n.kind().as_str()))?;
                 let free = n.slot().is_none() && !claims.contains(&n.id());
                 let mut all = members.iter();
@@ -5249,6 +5289,7 @@ impl Engine {
     /// over cannot be lifted now, so the next is taken, and with no other the place waits, naming the body. One
     /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
     /// ([`Engine::member_stock_clearance`]).
+    /// One that lies on a floor of the build is taken when there is no other: it is fetched down ([`lies_above`]).
     /// Re-read the plan and the stock on every pass.
     ///
     /// With too few members for the activity itself, how many more it needs is said (#10180): as many as the next step
@@ -5443,10 +5484,12 @@ impl Engine {
                     at.y.saturating_sub(origin.y) < body_room(c, m.body).high * 1000
                 })
             };
+            let above = lies_above::on_floors(tree, plan);
             let mut stock: Vec<_> = tree
                 .children(gh)
                 .unwrap_or(&[])
                 .iter()
+                .chain(&above)
                 .filter_map(|h| {
                     let n = tree.node(*h)?;
                     let k = plain(n.kind().as_str());
@@ -5463,7 +5506,11 @@ impl Engine {
                     let load = self.loads.get(k)?;
                     // A part already laid at this place needs its raising crew. Check
                     // privacy for everyone we would send, before naming any stock.
-                    let raise = self.raise_here(tree, ground, (plan, slot), n.id(), origin);
+                    let up = lies_above(tree, n.id(), (plan, ground));
+                    let raise = match up {
+                        true => Ok(None),
+                        false => self.raise_here(tree, ground, (plan, slot), n.id(), origin),
+                    };
                     let geo = raise.as_ref().ok().and_then(Option::as_ref);
                     let takes = step_crew(load, geo);
                     if free
@@ -5474,7 +5521,11 @@ impl Engine {
                         hidden = true;
                         return None;
                     }
-                    let pos = n.place()?.position;
+                    let lies = n.place()?.position;
+                    let pos = match up {
+                        true => sim::ground::scene::xform_to(tree, *h, gh).ok()?.pos,
+                        false => lies,
+                    };
                     let low = free.iter().take(takes as usize).any(under);
                     let near = if no_way.is_some() {
                         spot
@@ -5492,22 +5543,23 @@ impl Engine {
                         );
                     // #9142: the part the crew walks to already stays its choice: nearest is by where the first of
                     // them is, and on its way to one end of a long part another may come to lie nearer.
-                    let kept = self.choices.keeps(build, (slot, n.id()), pos, now)
+                    let kept = self.choices.keeps(build, (slot, n.id()), lies, now)
                         || (self.hand_ups.get(&build)).is_some_and(|p| p.is((n.id(), slot)));
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
-                    let order = (geo.is_none(), !kept, distance);
+                    // What lies on a floor of the build is fetched down when nothing else will do.
+                    let order = (geo.is_none(), up, !kept, distance);
                     Some((order, n.id(), *h, load, takes, raise))
                 })
                 .collect();
             stock.sort_unstable_by_key(|(d, id, ..)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
-                let ((carried, ..), part, h, load, ..) = one;
+                let ((carried, up, ..), part, h, load, ..) = one;
                 let who = tree
                     .node(h)
                     .and_then(|n| n.place())
-                    .filter(|_| carried)
+                    .filter(|_| carried && !up)
                     .and_then(|p| {
                         *over
                             .entry(part)
@@ -5663,6 +5715,11 @@ impl Engine {
             }
             let (hands, _) = hands.split_at(carry);
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
+            if lies_above(tree, part, (plan, ground)) {
+                let places =
+                    self.fetch_places(tree, (b, now), (build, plan, ground), part, hands)?;
+                return Ok((Some((part, slot)), places.ok_or_else(missing)?));
+            }
             let n = tree
                 .node(h)
                 .ok_or_else(|| refusal("part-nowhere", show(part)))?;
@@ -10913,6 +10970,17 @@ impl Engine {
         }
         if carry.is_some() && self.working_part(tree, c, crew, now).is_none() {
             return Err(stale());
+        }
+        // #9142: what lies on a floor of the build is taken off it and set down first.
+        if carry.is_none() && lies_above(tree, stock, (plan, ground)) {
+            return self
+                .fetches_down(tree, b, (crew, stock), now)
+                .map(|()| None);
+        }
+        if carry.is_some() && self.fetches.took(crew) {
+            return self
+                .lays_fetched(tree, b, (parent, crew), now)
+                .map(|()| None);
         }
         // #9201: the leader's walk with the part lifted, counted while it comes no nearer its place. Given up (by this
         // count, by the place walker, or held up), nothing more walks: the world asks the ordinary set-down below.

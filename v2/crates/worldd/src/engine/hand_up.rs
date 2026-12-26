@@ -3,6 +3,7 @@
 //! ([`crate::held_way`]). Here: whether a place is such a one, how far beside it the part is raised, and who stands
 //! where. Nothing here moves a body and nothing is admitted: the put judges the whole way as it does any other
 //! ([`crate::assembly::fed`]).
+use super::steps::lies_above::lies_above;
 use super::steps::{Stations, end_contacts};
 use super::{Engine, bay_fixed, body_class, body_room, stands_on};
 use crate::assembly::HOLD_BELOW;
@@ -654,6 +655,13 @@ impl Plans {
         self.0.lock().is_ok_and(|kept| kept.put_off)
     }
 
+    /// Notes that what was chosen in this pass is not to be gone by ([`Plans::put_off`]).
+    pub(super) fn puts_off(&self) {
+        if let Ok(mut kept) = self.0.lock() {
+            kept.put_off = true;
+        }
+    }
+
     /// The plan that was asked for takes more than the build has.
     pub(super) fn takes_more(&self) {
         if let Ok(mut kept) = self.0.lock() {
@@ -807,6 +815,11 @@ impl Engine {
         part: Id,
         (carry, who): (usize, &[Id]),
     ) -> Option<Goes<'a>> {
+        let ground = tree.node(tree.handle(plan)?)?.parent()?;
+        // What lies on one of its floors is fetched down first.
+        if lies_above(tree, part, (plan, ground)) {
+            return None;
+        }
         let turned = tree.node(tree.handle(part)?)?.place()?.orientation;
         let mut goes = self.goes_in(tree, (plan, slot), (part, turned))?;
         let (hands, above) = who.split_at_checked(carry)?;
