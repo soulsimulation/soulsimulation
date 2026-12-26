@@ -155,6 +155,14 @@ test('staying asks the drawn scene for nothing of its own: it looks along in Bro
   f.to(0); w.play(6); f.to(120); const { each, moved } = watch(); assert.ok(moved, 'a way was looked at'); assert.equal(queries, 0); assert.equal(Math.max(...each), 3); assert.equal(each.reduce((a, b) => a + b), 9);
   channels.automatic(); w.play(1); assert.ok(watch().each.every((x) => x === 0)); assert.equal(queries, 0); w.close();
 });
+test('staying on a ride, something passes before the rider for 2 s: the picture goes on; it stays there: after 3 s another side, at most once in 10 s', async () => {
+  const w = await onAda(), hints = w.b.hints!; w.put('bo', .4, 'paint'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
+  const inner = w.b as unknown as { ride: { azimuth: number; move?: unknown } | null; rendered: { clear(p: readonly number[], r: number): boolean } }; w.play(14); assert.ok(inner.ride);
+  let shut = false; const from = inner.ride!.azimuth, side = (p: readonly number[]) => Math.atan2(p[2]!, p[0]!), at = { is: 0 }; inner.rendered.clear = (p) => { at.is = side(p); return true; }; w.play(1.1); const there = at.is; inner.rendered.clear = (p) => !shut || Math.abs(Math.atan2(Math.sin(side(p) - there), Math.cos(side(p) - there))) > .6;
+  shut = true; let rows = w.play(2); shut = false; rows = [...rows, ...w.play(6)]; assert.ok(rows.every((r) => !r.cut)); assert.ok(Math.abs(inner.ride!.azimuth - from) < .3, 'the same side');
+  shut = true; rows = w.play(2.5); assert.ok(rows.every((r) => !r.cut) && !inner.ride!.move); rows = w.play(20); assert.ok(Math.abs(inner.ride!.azimuth - from) > 1, `${inner.ride!.azimuth - from}`); assert.ok(rows.filter((r) => r.cut).length <= 1);
+  inner.rendered.clear = () => false; rows = w.play(60); const later = rows.filter((r) => r.cut).length; assert.ok(later <= 1, `${later}`); w.close();
+});
 test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
   type Ride = { azimuth: number; near?: number; move?: object | null }; const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
   const inner = w.b as unknown as { ride: Ride | null }; for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1); const same = inner.ride;

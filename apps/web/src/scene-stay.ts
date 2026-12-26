@@ -63,7 +63,7 @@ export class SceneStay {
    *  second and in its one query: a query of the hold's own would go over the bounds of the whole town once more. */
   sight: { of: string; eye: V3; head: V3; seen: boolean; /** Where Broadcast's own view would stand, and whether it shows them (null: not looked yet, since `asked`), seen from `from`. */ other: V3; shows: boolean | null; from: V3; asked: number } | null = null; path: { places: readonly V3[]; next: number; since: number; free: boolean | null } | null = null;
   /** The hold's own look on a page that does not keep time: when it last looked, and listed the scene. */
-  slowAt = -Infinity; private slowPage = -Infinity; /** The picture before was a place in a room. */ private roomed = false; slowListed = -Infinity;
+  slowAt = -Infinity; private slowPage = -Infinity; slowListed = -Infinity;
   scenesAt = -Infinity;
   staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
@@ -86,10 +86,9 @@ export class SceneStay {
   picture(pose: CameraPose | null, held: boolean, planned: boolean, cut: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number): CameraPose | null {
     const b = this.b;
     if (!this.staying || b.framing?.path === 'ride') { if (this.steadied && b.framing && !held) b.framing = { ...b.framing, cut: true }; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
-    // (in a room the place is the hold's own already; out of it the picture begins anew)
-    if (this.staying.room) { if (!held) this.roomed = true; this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
-    const left = this.roomed; if (pose && b.framing) this.roomed = false;
-    return pose && b.framing ? this.calmly(pose, cut || left, planned, frame, aspect, now, dt) : null;
+    // (in a room the place is the hold's own already)
+    if (this.staying.room) { this.hold.reset(); this.steadied = false; this.sight = this.path = null; return null; }
+    return pose && b.framing ? this.calmly(pose, cut, planned, frame, aspect, now, dt) : null;
   }
   /** Nothing stands between a place and somebody's head. */
   private open(p: V3, head: V3): boolean { return this.b.rendered.reach(p, head) >= off(p, head) - .6; }
@@ -122,7 +121,7 @@ export class SceneStay {
     on.mended = now; on.badAt = null; this.hold.lose(); this.b.blank = null;
     // (the camera stands on a view of its own, and the planner's is another that shows them)
     if (!plain && this.steadied && s?.shows && off(s.eye, s.other) > .5 && !this.coveredFrom(s.other, s.of)) return;
-    on.wide ||= plain; on.plain = now + PLAIN_HOLD; on.plainAt = -Infinity; on.tried = 0; on.view = null; this.b.stage?.leave();
+    on.plain = now + PLAIN_HOLD; on.plainAt = -Infinity; on.tried = 0; on.view = null; this.b.stage?.leave();
   }
   /** Somebody else stands between a place and this one's head. */
   private coveredFrom(p: V3, id: string): boolean { const f = this.frame, me = f[id] && headOf(f[id]); return !!me && this.b.people.some(x => x !== id && f[x] && besides(headOf(f[x]), p, me) < .25); }
@@ -327,7 +326,7 @@ export class SceneStay {
           for (let n = 0; inside && n < 3 && !this.under(p); n++) p = at3(aim, out, k *= .6);
           return k * far < 1.4 || inside && !this.under(p) ? [] : [{ p, fov: this.of.fov, room: k >= 1 && !this.b.rendered.clear(p, .4) ? .5 : k }];
         });
-        const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.of.inFrame({ position: v.p, target: aim, fov: v.fov } as unknown as CameraPose, aspect, heads[i]) || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
+        const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
         return all.map((v, i) => ({ ...v, i, worth: worth(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
       });
       // (it shows nobody: only the wide one may, and it is next)
@@ -337,6 +336,11 @@ export class SceneStay {
     this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
     this.b.framing = { path: 'view', id: `${choice.key}|plain|${on.view.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: choice.members, move: 'still' };
     return { pose: on.view as CameraPose, shot: `${choice.label}:plain` };
+  }
+  /** Something stands before the rider: for `WORSE` s, and the shot has lasted, the other side is due now. */
+  rideBlocked(r: NonNullable<WorldBroadcast['ride']>, now: number, blocked: boolean) {
+    if (!blocked || r.move) { r.badAt = undefined; return; }
+    r.badAt ??= now; if (now - r.badAt >= WORSE && now - (r.since ?? now) >= HOLD.turns) { r.since = -Infinity; r.badAt = undefined; }
   }
   /** #10946: a ride the viewer stays on is shown from another side now and then: by a slow move round it, else by a cut. */
   rideAnew(r: NonNullable<WorldBroadcast['ride']>, now: number, clear: (s: RideSide) => boolean, way: (a: RideSide, b: RideSide) => boolean) {

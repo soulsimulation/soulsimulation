@@ -85,6 +85,9 @@ test('an open door big before the lens costs a place its rank, though it hides n
   const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; places(w, [a, b]); w.again(); assert.deepEqual(w.at(), a);
   const leaf: Box = [4.6, 0, 3.9, 5.6, 2.1, 3.95]; w.boxes.push(leaf); assert.ok(whole(w, 'ada') && whole(w, 'bo')); w.again(); assert.deepEqual(w.at(), b); w.close();
 });
+test('an open door between the camera and one of them: that place is none while another shows both', async () => {
+  const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; w.boxes.push([4.5, 0, 3, 5, 2.1, 3.05]); assert.ok(!w.sees(a, 'bo') && w.sees(a, 'ada')); places(w, [a, b]); w.again(); assert.deepEqual(w.at(), b); w.close();
+});
 test('they stand up, and their heads leave the picture: after 3 to 4 s one cut to a place that shows them whole, and nothing in between', async () => {
   const w = await stay(TWO, OUTSIDE), sit = (activity: string) => { for (const id of ['ada', 'bo']) { w.frame[id]!.activity = activity; w.frame[id]!.p = [w.frame[id]!.p[0]!, activity === 'sit' ? -.3 : 0, 2.4]; } };
   const near = (y: number) => ({ position: [4.1, 1.2, 4.2] as V, target: [4.1, y, 2.4] as V, fov: 40 }); let up = false; (w.inner.stay as unknown as { places: unknown }).places = () => [near(up ? 1.6 : .9)];

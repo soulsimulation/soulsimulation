@@ -300,7 +300,7 @@ export class WorldBroadcast {
   lastPick = -Infinity;
   ride: { azimuth: number; checked: number;
     /** #10946: while the viewer stays on it: how near, since when this side, which side it is, and a slow move to the next. */
-    near?: number; since?: number; n?: number; cut?: boolean; move?: { from: RideSide; to: RideSide; began: number; lasts: number } | null } | null = null;
+    near?: number; since?: number; badAt?: number; n?: number; cut?: boolean; move?: { from: RideSide; to: RideSide; began: number; lasts: number } | null } | null = null;
   /** #6977: where the next ride shot starts in `riderAzimuths` (rideEntry). */
   private rideSide = 0;
   /** C21: the planner's beat last frame, for the cut log. */
@@ -745,7 +745,10 @@ export class WorldBroadcast {
       anew = false;
       if (!this.ride.move) this.ride.azimuth += RIDER_DRIFT * Math.max(0, Math.min(.1, step));
       if (wallSeconds - this.ride.checked >= 1) { this.ride.checked = wallSeconds;
-        if (!clear(this.ride.azimuth)) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) { this.ride.azimuth = to; if (staying) Object.assign(this.ride, { move: null, cut: true, since: wallSeconds, n: (this.ride.n ?? 0) + 1 }); } } }
+        const free = clear(this.ride.azimuth);
+        // (#10946: stayed on, a post before the rider for a moment is no reason; for 3 s it is, and it goes to another side its own way)
+        if (staying) this.stay!.rideBlocked(this.ride, wallSeconds, !free);
+        else if (!free) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) this.ride.azimuth = to; } }
     }
     return riderPose(c, this.ride.azimuth, this.ride.near);
   }
