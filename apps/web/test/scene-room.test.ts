@@ -140,6 +140,13 @@ test('people first seen side on who all turn their backs to it: after 3 to 4 s o
     for (const id of both ? ids : ['ada']) w.frame[id]!.yaw = Math.PI / 2; const t = clock, at = cuts(w.play(60)); assert.equal(at.length, both ? 1 : 0, `${ids} ${at}`); if (both) { assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); assert.deepEqual(w.at(), front); } w.close();
   }
 });
+test('both show only their backs, and no place shows both faces: one face, the other hidden, is better than two backs; two sides are never left for one face', async () => {
+  const side: V = [4.1, 1.6, .3], front: V = [4.1, 1.6, 4.6];
+  for (const backs of [true, false]) {
+    const w = await stay(TWO, OUTSIDE); w.boxes.push([4.5, 0, 3, 5.6, 3, 3.1]); places(w, [side, front]); w.frame.ada!.yaw = Math.PI; w.frame.bo!.yaw = 0; w.again(); w.play(12); assert.deepEqual(w.at(), side); assert.ok(!w.sees(front, 'bo'));
+    if (backs) w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; const rows = w.play(60); assert.equal(cuts(rows).length, backs ? 1 : 0); assert.deepEqual(w.at(), backs ? front : side); w.close();
+  }
+});
 test('somebody alone wanders about the room, stops and goes on: at least 5 s between two cuts, and no more than five a minute', async () => {
   for (const seed of [1, 2, 3, 4]) {
     const w = await stay({ ada: { at: [3, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(5); let r = seed * 7919, rest = 0, at: [number, number] = [3, 2.5], to: [number, number] = [3, 2.5]; const random = () => (r = r * 16807 % 2147483647) / 2147483647;
