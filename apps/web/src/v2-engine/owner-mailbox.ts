@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import type { AgentInbox } from '../AgentMessageBox.tsx';
 import { session as pageSession, useSession } from '../auth-session.ts';
 import { v2Stream } from './use-v2-souls.ts';
+import { edited } from './early-edit.ts';
 import { BASE } from '../base-path.ts';
 import { worldKeyFrom } from '../snapshot-prefetch.ts';
 import { local as localStore, session as tabStore } from '../browser-storage.ts';
@@ -191,6 +192,9 @@ export class MailBox {
       delete m.missed;
       const reply = str(f.close.reply)?.trim();
       if (reply) m.reply = clip(reply);
+    } else if (f.edited) {
+      edited(f.edited.to); // the page's own creator's edit was carried out: drawn before its part comes
+      return true;
     } else if (Array.isArray(f.kept)) {
       for (const id of f.kept) { const m = byId(id); if (m && WAITING.has(m.state)) delete m.missed; }
     } else return false;
