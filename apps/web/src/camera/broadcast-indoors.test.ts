@@ -270,6 +270,51 @@ test('a room view that looks down more than 15 degrees is rare where a flatter p
   assert.ok(steep.length <= rooms * 0.1, `${steep.length} of ${rooms} rooms: ${steep.join('; ')}`);
 });
 
+/** Broadcast on one Soul at rest at `a`, facing `facing`, with another where `b` says: each frame's view, and how far the other stands from the lens. */
+function besides(w: number, d: number, a: Vec3, b: (t: number, eye: Vec3 | null) => Vec3, seconds: number, facing: number) {
+  const map = room(w, d), planner = new FollowPlanner(map, drawn([]), new Interior(map)), dt = 1 / 30, out: { t: number; cut: boolean; eye: Vec3; other: number; ahead: boolean }[] = [];
+  const future = Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, ...a]).flat();
+  let view: View = { eye: [-9, 2, 1.5], look: [1, 1, 1.5], fov: 45, aspect: 1.78 }, eye: Vec3 | null = null;
+  for (let i = 0; i < seconds / dt; i++) {
+    const p = b(i * dt, eye), pose = planner.update(i * dt, dt, { kind: 'soul', direct: true, members: [{ id: 'a', p: a, future, facing }], others: [p] }, view), e = pose.eye;
+    view = { ...view, eye: e, look: pose.look }; eye = [e[0], e[1], e[2]];
+    out.push({ t: i * dt, cut: !!pose.cut, eye, other: Math.hypot(e[0] - p[0], e[2] - p[2]), ahead: (p[0] - e[0]) * (pose.look[0] - e[0]) + (p[2] - e[2]) * (pose.look[2] - e[2]) > 0 });
+  }
+  return out;
+}
+
+test('no place is taken where another Soul fills the picture, while the room has one that shows the Soul without that', () => {
+  let n = 5, tried = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, bad: string[] = [];
+  for (let k = 0; k < 60; k++) {
+    const w = 4 + rnd() * 2, d = 4 + rnd() * 2, a: Vec3 = [1 + rnd() * (w - 2), 0, 1 + rnd() * (d - 2)], facing = rnd() * 6.28;
+    // (the other Soul a metre before the place the camera takes when alone)
+    const alone = besides(w, d, a, () => [50, 0, 50], 1, facing).at(-1)!.eye, far = Math.hypot(a[0] - alone[0], a[2] - alone[2]);
+    if (far < 2.2) continue;
+    const b: Vec3 = [alone[0] + (a[0] - alone[0]) / far, 0, alone[2] + (a[2] - alone[2]) / far], last = besides(w, d, a, () => b, 1, facing).at(-1)!;
+    tried++;
+    if (last.other < 1.4) bad.push(`room ${k}: ${last.other.toFixed(2)} m`);
+  }
+  assert.ok(tried > 30, `${tried} rooms`);
+  assert.deepEqual(bad, []);
+});
+
+test('a Soul that walks up to the lens and stays is cut away from within seconds; one that passes is not', () => {
+  const a: Vec3 = [3.6, 0, 3.4], away: Vec3 = [50, 0, 50];
+  // (it stands 0.8 m before the lens, wherever the camera is when it comes)
+  const visit = (from: number, to: number) => { let at: Vec3 | null = null; return (t: number, e: Vec3 | null): Vec3 => { if (t < from || t >= to || !e) return away; const L = Math.hypot(a[0] - e[0], a[2] - e[2]); return at ??= [e[0] + (a[0] - e[0]) * 0.8 / L, 0, e[2] + (a[2] - e[2]) * 0.8 / L]; }; };
+  const stays = besides(5, 5, a, visit(20, 60), 40, Math.PI), near = stays.filter((f) => f.ahead && f.other < 1.4);
+  assert.ok(near.length && near.length / 30 < 2.5, `it fills the picture for ${(near.length / 30).toFixed(1)} s`);
+  assert.equal(stays.filter((f) => f.cut && f.t > 20).length, 1);
+  assert.equal(besides(5, 5, a, visit(20, 21.2), 40, Math.PI).filter((f) => f.cut && f.t > 20).length, 0);
+  // (one that comes up to every new place)
+  let from: Vec3 | null = null, at: Vec3 = away;
+  const chases = besides(5, 5, a, (t, e) => { if (t > 20 && e && (!from || Math.hypot(e[0] - from[0], e[2] - from[2]) > 0.3)) { from = e; const L = Math.hypot(a[0] - e[0], a[2] - e[2]); at = [e[0] + (a[0] - e[0]) * 0.8 / L, 0, e[2] + (a[2] - e[2]) * 0.8 / L]; } return at; }, 60, Math.PI);
+  const c = chases.filter((f) => f.cut && f.t > 20).map((f) => f.t);
+  assert.ok(c.length > 1, `cuts at ${c}`);
+  for (let i = 1; i < c.length; i++) assert.ok(c[i] - c[i - 1] >= 6, `cuts at ${c}`);
+});
+
 test('a thing moving to and fro before the camera: no more cuts than main makes, and no place taken again soon', () => {
   // (the last number: the cuts main made in this very scene, counted on 26 December 2026)
   for (const [walks, period, main] of [[false, 10, 2], [false, 6, 2], [true, 10, 7], [true, 15, 7]] as [boolean, number, number][]) {
