@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LookSharpness, pace } from '../src/look-sharpness.ts';
+import { LookSharpness, pace, SHARP } from '../src/look-sharpness.ts';
 
 /** What a picture took on an M1 Pro, by pixel ratio, in three large worlds with the look (ms); between them it goes with the pixels. */
 const EDEN = [[1.22, 21.7], [1.44, 25], [1.7, 29.4], [2, 35.7]], MARTIANS = [[1.22, 23.8], [1.44, 29.4], [1.7, 35.7], [2, 40]], EASY = [[1.22, 12], [2, 14]];
@@ -21,11 +21,11 @@ test('the pace leaves stops out, and takes the mean where a display knows only t
   assert.equal(pace([20, 20]), null); assert.equal(pace([20, 20, 20, 20, 400, 20])!.ms, 20);
   assert.ok(Math.abs(pace([16.7, 33.3, 16.7, 33.3, 16.7, 33.3])!.ms - 25) < 0.1);
 });
-for (const hz of [0, 60, 120]) for (const [name, world, low, high] of [['Eden', EDEN, 1.15, 1.32], ['Little Martians', MARTIANS, 1.02, 1.2]] as const)
-  test(`${name} on an M1 Pro, display ${hz || 'without turns'}: one step within two seconds, then at rest for ten minutes near 45 a second`, () => {
+for (const hz of [0, 60, 120]) for (const [name, world, low, high, least] of [['Eden', EDEN, 1.44, 1.44, 38], ['Little Martians', MARTIANS, 1.02, 1.2, 41]] as const)
+  test(`${name} on an M1 Pro, display ${hz || 'without turns'}: one step within two seconds, then at rest for ten minutes`, () => {
     const { ratio, log } = visit([[600, (r) => costs(world, r)]], { hz });
     assert.ok(log[0].t < 2, JSON.stringify(log)); assert.ok(ratio >= low && ratio <= high, JSON.stringify(log)); assert.ok(log.length <= 2 && changes(log, 10), JSON.stringify(log));
-    const now = 1000 / costs(world, ratio); assert.ok(now >= 41 && now < 50, `${now} a second`);
+    const now = 1000 / costs(world, ratio); assert.ok(now >= least && now < 50, `${now} a second`);
   });
 test('a quick machine never moves, whatever stops there are', () => {
   let n = 0; assert.deepEqual(visit([[120, () => ++n % 40 ? 14 : 300]], { hz: 60 }).log, []); assert.deepEqual(visit([[120, (r) => costs(EASY, r)]], { hz: 120 }).log, []);
@@ -65,4 +65,17 @@ test('after the first step four seconds of an easy view do not bring it back up,
 test('a machine that was only busy with the opening is back at full sharpness soon', () => {
   const { ratio, log } = visit([[12, (r) => costs(MARTIANS, r)], [60, (r) => costs(EASY, r)]]);
   assert.equal(ratio, 2); assert.ok(log.length <= 3 && log.at(-1)!.t < 24, JSON.stringify(log)); assert.ok(changes(log, 10));
+});
+test('another view right after the first step is not taken for what the pixels cost: Eden stays as sharp as it was before', () => {
+  // the page's own film: the views after the step are up to a fifth dearer than the one before it
+  for (const dearer of [1, 1.05, 1.1]) { const { ratio, log } = visit([[1.6, (r) => costs(EDEN, r) * 0.88], [4, (r) => costs(EDEN, r) * dearer], [90, (r, t) => costs(EDEN, r) * (Math.floor(t / 5) % 2 ? 1.05 : 0.92)]], { hz: 60 });
+    assert.equal(ratio, SHARP, `${dearer} ${JSON.stringify(log)}`); assert.ok(log.length <= 3 && log.every((e) => e.ratio >= SHARP), `${dearer} ${JSON.stringify(log)}`); }
+});
+test('out of a dear view it comes back up to 1.44 where 40 a second hold there, and stays', () => {
+  const { ratio, log } = visit([[60, (r) => costs(MARTIANS, r)], [300, (r) => costs(EDEN, r) * 0.96]], { hz: 60 });
+  assert.equal(ratio, SHARP, JSON.stringify(log)); assert.ok(log.filter((e) => e.t > 60).length === 1 && changes(log, 10), JSON.stringify(log));
+});
+test('a small step down is not undone because the next view is a little dearer', () => {
+  const { ratio, log } = visit([[4.3, (r) => costs(EDEN, r) * 0.95], [30, (r) => costs(EDEN, r) * 1.04]], { start: 1.55 });
+  assert.equal(ratio, SHARP, JSON.stringify(log)); assert.equal(log.length, 1, JSON.stringify(log));
 });
