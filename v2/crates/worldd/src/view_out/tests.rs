@@ -1352,6 +1352,80 @@ fn public_place_names_beside_public_nodes_only_and_hash_verified() {
     assert!(!public_names(&state, &names).contains_key(&sha256(b"Secret garden")));
 }
 
+/// #11111: the words a creator's file gave a thing go beside the public nodes that refer to them, once; a private node's
+/// never do.
+#[test]
+fn words_of_the_file_a_world_was_opened_from_beside_public_nodes_only() {
+    use replica::ids::sha256;
+    let h = header();
+    let mut actual = Replica::restored(
+        h.clone(),
+        replica::tree::Tree::start(h.zone, h.kinds[0].clone()),
+        0,
+    );
+    let d = scratch("given-words");
+    let cp = w3e_checkpoint(&d.join("cp"), &h, &mut actual, 0);
+    let store = directoryd::directory::store::Memory::default();
+    let names = Arc::new(crate::views::names::PublicNames::from([
+        (sha256(b"Dry inside."), "Dry inside.".to_string()),
+        (sha256(b"Not for you."), "Not for you.".to_string()),
+    ]));
+    let refer = |words: &[u8]| {
+        let h = sha256(words);
+        let counter = u64::from_be_bytes(h[16..24].try_into().unwrap()) >> 11;
+        Id::new(Scope(h[..16].try_into().unwrap()), counter).unwrap()
+    };
+    let minter = replica::ids::Minter::new(Scope([95; 16]));
+    let text = sim::text::Store::open_mem(Default::default(), Default::default(), minter).unwrap();
+    let mut out = PublicWriter::open(
+        PublicStart {
+            root: &d.join("views"),
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: Some(cp),
+            text: Some(Arc::new(text)),
+            names: Some(names),
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+    )
+    .unwrap();
+    let owner = Id::new(Scope([93; 16]), 1).unwrap();
+    let about = |seq: u64, audience: Audience, words: &[u8]| {
+        let node = Id::new(Scope([94; 16]), seq + 1).unwrap();
+        let mut e = w3e_create(&h, seq, node, h.zone, audience);
+        if let Body::Changes(changes) = &mut e.body
+            && let Change::Create { fields, .. } = &mut changes[0].change
+        {
+            let to = BTreeMap::from([(replica::audience::REFERENCE, refer(words).to_value())]);
+            fields.insert(106, Value::Map(to));
+        }
+        e
+    };
+    let bytes = w3e_packet(
+        &h,
+        vec![
+            about(0, Audience::Everyone, b"Dry inside."),
+            about(1, Audience::Of(owner), b"Not for you."),
+            about(2, Audience::Everyone, b"Nowhere"),
+        ],
+    );
+    actual.apply_bytes(&bytes).unwrap();
+    out.push(0, &bytes).unwrap();
+    out.flush().unwrap();
+    let text = fs::read(out.generation_dir().join("0.text")).unwrap();
+    assert_eq!(
+        decode(&text).unwrap().value,
+        Value::Array(vec![Value::Array(vec![
+            refer(b"Dry inside.").to_value(),
+            Value::Bytes(b"Dry inside.".to_vec())
+        ])])
+    );
+}
+
 #[test]
 fn w3e_exact_imported_root_frontier_queries_and_whole_part_refusal() {
     let mut value = if let Value::Map(m) = header().to_value() {
