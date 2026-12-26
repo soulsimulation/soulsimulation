@@ -47,6 +47,7 @@ import {pourJets, spoutJets, waterJets} from './fx/water-jets.ts';
 import {setSteam, steam} from './fx/steam.ts';
 import {isGrowingDef, plantGroup, plantLookOf, posePlants, type PlantGroup, type PlantLook} from './fx/plant-growth.ts';
 import {itemDiffAhead} from './item-diff-clock.ts';
+import {ropeSwing,swinging} from './gen-mesh/struck-swing.ts';
 import {beginOpeningMotion,stepOpeningMotion,type OpeningMotion} from './opening-motion.ts';
 import { EntityInstancer, instanceable } from './EntityInstancer.ts';
 import { flatsOn, landGoesOn, plainBeyond } from './gen-mesh/beyond.ts';
@@ -458,6 +459,7 @@ export class WorldEntityLayer {
       for(const o of leaf.parts)o.rotation.y=angle;d.obj.updateMatrixWorld(true);
       this.stats.leafWrites++;
     }
+    this.swingRopes(tick*dt*1e6);
     // entry 42: this runs after update(), which saw last frame's moving containers: a drawer whose hand just let go shows
     // what is in it where it is now (shut: hidden; open: at its place), never one frame back at the open place
     for(const [id,box] of this.keptIn){
@@ -471,6 +473,17 @@ export class WorldEntityLayer {
     this.peeled=peeled;
   }
   private peeled=new Set<THREE.Object3D>();
+  /** #11231: a rung thing's rope swings from the stroke that is heard, at the world time shown (gen-mesh/struck-swing.ts). While it
+   *  swings the thing is not at rest, so it is not frozen; the next call puts the rope back as it hung (`tugged`). */
+  private swingRopes(now:number){
+    for(const s of swinging(now)){
+      let near:Drawn|null=null,best=1,rope:THREE.Object3D|undefined;
+      for(const d of this.drawn.values()){const p=d.to.p,far=Math.hypot(p.x-s.place[0],p.y-s.place[1],p.z-s.place[2]);if(far>=best||d.removing)continue;const r=d.obj.getObjectByName('role:rope');if(r){best=far;near=d;rope=r;}}
+      if(!near||!rope)continue;
+      if(near.frozen)this.thaw(near);near.settled=false;if(near.id!==undefined)this.live.add(near.id);
+      rope.rotation.x=ropeSwing((now-s.at)/1e6);this.tugged.add(rope);
+    }
+  }
   private readonly leaves=new WeakMap<THREE.Object3D,{parts:THREE.Object3D[];angle:number}>();
   private readonly lockParts=new WeakMap<THREE.Object3D,{o:THREE.Object3D;role:string}[]>();
   /** Entry 32: a lock turning under a hand. Until the turn's end the world still has the old state, so the drawn lock
