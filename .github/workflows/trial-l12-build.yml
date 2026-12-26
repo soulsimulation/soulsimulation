@@ -1,0 +1,20 @@
+# Trial, never merged (#10896): build.sh before and after its last change, on a rule that takes in a file named "#more".
+name: trial l12 build
+on: { push: { branches: [trial/l12-build] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 }
+      - run: |
+          cd v2; rustup target add wasm32-unknown-unknown; cd addons
+          ./build.sh evening-rain "$RUNNER_TEMP/again"; cmp "$RUNNER_TEMP/again" evening-rain/evening_rain.wasm; echo "RIGHT the same module"
+          mkdir probe; cp evening-rain/rule.rs probe/rule.rs; echo hidden > 'probe/#more'; printf '\n#[used]\nstatic MORE: &str = include_str!("#more");\n' >> probe/rule.rs
+          sed "s/:\$' /^[^#].*:\$' /; s/|^\[^#\]/|^[^#]/" build.sh > old.sh; grep -n 'read=' old.sh build.sh; chmod +x old.sh
+          ./old.sh probe "$RUNNER_TEMP/old" && echo "the old one lets it through"
+          if ./build.sh probe "$RUNNER_TEMP/new"; then echo WRONG; exit 1; else echo "RIGHT refused"; fi
+          test ! -e "$RUNNER_TEMP/new"
