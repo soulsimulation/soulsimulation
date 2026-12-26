@@ -55,8 +55,8 @@ env:
 jobs:
   # scope, repo and ci-ok (and the required security, fragment and merge_group proof jobs) run on
   # CI_LIGHT_RUNNER when set (a label, or a JSON label list), else GitHub-hosted. Unset it to go back to hosted runners.
-  # A change from a fork always runs on hosted machines, whatever the variables say; workflow-pipes.test.mjs holds every
-  # workflow to that.
+  # These jobs run a change from a fork on hosted machines, whatever the variables say (workflow-pipes.test.mjs holds every
+  # workflow to that). What it changes in the workflows themselves is read before its checks are approved.
   scope:
     # A merge group runs nothing: ci-ok reports the PR's own result (below).
     if: github.event_name != 'merge_group'

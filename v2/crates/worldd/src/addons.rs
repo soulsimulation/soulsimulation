@@ -25,7 +25,11 @@ use replica::rules::json::{self, Value as Json};
 use replica::sky::{self, Calendar, DAY_US};
 use replica::time::Micros;
 use replica::tree::Tree;
-use sim::daylight::{self, Asked, Kinds, Rule, SLOTS};
+use sim::daylight::{self, Asked, Rule, SLOTS};
+
+// A rule's panic is caught ([`guarded`]), which a program built to abort on one can't do (`panic` in v2/Cargo.toml).
+#[cfg(not(panic = "unwind"))]
+compile_error!("worldd is built with panic = \"unwind\"");
 
 type R<T> = Result<T, String>;
 
@@ -37,6 +41,12 @@ const WEATHER: &str = "weather";
 pub const FOLDER: &str = "addons";
 /// The most bytes a module's file may have: read no further.
 const FILE_MOST: u64 = 1 << 20;
+/// The most bytes a `days.json` may have, about a thousand days: read no further.
+const DAYS_MOST: u64 = 64 << 10;
+/// The most characters of a refusal that are told.
+const SAID_MOST: usize = 400;
+/// The seed of the world a rule is tried for.
+pub const SEED_TRIED: u64 = 1;
 /// The most steps a rule may take for one day.
 const STEPS_MOST: u64 = 100_000;
 /// How old `health.json` may be, in seconds, for a world that runs: it is written every [`crate::measures::EVERY`].
@@ -102,6 +112,14 @@ fn guarded<T>(of: impl FnOnce() -> Result<T, Refusal>) -> R<T> {
     }
 }
 
+/// The bytes of the file at `path`, or none when it has more than `most`: read no further.
+fn read_most(path: &Path, most: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    let mut file = std::fs::File::open(path)?.take(most + 1);
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= most).then_some(bytes))
+}
+
 /// The bytes of the module's file at `path`, at most [`FILE_MOST`].
 fn bytes_at(path: &Path) -> R<Vec<u8>> {
     let io = |e: std::io::Error| match e.kind() {
@@ -112,15 +130,29 @@ fn bytes_at(path: &Path) -> R<Vec<u8>> {
         }
         _ => format!("addon-unread: {e}"),
     };
-    let mut bytes = Vec::new();
-    let file = std::fs::File::open(path).map_err(io)?;
-    file.take(FILE_MOST + 1)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
-    if bytes.len() as u64 > FILE_MOST {
-        return Err(format!("addon-too-large: more than {FILE_MOST} bytes"));
+    let bytes = read_most(path, FILE_MOST).map_err(io)?;
+    bytes.ok_or_else(|| format!("addon-too-large: more than {FILE_MOST} bytes"))
+}
+
+/// `said` on one line and in plain sight, [`SAID_MOST`] characters of it: part of it may be a stranger's, as a name in
+/// their module, and a line of theirs could speak to the program that reads this one's.
+fn one_line(said: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    };
+    let mut out = String::new();
+    for c in said.chars().take(SAID_MOST) {
+        if hidden(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
     }
-    Ok(bytes)
+    if said.chars().nth(SAID_MOST).is_some() {
+        out.push('…');
+    }
+    out
 }
 
 fn file_of(dir: &Path, module: &[u8]) -> PathBuf {
@@ -128,20 +160,20 @@ fn file_of(dir: &Path, module: &[u8]) -> PathBuf {
 }
 
 /// One day asked of `module`: its number, weekday, year, month, day and the world's seed, as one read of six words. It
-/// answers 0 for a day it leaves to the core, or 1 with twelve words, a kind for each two hours.
-fn ask(module: &Loaded, asked: &Asked) -> Kinds {
+/// answers 0 for a day it leaves to the core, or 1 with twelve words, a kind for each two hours. With the steps it took.
+fn answer(module: &Loaded, asked: &Asked) -> R<(Option<[u8; SLOTS]>, u64)> {
     let [y, m, d] = asked.date;
     let seed = i64::try_from(asked.seed).unwrap_or(0);
     let words = vec![asked.day, asked.weekday, y, m, d, seed];
     let (ran, out) = guarded(|| module.run_writing(&[words], STEPS_MOST, 1))?;
     if ran.answer == 0 {
-        return Ok(None);
+        return Ok((None, ran.steps));
     }
     let kinds: Option<Vec<u8>> = (out.first())
         .and_then(|words| words.iter().map(|w| u8::try_from(*w).ok()).collect())
         .filter(|_| ran.answer == 1);
     match kinds.map(<[u8; SLOTS]>::try_from) {
-        Some(Ok(kinds)) => Ok(Some(kinds)),
+        Some(Ok(kinds)) => Ok((Some(kinds), ran.steps)),
         _ => Err(format!(
             "addon-answer-malformed: a day is 0, or 1 and {SLOTS} kinds of weather"
         )),
@@ -154,7 +186,7 @@ fn opened(dir: &Path, named: &Named) -> (Rule, R<()>) {
         .and_then(|bytes| guarded(|| Loaded::load(&bytes, &named.module)));
     let said = loaded.as_ref().map(|_| ()).map_err(Clone::clone);
     let rule = move |day: &Asked| match &loaded {
-        Ok(module) => ask(module, day),
+        Ok(module) => answer(module, day).map(|(kinds, _)| kinds),
         Err(e) => Err(e.clone()),
     };
     (Box::new(rule), said)
@@ -269,7 +301,8 @@ impl On {
 }
 
 /// `worldd addon --dir <world folder> --weather <file.wasm>`: the world's weather goes by this rule from its next start;
-/// `--clear`, by the core's own again; `--state`, how it stands now.
+/// `--clear`, by the core's own again; `--state`, how it stands now. `worldd addon --check <folder>` needs no world: it
+/// says of an add-on's folder what handing it in asks first ([`check`]).
 pub fn run(args: &[String]) -> i32 {
     match set(args) {
         Ok(line) => {
@@ -277,20 +310,23 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("worldd addon: {e}");
+            eprintln!("worldd addon: {}", one_line(&e));
             1
         }
     }
 }
 
 fn set(args: &[String]) -> R<String> {
-    let usage =
-        "usage: worldd addon --dir <world folder> (--weather <file.wasm> | --clear | --state)";
+    let usage = "usage: worldd addon --dir <world folder> (--weather <file.wasm> | --clear | --state), or worldd addon \
+                 --check <add-on's folder>";
     let arg = |name: &str| {
         let at = args.iter().position(|a| a == name)?;
         args.get(at + 1)
     };
     let has = |name: &str| args.iter().any(|a| a == name);
+    if let Some(folder) = arg("--check") {
+        return check(Path::new(folder)).map(|tried| tried.said());
+    }
     let dir = Path::new(arg("--dir").ok_or(usage)?);
     let wish = |value| crate::paces::wish(dir, KEY, Json::Obj(vec![(WEATHER.to_owned(), value)]));
     match (arg("--weather"), has("--clear"), has("--state")) {
@@ -298,7 +334,7 @@ fn set(args: &[String]) -> R<String> {
             if !dir.join("world.json").is_file() {
                 return Err(format!("{}: no world's folder", dir.display()));
             }
-            let (named, bytes) = checked(Path::new(file))?;
+            let Tried { named, bytes, .. } = checked(Path::new(file))?;
             let at = file_of(dir, &named.module);
             std::fs::create_dir_all(dir.join(FOLDER)).map_err(|e| e.to_string())?;
             crate::view_out::write_whole(&at, &bytes).map_err(why)?;
@@ -318,10 +354,49 @@ fn set(args: &[String]) -> R<String> {
     }
 }
 
+/// A rule a world takes: its module loads, and it has an answer for each of [`TRIED`] days.
+pub struct Tried {
+    pub named: Named,
+    pub bytes: Vec<u8>,
+    module: Loaded,
+    /// The most steps it took for one of them.
+    steps: u64,
+    /// The days its folder's own test names ([`check`]).
+    pub days: Vec<i64>,
+}
+
+/// Days asked before a rule is taken: a year from 1 Jan 2027.
+const TRIED: std::ops::Range<i64> = 20_819..21_184;
+
+impl Tried {
+    /// The rule's answer for the day `day` of a world with the seed `seed`, and the steps it took.
+    pub fn answer(&self, day: i64, seed: u64) -> R<(Option<[u8; SLOTS]>, u64)> {
+        let (date, weekday) = sky::civil_from_days(day);
+        let asked = Asked {
+            day,
+            weekday,
+            date,
+            seed,
+        };
+        let (kinds, steps) = answer(&self.module, &asked)?;
+        daylight::checked(Ok(kinds)).map(|kinds| (kinds, steps))
+    }
+
+    /// What it costs, and that its own test holds.
+    pub fn said(&self) -> String {
+        format!(
+            "{}: a world takes it. {} bytes, at most {FILE_MOST}; {} steps for the dearest day of 2027, at most \
+             {STEPS_MOST}; days its days.json names, all as it says: {}",
+            self.named.name.as_str(),
+            self.bytes.len(),
+            self.steps,
+            self.days.len()
+        )
+    }
+}
+
 /// The module of the file at `path`, named after it, once it loads and answers for each of [`TRIED`] days.
-fn checked(path: &Path) -> R<(Named, Vec<u8>)> {
-    /// Days asked before a rule is taken: a year from 1 Jan 2027.
-    const TRIED: std::ops::Range<i64> = 20_819..21_184;
+fn checked(path: &Path) -> R<Tried> {
     let stem = path.file_stem().and_then(|s| s.to_str());
     let name = stem.and_then(called).ok_or(
         "a rule is called as its file is: a small letter, then small letters, digits, _ and -, at most 40",
@@ -334,19 +409,70 @@ fn checked(path: &Path) -> R<(Named, Vec<u8>)> {
     }?;
     let mut module = vec![SHA2_256, 32];
     module.extend(sha256(&bytes));
-    let loaded = guarded(|| Loaded::load(&bytes, &module))?;
+    let mut tried = Tried {
+        module: guarded(|| Loaded::load(&bytes, &module))?,
+        named: Named { name, module },
+        bytes,
+        steps: 0,
+        days: Vec::new(),
+    };
     for day in TRIED {
-        let (on, weekday) = sky::civil_from_days(day);
-        let asked = Asked {
-            day,
-            weekday,
-            date: on,
-            seed: 1,
-        };
-        let kinds = daylight::checked(ask(&loaded, &asked));
-        kinds.map_err(|e| format!("tried for {}: {e}", date(on)))?;
+        let (_, steps) = (tried.answer(day, SEED_TRIED))
+            .map_err(|e| format!("tried for {}: {e}", date(sky::civil_from_days(day).0)))?;
+        tried.steps = tried.steps.max(steps);
     }
-    Ok((Named { name, module }, bytes))
+    Ok(tried)
+}
+
+/// The day number of `text`, a date as [`date`] writes it.
+fn day_of(text: &str) -> Option<i64> {
+    let parts: Vec<i64> = (text.split('-').map(|p| p.parse().ok())).collect::<Option<_>>()?;
+    let [y, m, d] = <[i64; 3]>::try_from(parts).ok()?;
+    let plain = (0..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d);
+    let day = plain.then(|| sky::days_from_civil(y, m, d))?;
+    (date(sky::civil_from_days(day).0) == text).then_some(day)
+}
+
+/// An add-on's folder `dir` as it is handed in (#10896): its module, called as the folder is (`-` as `_`), is one a world
+/// takes, and for each day its `days.json` names it answers what stands there, in a world whose seed is [`SEED_TRIED`]:
+/// twelve kinds, or null for a day it leaves to the core. One day at least has kinds, else nothing of it was seen.
+pub fn check(dir: &Path) -> R<Tried> {
+    as_handed_in(dir).map_err(|e| one_line(&e))
+}
+
+fn as_handed_in(dir: &Path) -> R<Tried> {
+    let folder = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let mut tried = checked(&dir.join(format!("{}.wasm", folder.replace('-', "_"))))?;
+    let bytes = read_most(&dir.join("days.json"), DAYS_MOST)
+        .map_err(|e| format!("days.json: {e}"))?
+        .ok_or_else(|| format!("days.json: more than {DAYS_MOST} bytes"))?;
+    let text = std::str::from_utf8(&bytes).map_err(|e| format!("days.json: {e}"))?;
+    let days = json::parse(text).map_err(|e| format!("days.json: {e}"))?;
+    let days = (days.obj().filter(|days| !days.is_empty()))
+        .ok_or("days.json: {\"2027-03-04\": [twelve kinds, 0 to 5], or null}, one day at least")?;
+    for (on, want) in days {
+        let day = day_of(on)
+            .ok_or_else(|| format!("days.json: \"{on}\" is no day; one is written 2027-03-04"))?;
+        let (kinds, _) =
+            (tried.answer(day, SEED_TRIED)).map_err(|e| format!("days.json: {on}: {e}"))?;
+        let got = kinds.map_or(Json::Null, |kinds| {
+            Json::Arr(kinds.iter().map(|k| Json::Int(i128::from(*k))).collect())
+        });
+        if got != *want {
+            let (want, got) = (want.to_json(), got.to_json());
+            return Err(format!(
+                "days.json: {on} is {want}, and the rule answers {got}"
+            ));
+        }
+        tried.days.push(day);
+    }
+    if days.iter().all(|(_, want)| *want == Json::Null) {
+        return Err(
+            "days.json: null for each day; one day at least shows the weather it answers"
+                .to_owned(),
+        );
+    }
+    Ok(tried)
 }
 
 /// How the weather's rule of the world folder `dir` stands: what `world.json` wishes, and what the running world said last,

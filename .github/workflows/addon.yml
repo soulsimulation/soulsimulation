@@ -1,0 +1,64 @@
+# An add-on is handed in (#10896): the first two of the four steps CONTRIBUTING.md names, by program. Anybody's code is
+# built and run here, so: `pull_request` and never `pull_request_target`, GitHub's own machines, a token that only reads,
+# no secret, no cache, a time limit. What passes is no permission to run anywhere: an agent reads it next, then a
+# maintainer decides, and an accepted add-on is off in every world until its creator sets it.
+#
+# For a change from a fork that touches v2/addons, and for a branch of this repository called addon/<name>. An engine
+# change that touches the folder too is `ci`'s, which holds every add-on to the same test (heard_sky, handed_in): there too
+# its module is built again from its source, compared, and tried in two worlds.
+name: add-on
+on:
+  pull_request:
+    paths: ['v2/addons/**']
+permissions:
+  contents: read
+concurrency:
+  group: add-on-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+jobs:
+  steps-1-and-2:
+    if: github.event.pull_request.head.repo.full_name != github.repository || startsWith(github.head_ref, 'addon/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # The change merged into its base: the first parent is the base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 2, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      # By the base's own rule, read from there. Once it holds, all but the add-on's folder is the base's.
+      - name: 'Step 1: it changes its own folder, nothing else'
+        id: addon
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          node "$RUNNER_TEMP/base/.github/scripts/guards.mjs" addon --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 'Step 1: its source builds the module beside it, byte for byte'
+        id: module
+        env: { NAME: '${{ steps.addon.outputs.name }}', MODULE: '${{ steps.addon.outputs.module }}' }
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          mkdir "$RUNNER_TEMP/built"
+          v2/addons/build.sh "$NAME" "$RUNNER_TEMP/built/$MODULE"
+          sha256sum "$RUNNER_TEMP/built/$MODULE" "v2/addons/$NAME/$MODULE"
+          cmp "$RUNNER_TEMP/built/$MODULE" "v2/addons/$NAME/$MODULE" || { echo "::error::The module handed in is not what rule.rs builds. The one built here is this run's file 'module': hand that in, if rule.rs is right."; exit 1; }
+      - if: failure() && steps.module.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: module, path: '${{ runner.temp }}/built', if-no-files-found: ignore, retention-days: 7 }
+      - name: 'Step 1: a world takes the module, and its own test holds'
+        working-directory: v2
+        env: { NAME: '${{ steps.addon.outputs.name }}' }
+        run: |
+          cargo build -p worldd --bin worldd --locked --quiet
+          target/debug/worldd addon --check "addons/$NAME" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 'Step 2: two throwaway worlds, with it and without it'
+        working-directory: v2
+        run: |
+          cargo test -p worldd --test heard_sky --locked -- --nocapture handed_in | tee "$RUNNER_TEMP/said"
+          grep "days in a world with" "$RUNNER_TEMP/said" >> "$GITHUB_STEP_SUMMARY"
+          echo "Steps 1 and 2 hold. Next an agent reads every line of it (develop guide addon), and then a maintainer decides. This is no permission to run anywhere." >> "$GITHUB_STEP_SUMMARY"

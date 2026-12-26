@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { addedLines, checkLedger, checkPaths, checkScrub, groupKills, ledgerEntries, readAllowlist, scrubLine } from './guards.mjs';
+import { addedLines, addonOf, checkAddon, checkLedger, checkPaths, checkScrub, groupKills, ledgerEntries, rawChanges, readAllowlist, scrubLine } from './guards.mjs';
 
 test('path guard flags databases, state files, env files and unlisted media', () => {
   const allow = readAllowlist('# comment\napps/web/pwa/icon-192.png\n');
@@ -13,6 +13,46 @@ test('path guard flags databases, state files, env files and unlisted media', ()
   const flagged = problems.map(p => p.split(':')[0]);
   assert.deepEqual(flagged, ['a/world.sqlite', 'b/x.db-wal', 'c/.eden-agent.json', '.eden-god.json', '.env', 'apps/x/.env.local',
     'worlds/mars/hall.glb', 'tools/blob']);
+});
+
+test("path guard passes an add-on's own module, and no other module (#10896)", () => {
+  const good = 'v2/addons/late-fog/late_fog.wasm';
+  const elsewhere = ['v2/addons/late-fog/other.wasm', 'v2/addons/late-fog/deep/late_fog.wasm', 'v2/addons/late_fog.wasm',
+    'v2/addons/Late/Late.wasm', 'v2/crates/worldd/late_fog.wasm', 'v2/tools/addons/late-fog/late_fog.wasm', 'content/kinds/games/late_fog.wasm'];
+  assert.equal(addonOf(good), 'late-fog');
+  const check = (files, module = () => true, by = () => []) => checkPaths(files, new Set(), () => true, module, by).map(p => p.split(':')[0]);
+  assert.deepEqual(check([good, ...elsewhere]), elsewhere);
+  // Not a module, whatever it is called; and one the engine's own code names.
+  assert.deepEqual(check([good], () => false), [good]);
+  assert.match(checkPaths([good], new Set(), () => true, () => true, name => [`${name}.rs`])[0], /^v2\/addons\/late-fog\/late_fog\.wasm: an add-on's module that late-fog\.rs names/);
+});
+
+test('an add-on handed in changes its own folder and nothing else (#10896)', () => {
+  const plain = (...files) => files.map(file => ({ file, was: '000000', mode: '100644' }));
+  const own = plain('v2/addons/late-fog/rule.rs', 'v2/addons/late-fog/days.json', 'v2/addons/late-fog/late_fog.wasm');
+  assert.deepEqual(checkAddon(own), { name: 'late-fog', isNew: true, problems: [] });
+  // One that is there already is told from a new one, also when only its page is added.
+  for (const changes of [own.map(c => ({ ...c, was: '100644' })), [own[0], { ...own[1], was: '100644' }, own[2]], plain('v2/addons/late-fog/README.md')]) {
+    assert.deepEqual(checkAddon(changes), { name: 'late-fog', isNew: false, problems: [] });
+  }
+  assert.deepEqual(checkAddon(own.map(c => ({ ...c, mode: '100755' }))).problems, [], 'as a compiler writes a module');
+  assert.deepEqual(checkAddon([...own, ...plain('v2/addons/late-fog/README.md')]).problems, []);
+  for (const [changes, why] of [
+    [[...own, ...plain('v2/crates/sim/src/daylight/mod.rs')], /^v2\/crates\/sim\/src\/daylight\/mod\.rs: outside the add-on's own folder v2\/addons\/late-fog\/, so this is an engine change/],
+    [[...own, ...plain('.github/workflows/addon.yml', 'v2/addons/build.sh')], /addon\.yml and 1 more: outside/],
+    [[...own, ...plain('v2/addons/early-fog/rule.rs')], /late-fog, early-fog: one add-on at a time/],
+    [[...own, ...plain('v2/addons/late-fog/build.rs')], /build\.rs: an add-on is rule\.rs, days\.json, late_fog\.wasm/],
+    [[...own, ...plain('v2/addons/late-fog/.cargo/config.toml')], /config\.toml: an add-on is/],
+    [[...own.slice(1), { file: own[0].file, mode: '120000' }], /rule\.rs: a link/],
+    [[...own.slice(1), { file: own[0].file, mode: '000000' }], /rule\.rs: taken away/],
+    [plain('v2/addons/build.sh'), /^no add-on/],
+  ]) {
+    const { problems } = checkAddon(changes);
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.match(problems[0], why);
+  }
+  const raw = [':000000 100644 0000000 1111111 A', own[0].file, ':100644 000000 1111111 0000000 D', 'v2/addons/late-fog/a b', ''].join('\0');
+  assert.deepEqual(rawChanges(raw), [{ was: '000000', mode: '100644', file: own[0].file }, { was: '100644', mode: '000000', file: 'v2/addons/late-fog/a b' }]);
 });
 
 test('scrub guard flags private values', () => {
