@@ -25,6 +25,9 @@ const STOPPED: Micros = 10_000_000;
 /// How long two who stopped with a part on its way off a floor are not asked for it again, µs.
 const LEFT_FOR: Micros = 600_000_000;
 
+/// How long after a member was asked off the floors of a build it is asked again, µs.
+const OFF_AGAIN: Micros = 10_000_000;
+
 /// What a build can do next about a part that stays up there.
 const ANOTHER: &str = "; next: another such part is brought, or its sides are cleared";
 
@@ -62,6 +65,49 @@ pub(crate) fn lies_above(tree: &Tree, part: Id, (plan, ground): (Id, Id)) -> boo
         (Some(on), ..) => on_build(tree, plan, on),
         _ => false,
     }
+}
+
+/// Who is up on the build at `plan`, whose ground is `ground`, as high as the floors that its seated `part` holds, or
+/// higher: they would lose that floor, or their way down. One on a ladder or a stair counts where its way there begins
+/// or ends. Of a part with a way up and no floor, everybody up there. Nobody for any other part.
+pub(in crate::engine) fn up_there(
+    tree: &Tree,
+    c: &Controller,
+    (plan, ground): (Id, Id),
+    part: Id,
+) -> Vec<Id> {
+    let held = |id| floors_held(tree, id, ground);
+    let level = held(part).iter().map(|f| f.y).min();
+    let climbed = || {
+        let kids = tree.handle(part).and_then(|h| tree.children(h));
+        let mut kids = kids.unwrap_or(&[]).iter().filter_map(|h| tree.node(*h));
+        kids.any(|n| n.fields().contains_key(&sim::links::F_STAIRS))
+    };
+    let Some(level) = level.or_else(|| climbed().then_some(i64::MIN)) else {
+        return Vec::new();
+    };
+    let level = level.saturating_sub(sim::ground::STEP * 1000);
+    let seated = tree.handle(plan).and_then(|h| tree.children(h));
+    let floors: Vec<_> = (seated.unwrap_or(&[]).iter())
+        .filter_map(|h| tree.node(*h))
+        .filter(|n| n.slot().is_some())
+        .flat_map(|n| held(n.id()))
+        .filter(|f| f.y >= level)
+        .collect();
+    let up = |id: &Id| {
+        let Some((m, room)) = c.body(*id).map(|m| (m, class_radius(c, *id) * 1000)) else {
+            return false;
+        };
+        let (from, to) = (tree.handle(m.pose.frame.node), tree.handle(ground));
+        let Some(x) = from.zip(to).and_then(|(f, g)| xform_to(tree, f, g).ok()) else {
+            return false;
+        };
+        let way = c.track_line(*id).unwrap_or(&[]).iter().copied();
+        (feet(m).into_iter().chain(way))
+            .filter_map(|p| x.point(p).ok())
+            .any(|p| stood_on(&floors, p, room))
+    };
+    c.ids().filter(up).collect()
 }
 
 /// The middle, on the plan of `ground`, of the floor of the build at `plan` that what lies at `at` there lies on.
@@ -102,6 +148,8 @@ pub(in crate::engine) struct Fetches {
     refused: BTreeMap<Id, (Micros, Refusal)>,
     /// Whom the build sent down from its floors for a part that lies there.
     down: BTreeSet<(Id, Id)>,
+    /// Whom the build asked off its floors before one of them is taken, and when last.
+    off: BTreeMap<Id, Micros>,
     /// Where the part of each crew on its way off a floor is, and since when it is there.
     way: BTreeMap<Id, ((Vec3, Quat), Micros)>,
     /// The two who stopped with a part on that way, and when.
@@ -114,6 +162,7 @@ impl Fetches {
         self.took.retain(|crew| are(crew));
         self.refused.retain(|crew, _| are(crew));
         self.left.retain(|_, at| now - *at < LEFT_FOR);
+        self.off.retain(|_, at| now - *at < OFF_AGAIN);
         if let Ok(found) = self.found.get_mut() {
             found.retain(|_, f| now - f.made < 6 * FOUND_AGAIN);
             self.down
@@ -135,6 +184,15 @@ impl Fetches {
     /// Whether `body` is now sent down for `part` for the first time.
     pub(super) fn sent_down(&mut self, part: Id, body: Id) -> bool {
         self.down.insert((part, body))
+    }
+
+    /// Whether `body` is now to be asked off the floors of its build: not again for [`OFF_AGAIN`].
+    pub(super) fn asked_off(&mut self, body: Id, now: Micros) -> bool {
+        let due = self.off.get(&body).is_none_or(|at| now - *at >= OFF_AGAIN);
+        if due {
+            self.off.insert(body, now);
+        }
+        due
     }
 }
 
@@ -169,7 +227,7 @@ impl Engine {
         // Those two had it on its way and it stood still: others of the build may bring it out.
         if self.fetches.left.contains_key(&(part, in_order(who))) {
             self.hand_up_plans.takes_more();
-            let [a, b] = who.map(show);
+            let [a, b] = who.map(|m| seen_as(tree, &self.closed, m));
             let why = format!(
                 "{} lies on a floor of this build; {a} and {b} came to a stop with it on its way out and are not asked \
                  for it again for {} minutes; next: another member joins, or another such part is brought",
