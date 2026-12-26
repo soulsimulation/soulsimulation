@@ -379,7 +379,7 @@ test('#7048: by day, Souls awake and none near the opening view: the first choic
   const phone=new WorldDirector(1);phone.openingShown=true;
   assert.equal(phone.choose(lone(0))?.key,'soul:s','the phone, whose card lifted over the opening view, the same');
   // (#11099: only sleepers used to open on the empty view; with nobody awake they are who there is, so one of them opens)
-  const sleepers=new WorldDirector(1),asleep=(t:number):DirectorInput=>({...lone(t),bodies:[body('a',-120,90,'sleep'),body('b',-121,90,'sleep')]});
+  const sleepers=new WorldDirector(1),asleep=(t:number):DirectorInput=>({...lone(t),bodies:[body('a',-120,90,'sleep'),body('b',-121,90,'sleep')],asleep:new Set(['a','b'])});
   assert.match(run(sleepers,asleep,0,7).join(),/^soul:[ab]$/,'only sleepers: one of them');
   const swimmer=new WorldDirector(1),swim=(t:number):DirectorInput=>({...lone(t),bodies:[body('s',-120,90,'swim',-2)]});
   assert.deepEqual(run(swimmer,swim,0,7),['landmark:commons'],'only a swimmer in the water: the opening as before');
@@ -389,8 +389,9 @@ test('#7048: by day, Souls awake and none near the opening view: the first choic
 
 // #11099: the page took most sleepers for awake; told the truth, Broadcast showed nobody by day in a world asleep.
 test('#11099: by day, everybody asleep: a sleeper first and again now and then, never one in the water; somebody awake: as before', () => {
-  const far=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep'),body('c',-90,120,'lie')],floater={...body('f',-70,-70,'sleep',-2),inWater:true};
-  const by=(bodies:DirectorInput['bodies'],daylight=.8)=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks:L3,daylight});
+  const far=[body('a',-120,90,'sleep'),body('b',-140,60,'sleep'),body('c',-90,120,'lie')],floater={...body('f',-70,-70,'idle',-2),inWater:true},all=['a','b','c','f'];
+  // (who sleeps is the world's word, not what the body does: one afloat is drawn "idle", one on a chair "sit", one awake in a bed "lie")
+  const by=(bodies:DirectorInput['bodies'],asleep:string[]|null=all)=>(t:number):DirectorInput=>({bodies,speaking:new Map(),now:t,landmarks:L3,daylight:.8,...(asleep?{asleep:new Set(asleep)}:{})});
   for(const stories of [false,true])for(let seed=1;seed<=10;seed++){
     const say='seed '+seed+(stories?', stories':''),make=()=>new WorldDirector(seed,{cast:true,stories}),told=(f:(t:number)=>DirectorInput)=>stories?(t:number)=>({...f(t),stories:[]}):f;
     const keys=run(make(),told(by([...far,floater])),0,120),souls=keys.filter(k=>k.startsWith('soul:'));
@@ -401,9 +402,19 @@ test('#11099: by day, everybody asleep: a sleeper first and again now and then, 
     // one awake among them: that one first, and no sleeper's turn
     const one=run(make(),told(by([...far,body('up',-60,130,'idle')])),0,120);assert.equal(one[0],'soul:up',say+': '+one);assert.ok(!one.some(k=>/^soul:[abc]$/.test(k)),say+': '+one);
   }
-  // one of them wakes and walks, then paints: filmed as anybody awake is
-  const d=new WorldDirector(1,{cast:true});run(d,by(far),0,40);
-  assert.ok(run(d,by([{...far[0],activity:'paint'},...far.slice(1)]),40,60).includes('soul:a'));
+  const views=(keys:string[],say:string)=>assert.ok(keys.every(k=>k.startsWith('landmark:')),say+': '+keys);
+  for(let seed=1;seed<=10;seed++){
+    const of=(f:(t:number)=>DirectorInput,to=120)=>run(new WorldDirector(seed,{cast:true}),f,0,to);
+    // one asleep on a chair counts, and has its turn as the others do
+    const chair=of(by([body('s',-60,130,'sit'),far[0]],['s','a']));assert.match(chair[0],/^soul:/);assert.ok(chair.includes('soul:s')&&chair.includes('soul:a'),chair.join());
+    // one lying awake in a bed among sleepers, and nobody's word known: somebody is awake, so the town as before
+    views(of(by(far,['a','b'])),'c lies awake');views(of(by(far,null)),'no word');views(of(by(far,[])),'nobody named');
+  }
+  // one of them wakes, or one who slept unseen gets up, during a sleeper's turn: the camera goes to them as soon as a cut may come
+  const d=new WorldDirector(1,{cast:true}),on=run(d,by(far),0,2)[0].slice(5),up=far.find(b=>b.id!==on)!,stirs=(t:number)=>by(far.map(b=>b===up?{...b,activity:'walk',p:[b.p[0]+t,0,b.p[2]]}:b),all.filter(k=>k!==up.id))(t);
+  assert.deepEqual(run(d,stirs,2,MIN_CUT-.5),['soul:'+on],'not before a cut may come');assert.equal(run(d,stirs,MIN_CUT-.5,MIN_CUT+.5).at(-1),'soul:'+up.id);
+  // the one on screen wakes: it stays on screen
+  const e=new WorldDirector(1,{cast:true}),self=run(e,by(far),0,8)[0];assert.deepEqual(run(e,by(far.map(b=>'soul:'+b.id===self?{...b,activity:'idle'}:b),all.filter(k=>'soul:'+k!==self)),8,16),[self]);
 });
 
 // #11098: a Soul filmed for its walk came to rest and the director chose nothing: the page kept a dead picture until somebody moved.
