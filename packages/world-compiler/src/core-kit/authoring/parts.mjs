@@ -14,6 +14,10 @@ export const PARTS = {
   bookshelf: 'storage/bookshelf', chair: 'seating/chair', sofa: 'seating/sofa', bed: 'rest/bed',
   // water, garden and yard
   bathtub: 'washing/bathtub', drinking_fountain: 'washing/drinking_fountain', trough: 'washing/trough', washbasin: 'washing/washbasin', bird_table: ['garden/bird_table', 0.1], birdbath: 'garden/birdbath', firewood: 'garden/firewood', sandpit: 'floors/sandpit',
+  // what turns, slides or opens over a time
+  rug: 'floors/rug', armchair: 'seating/armchair', office_chair: 'seating/office_chair', pew: 'seating/pew', stool: 'seating/stool',
+  barrel: 'storage/barrel', bin: 'storage/bin', crate: 'storage/crate', dresser: 'storage/dresser', sack: 'storage/sack', toolbox: 'storage/toolbox', wardrobe: 'storage/wardrobe',
+  flagpole: 'signage/flagpole', car_lift: 'vehicles/car_lift', sailboat: 'vehicles/sailboat',
 };
 
 const NEAR = 0.06, GEOMETRY = ['size', 'r', 'r2', 'h', 'polygon', 'profile', 'path', 'yaw', 'pitch', 'roll', 'arc'], TURNS = ['yaw', 'pitch', 'roll'];
@@ -28,7 +32,7 @@ const solid = (s, def) => !s.role && kitPhysics(kitArgs.parse({ ...def.make.args
  *  `within`: how far apart the two may stand, m. */
 export function withParts(def, from) {
   const [path, within] = Array.isArray(from) ? from : [from, NEAR];
-  const entry = JSON.parse(readFileSync(new URL(`../../../../../content/kinds/${path}.json`, import.meta.url), 'utf8')), { shape, table } = entry.looks;
+  const entry = JSON.parse(readFileSync(new URL(`../../../../../content/kinds/${path}.json`, import.meta.url), 'utf8')), { shape } = entry.looks, table = entry.looks.table.filter((r) => !r.sound); // a row that is heard moves no part
   const moves = new Set(table.flatMap((r) => (r.part ? [r.part] : Object.values(r.at ?? {}))));
   const shapes = def.make.args.shapes.map((s) => ({ ...s })), taken = new Set();
   for (const { role, pivot, tint, ...rest } of shape.shapes) {
