@@ -87,6 +87,9 @@ const SECTIONS: [&str; 22] = [
     "motion", "loose", "forms", "roles", "looks", "text", "card", "howtos", "ground", "crew",
     "roams", "moves",
 ];
+/// What is said of a `vehicle` section, also where a file brings the record along.
+const OWN_VEHICLE: &str = "nothing a creator makes can be driven or steered yet: leave the vehicle section out and it \
+     stands where it is put; to drive, place a vehicle of the world's library";
 /// Namespaces never a creator's.
 const RESERVED: [&str; 2] = ["souls", "eden"];
 
@@ -642,6 +645,10 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         .iter()
         .find(|(k, _)| !SECTIONS.contains(&k.as_str()))
     {
+        // #11169: whoever makes a cart or a boat to drive it is told what is so, and what to do.
+        if key == "vehicle" {
+            return invalid(OWN_VEHICLE);
+        }
         return invalid(format!("a creator's kind has no {key} section"));
     }
     // #9006: where its crew stands, as a boot kind's entry says it.
@@ -3026,6 +3033,27 @@ mod tests {
             Some("kind.invalid"),
             "a section a creator's kind cannot hold is still refused"
         );
+    }
+
+    /// #11169: a thing of one's own to drive is refused in words that say what to do, defined by hand or brought by a
+    /// file; without the section it is taken, and what is no such record is refused as before.
+    #[test]
+    fn a_creators_own_vehicle_is_told_what_to_do() {
+        let cart = |vehicle: &str| {
+            format!(
+                r#"{{"format":"souls-entry/1","kind":"yard:cart","owner":"thing",{vehicle}"geometry":{{"bounds_mm":[900,1000,2000]}}}}"#
+            )
+        };
+        let driven = cart(r#""vehicle":{"drive":"seat","ground":"level"},"#);
+        for read in [read, read_new] {
+            assert_eq!(
+                read(driven.as_bytes(), &|_| false).err(),
+                Some(("kind.invalid", OWN_VEHICLE.to_owned()))
+            );
+            assert!(read(cart("").as_bytes(), &|_| false).is_ok());
+            let bare = read(b"eden:cart@12200000000000aa", &|_| false).unwrap_err();
+            assert!(bare.1.starts_with("not JSON"), "{bare:?}");
+        }
     }
 
     /// souls#7921: a role's `turn` is a state field and its value, as a part's `while`, or an enum field one of whose
