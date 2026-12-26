@@ -4933,6 +4933,10 @@ impl Assembly {
         // it brings the part to their middle on its track, and reach is judged there (`Carry::take_up`).
         let up = Carry::straight_up((from, turn), (frame, turn)).0;
         let held = !unseat && out_of_reach(&carriers, (up, turn)).is_ok();
+        if !unseat && rested {
+            let (dx, dz) = (frame.x - up.x, frame.z - up.z);
+            eprintln!("worldd: TAKELIFT held {held} build {} middle is {} um off", crate::engine::steps::member_parent(tree, activity).is_some(), (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt());
+        }
         let held_at = if held { up } else { frame };
         // E202: refused naming the grip and where to stand for it.
         if let Some(c) = crew {
