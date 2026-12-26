@@ -123,4 +123,5 @@ one recording; what another recording would say is only known from another recor
   `best` alone missed four of them. Aims are now shares of one reference path that is best on the whole. For that, each measure became a share
   where more is better (`developing` is now `stays`; the seconds to the first shot became `first8` and `first15`; lengths became `rhythm`; the
   hard rules became `rules`). What counts as an event, a reason, an end or a jump back is unchanged. The random director keeps the hard rules
-  and today's shot lengths, and there are two of it. The weights were written down before the whole was computed for anybody.
+  and today's shot lengths, and there are two of it. The weights were written down before the whole was computed for anybody;
+  the single measures of the first table were known by then.
