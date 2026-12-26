@@ -139,7 +139,8 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Set while the world is stopped, a rule counts from the first tick after: what was before is the core's.
+/// Set while the world is stopped, a rule counts from the first tick after: what was before is the core's. A start goes on
+/// from the last the world wrote: here its second dawn, at 05:30.
 #[test]
 fn a_rule_set_later_leaves_the_weather_before_it_as_it_was() {
     let dir = folder("later");
@@ -152,7 +153,7 @@ fn a_rule_set_later_leaves_the_weather_before_it_as_it_was() {
         panic!("said once: {said:?}")
     };
     let since = since / HOUR;
-    assert!(since >= 30, "from the start that was asked: {since}");
+    assert_eq!(since, 29, "from the start that was asked");
     let (all, own) = (weathers(&log), weathers(&plain));
     let before = |w: &&(i64, String)| w.0 < since;
     let (had, was): (Vec<_>, Vec<_>) = (

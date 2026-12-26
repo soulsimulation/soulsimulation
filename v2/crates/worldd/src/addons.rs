@@ -349,7 +349,9 @@ fn checked(path: &Path) -> R<(Named, Vec<u8>)> {
     Ok((Named { name, module }, bytes))
 }
 
-/// How the weather's rule of the world folder `dir` stands: what `world.json` wishes, and what the running world said last.
+/// How the weather's rule of the world folder `dir` stands: what `world.json` wishes, and what the running world said last,
+/// its age by the machine's clock: this is the host's command, not a world.
+#[allow(clippy::disallowed_methods)]
 fn state(dir: &Path) -> R<String> {
     let text = |name: &str| std::fs::read_to_string(dir.join(name));
     let meta = json::parse(&text("world.json").map_err(|e| format!("world.json: {e}"))?)?;
