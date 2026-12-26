@@ -7077,11 +7077,11 @@ fn i10926_one_that_nobody_drives_is_got_on_where_it_stands_for_as_long_as_it_sta
     let asks = |w: &World, now: i64, z: i64| {
         (w.slots).boardable_from(w.chair, now, from(z), crate::gaits::WALK.speed)
     };
-    // It stands with half a second of its stop left.
+    // Its stop has half a second left; undriven, its clock stands still there.
     let stood = course.clocked(9 * S + S / 2, 0, 0).expect("a clock");
-    calls(&mut w, &stood);
+    calls(&mut w, &course);
     assert!(
-        asks(&w, 12 * S, -400).is_err(),
+        asks(&w, 9 * S + S / 2, -400).is_err(),
         "driven, it is gone before they are there"
     );
     w.slots.stays(w.chair, true);
