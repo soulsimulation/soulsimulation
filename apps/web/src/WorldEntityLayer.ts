@@ -297,6 +297,7 @@ export class WorldEntityLayer {
     const made = this.groundMade, wanted = far.wanted(this.streamEye, this.perM, made.size ? { has: (k) => this.sectors.has(k) || made.has(k) } : this.sectors), want = new Set(wanted);
     for (const key of [...this.sectors.keys()]) if (!want.has(key)) { this.dropSector(key); this.streamStats.sectorsDropped++; }
     for (const key of [...made.keys()]) if (!want.has(key)) this.dropMade(key);
+    if (made.size && performance.now() - this.madeSince > TOGETHER_MS) { this.showMade(); return; }   // however long the next one takes
     let w = this.groundWork;
     if (w && !want.has(w.key)) { this.dropGroundWork(); w = null; }
     if (!w) {
@@ -315,7 +316,7 @@ export class WorldEntityLayer {
     if (lies) { const lay = this.layAhead(w.key); if (!lay.next().done) { w.lay = lay; w.laid = false; return; } }   // other tiles under them came meanwhile
     made.set(w.key, w.mesh); this.groundWork = null; if (made.size === 1) this.madeSince = performance.now();
     // a road over two squares lies on the real ground of both: they are shown together, or it would hang over the second one
-    if (!lies || performance.now() - this.madeSince > TOGETHER_MS || !this.alsoUnder(wanted)) this.showMade();
+    if (!lies || !this.alsoUnder(wanted)) this.showMade();
   }
   /** Real squares that wait for the one beside them (`alsoUnder`). */
   private readonly groundMade = new Map<string, THREE.Mesh>(); private madeSince = 0;
