@@ -9,6 +9,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {activityFrame, onRecordedHand, type ActivityFrame} from './activity-poses.ts';
 import {CHARACTER_WIRE} from './character-wire.ts';
 import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
+import {elbowTurn} from './own-hand.ts';
 import {OWN_LIMITS, drawnFrom, learnOwn, ownActivity, type OwnPlace} from './own-drawings.ts';
 import {templateFromGltf} from './people.ts';
 import {blendFrames} from './posture-transition.ts';
@@ -119,7 +120,13 @@ test('on each visitor the hand lies flat on the place, also bowed and leant, and
         }
         // the way there and back is one smooth one: the elbow never flips over at the shoulder, which the straight way to the brow goes through
         for (const place of OWN_LIMITS.places) for (const side of ['L', 'R']) {
-          const at = Array.from({ length: 108 }, (_, n) => draw(place, .1 + n / 60).getObjectByName('Middle4' + side)!.getWorldPosition(new THREE.Vector3()));
+          let turn = 0;
+          const at = Array.from({ length: 108 }, (_, n) => {
+            const body = draw(place, .1 + n / 60); turn = Math.max(turn, Math.abs(elbowTurn(body.getObjectByName('LowerArm' + side)!, body.getObjectByName('Wrist' + side)!)) * 180 / Math.PI);
+            return body.getObjectByName('Middle4' + side)!.getWorldPosition(new THREE.Vector3());
+          });
+          // turned farther against the upper arm, the skin of the elbow folds in and one looks into the arm
+          assert(turn < 95, `${name}: ${place}, ${side}: the forearm is turned ${Math.round(turn)} degrees against the upper arm`);
           const jerk = Math.max(...at.slice(2).map((p, n) => p.clone().sub(at[n + 1]).distanceTo(at[n + 1].clone().sub(at[n]))));
           assert(jerk < .012, `${name}: ${place}, ${side}: ${Math.round(jerk * 1000)} mm of change from one frame to the next`);
         }
