@@ -17,6 +17,10 @@
   },
   "text": {
     "card": "A piece of the camp kitchen's gear: a cooker, a freezer, a pot or a shelf.",
+    "cooking_tools": "cooking tools",
+    "pan": "pan",
+    "bowl": "bowl",
+    "utensils": "utensils",
     "kitchen": "kitchen",
     "cooker": "cooker",
     "freezer": "freezer",
@@ -28,7 +32,11 @@
     "synonyms": [
       "cooker",
       "freezer",
-      "pot"
+      "pot",
+      "cooking_tools",
+      "pan",
+      "bowl",
+      "utensils"
     ]
   }
 }

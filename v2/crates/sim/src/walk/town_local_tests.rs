@@ -1459,6 +1459,101 @@ fn eden_buildings_removed_beside_others_equal_the_whole() {
     }
 }
 
+/// The points a search round `p` asks: `rings` rings `pitch` (µm) apart, laid as [`View::standable_near`] lays them.
+fn ringed(p: Vec3, pitch: i64, rings: i64) -> Vec<Vec3> {
+    let on = |k: i64| {
+        let n = (6_283 * k / 1_000).max(6);
+        (0..n).map(move |j| {
+            let q = Quat::from_yaw_mdeg(j * 360_000 / n).unwrap();
+            let off = q.rotate(Vec3::new(0, 0, k * pitch)).unwrap();
+            Vec3::new(p.x + off.x, 0, p.z + off.z)
+        })
+    };
+    (1..=rings).flat_map(on).collect()
+}
+
+/// A search round a point for ground to stand on reads the floors that lie near it once, not every floor of the
+/// world at every point it tries, and is told the same at each point as when it asked them all. Round every `every`th
+/// floor of `t`: at its first standing place, and 3 m off it each way, for a walker on the open ground and one on that
+/// floor. How many searches were made, how many floors the most crowded of them read and how many there are, and what
+/// the searches took each way, µs.
+fn near_floors_answer_as_all(t: &mut Town, every: usize) -> (usize, usize, usize, [u128; 2]) {
+    let ground = t.ground;
+    let who = Id::new(Scope([0x77; 16]), 1).unwrap();
+    let spots = |m: &Map, n: Id| -> Option<(Vec3, Vec3)> {
+        let q = (0..m.counts().0 as u32).find(|&q| m.patch_of(q).node == n)?;
+        let at = *m.standing(q).first()?;
+        let um = |v: [i64; 3]| Vec3::new(v[0] * 1000, v[1] * 1000, v[2] * 1000);
+        Some((um(at), um(m.world(q, at))))
+    };
+    let floors: Vec<Id> = t.surfaces.keys().copied().collect();
+    let on: Vec<(Id, Vec3, Vec3)> = (floors.iter().filter(|&&n| n != ground).step_by(every))
+        .filter_map(|&n| spots(&t.map, n).map(|(at, w)| (n, at, w)))
+        .collect();
+    let (_, open) = spots(&t.map, ground).expect("open ground to stand on");
+    let place = |t: &Town, n: Id, at: Vec3| {
+        let f = Frame {
+            node: n,
+            slot: None,
+        };
+        t.surfaces[&n].place(who, f, at, Quat::IDENTITY)
+    };
+    let walkers = [(ground, open)]
+        .into_iter()
+        .chain(on.iter().map(|(n, at, _)| (*n, *at)));
+    let bodies: Vec<_> = walkers.filter_map(|(n, at)| place(t, n, at).ok()).collect();
+    let (all, view) = (t.surfaces.len() - 1, t.view_for(who).unwrap());
+    let (mut searches, mut most, mut took) = (0, 0, [0; 2]);
+    for (k, (_, _, w)) in on.iter().enumerate() {
+        for (dx, dz) in [(0, 0), (3, 0), (-3, 0), (0, 3), (0, -3)] {
+            let p = Vec3::new(w.x + dx * M, 0, w.z + dz * M);
+            for (pitch, rings) in [(crate::spots::REACH_PITCH, 4), (crate::spots::PITCH, 10)] {
+                let asked = ringed(p, pitch, rings);
+                for body in [&bodies[0], &bodies[(k + 1) % bodies.len()]] {
+                    let at = Instant::now();
+                    let whole: Vec<_> = asked.iter().map(|&q| view.level_keyed(body, q)).collect();
+                    took[0] += at.elapsed().as_micros();
+                    let at = Instant::now();
+                    let keyed = view.level_keyed_near(body, p, pitch * rings);
+                    let near: Vec<_> = asked.iter().map(|&q| keyed(q)).collect();
+                    took[1] += at.elapsed().as_micros();
+                    assert_eq!(near, whole, "round {p:?}, {rings} rings {pitch} um apart");
+                    searches += 1;
+                }
+                most = most.max(view.levels().floors_near(p, pitch * rings).len());
+            }
+        }
+    }
+    (searches, most, all, took)
+}
+
+#[test]
+fn a_search_for_ground_reads_the_floors_near_it_and_answers_as_if_it_read_them_all() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (searches, most, all, took) = near_floors_answer_as_all(&mut town_of(&w.text), 1);
+    println!("{searches} searches, {most} of {all} floors read at most, {took:?} us");
+    assert!(searches >= 50, "{searches} searches");
+    assert!(most > 0 && most < all, "{most} of {all} floors read");
+}
+
+#[test]
+#[ignore = "needs an exported facts file (EDEN_FACTS names another world's)"]
+fn a_search_for_ground_in_a_whole_world_reads_the_floors_near_it() {
+    let path_of = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap_or(path_of.into()))
+        .expect("run v2/tools/import-eden/export/export.ts first");
+    let (searches, most, all, took) = near_floors_answer_as_all(&mut town_of(&text), 25);
+    let mean = took.map(|t| t as f64 / searches as f64 / 1000.0);
+    println!(
+        "{searches} searches, {most} of {all} floors read at most: {:.2} ms each reading every floor, {:.3} ms now",
+        mean[0], mean[1]
+    );
+    assert!(most < all, "{most} of {all} floors read");
+}
+
 /// S13b review: a wall whose far edge stops short of a square's edge by less than a larger body's clearance changes the
 /// next square for that body: each class cuts it again with its own reach and equals its own whole build. The wall
 /// stops 1.2 m short (inside a giant's clearance, past a standard body's), and exactly each class's clearance short.

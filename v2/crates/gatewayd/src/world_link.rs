@@ -1213,6 +1213,7 @@ mod delivery_tests {
                 detail: None,
                 stand: None,
                 next: None,
+                said: None,
             }
         } else {
             Answer::Receipt {

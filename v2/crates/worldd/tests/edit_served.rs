@@ -4444,6 +4444,8 @@ mod member_wait;
 mod mended_fork;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
+#[path = "edit_served/past_uploads.rs"]
+mod past_uploads;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/reopened.rs"]
@@ -4460,6 +4462,8 @@ mod step_out;
 mod take_apart;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
+#[path = "edit_served/turned.rs"]
+mod turned;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 #[path = "edit_served/undo_after.rs"]

@@ -202,7 +202,10 @@ pub fn fork_with_kinds(parent: &Path, dir: &Path, req: Request, boot_pins: &[Nam
         req.scope,
         zone,
         kinds.into_iter().map(Value::Text).collect(),
-        tree.cuts_fields(),
+        tree.cuts_fields()
+            || tree
+                .node(tree.root())
+                .is_some_and(|n| replica::tree::marked(n.fields())),
     )?;
     let version = Version {
         lineage: req.scope,
