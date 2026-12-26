@@ -358,6 +358,7 @@
     "reason": "no_free_hand",
     "need": 0
    }
-  }
+  },
+  {"name": "pot_serve_into_a_stove", "act": {"this": "t1", "form": "serve", "args": {"bowl": "s1"}}, "state": {"actor": "b1", "nodes": {"t1": {"kind": "eden:pot", "fields": {"food": 8}}, "room": {"loose": ["b1", "s1"]}, "b1": {"hands": {"left": "t1", "right": null}, "effector_mm": [0, 0, 200]}, "s1": {"kind": "eden:stove"}}, "moves": {"press": {"reach_mm": 600}, "touch": {"reach_mm": 600}, "consume": {"reach_mm": 600}, "pour": {"reach_mm": 600}, "slide": {"reach_mm": 600}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "no_room"}}
  ]
 }
