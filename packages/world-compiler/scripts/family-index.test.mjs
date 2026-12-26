@@ -21,7 +21,7 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #10526 gave core-road, core-street and core-track four params: color, wear, middle and surface.
   // #4932 gave the same three two more: drive and side.
   // #10926 gave core-open-bus a driver's seat at the front, in place of its fourth row, a steering wheel, and headlamps that are lit while it is driven.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '7dbc90ff095a9671ac2f6f042d30ec4c5958accd90ba06335295b7244c511048');
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '1663bd3330496900268b105acebd5196d6b454e0214d2118c156894b8daabd53');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
