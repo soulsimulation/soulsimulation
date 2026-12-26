@@ -271,7 +271,7 @@ async function seesaw() {
   writeFileSync(join(OUT, 'follow-rows.json'), JSON.stringify(seen));
   const rows = (seen?.rows ?? []).filter((r) => r[1]), step = (k) => rows.reduce((m, r, i) => { const d = i ? Math.hypot(...r[k].map((x, j) => x - rows[i - 1][k][j])) : 0; return d > m.mm / 1000 ? { mm: Math.round(d * 1000), row: i, ms: Math.round(r[0] - rows[i - 1][0]) } : m; }, { mm: 0 });
   say('the most between two pictures', { rows: rows.length, body: step(1), camera: step(2), looksAt: step(3), shots: [...new Set(rows.map((r) => r[4]))] });
-  await sleep(4000); const cam = { fixed: { position: [18.2, 1.3, 103.4], target: [15, 0.6, 104.4], fov: 40 } };
+  /* a world in which nobody moves writes no more history: a walk after the take closes it */ await sleep(1500); await sol.cli('act', 'walk:15,99', '--wait'); await sleep(4000); const cam = { fixed: { position: [18.2, 1.3, 103.4], target: [15, 0.6, 104.4], fov: 40 } };
   if (when.sit) await film('side-sits', when.sit + 500, when.sit + 7500, cam, 30); if (when.up) await film('side-gets-up', when.up - 500, when.up + 5000, cam, 30);
 }
 /** Two on a swing set (#11134), a tall Soul and a small one who gets on while the other swings; the tall one gets off again. In Follow as it happens, then from the front and the side. */
@@ -289,7 +289,7 @@ async function swing() {
     } });
     say('Follow, live', { seconds: clip.seconds, frames: clip.pacing?.frames, fps: clip.pacing?.fps, errors: clip.pageErrors });
   } catch (e) { say('not filmed', { why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
-  await sleep(4000); if (!when['bo sits']) return; const from = when['bo sits'] + 1500, to = (when['bo gets off'] ?? from + 21_000) + 4500;
+  await sleep(1500); await bo.cli('act', 'walk:10,103', '--wait'); await sleep(4000); if (!when['bo sits']) return; const from = when['bo sits'] + 1500, to = (when['bo gets off'] ?? from + 21_000) + 4500;
   await film('side', from, to, { fixed: { position: [19.6, 1.5, 99.6], target: [13.6, 1.05, 99.2], fov: 38 } }, 30);
   await film('front', from, to, { fixed: { position: [14.6, 1.5, 105], target: [14, 1.15, 99], fov: 38 } }, 30);
   await film('hands-close', when['mia sits'] - 4000, when['mia sits'] + 5000, { fixed: { position: [11.4, 1.7, 101.2], target: [13.3, 1.1, 99.2], fov: 34 } }, 30);
