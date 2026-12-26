@@ -757,6 +757,47 @@ test('Broadcast: a fresh shot of the same Soul is a move to a clearly different 
   assert.equal(cut, 0, 'without `direct`, `fresh` is ignored');
 });
 
+/** #11022: Broadcast goes from one Soul to another `off` metres away and asks for a fresh framing, as it does when the
+ *  Soul was on screen before (both stand, or walk at `pace` m/s): its cuts from then on, the camera's top speed outside them, and its first and last view. */
+function returned(off: number, pace = 0) {
+  const p = new FollowPlanner(rosed(mapOf())), dt = 1 / 60, cuts: number[] = [], frames: Frame[] = [];
+  let view = VIEW, before: Vec3 = VIEW.eye, speed = 0;
+  for (let i = 0; i < 24 * 60; i++) {
+    const t = i * dt, b = t >= 10, z = b ? -off : 0, at: Vec3 = [pace * t, 0, z];
+    const pose = p.update(t, dt, { kind: 'soul', members: [{ id: b ? 'b' : 'a', p: at, future: pace ? [0.5, pace * (t + 0.5), 0, z, 1, pace * (t + 1), 0, z] : [], facing: 0 }], direct: true, ...(i === 600 ? { fresh: true as const } : {}) }, view);
+    if (b && pose.cut) cuts.push(t); else if (b) speed = Math.max(speed, Math.hypot(pose.eye[0] - view.eye[0], pose.eye[1] - view.eye[1], pose.eye[2] - view.eye[2]) / dt);
+    if (i === 599) before = pose.eye;
+    if (i > 590) frames.push({ ...pose, t, p: at });
+    view = { ...view, eye: pose.eye, look: pose.look };
+  }
+  return { cuts, speed, before, after: view.eye, frames };
+}
+
+test('Broadcast: a Soul it returns to is cut to when far away, and moved to on another framing when near (#11022)', () => {
+  // from a recording of a busy world: the camera was glided to Souls 60 to 540 m away, circling over the land for seconds
+  for (const off of [60, 540]) {
+    const { cuts, speed, after } = returned(off);
+    assert.deepEqual(cuts, [10], `${off} m away: one cut, at once`);
+    assert.ok(speed < 4, `${off} m away: no flight, at most ${speed.toFixed(1)} m/s`);
+    assert.ok(Math.hypot(after[0], after[2] + off) < 20, 'the camera stands by the other Soul');
+  }
+  const { cuts, before, after } = returned(8);
+  assert.deepEqual(cuts, [], 'near: a move, no cut');
+  const bearing = (e: Vec3) => Math.atan2(e[2] + 8, e[0]), size = Math.hypot(after[0], after[1], after[2] + 8) / Math.hypot(before[0], before[1], before[2] + 8);
+  assert.ok(Math.abs(wrap(bearing(after) - bearing(before))) >= 30 * DEG || size >= 1.3 || size <= 1 / 1.3, 'near: another framing');
+});
+
+test('Broadcast: a move to another Soul near by keeps the speed of a move, and begins and ends gently (#11022)', () => {
+  // a travelling camera's place rides on its subject through a spring; left on the Soul before, the spring threw the camera
+  // across at 15 to 40 m/s in the move's first second
+  for (const off of [3, 8, 12]) {
+    const { cuts, speed, frames } = returned(off, 1.4);
+    assert.deepEqual(cuts, [], `${off} m away: a move`);
+    assert.ok(speed < 6, `${off} m away: at most ${speed.toFixed(1)} m/s`);
+    assert.ok(jolt(frames) < 0.3, `${off} m away: no jolt, ${jolt(frames).toFixed(2)} m/s in a frame`);
+  }
+});
+
 test('Broadcast: within one scene a beat to one of its members, and back, is a move, never a cut (#5771)', () => {
   // the owner on the C21 reel (#5718, busy Eden): a cut to a slightly different angle of the same two dancers, then a
   // glide back. Two dance 1.6 m apart as one scene; at 10 s Broadcast films one of them closer (a member beat, the
