@@ -10,7 +10,7 @@ import { fork } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { AHEAD, MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, WINNER, SHARE, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
+import { AHEAD, MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, WINNER, SHARE, VIEW_S, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
 import { GRID } from './truth.mjs';
 
 const HERE = fileURLToPath(import.meta.url), RATES = [10, 20, 30, 60];
@@ -51,7 +51,7 @@ export function moments(truth, count = 10) {
   return { most: all.reduce((a, b) => b.scenes > (a?.scenes ?? 0) ? b : a, null), tie: spread(two.filter((m) => m.second.v >= .9 * m.first.v)), worse: spread(two.filter((m) => m.first.v >= 2 * m.second.v)) };
 }
 
-const PCT = new Set([...QUESTIONS, ...Object.keys(MANY), 'whole', 'over60', 'nobody', 'views', 'storylines']), NUMBERS = ['left', 'changes', 'hold', 'over60', 'length', 'angles', 'returns', 'short', 'nobody', 'views', 'first50', 'storylines'];
+const PCT = new Set([...QUESTIONS, ...Object.keys(MANY), 'whole', 'over60', 'nobody', 'views', 'storylines']), NUMBERS = ['left', 'changes', 'hold', 'over60', 'length', 'view', 'angles', 'nobody', 'views', 'first50', 'storylines'];
 const show = (k, v) => v === null || v === undefined ? 'none' : v === Infinity ? 'never' : PCT.has(k) ? Math.round(v * 100) + ' %' : v.toFixed(1);
 const real = (v) => (v ?? []).filter((x) => x !== null && x !== undefined);
 /** The middle of the seeds, their 10th to 90th in a hundred, and (with `ok`) whether the middle meets the aim. */
@@ -81,7 +81,8 @@ export function duel(a, b) {
     if (!x.length || !y.length) return [q, null];
     const d = against(x, y); return [q, q === 'mineWorse' ? { ...d, by: -d.by, wins: 1 - d.wins } : d]; // (of `mineWorse` less is better)
   }));
-  return { by, ahead: !!by.best && by.best.by >= AHEAD - 1e-9, behind: WINNER.filter((q) => q !== 'best' && by[q]?.clear && by[q].by < 0) };
+  return { by, ahead: !!by.best && by.best.by >= AHEAD - 1e-9, // (behind: clearly; or by AHEAD where one of the two has one list only and no noise is known)
+    behind: WINNER.filter((q) => q !== 'best' && by[q] && by[q].by < 0 && (by[q].clear || (!Number.isFinite(by[q].give) && by[q].by <= 1e-9 - AHEAD))), quick: viewings(a.view, a.list).some((v, _, l) => l.reduce((x, y) => x + y, 0) / l.length < VIEW_S) };
 }
 /** The same over several contests: `[{ name, of, table }]`. */
 export function verdict(contests, a, b) {
@@ -89,10 +90,10 @@ export function verdict(contests, a, b) {
   // behind in five of six, however little each time (two pieces of one evening are one recording here too: their mean)
   const by = (w, q) => { const l = each.filter((e) => e.of === w && e.by[q]); return l.length ? l.reduce((s, e) => s + e.by[q].by, 0) / l.length : null; };
   const often = WINNER.filter((q) => { const v = worlds.map((w) => by(w, q)).filter((x) => x !== null); return q !== 'best' && v.length >= 6 && v.filter((x) => x < -1e-9).length >= v.length * 5 / 6 - 1e-9; });
-  const judged = worlds.filter((w) => WINNER.every((q) => by(w, q) !== null)).length, holds = each.every((e) => e.ahead && !e.behind.length) && !often.length;
+  const judged = worlds.filter((w) => WINNER.every((q) => by(w, q) !== null)).length, holds = each.every((e) => e.ahead && !e.behind.length && !e.quick) && !often.length;
   return { each, apart: worlds.length, judged, often, better: holds && judged >= 6, holds };
 }
-const duelLine = (d) => `${WINNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'not judged'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best` by 3 points'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}`;
+const duelLine = (d) => `${WINNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'not judged'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best` by 3 points'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}${d.quick ? '; its middle view is under 12 s, so it cannot win' : ''}`;
 
 async function main() {
   if (process.argv.includes('--verdict')) {
@@ -151,7 +152,8 @@ async function main() {
   const text = [`**${name}**: ${truth.ids.length} Souls, ${bodies.length} bodies, ${truth.events.length} events, ${Math.round(seconds)} s, ${seeds} seeds a director, ${fps} frames a second. The middle of the seeds (10th to 90th in a hundred), and whether the middle meets the aim.`,
     `Different lists among the seeds: ${cols.map((c) => `${c} ${distinct[c]}`).join(', ')}.${cols.some((c) => distinct[c] < seeds / 5) ? ` **${cols.filter((c) => distinct[c] < seeds / 5).map((c) => `The ranges and intervals of ${c} say nothing: its ${seeds} seeds are ${distinct[c]} list${distinct[c] > 1 ? 's' : ''}`).join('. ')}.**` : ''}`, '',
     row(['Question', 'Weight', 'Reference', 'Reach', 'Aim', ...cols]), row(['---', '---', '---', '---', '---', ...cols.map(() => '---')]),
-    ...QUESTIONS.map((q) => row([OWNER.includes(q) ? `**${q}**` : q, out.has(q) ? 'out' : WEIGHTS[q], show(q, ref.s[q]), show(q, reach[q]), aims[q] === undefined ? 'no aim' : show(q, aims[q]), ...cols.map((c) => cell(q, table[c][q], aims[q] === undefined ? null : (v) => v >= aims[q]))])),
+    ...QUESTIONS.flatMap((q) => [row([OWNER.includes(q) ? `**${q}**` : q, out.has(q) ? 'out' : WEIGHTS[q], show(q, ref.s[q]), show(q, reach[q]), aims[q] === undefined ? 'no aim' : show(q, aims[q]), ...cols.map((c) => cell(q, table[c][q], aims[q] === undefined ? null : (v) => v >= aims[q]))]),
+      ...(q === 'rules' ? [['returns', 'of these jumps back'], ['short', 'of these shots too short'], ['camped', 'of these too long on one scene']].map(([k, n]) => row([`${n}, in 10 minutes`, '', show(k, ref.s[k]), '', '', ...cols.map((c) => cell(k, table[c][k]))])) : [])]),
     ...Object.keys(MANY).map((k) => row([k, '', '', '', `${MANY[k][0]} ${show(k, MANY[k][1])}`, ...cols.map((c) => table[c][k] ? cell(k, table[c][k], (v) => meets(k, v)) : '')])),
     ...NUMBERS.map((k) => row([k, '', show(k, ref.s[k]), '', '', ...cols.map((c) => cell(k, table[c][k]))])),
     row(['whole (a hint)', '', show('whole', ref.whole), '', show('whole', goal), ...cols.map((c) => cell('whole', table[c].whole, (v) => v >= goal))]),

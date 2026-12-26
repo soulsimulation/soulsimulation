@@ -8,6 +8,8 @@ export const RULES = { least: 6, talkLeast: 3, most: 60, back: 120 }, NEAR_M = 8
 /** What a picture holds: Souls of one scene, or within FRAME_M of one another, PICTURE_MOST at most. One view for more than RULES.most earns half
  *  as much every further FADE_S. */
 export const FRAME_M = 12, PICTURE_MOST = 6, FADE_S = 30;
+/** The middle view lasts this long or more. A scene is stayed with for CAMP_S at most while another group is at it unseen. */
+export const VIEW_S = 12, CAMP_S = 120;
 const fade = (age) => age <= RULES.most ? 1 : .5 ** ((age - RULES.most) / FADE_S);
 export const WEIGHTS = { best: 4, air: 2, first15: 2, first8: 1, stays: 2, reason: 2, ends: 1, groups: 1, main: 1, rhythm: 1, rules: 3 };
 export const QUESTIONS = Object.keys(WEIGHTS);
@@ -38,7 +40,7 @@ const kept = new WeakMap(), DEAD = 5 / GRID, summed = (v) => v.sort((a, b) => b 
 function facts(truth) {
   let f = kept.get(truth);
   if (f) return f;
-  const { n, ids, raw, own, scene, marks } = truth, bytes = () => ids.map(() => new Uint8Array(n)), live = new Uint8Array(n), groupOn = new Uint8Array(n);
+  const { n, ids, raw, own, scene, marks } = truth, bytes = () => ids.map(() => new Uint8Array(n)), live = new Uint8Array(n), groupOn = new Uint8Array(n), groups = new Array(n);
   const top = bytes(), recent = bytes(), group = bytes(), elsewhere = bytes(), framing = ids.map(() => new Array(n)), framed = ids.map(() => new Array(n)), shown = ids.map(() => new Float32Array(n)), places = ids.map(() => []), members = ids.map(() => new Array(n)), last = ids.map(() => -Infinity);
   for (let q = 0; q < n; q++) {
     const by = new Map(); let doing = 0;
@@ -46,7 +48,7 @@ function facts(truth) {
     for (const l of by.values()) {
       const who = l.map((k) => ids[k]), was = members[l[0]][q - 1], all = was && was.length === who.length && was.every((x, i) => x === who[i]) ? was : who;
       const inn = l.filter((k) => raw[k][q] >= DOES).length, two = l.filter((k) => raw[k][q] >= 2).length >= 2, near = l.some((k) => q - last[k] <= DEAD);
-      if (two) groupOn[q] = 1;
+      if (two) { groupOn[q] = 1; (groups[q] ??= []).push(l.slice()); }
       l.sort((a, b) => own[b][q] - own[a][q] || a - b);
       for (const k of l) {
         // (the framing of a Soul: itself first, then those of its scene who are worth the most)
@@ -56,7 +58,7 @@ function facts(truth) {
       }
     }
   }
-  kept.set(truth, f = { live, top, framing, framed, shown, places, members, recent, group, groupOn, elsewhere, at: marks.map((m) => m.at) });
+  kept.set(truth, f = { live, top, framing, framed, shown, places, members, recent, group, groupOn, groups, elsewhere, at: marks.map((m) => m.at) });
   return f;
 }
 const firstAfter = (at, t) => { let a = 0, b = at.length; while (a < b) { const m = (a + b) >> 1; if (at[m] > t) b = m; else a = m + 1; } return a; };
@@ -110,10 +112,11 @@ export function jumpsBack(truth, left, now, t) {
   for (let i = left.length - 1; i >= 0 && t - left[i].at < RULES.back; i--) if (left[i].who.some((id) => now.includes(id))) return !marked(truth, now, left[i].at, t + 1.1, true);
   return false;
 }
-/** The pictures of a list, one after the other: `{ t, souls, cut }`; the director's own names are not read. */
+/** The pictures of a list, one after the other: `{ t, souls, cut }`; the director's own names are not read. A close-up (size C) holds its first Soul only. */
 export function pictures(shots) {
   const out = [], put = (t, souls, cut) => { const l = out.at(-1); if (cut || !l || l.souls.length !== souls.length || l.souls.some((x, i) => x !== souls[i])) out.push({ t, souls, cut }); };
-  for (const s of shots) { put(s.from, soulsAt(s, s.from), true); for (const b of s.beats ?? []) if (b.souls && b.at > s.from + 1e-6 && b.at < s.to - 1e-6) put(b.at, b.souls, false); }
+  const held = (souls, scale) => scale === 'C' && souls.length > 1 ? souls.slice(0, 1) : souls;
+  for (const s of shots) { const at0 = (s.beats ?? []).findLast((b) => b.at <= s.from + 1e-6 && b.souls); put(s.from, held(soulsAt(s, s.from), at0?.scale ?? s.beats?.[0]?.scale ?? s.scale), true); for (const b of s.beats ?? []) if (b.souls && b.at > s.from + 1e-6 && b.at < s.to - 1e-6) put(b.at, held(b.souls, b.scale ?? s.scale), false); }
   return out;
 }
 
@@ -127,8 +130,9 @@ export function viewsOf(shots, openS = 0) {
   return out;
 }
 
-/** Every question and number of README.md. `ceiling`: the most interest any path shows (`mostInterest`). `openS`: when the list begins. */
-export function score(shots, truth, { openS = 0, ceiling = null } = {}) {
+/** Every question and number of README.md. `ceiling`: the most interest any path shows (`mostInterest`). `openS`: when the list begins.
+ *  `chosen`: the viewer chose to stay with this scene (a channel), so nobody camps. */
+export function score(shots, truth, { openS = 0, ceiling = null, chosen = false } = {}) {
   const f = facts(truth), { live, top, group, groupOn } = f, pics = pictures(shots), q0 = Math.max(0, Math.ceil((shots[0].from + openS) / GRID - 1e-6)), end = shots.at(-1).to + openS, view = new Array(truth.n).fill(null);
   let anyone = 0, shown = 0, nobody = 0, views = 0, interest = 0, airOn = 0, main = 0, span = 0, together = 0, togetherOn = 0;
   // the changes of scene, and the holds between them
@@ -142,7 +146,8 @@ export function score(shots, truth, { openS = 0, ceiling = null } = {}) {
     holds.at(-1).to = t; holds.push({ from: t });
   }
   holds.at(-1).to = end;
-  const looks = viewsOf(shots, openS); let look = 0;
+  const looks = viewsOf(shots, openS), middle = quantile(looks.slice(0, -1).map((v) => v.to - v.from), .5) ?? end - looks[0].from; let look = 0;
+  let camped = 0, over = 0, heldFrom = -1; const met = new Set(); // (whom the picture held since the hold began)
   let h = 0, good = 0, past = 0, over60 = 0; for (const x of holds) if (x.to - x.from > RULES.most + .06) over60 += x.to - x.from;
   for (let i = 0; i < pics.length; i++) {
     const { souls } = pics[i], a = Math.max(0, Math.ceil((pics[i].t + openS) / GRID - 1e-6)), b = Math.min(truth.n, Math.ceil((i + 1 < pics.length ? pics[i + 1].t + openS : end) / GRID - 1e-6)); for (let q = a; q < b; q++) {
@@ -154,6 +159,9 @@ export function score(shots, truth, { openS = 0, ceiling = null } = {}) {
       // of a scene the picture earns what the Souls it holds are worth together; of several near one another, the best one
       let part = 0; for (const k of framed ? ks.slice(0, 1) : ks) { const x = framed ? f.shown[k][q] : summed(ks.filter((o) => truth.scene[q][o] === truth.scene[q][k]).map((o) => truth.own[o][q])); if (x > w) w = x; if (group[k][q]) part = Math.max(part, Math.min(1, x / truth.worth[k][q])); }
       interest += w * fade(age) * GRID;
+      if (holds[h].from !== heldFrom) { heldFrom = holds[h].from; met.clear(); over = 0; }
+      for (const k of ks) met.add(k);
+      if (!chosen && t - heldFrom >= CAMP_S - 1e-6 && groupOn[q] && f.groups[q].some((g) => !g.some((k) => met.has(k)))) { if (over++ % (60 / GRID) === 0) camped++; }
       if (groupOn[q]) { together++; if (two) togetherOn += part; }
       if (live[q]) {
         anyone++; if (does) shown++;
@@ -172,8 +180,8 @@ export function score(shots, truth, { openS = 0, ceiling = null } = {}) {
   lengths.forEach((l, k) => { if (l < RULES.least - .06 && !turns(truth, cuts[k].souls, cuts[k + 1].souls, l, cuts[k + 1].t + openS)) short++; });
   const most = ceiling ?? mostInterest(truth, { from, to }).interest, tenth = (n) => Math.max(0, 1 - n * per10 / 10);
   return { best: most ? interest / most : null, air: share(shown, anyone), first15: share(firsts.filter((x) => x <= 15).length, firsts.length), first8: share(firsts.filter((x) => x <= 8).length, firsts.length), stays: tenth(leaves), reason: share(reason, changes), ends: share(ended, did),
-    groups: share(togetherOn, together), main: share(main, airOn), rhythm: share(good, anyone), rules: tenth(returns + short),
-    left: leaves * per10, changes: changes * per10, hold: quantile(holds.slice(0, -1).map((x) => x.to - x.from), .5) ?? end - holds[0].from, over60: over60 / (end - holds[0].from), length: quantile(lengths, .5), angles: angles * per10, returns: returns * per10, short: short * per10, nobody: share(nobody, span), views: share(views, span), first50: quantile(firsts, .5), storylines: share(linesSeen, lines), past };
+    groups: share(togetherOn, together), main: share(main, airOn), rhythm: anyone ? good / anyone * Math.min(1, middle / VIEW_S) : null, rules: tenth(returns + short + camped),
+    left: leaves * per10, changes: changes * per10, hold: quantile(holds.slice(0, -1).map((x) => x.to - x.from), .5) ?? end - holds[0].from, over60: over60 / (end - holds[0].from), length: quantile(lengths, .5), angles: angles * per10, returns: returns * per10, short: short * per10, camped: camped * per10, view: middle, nobody: share(nobody, span), views: share(views, span), first50: quantile(firsts, .5), storylines: share(linesSeen, lines), past };
 }
 /** Whether somebody does something outside all scenes of a picture. */
 const outside = (truth, souls, q) => { const s = sceneOf(truth, souls, q * GRID); return truth.ids.some((id, k) => truth.raw[k][q] >= DOES && !s.includes(id)); };
@@ -187,7 +195,7 @@ function turns(truth, a, b, length, t) {
 /** A path as a shot list: its framings show the Soul, and with it those of its scene who are worth the most; each shot has another size than the last. */
 export function listOf(truth, path) {
   const { framing } = facts(truth);
-  return path.map(({ a, b, k }, i) => { const beats = [], scale = i % 2 ? 'C' : 'M'; for (let q = a; q < b; q++) if (!beats.length || framing[k][q] !== beats.at(-1).souls) beats.push({ at: q * GRID, scale, souls: framing[k][q] }); return { from: a * GRID, to: b * GRID, key: 'soul:' + truth.ids[k], souls: beats[0].souls, beats }; });
+  return path.map(({ a, b, k }, i) => { const beats = [], scale = i % 2 ? 'W' : 'M'; for (let q = a; q < b; q++) if (!beats.length || framing[k][q] !== beats.at(-1).souls) beats.push({ at: q * GRID, scale, souls: framing[k][q] }); return { from: a * GRID, to: b * GRID, key: 'soul:' + truth.ids[k], souls: beats[0].souls, beats }; });
 }
 /** The path with the highest sum of `gain[k]` (per half second) and `cut(from k, to k, at q)`, shots of 6 to 60 s, the next on
  *  another Soul or on the same in a new framing: exact, for sums. */
@@ -216,7 +224,7 @@ export function mostInterest(truth, { from = 0, to = truth.seconds } = {}) {
  *  cut moved, a shot given to another Soul, two joined, one split), each judged by `whole` itself, worse ones taken less and less often. */
 export function reference(truth, { from = 0, to = truth.seconds, weights = WEIGHTS, out = null, tries = 12_000, rounds = 2, seed = 1, ceiling = null } = {}) {
   const [a, b] = spanOf(truth, from, to), most = ceiling ?? mostInterest(truth, { from, to }).interest, next = rng(seed), m = truth.ids.length, lo = RULES.least / GRID, hi = RULES.most / GRID, { framing, live } = facts(truth), S = (b - a) * GRID;
-  const judge = (path) => { const s = score(listOf(truth, path), truth, { ceiling: most }), broken = (s.returns + s.short) * S / 600 + s.past / 10; return { path, s, v: (whole(s, weights, out) ?? 0) - (broken ? .05 + .02 * broken : 0), ok: !broken }; };
+  const judge = (path) => { const s = score(listOf(truth, path), truth, { ceiling: most }), broken = (s.returns + s.short + s.camped) * S / 600 + s.past / 10; return { path, s, v: (whole(s, weights, out) ?? 0) - (broken ? .05 + .02 * broken : 0), ok: !broken }; };
   const seen = new Map(), cut = (j, k, q) => { const key = (q * m + j) * m + k; let c = seen.get(key); if (!c) { const x = changeAt(truth, framing[j][q - 1], framing[k][q], q * GRID); seen.set(key, c = x.same ? [.5, 0, 0] : [x.reason ? 1 : 0, x.leaves ? 1 : 0, x.did ? (x.ended ? 1 : -1) : 0]); } return c; };
   const lives = live.subarray(a, b).reduce((x, y) => x + y, 0) || 1, pool = [], scale = S / 15, w = (q) => out?.has(q) ? 0 : weights[q]; // (scale: about so many cuts)
   for (const price of [0, .2, .5, 1, 2]) {

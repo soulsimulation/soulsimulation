@@ -203,6 +203,22 @@ test('one view for minutes earns less with every second; new framings of 6 s or 
   assert.ok(at(list(30, (i) => ({ scale: 'MC'[i % 2] }))) > .99, 'another size'); assert.ok(at(list(30, () => ({ beat: 'angle' }))) > .99, 'another side'); assert.ok(at(list(5, (i) => ({ scale: 'MC'[i % 2] }))) < .2, 'every 5 s');
   const glance = [{ ...shot(0, 120, 'x', 'a'), beats: [{ at: 0, souls: ['a'] }, { at: 50, souls: ['b'] }, { at: 54, souls: ['a'] }] }], v = viewsOf(glance); assert.deepEqual(v.map((x) => [x.from, x.since]), [[0, 0], [50, 0], [54, 0]]);
 });
+test('trick: another size every 6 s: the middle view lasts 12 s or more', () => {
+  const w = in6(far, [item('activity', ['a', 'b'], 0, 600)]), list = (len) => [{ ...shot(0, 600, 'x', 'a', 'b'), beats: Array.from({ length: 600 / len }, (_, i) => ({ at: i * len, souls: ['a', 'b'], scale: 'MW'[i % 2] })) }], s = (len) => score(list(len), w);
+  assert.ok(s(6).rhythm <= .5 && s(6).view === 6); for (const len of [12, 15, 30, 60]) assert.ok(s(len).rhythm > .99, `${len} s`);
+  assert.equal(inSix(() => table(.7, .5, { view: spread(8) })).better, false, 'it cannot win'); assert.equal(inSix(() => table(.7, .5, { view: spread(15) })).better, true);
+});
+test('trick: ten minutes with one group while another is at it unseen', () => {
+  const w = in6(far, [item('activity', ['a', 'b'], 0, 600), item('activity', ['c', 'd'], 0, 600)]), one = (who, from, to) => ({ ...shot(from, to, 'x', ...who), beats: Array.from({ length: (to - from) / 30 }, (_, i) => ({ at: from + i * 30, souls: who, scale: 'MW'[i % 2] })) });
+  const camp = score([one(['a', 'b'], 0, 600)], w), turn = score([0, 1, 2, 3, 4].map((i) => one(i % 2 ? ['c', 'd'] : ['a', 'b'], i * 120, i * 120 + 120)), w);
+  assert.ok(camp.rules < .25 && camp.camped === 8, `${camp.camped}`); assert.equal(turn.camped, 0); assert.equal(turn.rules, 1);
+  assert.equal(score([one(['a', 'b'], 0, 600)], w, { chosen: true }).camped, 0, 'whoever chose the channel stays');
+  assert.equal(score([one(['a', 'b'], 0, 600)], in6(far, [item('activity', ['a', 'b'], 0, 600)])).camped, 0, 'nobody else is at anything');
+});
+test('trick: a close-up that names the whole scene holds its first Soul', () => {
+  const w = in6(() => [0, 0, 0], [item('activity', crowd.slice(0, 5), 0, 600)]), of = (scale, ...who) => score([{ ...shot(0, 60, 'x', ...who), beats: [{ at: 0, souls: who, scale }] }], w, { ceiling: 1 }).best;
+  assert.equal(of('C', 'a', 'b', 'c', 'd', 'e'), of('C', 'a')); assert.ok(of('M', 'a', 'b', 'c', 'd', 'e') > 2 * of('C', 'a'));
+});
 test('rhythm: past 60 s is all right only while nobody outside the picture does anything', () => {
   // a and b act 8 m apart, two scenes in one picture; then c does something too, far away
   const w = (more) => truthOf({ items: [item('act', ['a'], 0, 200), item('act', ['b'], 0, 200), ...more], souls: new Set(['a', 'b', 'c']), seconds: 200, place: (id) => [{ a: 0, b: 8, c: 100 }[id], 0, 0] }), l = [shot(0, 200, 'x', 'a', 'b')];
@@ -231,6 +247,8 @@ test('a winner: what must not win', () => {
 test('one list from fifty seeds is one viewing: no noise is known, and nothing is clear', () => {
   const one = { ...table(.7, .5), ends: Array(50).fill(.4), list: Array(50).fill(0) }, many = { ...table(.6, .5), ends: Array.from({ length: 50 }, (_, i) => .5 + (i % 3 - 1) / 100), list: Array.from({ length: 50 }, (_, i) => i) };
   assert.equal(duel(one, many).by.ends.clear, false); assert.equal(duel({ ...one, list: many.list }, many).by.ends.clear, true);
+  assert.deepEqual(duel(one, many).behind, ['ends'], 'yet 3 points behind is behind'); assert.deepEqual(duel({ ...one, ends: Array(50).fill(.48) }, many).behind, [], 'two are not');
+  assert.equal(inSix((k) => ({ ...table(.7, .5, { rules: [k < 4 ? .2 : .9] }), list: [0] })).better, false, 'one list a recording, the hard rules broken in four of six');
   assert.deepEqual(listNumbers([[shot(0, 5, 'x', 'a')], [shot(0, 6, 'y', 'a')], [shot(0, 6, 'y', 'b')]]), [0, 0, 1]);
 });
 test('a winner: ahead on best, behind on no question of the owner\'s, in six independent recordings', () => {

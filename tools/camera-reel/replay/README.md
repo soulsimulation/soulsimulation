@@ -64,8 +64,8 @@ One process may show one recording many times, but only that one: the page's mod
 - Landmarks come from `--views <file>` (the page takes them from the drawn world). Without it a world has only the
   views Broadcast makes itself.
 - **What the shot list does not tell of a view.** It tells the Soul in front, the size (`scale`) and the word `angle`. It does not tell the side itself, nor whether
-  the camera truly moved: a director that changes the size a little, or says `angle`, every 6 s has a new view each time. An endless stay on one lone
-  Soul while others do something is stopped by `best` and `groups`, not by the clock. Who is hidden, or out of the frame at a close size, is not known either.
+  the camera truly moved: a director that changes the size a little, or says `angle`, every 12 s has a new view each time. An endless stay on one lone
+  Soul while others do something is stopped by `best`, `groups` and the rule against camping, not by the clock; a lone Soul never shown breaks no rule. Who is hidden, or out of the frame at a close size, is not known either.
 
 ## Definitions
 Fixed on 26 December 2026. A change after that is a new line under "Changes", with its reason.
@@ -115,14 +115,14 @@ something; and those joined to them. **Worth of a scene**: its Souls' worths, th
 
 ### What is judged is what is seen
 **Picture**: the Souls the framing was asked to show, at a moment, as far as they fit one frame: the first of them, and of the others those of its scene and
-those within 12 m of everybody already in it, 6 at most, as the page's own framings. Who else is named is not in it. Its scenes are those of the Souls in
+those within 12 m of everybody already in it, 6 at most, as the page's own framings. A close-up (size C) holds the first Soul only. Who else is named is not in it. Its scenes are those of the Souls in
 it. What the director calls its choice is never read.
 **Interest shown**: of a scene, what the Souls in the picture are worth together: the largest first, times 1, 1/2, 1/3 …, as for the scene itself. So
 one of five dancers shows 3, the five 6.8. Of several scenes in one picture, the best one. A town view and a body nobody plays show 0.
 
 **View**: goes on until another Soul is in front, the size changes, or the shot list says `angle`, its word for another side; by a cut or a glide. Past its
 60th second a view shows half as much interest every further 30 s. A view of under 6 s does not begin the 60 s anew, and neither does going back to what was seen
-before it. So new shots of 6 s or more within a scene that goes on cost nothing.
+before it. So new shots of 6 s or more within a scene that goes on cost nothing by the clock. The **middle view** should last 12 s or more.
 
 **Change of scene**: from one picture to the next, by a cut or a glide, no scene of the old one is in the new one. Turning to another Soul of the same
 scene, or to another angle, is none. **Hold**: the time from one change of scene to the next, whatever is cut or glided within it.
@@ -144,11 +144,13 @@ Each is from 0 to 1, more is better, and has a weight in the whole. **Named by t
 | `ends` | of the departures from a scene in which something worth 2 or 3 went on in the 10 s before: the share made when nothing worth 2 or 3 goes on there any more. One in the middle, but to a clearly better scene, is not counted | 1 | few departures count, so it is the noisiest |
 | `groups` | of the half seconds in which some scene has two or more Souls each doing something worth 2 or 3, how much of such a scene is in the picture: the interest shown of it, as a share of its worth, on average | 1 | only some recordings have many |
 | `main` | share of the time on Souls in which the first Soul of the framing is worth the most in its scene (or as much) | 1 | the framing itself is not judged here |
-| `rhythm` | of the half seconds in which some Soul does something, the share that is in a good part of a hold: the hold lasts 6 s or more; not past the 60th second of a view, unless nobody outside the picture's scenes does anything; and somebody in the scene has done something within the last 5 s | 1 | 15 s, 30 s, sometimes 60 s; dead air is no hold |
+| `rhythm` | of the half seconds in which some Soul does something, the share that is in a good part of a hold: the hold lasts 6 s or more; not past the 60th second of a view, unless nobody outside the picture's scenes does anything; and somebody in the scene has done something within the last 5 s. That share, times the middle view / 12 s where the middle view is shorter | 1 | 15 s, 30 s, sometimes 60 s; dead air is no hold |
 | `rules` | 1 − (hard rules broken, in 10 minutes) / 10, at least 0 | 3 | flicker and jumping back are what a viewer notices first |
 
 **Hard rules**: a shot lasts 6 s or more (3 s when the speaker changes inside one talk; the last shot is not counted); and no jump back: no change
-to a scene left less than 120 s ago in which nothing has begun since. The reference also keeps every view to 60 s, and the random directors every hold,
+to a scene left less than 120 s ago in which nothing has begun since; and no camping: at most 120 s on one scene while another group (two or more Souls each
+doing something worth 2 or 3) is at it and has not been in the picture since that hold began. Camping counts once at 120 s and again every 60 s of it. It is a rule for
+automatic Broadcast: whoever chose a channel stays there (`chosen` in `score`). The reference also keeps every view to 60 s, and the random directors every hold,
 unless nobody else does anything.
 
 ### The reference, the aims, and what is left out
@@ -175,11 +177,12 @@ order of the directors can turn with them. So it is never quoted alone and decid
 One director is better than another only if:
 1. it is ahead on `best` by **3 points or more** in the mean of every recording;
 2. it is not behind on any other question of the rule: `groups`, `rhythm`, `stays`, `ends`, `rules`, and the viewer's own Souls, `mineTie` and `mineWorse`.
-   Behind is: clearly, beyond the noise, in any recording; or, however little, in five of six recordings;
+   Behind is: clearly, beyond the noise, in any recording; or by 3 points in any recording where no noise is known; or, however little, in five of six recordings.
+   And its middle view lasts 12 s or more in every recording;
 3. that holds in at least **six independent recordings** (another world, or another cast; two pieces of one evening are one recording) in each of which every question
    of the rule has been judged. A question with nothing to judge is "not judged": such a recording can speak against a director, and cannot make it better.
 
-Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known, and nothing is clear.
+Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known.
 
 `contest.mjs --verdict` reads several contests and says which of these hold.
 
@@ -203,8 +206,8 @@ A single path cannot answer these; their aims are the plan's own.
 
 ### Numbers without an aim
 `left` (departures from a scene still developing, in 10 minutes), `changes` (of scene, in 10 minutes), `hold` (the middle hold, s), `over60` (share of the
-time in holds of more than 60 s), `length` (the middle shot, s), `angles` (cuts within one scene, in 10 minutes), `returns` and `short` (hard rules broken, in 10
-minutes), `nobody` (share of the time on a body no Soul has), `views` (on a town view), `first50` (seconds from an event's start to its first picture, the
+time in holds of more than 60 s), `length` (the middle shot, s), `view` (the middle view, s), `angles` (cuts within one scene, in 10 minutes), `returns`, `short` and `camped` (hard rules broken, in 10
+minutes; the table has them under `rules`, which cannot fall below 0), `nobody` (share of the time on a body no Soul has), `views` (on a town view), `first50` (seconds from an event's start to its first picture, the
 middle), `storylines` (of the talks and activities of two or more Souls that last 60 s, the share seen within 120 s).
 
 **Noise**: every number is the middle of its seeds with the range from the 10th to the 90th in a hundred. Two directors are compared by the
@@ -265,3 +268,6 @@ difference of their means with its 95 % interval. That is the noise of the draws
   - A talk goes on for 45 s of silence, no longer 20: pauses at a table are 24 to 27 s long. It is the number the recorder of the busy worlds uses. Listeners
     dropped out of a talk between lines addressed to others; now they stay.
   - Tests for each trick, for the 60 s of the random directors, and for `rhythm` with several scenes in one picture. Each rule was taken out once: a test fails.
+- The same day, after the second reader's third look, before any director was scored by these rules: the middle view lasts 12 s or more (another size every 6 s had `best` 98 and
+  `rhythm` 100); no camping (up to 588 s on one scene had `rules` 100 and never showed 2 of 15 busy Souls); a close-up holds its first Soul only (naming the
+  scene in it had 94 for 56); a director with one list a recording can be behind, by 3 points (it never was). A test for each.
