@@ -111,10 +111,23 @@ type Lay<'a> = &'a dyn Fn(&str) -> Option<(i64, i64, i64)>;
 /// Souls. `up`: the place whose floor all of them stand on as they join.
 fn set_up(
     tag: &str,
+    plan: (&str, &[(&str, String)]),
+    set: (usize, u64, Option<&str>),
+    lay: Lay<'_>,
+    built: bool,
+) -> Down {
+    set_up_as(tag, plan, set, lay, built, (&|_| None, &[]))
+}
+
+/// [`set_up`], with the parts of the places after the first `set` lying where `rest` has them, and each Soul in turn
+/// walked to its place of `stand`, mm from the site, before anybody joins.
+fn set_up_as(
+    tag: &str,
     (file, more): (&str, &[(&str, String)]),
     (set, souls, up): (usize, u64, Option<&str>),
     lay: Lay<'_>,
     built: bool,
+    (rest, stand): (Lay<'_>, &[(i64, i64)]),
 ) -> Down {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -141,7 +154,7 @@ fn set_up(
     let text = apart_too(&std::fs::read_to_string(&path).unwrap());
     std::fs::write(&path, &text).unwrap();
     let plan = json::parse(&text).unwrap();
-    let slots = &plan.get("slots").and_then(J::obj).unwrap()[..set];
+    let (slots, out) = (plan.get("slots").and_then(J::obj).unwrap()).split_at(set);
 
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -174,6 +187,11 @@ fn set_up(
         if let Some((dx, dz, yaw)) = lay(label) {
             ops.push(loose(slot_kind(slot), dx, dz, yaw, ops.len() + 1));
             lying.insert(k, ops.len() as u64);
+        }
+    }
+    for (label, slot) in out {
+        if let Some((dx, dz, yaw)) = rest(label) {
+            ops.push(loose(slot_kind(slot), dx, dz, yaw, ops.len() + 1));
         }
     }
     // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
@@ -241,6 +259,11 @@ fn set_up(
             let got = socket_end(&mut h.s);
             assert_eq!(got.kind, 1, "Soul {k} goes up: {got:?}");
         }
+    }
+    for (k, (h, (dx, dz))) in hands.iter_mut().zip(stand).enumerate() {
+        h.walk_to(w.ground, v3((x + dx) * 1000, 0, (z + dz) * 1000));
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "Soul {k} goes to its place: {got:?}");
     }
     let kind = "mars:take_apart_activity";
     let pin = pinned_activity(&w, kind);
@@ -669,6 +692,34 @@ fn i9142_six_joins_take_the_lower_storey_of_two_bays_down() {
 #[ignore = "nightly: a whole lower storey over two bays taken down, 25 parts one after another"]
 fn i9142_one_of_many_at_a_tall_frame_leaves_and_the_rest_comes_down() {
     row_comes_down("9142-down-leave", LOWER, true);
+}
+
+/// The two-storey row as six Souls had it when a sheet's way down stopped for good: the upper storey and half of the
+/// lower deck lie on their piles, 23 parts stand, and the fifth Soul has nothing to do and stands with a shoulder under
+/// where the next sheet comes down once it is out. It is sent clear, and everything that stands comes down.
+#[test]
+#[ignore = "nightly: a lower storey of 23 parts taken down past one who stands under the first of them"]
+fn i9142_one_who_stands_under_a_sheet_on_its_way_down_is_sent_clear() {
+    // The two sheets that still stand go back to each other's piles, as that build had put them up.
+    let pile = |label: &str| match label {
+        "sheet_1_1" => "sheet_2_1",
+        "sheet_1_2" => "sheet_1_1",
+        "sheet_2_1" => "sheet_1_2",
+        _ => label,
+    }
+    .to_owned();
+    let lay = |label: &str| Some(lies(&pile(label)));
+    let stand = [
+        (-4_240, -6_300),
+        (-5_240, -6_300),
+        (-2_820, -2_300),
+        (-2_690, -3_570),
+        (2_750, -1_620),
+        (-2_820, 2_220),
+    ];
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    let set = (23, stand.len() as u64, None);
+    set_up_as("9142-under", plan, set, &lay, false, (&lay, &stand)).all_down(&|_| true, false);
 }
 
 /// The chest on its post 2 m over the stage's floor, taken down by five who stand on the floor of `up` at first.
