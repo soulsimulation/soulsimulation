@@ -4,6 +4,11 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [6000, 20, 1840]},
+  "looks": { "model": "look:tire_tracks", "shape": { "round": 0, "shapes": [
+    {"kind": "box", "at": [0, 6, -800], "size": [6000, 12, 240], "tint": "mark"},
+    {"kind": "box", "at": [0, 6, 800], "size": [6000, 12, 240], "tint": "mark"}
+  ], "palette": {"mark": "#979080"} } },
   "text": {
     "card": "The marks of tires in the ground where cars have driven.",
     "road": "road",
