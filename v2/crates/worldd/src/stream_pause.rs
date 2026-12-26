@@ -151,7 +151,8 @@ impl Watch {
             match waits {
                 For::Writer(n) =>
                     format!("its part writer ({n} cut and not yet on the disk, `stream_files`)"),
-                For::Records(n) => format!("its own thread ({n} records not taken, `stream_queue`)"),
+                For::Records(n) =>
+                    format!("its own thread ({n} records not taken, `stream_queue`)"),
             }
         ))
     }
@@ -204,7 +205,11 @@ mod tests {
         // A part each half second, each out within a look; from 10 s to 18 s none comes out.
         let (said, w) = lines(30_000, |ms| {
             let cut = ms / 500;
-            let out = if (10_000..18_000).contains(&ms) { 20 } else { cut };
+            let out = if (10_000..18_000).contains(&ms) {
+                20
+            } else {
+                cut
+            };
             seen(cut, out, 0)
         });
         assert_eq!(said.len(), 2, "{said:?}");
