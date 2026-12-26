@@ -1719,6 +1719,13 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             if let Some(w) = sh.get("width").and_then(Json::int) {
                 fields.insert(F_LINE_WIDTH, i(w));
             }
+            // #4932: a way that is a road, and how it is driven.
+            if let Some(r) = sh.get("road") {
+                let says = r.arr().iter().map(|n| n.int().map(i));
+                let says = Value::Array(says.collect::<Option<_>>().ok_or("a road's numbers")?);
+                replica::road::read(&says)?;
+                fields.insert(replica::road::F_ROAD, says);
+            }
         }
         if let Some(w) = t.get("water") {
             fields.insert(F_WATER_LEVEL, i(int(w, "level")?));

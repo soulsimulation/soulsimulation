@@ -1224,6 +1224,9 @@ pub struct Engine {
     hand_ups: BTreeMap<Id, hand_up::Planned>,
     /// #9142: where those above stand for each place a part is handed up to ([`hand_up::Plans`]).
     hand_up_plans: hand_up::Plans,
+    /// #9142: the ways in and up from the open ground ([`sim::walk::town::Town::passages_on_ground`]), and in which
+    /// version of which ground.
+    passages: (Option<(Id, u64)>, Vec<sim::walk::town::Passage>),
     /// Where each crew raises its part beside its place for those above (#9142): None once it was led there, and where
     /// there is no such place. From then on the put says where it goes.
     beside: BTreeMap<Id, Option<(Vec3, replica::pose::Quat)>>,
@@ -4741,6 +4744,7 @@ impl Engine {
             choices: steps::Choices::default(),
             hand_ups: BTreeMap::new(),
             hand_up_plans: Default::default(),
+            passages: Default::default(),
             beside: BTreeMap::new(),
             bracing: BTreeMap::new(),
             turns: BTreeMap::new(),
@@ -5445,6 +5449,7 @@ impl Engine {
             refusal,
             place,
             next: None,
+            said: None,
         });
         if let Some((crew, from, to)) = self.unmarked.take()
             && r.is_err()
@@ -10069,6 +10074,10 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        let seen = (town.ground, versions.of(town.ground));
+        if self.passages.0 != Some(seen) {
+            self.passages = (Some(seen), town.passages_on_ground());
+        }
         // #9440: read whole once, at the start's first tick, before anybody is here to wait for it: a carry's readings
         // from then on read only what has changed.
         if !std::mem::replace(&mut self.ground_read, true)
@@ -15612,6 +15621,18 @@ impl Engine {
         loaded.then_some(a)
     }
 
+    /// Tells the bodies which of them carry a load with their crew (#8641): their walks keep the engine's own pace
+    /// ([`crate::bodies::Bodies::pace`]), which is what [`CREW_PACE`] and the room a carry asks for are reckoned for.
+    /// Before every walk a tick starts. A world that goes at the engine's own paces is told nothing: there it makes no
+    /// difference.
+    pub(crate) fn tell_laden(&self, b: &mut crate::bodies::Bodies) {
+        if *b.paces() == sim::gaits::Paces::default() {
+            return;
+        }
+        let members = (self.activities.memberships()).flat_map(|(.., m)| m.iter().map(|m| m.body));
+        b.laden = members.filter(|m| self.loaded_crew(*m).is_some()).collect();
+    }
+
     /// #7773: what an intent of `body` (`verb` at `target`) is refused while it holds a part or a load with no claims,
     /// a restart having not given them back: nothing else would stop its walk or its hands, and the part would stand
     /// held by nobody. The crew's own verbs at it, a decline, any `activity:leave` and speech are taken, as
@@ -17691,8 +17712,9 @@ fn trip_end(live: &Tree, thing: Id, ends: &[(u64, Value)], now: Micros) -> Optio
 
 /// The courses of the slots that move with their cabins (N14) of the rides `changed`, written onto each whose
 /// [`replica::schedule::F_SEAT_COURSES`] is not what its slots run now (`slots`, from its entry), or cleared on one whose
-/// slots no longer run (a ride a god edit moved where they do not): one entry of the world's a ride, so every copy and
-/// the page read where each slot and its rider are. A restart with the same entries writes nothing.
+/// slots no longer run (a ride a god edit moved where they do not, one whose entry a release changed): one entry of the
+/// world's a ride, so every copy and the page read where each slot and its rider are. A restart with the same entries
+/// writes nothing.
 fn slot_courses(live: &Tree, slots: &Slots, changed: &BTreeSet<Id>, now: Micros) -> Vec<Effect> {
     let mut by: BTreeMap<Id, BTreeMap<u64, Value>> =
         changed.iter().map(|t| (*t, BTreeMap::new())).collect();
