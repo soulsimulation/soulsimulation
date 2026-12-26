@@ -26,7 +26,7 @@
 // that is due is waited for, so each of the 30 pictures a second is a moment of its own, however slowly the machine draws.
 // The page then draws 30 times a second, as on a middling laptop: Broadcast's choices hang on that too.
 //
-// Beside the film: <out>.list.json (each shot: when, of whom, cut or not) and <out>.run.json (all settings).
+// Beside the film: <out>.list.json (each shot: when, of whom, cut or not; when Broadcast chose nothing, and the picture stands) and <out>.run.json (all settings).
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -57,6 +57,18 @@ export const jumps = (q, r) => { const d = (a, b) => Math.hypot(...a.map((v, i) 
 export function shotList(rundown, { startMs, seconds, names = {} }) {
   const s = (t) => +(t - startMs / 1000).toFixed(2), on = rundown.filter((r) => s(r.t1) > 0 && s(r.t0) < seconds);
   return on.map((r, i) => ({ t0: Math.max(0, s(r.t0)), t1: Math.min(seconds, s(r.t1)), cut: i > 0 && (r.cut || jumps(on[i - 1], r)), of: r.souls.map((id) => names[id] ?? id), key: r.key, why: r.why, tier: r.tier, scale: r.scale, move: r.move }));
+}
+/** When Broadcast itself chose nothing, seconds of the film `[[from, to], ...]`: its page then leaves the camera where it is.
+ *  `choices`: `window.__soulsBroadcastCuts`, whose entry without a key is such a choice. */
+export function nothingChosen(choices, { startMs, seconds }) {
+  const s = (t) => +(t - startMs / 1000).toFixed(2);
+  return choices.flatMap((c, i) => { const a = Math.max(0, s(c.t)), b = Math.min(seconds, i + 1 < choices.length ? s(choices[i + 1].t) : seconds); return c.key === '' && b > a ? [[a, b]] : []; });
+}
+/** How many seconds of a film are neither in a shot of Broadcast's nor in a time it chose nothing. */
+export function unexplained(list, idle, seconds) {
+  let at = 0, n = 0;
+  for (const [a, b] of [...list.map((r) => [r.t0, r.t1]), ...idle].sort((x, y) => x[0] - y[0])) { n += Math.max(0, a - at); at = Math.max(at, b); }
+  return +(n + Math.max(0, seconds - at)).toFixed(2);
 }
 /** Where a film cuts, seconds. */
 export const cutsOf = (list) => list.filter((r) => r.cut).map((r) => r.t0);
@@ -234,15 +246,15 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       if (i % (fps * 10) === 0) log(`${(i / fps).toFixed(0)} of ${seconds} s, ${((Date.now() - t0) / (i + 1)).toFixed(0)} ms a picture`);
     }
     await ff.end();
-    const took = (Date.now() - t0) / 1000, rundown = await page.evaluate(() => window.__soulsRundown ?? []);
+    const took = (Date.now() - t0) / 1000, rundown = await page.evaluate(() => window.__soulsRundown ?? []), choices = await page.evaluate(() => (window.__soulsBroadcastCuts ?? []).map(({ t, key }) => ({ t, key })));
     const list = shotList(rundown, { startMs: first, seconds, names }), probe = JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate,nb_read_frames,duration', '-of', 'json', out], { encoding: 'utf8', timeout: 120_000 }).stdout || '{}').streams?.[0] ?? {};
     // Broadcast's own records cover the film, or something else moved the camera
-    const covered = list.reduce((n, r) => n + r.t1 - r.t0, 0);
-    if (covered < seconds - 1) throw Error(`Broadcast chose the picture for ${covered.toFixed(1)} of ${seconds} s only`);
+    const idle = nothingChosen(choices, { startMs: first, seconds }), left = unexplained(list, idle, seconds);
+    if (left > 1) throw Error(`Broadcast did not choose the picture for ${left} of ${seconds} s: its shots are ${list.map((r) => `${r.t0} to ${r.t1} s`).join(', ') || 'none'}`);
     wall.sort((a, b) => a - b);
     const black = blackFrames(out), run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
       pictures: { file: Number(probe.nb_read_frames), rate: probe.avg_frame_rate, moments: shown.size, playhead: createHash('sha256').update(JSON.stringify(world)).digest('hex').slice(0, 16), world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, black: black.black }, ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), parts_late: late, errors, missing: [...missing].slice(0, 40) };
-    writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), shots: list }, null, 1));
+    writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), nothing_chosen: idle, shots: list }, null, 1));
     writeFileSync(`${out}.run.json`, JSON.stringify(run, null, 1));
     return { run, list };
   } finally { await browser.close(); }

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, within, workerClock } from './film.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, within, workerClock, nothingChosen, unexplained } from './film.mjs';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { flaws, rounds, unlike } from './pair.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
@@ -195,4 +195,13 @@ test('a reader counts with three different known pairs all right, or five with o
   assert.equal(counts(v(1), v(2), v(3), v(4), v(5, false)), true);
   assert.equal(counts(v(1), v(2), v(3), v(4, false), v(5, false)), false);
   assert.throws(() => testReader([verdict(key, [answer('A'), answer('B')])]), /--chosen/);
+});
+
+test('a time in which Broadcast chose nothing is told from one in which something else had the camera', () => {
+  const c = (t, key) => ({ t: 1000 + t, key }), idle = nothingChosen([c(-5, 'a'), c(4, ''), c(6, 'b'), c(6, 'b'), c(9, '')], { startMs: 1e6, seconds: 10 });
+  assert.deepEqual(idle, [[4, 6], [9, 10]]);
+  const shots = [{ t0: 0, t1: 6 }, { t0: 6, t1: 8.97 }];
+  assert.equal(unexplained(shots, idle, 10), 0.03);
+  assert.equal(unexplained(shots, [], 10), 1.03);
+  assert.equal(unexplained([{ t0: 2, t1: 5 }], [], 10), 7, 'nor is a late beginning hidden');
 });
