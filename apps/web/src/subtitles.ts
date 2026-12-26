@@ -136,9 +136,11 @@ export const NEARER=.35,NEARER_MID_LINE=.6;
 const BACK_MS=1_000;
 /** A line that would come up only for its last moment is left out. */
 const GLIMPSE_MS=1_000;
+/** The page finds the places of the speakers it asks for within this time. */
+const PLACES_MS=1_000;
 export type Look={threads:Threads;places:ReadonlyMap<string,Place>;/** World time, ms. */now:number;/** Page clock, ms. */clock:number;tickMs:number;/** Looking back. */past:boolean;
  followed?:string|null;subject?:string|null;/** How this screen cuts a line. */cut?:Cut};
-type Talk={id:string;aloud:boolean;private:boolean;/** Who has spoken in it lately, and when (world ms). */spoke:Map<string,number>;out:Timed[];/** The followed Soul who hears it. */heardBy:string|null};
+type Talk={id:string;aloud:boolean;private:boolean;/** Who has spoken in it lately, and when (world ms). */spoke:Map<string,number>;out:Timed[];/** The leading Soul (followed, or else Broadcast's subject), if it hears it. */heardBy:string|null};
 
 /**
  * The subtitles of one screen, from refresh to refresh. Every line gets its time once, when it is said: one that has begun keeps it
@@ -146,37 +148,45 @@ type Talk={id:string;aloud:boolean;private:boolean;/** Who has spoken in it late
  *
  * The one conversation shown has a speaker in the picture, or the followed Soul is in it. Of several: the followed Soul's own, then
  * one it hears, then that of Broadcast's subject, then the nearest to the middle; the one shown is kept unless another is clearly nearer.
- * A private one shows nobody who is outside the picture.
+ * For RECENT_MS (world time) after the followed Soul, or else Broadcast's subject, has said something this page may show, only its own
+ * conversations and those it hears are shown: others would be cut off each time it speaks. What cannot be shown holds nobody back (a
+ * private line of a speaker out of the picture, or from before another person came; a subject out of the picture), nor does a private
+ * '…': it stands while nobody else says words. A private conversation shows nobody who is outside the picture.
  */
 export class SubtitleStage{
  private talks:Talk[]=[];private placed=new Set<string>();private spoke=new Map<string,number>();private now=-Infinity;private past=false;private cut:Cut=whole;
- private shown:Talk|null=null;private onAir:Timed[]=[];private seenAt=-Infinity;private made=0;private forgets=false;/** Private lines that are not for whoever looks now. */private closed:ReadonlySet<string>=new Set();
+ private shown:Talk|null=null;private onAir:Timed[]=[];private seenAt=-Infinity;private made=0;/** Whom the camera is on, and when it was last in the picture (page clock). */private lead:{id:string|null|undefined;at:number}={id:null,at:-Infinity};/** Page clock when the subtitles came back after hide(); 0: not yet. */private back:number|null=null;/** Private lines that are not for whoever looks now. */private closed:ReadonlySet<string>=new Set();
 
  /** Another world or another moment. */
  private reset(){this.talks=[];this.placed.clear();this.spoke.clear();this.now=-Infinity;this.shown=null;this.onAir=[];}
- /** Nothing is on the screen now (another way to show speech, a view that isn't there): what was doesn't return. */
- hide(){for(const t of this.onAir)t.until=Math.min(t.until,this.now);this.onAir=[];this.shown=null;}
- /** Another person looks at this page, or it shows another world: no private line it holds from before is shown. */
- forget(){this.forgets=true;}
+ /** Nothing is drawn now (another way to show speech, a view that is loading): a line that still stands then comes back with it. */
+ hide(){this.back??=0;}
+ /** Another person looks at this page, or it shows another world: no private line among `threads`, all it holds, is shown from now on. */
+ forget(threads:Threads){
+  this.closed=new Set(threads.flatMap(t=>t.sealed?t.lines.map(l=>l.key):[]));
+  for(const k of this.talks)k.out=k.out.filter(t=>!k.private&&!t.line.private);
+ }
 
  at(by:Look):Shown|null{
   const {threads,places,tickMs,past}=by,cut=by.cut??whole;
   if(by.now<this.now-BACK_MS||past!==this.past)this.reset();
   const since=this.now,now=this.now=Math.max(by.now,this.now);this.past=past;
-  if(this.forgets){this.forgets=false;this.hide();this.closed=new Set(threads.flatMap(t=>t.sealed?t.lines.map(l=>l.key):[]));for(const k of this.talks)if(k.private)k.out=[];}
   if(cut!==this.cut){this.cut=cut;for(const k of this.talks)for(const t of k.out)if(t.until>now){const texts=cut(t.line);if(texts.length)t.parts=partsFrom(texts,t.from,t.until);}}
-  const aloud:Spoken[]=[],heard=new Set<string>();
+  const aloud:Spoken[]=[],heard=new Set<string>(),lead=by.followed??by.subject;let held=false;
+  if(lead!==this.lead.id)this.lead={id:lead,at:-Infinity};if(lead&&places.get(lead)?.seen)this.lead.at=by.clock;
+  const there=by.clock-this.lead.at<GONE_MS;
   for(const t of threads){
    const isAloud=t.kind==='aloud',sealed=!!t.sealed;let talk=isAloud?undefined:this.talks.find(k=>k.id===t.id);
    if(sealed&&past){if(talk)talk.out=[];continue;}
    if(talk)talk.private=sealed;
-   const hears=by.followed?t.hearers?.get(by.followed):undefined,news:Spoken[]=[];
+   const hears=lead?t.hearers?.get(lead):undefined,news:Spoken[]=[];
    for(const l of t.lines){
     const at=l.tick*tickMs,age=now-at;
     if(!(l.tick>0)||age<0||age>WAIT_MS+PART_MAX_MS+Math.max(RECENT_MS,l.text.length*200)||!allowed(sealed,l.replay,past))continue;
     if(age<RECENT_MS){
      if(!isAloud&&!talk)this.talks.push(talk={id:t.id,aloud:false,private:sealed,spoke:new Map(),out:[],heardBy:null});
      const spoke=talk?talk.spoke:this.spoke;if((spoke.get(l.soulId)??-Infinity)<at)spoke.set(l.soulId,at);
+     if(l.soulId===lead&&(!sealed&&!!by.followed||there&&!(sealed&&(l.text==='…'||this.closed.has(l.key)))))held=true;
      if(hears!==undefined&&l.at===hears)heard.add(isAloud?l.soulId:t.id);
     }
     // whether it can still stand: only then is it worth cutting
@@ -185,13 +195,15 @@ export class SubtitleStage{
    }
    if(isAloud){aloud.push(...news);continue;}
    if(!talk){if(!news.length)continue;this.talks.push(talk={id:t.id,aloud:false,private:sealed,spoke:new Map(),out:[],heardBy:null});}
-   talk.heardBy=by.followed&&!sealed&&(heard.has(t.id)||t.members?.includes(by.followed))?by.followed:null;
+   talk.heardBy=lead&&!sealed&&(heard.has(t.id)||t.members?.includes(lead))?lead:null;
    for(const l of news.sort((a,b)=>a.tick-b.tick)){this.placed.add(l.key);addLine(talk.out,l,tickMs,cut,since);}
   }
   this.group(aloud,places,now);
   for(const l of aloud.sort((a,b)=>a.tick-b.tick)){this.placed.add(l.key);addLine(this.talks.find(k=>k.aloud&&k.spoke.has(l.soulId))!.out,l,tickMs,cut,since);}
   if(this.placed.size>4000)for(const k of this.placed){if(this.placed.size<=2000)break;this.placed.delete(k);}
-  const best=this.choose(by,now,heard);
+  // back on the screen: the page looks for the speakers' places anew, which takes a moment
+  if(this.back!==null){this.back||=by.clock;if(by.clock-this.back<PLACES_MS&&this.onAir.some(t=>t.until>now&&!places.has(t.line.soulId)))return null;this.back=null;}
+  const best=this.choose(by,now,heard,held);
   // out of the screen is out for good
   const up=best?.lines??[];for(const t of this.onAir)if(!up.includes(t))t.until=Math.min(t.until,now);
   this.onAir=up;for(const t of up)t.seen=true;this.shown=best?.talk??null;
@@ -229,19 +241,20 @@ export class SubtitleStage{
   }
  }
 
- private choose(by:Look,now:number,heard:ReadonlySet<string>){
-  const {places,clock,followed}=by;let best:{talk:Talk;lines:Timed[];speakers:string[]}|null=null,worth=-Infinity,seenAt=this.seenAt;
+ private choose(by:Look,now:number,heard:ReadonlySet<string>,held:boolean){
+  const {places,clock,followed}=by,lead=followed??by.subject;let best:{talk:Talk;lines:Timed[];speakers:string[]}|null=null,worth=-Infinity,seenAt=this.seenAt;
   for(const k of this.talks){
    const lines=k.out.filter(t=>t.from<=now&&now<t.until&&(t.seen||t.until-now>=GLIMPSE_MS)&&(!k.private||places.get(t.line.soulId)?.seen)),mine=k===this.shown;
    const speakers=[...new Set([...k.spoke.keys(),...lines.map(t=>t.line.soulId)])].filter(id=>!k.private||places.get(id)?.seen),seen=speakers.filter(id=>places.get(id)?.seen);
-   const own=!!followed&&k.spoke.has(followed);
-   if(k.aloud){const p=followed?places.get(followed)?.p:undefined,far=k.heardBy===followed?APART_M:TOGETHER_M;
-    k.heardBy=followed&&(speakers.some(id=>{const q=places.get(id)?.p;return heard.has(id)||!!p&&!!q&&Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])<=far;})||k.heardBy===followed&&mine&&lines.length>0)?followed:null;}
-   const mind=own?100:k.heardBy?50:0;
+   const own=!!lead&&k.spoke.has(lead);
+   if(k.aloud){const p=lead?places.get(lead)?.p:undefined,far=k.heardBy===lead?APART_M:TOGETHER_M;
+    k.heardBy=lead&&(speakers.some(id=>{const q=places.get(id)?.p;return heard.has(id)||!!p&&!!q&&Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])<=far;})||k.heardBy===lead&&mine&&lines.length>0)?lead:null;}
+   if(held&&!own&&!k.heardBy)continue;
+   const mind=!followed?0:own?100:k.heardBy?50:0,words=lines.some(t=>t.line.text!=='…');
    if(!seen.length&&!mind&&!(mine&&clock-this.seenAt<GONE_MS))continue;
    if(!lines.length&&!(mine&&k.out.some(t=>t.until<=now&&now-t.until<PAUSE_MS)))continue;
-   const v=(lines.length?0:-1000)+mind+(by.subject&&k.spoke.has(by.subject)?10:0)+(!mine?0:lines.some(t=>now<least(t))?NEARER_MID_LINE:NEARER)
-    -(lines.length&&lines.every(t=>t.line.text==='…')?3:0)-Math.min(2,...seen.map(id=>places.get(id)!.off));
+   const v=(words?0:lines.length?-500:-1000)+mind+(own&&!followed?10:0)+(!mine?0:lines.some(t=>now<least(t))?NEARER_MID_LINE:NEARER)
+    -Math.min(2,...seen.map(id=>places.get(id)!.off));
    if(v>worth){worth=v;best={talk:k,lines,speakers};seenAt=seen.length||mind?clock:this.seenAt;}
   }
   this.seenAt=seenAt;return best;

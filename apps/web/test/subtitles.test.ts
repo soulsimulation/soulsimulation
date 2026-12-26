@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src/dialogue-threads.ts';
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
+import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
 import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
@@ -112,6 +113,30 @@ test('the followed Soul’s conversation comes first, even outside the picture; 
   assert.deepEqual(who(show(THREE, here, 12, undefined, { followed: 'juno' })), ['juno']);
   assert.deepEqual(who(show(THREE, here, 12, undefined, { subject: 'ada' })), ['ada', 'basil']);
 });
+test('for 40 s after the followed Soul, or Broadcast’s subject, has spoken its neighbours wait; what it hears is shown', () => {
+  const here = places({ ...CAR, ...PAIRS }), t = store(say('kit', 10, 'Off we go!'), say('ada', 20, 'The bread is ready.'), say('oona', 30, 'Left at the sign.'), say('ada', 40, 'Who wants some?'), say('ada', 51, 'It is still warm.'));
+  for (const more of [{ followed: 'kit' }, { subject: 'kit' }]) {
+    const on = new SubtitleStage(), at = (s: number) => who(show(t, here, s, on, more)) ?? [];
+    assert.deepEqual([at(11), at(21), at(31), at(41), at(51.5)], [['kit'], [], ['oona'], [], ['ada']], JSON.stringify(more));
+  }
+  assert.deepEqual(who(show(t, here, 21)), ['ada'], 'the camera is on nobody'); assert.deepEqual(who(show(t, here, 21, undefined, { followed: 'oona' })), ['ada'], 'oona has not spoken yet');
+  // world time: however long the page is paused, and at once after a jump
+  const on = new SubtitleStage(), look = (s: number, clock: number) => who(on.at({ threads: t, places: here, now: s * 1000, clock, tickMs: TICK, past: true, followed: 'kit' })) ?? [];
+  assert.deepEqual([look(21, 0), look(21, 600_000), look(51.5, 600_250), look(21, 600_500), look(9, 600_750), look(51.5, 601_000)], [[], [], ['ada'], [], [], ['ada']]);
+});
+test('a Soul the camera is on whose talk cannot be shown silences nobody', () => {
+  const ada = say('ada', 11, 'The bread is ready.'), here = places({ ...CAR, ...PAIRS }), away = places({ ...CAR, ...PAIRS, kit: at(0, { seen: false, out: true }) });
+  for (const more of [{ followed: 'kit' }, { subject: 'kit' }]) {
+    const look = (m: object[], where: Map<string, Place>, s = 11.5) => show(store(...m, ada), where, s, undefined, more)?.up.map((u) => u.whole) ?? [];
+    assert.deepEqual(look(sealed('Meet me at nine.'), here), ['Meet me at nine.'], 'in the picture: its own words');
+    assert.deepEqual(look(sealed('Meet me at nine.'), away), ['The bread is ready.'], 'outside it: the others, nothing of the private talk');
+    assert.deepEqual([look(sealed(null), here, 10.5), look(sealed(null), here)], [['…'], ['The bread is ready.']], 'a private … until another says words');
+    const on = new SubtitleStage(), t = store(...sealed('Meet me at nine.'), ada); on.forget(store(...sealed('Meet me at nine.')));
+    assert.deepEqual(show(t, here, 11.5, on, more)?.up.map((u) => u.whole), ['The bread is ready.'], 'closed for this person');
+  }
+  const t = [say('kit', 10, 'Off we go!')];
+  assert.deepEqual(who(show(store(...t, ada), away, 11.5, undefined, { subject: 'kit' })), ['ada'], 'Broadcast’s subject out of the picture');
+});
 test('nobody who is neither in the picture nor followed; a speaker outside it only beside one who is in it, with an arrow', () => {
   const away = { seen: false, out: true, side: -1 as const };
   assert.equal(show(THREE, places({ kit: at(0, away), bram: at(2, away) }), 12), null);
@@ -177,6 +202,11 @@ test('a Soul that sways where earshot ends, or walks off in the middle of a line
   const t = store(say('kit', 10, 'Wait there, I only want to look at the shore for a moment.'), say('bram', 11, 'We wait for you here, take your time.')), on = new SubtitleStage(), far = (x: number) => places({ ...CAR, kit: at(x) });
   assert.deepEqual(who(show(t, far(0), 11.25, on)), ['kit', 'bram']); assert.deepEqual(who(show(t, far(20), 13, on)), ['kit', 'bram']);
 });
+test('beside a followed Soul who speaks now and then: hardly a neighbour’s line is begun, and none is cut off for its next word', () => {
+  const own = chatter(2, 12, 900, 5), near = chatter(2, 6, 900, 9).map((m) => ({ ...m, id: 'x' + m.id, from: { soulId: 'x' + m.from.soulId, name: 'x' }, heardBy: ['xs0', 'xs1'] }));
+  const where = places({ s0: at(0), s1: at(1), xs0: at(12), xs1: at(13) }), { cutFor } = watch([...own, ...near].sort((p, q) => p.tick - q.tick) as never, () => where, 900, { followed: 's0' });
+  assert.ok(cutFor.filter((c) => c.startsWith('x')).length <= 2, `${cutFor}`);
+});
 test('two groups that meet and part: a line is cut only for the followed Soul’s own conversation', () => {
   const a = chatter(3, 3, 200, 5), b = chatter(3, 3, 200, 9).map((m) => ({ ...m, id: 'x' + m.id, from: { soulId: 'x' + m.from.soulId, name: 'x' + m.from.name }, heardBy: ['xs0', 'xs1', 'xs2'] }));
   const x = (t: number) => 14 * Math.abs(Math.sin(t / 15)), where = (t: number) => places(Object.fromEntries([0, 1, 2].flatMap((i) => [[`s${i}`, at(i)], [`xs${i}`, at(3 + x(t) + i, { off: 0.5 })]])));
@@ -196,6 +226,15 @@ test('looking back at another moment works it out anew; the clock’s own uneven
   const t = store(say('kit', 10, 'Off we go, up to the highway!'), say('ada', 30, 'The bread is ready.')), here = places({ ...CAR, ...PAIRS }), on = new SubtitleStage(), past = (s: number) => who(show(t, here, s, on, {}, true));
   assert.deepEqual([past(11), past(31), past(11)], [['kit'], ['ada'], ['kit']]);
   assert.deepEqual([11.5, 11.25, 11.75].map(past), [['kit'], ['kit'], ['kit']]);
+});
+test('nothing drawn for a while (Off and on again, a view that loads): the line that still stands is back, though its speaker’s place comes a moment later', () => {
+  for (const past of [true, false]) {
+    const t = store(say('kit', 10, 'Off we go, up to the highway!')), on = new SubtitleStage(), look = (clock: number, where = places(CAR), now = 11_000) => who(on.at({ threads: t, places: where, now, clock, tickMs: TICK, past }));
+    assert.deepEqual(look(0), ['kit']); on.hide(); on.hide();
+    assert.deepEqual([look(60_000, new Map()), look(60_250, new Map()), look(60_500)], [null, null, ['kit']]);
+    on.hide(); assert.deepEqual([look(70_000, new Map()), look(71_000, new Map()), look(71_250)], [null, null, null], 'not for ever');
+    on.hide(); assert.equal(look(80_000, places(CAR), 30_000), null, 'its time is over');
+  }
 });
 test('a screen turned round: a line that stands is cut anew for it, and keeps its times', () => {
   const t = store(say('kit', 10, LONG)), on = new SubtitleStage(), a = show(t, places(CAR), 11, on)!.up[0], narrow = (l: Spoken) => cutLine(l.text, (p) => textWidth(p) <= 30), b = show(t, places(CAR), 11.25, on, { cut: narrow })!.up[0];
@@ -223,8 +262,19 @@ test('an arrow only for a speaker as near as a bubble is drawn', () => {
 });
 test('another person at the page: no private line from before, public ones go on', () => {
   const t = [...sealed('Meet me at nine.'), say('bram', 10.5, 'Off we go!')], on = new SubtitleStage(), alone = places({ kit: at(0) });
-  assert.deepEqual(who(show(store(...sealed('Meet me at nine.')), alone, 10.5, on)), ['kit']); on.forget(); assert.deepEqual(show(store(...t), alone, 10.75, on)?.up ?? [], []);
+  assert.deepEqual(who(show(store(...sealed('Meet me at nine.')), alone, 10.5, on)), ['kit']); on.forget(store(...sealed('Meet me at nine.'))); assert.deepEqual(show(store(...t), alone, 10.75, on)?.up ?? [], []);
   assert.deepEqual(who(show(store(...t), places({ kit: at(0), bram: at(9) }), 11, on)), ['bram']);
+});
+test('a private line that this screen has not shown yet is closed too when another person comes, or another world; a later one is not', () => {
+  const old = sealed('Meet me at nine.'), on = new SubtitleStage(); on.forget(store(...old));
+  assert.deepEqual(show(store(...old), places(CAR), 10.5, on)?.up ?? [], []);
+  const next = [{ type: 'edge', kind: 'conversation.turn', conversation: 'c1', turn: { seq: 2, from: { soulId: 'oona', name: 'oona' }, text: 'I will be there.' }, tick: sec(12), at: 12_000 }];
+  assert.deepEqual(show(store(...old, ...next), places(CAR), 12.5, on)?.up.map((u) => u.whole), ['I will be there.']);
+});
+test('Off hides the lines drawn between speakers in the world as well', () => {
+  const layer = new SpectatorSpeechLayer(), source = readFileSync(new URL('../src/LiveWorld.tsx', import.meta.url), 'utf8');
+  assert.match(source, /speechLayer\.group\.visible=speechShown\.look!=='off';[^\n]*\n\s*speechLayer\.update\(/);
+  layer.group.visible = false; layer.update([], 0, () => null); assert.equal(layer.group.visible, false, 'the layer leaves it so'); layer.dispose();
 });
 test('talk with words is shown before a private turn without, though that is nearer the middle', () => {
   const both = store(...sealed(null), say('ada', 10, 'The bread is ready.'));

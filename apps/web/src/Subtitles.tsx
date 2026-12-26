@@ -26,9 +26,9 @@ const followedIn=(state:WorldViewerState|null)=>state?.flyingTo??(state?.cameraM
 /** How speech is shown now, and whose places in the picture the subtitles need. */
 export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean):{look:SpeechLook;wanted:readonly string[]}{
  const choice=useSyncExternalStore(onConversationChoice,conversationChoice,()=>'automatic' as const),look=speechLook(choice,state);
- const talk=look==='subtitles'&&held?speakersLately(threads,state!.shownTick!*TICK_MS,TICK_MS,state!.presentation==='history').slice(0,24):NOBODY,followed=followedIn(state);
- // the followed Soul may only listen: who stands near it is said to it
- return {look,wanted:talk.length&&followed&&!talk.includes(followed)?[...talk,followed]:talk};
+ const talk=look==='subtitles'&&held?speakersLately(threads,state!.shownTick!*TICK_MS,TICK_MS,state!.presentation==='history').slice(0,24):NOBODY,lead=followedIn(state)??state?.broadcastSoulId;
+ // the Soul the camera is on may only listen: what is said near it is said to it
+ return {look,wanted:talk.length&&lead&&!talk.includes(lead)?[...talk,lead]:talk};
 }
 
 /** How a line is cut on a screen `wide` pixels wide: a part takes one row of text on a wide screen, two on a narrower one, its speaker's
@@ -42,14 +42,21 @@ function cutter(wide:number):(line:Spoken)=>readonly string[]{
   return cutLine(l.text,part=>rowsOf(gap+part,width,words)<=rows);};
 }
 
+/** The subtitles' memory, which the dialogue dock keeps while they are not drawn, so that a change of person or world in the meantime
+ *  counts. `threads`: all the page holds. */
+export type Screen={scope:string;viewer:string;of:SubtitleStage;talk:string;colours:Map<string,string>};
+export function useScreen(scope:string,threads:()=>Iterable<DialogueThread>):Screen{
+ const screen=useRef<Screen|null>(null),viewer=useSyncExternalStore(watchSession,viewerNow,viewerNow),was=screen.current;
+ if(was?.scope!==scope)screen.current={scope,viewer,of:new SubtitleStage(),talk:'',colours:new Map()};
+ const now=screen.current!;if(was&&(was!==now||was.viewer!==viewer))now.of.forget([...threads()]);
+ now.viewer=viewer;return now;
+}
+
 /** Subtitles at the bottom of the picture: one conversation, at most two speakers, each with its name in its own colour. */
-export function Subtitles({root,scope,state,threads,held,look}:{root:RefObject<HTMLDivElement|null>;/** The world. */scope:string;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook}){
- const stage=useRef<{scope:string;viewer:string;of:SubtitleStage;talk:string;colours:Map<string,string>}|null>(null),cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>());
- const viewer=useSyncExternalStore(watchSession,viewerNow,viewerNow);
+export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook}){
+ const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>());
  const past=state?.presentation==='history',on=held&&look==='subtitles'&&!(past&&playSpeed()>=TOO_FAST),tick=state?.shownTick??0,now=tick*TICK_MS;
  const {up,places,colours,speakers}=useMemo(()=>{
-  if(stage.current?.scope!==scope){const of=new SubtitleStage();if(stage.current)of.forget();stage.current={scope,viewer,of,talk:'',colours:new Map()};}
-  const s=stage.current;if(s.viewer!==viewer){s.viewer=viewer;s.of.forget();}
   if(!on){s.of.hide();return {up:[] as Up[],places:new Map<string,Place>(),colours:new Map<string,string>(),speakers:NOBODY};}
   const clock=performance.now(),places=new Map<string,Place>(),clear=new Set((state?.speechAnchors??[]).filter(a=>a.visible).map(a=>a.soulId));
   for(const [id,h] of headPlaces){const out=h.ahead<=0||Math.abs(h.x)>1||Math.abs(h.y)>1,near=h.distance<=POPUP_NEAR_M;
@@ -62,9 +69,9 @@ export function Subtitles({root,scope,state,threads,held,look}:{root:RefObject<H
   const wish=(id:string)=>{const t=threads.find(t=>t.id===up.find(u=>u.soulId===id)?.thread);return (t?soulColours.of(participants(t),t.id).get(id):undefined)??soulColours.liked(id);};
   const colours=coloursFor(up.map(u=>u.soulId),s.colours,wish);s.colours=new Map([...s.colours,...colours]);
   return {up,places,colours,speakers:shown?.speakers??NOBODY};
- },[on,scope,viewer,threads,state]);// eslint-disable-line react-hooks/exhaustive-deps
+ },[on,s,s.viewer,threads,state]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{showSpeech(look,new Map(up.map(u=>[u.soulId,{colour:colours.get(u.soulId)??'#fff',thread:u.thread}])));setOnAir(up.length?{speakers,speaking:up.map(u=>({soulId:u.soulId,from:u.from/TICK_MS,until:u.until/TICK_MS}))}:null);});
- useEffect(()=>()=>{stage.current?.of.hide();showSpeech('bubbles');setOnAir(null);},[]);
+ useEffect(()=>()=>{s.of.hide();showSpeech('bubbles');setOnAir(null);},[s]);
  // clear of an open card: beside it on a wide screen, above it on a phone
  useLayoutEffect(()=>{
   const el=box.current,frame=root.current;if(!el||!frame||!up.length)return;

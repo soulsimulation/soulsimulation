@@ -8,11 +8,11 @@ const root=process.cwd(),run=process.env.SUBTITLES_OUT??root+'/.e2e/runs/subtitl
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const back=process.env.SUBTITLES_BACK?`url(data:image/png;base64,${readFileSync(process.env.SUBTITLES_BACK).toString('base64')})`:'linear-gradient(#cfe4f5 45%,#f4f6f8 45%)';
 const entry=`import './styles.css';import './world-chrome.css';import './Explore.css';import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';
-import {DialogueDock} from './DialogueDock.tsx';import {ViewerFrame} from './ViewerFrame.tsx';import {SoulChip} from './SoulChip.tsx';import {paintSpeakingDot,headPlaces} from './dialogue-speaking.ts';import {subtitlesOnAir} from './subtitles.ts';import {setPlaySpeed} from './v2-engine/history.ts';import {publishSession} from './auth-session.ts';
+import {DialogueDock} from './DialogueDock.tsx';import {ViewerFrame} from './ViewerFrame.tsx';import {SoulChip} from './SoulChip.tsx';import {paintSpeakingDot,headPlaces} from './dialogue-speaking.ts';import {subtitlesOnAir,chooseConversation} from './subtitles.ts';import {setPlaySpeed} from './v2-engine/history.ts';import {publishSession} from './auth-session.ts';
 // the picture: 1280x720, whole on a wide screen, the car in the middle on a phone; heads where the picture has them
 const HEADS={kit:['Kit',687,292,[0,1,0],9],oona:['Oona',610,304,[1,1,0],9],bram:['Bram',581,279,[1,1,2],10],ada:['Ada',300,300,[12,1,0],20],basil:['Basil',340,300,[13,1,0],20],juno:['Juno',1100,300,[-12,1,0],22],otis:['Otis',1140,300,[-13,1,0],22]};
 const place=()=>{const s=Math.max(innerWidth/1280,innerHeight/720),x=Math.min(0,Math.max(innerWidth-1280*s,innerWidth/2-645*s));return {s,x,y:0};};
-const names=Object.fromEntries(Object.entries(HEADS).map(([id,h])=>[id,h[0]]));window.__away=new Set();window.__onAir=subtitlesOnAir;window.__speed=setPlaySpeed;window.__viewer=scope=>publishSession({mode:'dev',ready:true,authed:!!scope,scope,label:null,getToken:async()=>null,login(){},logout(){}});
+const names=Object.fromEntries(Object.entries(HEADS).map(([id,h])=>[id,h[0]]));window.__away=new Set();window.__onAir=subtitlesOnAir;window.__speed=setPlaySpeed;window.__choose=c=>chooseConversation(c);window.__viewer=scope=>publishSession({mode:'dev',ready:true,authed:!!scope,scope,label:null,getToken:async()=>null,login(){},logout(){}});
 let tick=20000,n=0;const HEARS={kit:['oona','bram'],oona:['kit','bram'],bram:['kit','oona'],ada:['basil'],basil:['ada'],juno:['otis'],otis:['juno']};
 const said=(who,text,more={})=>({type:'edge',kind:'speech',tick,at:Date.now(),id:'l'+ ++n,from:{soulId:who,name:names[who]},channel:{kind:'earshot',radius:5},text,heardBy:HEARS[who],...more});
 function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,x,y,p,distance]])=>{const bubble=document.createElement('div'),tag=document.createElement('div');
@@ -23,13 +23,13 @@ function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,
    e.tag.style.display=out?'none':'';e.tag.style.left=e.bubble.style.left=x+'px';e.tag.style.top=y+'px';e.bubble.style.top=(y-18)+'px';e.bubble.style.display=out?'none':'';
    headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);}};
  paint();const t=setInterval(paint,100);return()=>clearInterval(t);},[]);return null;}
-function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[scope,setScope]=useState('w'),[status,setStatus]=useState(null),[card,setCard]=useState(false);
+function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[scope,setScope]=useState('w'),[status,setStatus]=useState(null),[card,setCard]=useState(false),[active,setActive]=useState(true);
  useEffect(()=>{const t=setInterval(()=>{if(window.__still)return;tick+=5;setAt(tick);},250);return()=>clearInterval(t);},[]);
- window.__say=(who,text,x)=>setEdge(e=>[...e,said(who,text,x)]);window.__edge=m=>setEdge(e=>[...e,{type:'edge',tick,at:Date.now(),...m}]);window.__state=x=>setMore(m=>({...m,...x}));window.__at=t=>setAt(t);window.__tick=()=>tick;window.__card=setCard;window.__scope=setScope;
+ window.__say=(who,text,x)=>setEdge(e=>[...e,said(who,text,x)]);window.__edge=m=>setEdge(e=>[...e,{type:'edge',tick,at:Date.now(),...m}]);window.__state=x=>setMore(m=>({...m,...x}));window.__at=t=>setAt(t);window.__tick=()=>tick;window.__card=setCard;window.__scope=setScope;window.__active=setActive;
  const mode=m=>setMore(s=>({...s,cameraMode:m})),handle={setCameraMode:mode,setManualNavigation:()=>mode('manual')};
  const state={shownTick:at,presentation:'live',selection:{soulId:null,entityId:null},speechAnchors:[],playback:'live',loading:false,unavailableReason:null,inputScope:'viewport-pointer',...more};
  return <div ref={frame} className="human-world"><div className="world-scene"><div className="world-viewport" style={{position:'absolute',inset:0,overflow:'hidden'}}><div id="back" style={{position:'absolute',inset:0}}/><Labels/></div></div>
-  <DialogueDock root={frame} scope={scope} edge={edge} talk={[]} state={state} active handle={handle} nameOf={id=>names[id]??'someone'}/>
+  <DialogueDock root={frame} scope={scope} edge={edge} talk={[]} state={state} active={active} handle={handle} nameOf={id=>names[id]??'someone'}/>
   <ViewerFrame handle={handle} state={state} dt={0.05} navigationOpen={false} onNavigationChange={()=>{}} worldName="Test" slots={{status,camera}} initial={null}/>
   <header className="world-hud slim"><div className="hud-left"><div className="hud-status" ref={setStatus}/><div className="hud-camera-row"><div className="hud-camera-slot" ref={setCamera}/></div></div></header>
   {card&&<aside className="human-panel"><h1>Kit</h1><p>At the wheel of the camp car.</p></aside>}
@@ -99,12 +99,16 @@ await Promise.all([['desktop',{width:1280,height:720}],['phone',{width:390,heigh
  // a private line: gone for the ear as for the eye when its speaker leaves the picture, when another person signs in, in another world
  const sealed=(id,seq)=>again.evaluate(([id,seq])=>{window.__edge({kind:'conversation.start',conversation:id,private:true,from:{soulId:'kit',name:'Kit'},invited:[{soulId:'bram',name:'Bram'}]});window.__edge({kind:'conversation.turn',conversation:id,turn:{seq,from:{soulId:'kit',name:'Kit'},text:'Meet me at nine.',tick:window.__tick(),at:Date.now()}});},[id,seq]);
  const words=async why=>{const s=await read(again);assert.ok(!JSON.stringify([s.lines,s.read]).includes('nine'),why);};
- for(const [i,[why,leave,back]] of [['out of the picture',()=>window.__away.add('kit'),()=>window.__away.delete('kit')],['another person',()=>window.__viewer('b'),()=>{}],['another world',()=>window.__scope('w2'),()=>window.__scope('w')]].entries()){
+ for(const [i,[why,leave,back]] of [['out of the picture',()=>window.__away.add('kit'),()=>window.__away.delete('kit')],['another person',()=>window.__viewer('b'),()=>{}],['another person while the dock is away',()=>{window.__active(false);setTimeout(()=>window.__viewer('b'),150);setTimeout(()=>window.__active(true),300);},()=>{}],['another world',()=>window.__scope('w2'),()=>window.__scope('w')]].entries()){
   await again.waitForTimeout(8000);await again.evaluate(()=>window.__viewer('a'));await again.waitForTimeout(600);await sealed('p'+i,i);await again.waitForTimeout(500);const s=await read(again);assert.deepEqual(s.read,['Kit, privately: Meet me at nine.'],why);sameToEar(s);
-  await again.evaluate(leave);await again.waitForTimeout(500);await words(why);await again.evaluate(back);await again.waitForTimeout(500);if(i<2)await words(why+', and it does not come back');}
+  await again.evaluate(leave);await again.waitForTimeout(500);await words(why);await again.evaluate(back);await again.waitForTimeout(500);if(i<3)await words(why+', and it does not come back');}
  // looking back: at the time a line was said; from speed 4 on nothing, rather than a flicker
  await again.waitForTimeout(4500);await again.evaluate(()=>{window.__away.clear();window.__scope('w');window.__say('bram','What a morning this is.');window.__then=window.__tick();window.__state({presentation:'history'});});
  await again.waitForTimeout(400);assert.equal((await read(again)).lines.length,1,'a public line in the past');
+ // paused there: Off and on again, a moment of loading, the dock away: the line is back each time
+ await again.evaluate(()=>{window.__still=true;});for(const [why,x,y] of [['off',()=>window.__choose('off'),()=>window.__choose('automatic')],['loading',()=>window.__state({loading:true}),()=>window.__state({loading:false})],['away',()=>window.__active(false),()=>window.__active(true)]]){
+  await again.evaluate(x);await again.waitForTimeout(300);assert.equal((await read(again)).lines.length,0,why);await again.evaluate(y);await again.waitForTimeout(500);assert.equal((await read(again)).lines.length,1,why+', and back');}
+ await again.evaluate(()=>{window.__still=false;});
  for(const [speed,n] of [[4,0],[8,0]]){await again.evaluate(x=>{window.__speed(x);},speed);await again.waitForTimeout(400);const s=await read(again);assert.deepEqual([s.lines.length,s.read.length,s.marks.length],[n,n,n],'speed '+speed);}
  await again.evaluate(()=>window.__speed(1));
  await again.evaluate(()=>{window.__still=true;window.__at(300);});await again.waitForTimeout(500);
