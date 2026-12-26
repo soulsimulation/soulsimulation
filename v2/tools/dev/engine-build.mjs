@@ -3,7 +3,7 @@
 // on this machine (#5500). A lane that does not change v2/ never compiles it: a fresh worktree gets its programs in a
 // second instead of an hour.
 //
-//   node v2/tools/dev/engine-build.mjs [--checkout <dir>] [--key | --env]
+//   node v2/tools/dev/engine-build.mjs [--checkout <dir>] [--key | --trees | --env]
 //
 // The version (the key) is the git tree hash of the checkout's v2/ as it is on disk, committed or not, and of content/,
 // which the programs embed (`include_str!`). The shared folder is `.local/engine-builds/<key>/` beside the main
@@ -16,8 +16,9 @@
 // checkout asking for the same key waits for it. Before it asks here, `run.sh` looks for a published kit of the same
 // sources and puts its programs in that folder (ready.mjs), so nothing is built; this file itself fetches nothing.
 //
-// Prints JSON {key, shared, bin, pkg, built}; --key only the key; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
-// (run.sh reads them). In CI (CI set) nothing here runs: CI builds as it always has.
+// Prints JSON {key, shared, bin, pkg, built}; --key only the key; --trees both hashes whole, as {v2, content} (a world kit
+// names them, tools/kit/pack.mjs); neither of the two builds; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
+// (run.sh reads them). In CI (CI set) nothing is built or shared here: CI builds as it always has.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -222,6 +223,7 @@ if (isMain(import.meta.url)) {
   const args = process.argv.slice(2), at = args.indexOf('--checkout');
   const checkout = at >= 0 ? resolve(args[at + 1]) : HERE_CHECKOUT;
   if (args.includes('--key')) console.log(engineKey(checkout));
+  else if (args.includes('--trees')) console.log(JSON.stringify(engineTrees(checkout)));
   else {
     const r = engineBuild({ checkout });
     console.log(args.includes('--env') ? `V2_BIN=${r.bin}\nV2_REPLICA_PKG=${r.pkg}` : JSON.stringify(r));
