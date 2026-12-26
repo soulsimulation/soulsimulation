@@ -1,29 +1,31 @@
 {
  "template": "worlds/templates/mars-bombay-beach.json",
- "minutes": 30,
- "walkS": 5,
+ "minutes": 34,
+ "walkS": 240,
  "souls": [
   {
    "name": "Anna",
-   "to": "14,-110"
+   "to": "-640,1664"
   },
   {
    "name": "Ben",
-   "to": "-22,-180"
+   "to": "-690,1580"
   },
   {
    "name": "Cleo",
-   "to": "-237,-185"
+   "to": "-1408,1408"
   },
   {
    "name": "Dov",
-   "to": "-100,10"
+   "to": "-1664,1408"
   },
   {
-   "name": "Eli"
+   "name": "Eli",
+   "to": "-1430,1380"
   },
   {
-   "name": "Fay"
+   "name": "Fay",
+   "to": "-620,1640"
   },
   {
    "name": "Gus"
@@ -54,16 +56,6 @@
    "query": "at=60,2,60&eye=75,10,75",
    "look": [
     [
-     -1408,
-     1408,
-     "slope-roads"
-    ],
-    [
-     -22,
-     -180,
-     "souls"
-    ],
-    [
      -1152,
      1408,
      "slope-soft"
@@ -74,14 +66,24 @@
      "shore"
     ],
     [
-     -237,
-     -185,
-     "souls-west"
+     -1408,
+     1408,
+     "slope-roads"
+    ],
+    [
+     60,
+     60,
+     "camp"
     ],
     [
      -1664,
      1408,
      "slope-five-roads"
+    ],
+    [
+     -1152,
+     1408,
+     "slope-soft-again"
     ]
    ],
    "lookMs": 5000,
@@ -100,16 +102,6 @@
    "seconds": 170,
    "look": [
     [
-     -1408,
-     1408,
-     "slope-roads"
-    ],
-    [
-     -22,
-     -180,
-     "souls"
-    ],
-    [
      -1152,
      1408,
      "slope-soft"
@@ -120,14 +112,24 @@
      "shore"
     ],
     [
-     -237,
-     -185,
-     "souls-west"
+     -1408,
+     1408,
+     "slope-roads"
+    ],
+    [
+     60,
+     60,
+     "camp"
     ],
     [
      -1664,
      1408,
      "slope-five-roads"
+    ],
+    [
+     -1152,
+     1408,
+     "slope-soft-again"
     ]
    ],
    "lookMs": 8000,
