@@ -857,6 +857,32 @@ pub fn ways_turning(
     Ok(walks)
 }
 
+/// Who of `carriers` a part goes into on its way through `track`, its node's poses ([`Feed::into`]): one who stands still
+/// for it. Those in `walkers` go with it.
+fn goes_into<T>(
+    carriers: &[Carrier],
+    walkers: &[Id],
+    track: &[(Vec3, Quat)],
+    feed: &Feed<T>,
+) -> Option<Id> {
+    let into = |c: &&Carrier| track.windows(2).any(|leg| (feed.into)(c, leg[0], leg[1]));
+    let mut stand = carriers.iter().filter(|c| !walkers.contains(&c.body));
+    stand.find(into).map(|c| c.body)
+}
+
+/// [`WAY_BLOCKED`] by the body of `carrier`, one of those who carry the part.
+fn into_carrier(carrier: Id) -> Refusal {
+    let who = show(carrier);
+    way_blocked(
+        None,
+        format!(
+            "would go into the body of {who}, who carries it; next: carry it nearer to the line of its place, then put it \
+             again"
+        ),
+    )
+    .refusal
+}
+
 /// Whether turning the node from `a` to `b` moves hold `grip` (the node's frame) up or down by more than
 /// [`WALK_LEAST`]: the set-in tilts the part, it does not only bring it to another height.
 fn tilted(grip: Vec3, a: Quat, b: Quat) -> R<bool> {
@@ -3058,6 +3084,9 @@ pub struct Feed<'a, T> {
     /// #9142: how high the part's node, held at that turn, is at least where the part is over the head of every one of
     /// those carriers, µm in their ground's frame. None: it is carried over no head.
     pub over: &'a dyn Fn(&[Carrier], Quat) -> Option<i64>,
+    /// #9142: whether the part, its node going straight from one pose to another, goes into the body of this carrier, who
+    /// stands still.
+    pub into: &'a dyn Fn(&Carrier, (Vec3, Quat), (Vec3, Quat)) -> bool,
     /// What a search for another place to set the part in from reads of the world (#9186).
     pub reads: &'a dyn Fn(&T) -> Reads,
 }
@@ -3088,6 +3117,7 @@ impl<'a> Feed<'a, Tree> {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| Reads {
                 fixed: None,
                 ground: 0,
@@ -5503,9 +5533,17 @@ impl Assembly {
         // [`way_refuses`] off: the straight way's walks, kept for a part that cannot be fed either, and what a part
         // that goes straight with no clear track passes through.
         let (mut unswept, mut unclear) = (None, None);
+        // #9142: who of its carriers a part that rests on others would go into on the straight way, standing where it
+        // goes. It is fed then (below), straight up first and then level, where that goes into none of them.
+        let mut in_carrier = None;
         let straight = match (straight, feed.filter(|_| bay)) {
             (Ok(w), Some(feed)) => match (feed.straight)(&*tree, from, end) {
-                Ok(()) => Ok(w),
+                Ok(()) => {
+                    let walkers: Vec<Id> = w.iter().map(|w| w.body).collect();
+                    let into = || goes_into(&rest, &walkers, &[from, end], feed);
+                    in_carrier = rests.then(into).flatten();
+                    in_carrier.map_or(Ok(w), |c| Err(into_carrier(c)))
+                }
                 Err(r) => {
                     let reach = |at| out_of_reach(&rest, at);
                     let legs = match w.is_empty() {
@@ -5646,9 +5684,18 @@ impl Assembly {
         let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
             (Err(mut r), Some(feed)) => {
-                match fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed) {
+                let fed = fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed);
+                let fed = fed.and_then(|f| {
+                    let mut track = vec![from];
+                    track.extend(f.before.iter().map(|b| b.0).chain([f.via, end]));
+                    let moves = f.walks.iter().chain(f.asides.iter().map(|a| &a.0));
+                    let moves: Vec<Id> = moves.map(|w| w.body).collect();
+                    let into = in_carrier.and_then(|_| goes_into(carriers, &moves, &track, feed));
+                    into.map_or(Ok(f), |c| Err(into_carrier(c)))
+                });
+                match fed {
                     Ok(f) => {
-                        let f = match end.0.y < from.0.y {
+                        let f = match end.0.y < from.0.y && in_carrier.is_none() {
                             true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
                             false => f,
                         };
@@ -9845,6 +9892,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let f = fed(&(), &crew, from, to, &feed).expect("fed");
@@ -10094,6 +10142,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let from = Vec3::new(0, HEIGHT, 3_000_000);
@@ -10246,6 +10295,65 @@ mod tests {
         }
     }
 
+    /// #9142: a board 1.8 m long goes 0.8 m along onto a floor 2 m up, its front walking with it. The back reaches its hold
+    /// from where it stands, and straight there the board would go through it. Up first and then level it goes over both.
+    #[test]
+    fn i9142_a_part_goes_over_a_carrier_who_stands_in_its_straight_way() {
+        use sim::activity::carry::clear::{Stands, enters};
+        let entry = replica::rules::json::parse(
+            r#"{"geometry":{"bounds_mm":[1800,40,700]},"crew":{"carry_mm":[[-1250,0,0],[1250,0,0]]},
+                "points":{"back":{"role":"grip","at_mm":[-900,9,0]},"front":{"role":"grip","at_mm":[900,9,0]}}}"#,
+        );
+        let load = Load::of(&entry.unwrap()).unwrap();
+        let id = |n| Id::new(replica::ids::Scope([1; 16]), n).expect("an id");
+        let (front, back) = (id(1), id(2));
+        let into = |c: &Carrier, a, b| {
+            let holder = Stands {
+                body: c.body,
+                feet: c.feet,
+                radius: 280_000,
+                height: 1_750_000,
+            };
+            enters(&load, [a, b], &holder).unwrap()
+        };
+        let feed = Feed::<()> {
+            load: None,
+            most: 2_800_000,
+            half_length: load.half_length,
+            place: 1_250_000,
+            clear: &|_, _, _| Ok(()),
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
+            bears: &|_, _| false,
+            walk: &|_, _, _, _| true,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
+            over: &|_, _| None,
+            into: &into,
+            reads: &|_| UNREAD,
+        };
+        let at = |x, y, z| (Vec3::new(x, y, z), Quat::IDENTITY);
+        let (from, to) = (at(800_000, HEIGHT, 484_000), at(0, 2_010_000, 0));
+        let crew = [(front, 1), (back, -1)].map(|(body, side)| Carrier {
+            hands: None,
+            body,
+            feet: Vec3::new(800_000 + side * 1_250_000, 0, 484_000),
+            more: 0,
+            reach: 2_060_000,
+            grip: Vec3::new(side * 900_000, 9_000, 0),
+        });
+        let walks = ways_turning(&crew, [front, back], from.0, to.0, (from.1, to.1), &|_, _, _| true);
+        let walkers: Vec<Id> = walks.unwrap().iter().map(|w| w.body).collect();
+        assert_eq!(walkers, [front], "the back stands: it reaches its hold");
+        let met = |who: &[Id], track: &[_]| super::goes_into(&crew, who, track, &feed);
+        assert_eq!(met(&walkers, &[from, to]), Some(back));
+        assert_eq!(met(&[front, back], &[from, to]), None, "nobody stands");
+        let fed = fed(&(), &crew, from, to, &feed).expect("up first");
+        assert_eq!(met(&[], &[from, fed.via, to]), None, "over their heads");
+    }
+
     /// #6499: a part that goes in lower than its two carriers hold it is slid at the height they carry it at, both
     /// walking beside it, and lowered once it is over its place. Where a check of that order says no, there is none, and
     /// the feed it was admitted with stands.
@@ -10279,6 +10387,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let low = fed(&(), &crew, from, to, &feed).expect("fed");
@@ -10706,6 +10815,7 @@ mod tests {
                     apart: &[],
                     grips: &[],
                     over: &|_, _| None,
+                    into: &|_, _, _| false,
                     reads: &|_| UNREAD,
                 };
                 step_asides(
@@ -10822,6 +10932,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let slide = 5_500_000;
@@ -13562,6 +13673,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let admitted = fed(&(), &crew, from, to, &feed);
