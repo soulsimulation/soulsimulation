@@ -359,7 +359,8 @@ test('however late the page loaded, its playhead goes on by the same steps from 
     return { off: Math.abs(c.tick - start - at / 50), steps: steps.join() };
   });
   assert.equal(new Set(runs.map((r) => r.steps)).size, 1);
-  assert.ok(Math.max(...runs.map((r) => r.off)) < 2e-5, 'a thousandth of a millisecond');
+  // (it stays off by what the last digit of so great a tick leaves of each step: 7e-5 of a tick at 31 ms, 1e-5 at 33 and 34, the same in every film)
+  assert.ok(Math.max(...runs.map((r) => r.off)) < 1e-4, 'five thousandths of a millisecond');
 });
 
 test('the note says which commit of main a page contains, whatever was committed on top of it', (t) => {
