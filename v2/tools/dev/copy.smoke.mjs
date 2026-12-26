@@ -73,6 +73,22 @@ function exported(c, file) {
 /** The things of a world a copy takes, however their ids and kinds are named: how many of each kind, and where each
  *  stands. */
 const things = (w) => kept(w).nodes.map((n) => `${n.kind.split('@')[0]} ${n.pose?.slot ?? ''} ${n.pose?.at} ${n.pose?.orientation} ${Object.keys(n.fields).length} ${n.links?.length ?? 0}`).sort();
+/** The kinds a world's creator made: the full name and the record of each (those the engine writes itself have none). */
+const made = (w) => w.nodes.filter((n) => n.kind.startsWith('souls:kind@') && n.fields[2].hex).map((n) => [n.fields[1], n.fields[2].hex]).sort();
+/** A model file of boxes, `[x0, y0, z0, x1, y1, z1]` each, in metres: there is none in the repository to upload. */
+function boxes(...all) {
+  const faces = [[2, 6, 7, 3], [0, 1, 5, 4], [1, 3, 7, 5], [0, 4, 6, 2], [4, 5, 7, 6], [0, 2, 3, 1]];   // each outward, by its corners' bits: x 4, y 2, z 1
+  const points = all.flatMap((b) => faces.flatMap(([p, q, r, s]) => [p, r, q, p, s, r]).map((c) => [b[c & 4 ? 3 : 0], b[c & 2 ? 4 : 1], b[c & 1 ? 5 : 2]]));
+  const bin = Buffer.from(new Float32Array(points.flat()).buffer), side = (of) => [0, 1, 2].map((k) => of(...points.map((p) => Math.fround(p[k]))));
+  let text = JSON.stringify({ asset: { version: '2.0' }, buffers: [{ byteLength: bin.length }], bufferViews: [{ buffer: 0, byteLength: bin.length }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: points.length, type: 'VEC3', min: side(Math.min), max: side(Math.max) }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], nodes: [{ mesh: 0 }], scenes: [{ nodes: [0] }], scene: 0 });
+  text += ' '.repeat(-text.length & 3);
+  const part = (type, b) => { const h = Buffer.alloc(8); h.writeUInt32LE(b.length); h.write(type, 4, 'latin1'); return Buffer.concat([h, b]); };
+  const body = Buffer.concat([part('JSON', Buffer.from(text)), part('BIN\0', bin)]), head = Buffer.alloc(12);
+  head.write('glTF', 'latin1'); head.writeUInt32LE(2, 4); head.writeUInt32LE(12 + body.length, 8);
+  return Buffer.concat([head, body]);
+}
 const alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
 async function nothingLeft(c, how) {
   for (const end = Date.now() + 20_000; existsSync(c.dir) || c.ids.some(alive);) { assert.ok(Date.now() < end, `${how}: left ${c.ids.filter(alive)} ${existsSync(c.dir) ? c.dir : ''}`); await sleep(100); }
@@ -135,6 +151,20 @@ for (const name of ['birdbath', 'flowerpot']) {
 }
 const bath = god(c, 'place', 'garden:birdbath', '--in', open(c), '--at', '-6,0,-8', '--title', 'The old birdbath');
 assert.ok(bath.ok, JSON.stringify(bath));
+// A chair of the creator's own model, and an activity of their own.
+writeFileSync(join(files, 'chair.glb'), boxes([-0.22, 0, -0.2, 0.22, 0.45, 0.22], [-0.22, 0.45, -0.22, 0.22, 0.9, -0.18]));
+const chair = god(c, 'adopt', join(files, 'chair.glb'), '--name', 'garden:chair', '--like', 'eden:chair', '--place', '--at', '-9,-8');
+assert.ok(chair.ok && chair.placed, JSON.stringify(chair));
+const called = god(c, 'about', Object.values(chair.placed.names)[0], '--title', 'The box chair');
+assert.ok(called.ok, JSON.stringify(called));
+writeFileSync(join(files, 'story.json'), JSON.stringify({ format: 'souls-activity/1', kind: 'garden:story_bench', card: 'One tells a story; one listens.', category: 'talk', synonyms: ['story'], geometry: { bounds_mm: [2400, 900, 2400] },
+  roles: { teller: { need: 'required', most: 1, places: { in: 'this', slots: { at_the_front: { at_mm: [0, 0, -900] } } } }, listener: { need: 'optional', most: 1, places: { in: 'this', slots: { at_the_side: { at_mm: [900, 0, 0] } } } } } }));
+const story = god(c, 'define-activity', join(files, 'story.json'), '--ns', 'garden');
+assert.ok(story.ok, JSON.stringify(story));
+const told = god(c, 'place', 'garden:story_bench', '--in', open(c), '--at', '-9,0,-3', '--title', 'The story bench');
+assert.ok(told.ok, JSON.stringify(told));
+const glb = async (w) => Buffer.from(await (await fetch(new URL(`v2/uploads/${chair.hash}`, w.world))).arrayBuffer());
+const shape = await glb(c);
 // Exported in the middle of things: two Souls talk, one waits for an answer to its offer, two carry a board, and a
 // letter lies in a chest.
 {
@@ -164,6 +194,10 @@ await nothingLeft(c, 'Ctrl-C');
 
 first.nodes.find((n) => n.parent === null).fields[93] = [2000, -1500];   // where the world has Souls arrive
 first.nodes = first.nodes.map((n) => ({ ...n, kind: `${n.kind.split('@')[0]}@1220${'0'.repeat(64)}` }));
+// A release that brings a kind to a running world defines it there by its name alone.
+const zone = first.nodes.find((n) => n.parent === null).id;
+first.nodes.push({ id: `${zone.split('-')[0]}-999999999`, kind: `souls:kind@1220${'0'.repeat(64)}`, parent: zone, fields: { 1: `eden:bench@1220${'1'.repeat(64)}`, 2: { hex: '' } } });
+first.models ??= [{ hash: chair.hash, base64: shape.toString('base64') }];   // a client before #10891 writes none
 writeFileSync(join(files, 'mine.souls.json'), JSON.stringify(first));
 c = await copy(join(files, 'mine.souls.json'));
 assert.match(new URL(c.world).pathname, /^\/w\/world-copy-[0-9a-f]{8}\/$/);
@@ -174,6 +208,21 @@ const second = exported(c, join(files, 'again.souls.json'));
 assert.deepEqual(soul(c, 'find', 'birdbath').found?.map((f) => [f.name, f.kind]), [['The old birdbath', 'garden:birdbath']]);
 const pot = god(c, 'place', 'garden:flowerpot', '--in', open(c), '--at', '-6,0,-11');
 assert.ok(pot.ok, `a kind only defined there is a kind here: ${JSON.stringify(pot)}`);
+// Its creator's kinds are the creator's here too, by the same names, their models with them, to use and to add to.
+assert.deepEqual(made(second), made(first), 'the same kinds under the same names');
+assert.deepEqual(await glb(c), shape, 'the model as that world served it');
+const own = god(c, 'uploads').uploads?.map((u) => [u.hash, u.state, u.use]);
+assert.deepEqual(own, [[chair.hash, 'allowed', 'now']]);
+const seat = soul(c, 'find', 'box chair').found?.[0];
+assert.equal(seat?.kind, 'garden:chair', JSON.stringify(seat));
+const sat = soul(c, 'act', `sit:${seat.id}`, '--wait');
+assert.equal(sat.phase, 'done', JSON.stringify(sat).slice(0, 500));
+assert.equal(god(c, 'describe', soul(c, 'status').body).in?.[0]?.id, seat.id, 'the Soul sits on the chair of that model');
+const teller = soul(c, 'act', `join_teller:${soul(c, 'find', 'story bench').found?.[0]?.id}`, '--wait');
+assert.equal(teller.phase, 'done', JSON.stringify(teller).slice(0, 500));
+writeFileSync(join(files, 'kit.json'), JSON.stringify({ name: 'lantern', box: [0.4, 1.2, 0.4], shapes: [{ kind: 'cyl', at: [0, 0.6, 0], r: 0.1, h: 1.2, material: 'stone' }] }));
+const lantern = god(c, 'define-kit', join(files, 'kit.json'), '--ns', 'garden');
+assert.ok(lantern.ok, `one more of their own: ${JSON.stringify(lantern)}`);
 assert.deepEqual(kept(second).at, [2000, -1500], 'Souls arrive where the file has it');
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
 assert.deepEqual(kept(second).names, kept(first).names);
