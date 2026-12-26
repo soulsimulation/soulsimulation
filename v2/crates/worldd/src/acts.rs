@@ -4218,7 +4218,16 @@ struct AboutLink {
     body: Id,
     node: Id,
     ty: String,
+    /// Where the body stood when the world first saw it hold the link, its node and its point there. A walk to a thing
+    /// may end a little off it, beside whoever is in the way ([`HELD_BESIDE_MM`]), and be done: that body is not
+    /// dropped where it was let in, however near the thing `within_mm` is (#10978).
+    began: Option<(Id, Vec3)>,
 }
+
+/// How far beyond its link's reach a walk to the thing may still end and be done, beside whoever stands in its way, µm.
+const LET_IN_BESIDE: i64 = crate::bodies::HELD_BESIDE_MM as i64 * 1_000;
+/// A body this near where it began to hold the link stands there still, µm (a walker's goal tolerance).
+const STOOD: i64 = crate::bodies::STOPPED_SHORT_MM as i64 * 1_000;
 
 /// How far from its thing one end of the link `name` of `entry` may be and keep it, µm ([`AboutLink`]); none when its
 /// type says no distance.
@@ -4310,6 +4319,7 @@ fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
                 body,
                 node,
                 ty: replica::audience::link_type(kind, name),
+                began: None,
             })
         })
         .collect()
@@ -7081,8 +7091,10 @@ impl Acts {
                     body,
                     node: target,
                     ty: ty.as_str().to_owned(),
+                    began: None,
                 };
-                if link.current(&self.kinds, tree).is_some() && !self.about.contains(&link) {
+                let known = |a: &AboutLink| (a.body, a.node, &a.ty) == (body, target, &link.ty);
+                if link.current(&self.kinds, tree).is_some() && !self.about.iter().any(known) {
                     self.about.push(link);
                 }
             }
@@ -7113,6 +7125,7 @@ impl Acts {
                     body: soul,
                     node,
                     ty: tree.ty(l).as_str().to_owned(),
+                    began: None,
                 };
                 if soul == l.other && link.current(&self.kinds, tree).is_some() {
                     out.push(link);
@@ -7126,7 +7139,7 @@ impl Acts {
     /// which at the thing. One not made yet is kept while its body's form at the thing runs.
     fn end_about(&mut self, tree: &Tree, b: &Bodies, out: &mut Untied) {
         let (forms, away) = (&self.forms, &self.away_stood);
-        self.about.retain(|a| {
+        self.about.retain_mut(|a| {
             let held = ends_at(tree, a.body, soul_of_body(tree, a.body)).find(|l| {
                 l.other == a.node
                     && matches!(tree.link(l.link), Some((ty,[_,target],replica::world_model::End::Second,replica::world_model::Audience::Everyone))
@@ -7136,7 +7149,15 @@ impl Acts {
                 return forms.at_node(a.body) == Some(a.node);
             };
             let Some((within,membership))=a.current(&self.kinds,tree) else {return false};
-            let far = !crate::parts::placed_near(tree, b.pose(a.body), a.body, a.node, within);
+            let now = b.pose(a.body);
+            let near = |reach| crate::parts::placed_near(tree, now, a.body, a.node, reach);
+            let stood = a.began.or(now);
+            a.began = stood;
+            let stands = stood.zip(now).is_some_and(|((from, was), (on, at))| {
+                let gap = |x: i64, y: i64| i128::from(x - y).pow(2);
+                from == on && gap(was.x, at.x) + gap(was.z, at.z) <= i128::from(STOOD).pow(2)
+            });
+            let far = !near(within) && !(stands && near(within.saturating_add(LET_IN_BESIDE)));
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
@@ -7416,6 +7437,7 @@ impl Acts {
                 body,
                 node: l.other,
                 ty: ty.as_str().to_owned(),
+                began: None,
             };
             if !matches!(about.current(&self.kinds, tree), Some((_, None))) || !gone.insert(l.link)
             {

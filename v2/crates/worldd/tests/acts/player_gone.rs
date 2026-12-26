@@ -155,46 +155,62 @@ fn a_stand_is_free_when_its_players_client_is_away_too_long() {
     world.stop();
 }
 
-/// Whoever the world let begin keeps playing while it stands there, whichever way it came: how far it is from the stand
-/// is measured from where its body stands, not from where the world's copy last had it on its walk there. Before, one
-/// that came straight up was dropped as it began, and the next was let in beside it.
+/// Whoever the world let begin keeps playing where it stands: beside whoever stands before the stand, on either side of its
+/// reach, whichever way it came. Before, one let in a little off was dropped in the tick it began: its distance was read
+/// where the world's copy last had it on its walk there, or it was beyond the reach where its walk was done.
 #[test]
-fn a_player_is_kept_whichever_way_it_came() {
-    let (world, store, initial, _) = hall("player-comes", true);
-    let (mut t, mut sequence, mut played, mut dropped) = (0, 0, 0, Vec::new());
-    let mut next = || {
-        sequence += 1;
-        sequence
-    };
+fn a_player_is_kept_where_it_was_let_in() {
+    let (world, store, initial, _) = hall("player-beside", true);
+    let mut t = 0;
+    let (mut mine, mut theirs, mut played, mut dropped) = (0, 0, 0, Vec::new());
     for (stand, at_mm) in [(near(), near_at()), (far(), far_at())] {
-        for (x, z) in [
-            (0, 5), (2, 5), (4, 4), (5, 2), (5, 0), (4, -4), (0, -5), (-2, -5), (-4, -4), (-5, 0), (-5, 2), (-3, 5), (1, 3), (-1, 7),
-        ] {
-            let from = Vec3::new(at_mm.x + x * 1_000_000, 0, at_mm.z + z * 1_000_000);
-            let walk = intent_bytes(w1(), next(), "eden:walk", Some(ground()), point(from));
-            let (walked, now) = send(&world, t, walk);
-            t = now;
-            if walked.is_err() {
-                continue;
+        for (bx, bz) in [(0, 500), (0, 800), (200, 600), (-250, 700), (300, 900), (0, 1_100)] {
+            let walk = |who, sequence, x: i64, z: i64| {
+                let to = Vec3::new(at_mm.x + x * 1_000, 0, at_mm.z + z * 1_000);
+                intent_bytes(who, sequence, "eden:walk", Some(ground()), point(to))
+            };
+            theirs += 1;
+            t = send(&world, t, walk(w2(), theirs, bx, bz)).1;
+            for (x, z) in [(0, 5_000), (3_000, 4_000), (-2_000, 6_000)] {
+                mine += 1;
+                t = send(&world, t, walk(w1(), mine, x, z)).1;
+                mine += 1;
+                let (began, now) = send(&world, t, at(w1(), mine, "eden:play", stand));
+                t = run_to(&world, now + 20, None).1;
+                if began.is_err() {
+                    continue;
+                }
+                played += 1;
+                if shown(&replay(&initial, &store), stand) != plays(w1(), "calm") {
+                    dropped.push((stand == near(), bx, bz, x, z));
+                    continue;
+                }
+                mine += 1;
+                let (stopped, now) = send(&world, t, at(w1(), mine, "eden:stop", stand));
+                t = now;
+                stopped.expect("stops by its own act");
             }
-            let (began, now) = send(&world, t, at(w1(), next(), "eden:play", stand));
-            t = now;
-            if began.is_err() {
-                continue;
-            }
-            played += 1;
-            t = run_to(&world, t + 20, None).1;
-            if shown(&replay(&initial, &store), stand) != plays(w1(), "calm") {
-                dropped.push((stand, x, z));
-                continue;
-            }
-            let (stopped, now) = send(&world, t, at(w1(), next(), "eden:stop", stand));
-            t = now;
-            stopped.expect("stops by its own act");
         }
+        theirs += 1;
+        t = send(&world, t, walk_off(theirs)).1;
     }
-    println!("played {played} times, dropped as it began: {dropped:?}");
+    println!("let in {played} times, dropped as it began: {dropped:?}");
     assert!(played >= 20, "{played}");
     assert!(dropped.is_empty(), "{dropped:?}");
+
+    // One that was let in and then walks off is gone, as ever.
+    mine += 1;
+    let (began, now) = send(&world, t, at(w1(), mine, "eden:play", near()));
+    began.expect("plays");
+    mine += 1;
+    let off = intent_bytes(w1(), mine, "eden:walk", Some(ground()), point(south(5_000_000)));
+    let (_, now) = send(&world, now, off);
+    run_to(&world, now + 20, None);
+    assert_eq!(shown(&replay(&initial, &store), near()), silent());
     world.stop();
+}
+
+fn walk_off(sequence: u64) -> Vec<u8> {
+    let to = point(south(6_000_000));
+    intent_bytes(w2(), sequence, "eden:walk", Some(ground()), to)
 }

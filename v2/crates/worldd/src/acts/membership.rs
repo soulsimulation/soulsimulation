@@ -343,6 +343,7 @@ mod tests {
             body: id(2),
             node: id(1),
             ty: "test:helper".into(),
+            began: None,
         };
         let tree = Tree::start(id(1), Name::new("test:sign").unwrap());
         let entry = r#"{"test:sign":{"kind":"test:sign","links":{"helper":{"from":"body","most":1,"within_mm":15000,"audience":{"rule":"everyone"}}}}}"#;

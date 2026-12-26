@@ -640,7 +640,8 @@ end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
 `most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
 from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 100000000 mm (100 km).
-Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
+Once the body is farther away, or its client has been away for two minutes, the world takes the link down (a body whose
+walk to the thing ended a little farther off, beside whoever stood in its way, keeps it while it stands there) and
 keeps the words on the stand. When exactly one form lets go of that link without a step (its `who` is the link, its
 `steps` are empty and it unlinks it: a music stand's `stop`), the fields that form sets are set too, so a stand whose
 player has gone is silent and free. That form may do nothing else: one that also pays, makes or links something is not
