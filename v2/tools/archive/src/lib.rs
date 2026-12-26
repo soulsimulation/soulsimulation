@@ -2223,8 +2223,7 @@ impl<S: Store> Archiver<S> {
         // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
         // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
         self.reached = self.reached.max(reached);
-        self.shelf
-            .drop_stale(self.reached, self.bundler.left_out)
+        self.shelf.drop_stale(self.reached, self.bundler.left_out)
     }
     /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the
     /// bundles and the event index) is first brought there from this epoch's closed objects, parts `..from`, one
@@ -2293,8 +2292,7 @@ impl<S: Store> Archiver<S> {
         }
         self.blank_unwritten()?;
         self.shelf.flush()?;
-        self.shelf
-            .drop_stale(self.reached, self.bundler.left_out)
+        self.shelf.drop_stale(self.reached, self.bundler.left_out)
     }
     /// The files of large grounds that came to hand with the minute that starts at `from`, before it is put.
     fn take_files(&mut self, from: i64) -> R<()> {
