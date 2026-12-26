@@ -121,6 +121,15 @@ struct Draw {
 /// Where a thing was put, and which way it faces there.
 type Put = (Vec3, Quat);
 
+/// How long one that a creator turned where it stands is left so before it is drawn back onto its way: a thing is turned
+/// step by step.
+const TURNING: Micros = 5_000_000;
+
+/// Whether what was put `was` and stands so `now` was only turned.
+fn turned((was, from): &Put, (now, to): &Put) -> bool {
+    was == now && from != to
+}
+
 /// Changes, by the thing they are written on.
 type Changes = BTreeMap<Id, Vec<Change>>;
 
@@ -143,6 +152,8 @@ struct Kept {
     draws: Vec<Draw>,
     /// Nothing is done for it before this world time.
     rest: Micros,
+    /// Until when it, or one that it would haul, is left as a creator turned it where it stands.
+    turning: Micros,
 }
 
 /// What keeps a line standing on its way.
@@ -930,6 +941,7 @@ impl Kept {
             wrote: None,
             draws: Vec::new(),
             rest: Micros::MIN,
+            turning: Micros::MIN,
         };
         slots.stands(thing);
         kept.others = kept.left_out(on.live);
@@ -1422,6 +1434,7 @@ impl Lines {
             kept.found = now;
             // A creator put it elsewhere, or turned it where it stands: it is on no way any more, and is laid anew.
             let put = written(on.live, *thing).2;
+            let mut turning = turned(&kept.put, &put);
             if kept.put != put {
                 kept.put = put;
                 kept.under = None;
@@ -1434,8 +1447,10 @@ impl Lines {
                 let was = u.behind.len();
                 u.behind.retain(|b| {
                     let there = on.live.handle(b.thing).is_some();
-                    let moved = there && written(on.live, b.thing).2 != b.put;
+                    let now = written(on.live, b.thing).2;
+                    let moved = there && now != b.put;
                     if moved {
+                        turning |= turned(&b.put, &now);
                         let stray = Stray { moved, wrote: None };
                         strays.insert(b.thing, stray);
                     }
@@ -1447,6 +1462,11 @@ impl Lines {
             // One that it could haul has come, stands elsewhere or faces another way.
             let others = kept.left_out(on.live);
             kept.lay |= others.iter().any(|o| !kept.others.contains(o));
+            let was = |id: Id| kept.others.iter().find(|o| o.0 == id);
+            turning |= (others.iter()).any(|(id, now)| was(*id).is_some_and(|w| turned(&w.1, now)));
+            if turning {
+                kept.turning = on.now + TURNING;
+            }
             kept.others = others;
             true
         });
@@ -1635,7 +1655,7 @@ impl Kept {
             }
         };
         let (mut out, mut again) = (Changes::new(), false);
-        let draws = std::mem::take(&mut self.draws);
+        let (draws, turning) = (std::mem::take(&mut self.draws), self.turning);
         let Some(found) = &self.found else {
             self.lay = false;
             self.hauls.clear();
@@ -1699,6 +1719,12 @@ impl Kept {
                     again = true;
                     return Err(off(
                         "with somebody in it: it goes on once they have got off",
+                    ));
+                }
+                if by > AS_ONE.1 && on.now < turning {
+                    again = true;
+                    return Err(off(
+                        "as it was turned there just now: it goes back onto it once it is left so",
                     ));
                 }
                 let on_way = Pose {

@@ -18,9 +18,10 @@ fn turns(l: &Line, seq: u64, thing: Id, yaw: i64) {
     l.edit(seq, Op::Move { node, at });
 }
 
-/// What the line says a while after an edit, and whether it is on a course.
+/// What the line says a while after an edit, and whether it is on a course. One that is turned off its way is left so for
+/// 5 s, and looked at once a second.
 fn then(l: &Line, what: &str) -> (Option<String>, bool) {
-    pass(&l.w, Duration::from_secs(3));
+    pass(&l.w, Duration::from_secs(8));
     let fault = l.says().fault.map(|(name, _)| name.as_str().to_owned());
     let goes = l.course().is_some();
     println!("#11232 {what}: {fault:?}, on a course: {goes}");
@@ -159,9 +160,10 @@ fn i11232_one_that_nobody_touched_is_not_read_anew() {
     assert_eq!(seen, [0, 0], "at its stop, and between two");
 }
 
-/// One that another hauls is turned across the rails where it stands: it is hauled no more, as one that is moved off them.
+/// One that another hauls is turned across the rails where it stands: it is let go, left so for a while, and then drawn
+/// back along the rails and hauled again.
 #[test]
-fn i11232_one_that_is_hauled_is_let_go_when_it_is_turned() {
+fn i11232_one_that_is_hauled_is_let_go_and_drawn_back_when_it_is_turned() {
     let l = hauled::seeded("i11232-hauls");
     let (_server, _) = l.serve(&[]);
     l.at("near");
@@ -170,13 +172,23 @@ fn i11232_one_that_is_hauled_is_let_go_when_it_is_turned() {
         let own = l.field_of(last, F_CALLS);
         own.as_ref().and_then(Calls::read).and_then(|c| c.behind)
     };
-    assert_eq!(behind(), Some(l.bus), "it is hauled");
+    let soon = |on: Option<Id>| {
+        let t = (0..120).find(|_| {
+            pass(&l.w, Duration::from_millis(100));
+            behind() == on
+        });
+        println!("#11232 behind {on:?} after {t:?} times 100 ms, facing {}", faces(&l, last));
+        t.expect("behind it, or not")
+    };
+    assert_eq!((behind(), faces(&l, last)), (Some(l.bus), 90));
     turns(&l, 1, last, 0);
-    let let_go = (0..30).any(|_| {
-        pass(&l.w, Duration::from_millis(100));
-        behind().is_none()
-    });
-    assert!(let_go, "it is hauled no more");
+    soon(None);
+    pass(&l.w, Duration::from_secs(3));
+    assert_eq!((behind(), faces(&l, last)), (None, 0), "left as it was turned");
+    soon(Some(l.bus));
+    assert_eq!(faces(&l, last), 90, "along the rails");
+    l.at("far");
+    assert_eq!(behind(), Some(l.bus), "hauled on");
 }
 
 /// With somebody in it, it is turned as little as it is moved.

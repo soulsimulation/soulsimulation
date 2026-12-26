@@ -64,6 +64,7 @@ fn kept_at(by: i64) -> Kept {
         wrote: None,
         draws: Vec::new(),
         rest: Micros::MIN,
+        turning: Micros::MIN,
     }
 }
 
