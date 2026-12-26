@@ -60,7 +60,7 @@ export function inDeepWater(p: readonly number[], activity: string | undefined, 
 /** Whom Broadcast films: a Soul's body. One that is nobody's (takes.ts `empty`) is part of the scene. */
 const isSoul = (e: Entity | undefined): boolean => e?.kind === 'human' && !e.human?.empty;
 /** The frame without the bodies that are nobody's: one that stands beside a Soul is no company of it, so the planner and
- *  the director's stories never count, group or film it. */
+ *  the director's stories never count, group or film it. (The planner is told where it stands: `PlanFrame.nearby`.) */
 function withSouls(frame: Record<string, SampledEntity>, records: Record<string, Entity>): Record<string, SampledEntity> {
   let out = frame;
   for (const id in frame) if (records[id]?.human?.empty) { if (out === frame) out = { ...frame }; delete out[id]; }
@@ -609,7 +609,7 @@ export class WorldBroadcast {
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const film = () => this.stage!.shot(choice, { id: focus, entities: withSouls(frame, records), chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      const film = () => this.stage!.shot(choice, { id: focus, entities: withSouls(frame, records), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
       if (out && out !== 'reject' && 'round' in out) {
         // #6577: a move round the story; none clear: refused, and the stage gives its wide this frame

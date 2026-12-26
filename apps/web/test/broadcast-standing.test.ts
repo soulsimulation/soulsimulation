@@ -7,6 +7,7 @@ import { WorldDirector, candidates, type DirectorBody, type DirectorInput, type 
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+import { inFront } from '../src/camera/planner/shots.ts';
 
 type P = [number, number, number];
 /** Two worlds as they stood one day: their named views (the first few), where their Souls were, and the bodies that are nobody's. */
@@ -99,5 +100,37 @@ test('a body that is nobody\'s beside a Soul is no company of it: the planner fi
       const say = `${beside} beside, ${search || 'the director as it is'}: ${[...filmed].join()}`;
       assert.ok(filmed.has('v2_b_1'), say); assert.equal(filmed.has('v2_b_3') || filmed.has('v2_b_4'), beside === 'a Soul', say);
     }
+  } finally { g.location = was; }
+});
+
+test('a body that is nobody\'s is kept from in front of a Soul, and is never named, framed as a partner or followed', async () => {
+  const g = globalThis as unknown as { Worker?: unknown; location?: unknown; window?: unknown }, was = g.location; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.window ??= globalThis;
+  g.location = { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
+  try {
+    const page = await import('../src/camera/broadcast-page.ts'), share: Record<string, number> = {};
+    // a Soul paints; the body stands 1 m from it, at eight places round it, one run each. The control: a planner not told of it
+    for (const told of [true, false]) {
+      let frames = 0, front = 0;
+      for (let k = 0; k < 8; k++) {
+        const body: P = [Math.cos(k * Math.PI / 4), 0, Math.sin(k * Math.PI / 4)], frame = { v2_b_1: at([0, 0, 0], 'paint'), v2_b_3: at(body) } as Record<string, SampledEntity>;
+        const records = { v2_b_1: { kind: 'human', human: {} }, v2_b_3: { kind: 'human', human: { empty: true } } } as unknown as Record<string, Entity>;
+        class Stage extends page.BroadcastStage {
+          constructor(seed: number) { super(seed); for (const id in frame) this.follow.world.nodeOf.set(id, `b.${id.slice(5)}`);
+            const subject = this.follow.subject.bind(this.follow);
+            this.follow.subject = (f) => { const s = subject(told ? f : { ...f, nearby: undefined }); assert.deepEqual([...s!.members, ...s!.company ?? []].map((m) => m.id), ['v2_b_1']); return s; }; }
+        }
+        const c = new WorldBroadcast({ load: async () => ({ ...page, BroadcastStage: Stage }) as never, retryMs: 0 }, 1);
+        c.hints = () => ({ soulEntity: () => null, eden: false, daylight: .8, views: [] }); await loaded(); await loaded();
+        (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
+        for (let t = 0; t < 40; t += 1 / 20) {
+          const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, 1 / 20), f = (c as unknown as { framing: { path: string; souls: string[] } | null }).framing;
+          if (!shot?.pose || f?.path !== 'planner') continue;
+          const [x, y, z] = shot.pose.position; frames++; if (inFront({ others: body }, x, y, z, 0, .87, 0) || inFront({ others: body }, x, y, z, 0, 1.55, 0)) front++;
+          assert.deepEqual(f.souls, ['v2_b_1']);
+        }
+      }
+      assert.ok(frames > 1000, `${frames} frames`); share[told ? 'told' : 'not told'] = front / frames;
+    }
+    assert.ok(share.told < .03 && share['not told'] > .05, JSON.stringify(share));
   } finally { g.location = was; }
 });
