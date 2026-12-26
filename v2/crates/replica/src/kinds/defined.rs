@@ -59,6 +59,7 @@ use crate::ids::{Hash, Purpose};
 use crate::rules::json::{self, Value as Json};
 use crate::tree::Tree;
 use crate::world_model::{Kind, parse_kinds, plain};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -169,13 +170,20 @@ fn timed_checked(entry: &Json) -> Result<(), Why> {
 /// A state field of the record and one of its values, `{"field", "is"}`: a role part's `while` and a role's `turn`
 /// (souls#7921). `is` names a value of a bool, enum or int field; left out only where `own` is given (a role's name)
 /// and the field is an enum one of whose values is that name.
-fn field_is(w: &Json, state: Option<&Json>, own: Option<&str>, p: &str) -> Result<(), Why> {
+/// A key it doesn't hold is told to `odd`.
+fn field_is(
+    w: &Json,
+    state: Option<&Json>,
+    own: Option<&str>,
+    p: &str,
+    odd: &dyn Fn(String) -> Result<(), Why>,
+) -> Result<(), Why> {
     let at = |path: String, why: &str| invalid(format!("{path}: {why}"));
     let Some(o) = w.obj() else {
         return at(p.to_owned(), "an object: {\"field\", \"is\"}");
     };
     if let Some((k, _)) = o.iter().find(|(k, _)| k != "field" && k != "is") {
-        return at(format!("{p}.{k}"), "not a key it holds");
+        odd(format!("{p}.{k}"))?;
     }
     let Some(fd) = w
         .get("field")
@@ -210,8 +218,18 @@ fn field_is(w: &Json, state: Option<&Json>, own: Option<&str>, p: &str) -> Resul
 /// with its `now` line and `lasts_s`, `howtos`), each failure refused `kind.invalid` naming its path (#7307). A role is
 /// a link of the kind to a body or a Soul, needed `required`, `replaceable` or `optional`, its members at the kind's
 /// own body slots (`this`) or near it (`here`, `within_mm`, with slots of its own or a shape).
-fn activity_checked(entry: &Json) -> Result<(), Why> {
+///
+/// A key none of them holds is refused in a new record (`newer` none); one a world holds may be of a newer version
+/// (#11180), so there it is written down in `newer`, by where it stands, and the rest is checked as ever.
+fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Result<(), Why> {
     let at = |path: String, why: &str| invalid(format!("{path}: {why}"));
+    let odd = |path: String| match newer {
+        Some(words) => {
+            words.borrow_mut().push(path);
+            Ok(())
+        }
+        None => at(path, "not a key it holds"),
+    };
     let name = |v: Option<&Json>| {
         v.and_then(Json::str).is_some_and(|n| {
             let mut c = n.chars();
@@ -220,12 +238,9 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
         })
     };
     let whole = |v: Option<&Json>, least: i128| matches!(v, Some(Json::Int(n)) if *n >= least);
-    let only = |o: &[(String, Json)], keys: &[&str], p: &str| match o
-        .iter()
-        .find(|(k, _)| !keys.contains(&k.as_str()))
-    {
-        Some((k, _)) => at(format!("{p}.{k}"), "not a key it holds"),
-        None => Ok(()),
+    let only = |o: &[(String, Json)], keys: &[&str], p: &str| {
+        (o.iter().filter(|(k, _)| !keys.contains(&k.as_str())))
+            .try_for_each(|(k, _)| odd(format!("{p}.{k}")))
     };
     if let Some(f) = entry.get("from") {
         let ok = f
@@ -319,6 +334,11 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                 _ => {}
             }
             let link = links.and_then(|l| l.get(role));
+            // No link of that name: no role, but a line of a newer version, as `now` and `lasts_s` once were.
+            if link.is_none() && newer.is_some() {
+                odd(p)?;
+                continue;
+            }
             if !matches!(
                 link.and_then(|l| l.get("from")).and_then(Json::str),
                 Some("body" | "soul")
@@ -427,14 +447,14 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     return at(format!("{pp}.on_beat"), "true, or left out");
                 }
                 if let Some(w) = part.get("while") {
-                    field_is(w, state, None, &format!("{pp}.while"))?;
+                    field_is(w, state, None, &format!("{pp}.while"), &odd)?;
                 }
             }
             // souls#7921: when it is this role's turn: a state field and its value, the shape a part's `while` has;
             // `is` left out, an enum field one of whose values is the role's own name. Only its shape is checked here:
             // the world publishes the field, and a member's client reads the turn from it.
             if let Some(t) = v.get("turn") {
-                field_is(t, state, Some(role), &format!("{p}.turn"))?;
+                field_is(t, state, Some(role), &format!("{p}.turn"), &odd)?;
             }
             // souls#7922: the other roles this one leads (a deck's player leads the dancers): the roles whose part or play
             // waits on its holder. Only the names are checked: a member's client names the lead when nobody holds it.
@@ -619,7 +639,8 @@ pub fn full_name(kind: &str, bytes: &[u8]) -> String {
 /// Reads a record as sent (JSON text, any key order), checks it and gives its canonical form (see the module's notes).
 /// `boot` holds the namespaces the world's boot kinds use. Its entry's amounts are each within the most of its
 /// kind ([`most_of`]): one past it, in a record a world holds from before, is read as that; its bytes, its full name
-/// and the numbers its fields and links go by stay as they are.
+/// and the numbers its fields and links go by stay as they are. A word this version doesn't know is no reason to drop
+/// it either (#11180, [`super::newer`]): its entry says which acts and roles are refused for one.
 pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
     read_as(sent, boot, false)
 }
@@ -639,6 +660,12 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     if entry.get("format").and_then(Json::str) != Some("souls-entry/1") {
         return invalid("format is souls-entry/1");
     }
+    // What a record is known by is all of it, the words nobody knows here too.
+    let bytes = entry.to_json().into_bytes();
+    let newer = RefCell::new(match new {
+        true => Vec::new(),
+        false => super::newer::sections_out(&mut entry, &SECTIONS),
+    });
     if let Some((key, _)) = entry
         .obj()
         .unwrap_or(&[])
@@ -730,9 +757,8 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
         own_solids(v)?;
     }
-    activity_checked(&entry)?;
+    activity_checked(&entry, (!new).then_some(&newer))?;
     timed_checked(&entry)?;
-    let bytes = entry.to_json().into_bytes();
     if bytes.len() > ENTRY_MOST {
         return Err((
             "kind.too-large",
@@ -816,6 +842,9 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
     let moves = super::own_moves::moves(&entry, &full);
     super::own_moves::resolve(&mut entry, &full);
+    if !new {
+        super::newer::mark(&mut entry, newer.into_inner());
+    }
     Ok(Defined {
         full,
         bytes,
@@ -1639,7 +1668,7 @@ pub fn effect_words_checked(entry: &Json) -> Result<(), Why> {
 /// Each word of `v`, an object at `under` (`""`, `"from."`, `"set[]."`) of an effect whose words are `words`, is one of
 /// them, and so in each object it holds; `at` is where `v` stands in the record. A list with no words of its own in
 /// `words` (a list field's whole value) holds the author's own names and is not asked.
-fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Why> {
+pub(super) fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Why> {
     let any: &[&str] = if under.is_empty() {
         &ANY_EFFECT_WORDS
     } else {

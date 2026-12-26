@@ -113,6 +113,7 @@ use replica::encode::{self, Name};
 use replica::hatch::Loaded;
 use replica::host::{Answers, Hatch, Host, Progress, Read, Skill};
 use replica::ids::Id;
+use replica::kinds::newer;
 use replica::pose::{Quat, Vec3};
 use replica::rules::json::Value;
 use replica::time::Micros;
@@ -1411,6 +1412,10 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
     let Some(f) = entry.get("forms").and_then(|fs| fs.get(form)) else {
         return refuse("form-unknown", form);
     };
+    // #11180: whoever starts it, a timer or a role's part too.
+    if let Some(word) = newer::of_act(entry, form) {
+        return refuse(newer::REFUSED, newer::says(form, word));
+    }
     let effects = f.get("effects").and_then(Value::arr).unwrap_or(&[]);
     // The form's `reparent` into `into`, if it has one: its index.
     let reparent = |into: &Value| {

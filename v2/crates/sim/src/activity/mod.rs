@@ -87,6 +87,7 @@
 //! revision when roles or places change, walking a member to its role's place. Offers, accepted, declined or lapsed,
 //! are [`offer`] (E8); standing consent is a rule in the Soul's own client (R9), never here.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use replica::activity::{
@@ -97,6 +98,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
+use replica::kinds::newer;
 use replica::kinds::sizes::Size;
 use replica::moves::{Effector, Move};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
@@ -118,6 +120,9 @@ pub mod places;
 pub mod seating;
 
 type R<T> = Result<T, Refusal>;
+
+/// #11180: by activity kind, each role that has a word this version of the world doesn't know, and the word.
+pub type Newer = BTreeMap<Name, BTreeMap<Name, String>>;
 
 /// One more effect in an activity's part (B10): its node, its audience and its changes.
 type Bound = (Id, Audience, Vec<Change>);
@@ -597,6 +602,8 @@ pub struct Activities {
     /// ([`Activities::crew_again`]), so it is never behind it.
     apart: BTreeSet<Name>,
     crews: BTreeMap<Id, Vec<Member>>,
+    /// #11180: by activity kind, the roles nobody can take here ([`Activities::set_newer`]).
+    newer: Newer,
     /// #10060: the bodies of each crew that carries with other ends than the first two who joined, front, back, then
     /// the rest ([`Activities::carry_as`]). None for a crew that carries as it joined.
     ends: BTreeMap<Id, Vec<Id>>,
@@ -794,6 +801,7 @@ impl Activities {
             stands: BTreeMap::new(),
             leaders: BTreeMap::new(),
             apart: BTreeSet::new(),
+            newer: Newer::new(),
             crews: BTreeMap::new(),
             ends: BTreeMap::new(),
             worked: BTreeSet::new(),
@@ -887,6 +895,37 @@ impl Activities {
     pub fn set_apart(&mut self, roles: BTreeSet<Name>) {
         self.apart = roles;
         self.recrew();
+    }
+
+    /// #11180: the roles that have a word this version of the world doesn't know, as the records it holds say them
+    /// (`replica::kinds::newer`). Nobody takes one, whoever is in it stays and leaves as ever.
+    pub fn set_newer(&mut self, roles: Newer) {
+        self.newer = roles;
+    }
+
+    /// The roles of `kind` an accept or a join by [`ANY`] never takes: those apart from the crew, which are taken by
+    /// name only, and those nobody can take.
+    fn by_name_only(&self, kind: &Name) -> Cow<'_, BTreeSet<Name>> {
+        match self.newer.get(kind) {
+            None => Cow::Borrowed(&self.apart),
+            Some(roles) => Cow::Owned(self.apart.iter().chain(roles.keys()).cloned().collect()),
+        }
+    }
+
+    /// `newer-version` when `role` of `kind` is one nobody can take.
+    fn readable(&self, kind: &Name, role: &Name) -> R<()> {
+        match self.newer.get(kind).and_then(|roles| roles.get(role)) {
+            None => Ok(()),
+            Some(word) => refuse(newer::REFUSED, newer::says(role.as_str(), word)),
+        }
+    }
+
+    /// Why nobody more can join by [`ANY`] an activity of `kind` with room: `newer-version`, when it has a role nobody
+    /// can take, else `full`.
+    fn no_role(&self, kind: &Name, full: Refusal) -> Refusal {
+        let first = self.newer.get(kind).and_then(|roles| roles.keys().next());
+        let unread = first.and_then(|role| self.readable(kind, role).err());
+        unread.unwrap_or(full)
     }
 
     /// The kinds, by plain name, whose members the world gives their work on an assembly, as its entries state them. One
@@ -1449,7 +1488,14 @@ impl Activities {
         if l.node.members.iter().any(|m| m.body == body) {
             return refuse("already-member", show(body));
         }
-        let role = &Self::place_in(&self.kinds[&l.kind], &self.apart, activity, l, place)?;
+        let k = &self.kinds[&l.kind];
+        let role = &match Self::place_in(k, &self.by_name_only(&l.kind), activity, l, place) {
+            Err(r) if place.as_str() == ANY && l.node.members.len() < k.most => {
+                return Err(self.no_role(&l.kind, r));
+            }
+            role => role?,
+        };
+        self.readable(&l.kind, role)?;
         let link = minted(mint)?;
         let mut node = l.node.clone();
         let me = Member {
@@ -1642,7 +1688,7 @@ impl Activities {
             .filter(|l| !self.past_expiry(activity, l, now))?;
         let kind = self.kinds.get(&l.kind)?;
         let opener = l.node.members.first()?.body;
-        let role = Self::place_in(kind, &self.apart, activity, l, place).ok()?;
+        let role = Self::place_in(kind, &self.by_name_only(&l.kind), activity, l, place).ok()?;
         let within = kind
             .role(&role)?
             .within

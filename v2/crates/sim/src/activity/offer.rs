@@ -210,16 +210,23 @@ impl Activities {
         if k.role(role).is_none() {
             return refuse("role-unknown", role.as_str());
         }
+        // #11180: neither its own role nor the one it offers has a word this version doesn't know.
+        self.readable(kind, role)?;
+        let named_only = self.by_name_only(kind);
         // #6373: the first accept takes the role one more member would, with the asker in its own.
         let Some(other) = k
-            .next_role(|r| match self.apart.contains(r) {
+            .next_role(|r| match named_only.contains(r) {
                 // #5434: a role apart from the crew is taken by name only, never by an accept.
                 true => usize::MAX,
                 false => usize::from(r == role),
             })
             .map(|r| r.name.clone())
         else {
-            return refuse("activity-full", kind.as_str());
+            let full = Refusal {
+                name: "activity-full",
+                detail: kind.as_str().to_owned(),
+            };
+            return Err(self.no_role(kind, full));
         };
         asked.remove(&body);
         if asked.is_empty() {
@@ -458,6 +465,10 @@ impl Activities {
             return self.give(tree, mint, c, due, ask, body, offer, &o, thing);
         }
         let k = &self.kinds[&o.kind];
+        // #11180: an offer made under a newer version, of a role this one can't read.
+        if !o.taken {
+            self.readable(&o.kind, &o.other)?;
+        }
         if o.taken && super::crew_most(k, &self.apart) > 2 {
             return self.join_offer(tree, mint, c, due, ask, body, offer, &o);
         }
@@ -629,12 +640,13 @@ impl Activities {
         }
         let link = minted(mint)?;
         // #6373: each later accept takes the role one more member would.
-        let next = super::next_in_crew(k, &self.apart, &l.node.members);
+        let next = super::next_in_crew(k, &self.by_name_only(&o.kind), &l.node.members);
         let Some(role) = next.map(|r| r.name.clone()) else {
-            return refuse(
-                "activity-full",
-                format!("{}: {} members", show(offer), l.node.members.len()),
-            );
+            let full = Refusal {
+                name: "activity-full",
+                detail: format!("{}: {} members", show(offer), l.node.members.len()),
+            };
+            return Err(self.no_role(&o.kind, full));
         };
         let me = Member {
             role,
