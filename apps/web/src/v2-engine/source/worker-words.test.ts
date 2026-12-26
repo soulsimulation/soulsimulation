@@ -312,13 +312,15 @@ for (const [how, bad] of [['always answers 503', 503], ['is not there', 404], ['
       assert.ok(await s.until(() => s.parts.at(-1)?.number === 8, 3000), `it plays past the part (at ${s.parts.at(-1)?.number})`);
       assert.equal(s.snapshots(), 1, 'the baseline is put in place once');
       assert.deepEqual(s.parts.map((p) => p.number), [0, 1, 2, 3, 4, 5, 6, 7, 8], 'each part once');
-      mended = true;
+      // the parts go on while the file is asked for again and read, however long that takes: the name comes with one of them
       const asked = s.asks.get(3)!;
-      assert.ok(await s.until(() => s.asks.get(3)! > asked, 8000), 'it is asked for again');
-      await new Promise((r) => setTimeout(r, 20));
-      s.newest(9);
-      assert.ok(await s.until(() => s.parts.at(-1)?.number === 9));
-      assert.equal(s.shown(), 'Wren', 'the page has the name, though its Soul did not change in a part');
+      let newest = 8;
+      mended = true;
+      assert.ok(await s.until(() => { if (s.parts.at(-1)?.number === newest) s.newest(++newest); return s.shown() === 'Wren'; }, 8000), `the page has the name, though its Soul did not change in a part (shown: ${s.shown()}, asked ${s.asks.get(3)} times)`);
+      assert.ok(s.asks.get(3)! > asked, 'the file was asked for again');
+      assert.ok(s.parts.find((p) => p.nodes.some((n) => n.name === 'Wren'))!.number > 8, 'the name comes with a later part');
+      assert.equal(s.snapshots(), 1, 'and the baseline is still the only whole picture');
+      assert.deepEqual(s.parts.map((p) => p.number), s.parts.map((_, k) => k), 'each part once');
     });
   });
 

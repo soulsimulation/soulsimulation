@@ -389,6 +389,14 @@ test('#3358: a read ahead asks the worker for the window\'s first bundle, from t
     assert.equal(posted.length, n + 1, 'the same window is not asked for twice');
     await link.prepare(first / TICK_US - 100, null, true); // a link to before the world began: its day at once, then from the first moment
     assert.deepEqual(posted.slice(n + 1).map((m) => [m.at, m.floor]), [[first - 100 * TICK_US - 10_000_000, day * DAY], [first, first]]);
+    // a browser that asks to save data: a link's moment is read, nothing on a guess
+    const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator'), m = posted.length;
+    Object.defineProperty(globalThis, 'navigator', { value: { connection: { saveData: true } }, configurable: true });
+    try {
+      await h.prepare(back, now / TICK_US); await h.foresee(now - 60_000_000, now); assert.equal(posted.length, m);
+      await link.prepare(back, null, true); assert.equal(posted.length, m + 1);
+    } finally { if (before) Object.defineProperty(globalThis, 'navigator', before); else delete (globalThis as { navigator?: unknown }).navigator; }
+    await h.foresee(now - 60_000_000, now); assert.deepEqual([posted.length, posted.at(-1)!.ahead], [m + 2, 'newest']);
   } finally {
     globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
   }

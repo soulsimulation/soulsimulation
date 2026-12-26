@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { WorldViewerHandle, WorldViewerState } from './WorldViewer.ts';
 import { momentAgo, momentClock, momentDay, zoneName } from './moment-clock.ts';
-import { barsOf, marksOf, pressed, rangesFor, spanAt, stepped, upToNow, type Range, type Span } from './time-line.ts';
+import { barsOf, comeTo, marksOf, pressed, rangesFor, spanAt, stepped, upToNow, type Range, type Span } from './time-line.ts';
 import { HistoryActivity, SLOT_US, type Busy } from './v2-engine/history-activity.ts';
 import { DAY_US } from './v2-engine/history-keys.ts';
 import { playSpeed, setPlaySpeed, v2History, v2HistoryBase } from './v2-engine/history.ts';
@@ -12,6 +12,9 @@ import { MomentLinkButton } from './MomentLinkButton.tsx';
 const MIN = 60_000_000;
 /** Steps pressed quickly add up and are read as one, this long after the last, ms. */
 const STEPS_MS = 250;
+/** A moment the handle rests on, or steps have come to, this long is read ahead, ms: a minute is about 1.8 MB, and a slow
+ *  finger rests often. */
+const REST_MS = 150;
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d={d} fill="currentColor" /></svg>;
 const PLAY = 'M4 2.5v11l9-5.5z', PAUSE = 'M4 2.5h3v11H4zM9 2.5h3v11H9z', LAST = 'M3 3h2v10H3zM13 3v10L6 8z', NEXT = 'M11 3h2v10h-2zM3 3v10l7-5z';
 
@@ -37,6 +40,10 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
   if (!activity.current && history) activity.current = new HistoryActivity(v2HistoryBase()!);
   useEffect(() => () => { asked.current++; if (timer.current) { clearTimeout(timer.current); const at = latest.current.wanted; if (at !== null) void handle?.seek(Math.round(at / TICK_US)); } }, []);
 
+  // the minute of the moment pointed at is on its way before the handle is let go
+  const rest = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const foresee = (at: number | null) => { clearTimeout(rest.current); if (at !== null) rest.current = setTimeout(() => void history?.foresee(at, nowUs()).catch(() => {}), REST_MS); };
+  useEffect(() => () => clearTimeout(rest.current), []);
   const choose = useCallback((at: number | null, wait = 0) => {
     if (timer.current) clearTimeout(timer.current); timer.current = null;
     const mine = ++asked.current; setNote('');
@@ -47,10 +54,10 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
       const before = latest.current.state?.shownTick ?? null, t0 = performance.now(), slack = () => 5 / 0.05 + (performance.now() - t0) / 50 * playSpeed(), tick = Math.round(at / TICK_US);
       await handle?.seek(tick);
       // the page's own state follows the seek by a frame or two
-      for (let i = 0; i < 20 && mine === asked.current && (latest.current.state?.loading || latest.current.state?.shownTick === before); i++) await new Promise((ok) => setTimeout(ok, 50));
+      const come = () => comeTo(tick, latest.current.state?.shownTick ?? null, before, !!latest.current.state?.loading, slack());
+      for (let i = 0; i < 20 && mine === asked.current && !come(); i++) await new Promise((ok) => setTimeout(ok, 50));
       if (mine !== asked.current) return;
-      const got = latest.current.state?.shownTick ?? null;
-      if (got === null || (before !== null && Math.abs(got - tick) > slack() && Math.abs(got - before) <= slack())) setNote('That moment could not be loaded. Try another one.');
+      if (!come()) setNote('That moment could not be loaded. Try another one.');
       setWanted(null);
     };
     if (wait) timer.current = setTimeout(() => void go(), wait); else void go();
@@ -79,14 +86,15 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
 
   const X = (t: number) => (t - span.from) / (span.to - span.from) * 100;
   const fraction = (e: PointerEvent) => { const r = track.current!.getBoundingClientRect(); return (e.clientX - r.left) / Math.max(1, r.width); };
-  const down = (e: PointerEvent<HTMLDivElement>) => { if (e.button) return; e.preventDefault(); e.currentTarget.focus({ preventScroll: true }); e.currentTarget.setPointerCapture(e.pointerId); setDrag({ at: pressed(fraction(e), span, now) }); };
-  const move = (e: PointerEvent<HTMLDivElement>) => { const p = pressed(fraction(e), span, now); if (drag) setDrag({ at: p }); if (e.pointerType === 'mouse') setHover(p ?? now); };
-  const up = (e: PointerEvent<HTMLDivElement>) => { if (!drag) return; setDrag(null); choose(pressed(fraction(e), span, now)); };
+  const down = (e: PointerEvent<HTMLDivElement>) => { if (e.button) return; e.preventDefault(); e.currentTarget.focus({ preventScroll: true }); e.currentTarget.setPointerCapture(e.pointerId); const p = pressed(fraction(e), span, now); setDrag({ at: p }); foresee(p); };
+  const move = (e: PointerEvent<HTMLDivElement>) => { const p = pressed(fraction(e), span, now); if (drag) { setDrag({ at: p }); if (p !== drag.at) foresee(p); } if (e.pointerType === 'mouse') setHover(p ?? now); };
+  const up = (e: PointerEvent<HTMLDivElement>) => { if (!drag) return; setDrag(null); clearTimeout(rest.current); choose(pressed(fraction(e), span, now)); };
   const step = (by: number) => {
     if (shownTick === null) return;
     if (!history) { void handle?.seek(Math.max(0, shownTick + by / MIN * 60 / dt)); return; }
     if (by > 0 && live) return;
-    choose(stepped(latest.current.wanted ?? at, by, start, nowUs()), STEPS_MS);
+    const to = stepped(latest.current.wanted ?? at, by, start, nowUs());
+    foresee(to); choose(to, STEPS_MS);
   };
   const scene = async (way: -1 | 1) => {
     const a = activity.current; if (!a || looking) return;
@@ -115,7 +123,7 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
     <span className="time-panel-day" role="status">{note || [day, ago, looking ? 'finding it…' : loading || wanted !== null ? 'loading…' : was && `shown ${was}`].filter(Boolean).join(' · ')}</span>
     {history && <>
       <div ref={track} className="time-line" role="slider" tabIndex={0} aria-label="When: the world's past up to now" aria-valuemin={Math.round(span.from / 1e6)} aria-valuemax={Math.round(span.to / 1e6)} aria-valuenow={Math.round(Math.max(span.from, Math.min(span.to, at)) / 1e6)} aria-valuetext={live ? 'Live' : `${clock}, ${day}`}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} onKeyDown={keys}>
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); foresee(null); }} onPointerLeave={() => setHover(null)} onKeyDown={keys}>
         {bars.map((b) => <i key={b.from} className="time-line-bar" style={{ left: `${X(b.from)}%`, width: `calc(${X(b.to) - X(b.from)}% - 1px)`, height: `${Math.max(6, b.h * 78)}%` }} />)}
         {hover !== null && !drag && <span className="time-line-hover" data-side={X(hover) > 60 ? 'left' : 'right'} style={{ left: `${X(hover)}%` }}><b>{hover >= now - MIN / 6 ? 'Live' : `${marks.days || span.to - span.from > DAY_US ? `${momentDay(hover / 1000, zone)}, ` : ''}${momentClock(hover / 1000, zone, undefined, false)}`}</b></span>}
         <span className="time-line-at" data-loading={!live && (loading || wanted !== null) || undefined} style={{ left: `${live ? 100 : Math.max(0, Math.min(100, X(at)))}%` }} />
