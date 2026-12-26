@@ -7149,6 +7149,11 @@ impl Acts {
             } else {
                 return true;
             };
+            eprintln!("DBG about {why} far {far} within {within} body {:?} tree {:?} parent {:?} thing {:?} parent {:?}",
+                b.pose(a.body), tree.handle(a.body).and_then(|h| tree.node(h)).and_then(|n| n.place().cloned()),
+                tree.handle(a.body).and_then(|h| tree.node(h)).and_then(|n| n.parent()),
+                tree.handle(a.node).and_then(|h| tree.node(h)).and_then(|n| n.place().cloned()),
+                tree.handle(a.node).and_then(|h| tree.node(h)).and_then(|n| n.parent()));
             out.links.push((a.node, link));
             out.why.insert(link, why);
             let sets = a.leave_sets(&self.kinds, tree);
