@@ -60,3 +60,19 @@ export async function doors3(c) {
   await page.goto('about:blank'); await page.goto(base); await ready(c, page); await set('1'); await sleep(80_000);
   await jump('then shut, today open', shut);
 }
+/** #11064: fresh openings of one moment of the recording: four when a door stood open that is shut today, four when it was shut and is open today. */
+export async function doors4(c) {
+  const { page, god, sleep, say, shot, out, join, facts, save } = c; facts.openings = [];
+  const now = () => page.evaluate(() => window.__soulsV2?.newestTo ?? null), door = (await god('describe')).answer.nodes.find((n) => /:door$/.test(n.kind.split('@')[0])).id, base = page.url().replace(/#.*/, '');
+  const set = async (v) => say('set open', v, String((await god('set', door, 'open', v)).out).slice(0, 120));
+  // the door told apart from the others by its turn: `mine` where it stands
+  let mine = null; const read = async () => (await moving(page)).parts.filter((p) => p.role === 'door').map((p) => ({ at: p.at.join(), turn: p.turn }));
+  await page.reload(); await ready(c, page); const all = await read(); const open = await now(); await sleep(150_000);
+  await set('0'); await sleep(6000); mine = (await read()).find((p) => Math.abs(p.turn) < 0.1 && Math.abs(all.find((q) => q.at === p.at)?.turn ?? 0) > 1)?.at; const shut = await now(); say('the door at', mine, 'of', all.length, 'open', open, 'shut', shut); await sleep(150_000);
+  const opening = async (name, t, wanted, k) => { await page.goto('about:blank'); await page.goto(`${base}#t=${Math.round(t)}`); await c.waitLive(page, 120); await page.waitForFunction(() => { const l = window.__soulsEntity?.layer; return l?.model?.entities?.size && !l.building; }, null, { timeout: 90_000 }); await sleep(14_000);
+    const r = await read(), wrong = r.filter((p) => (Math.abs(p.turn) > 1) !== (p.at === mine ? wanted : true)).map((p) => p.at === mine ? 'the one' : 'another'); facts.openings.push({ name, k, doors: r.length, wrong, clock: await page.evaluate(() => document.body.innerText.match(/Earlier[^\n]*/)?.[0] ?? null), turns: r.map((p) => p.turn), lastError: await page.evaluate(() => window.__soulsEntity.layer.stats.lastError) }); save(); say(name, k, `doors ${r.length}, wrong ${wrong.length}`, wrong.join(), JSON.stringify(facts.openings.at(-1).turns), facts.openings.at(-1).clock); if (k === 1 || wrong.length) await shot(page, join(out, `${name.replace(/\W+/g, '-')}-${k}.png`)); };
+  for (let k = 1; k <= 4; k++) await opening('then open, today shut', open + 20e6, true, k);
+  await page.goto('about:blank'); await page.goto(base); await ready(c, page); await set('1'); await sleep(80_000);
+  for (let k = 1; k <= 4; k++) await opening('then shut, today open', shut + 20e6, false, k);
+  say('openings with a wrong door', facts.openings.filter((o) => o.wrong.length).length, 'of', facts.openings.length);
+}

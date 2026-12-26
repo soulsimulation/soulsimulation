@@ -1,6 +1,6 @@
-# Trial, never merged (#11023): twenty fresh pages of a local world whose doors stand open, before and after, on a hosted Mac.
-name: trial l17 doors
-on: { push: { branches: [trial/l17-doors-run] } }
+# Trial, never merged (#11064): fresh openings of a moment of the recording, before and after, on a hosted Mac.
+name: trial l17 past word
+on: { push: { branches: [trial/l17-past-word] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: doors-before, ref: 6a483de9eed2e4307cd61c4b54ad386d00b8a3e3, worlds: 'hello-hamlet:doors3:12' }
-          - { name: doors-after, ref: 78d467036a64e51ba86b04cf1105da197296d4f8, worlds: 'hello-hamlet:doors3:12' }
+          - { name: word-before, ref: 78d467036a64e51ba86b04cf1105da197296d4f8, worlds: 'hello-hamlet:doors4:12' }
+          - { name: word-after, ref: 719bcc36e202768b24c8f88014ad541d20e67529, worlds: 'hello-hamlet:doors4:12' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:

@@ -125,7 +125,7 @@ async function down(why) {
 }
 for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, async () => { await down('stopped'); process.exit(143); });
 // 15 minutes at most, whatever happens; the browser's place goes back with it
-setTimeout(async () => { say('its time is over: ended'); facts.failed = 'time'; save(); await down('time'); process.exit(3); }, 14 * 60_000).unref();
+setTimeout(async () => { say('its time is over: ended'); facts.failed = 'time'; save(); await down('time'); process.exit(3); }, (job.doors4 ? 28 : 14) * 60_000).unref();
 
 /** One edit: watched on the page, asked, answered, seen. `spec` as `watch` reads it, null when nothing is looked at. */
 async function edit(name, words, spec, { waitMs = 9000 } = {}) {
@@ -310,6 +310,7 @@ try {
   if (job.doors) { const m = await import('./l17-doors.mjs'); await m.doors({ page, god, sleep, say, shot, out, join, facts, save, waitLive }); }
   if (job.doors2) { const m = await import('./l17-doors.mjs'); await m.doors2({ page, god, sleep, say, shot, out, join, facts, save, waitLive, ground, A }); }
   if (job.doors3) { const m = await import('./l17-doors.mjs'); await m.doors3({ page, god, sleep, say, shot, out, join, facts, save, waitLive, ground, A }); }
+  if (job.doors4) { const m = await import('./l17-doors.mjs'); await m.doors4({ page, god, sleep, say, shot, out, join, facts, save, waitLive }); }
   if (job.own) { const m = await import('./l17-own.mjs'); await m.own({ page, god, fly, sleep, say, shot, out, join, ground, A, facts, save, waitLive }); }
   facts.errors.push(...con.errors.slice(0, 20));
   say('page errors', facts.errors.length, JSON.stringify(facts.errors.slice(0, 3)).slice(0, 500));
