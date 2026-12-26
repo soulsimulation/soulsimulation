@@ -121,11 +121,7 @@ fn fork(root: &std::path::Path, things: usize) -> (sim::checkpoint::fork::Forked
 }
 
 /// One public change to the world's root at `at`: a record of the fork's log, applied to its tree.
-fn change(
-    fork: &mut sim::checkpoint::fork::Forked,
-    at: i64,
-    (field, to): (u64, Value),
-) -> Vec<u8> {
+fn change(fork: &mut sim::checkpoint::fork::Forked, at: i64, (field, to): (u64, Value)) -> Vec<u8> {
     use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Part};
     let header = fork.header.clone();
     let effect = Effect {
@@ -175,7 +171,11 @@ fn open_peak(tag: &str, minutes: u64) -> usize {
     let mut a = Archiver::open_based(&store, PREFIX, &base).unwrap();
     a.push(0, fork.head.clone()).unwrap();
     for i in 0..minutes {
-        let raw = change(&mut fork, 60_000_000 + i as i64 * WINDOW, (77, Value::Uint(i)));
+        let raw = change(
+            &mut fork,
+            60_000_000 + i as i64 * WINDOW,
+            (77, Value::Uint(i)),
+        );
         a.push(i + 1, raw).unwrap();
     }
     a.flush().unwrap();
