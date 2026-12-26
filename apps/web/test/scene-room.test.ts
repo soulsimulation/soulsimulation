@@ -40,7 +40,7 @@ function plansOf(): RoomPlans {
 const headOf = (p: V): V => [p[0]!, 1.75 * .92, p[2]!];
 type Who = Record<string, { at: [number, number]; to: [number, number] }>;
 /** The viewer stays on these people in the room; the planner's stand-in films from `eye`. `plans`: whether the page has its map. */
-async function stay(who: Who, eye: V, plans = true) {
+async function stay(who: Who, eye: V, plans = true, aspect = 16 / 9) {
   const b = new WorldBroadcast(fakeStage(), 1), frame: Record<string, SampledEntity> = {}, records: Record<string, Entity> = {}, boxes = [...HOUSE], ids = Object.keys(who), pace = { on: true };
   const put = (id: string, at: V, to: V, activity = 'idle') => { frame[id] = { p: [at[0], 0, at[1]], yaw: Math.atan2(to[1]! - at[1]!, to[0]! - at[0]!), pitch: 0, roll: 0, activity, state: {} } as SampledEntity; records[id] = { kind: 'human', human: { soul: 's_' + id } } as Entity; };
   for (const [id, x] of Object.entries(who)) put(id, x.at, x.to, 'paint');
@@ -53,7 +53,7 @@ async function stay(who: Who, eye: V, plans = true) {
   const planner = { eye, asked: 0 }, shot = inner.stage.shot.bind(inner.stage); inner.stage.shot = (...a) => { planner.asked++; const s = shot(...a); if (ids.includes(s.souls[0]!)) { s.pose.eye = planner.eye; s.souls = [s.souls[0]!, ...ids.filter((x) => x !== s.souls[0])]; } return s; };
   const map = plansOf(); if (plans) inner.stage.follow = { interior: { plans: map } };
   let t = 0; const drawn = [new Group()];
-  const play = (seconds: number, each?: () => void) => { const rows: { t: number; pose: Pose; cut: boolean; plain: boolean }[] = []; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05, drawn); rows.push({ t, pose: s!.pose as Pose, cut: !!inner.framing?.cut, plain: inner.framing?.path === 'view' }); } return rows; };
+  const play = (seconds: number, each?: () => void) => { const rows: { t: number; pose: Pose; cut: boolean; plain: boolean }[] = []; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, aspect, t, .05, drawn); rows.push({ t, pose: s!.pose as Pose, cut: !!inner.framing?.cut, plain: inner.framing?.path === 'view' }); } return rows; };
   play(5); channels.step(1); for (let i = 0; i < 5 && !(play(.1), inner.stay?.staying?.focus && ids.includes(inner.stay.staying.focus)); i++) channels.step(1);
   assert.ok(ids.includes(inner.stay.staying!.focus));
   const inside = (p: V) => map.map.roomAt(p[0]!, p[1]!, p[2]!) !== 0, sees = (p: V, id: string) => { const h = headOf(frame[id]!.p); return reach(boxes, p, h) >= Math.hypot(h[0]! - p[0]!, h[1]! - p[1]!, h[2]! - p[2]!) - .1 && !Object.keys(frame).some((x) => x !== id && besides(headOf(frame[x]!.p), p, h) < .25); };
@@ -112,14 +112,33 @@ test('a place from which one of them stands before another is none, while anothe
   assert.ok(!w.sees(a, 'bo') && ['ada', 'bo', 'cy'].every((id) => w.sees(b, id)));
   places(w, [a, b], [4.1, 1.4, 2.8]); w.again(); assert.equal(w.inner.stay.staying!.room!.who, 'ada,bo,cy'); assert.deepEqual(w.at(), b); w.close();
 });
-test('they stand up, and their heads leave the picture: after 3 to 4 s one cut to a place that shows them whole, and nothing in between', async () => {
+// (it demanded a camera that never turns: whoever then walked about in the room was out of the picture for seconds, and got a cut each time)
+test('they stand up, and their heads leave the picture: the camera turns after them, softly and with no cut, and stands again', async () => {
   const w = await stay(TWO, OUTSIDE), sit = (activity: string) => { for (const id of ['ada', 'bo']) { w.frame[id]!.activity = activity; w.frame[id]!.p = [w.frame[id]!.p[0]!, activity === 'sit' ? -.3 : 0, 2.4]; } };
-  const near = (y: number) => ({ position: [4.1, 1.2, 4.2] as V, target: [4.1, y, 2.4] as V, fov: 40 }); let up = false; (w.inner.stay as unknown as { places: unknown }).places = function* () { return [near(up ? 1.6 : .9)]; };
-  sit('sit'); w.again(); const p = w.play(20).at(-1)!.pose; up = true; sit('idle'); const t = clock, rows = w.play(20), at = cuts(rows); assert.equal(at.length, 1); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.2, `${at[0]! - t}`);
-  assert.equal(new Set(rows.map((r) => `${r.pose.position}|${r.pose.target}`)).size, 2); assert.notDeepEqual(rows.at(-1)!.pose.target, p.target); for (const id of ['ada', 'bo']) assert.ok(whole(w, id), id); w.close();
+  (w.inner.stay as unknown as { places: unknown }).places = function* () { return [{ position: [4.1, 1.2, 4.2] as V, target: [4.1, .9, 2.4] as V, fov: 40 }]; };
+  sit('sit'); w.again(); w.play(20); sit('idle'); const rows = w.play(20), tilt = rows.map((r) => r.pose.target[1]!); assert.deepEqual(cuts(rows), []); assert.equal(new Set(rows.map((r) => `${r.pose.position}`)).size, 1);
+  assert.ok(soft(rows)); for (const id of ['ada', 'bo']) assert.ok(whole(w, id), id); assert.ok(tilt.at(-1)! - tilt[0]! > .5); assert.equal(new Set(tilt.slice(100)).size, 1, 'it stands'); w.close();
 });
-test('somebody steps before one of them: after 3 to 4 s one cut to a place that shows both; gone again within 2 s, none', async () => {
-  for (const goes of [false, true]) { const w = await stay(TWO, OUTSIDE), p = w.at(), h = w.frame.ada!.p; w.play(12); w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [4.1, 2.4]); const t = clock;
+/** The camera starts and stops turning gently: no more than so much faster or slower from one picture to the next (degrees/s). */
+const turns = (rows: { pose: { position: V; target: V } }[]) => rows.map(({ pose: { position: p, target: q } }) => Math.atan2(q[2]! - p[2]!, q[0]! - p[0]!) * 180 / Math.PI), rates = (rows: { pose: { position: V; target: V }; cut: boolean }[]) => turns(rows).slice(1).map((a, i, all) => { const by = a - (i ? all[i - 1]! : turns(rows)[0]!); return rows[i + 1]!.cut ? 0 : (((by + 540) % 360) - 180) * 20; });
+const soft = (rows: { pose: { position: V; target: V }; cut: boolean }[], most = 12) => { const r = rates(rows); return r.slice(1).every((x, i) => rows[i + 2]!.cut || rows[i + 1]!.cut || Math.abs(x - r[i]!) <= most); };
+test('somebody walks up and down the room, 4 m: in the picture all but always, the camera turning after them softly, and no more than five cuts a minute; on a phone too', async () => {
+  for (const aspect of [16 / 9, 390 / 844]) { const w = await stay({ ada: { at: [1, 2.5], to: [2, 2.5] } }, OUTSIDE, true, aspect); w.play(5); let out = 0, longest = 0, run = 0; const from = clock, rows: ReturnType<typeof w.play> = [];
+    for (let i = 0; i < 2400; i++) { const k = ((clock - from) * 1.1 / 4) % 2, there = k < 1, x = 1 + 4 * (there ? k : 2 - k); w.put('ada', [x, 2.5], [there ? 9 : -9, 2.5], 'walk'); const r = w.play(.05)[0]!; rows.push(r); if (inFrame(r.pose as unknown as CameraPose, aspect, headOf([x, 0, 2.5]) as never)) run = 0; else { out++; longest = Math.max(longest, ++run); } }
+    const n = cuts(rows).length / 2, share = out / rows.length;
+    assert.ok(n <= 5, `${n} cuts a minute`); assert.ok(share < .05 && longest <= 20, `out ${share}, ${longest / 20} s at once`); assert.ok(soft(rows)); w.close(); }
+});
+test('somebody shifts about where they stand, 30 cm to and fro: the camera does not move, nor after it has gone with them a while', async () => {
+  const w = await stay({ ada: { at: [2, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(5); const from = clock; w.play(2, () => w.put('ada', [2 + (clock - from) / 2, 2.5], [4, 2.5], 'walk')); w.play(8); const rows = w.play(60, () => w.put('ada', [3 + .3 * Math.sin(clock * 2), 2.5], [4, 2.5])); assert.equal(new Set(rows.map((r) => `${r.pose.position}|${r.pose.target}`)).size, 1); w.close();
+});
+test('one of two goes out: the camera turns to who stays, and never past them', async () => {
+  const w = await stay(TWO, OUTSIDE); w.play(5); const x0 = w.play(.05)[0]!.pose.target[0]!; w.put('bo', [-9, 2.4], [-8, 2.4], 'walk'); const rows = w.play(2.9), ada = w.frame.ada!.p[0]!, way = Math.sign(ada - x0), x = rows.map((r) => r.pose.target[0]!); assert.deepEqual(cuts(rows), []); assert.ok(Math.abs(x.at(-1)! - ada) < .1, `${x.at(-1)}, ${ada}`); assert.ok(x.every((q) => (q - ada) * way < .05), `${Math.max(...x)}`); w.close();
+});
+test('somebody alone turns round every 4 s: a shot still has its 10 s', async () => {
+  const w = await stay({ ada: { at: [3, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(12); const at = cuts(w.play(120, () => w.put('ada', [3, 2.5], [Math.floor(clock / 4) % 2 ? 9 : -9, 2.5]))); assert.ok(at.length > 0 && apart(at), `${at}`); w.close();
+});
+test('somebody steps before one of them, soon after the last cut too: after 3 to 4 s one cut to a place that shows both; gone again within 2 s, none', async () => {
+  for (const goes of [false, true]) { const w = await stay(TWO, OUTSIDE), p = w.at(), h = w.frame.ada!.p; w.play(2); w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [4.1, 2.4]); const t = clock;
     if (goes) { w.play(1.8); w.put('zed', [40, 40], [41, 40]); } const at = cuts(w.play(15));
     if (goes) assert.deepEqual(at, []); else { assert.equal(at.length, 1); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.2, `${at[0]! - t}`); assert.ok(whole(w, 'ada') && whole(w, 'bo')); } w.close(); }
 });
@@ -130,9 +149,6 @@ test('nobody can be seen from anywhere, or one of them never: a place in the roo
 test('they leave the room: after 3 to 4 s the picture is where they are, with a cut; the planner films again', async () => {
   const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'paint'); w.put('bo', [-8, 2.4], [-9, 2.4], 'paint'); const t = clock, rows = w.play(12), at = cuts(rows);
   assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
-});
-test('of places that show both, the one with the face of who speaks', async () => {
-  for (const id of ['ada', 'bo']) { const w = await stay(TWO, OUTSIDE), sides: V[] = [[2, 1.6, 4.2], [5.7, 1.6, 4.4]]; places(w, id === 'ada' ? sides : [...sides].reverse()); w.says(id); w.again(); assert.deepEqual(w.at(), id === 'ada' ? sides[1] : sides[0], `${id} speaks`); w.close(); }
 });
 test('the indoor camera\'s place for several people at once is asked for where the page has it, and its rays and limits are put back', async () => {
   const w = await stay(TWO, OUTSIDE), plans = w.map as unknown as { look: unknown; most: number; bodyView: unknown }, best: V = [4.1, 1.6, 4.4], look = () => true; plans.look = look; plans.most = 40; let asked: unknown[] = [];
@@ -165,6 +181,10 @@ test('no map, a body steps before the one who speaks, in the planner\'s view too
   const run = async (covered: string) => { const w = await stay(TWO, [4.1, 1.5, 4.7], false); w.play(6, () => w.says('ada')); const at = w.frame[covered]!.p; w.put('zed', [(at[0]! + 4.1) / 2, (at[2]! + 4.7) / 2], [4.1, 2.4]);
     const rows = w.play(7, () => w.says('ada')), p = rows.at(-1)!.pose.position; const r = { n: cuts(rows).length, sees: w.sees(p, 'ada'), face: w.face(p, 'ada') }; w.close(); return r; };
   assert.deepEqual(await run('ada'), { n: 1, sees: true, face: true }); assert.equal((await run('bo')).n, 0);
+});
+test('no map, the one who speaks has their back to the camera, and to the planner\'s: after 4 to 5 s a plain view with their face; who only listens is no reason', async () => {
+  for (const id of ['ada', 'bo']) { const w = await stay({ ada: { at: [3.3, 2.4], to: [9, 2.4] }, bo: { at: [4.9, 2.4], to: [9, 2.6] } }, [.8, 1.6, 2.4], false); w.boxes.length = 0; w.play(6); const t = clock, rows = w.play(7, () => { if (id === 'ada') w.says('ada'); }), at = cuts(rows);
+    if (id === 'ada') { assert.ok(at[0]! - t >= 3.9 && at[0]! - t <= 5.2, `${at.map((x) => x - t)}`); assert.ok(w.face(rows.at(-1)!.pose.position, 'ada')); } else assert.deepEqual(at, []); w.close(); }
 });
 test('no map, nobody can be seen from anywhere: the planner\'s view, the plain one, then the wide one of the place, 10 s apart, and that stands', async () => {
   const w = await stay(TWO, OUTSIDE, false); w.play(5); const heads = ['ada', 'bo'].map((id) => headOf(w.frame[id]!.p)); w.inner.rendered.reach = (a, c) => (heads.some((h) => Math.hypot(c[0]! - h[0]!, c[2]! - h[2]!) < .5 || Math.hypot(a[0]! - h[0]!, a[2]! - h[2]!) < .5) ? 0 : reach(w.boxes, a, c));

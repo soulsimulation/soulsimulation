@@ -180,12 +180,12 @@ export class SceneRing {
 /** A scene as the line shows it. */
 export type SceneRow = { id: string; name: string; detail: string; mine: boolean; idle: boolean; ended: boolean };
 /** `on`: the scene stayed on, null while Broadcast chooses; `lit`: the scene in the picture; `ended`: seconds until automatic,
- *  once the scene stayed on has ended; `at`: its place in the list, from 1; `presses` counts what the viewer asked for. */
-export type SceneList = { rows: readonly SceneRow[]; count: number; on: SceneRow | null; lit: string | null; at: number; ended: number | null; nobody: boolean; presses: number };
+ *  once the scene stayed on has ended; `at`: its place among those that go on, from 1; `gone`: a scene just chosen that had ended; `presses` counts what the viewer asked for. */
+export type SceneList = { rows: readonly SceneRow[]; count: number; on: SceneRow | null; lit: string | null; at: number; ended: number | null; nobody: boolean; gone: string | null; presses: number };
 export const BACK_AFTER_MS = 8_000;
 /** The open list asks every 5 s (SceneLine.tsx). */
 const LOOKED_MS = 6_000;
-const NONE: SceneList = { rows: [], count: 0, on: null, lit: null, at: 0, ended: null, nobody: false, presses: 0 };
+const NONE: SceneList = { rows: [], count: 0, on: null, lit: null, at: 0, ended: null, nobody: false, gone: null, presses: 0 };
 
 export class Channels {
   private readonly swipe = new SceneRing();
@@ -194,7 +194,7 @@ export class Channels {
   private lit: string | null = null; private stay: string | null = null; private place = 0;
   /** When each scene of the list was last going on: one that has ended leaves the list after a while. */
   private readonly last = new Map<string, number>();
-  private backAt: number | null = null; private pressed = 0; private nobody = false; private looked = -Infinity;
+  private backAt: number | null = null; private pressed = 0; private nobody = false; private gone: string | null = null; private looked = -Infinity;
   /** The names of what goes on, read when they are first needed. */
   private names: (() => readonly SceneRow[]) | null = null;
   private told: SceneList = NONE; private sig = '';
@@ -220,20 +220,21 @@ export class Channels {
   }
   /** The next (1) or the scene before (-1), from the one stayed on or in the picture; and stay there. */
   step(dir: 1 | -1): void {
-    this.nobody = !this.live.length;
+    this.nobody = !this.live.length; this.gone = null;
     const next = this.swipe.step(this.stay ?? this.lit ?? '', this.live.map((s) => s.id), dir, this.clock(), () => this.order(), this.stay !== null);
     if (next) this.go(next); else { this.pressed++; this.tell(); }
   }
   go(id: string): void {
-    if (!this.live.some((s) => s.id === id)) return;
-    this.named();
+    // (it ended just as it was chosen: what is on goes on, and the viewer is told)
+    if (!this.live.some((s) => s.id === id)) { this.gone = this.known.get(id)?.name || null; this.pressed++; this.tell(); return; }
+    this.gone = null; this.named();
     const ring = this.swipe.hold(this.live.map((s) => s.id), this.clock(), () => this.order(), this.stay !== null);
     this.stay = id; this.place = Math.max(0, ring.indexOf(id)); this.backAt = null; this.nobody = false; this.pressed++; this.tell();
   }
   /** The list is being looked at: its order stays. */
   hold(): void { this.looked = this.clock(); if (this.live.length) { this.named(); this.swipe.hold(this.live.map((s) => s.id), this.clock(), () => this.order(), this.stay !== null); this.tell(); } }
   private named() { if (!this.names) return; this.live = this.names(); this.names = null; for (const s of this.live) this.known.set(s.id, s); }
-  automatic(): void { if (this.stay !== null) this.swipe.reset(); this.stay = null; this.backAt = null; this.nobody = false; this.tell(); }
+  automatic(): void { if (this.stay !== null) this.swipe.reset(); this.stay = null; this.backAt = null; this.nobody = false; this.gone = null; this.tell(); }
   /** What goes on now, the scene in the picture, and the scene stayed on when its people have joined another. `names`: the same
    *  rows with their names, asked for only when they are needed. */
   hear(live: readonly SceneRow[], lit: string | null, joined: string | null = null, names: (() => readonly SceneRow[]) | null = null): void {
@@ -257,7 +258,7 @@ export class Channels {
     for (const id of this.known.keys()) if (!ids.includes(id)) { this.known.delete(id); this.last.delete(id); }
     const i = rows.findIndex((s) => s.id === this.stay);
     if (i >= 0) this.place = i;
-    const next: SceneList = { rows, count: this.live.length, on: i < 0 ? null : rows[i]!, lit: this.stay ?? this.lit, at: i + 1, nobody: this.nobody, presses: this.pressed,
+    const next: SceneList = { rows, count: this.live.length, on: i < 0 ? null : rows[i]!, lit: this.stay ?? this.lit, at: rows.slice(0, i + 1).filter((s) => !s.ended).length, nobody: this.nobody, gone: this.gone, presses: this.pressed,
       ended: this.backAt === null ? null : Math.max(1, Math.ceil((this.backAt - now) / 1000)) };
     const sig = JSON.stringify(next);
     if (sig === this.sig) return;

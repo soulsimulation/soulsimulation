@@ -20,10 +20,11 @@ const Again = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 6.
 /** What a screen reader is told after a press. */
 export function sceneMessage(s: SceneList): string {
   if (s.nobody) return 'Nobody is here right now';
+  if (s.gone) return `${s.gone} has ended`;
   if (!s.on) return s.presses ? 'Broadcast chooses the scenes again' : '';
   if (s.ended !== null) return `${s.on.name} has ended. Back to automatic in ${BACK_S} seconds.`;
   const more = s.on.detail ? ` ${s.on.detail.replace(/ · /g, '. ')}.` : '';
-  return `${s.on.name}, ${s.rows.length > 1 ? `scene ${s.at} of ${s.rows.length}` : 'the only scene'}.${more}${s.on.mine ? ' With your Soul.' : ''}`;
+  return `${s.on.name}, ${s.count > 1 ? `scene ${s.at} of ${s.count}` : 'the only scene'}.${more}${s.on.mine ? ' With your Soul.' : ''}`;
 }
 const BACK_S = 8;
 /** The scene an arrow goes to, for its label. */
@@ -67,8 +68,8 @@ export function SceneLine({ phone }: { phone: boolean }) {
 
   const ended = s.ended !== null, tell = `${s.presses}|${ended}|${s.nobody}`;
   useEffect(() => { if (!s.presses && !s.nobody) return; const id = setTimeout(() => setTold(sceneMessage(channels.read())), TOLD_MS); return () => clearTimeout(id); }, [tell]); // eslint-disable-line react-hooks/exhaustive-deps -- once a press, once an end: not at each second of the count
-  const [alone, setAlone] = useState(false);
-  useEffect(() => { if (!s.nobody) { setAlone(false); return; } setAlone(true); const id = setTimeout(() => setAlone(false), SHOWN_MS); return () => clearTimeout(id); }, [s.nobody, s.presses]);
+  const none = s.nobody || !!s.gone, [word, setWord] = useState(false);
+  useEffect(() => { if (!none) { setWord(false); return; } setWord(true); const id = setTimeout(() => setWord(false), SHOWN_MS); return () => clearTimeout(id); }, [none, s.presses]);
 
   const shown = !!s.on || s.count > 1;
   useEffect(() => {
@@ -93,9 +94,9 @@ export function SceneLine({ phone }: { phone: boolean }) {
     addEventListener('resize', place); return () => { seen.disconnect(); removeEventListener('resize', place); };
   }, [phone, shown]);
 
-  if (!shown) return <div ref={box}><span className="scene-told" role="status">{told}</span>{alone && <div className="scene-nobody viewer-follow-hint" aria-hidden="true">Nobody is here right now</div>}</div>;
+  if (!shown) return <div ref={box}><span className="scene-told" role="status">{told}</span>{word && <div className="scene-nobody viewer-follow-hint" aria-hidden="true">{sceneMessage(s)}</div>}</div>;
   const on = s.on, next = beside(s, 1), back = beside(s, -1), only = !next && !back;
-  const label = on ? on.name : `${s.count} scenes`, count = !on ? '' : ended ? 'has ended' : only ? 'the only scene' : `${s.at} of ${s.rows.length}`;
+  const label = on ? on.name : `${s.count} scenes`, count = !on ? '' : ended ? 'has ended' : only ? 'the only scene' : `${s.at} of ${s.count}`;
   const arrow = (dir: 1 | -1, to: SceneRow | null) => <button type="button" className="scene-arrow" disabled={!to} aria-label={`${dir > 0 ? 'Next' : 'Previous'} scene${to?.name ? `: ${to.name}` : ''}`} title={to?.name || undefined} onClick={() => step.current(dir)}><Arrow back={dir < 0} /></button>;
   const toggle = () => { setHint(false); if (open === 'held') { setOpen(null); return; } setOpen('held'); requestAnimationFrame(() => (list.current?.querySelector<HTMLElement>('[aria-current=true]') ?? list.current?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus()); };
   const close = () => { setOpen(null); name.current?.focus(); };
@@ -123,9 +124,10 @@ export function SceneLine({ phone }: { phone: boolean }) {
         <button type="button" disabled={r.ended} aria-current={r.id === s.lit ? 'true' : undefined} onClick={(e) => choose(r, e.detail === 0)}>
           <span className="scene-text"><span className="scene-what">{r.name}</span><span className="scene-who">{r.ended ? 'Has ended' : r.detail}</span></span>{r.mine && <span className="scene-yours">Yours</span>}
         </button></li>)}</ul>
-      {s.rows.length > SHOWS && <p className="scene-more">{s.rows.length} scenes · scroll for the rest</p>}
+      {s.rows.length > SHOWS && <p className="scene-more">Scroll for the rest</p>}
     </div>}
-    {hint && <div className="viewer-follow-hint scene-hint" role="status">{phone ? 'Swipe sideways to choose a scene yourself' : <>Broadcast chooses what to show · press <kbd>←</kbd> <kbd>→</kbd> to choose a scene yourself</>}</div>}
+    {word && <div className="viewer-follow-hint scene-hint" aria-hidden="true">{sceneMessage(s)}</div>}
+    {hint && !word && <div className="viewer-follow-hint scene-hint" role="status">{phone ? 'Swipe sideways to choose a scene yourself' : <>Broadcast chooses what to show · press <kbd>←</kbd> <kbd>→</kbd> to choose a scene yourself</>}</div>}
     <span className="scene-told" role="status">{told}</span>
   </div>;
 }

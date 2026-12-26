@@ -136,10 +136,10 @@ test('of two in the picture the one who speaks turns their back: the camera goes
     if (speaks) both.forEach((id, i) => speakingNow.set('s_' + id, { colour: '', since: clock * 1000 - (i ? 0 : 1500), thread: 't', text: 'x'.repeat(200) })); w.play(2); w.frame[both[1]!]!.yaw = Math.PI; w.play(2.5); assert.ok(hold.still); w.play(2); const still = hold.still; w.close(); return still; };
   assert.equal(await run(true), false); assert.equal(await run(false), true);
 });
-test('somebody else stands before them: the camera leaves after 3 s for the planner\'s view that shows them', async () => {
+test('somebody else stands before them: the camera leaves after 4 to 5 s for the planner\'s view that shows them', async () => {
   const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(2); const me = w.play(.1).at(-1)!.souls[0]!, hold = (stayOf(w) as { hold: { still: boolean; view: { position: number[] } } }).hold; w.put('zed', 1000, 'idle'); w.play(2); assert.ok(hold.still);
   // (halfway between them and the camera)
-  const at = w.frame[me]!.p, eye = hold.view.position; w.frame.zed!.p = [(at[0]! + eye[0]!) / 2, 0, (at[2]! + eye[2]!) / 2]; w.play(2.5); assert.ok(hold.still); w.play(1.5); assert.ok(!hold.still); w.close();
+  const at = w.frame[me]!.p, eye = hold.view.position; w.frame.zed!.p = [(at[0]! + eye[0]!) / 2, 0, (at[2]! + eye[2]!) / 2]; w.play(3.5); assert.ok(hold.still); w.play(1.5); assert.ok(!hold.still); w.close();
 });
 test('a speed that wavers round the limit takes the camera one way once, not back and forth; a fast one is never held', async () => {
   const run = async (speed: (t: number) => number) => { const w = await onAda(), f = films(w); w.put('bo', 150, 'idle'); f.to(0); w.play(1); const hold = (stayOf(w) as { hold: { step(x: { fast?: boolean }): unknown } }).hold, step = hold.step.bind(hold), fast: boolean[] = []; hold.step = (x) => { fast.push(!!x.fast); return step(x); };
