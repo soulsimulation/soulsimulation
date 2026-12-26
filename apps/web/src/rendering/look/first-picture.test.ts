@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { ceramicMaps } from './ceramic/maps.ts';
 import { SkyLight } from './environment/sky-light.ts';
-import { FirstPicture, linkRest, plainly, programThere, type Whole } from './first-picture.ts';
+import { FirstPicture, linkRest, plainly, programsThere, programThere, type Whole } from './first-picture.ts';
 import { GroundDetail } from './ground/detail.ts';
 import { ScenePasses } from './scene-passes.ts';
 import { pageTarget, WorldPost, sceneFinish } from '../WorldLook.ts';
@@ -216,7 +216,7 @@ void test('a small pass with a program drawn with before goes through while the 
   assert.equal(frame(known, true), true, 'known, small'); assert.equal(frame(known, false), false, 'known, large'); assert.equal(frame(fresh, true), false, 'new'); done = true; n = 0; while (!frame(fresh, true) && n < 9) n++; assert.ok(n < 9); assert.equal(seen.held, 0); first.detach();
 });
 
-void test('after the cover a frame begins with four short programs or with one of three\'s own, also when the driver is behind', (t) => {
+void test('after the cover a frame begins with two short programs or with one of three\'s own, also when the driver is behind', (t) => {
   let now = 1000; t.mock.method(performance, 'now', () => now); // a third of a second a turn, as in Little Martians
   for (const short of [true, false]) {
     const { seen, renderer } = canvas(), { camera } = world(), first = new FirstPicture(), gl = renderer.getContext() as unknown as Record<string, unknown>, into = pageTarget(renderer, 8, 8, false), many = new THREE.Scene(); let asked = 0;
@@ -225,8 +225,35 @@ void test('after the cover a frame begins with four short programs or with one o
     for (let i = 0; i < 8; i++) { const m = short ? new THREE.ShaderMaterial() : new THREE.MeshPhongMaterial(); m.defines = { A: i }; many.add(new THREE.Mesh(new THREE.BoxGeometry(), m)); }
     Object.assign(first, { most: 1 }); // as it is when the cover has gone
     let most = 0, before = 0, n = 0, whole = false; for (; !whole && n < 60; n++) { now += 175; seen.drawn = 0; first.frame(); whole = first.whole(() => { renderer.setRenderTarget(into); renderer.render(many, camera); renderer.setRenderTarget(null); }); first.over(); if (seen.drawn) { most = Math.max(most, seen.drawn - before); before = seen.drawn; } }
-    assert.ok(whole); assert.equal(most, short ? 4 : 1); assert.equal(seen.held, 0); first.detach();
+    assert.ok(whole); assert.equal(most, short ? 2 : 1); assert.equal(seen.held, 0); first.detach();
   }
+});
+
+/** A page whose cover has just gone; `put` adds a thing, `frame` draws and says how many draws there were. */
+const uncovered = () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), one = frames(first, renderer, scene, camera); seen.ready = true; begin(first, renderer); for (let i = 0; first.waiting; i++) { assert.ok(i < 9); one(); }
+  const frame = () => { seen.drawn = 0; one(); return seen.drawn; }, put = (material: THREE.Material, instanced = false) => { const o = instanced ? new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 2) : new THREE.Mesh(new THREE.BoxGeometry(), material); o.frustumCulled = false; scene.add(o); return o; };
+  const all = frame(); seen.held = 0; return { seen, renderer, scene, first, frame, put, all };
+};
+void test('after the cover a new thing is left out until its program is there, one new program a frame, and never goes again', () => {
+  const { seen, first, frame, put, all } = uncovered(); seen.ready = false; const kinds = [new THREE.MeshPhongMaterial(), new THREE.MeshToonMaterial(), new THREE.MeshMatcapMaterial()]; for (const m of kinds) put(m);
+  for (let i = 0; i < 5; i++) assert.equal(frame(), all, 'the rest of the picture is there'); assert.equal(seen.held, 0); assert.equal(first.unfinished, true);
+  seen.ready = true; const more: number[] = []; for (let i = 0; i < 12 && (more.at(-1) ?? 0) < 3; i++) more.push(frame() - all); assert.equal(more.at(-1), 3); more.reduce((a, b) => { assert.ok(b >= a && b - a <= 1, more.join()); return b; }, 0);
+  // the same thing in another make: it was seen, so the page waits, as three does
+  seen.ready = false; kinds[0].defines = { OTHER: '' }; kinds[0].needsUpdate = true; assert.equal(frame(), all + 3); assert.equal(seen.held, 1); first.detach();
+});
+void test('what stands in for something seen is never left out: many drawn as one, a merged batch', () => {
+  const { seen, scene, first, frame, put, all } = uncovered(), was = scene.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh; seen.ready = false;
+  was.visible = false; put(was.material as THREE.Material, true); assert.equal(frame(), all, 'nothing is missing'); assert.equal(seen.held, 1);
+  const batch = put(new THREE.MeshPhongMaterial()); batch.userData.standsIn = true; assert.equal(frame(), all + 1); assert.equal(seen.held, 2); first.detach();
+});
+void test('a new thing is left out for three seconds at most; and where no first picture was waited for, nothing is', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now); const { seen, first, frame, put, all } = uncovered(); seen.ready = false; put(new THREE.MeshPhongMaterial()); assert.equal(frame(), all); now += 2900; assert.equal(frame(), all); now += 200; assert.equal(frame(), all + 1); assert.equal(seen.held, 1); first.detach();
+  const bare = canvas(), { scene, camera } = world(), late = new FirstPicture(); late.attach(bare.renderer); frames(late, bare.renderer, scene, camera)(); assert.ok(bare.seen.drawn > 0, 'the look was turned on in the running page'); late.detach();
+});
+void test('the programs of many small passes are asked for three at a time', () => {
+  const { seen, renderer } = canvas(), to = new THREE.WebGLRenderTarget(4, 4), all = Array.from({ length: 7 }, (_, i) => [new THREE.ShaderMaterial({ defines: { A: i } }), to] as const);
+  assert.equal(programsThere(renderer, all), false); assert.equal(programsThere(renderer, all), false); assert.equal(seen.linked, 3); seen.ready = true; assert.equal(programsThere(renderer, all), true); assert.equal(seen.linked, 7); assert.equal(seen.held, 0);
 });
 
 void test('while the look still makes something for the picture the rest gives way, but not what it lays on the ground, and not for ever', async (t) => {
@@ -244,12 +271,13 @@ void test('it is said when something that is kept, or laid on the ground later, 
   seen.ready = false; stones.userData.lookLater = true; scene.add(stones); assert.equal(frame(false), true, 'the stones'); seen.ready = true; assert.ok(settles(false)); assert.equal(frame(false), false); first.detach();
 });
 
-void test('grass that comes into range after the cover has its program already: nobody waits; before its turn came it is waited for, as ever', async () => {
+void test('grass that comes into range after the cover has its program already: nobody waits; before its turn came it is asked for beside the page and appears a little later', async () => {
   for (const early of [false, true]) {
     const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), grass = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ name: 'grass' }), 4); grass.count = 0; grass.frustumCulled = false; scene.add(grass);
     seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; const { linked, held } = seen;
     if (!early) { await linkRest(renderer, scene, camera, () => {}, () => true); assert.equal(seen.linked, linked + 1, 'linked though there is none of it yet'); }
-    seen.ready = false; grass.count = 3; frame(); assert.deepEqual([seen.linked - linked, seen.held - held], [1, early ? 1 : 0]);
+    seen.ready = false; grass.count = 3; frame(); assert.deepEqual([seen.linked - linked, seen.held - held], [1, 0]);
+    seen.ready = true; for (n = 0; n < 9 && !(seen.drawn = 0, frame(), seen.drawn > 4); n++); assert.ok(n < 9, 'and there it is');
   }
 });
 
@@ -298,14 +326,14 @@ void test('the first map from above, drawn in the rough, has every roof the full
   const rough = drawn(1); light.renew(); now.roughly = null; const full = drawn(2); assert.ok(full >= 6, `all six in full: ${full}`); assert.equal(rough, full, 'as many in the rough'); assert.equal(seen.held, 0); light.dispose(); first.detach();
 });
 
-void test('what the look lays on the ground after the cover appears when its program is there, and never goes again', () => {
+void test('a thing of the world, or what the look lays on the ground, appears after the cover when its program is there, and never goes again', () => {
   for (const laid of [false, true]) {
     const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), frame = frames(first, renderer, scene, camera), wear = new THREE.MeshPhongMaterial(), drift = new THREE.Mesh(new THREE.BoxGeometry(), wear), other = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshToonMaterial()); if (laid) quiet(drift, 'drift');
     seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; const { linked, held } = seen; seen.drawn = 0; frame(); const all = seen.drawn;
-    seen.ready = false; scene.add(drift); for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); if (laid) assert.equal(seen.drawn, all, 'the rest of the picture is there'); } assert.deepEqual([seen.linked - linked, seen.held - held], [1, laid ? 0 : 1], 'a thing of the world is waited for');
+    seen.ready = false; scene.add(drift); for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); assert.equal(seen.drawn, all, 'the rest of the picture is there'); } assert.deepEqual([seen.linked - linked, seen.held - held], [1, 0], 'nobody waits');
     seen.ready = true; for (let i = 0; i < 3; i++) { seen.drawn = 0; frame(); } assert.equal(seen.drawn, all + 1, 'there');
     seen.ready = false; wear.defines = { A: 1 }; wear.needsUpdate = true; seen.drawn = 0; frame(); assert.equal(seen.drawn, all + 1, 'a new program for it later: waited for, it does not blink');
-    const was = seen.held; scene.add(other); frame(); assert.equal(seen.held, was + 1, 'a thing of the world is waited for, as ever'); first.detach();
+    const was = seen.held; scene.add(other); frame(); assert.equal(seen.held, was, 'nor for the next one'); first.detach();
   }
 });
 
