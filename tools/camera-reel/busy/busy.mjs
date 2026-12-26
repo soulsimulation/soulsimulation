@@ -1,4 +1,4 @@
-// busy/busy.mjs — one recording of a busy world to judge Broadcast by (#10942): a local Eden with scripted minds, the
+// busy/busy.mjs — one recording of a busy world to judge the camera by (#10942): a local Eden with scripted minds, the
 // timetable's Souls as released clients, the timetable played, everything stopped, one folder left.
 //
 //   node tools/camera-reel/busy/busy.mjs <timetable> --out <folder> [--souls 4] [--minutes 3] [--work <folder>]
@@ -68,7 +68,7 @@ export async function record({ timetable, file, out, work = null, souls, minutes
     await sleep(p.length * 1000 - (Date.now() - t0));
     const fromUs = t0 * 1000, toUs = (t0 + p.length * 1000) * 1000;
     writeFileSync(join(out, 'cast.json'), JSON.stringify({ format: 'busy-cast/1', from_us: fromUs, to_us: toUs, yours_note: 'yours: the viewer\'s own Souls', souls: p.cast.map((c) => ({ name: c.name, body: bodies[c.name]?.replace(/-(\d+)$/, '.$1'), yours: c.yours, ...(c.joins ? { joined: c.joins } : {}) })) }, null, 1) + '\n');
-    writeFileSync(join(out, 'played.json'), JSON.stringify({ timetable: relative(HERE, file), souls: p.cast.length, minutes: p.length / 60, engine: process.env.V2_BIN ? 'prebuilt' : 'built here', asked: played.asked, refused: played.refused }, null, 1) + '\n');
+    writeFileSync(join(out, 'played.json'), JSON.stringify({ timetable: relative(HERE, file), souls: p.cast.length, minutes: p.length / 60, engine: process.env.V2_BIN ? 'prebuilt' : 'built here', asked: played.asked, refused: played.refused, unheard: played.unheard }, null, 1) + '\n');
     writeFileSync(join(out, 'names.json'), JSON.stringify(Object.fromEntries(facts.things.filter((t) => t.name).map((t) => [t.id, t.name]))) + '\n');
     // a still world writes no minute: two of them wave until the last one is written
     const wave = setInterval(() => { for (const c of p.cast.slice(0, 2)) seats[c.name].cli('act', 'wave', 'for=3s').catch(() => {}); }, 15_000);

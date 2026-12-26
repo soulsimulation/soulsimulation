@@ -12,12 +12,12 @@ export function refusal(a) {
 }
 
 /**
- * play({plan, seats, now, log}) → {asked, refused}. `seats[name].cli(...words)` is one client command; `now()` the
+ * play({plan, seats, now, log}) → {asked, refused, unheard}. `seats[name].cli(...words)` is one client command; `now()` the
  * seconds since the timetable began. Every Soul has one lane: a scene begins for it when its time has come and the one
  * before has let it go.
  */
 export async function play({ plan, seats, now, log = () => {}, pause = sleep }) {
-  const refused = [], asked = {}, ids = new Map(), lanes = new Map(plan.cast.map((c) => [c.name, Promise.resolve()]));
+  const refused = [], unheard = [], asked = {}, ids = new Map(), lanes = new Map(plan.cast.map((c) => [c.name, Promise.resolve()]));
   const until = (t) => pause((t - now()) * 1000);
   const mind = (name, scene) => {
     const say = async (...words) => {
@@ -62,14 +62,19 @@ export async function play({ plan, seats, now, log = () => {}, pause = sleep }) 
     return { name, say, till, words, idOf, walk };
   };
 
-  /** Lines said in turn from now on, each by its Soul when it is there, spread over the scene. */
+  /** Lines said in turn from now on, each by its Soul when it is there, spread over the scene. In a talk (`aloud to`)
+   *  each names whom it is for: who spoke last, else who speaks next, of those who are there. */
   const lines = async (scene, minds, here, end) => {
     const every = Math.max(6, scene.every ?? 12);
     let i = 0;
     for (const [n, text] of scene.lines ?? []) {
       while (!here.has(n) && now() < end - 6) await pause(1000);
       if (now() > end - 4) break;
-      if (here.has(n)) await minds[n].say('say', text);
+      const others = (scene.lines ?? []).map(([o]) => o), last = others.slice(0, i).findLast((o) => o !== n && here.has(o)) ?? others.slice(i + 1).find((o) => o !== n && here.has(o));
+      if (here.has(n)) {
+        const to = /^(sit|talk)$/.test(scene.play) ? last : undefined, r = await minds[n].say('say', text, ...(to ? ['--to', to] : []));
+        if (to && r.a?.heard === false) unheard.push({ who: n, scene: scene.id, at: Math.round(now()), to, words: text });
+      }
       await pause((every + ((i++ * 7) % 5) - 2) * 1000);
     }
   };
@@ -200,5 +205,5 @@ export async function play({ plan, seats, now, log = () => {}, pause = sleep }) 
     for (const x of s.souls) lanes.set(x.name, done);
   }
   await Promise.all(lanes.values());
-  return { asked, refused };
+  return { asked, refused, unheard };
 }

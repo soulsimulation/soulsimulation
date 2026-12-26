@@ -41,7 +41,7 @@ export function factsOfEntry(e, links) {
     else if (name === 'activity-ended' || name === 'activity-expired' || name === 'offer-lapsed' || name === 'offer-declined') put(name.replace('activity-', ''), { activity: id(f.get(1)) ?? node, how: text(f.get(2)) });
     else if (name === 'form-started') put('act-began', { body: id(f.get(2)), thing: node });
     else if (name === 'act-ended') put('act', { body: id(f.get(1)), how: text(f.get(2)), act: text(f.get(12))?.replace(/^.*:/, '') ?? null, thing: id(f.get(13)) });
-    else if (name === 'form-move') { const m = f.get(3); if (isMap(m) && !m.get(10) && /rise$|step_out|alight/.test(text(m.get(2)) ?? '')) put('rose', { body: id(f.get(2)) }); }
+    else if (name === 'form-move') { const m = f.get(3); put('moves', { body: id(f.get(2)) }); if (isMap(m) && !m.get(10) && /rise$|step_out|alight/.test(text(m.get(2)) ?? '')) put('rose', { body: id(f.get(2)) }); }
     else if (name === 'move-started') put('walk', { body: id(f.get(1)) });
     else if (name === 'move-ended') put('walked', { body: id(f.get(1)), how: text(f.get(2)) });
     else if (name === 'said') put('said', { body: node, seconds: num(f.get(4)) / 1e6, to: id(f.get(5)) });
@@ -89,7 +89,7 @@ export function whereabouts(places) {
 const apart = (a, b) => (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : Infinity);
 /** Acts after which a Soul stays where the act put it until it gets up. */
 const STAYS = new Set(['sit', 'ride', 'board', 'play', 'lie', 'sleep', 'sail', 'drive', 'play_white', 'play_black']);
-const TALK_GAP = 25e6, EARSHOT = 7;
+const TALK_GAP = 25e6, EARSHOT = 5; // the world's own: ordinary talk carries 5 m (v2/crates/sim/src/speech)
 
 /** The facts as happenings, in µs: `{kind, what, who, most, at [x, z], from, to, ended, …}`, in the order they began. */
 export function happenings(facts, { fromUs, toUs, where = () => null }) {
@@ -99,10 +99,11 @@ export function happenings(facts, { fromUs, toUs, where = () => null }) {
   const group = (a, at) => { let g = groups.get(a); if (!g) groups.set(a, g = { activity: a, what: null, offered: at, started: null, members: [], asked: new Set(), by: null, lifted: null, over: null, how: null }); return g; };
   for (const f of facts) {
     if (f.t === 'act-began') { rise(f.body, f.at); acts.set(f.body, { from: f.at, thing: f.thing }); }
+    if (f.t === 'moves' && acts.has(f.body)) acts.get(f.body).begun ??= f.at;
     if (f.t === 'act') {
       const a = acts.get(f.body); acts.delete(f.body);
       if (!f.act) continue;
-      const h = add({ kind: 'act', what: f.act, who: [f.body], most: 1, thing: f.thing, from: a?.from ?? f.at, to: f.at, ended: f.how });
+      const h = add({ kind: 'act', what: f.act, who: [f.body], most: 1, thing: f.thing, from: a?.from ?? f.at, begun: a?.begun ?? null, to: f.at, ended: f.how });
       if (STAYS.has(f.act) && f.how === 'done') { rise(f.body, f.at); stays.set(f.body, add({ kind: 'stay', what: f.act, who: [f.body], most: 1, thing: f.thing, from: f.at, to: toUs, ended: 'still there at the end' })); h.led = true; }
     }
     if (f.t === 'rose') rise(f.body, f.at);
@@ -117,12 +118,12 @@ export function happenings(facts, { fromUs, toUs, where = () => null }) {
     if (f.t === 'grips') { const g = group(f.activity, f.at); g.load ??= f.load; g.what ??= 'carry'; if (g.lifted === null && f.holds.length) g.lifted = f.at; if (f.holds.length) g.held = f.at; }
     if (f.t === 'said') {
       const here = where(f.body, f.at), end = f.at + f.seconds * 1e6;
-      let t = talks.findLast((x) => f.at - x.to < TALK_GAP && (x.speakers.has(f.body) || apart(x.here, here) < EARSHOT));
-      if (!t) talks.push(t = { from: f.at, to: end, speakers: new Set(), lines: [] });
-      t.speakers.add(f.body); t.here = here ?? t.here; t.to = Math.max(t.to, end); t.lines.push({ who: f.body, at: f.at, seconds: f.seconds });
+      let t = talks.findLast((x) => f.at - x.to < TALK_GAP && (x.speakers.has(f.body) || x.speakers.has(f.to) || x.named.has(f.body) || apart(x.here, here) < EARSHOT));
+      if (!t) talks.push(t = { from: f.at, to: end, speakers: new Set(), named: new Set(), lines: [] });
+      t.speakers.add(f.body); t.here = here ?? t.here; t.to = Math.max(t.to, end); if (f.to) t.named.add(f.to); t.lines.push({ who: f.body, to: f.to, at: f.at, seconds: f.seconds });
     }
   }
-  for (const [body, a] of acts) add({ kind: 'act', what: 'unfinished', who: [body], most: 1, thing: a.thing, from: a.from, to: toUs, ended: 'still going at the end' });
+  for (const [body, a] of acts) add({ kind: 'act', what: 'unfinished', who: [body], most: 1, thing: a.thing, from: a.from, begun: a.begun ?? null, to: toUs, ended: 'still going at the end' });
   for (const [body, from] of walks) add({ kind: 'walk', what: 'walk', who: [body], most: 1, from, to: toUs, ended: 'still going at the end', ends: [where(body, from), where(body, toUs)] });
   for (const g of groups.values()) {
     if (!g.members.length && g.started === null) continue;
@@ -161,12 +162,16 @@ export function judge(scene, all, bodyOf, t0) {
   const from = t0 + (scene.from - 3) * 1e6, to = t0 + (scene.to + 25) * 1e6, who = new Set(scene.who.map(bodyOf));
   const mine = all.filter((h) => h.to > from && h.from < to && h.who.some((b) => who.has(b))), least = scene.least;
   const yes = (n, how) => ({ happened: n >= least, how: `${how}: ${n} of ${scene.who.length} (${least} wanted)`, seen: n });
-  if (scene.play === 'sit') return yes(atOnce(mine.filter((h) => h.kind === 'stay'), from, to), 'seated at one time');
+  if (scene.play === 'sit') {
+    const seated = yes(atOnce(mine.filter((h) => h.kind === 'stay'), from, to), 'seated at one time'), speakers = new Set((scene.lines ?? []).map(([n]) => n)).size;
+    const spoke = Math.max(0, ...mine.filter((h) => h.kind === 'talk').map((h) => h.who.filter((b) => who.has(b)).length));
+    return speakers < 2 ? seated : { ...seated, happened: seated.happened && spoke > 1, how: `${seated.how}; ${spoke} of ${speakers} in one talk` };
+  }
   if (scene.play === 'ride') return yes(new Set(mine.filter((h) => h.kind === 'stay').flatMap((h) => h.who)).size, 'aboard');
   if (scene.play === 'talk') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'talk').map((h) => h.who.filter((b) => who.has(b)).length)), 'spoke in one talk');
   if (scene.play === 'together') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'activity' && h.what === scene.activity).map((h) => atOnce(h.members.filter((m) => who.has(m.body)).map((m) => ({ from: m.joined, to: m.left ?? h.to })), from, to))), `in ${scene.activity} at one time`);
   if (scene.play === 'carry') { const c = mine.filter((h) => h.kind === 'carry' && h.moved >= 2); return yes(Math.max(0, ...c.map((h) => h.most)), 'carried it 2 m or more'); }
-  if (scene.play === 'solo') { const verbs = new Set(scene.acts.map((a) => /^[a-z_]+/.exec(a)?.[0])); return yes(mine.some((h) => (h.kind === 'act' || h.kind === 'stay') && (verbs.has(h.what) || h.what === 'unfinished') && (h.ended === 'done' || h.to - h.from > 15e6)) ? 1 : 0, 'did it'); }
+  if (scene.play === 'solo') { const verbs = new Set(scene.acts.map((a) => /^[a-z_]+/.exec(a)?.[0])); return yes(mine.some((h) => (h.kind === 'act' || h.kind === 'stay') && (verbs.has(h.what) || h.what === 'unfinished') && (h.ended === 'done' || (h.kind === 'stay' ? h.to - h.from : h.begun ? h.to - h.begun : 0) > 15e6)) ? 1 : 0, 'did it'); }
   if (scene.play === 'move') return yes([...who].filter((b) => mine.filter((h) => h.kind === 'walk' && h.who[0] === b).reduce((s, h) => s + Math.min(1e4, apart(...h.ends)), 0) > 15).length, 'went 15 m or more');
   return { happened: false, how: 'no such play', seen: 0 };
 }
@@ -180,11 +185,11 @@ export async function readHappened({ history, fromUs, toUs, cast, names = new Ma
   const all = happenings(facts, { fromUs, toUs, where }), name = new Map(cast.map((c) => [c.body, c.name])), s = (us) => r1((us - fromUs) / 1e6);
   const thing = new Map(nodes.map((n) => [n.id, names.get(n.origin) ?? n.placeName ?? wordOf(n.kind)]));
   const who = (b) => name.get(b) ?? b;
-  const rows = all.map((h, i) => ({ id: i + 1, kind: h.kind, what: h.what, who: h.who.map(who), how_many: h.most, where: h.at ? h.at.map(r1) : null, from: s(h.from), to: s(h.to), ended: h.ended,
+  const rows = all.map((h, i) => ({ id: i + 1, kind: h.kind, what: h.what, who: h.who.map(who), how_many: h.most, where: h.at ? h.at.map(r1) : null, from: s(h.from), ...(h.kind === 'act' ? { begun: h.begun === null ? null : s(h.begun) } : {}), to: s(h.to), ended: h.ended,
     ...(h.thing ? { thing: thing.get(h.thing) ?? h.thing, thing_id: h.thing } : {}), ...(h.load ? { load: thing.get(h.load) ?? h.load, moved_m: r1(h.moved) } : {}),
     ...(h.ends ? { went: h.ends.map((p) => p && p.map(r1)) } : {}), ...(h.by ? { asked_by: who(h.by), asked: h.asked.map(who), offered: s(h.offered) } : {}),
     ...(h.members ? { members: h.members.map((m) => ({ who: who(m.body), joined: s(m.joined), left: m.left === null ? null : s(m.left) })) } : {}),
-    ...(h.lines ? { lines: h.lines.map((l) => ({ who: who(l.who), at: s(l.at), seconds: r1(l.seconds) })) } : {}) }));
+    ...(h.lines ? { lines: h.lines.map((l) => ({ who: who(l.who), ...(l.to ? { to: who(l.to) } : {}), at: s(l.at), seconds: r1(l.seconds) })) } : {}) }));
   return { rows, all, where };
 }
 
@@ -196,20 +201,20 @@ export async function report(dir, { timetable = null, log = () => {} } = {}) {
   writeFileSync(join(dir, 'happened.json'), JSON.stringify({ format: 'busy-happened/1', read_from: 'the world\'s own public history', from_us: cast.from_us, to_us: cast.to_us, happened: rows, refused_note: 'steps the world or the client refused, with their words; none of them happened', refused: played.refused }, null, 1) + '\n');
   if (!timetable) return { rows };
   const bodyOf = (n) => cast.souls.find((c) => c.name === n)?.body, judged = timetable.scenes.map((x) => ({ scene: x.id, play: x.play, from: x.from, to: x.to, ...judge(x, all, bodyOf, cast.from_us) }));
-  const doing = all.filter((h) => !['walk', 'stay', 'invitation'].includes(h.kind)), at = (g) => ({ seconds: r1(g.seconds), from: r1((g.from - cast.from_us) / 1e6) });
+  const doing = all.filter((h) => !['walk', 'stay', 'invitation'].includes(h.kind) && !(h.kind === 'act' && h.begun === null && h.ended !== 'done')).map((h) => (h.begun ? { ...h, from: h.begun } : h)), at = (g) => ({ seconds: r1(g.seconds), from: r1((g.from - cast.from_us) / 1e6) });
   const numbers = { planned: judged.length, happened: judged.filter((j) => j.happened).length, share: r1((100 * judged.filter((j) => j.happened).length) / Math.max(1, judged.length)), refused: played.refused.length, longest_quiet: at(longestGap(doing, cast.from_us, cast.to_us)), longest_still: at(longestGap([...doing, ...all.filter((h) => h.kind === 'walk')], cast.from_us, cast.to_us)), kinds: all.reduce((o, h) => ({ ...o, [`${h.kind} ${h.what}`]: (o[`${h.kind} ${h.what}`] ?? 0) + 1 }), {}), scenes: judged };
   writeFileSync(join(dir, 'numbers.json'), JSON.stringify(numbers, null, 1) + '\n');
   log(`${numbers.happened} of ${numbers.planned} planned scenes happened (${numbers.share} %), ${numbers.refused} refusals, longest quiet ${numbers.longest_quiet.seconds} s`);
-  for (const line of corrections(judged, played.refused)) log(line);
+  for (const line of corrections(judged, played.refused, played.unheard)) log(line);
   return { rows, numbers };
 }
 
 /** What a correction round reads: each planned scene that did not happen, and every refusal by scene with the words it
  *  was given, the same one once with how often. */
-export function corrections(judged, refused) {
+export function corrections(judged, refused, unheard = []) {
   const missed = judged.filter((j) => !j.happened).map((j) => `did not happen: ${j.scene} (${j.play}), ${j.how}`), by = new Map();
   for (const r of refused) { const k = `${r.scene}: ${r.asked.split(' ').slice(0, 3).join(' ')}: ${r.reason}: ${r.detail}`, o = by.get(k) ?? { n: 0, who: new Set() }; o.n++; o.who.add(r.who); by.set(k, o); }
-  return [...missed, ...[...by].map(([k, o]) => `refused ${o.n} times (${[...o.who].join(', ')}): ${k}`)];
+  return [...missed, ...[...by].map(([k, o]) => `refused ${o.n} times (${[...o.who].join(', ')}): ${k}`), ...unheard.map((u) => `not heard: ${u.scene}: ${u.who} to ${u.to} at ${u.at} s`)];
 }
 
 if (isMain(import.meta.url)) {

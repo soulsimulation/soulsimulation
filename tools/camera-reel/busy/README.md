@@ -17,7 +17,8 @@ are the viewer's own, the time's zero), `happened.json`, `numbers.json`, `played
 
 **`happened.json` is read from the world's history, never from the timetable** (`happened.mjs`): who, what kind, where,
 from when to when, how it ended, how many. A step that was refused is not in it; `refused` lists those with their words.
-`numbers.json` holds the planned scenes beside it: how many truly happened, and the longest quiet.
+An act has `from` (asked, its walk included) and `begun` (its first move at the thing). A talk is
+lines said to one of its speakers or within the 5 m the world lets talk carry. `numbers.json` holds the planned scenes beside it: how many truly happened, and the longest quiet.
 
 ## A timetable
 
@@ -27,7 +28,7 @@ Data in `timetables/<name>.json`; `--check` and the tests read every one. `cast`
 
 | `play` | What the Souls do | Fields |
 |---|---|---|
-| `sit` | each to its seat, talk, up again | `seats` (things by name, one a Soul; the same bench twice for two) |
+| `sit` | each to its seat, talk (seat them under 4 m apart), up again | `seats` (things by name, one a Soul; the same bench twice for two) |
 | `talk` | stand about a point and talk | `at`, `lines` |
 | `together` | the first invites, the others accept | `activity` (as `together kinds` names it), `at`, `joinAt` (when each comes: it grows), `short` (it ends by itself) |
 | `carry` | a crew lifts a load and sets it down elsewhere | `load`, `bring`, `then` |

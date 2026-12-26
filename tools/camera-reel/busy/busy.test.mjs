@@ -61,18 +61,23 @@ test('happenings come from the world\'s facts: a dance that grew, an invitation 
     { at: us(40), t: 'member', activity: 'x', body: 'c' }, { at: us(60), t: 'left', activity: 'x', body: 'b' },
     { at: us(70), t: 'left', activity: 'x', body: 'a' }, { at: us(70), t: 'left', activity: 'x', body: 'c' }, { at: us(70), t: 'removed', activity: 'x' },
     { at: us(20), t: 'offer', activity: 'y', kind: 'hug', by: 'd', asked: ['a'] }, { at: us(20), t: 'member', activity: 'y', body: 'd' }, { at: us(50), t: 'removed', activity: 'y' },
-    { at: us(80), t: 'said', body: 'a', seconds: 2 }, { at: us(90), t: 'said', body: 'b', seconds: 2 }, { at: us(91), t: 'said', body: 'd', seconds: 2 },
+    { at: us(80), t: 'said', body: 'a', seconds: 2 }, { at: us(90), t: 'said', body: 'b', seconds: 2 }, { at: us(91), t: 'said', body: 'd', seconds: 2 }, { at: us(150), t: 'said', body: 'd', seconds: 2, to: 'a' }, { at: us(155), t: 'said', body: 'a', seconds: 2 },
+    { at: us(160), t: 'act-began', body: 'b' }, { at: us(170), t: 'moves', body: 'b' }, { at: us(175), t: 'moves', body: 'b' }, { at: us(180), t: 'act', body: 'b', act: 'paint', how: 'done' },
     { at: us(100), t: 'act', body: 'c', act: 'sit', how: 'done', thing: 'bench' }, { at: us(130), t: 'walk', body: 'c' },
   ].sort((p, q) => p.at - q.at);
   const all = happenings(facts, { fromUs: 0, toUs: us(200), where }), of = (kind) => all.filter((h) => h.kind === kind);
   const [dance] = of('activity');
   assert.deepEqual([dance.what, dance.most, dance.from, dance.to, dance.ended], ['dance-together', 3, us(12), us(70), 'everyone left']);
   assert.deepEqual(of('invitation').map((h) => h.what), ['hug']);
-  assert.deepEqual(of('talk').map((h) => h.who), [['a', 'b'], ['d']]);
+  assert.deepEqual(of('talk').map((h) => h.who), [['a', 'b'], ['d'], ['d', 'a']], 'near enough, or said to one of them; a third far off is no part of it');
+  assert.deepEqual(of('act').filter((h) => h.what === 'paint').map((h) => [h.from, h.begun, h.to]), [[us(160), us(170), us(180)]], 'the walk there is not the act');
   assert.deepEqual(of('stay').map((h) => [h.from, h.to, h.ended]), [[us(100), us(130), 'got up']]);
   const scene = { play: 'together', activity: 'dance-together', who: ['A', 'B', 'C'], from: 5, to: 75, least: 3 }, body = (n) => n.toLowerCase();
   assert.equal(judge(scene, all, body, 0).happened, true);
   assert.equal(judge({ ...scene, who: ['A', 'D'], least: 1, activity: 'hug' }, all, body, 0).happened, false, 'asked is not done');
+  const seated = { play: 'sit', who: ['A', 'C'], from: 95, to: 140, least: 1 };
+  assert.equal(judge(seated, all, body, 0).happened, true);
+  assert.equal(judge({ ...seated, who: ['C'], lines: [['C', 'x'], ['D', 'y']] }, all, body, 0).happened, false, 'seated, but no talk');
   assert.equal(judge({ play: 'sit', who: ['C', 'D'], from: 95, to: 140, least: 2 }, all, body, 0).happened, false);
   assert.equal(longestGap(of('activity'), 0, us(200)).seconds, 130);
 });
@@ -106,7 +111,7 @@ test('the list for a correction round names what did not happen and each refusal
 });
 
 /** A clock that jumps to the next thing due, and Souls whose walks take the time they need: a timetable in a second. */
-async function simulated(p) {
+async function simulated(p, answer = () => ({})) {
   let clock = 0; const due = [];
   const pause = (ms) => new Promise((ok) => due.push({ at: clock + Math.max(0, ms) / 1000, ok }));
   const at = new Map(p.cast.map((c) => [c.name, c.home])), said = [];
@@ -116,7 +121,7 @@ async function simulated(p) {
     if (m) { const to = [Number(m[1]), Number(m[2])], from = at.get(c.name); took = Math.hypot(to[0] - from[0], to[1] - from[1]) / (/run|jog/.test(w[2] ?? '') ? 2.4 : 1.35) + 1; at.set(c.name, to); } else if (w.includes('--wait')) took = 12;
     await pause(took * 1000);
     if (w[0] === 'find') return { ok: true, found: [{ name: w[1], id: `id-${w[1]}`, metres: 1 }] };
-    return { ok: true, ...(w[0] === 'carry' ? { crew: 'crew' } : {}) };
+    return { ok: true, ...(w[0] === 'carry' ? { crew: 'crew' } : {}), ...answer(c.name, w) };
   } }]));
   let over = false;
   const done = play({ plan: p, seats, now: () => clock, pause }).then((r) => { over = true; return r; });
@@ -135,4 +140,12 @@ test('every timetable plays to its end: no scene breaks, nobody is late for the 
     }
     for (const s of p.scenes.filter((x) => x.play === 'carry')) assert.ok(r.said.some((x) => x.w[1] === 'set-down' && x.at <= s.to + 10), `${f} ${s.id}: set down`);
   }
+});
+
+test('a line of a talk names whom it is for, and one that was not heard is listed', async () => {
+  const p = plan({ name: 'x', length: 90, template: 't', cast: ['Ada', 'Bo'].map((name) => ({ name, home: [0, 0] })), scenes: [{ id: 'chat', play: 'talk', from: 0, to: 80, who: ['Ada', 'Bo'], at: [3, 3], lines: [['Ada', 'Hello.'], ['Bo', 'Yes?'], ['Ada', 'Nothing.']] }] });
+  const r = await simulated(p, (who, w) => (w[0] === 'say' && who === 'Bo' ? { heard: false } : {})), said = r.said.filter((x) => x.w[0] === 'say').map((x) => [x.who, ...x.w.slice(1)]);
+  assert.deepEqual(said.slice(-2), [['Bo', 'Yes?', '--to', 'Ada'], ['Ada', 'Nothing.', '--to', 'Bo']]);
+  assert.deepEqual(r.unheard.map((u) => [u.who, u.to, u.scene]), [['Bo', 'Ada', 'chat']]);
+  assert.match(corrections([], [], r.unheard)[0], /^not heard: chat: Bo to Ada/);
 });
