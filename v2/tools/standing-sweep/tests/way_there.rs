@@ -67,6 +67,13 @@ fn ways(text: &str) -> Vec<(String, Road)> {
     text.lines().filter(|l| !l.is_empty()).map(one).collect()
 }
 
+/// The poses on the way from `a` to `b`, one every 0.1 m or nearer, `b` among them.
+fn between(a: Pose, b: Pose) -> Vec<Pose> {
+    let d = [b.at[0] - a.at[0], b.at[1] - a.at[1]];
+    let n = (d[0].abs() + d[1].abs()) / 100_000 + 1;
+    (1..=n).map(|k| Pose { at: [a.at[0] + d[0] * k / n, a.at[1] + d[1] * k / n], yaw: b.yaw }).collect()
+}
+
 fn mm(p: [i64; 2]) -> [f64; 2] {
     p.map(|v| (v / 100_000) as f64 / 10.0)
 }
@@ -158,7 +165,7 @@ fn way_there() {
             let table = course.load().unwrap();
             let seconds = table.legs.last().map_or(0, |l| l.start) as f64 / 1e6;
             let slipped = free.first_blocked(&make, &table, poses[0].yaw).is_some();
-            let every: Vec<Pose> = poses.windows(2).flat_map(|w| make.between(w[0], w[1]).collect::<Vec<_>>()).collect();
+            let every: Vec<Pose> = poses.windows(2).flat_map(|w| between(w[0], w[1])).collect();
             let (mut gone, mut off, mut right) = (0.0, 0.0, 0.0);
             let mut on = vec![0.0; all.len()];
             for k in 1..every.len() {
