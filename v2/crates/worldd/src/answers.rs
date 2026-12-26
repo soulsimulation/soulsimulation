@@ -18214,14 +18214,14 @@ mod tests {
         let mut persisted = batch(boot.clone(), boot.clone(), boot.clone());
         persisted.ops = vec![place(1, live.clone(), Ref::Node(root), Some(1))];
         assert_eq!(extra(&persisted), 1);
-        for n in 2..edit::OPS_MOST as u64 {
+        for n in 2..edit::OPS_WITH_PARTS_MOST as u64 {
             persisted
                 .ops
                 .push(place(n, live.clone(), Ref::Node(root), Some(n)));
         }
         assert_eq!(extra(&persisted), 1);
         persisted.ops.push(place(
-            edit::OPS_MOST as u64,
+            edit::OPS_WITH_PARTS_MOST as u64,
             live.clone(),
             Ref::Node(root),
             Some(1),
