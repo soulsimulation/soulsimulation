@@ -88,7 +88,8 @@ v2 adapter turns the engine's public stream into that frame's input.
    Where a hand steers or pulls something round (a wheel's rim, a handlebar, an oar), `round-thing.ts` reads from the shape
    the entry draws which way it runs there and how thick it is, and `hand-round.ts` lays the hand across it and closes the
    fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
-   thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's.
+   thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's. So is the lean of whoever
+   sits too far from it to reach (a bicycle's bar): from the hips, as far as both hands need, 40 degrees at most.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.

@@ -43,10 +43,10 @@ const off = (p: THREE.Vector3, on: Round) => { const d = p.clone().sub(new THREE
 
 test('#11076: a driver of any body and size has both hands closed round what it steers by, and no wrist is bent too far', async (t) => {
   setHumanGround(() => 0);
-  try { for (const [name, height] of [['casual', 1.45], ['casual', 1.75], ['punk', 2], ['woman', 1.75], ['woman', 1.45]] as const) for (const [kind, slot] of [['open_car', 'driver'], ['open_bus', 'seat_4']] as const) {
-    const e = await entry(kind), seat = e.slots[slot].at_mm as P3, at = e.points.wheel.at_mm as P3, foot = seat[1] - 420;
+  try { for (const [name, height] of [['casual', 1.45], ['casual', 1.75], ['punk', 2], ['woman', 1.75], ['woman', 1.45]] as const) for (const [kind, slot, point, high] of [['open_car', 'driver', 'wheel', .42], ['open_bus', 'seat_4', 'wheel', .42], ['bicycle', 'saddle', 'handlebar', .85]] as const) {
+    const e = await entry(kind), seat = e.slots[slot].at_mm as P3, at = e.points[point].at_mm as P3, foot = seat[1] - high * 1000;
     const hold = ([1, -1] as const).map((s): Round => { const r = roundAt(e.looks.shape.shapes, [at[0] + s * STEERING_HANDS * 500, at[1], at[2]])!; return { at: [(r.at[0] - seat[0]) / 1000, (r.at[1] - foot) / 1000, (r.at[2] - seat[2]) / 1000], along: r.along, r: r.r / 1000 }; });
-    const driver = (k: number): SampledHuman => ({ id: 'driver', p: [0, 0, 0], yaw: Math.PI / 2, walk: 0, walkDist: 0, activity: 'sit', baseActivity: 'sit', seatHeight: .42, activityAge: 9, hands: { left: hold[0].at, right: hold[1].at }, rounds: { left: hold[0], right: hold[1] }, carryWeight: k });
+    const driver = (k: number): SampledHuman => ({ id: 'driver', p: [0, 0, 0], yaw: Math.PI / 2, walk: 0, walkDist: 0, activity: 'sit', baseActivity: 'sit', seatHeight: high, activityAge: 9, hands: { left: hold[0].at, right: hold[1].at }, rounds: { left: hold[0], right: hold[1] }, carryWeight: k });
     const views = new HumanViews(); views.setTemplates([await template(name, height)]);
     try {
       let was: THREE.Vector3[] | null = null, step = 0;
@@ -56,6 +56,13 @@ test('#11076: a driver of any body and size has both hands closed round what it 
       }
       assert.ok(step < .06, `${name}, ${height}, ${kind}: a hand jumps ${step} m in a frame`);
       const root = views.bodyObject('driver')!; root.updateMatrixWorld(true);
+      // who has to lean for it (a bicycle's bar) leans from the hips: the legs stay, and the head looks ahead
+      const lone = new HumanViews(); lone.setTemplates([await template(name, height)]); lone.setFrame([{ ...driver(1), hands: undefined, rounds: undefined }], 11); lone.render(1); const up = lone.bodyObject('driver')!; up.updateMatrixWorld(true);
+      const turnedBy = (n: string) => root.getObjectByName(n)!.getWorldQuaternion(new THREE.Quaternion()).angleTo(up.getObjectByName(n)!.getWorldQuaternion(new THREE.Quaternion()));
+      t.diagnostic(`${name}, ${height} m, ${kind}: leans ${(turnedBy('Torso') * 180 / Math.PI).toFixed(0)} degrees, the head ${(turnedBy('Head') * 180 / Math.PI).toFixed(0)}`);
+      assert.ok(turnedBy('Torso') < .7, `leans ${turnedBy('Torso')}`); assert.ok(turnedBy('Head') < .25, `the head is turned ${turnedBy('Head')}`); if (kind !== 'bicycle') assert.ok(turnedBy('Torso') < .15, 'a wheel within reach bends nobody');
+      for (const n of ['UpperLegL', 'UpperLegR', 'FootL', 'FootR']) assert.ok(P(root.getObjectByName(n)!).distanceTo(P(up.getObjectByName(n)!)) < .002, `${n} stays`);
+      lone.clear();
       for (const [i, side] of (['L', 'R'] as const).entries()) {
         const o = (n: string) => root.getObjectByName(n + side)!, wrist = P(o('Wrist')), knuckle = P(o('Middle2')), palm = wrist.clone().lerp(knuckle, .5), on = hold[i];
         const bend = knuckle.clone().sub(wrist).angleTo(wrist.clone().sub(P(o('LowerArm')))) * 180 / Math.PI;
