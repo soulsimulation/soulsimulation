@@ -47,7 +47,7 @@ jobs:
           npm ci --prefix v2/web --no-audit --no-fund
           (cd v2/web && V2_REPLICA_PKG="$P" npx vite build --logLevel warn)
       - run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-client --dir "$RUNNER_TEMP/got"; if [ -d "$RUNNER_TEMP/got/client" ]; then mv "$RUNNER_TEMP/got/client" "$RUNNER_TEMP/client"; else mv "$RUNNER_TEMP/got" "$RUNNER_TEMP/client"; fi; ls "$RUNNER_TEMP/client"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-client --dir "$RUNNER_TEMP/got"; if [ -d "$RUNNER_TEMP/got/client/client" ]; then mv "$RUNNER_TEMP/got/client" "$RUNNER_TEMP/client"; else mv "$RUNNER_TEMP/got" "$RUNNER_TEMP/client"; fi; cat "$RUNNER_TEMP/client/release.json"
       - name: Someone talks while the client starts again
         timeout-minutes: 30
         run: |
