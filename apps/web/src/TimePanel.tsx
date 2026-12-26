@@ -12,8 +12,9 @@ import { MomentLinkButton } from './MomentLinkButton.tsx';
 const MIN = 60_000_000;
 /** Steps pressed quickly add up and are read as one, this long after the last, ms. */
 const STEPS_MS = 250;
-/** A moment the handle rests on, or steps have come to, this long is read ahead, ms. */
-const REST_MS = 60;
+/** A moment the handle rests on, or steps have come to, this long is read ahead, ms: a minute is about 1.8 MB, and a slow
+ *  finger rests often. */
+const REST_MS = 150;
 const Icon = ({ d }: { d: string }) => <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d={d} fill="currentColor" /></svg>;
 const PLAY = 'M4 2.5v11l9-5.5z', PAUSE = 'M4 2.5h3v11H4zM9 2.5h3v11H9z', LAST = 'M3 3h2v10H3zM13 3v10L6 8z', NEXT = 'M11 3h2v10h-2zM3 3v10l7-5z';
 
@@ -122,7 +123,7 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
     <span className="time-panel-day" role="status">{note || [day, ago, looking ? 'finding it…' : loading || wanted !== null ? 'loading…' : was && `shown ${was}`].filter(Boolean).join(' · ')}</span>
     {history && <>
       <div ref={track} className="time-line" role="slider" tabIndex={0} aria-label="When: the world's past up to now" aria-valuemin={Math.round(span.from / 1e6)} aria-valuemax={Math.round(span.to / 1e6)} aria-valuenow={Math.round(Math.max(span.from, Math.min(span.to, at)) / 1e6)} aria-valuetext={live ? 'Live' : `${clock}, ${day}`}
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => setDrag(null)} onPointerLeave={() => setHover(null)} onKeyDown={keys}>
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { setDrag(null); foresee(null); }} onPointerLeave={() => setHover(null)} onKeyDown={keys}>
         {bars.map((b) => <i key={b.from} className="time-line-bar" style={{ left: `${X(b.from)}%`, width: `calc(${X(b.to) - X(b.from)}% - 1px)`, height: `${Math.max(6, b.h * 78)}%` }} />)}
         {hover !== null && !drag && <span className="time-line-hover" data-side={X(hover) > 60 ? 'left' : 'right'} style={{ left: `${X(hover)}%` }}><b>{hover >= now - MIN / 6 ? 'Live' : `${marks.days || span.to - span.from > DAY_US ? `${momentDay(hover / 1000, zone)}, ` : ''}${momentClock(hover / 1000, zone, undefined, false)}`}</b></span>}
         <span className="time-line-at" data-loading={!live && (loading || wanted !== null) || undefined} style={{ left: `${live ? 100 : Math.max(0, Math.min(100, X(at)))}%` }} />

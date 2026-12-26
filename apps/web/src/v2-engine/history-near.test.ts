@@ -15,9 +15,9 @@ const hash = (b: Uint8Array) => new Uint8Array(createHash('sha256').update(b).di
 page.readTimeline = (_h: Uint8Array, b: Uint8Array, s: Uint8Array, from: bigint, to: bigint) => { if (Buffer.compare(hash(b), s)) throw new Error('not the minute the index names'); return encode(new Map<number, unknown>([[1, Number(from)], [2, []], [3, []], [4, Number(from)], [5, Number(to - from)], [7, [0, 0, 0]]])); };
 registerHooks({ resolve: (s, c, next) => (s === 'replica' ? { url: 'data:text/javascript,export default async()=>{};export const historyTimeline=(...a)=>globalThis.readTimeline(...a);', shortCircuit: true } : next(s, c)) });
 
-// thirty minutes, each used by one test; the last has no hash in its name (an older one, which its host may write anew). Each is more than one part long
+// minutes, each used by one test; the last has no hash in its name (an older one, which its host may write anew). Each is more than one part long
 const files = new Map<string, Uint8Array>([['/past/header', bytes('header')]]);
-const LAST = 29, minutes = Array.from({ length: LAST + 1 }, (_, n) => {
+const LAST = 31, minutes = Array.from({ length: LAST + 1 }, (_, n) => {
   const whole = encode(new Map<number, unknown>([[3, n * MIN], [4, MIN], [5, new Map()], [6, new Map([[8, []]])], [99, new Uint8Array(randomBytes(600 * 1024))]]));
   const key = `bundles/00000000/${n * MIN}${n === LAST ? '' : `-${Buffer.from(hash(whole)).toString('hex')}`}`;
   files.set(`/past/${key}`, new Uint8Array(deflateRawSync(whole)));
@@ -153,6 +153,19 @@ test('a jump given up is not read to its end, unless the next one wants the same
   assert.equal(stopped, 1);
   void same; how = {};
   assert.equal(await step(26), 26);
+});
+
+test('a browser that has no AbortSignal.any (Safari before 17.4) reads the past too, and stops what is not needed', async () => {
+  const any = AbortSignal.any; (AbortSignal as { any?: unknown }).any = undefined;
+  try {
+    fresh(); how[NEAR] = 'hangs';
+    ahead(28); await settle();
+    const got = step(29); await settle();
+    assert.deepEqual([asked.length, stopped], [2, 1], 'the read ahead of another minute');
+    mock.timers.tick(2_000); assert.equal(await got, 29); await settle();
+    assert.deepEqual([asked.at(-1), asked.length, stopped], ['own', 3, 2], 'and the near one once the world\'s own has it');
+    fresh(); assert.equal(await step(30), 30); assert.deepEqual(asked, ['near']);
+  } finally { AbortSignal.any = any; }
 });
 
 test('today\'s index is not asked for again by a jump to before its last minute', async () => {

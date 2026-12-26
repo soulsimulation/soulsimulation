@@ -27,6 +27,8 @@ export function historyBase(stream: string, config: unknown): string | null {
   return i > 0 ? `${stream.slice(0, i)}/history/` : null;
 }
 
+/** Whether the browser asks to save data: then a minute (about 1.8 MB) is read when it is asked for, never on a guess. */
+const savesData = () => !!(globalThis.navigator as { connection?: { saveData?: boolean } } | undefined)?.connection?.saveData;
 /** How far the bridge is moved on at a time, so it makes every chunk on the way (it keeps its newest twelve). */
 const STEP_US = 6 * TICKS * TICK_US;
 /** How long before a moment the page's window of it starts (WorldGeometry.ts rewindWindow). */
@@ -153,13 +155,13 @@ export class V2History {
     const now = Math.max(tick, nowTick ?? tick) * TICK_US, wanted = tick * TICK_US - LEAD_US;
     if (atOnce && wanted >= 0) this.post({ seq: 0, at: wanted, now, ahead: true, floor: wanted - (wanted % DAY_US) });
     const at = await this.start(wanted, now);
-    if (!atOnce || at !== wanted || wanted < 0) this.post({ seq: 0, at, now, ahead: true });
+    if (atOnce ? at !== wanted || wanted < 0 : !savesData()) this.post({ seq: 0, at, now, ahead: true });
   }
 
   /** The moment a viewer who is choosing one points at now (the timeline's handle, steps being added up), µs: what a seek to it
    *  reads first is read ahead before any other wish, and the reads for the moments pointed at before it stop. */
   async foresee(at: number, now: number): Promise<void> {
-    this.post({ seq: 0, at: await this.start(at - LEAD_US, now), now, ahead: 'newest' });
+    if (!savesData()) this.post({ seq: 0, at: await this.start(at - LEAD_US, now), now, ahead: 'newest' });
   }
   /** The code only the past needs, loaded together: with the time panel (`prepare`), else at the first past window. */
   private readonly code = once(() => Promise.all([import('./history-feed.ts'), import('./past-activities.ts'), import('./ground-versions.ts'), import('./things-then.ts')]));
