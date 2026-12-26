@@ -5,7 +5,7 @@ import type {WorldViewerHandle,WorldViewerState} from './WorldViewer.ts';
 import {createDialogueStore,hearingLabel,ingestDialogue,keepDialogue,keptDialogue,joinNames,participants,type DialogueEdgeMessage,type DialogueLine,type DialogueStore,type DialogueThread} from './dialogue-threads.ts';
 import {dialogueRequests,speakingNow,speakNow,wantAnchors} from './dialogue-speaking.ts';
 import {soulColours} from './soul-colours.ts';
-import {Subtitles,underSubtitles,useScreen,useSpeechLook} from './Subtitles.tsx';
+import {noRoomIn,Subtitles,underSubtitles,useBuildBar,useScreen,useSpeechLook} from './Subtitles.tsx';
 import './DialogueDock.css';
 
 /** A thread counts as current (auto-expanded) while its last line is this recent. */
@@ -71,7 +71,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  const cardThreads=inCard?[...own.filter(s=>s.t.id===focus),...own.filter(s=>s.t.id!==focus)].slice(0,3):[];
  const frameGroup=(s:Shown)=>{const ids=participants(s.t);handle?.frameSouls?.(ids);setSoulContext(null);setFocus(s.t.id);};
  const anchors=new Map((held?state?.speechAnchors??[]:[]).filter(a=>a.visible&&(a.distance??Infinity)<=48).map(a=>[a.soulId,a]));
- const threads=useMemo(()=>shown.map(s=>s.t),[shown]),speech=useSpeechLook(active?state:null,threads,held);
+ const build=useBuildBar(root),threads=useMemo(()=>shown.map(s=>s.t),[shown]),speech=useSpeechLook(active?state:null,threads,held,noRoomIn(root.current,build));
  const viewport=root.current?.querySelector('.world-viewport');const frame=root.current;
  const offset=viewport&&frame?{x:viewport.getBoundingClientRect().left-frame.getBoundingClientRect().left,y:viewport.getBoundingClientRect().top-frame.getBoundingClientRect().top}:{x:0,y:0};
  const talks=held&&speech.look!=='off'&&state?.presentation==='live'?shown.filter(s=>!s.t.closed&&now-s.lastAt<60_000).map(s=>({s,ids:participants(s.t)})):[];
@@ -80,7 +80,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  useEffect(()=>()=>wantAnchors([]),[]);
  const markers=talks.flatMap(({s,ids})=>{const points=ids.flatMap(id=>{const a=anchors.get(id);return a?[a]:[];});if(points.length<2)return [];return [{s,x:points.reduce((n,a)=>n+a.x,0)/points.length+offset.x,y:Math.min(...points.map(a=>a.y))+offset.y-34}];}).slice(0,6);
  return <>
-  {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look}/>}
+  {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look} build={build}/>}
   {active&&<Markers list={markers} hidden={t=>speech.look==='subtitles'&&underSubtitles(screen,t.id,shownTick??0)} nameOf={nameOf} open={frameGroup}/>}
   {inCard&&cardThreads.length>0&&createPortal(<CardThreads list={cardThreads} now={now} nameOf={nameOf} open={cardOpen} setOpen={setCardOpen} follow={frameGroup}/>,slot!)}
   {active&&(focus||soulContext)&&!inCard&&<section className="dialogue-dock open contextual" style={{top,maxHeight:`calc(100% - ${top+16}px)`,['--lines-max' as string]:'35dvh'}} aria-label={soulContext?`${nameOf(soulContext)} conversations`:'Live conversation'}>
