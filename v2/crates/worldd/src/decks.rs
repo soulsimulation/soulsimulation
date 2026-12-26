@@ -60,7 +60,7 @@ pub fn of_kinds<'a>(
 }
 
 /// The name a refusal gives the thing `id`: what its kind is called, and its id.
-fn called(tree: &Tree, id: Id) -> String {
+pub(crate) fn called(tree: &Tree, id: Id) -> String {
     let kind = tree.handle(id).and_then(|h| tree.node(h));
     let kind = kind.map(|n| plain(n.kind().as_str()).to_owned());
     let words = kind.as_deref().and_then(|k| k.split(':').next_back());
