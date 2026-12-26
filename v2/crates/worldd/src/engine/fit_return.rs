@@ -1001,6 +1001,43 @@ mod tests {
         }
     }
 
+    /// #NNNN: a build's lift that also drew its load in to its carriers has no straight way back. Ended, it comes down
+    /// from where it is, and is not held for as long as they stand there.
+    #[test]
+    fn a_held_lift_that_drew_its_load_in_comes_down_from_where_it_is() {
+        for off in [0, 1, 250_000] {
+            let (mut e, mut tree, c, _, mut carry) = interrupted_pickup();
+            let a = carry.activity;
+            let mut now = 6_000_000;
+            e.judges = true;
+            let h = carry.hoist.as_mut().unwrap();
+            h.from.0.x += off;
+            h.rest.1.x += off;
+            h.at.0.x += off / 2;
+            let held = h.at.0;
+            let build = steps::member_parent(&tree, a).is_some();
+            e.carries.insert(a, carry);
+            for _ in 0..4 {
+                e.end_lift(&c, &mut tree, a, now);
+                if e.carries[&a].lowering() {
+                    break;
+                }
+                let kept = e.kept.get(&a).map(|k| k.0);
+                let asked = e.assembled().0.pop();
+                let asked = asked.unwrap_or_else(|| panic!("{off}: held for good, {kept:?}"));
+                now += 50_000;
+                e.probe_answered(&asked, Some(Ok(())), None, now);
+            }
+            let k = &e.carries[&a];
+            assert!(k.lowering(), "{off}: {:?}", e.kept.get(&a));
+            let h = k.hoist.unwrap();
+            assert_eq!(h.at.0, held, "{off}: from where it is");
+            let back = matches!(h.phase, sim::activity::carry::Phase::Release(LIFT_RETURN));
+            assert_eq!(back, build && off == 0, "{off}: {:?}", h.phase);
+            assert!(apart(h.to.0, held) <= 1_000_000, "{off}: {:?}", h.to);
+        }
+    }
+
     #[test]
     fn i9419_a_changed_hand_invalidates_the_old_release() {
         let (mut e, mut tree, c, _, mut carry) = interrupted_pickup();
