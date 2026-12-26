@@ -186,7 +186,7 @@ export async function linkRest(renderer: THREE.WebGLRenderer, scene: THREE.Scene
   const eye = new THREE.Vector3().copy(camera.position), at = new THREE.Vector3(), all = new Map<string, { material: THREE.Material; object: THREE.Object3D; away: number }>(), programs = renderer.info.programs as unknown as Program[] | null;
   const look = (o: THREE.Object3D, seen: boolean) => {
     seen &&= o.visible; const m = (o as THREE.Mesh).material;
-    if (m) { const away = seen ? at.setFromMatrixPosition(o.matrixWorld).distanceToSquared(eye) : Infinity, kind = kindOf(o); for (const material of Array.isArray(m) ? m : [m]) { const key = material.uuid + kind, had = all.get(key); if (!had || away < had.away) all.set(key, { material, object: o, away }); } }
+    if (m) { const away = seen ? at.setFromMatrixPosition(o.matrixWorld).distanceToSquared(eye) : Infinity, kind = kindOf(o); for (const material of Array.isArray(m) ? m : [m]) { if (!material.visible) continue; /* never drawn: it only keeps something on the card */ const key = material.uuid + kind, had = all.get(key); if (!had || away < had.away) all.set(key, { material, object: o, away }); } }
     for (const c of o.children) look(c, seen);
   };
   look(scene, true);

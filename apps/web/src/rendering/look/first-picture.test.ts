@@ -1,7 +1,9 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { ceramicMaps } from './ceramic/maps.ts';
+import { ViewCopies } from '../ViewCopies.ts';
 import { SkyLight } from './environment/sky-light.ts';
 import { FirstPicture, linkRest, plainly, programsThere, programThere, type Whole } from './first-picture.ts';
 import { GroundDetail } from './ground/detail.ts';
@@ -281,6 +283,24 @@ void test('grass that comes into range after the cover has its program already: 
     seen.ready = false; grass.count = 3; frame(); assert.deepEqual([seen.linked - linked, seen.held - held], [1, 0]);
     seen.ready = true; for (n = 0; n < 9 && !(seen.drawn = 0, frame(), seen.drawn > 4); n++); assert.ok(n < 9, 'and there it is');
   }
+});
+
+void test('copies that are all behind the viewer while the cover is up have their program when he turns round after it: nobody waits', () => {
+  // (the page's own rule: no lists while the first picture waits; `always` is what it would be without)
+  assert.match(readFileSync(new URL('../../LiveWorld.tsx', import.meta.url), 'utf8'), /if\(!eyes&&!lookNext\.look\?\.waiting[^)]*\)viewCopies\.apply\(scene,camera\)/);
+  for (const always of [false, true]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), copies = new ViewCopies(0), stones = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 40, 40), new THREE.MeshToonMaterial(), 6); scene.add(copies.group);
+    for (let i = 0; i < 6; i++) stones.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 3 - 8, 0, 20 + i)); stones.computeBoundingSphere(); stones.boundingSphere!.radius = 60; scene.add(stones); // one ball round them all, the viewer in it
+    const frame = () => { first.frame(); if (always || !first.waiting) copies.apply(scene, camera); first.drawing(scene); try { renderer.render(scene, camera); } finally { copies.restore(); } first.drawing(null); return first.over(); };
+    seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; assert.ok(n < 9); const { held } = seen;
+    seen.ready = false; seen.drawn = 0; frame(); const before = seen.drawn; assert.equal(copies.stats.drawn, 0, 'none in view'); camera.rotation.y = Math.PI; seen.drawn = 0; frame(); assert.equal(copies.stats.drawn, 6); assert.ok(before > 0);
+    if (always) assert.ok(seen.held > held || !seen.drawn, 'without the rule the page is held, or they are missing'); else assert.deepEqual([seen.held - held, seen.drawn > 0], [0, true], 'nobody waits, and they are there'); first.detach(); copies.dispose();
+  }
+});
+
+void test('what only keeps something on the card and is never drawn gets no program after the cover', async () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(); seen.ready = true; renderer.render(scene, camera); const { linked } = seen;
+  scene.add(new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ visible: false }), 2)); await linkRest(renderer, scene, camera, () => {}, () => true); assert.equal(seen.linked, linked);
 });
 
 void test('a program thrown away while it is being made is asked about no more, whoever waits for it', async () => {
