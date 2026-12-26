@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mars_water_tank",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The camp's water tank on its steel stand, with a gauge of what is left.",
+    "water": "water",
+    "water_tank": "water tank",
+    "water_supply": "water supply",
+    "cistern": "cistern"
+  },
+  "card": { "text": "card", "category": "water", "synonyms": ["water_tank", "water_supply", "cistern"] }
+}

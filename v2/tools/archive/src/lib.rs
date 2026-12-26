@@ -32,25 +32,29 @@ use std::thread::JoinHandle;
 
 use directoryd::directory::store::{Store, Tag, When};
 use miniz_oxide::deflate::compress_to_vec;
-use miniz_oxide::inflate::decompress_to_vec_with_limit;
+use miniz_oxide::inflate::stream::{InflateState, inflate};
+use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_with_limit};
+use miniz_oxide::{DataFormat, MZFlush, MZStatus};
 use replica::audience::{REFERENCE, WORDS};
 use replica::effects::{Effect, Header, Part, Refusal, State, read_id};
-use replica::encode::{Name, Value, decode, encode};
+use replica::encode::{Name, Value, decode, encode, encoded_len};
 use replica::history::events::{ClosedKinds, HOUR, Indexer, KeptFields, PUBLIC, YEAR_DAYS};
 use replica::history::shown::Shown;
 use replica::history::{Bundle, DAY, DayIndex, WINDOW_LEAST, day_of, public_snapshot};
-use replica::ids::{Hash, Id, sha256};
+use replica::ids::{Hash, Id, Sha256, sha256};
 use replica::kinds::defined::defines;
 use replica::stream::far::File;
 use replica::stream::named::Named;
 use replica::stream::public::{Projection, project, touched};
-use replica::tree::Tree;
+use replica::time::{Line, TimeEffect};
+use replica::tree::{Tree, marked};
 use replica::views::{Key, Level, Redactions, View};
 use replica::world_model::Audience;
 use sim::checkpoint::replay;
 use sim::log::crc32c;
 
 pub mod changes;
+pub mod past;
 pub mod script;
 pub mod thin;
 
@@ -159,7 +163,7 @@ impl Segment {
             return refuse("archive-crc", "the checksum does not match the bytes");
         }
         decompress_to_vec_with_limit(z, INFLATE_MOST)
-            .or_else(|e| refuse("archive-inflate", format!("{e:?}")))
+            .or_else(|e| refuse("archive-inflate", format!("{:?}", e.status)))
     }
 
     pub fn read(bytes: &[u8]) -> R<Segment> {
@@ -951,8 +955,17 @@ pub struct Bundler {
     /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
     public: Option<Projection>,
     stale: bool,
-    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
+    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry, nor
+    /// in a world that doesn't keep its tiles in blocks.
     grounds: Option<Named>,
+    /// What the open window came to when it was last weighed, and the bytes it gathered since.
+    weight: usize,
+    /// The weight from which it is weighed again.
+    weigh_at: usize,
+    /// The window left out last: while it is open nothing of it is gathered.
+    left_out: Option<i64>,
+    /// The windows left out that [`Archiver::left_out`] has not given yet.
+    unsaid: Vec<i64>,
 }
 
 impl Bundler {
@@ -970,6 +983,10 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            weight: 0,
+            weigh_at: BUNDLE_MOST,
+            left_out: None,
+            unsaid: Vec::new(),
         }
     }
 
@@ -1000,6 +1017,10 @@ impl Bundler {
             public: None,
             stale: false,
             grounds: None,
+            weight: 0,
+            weigh_at: BUNDLE_MOST,
+            left_out: None,
+            unsaid: Vec::new(),
         })
     }
     /// A bundler not yet fed, to tell nothing of what is inside a thing of a `closed` kind (#8861).
@@ -1025,7 +1046,10 @@ impl Bundler {
 
     /// What the public is told instead of `e`; none for `e` as it is.
     fn told(&mut self, header: &Header, e: &Effect) -> R<Option<Vec<Effect>>> {
-        if self.grounds.is_none() && header.tiles_in_blocks() {
+        let root = self.after.nodes.get(&self.root);
+        if self.grounds.is_none()
+            && (header.tiles_in_blocks() || root.is_some_and(|n| marked(&n.fields)))
+        {
             let mut grounds = Named::default();
             grounds.begin(&mut self.after)?;
             self.before = self.after.clone();
@@ -1035,6 +1059,15 @@ impl Bundler {
             Some(shown) => shown.follow(header, e, &self.after)?,
             None => None,
         };
+        // A world made before there were blocks is turned by this entry, or back, in the middle of what is being told.
+        if let Some(on) = Named::turns(e, self.root)
+            && !header.tiles_in_blocks()
+        {
+            let mut list = told.unwrap_or_else(|| vec![e.clone()]);
+            let grounds = self.grounds.get_or_insert_default();
+            list.extend(grounds.turned(e, &self.after, on)?);
+            return Ok(Some(list));
+        }
         let Some(grounds) = &mut self.grounds else {
             return Ok(told);
         };
@@ -1051,12 +1084,50 @@ impl Bundler {
     }
 
     /// Both of the public's states at `sequence`: an entry not told leaves a gap, and what is told instead of one may be
-    /// several. The whole world's state checks that the log itself has none.
-    fn next(&mut self, sequence: u64) {
-        if self.shown.is_some() {
+    /// several (`more`: another after the first). The whole world's state checks that the log itself has none.
+    fn next(&mut self, sequence: u64, more: bool) {
+        if self.shown.is_some() || more {
             self.before.next = sequence;
             self.after.next = sequence;
         }
+    }
+
+    /// `made`, unless it is larger than a stored bundle may be: none could read it, and a world ended at each start on
+    /// one that was stored. That window is left out of the history: what it gathered is let go, and it gathers nothing
+    /// more. Those around it stand alone, each with the whole public state at its start. A window only grows, so the
+    /// same ones are left out each time the history is made again.
+    fn fitting(&mut self, made: Option<Bundle>) -> Option<Bundle> {
+        let made = made?;
+        self.weight = made.bytes().len();
+        self.weigh_at = BUNDLE_MOST.max(self.weight + WEIGH_AGAIN);
+        if self.weight <= BUNDLE_MOST {
+            return Some(made);
+        }
+        let start = made.start;
+        self.left_out = Some(start);
+        self.unsaid.push(start);
+        let key = Key {
+            node: self.root,
+            level: Level::Sampled,
+            audience: Audience::Everyone,
+        };
+        let nothing = View::new(key, self.header.as_ref()?, &self.redactions);
+        let based = self.based.as_mut().and_then(|b| b.open.as_mut());
+        if let Some(open) = based.filter(|o| o.start == start) {
+            (open.view, open.rows) = (nothing, Vec::new());
+        } else if let Some(open) = self.open.as_mut().filter(|o| o.0 == start) {
+            open.2 = nothing;
+        }
+        None
+    }
+    /// Counts `gathered` more bytes. Once the open window may be too large it is made, to see ([`Bundler::fitting`]):
+    /// so it never gathers much more than a bundle may hold, also at a start, which feeds it whole.
+    fn weigh(&mut self, gathered: usize) -> R<()> {
+        self.weight += gathered;
+        if self.weight > self.weigh_at {
+            self.open_bundle()?;
+        }
+        Ok(())
     }
 
     fn projected(&self, header: &Header, state: &State) -> R<Value> {
@@ -1066,7 +1137,9 @@ impl Bundler {
     }
     /// The window as a bundle, read in place: the open one is published every few seconds (M20, #5554).
     fn close_based(&self, header: &Header, open: &BasedWindow) -> R<Option<Bundle>> {
-        if open.rows.is_empty() && open.view.output().records.is_empty() {
+        if self.left_out == Some(open.start)
+            || open.rows.is_empty() && open.view.output().records.is_empty()
+        {
             return Ok(None);
         }
         let terminal = open
@@ -1141,12 +1214,16 @@ impl Bundler {
             name: "archive-base",
             detail: "based builder missing".into(),
         })?;
+        // What this record adds to the open window: its own bytes, and with each change the changed nodes' whole rows,
+        // which can be far more than it.
+        let mut gathered = bytes.len();
         let result = (|| {
             let mut done = Vec::new();
             for (offset, whole) in part.effects.iter().enumerate() {
                 let told = self.told(header, whole)?;
-                for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
-                    self.next(e.envelope.sequence);
+                let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
+                for (k, e) in told.iter().enumerate() {
+                    self.next(e.envelope.sequence, k > 0);
                     self.after.apply_entry(header, e)?;
                     let start = match mode.anchor {
                         Some(anchor) => e
@@ -1180,7 +1257,10 @@ impl Bundler {
                         probe.as_mut().expect("candidate view")
                     };
                     let prior = view.output().records.len();
-                    view.step(&self.before, e, &self.after, &self.redactions)?;
+                    let gathers = self.left_out != Some(start);
+                    if gathers {
+                        view.step(&self.before, e, &self.after, &self.redactions)?;
+                    }
                     let kept = view.output().records.len() != prior;
                     let thinned = matches!(&e.body,replica::effects::Body::Changes(cs) if !cs.is_empty() && cs.iter().all(|c|matches!(&c.change,replica::effects::Change::Motion(_))))
                         && !kept;
@@ -1231,8 +1311,11 @@ impl Bundler {
                             let old = public.value()?;
                             let observed_digest = public.digest();
                             if let Some(open) = mode.open.take() {
-                                done.extend(self.close_based(header, &open)?);
+                                let made = self.close_based(header, &open)?;
+                                drop(open);
+                                done.extend(self.fitting(made));
                             }
+                            (self.weight, self.weigh_at) = (0, BUNDLE_MOST);
                             mode.open = Some(BasedWindow {
                                 start,
                                 snapshot: public_snapshot(
@@ -1253,25 +1336,31 @@ impl Bundler {
                         let next = public.digest();
                         let open = mode.open.as_mut().expect("observation window");
                         let prior = std::mem::replace(&mut open.observed_digest, next.clone());
-                        open.rows.push(Value::Array(vec![
-                            Value::Uint(record),
-                            Value::Uint(offset as u64 + 1),
-                            Value::Uint(e.envelope.sequence),
-                            int(e.envelope.at),
-                            Value::Bytes(prior),
-                            Value::Bytes(next),
-                            delta,
-                        ]));
+                        if gathers {
+                            gathered += encoded_len(&delta);
+                            open.rows.push(Value::Array(vec![
+                                Value::Uint(record),
+                                Value::Uint(offset as u64 + 1),
+                                Value::Uint(e.envelope.sequence),
+                                int(e.envelope.at),
+                                Value::Bytes(prior),
+                                Value::Bytes(next),
+                                delta,
+                            ]));
+                        }
                     } else {
                         self.public.as_mut().expect("projected").commit(rows);
                     }
                     self.before.apply_entry(header, e)?;
                 }
-                self.next(whole.envelope.sequence + 1);
+                self.next(whole.envelope.sequence + 1, false);
             }
             Ok(done)
         })();
         self.based = Some(mode);
+        if result.is_ok() {
+            self.weigh(gathered)?;
+        }
         result
     }
 
@@ -1280,10 +1369,11 @@ impl Bundler {
             return Ok(None);
         };
         let out = view.output();
-        if out.records.is_empty() {
+        if out.records.is_empty() || self.left_out == Some(start) {
             return Ok(None);
         }
-        Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value()).map(Some)
+        let made = Bundle::new(h.hash().to_bytes(), start, WINDOW, snapshot, out.to_value())?;
+        Ok(self.fitting(Some(made)))
     }
 
     /// Feeds one record (a T6 part, named by `header`); returns the bundles it closed.
@@ -1296,8 +1386,9 @@ impl Bundler {
         let part = Part::read(bytes)?;
         for whole in &part.effects {
             let told = self.told(header, whole)?;
-            for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
-                self.next(e.envelope.sequence);
+            let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
+            for (k, e) in told.iter().enumerate() {
+                self.next(e.envelope.sequence, k > 0);
                 let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
                 let start = not_before(self.open.as_ref().map(|(s, _, _)| *s), start);
                 if self.open.as_ref().is_some_and(|(s, _, _)| *s != start) {
@@ -1312,26 +1403,38 @@ impl Bundler {
                     let view = View::new(key, header, &self.redactions);
                     let snap = public_snapshot(&self.before, &self.redactions);
                     self.open = Some((start, snap, view));
+                    (self.weight, self.weigh_at) = (0, BUNDLE_MOST);
                 }
                 self.after.apply_entry(header, e)?;
-                if let Some((_, _, v)) = &mut self.open {
+                if let Some((start, _, v)) = &mut self.open
+                    && self.left_out != Some(*start)
+                {
                     v.step(&self.before, e, &self.after, &self.redactions)?;
                 }
                 self.before.apply_entry(header, e)?;
             }
-            self.next(whole.envelope.sequence + 1);
+            self.next(whole.envelope.sequence + 1, false);
         }
+        self.weigh(bytes.len())?;
         Ok(done)
     }
 
-    /// The open window as a bundle, left open: a running world's latest minute, published before it closes.
-    pub fn open_bundle(&self) -> R<Option<Bundle>> {
+    /// The open window as a bundle, left open: a running world's latest minute, published before it closes. None where
+    /// it is left out ([`Bundler::fitting`]).
+    pub fn open_bundle(&mut self) -> R<Option<Bundle>> {
+        let made = self.clone_open()?;
+        Ok(self.fitting(made))
+    }
+    fn clone_open(&self) -> R<Option<Bundle>> {
         if self.based.is_some() {
             return self.clone_based_open();
         }
         let (Some((start, snapshot, view)), Some(h)) = (&self.open, &self.header) else {
             return Ok(None);
         };
+        if self.left_out == Some(*start) {
+            return Ok(None);
+        }
         let out = view.output();
         if out.records.is_empty() {
             return Ok(None);
@@ -1355,7 +1458,7 @@ impl Bundler {
     /// Closes the open window (at shutdown).
     pub fn finish(&mut self) -> R<Option<Bundle>> {
         if self.based.is_some() {
-            return self.clone_based_open();
+            return self.open_bundle();
         }
         self.close()
     }
@@ -1364,6 +1467,10 @@ impl Bundler {
 /// The most bytes a stored bundle may inflate to, as for an archive object.
 const BUNDLE_MOST: usize = INFLATE_MOST;
 
+/// A window that fits, near the most, is made again only once it gathered this many more bytes: what the public is not
+/// told counts as well, and each making takes a third of a second.
+const WEIGH_AGAIN: usize = 4 << 20;
+
 /// A bundle's stored bytes (#3284): deflate (RFC 1951) of its bytes. Its snapshot is most of a quiet minute's bundle
 /// and deflates to about a twentieth; the index names the hash of the bytes before, so a bundle made again from the
 /// archive is checked by what it holds, not by how it was compressed.
@@ -1371,10 +1478,45 @@ pub fn bundle_stored(b: &Bundle) -> Vec<u8> {
     compress_to_vec(b.bytes(), 6)
 }
 
+/// The refusal of a stored bundle that is whole and holds more than one may: an older build's, for none is made now
+/// ([`Bundler::fitting`]). A start passes over it; a damaged one, `history-inflate`, ends it.
+pub const TOO_LARGE: &str = "history-too-large";
+
 /// A bundle's bytes from its stored bytes, inflated up to a limit; check them by the hash its index names.
 pub fn bundle_body(stored: &[u8]) -> R<Vec<u8>> {
-    decompress_to_vec_with_limit(stored, BUNDLE_MOST)
-        .or_else(|e| refuse("history-inflate", format!("{e:?}")))
+    bundle_body_named(stored, None)
+}
+
+/// [`bundle_body`], of a bundle whose key says its SHA-256, in hex. Only one that reaches the limit is asked for it: it
+/// is [`TOO_LARGE`] when it is whole and the one its key names, else as damaged as any other.
+pub fn bundle_body_named(stored: &[u8], named: Option<&str>) -> R<Vec<u8>> {
+    // Of the fault only its name is said: it holds all that was inflated too.
+    let fault = match decompress_to_vec_with_limit(stored, BUNDLE_MOST) {
+        Ok(body) => return Ok(body),
+        Err(e) => e.status,
+    };
+    let is = |hash: [u8; 32]| named.is_none_or(|n| replica::encode::to_hex(&hash) == n);
+    if fault == TINFLStatus::HasMoreOutput && inflated_hash(stored).is_some_and(is) {
+        return refuse(TOO_LARGE, format!("it holds more than {BUNDLE_MOST} bytes"));
+    }
+    refuse("history-inflate", format!("{fault:?}"))
+}
+
+/// The SHA-256 of what `stored` inflates to, however much, a piece at a time and none kept; none when it is damaged or
+/// ends too early.
+fn inflated_hash(stored: &[u8]) -> Option<[u8; 32]> {
+    let mut state = InflateState::new_boxed(DataFormat::Raw);
+    let (mut rest, mut piece, mut hash) = (stored, vec![0; 1 << 16], Sha256::default());
+    loop {
+        let did = inflate(&mut state, rest, &mut piece, MZFlush::None);
+        hash.update(&piece[..did.bytes_written]);
+        rest = &rest[did.bytes_consumed..];
+        match did.status {
+            Ok(MZStatus::StreamEnd) => return Some(hash.finish()),
+            Ok(_) if did.bytes_written + did.bytes_consumed > 0 => {}
+            _ => return None,
+        }
+    }
 }
 
 /// The start of a bundle stored under its content's hash, `<start>-<hash>`; none of one under its start alone.
@@ -1538,15 +1680,19 @@ impl<S: Store> Shelf<S> {
     /// #8939: each stale bundle whose window ended by `reached`, the latest time the run has fed, and that the run did
     /// not write again is a window the remake no longer has: its row leaves its day's index, which is written again,
     /// then its object leaves the store, a while later where it is the mark that the run went by (#10378). Nothing goes
-    /// before the run has fed a part. A store that cannot delete keeps the object, which no index then names.
-    fn drop_stale(&mut self, reached: Option<i64>) -> R<()> {
+    /// before the run has fed a part. A store that cannot delete keeps the object, which no index then names. The
+    /// window `left_out` as too large need not have ended: a world that stopped in it, and stands still, would go on
+    /// naming the one an older build stored, which no reader has.
+    fn drop_stale(&mut self, reached: Option<i64>, left_out: Option<i64>) -> R<()> {
         let Some(reached) = reached else {
             return Ok(());
         };
         let gone: Vec<(String, i64)> = self
             .stale
             .iter()
-            .filter(|(_, found)| found.start.saturating_add(WINDOW) <= reached)
+            .filter(|(_, found)| {
+                found.start.saturating_add(WINDOW) <= reached || left_out == Some(found.start)
+            })
             .map(|(k, found)| (k.clone(), found.start))
             .collect();
         let mut days: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
@@ -1798,6 +1944,8 @@ pub struct Archiver<S: Store> {
     stale: BTreeMap<String, i64>,
     /// The latest time of the parts fed so far, once one is.
     reached: Option<i64>,
+    /// The uploads the parts fed so far name (`past.rs`).
+    past: past::PastUploads,
 }
 
 impl<S: Store + Clone> Archiver<S> {
@@ -1825,6 +1973,7 @@ impl<S: Store + Clone> Archiver<S> {
             based: None,
             stale,
             reached: None,
+            past: past::PastUploads::default(),
         })
     }
     /// An unbased archive just opened, its event index to say nothing of what goes into a thing of a `closed` kind
@@ -1909,6 +2058,7 @@ impl<S: Store + Clone> Archiver<S> {
             based: Some((canonical, base)),
             stale: BTreeMap::new(),
             reached: None,
+            past: past::PastUploads::default(),
         };
         out.shelf.read_mark()?;
         let segments = fetched.map(|f| f.segments).unwrap_or_default();
@@ -1928,6 +2078,24 @@ impl<S: Store> Archiver<S> {
     }
     pub fn is_based(&self) -> bool {
         self.based.is_some()
+    }
+    /// Every upload the records taken so far name, also one no definition names now; `None` when the records did not
+    /// begin with the world's first (`past.rs`).
+    pub fn past_uploads(&self) -> Option<&BTreeSet<String>> {
+        self.past.names()
+    }
+    /// When world time `at` was, in real time (µs from the Unix epoch), by the time mapping of the records taken so far.
+    /// A copied world's own clock begins at the copy; with no mapping yet, world time is real time, as the world itself
+    /// starts (E7b).
+    pub fn real_at(&self, at: i64) -> Option<i64> {
+        let time = &self.bundler.world().time;
+        let mapping = time.iter().rev().find_map(|t| match t {
+            TimeEffect::Mapping(m) => Some(*m),
+            _ => None,
+        });
+        mapping.map_or(Some(at), |m| {
+            Line::new(m.real_us, m.world_us, m.rate()).x_of(at).ok()
+        })
     }
     pub fn source_base(&self) -> u64 {
         self.based.as_ref().map_or(0, |(_, base)| base.record)
@@ -1964,6 +2132,7 @@ impl<S: Store> Archiver<S> {
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?
             .keeping_fields(self.closed.clone(), self.kept.clone());
         let mut indexer = Indexer::new(redactions, self.closed.clone());
+        let mut past = past::PastUploads::of_base(bundler.world());
         // #8939: every bundle there now, which a window this remake does not write again leaves.
         self.shelf.stale = self.shelf.bundle_objects()?;
         self.shelf.made_again();
@@ -2004,6 +2173,7 @@ impl<S: Store> Archiver<S> {
                 }
                 let part = Part::read(raw)?;
                 reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
+                past.feed(&part.effects);
                 let unseen = indexer.unseen(&part.effects, bundler.world());
                 let made = bundler.feed_based(&self.header, first + offset as u64, raw)?;
                 if !made.is_empty() {
@@ -2048,11 +2218,12 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()?;
         self.bundler = bundler;
         self.indexer = indexer;
+        self.past = past;
         // The remake has finished every window up to the last part it fed: one there it did not write is stale. The parts
         // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
         // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
         self.reached = self.reached.max(reached);
-        self.shelf.drop_stale(self.reached)
+        self.shelf.drop_stale(self.reached, self.bundler.left_out)
     }
     /// A start whose log is cut (#6761): the log feeds parts from `from`, the cut's note, and the public history (the
     /// bundles and the event index) is first brought there from this epoch's closed objects, parts `..from`, one
@@ -2121,7 +2292,7 @@ impl<S: Store> Archiver<S> {
         }
         self.blank_unwritten()?;
         self.shelf.flush()?;
-        self.shelf.drop_stale(self.reached)
+        self.shelf.drop_stale(self.reached, self.bundler.left_out)
     }
     /// The files of large grounds that came to hand with the minute that starts at `from`, before it is put.
     fn take_files(&mut self, from: i64) -> R<()> {
@@ -2171,8 +2342,10 @@ impl<S: Store> Archiver<S> {
             if self.based.is_none() {
                 self.shelf.stale.clear();
                 self.shelf.kept.all = false;
+                self.past.began_late();
             }
         }
+        self.past.feed(&part.effects);
         let at = part.effects.iter().map(|e| e.envelope.at).max();
         self.reached = self.reached.max(at).or(Some(i64::MIN));
         let unseen = self.indexer.unseen(&part.effects, self.bundler.world());
@@ -2221,6 +2394,11 @@ impl<S: Store> Archiver<S> {
         self.packer.push(n, bytes)
     }
 
+    /// The starts of the minutes too large for the public history, and so left out of it, since the last call.
+    pub fn left_out(&mut self) -> Vec<i64> {
+        std::mem::take(&mut self.bundler.unsaid)
+    }
+
     /// Closes what is open: the object, the window and the day's index.
     pub fn flush(&mut self) -> R<()> {
         self.packer.flush()?;
@@ -2239,8 +2417,8 @@ impl<S: Store> Archiver<S> {
         self.blank_unwritten()?;
         self.shelf.flush()?;
         // The window open until now is closed and written: a stale one there is stale too.
-        self.shelf
-            .drop_stale(self.reached.map(|r| r.saturating_add(WINDOW)))
+        let ended = self.reached.map(|r| r.saturating_add(WINDOW));
+        self.shelf.drop_stale(ended, self.bundler.left_out)
     }
 
     pub fn writes(&self) -> Writes {

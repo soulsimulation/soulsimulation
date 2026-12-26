@@ -60,10 +60,11 @@
   },
   "text": {
     "card": "A bass guitar: hold it and play a bass line, by mood.",
+    "electric_bass": "electric bass",
     "instrument": "instrument",
     "bass": "bass",
     "howto_play": "Hold it, play it (play, play_happy or play_sad), then stop."
   },
-  "card": {"text":"card","category":"instrument","synonyms":["bass"]},
+  "card": {"text":"card","category":"instrument","synonyms":["bass", "electric_bass", "instrument"]},
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"play"},{"form":"stop"}]}}
 }

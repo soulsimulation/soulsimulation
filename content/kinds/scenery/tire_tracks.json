@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:tire_tracks",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "The marks of tires in the ground where cars have driven.",
+    "road": "road",
+    "tyre_tracks": "tyre tracks",
+    "wheel_marks": "wheel marks",
+    "car_tracks": "car tracks"
+  },
+  "card": { "text": "card", "category": "road", "synonyms": ["tyre_tracks", "wheel_marks", "car_tracks"] }
+}

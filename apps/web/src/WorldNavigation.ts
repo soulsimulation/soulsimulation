@@ -11,23 +11,25 @@ export type CameraMove = { forward?: number; right?: number; up?: number; yaw?: 
 export type NavigationContext = { mode: WorldCameraMode; navigation: ManualNavigation; lifecycle: string };
 // Shared controls in either manual camera: horizontal walking, independent head rotation and elevation.
 export const manualCameraKeys = new Set(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','KeyF','PageUp','PageDown','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','ShiftLeft','ShiftRight','AltLeft','AltRight']);
-/** `scale` multiplies the metre speeds only (C1: your camera moves faster the higher it is; turning is unchanged). */
-export function manualCameraStep(keys:ReadonlySet<string>,seconds:number,scale=1):CameraMove {
-  const held=(code:string)=>Number(keys.has(code)),dt=Number.isFinite(seconds)?Math.min(.1,Math.max(0,seconds)):0;
-  const precision=held('AltLeft')||held('AltRight'),boost=held('ShiftLeft')||held('ShiftRight');
-  const speed=3*(precision?.2:boost?3:1)*(Number.isFinite(scale)?Math.max(1,scale):1),angular=precision?.35:1;
-  const forward=held('KeyW')-held('KeyS'),right=held('KeyD')-held('KeyA');
+/** The held keys' direction, forward/right/up, of length 1 (a diagonal is never faster), or 0. */
+export function manualDirection(keys:ReadonlySet<string>):{forward:number;right:number;up:number} {
+  const held=(code:string)=>Number(keys.has(code)),forward=held('KeyW')-held('KeyS'),right=held('KeyD')-held('KeyA');
   const up=Number(!!(held('KeyE')||held('KeyR')||held('PageUp')))-Number(!!(held('KeyQ')||held('KeyF')||held('PageDown')));
-  const n=Math.hypot(forward,right,up)||1;
-  return {forward:forward/n*speed*dt,right:right/n*speed*dt,up:up/n*speed*dt,
-    yaw:(held('ArrowRight')-held('ArrowLeft'))*1.2*angular*dt,pitch:(held('ArrowUp')-held('ArrowDown'))*.9*angular*dt};
+  const n=Math.hypot(forward,right,up)||1;return {forward:forward/n,right:right/n,up:up/n};
 }
-/** #891 touch Free camera: the floating stick's deflection (forward/right, each -1..1, length at most 1) as one frame's
- * metres, at the desktop WASD speed (3 m/s × `scale`) when fully deflected. */
-export function stickStep(forward:number,right:number,seconds:number,scale=1):CameraMove {
-  const dt=Number.isFinite(seconds)?Math.min(.1,Math.max(0,seconds)):0,f=Number.isFinite(forward)?forward:0,r=Number.isFinite(right)?right:0;
-  const n=Math.max(1,Math.hypot(f,r)),speed=3*(Number.isFinite(scale)?Math.max(1,scale):1);
-  return {forward:f/n*speed*dt,right:r/n*speed*dt};
+/** Alt (precision) wins over Shift. */
+export function manualGear(keys:ReadonlySet<string>):'walk'|'run'|'slow' {
+  return keys.has('AltLeft')||keys.has('AltRight')?'slow':keys.has('ShiftLeft')||keys.has('ShiftRight')?'run':'walk';
+}
+/** The arrows' turn in `seconds`. */
+export function manualTurn(keys:ReadonlySet<string>,seconds:number):{yaw:number;pitch:number} {
+  const held=(code:string)=>Number(keys.has(code)),dt=Number.isFinite(seconds)?Math.min(.1,Math.max(0,seconds)):0,angular=manualGear(keys)==='slow'?.35:1;
+  return {yaw:(held('ArrowRight')-held('ArrowLeft'))*1.2*angular*dt,pitch:(held('ArrowUp')-held('ArrowDown'))*.9*angular*dt};
+}
+/** The Free camera of the diagnostics panel: a flat 3 m/s. Your camera's speed is WorldCameraSpeed.ts. */
+export function manualCameraStep(keys:ReadonlySet<string>,seconds:number):CameraMove {
+  const dt=Number.isFinite(seconds)?Math.min(.1,Math.max(0,seconds)):0,gear=manualGear(keys),metres=3*(gear==='slow'?.2:gear==='run'?3:1)*dt,d=manualDirection(keys);
+  return {forward:d.forward*metres,right:d.right*metres,up:d.up*metres,...manualTurn(keys,seconds)};
 }
 /** Turn the view at its current eye position, keeping a level horizon and a finite orbit target. */
 export function rotateWorldView(camera:PerspectiveCamera,target:Vector3,yawDelta:number,pitchDelta:number){

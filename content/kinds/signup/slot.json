@@ -42,7 +42,9 @@
   },
   "text": {
     "card": "One place on a sheet; who signed it is a link.",
+    "registration": "registration",
+    "place_on_a_list": "place on a list",
     "not_your_name": "Your name is not on this sheet; only a signer crosses their own name off."
   },
-  "card": { "text": "card" }
+  "card": { "text": "card", "synonyms": ["registration", "place_on_a_list"] }
 }

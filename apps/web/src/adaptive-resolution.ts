@@ -8,6 +8,7 @@
 //   - a step that does not make frames faster (CPU-bound) is undone, and no step down is tried for 2 min. Below 30 frames a
 //     second a second step is tried before that is concluded: on a 60 Hz display a frame lasts 33.3 or 50 ms and nothing
 //     between, so one step can save real time and show none. A view that holds 30 keeps its sharpness;
+//   - with the new look on, and more than 1.5 pixels a point, look-sharpness.ts decides instead, from the moment the world opens;
 //   - two good windows bring it back up to twice the pixels, so from 0.5 to 2 takes four steps, about 16 s;
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
@@ -17,6 +18,8 @@
 // window held a frame over 250 ms, it never stepped down. A software renderer (SwiftShader, llvmpipe: no GPU) starts at
 // 0.5 and LiveWorld turns its shadows off. `?dpr=fixed` turns it off; `?dpr=<n>` pins a ratio.
 import type * as THREE from 'three';
+import { cardGone } from './arrival-marks.ts';
+import { LookSharpness } from './look-sharpness.ts';
 
 const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
 const MODE = q.get('dpr');
@@ -60,6 +63,7 @@ export class AdaptiveResolution {
   private heldUntil = 0;
   private hold = HOLD;                                          // how long the next one is held
   private noDownUntil = 0;
+  private look: LookSharpness | null = null;
   private lastDown: { from: number; median: number; again?: boolean } | null = null;
   private readonly started = performance.now();
   readonly log: { t: number; ratio: number; median: number }[] = [];
@@ -78,11 +82,17 @@ export class AdaptiveResolution {
 
   /** In place of `frame` when one was not drawn: the time up to the next says nothing of the renderer, neither that it is quick nor that it is slow. */
   undrawn() { this.last = 0; }
-  /** Call once per rendered frame. */
-  frame(now: number) {
+  /** Call once per rendered frame; `look`: the new look is on. */
+  frame(now: number, look = false) {
     if (!this.enabled) return;
-    if (this.last) this.window.push(now - this.last);
-    this.last = now;
+    const took = this.last ? now - this.last : 0; this.last = now;
+    if (look && this.max > 1.5) {
+      this.window = []; this.windowStart = 0; this.look ??= new LookSharpness(this.max, MIN_PIXEL_RATIO);
+      if (!cardGone()) { this.look.closed(); return; }
+      const to = this.look.next(now, took, this.ratio); if (to) this.set(to.ratio, now, to.ms);
+      return;
+    }
+    this.look = null; if (took) this.window.push(took);
     if (!this.windowStart) this.windowStart = now;
     // a window is 2 s, held open (up to 10 s) until it has 3 frames, so a renderer at 1 fps is judged too
     if (now - this.windowStart < 2000 || (this.window.length < 3 && now - this.windowStart < 10_000)) return;

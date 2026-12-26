@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:drive_in_sign",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A wooden sign on a post that says Drive-In.",
+    "sign": "sign",
+    "cinema_sign": "cinema sign",
+    "movie_sign": "movie sign",
+    "signpost": "signpost"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["cinema_sign", "movie_sign", "signpost"] }
+}
