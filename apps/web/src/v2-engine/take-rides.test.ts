@@ -222,9 +222,12 @@ test('#11118: whoever sits on a ring that says how it turns faces the way it car
     slots: six.map((k) => [k + 1, ...place(k * STEP).map(Math.round), (360_000 - 60_000 * k) % 360_000, 1]), seats: Object.fromEntries(six.map((k) => [k + 1, new Uint8Array([k])])) };
   const run = (says: boolean): CourseAt => (f, t) => { const a = went(Number(t)), v = place(f[0] * STEP + a).map((x) => BigInt(Math.round(x * 1000)));
     const yaw = ((-a / Math.PI * 180_000) % 360_000 + 360_000) % 360_000; return [...v, 1n, 0n, 0n, ...(says ? [BigInt(Math.round(yaw)), 0n] : [])]; };
-  for (const says of [true, false]) for (const slot of [1, 3]) {
+  // one placed by hand before its kind's entry said the turns has rows of its own with none: the entry's count
+  const kind = { ...world, id: 'w.9', kind: 'souls:kind@1', parent: 'w.0', defines: ring.kind, entry: new TextEncoder().encode(JSON.stringify({ format: 'souls-entry/1', kind: 'test:ring', owner: 'thing', slots: Object.fromEntries(ring.slots.map(([k, x, y, z, yaw]) => [`seat_${k}`, { admits: 'body', posture: 'sit', most: 1, at_mm: [x, y, z], yaw_mdeg: yaw }])) })) };
+  const before = { ...ring, slots: ring.slots.map((r) => [...r.slice(0, 4), 0, 1]) };
+  for (const [says, nodes] of [[true, [ring]], [false, [ring]], [true, [kind, before]]] as const) for (const slot of [1, 3]) {
     const b = new V2Bridge({ rulesVersion: 'test/1' });
-    b.receive({ t: 'snapshot', s: { nodes: [world, ring, { ...body, parent: ring.id, slot }], removed: [] } });
+    b.receive({ t: 'snapshot', s: { nodes: [world, ...nodes, { ...body, parent: ring.id, slot }], removed: [] } } as never);
     for (let n = 0; n < 12; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(run(says), [ring], p.from, p.to) } }); }
     const looks = (s: number) => { const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
       return sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities[E]; };

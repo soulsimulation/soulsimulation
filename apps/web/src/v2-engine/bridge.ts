@@ -994,7 +994,9 @@ export class V2Bridge {
       // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it). So
       // does somebody lying (#10253): the feet that way and the head the other, whichever way it walked up
       if (seat && !seat.ride) {
-        const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
+        // #11118: a seat that moves has its turn from its kind's entry first: a ride placed before the entry said one keeps rows of its own without it
+        const turn = (thing.seats?.[slot!] ? this.declaredSlot(thing, slot)?.row[4] : undefined) ?? row?.[4] ?? 0;
+        const half = turn / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
         // #4932: whoever sits where the thing is driven from holds what it is steered by
         const declared = this.declaredSlot(thing, slot), high = seat.height;
