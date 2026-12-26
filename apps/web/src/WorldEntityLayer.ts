@@ -130,7 +130,7 @@ const EVERY = { has: () => true };
 const TOGETHER_MS = 2000;
 /** Real ground so near the camera waits for nothing: it is shown as soon as it is made. What lies on it is laid on it in that frame as far
  *  as `AT_ONCE_MS` go, small things first; the wide fields follow, `FOLLOW_MS` a frame: built whole in that frame they held a slowed phone for 1 to 3 s. */
-const NEAR_M = 100, AT_ONCE_MS = 30, FOLLOW_MS = 12;
+const NEAR_M = 100, AT_ONCE_MS = 30, FOLLOW_MS = 12, SMALL_M2 = 2500;
 const squareOf = (tile: string) => tile.split(',').map((v) => Math.floor(Number(v) / SECTOR_TILES)).join(',');
 /** How long the first picture waits for the full ground near its camera; what is late is drawn simply until it comes. */
 const LAND_FIRST_MS = 1500;
@@ -337,13 +337,13 @@ export class WorldEntityLayer {
   /** What lies on near squares that were shown, but not on their real ground yet: laid on it one after another (`NEAR_M`). */
   private following: Generator<void> | null = null;
   private follow(until: number) { const f = this.following; while (f && this.following === f && performance.now() < until) if (f.next().done) this.following = null; }
-  /** A new square's small things first; then what was under way goes on, a half-built field too; then its wide fields. */
+  /** A new square's small things first (`SMALL_M2`, whatever builds them); then what was under way goes on, a half-built field too; then its wide fields. */
   private *layNext(square: string, before: Generator<void> | null): Generator<void> { yield* this.layBehind(square, true); if (before) yield* before; yield* this.layBehind(square); }
   private *layBehind(square: string, small = false): Generator<void> {
-    const m = this.model!, tiles = new Set(this.sectorTiles(square).map(([x, z]) => `${x},${z}`)), off: [Entity, StoredDef, MeshBuilder][] = [];
+    const m = this.model!, tiles = new Set(this.sectorTiles(square).map(([x, z]) => `${x},${z}`)), off: [Entity, StoredDef, MeshBuilder, number][] = [];
     const right = (e: Entity, builder: MeshBuilder) => this.rightHere(this.drawn.get(e.id)?.obj.userData.laidOn, e, builder);
-    for (const e of m.entities.values()) { if (e.in.parent !== 'world' || !this.drawn.get(e.id)?.world || !this.reaches(e, tiles)) continue; const def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def); if (def && builder && !(small && builder.buildSteps) && !right(e, builder)) off.push([e, def, builder]); }
-    for (const [e, def, builder] of off.sort((a, b) => +!!a[2].buildSteps - +!!b[2].buildSteps)) {
+    for (const e of m.entities.values()) { if (e.in.parent !== 'world' || !this.drawn.get(e.id)?.world || !this.reaches(e, tiles)) continue; const def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def); if (!def || !builder) continue; const b = shapeBounds(e), size = b ? (b[2] - b[0]) * (b[3] - b[1]) : Infinity; if (!(small && size > SMALL_M2) && !right(e, builder)) off.push([e, def, builder, size]); }
+    for (const [e, def, builder] of off.sort((a, b) => a[3] < b[3] ? -1 : +(a[3] > b[3]))) {
       const there = () => m.entities.get(e.id) === e && !!this.drawn.get(e.id)?.world && !right(e, builder);
       while (there()) { // begun again when other tiles came under it meanwhile
         const had = this.ahead.get(e.id); if (had?.e !== e || !this.rightHere(had.laidOn, e, builder)) { yield* this.layOne(e, def, builder); const p = this.ahead.get(e.id); if (p && p.laidOn !== undefined && !this.rightHere(p.laidOn, e, builder)) continue; }

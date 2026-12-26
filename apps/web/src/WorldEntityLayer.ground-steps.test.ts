@@ -169,3 +169,10 @@ test('while wide fields follow the first square near the camera, the second one 
   await slowly(0.5, () => { for (let n = 0; n < 3000 && !both(self); n++) { frame(); if (ROUGH.some((k) => self.sectors.has(k))) { one = true; if (!self.following && !both(self)) idle++; } } });
   assert.ok(one && both(self)); assert.equal(idle, 0, 'the second square waited till every field was laid'); layer.dispose();
 });
+test('small lawns do not wait behind wide fields, though both are built in steps', async () => {
+  const wide = Array.from({ length: 6 }, (_, k) => [[300 + k, 20], [740, 20], [740, 235], [300 + k, 235]]), lawns = Array.from({ length: 30 }, (_, k) => { const x = 530 + (k % 10) * 18, z = 40 + Math.floor(k / 10) * 20; return [[x, z], [x + 14, z], [x + 14, z + 9], [x, z + 9]]; });
+  const { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, [...wide, ...lawns], 120), of = (from: number, n: number) => Array.from({ length: n }, (_, k) => self.model.get(`more${from + k}`)!), on = () => self.drawn, first = new Map([...of(0, 36)].map((e) => [e.id, on().get(e.id)!.obj]));
+  frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); let fields = -1, n = 0;
+  await slowly(0.5, () => { for (; n < 4000 && of(6, 30).some((e) => on().get(e.id)!.obj === first.get(e.id)); n++) { frame(); } fields = of(0, 6).filter((e) => on().get(e.id)!.obj !== first.get(e.id)).length; });
+  assert.ok(n < 4000, 'some lawn was never laid'); assert.ok(fields < 6, `all ${fields} wide fields came before the last lawn`); layer.dispose();
+});
