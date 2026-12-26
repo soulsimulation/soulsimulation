@@ -10,9 +10,8 @@ import { against, countedApart, different, drawnFrom, everyRecording, duel, list
 import { changedSince, codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
 import { Lens } from './box.mjs';
-import { stripTypeScriptTypes } from 'node:module';
-import { wayRows } from '../../../apps/web/src/v2-engine/source/source.ts';
-import { nativeId } from '../../../apps/web/src/v2-engine/source/carry-fields.ts';
+import { LEFT_OUT } from '../../../apps/web/src/v2-engine/history-nodes.ts';
+import { nodeRecord } from '../../../apps/web/src/v2-engine/source/node-record.ts';
 import { FORMAT, load, sameWorld, save, solid, standing, standsIn, standsSum } from './recording.mjs';
 
 const item = (what, who, since, end, more = {}) => ({ what, name: null, who: new Set(who), target: null, since, begun: what === 'walk' ? null : since, end, ended: true, lines: [], ...more });
@@ -289,12 +288,11 @@ test('what stands in the way is kept, and a recording without it is refused', ()
     ...[{ solids: o.solids.map(([x, z, , , ...more]) => [x, z, 1, 1, ...more]) }, { solids: [...o.solids, ...o.solids] }, { pos: [1, 0, 0] }, { rot: [0, 1, 0, 0] }, { parent: 'a' }, { doorways: [[0, 0, 90000, 901, 2000]] }, { tiles: [[0, -1, new Uint8Array(16).fill(1), new Uint8Array(4)]] }, { ways: [['x']] }, { bounds: true }].map((x) => [rec({ ...wall, ...x }), /next: as many things .*not the same/]), [rec(wall, { parts: [{ nodes: [{ id: 'c', solids: [[2]] }] }] }), /next: as many/]]) assert.throws(() => beside(put('other', r)), why);
 });
 test('what stands is read as the live page reads it', () => {
-  // (the live reader's own lines, taken out of its file: a second copy of them is held to the first here)
-  const text = readFileSync(new URL('../../../apps/web/src/v2-engine/source/worker.ts', import.meta.url), 'utf8'), a = text.indexOf('  if (Array.isArray(f.get(12))) rec.solids'), b = text.indexOf('  if (f.has(NAME))', a);
-  assert.ok(a > 0 && b > a && b - a < 3000, 'the live reader reads what stands elsewhere now: look there, and at `standing` in recording.mjs');
-  const num = (v) => typeof v === 'bigint' ? Number(v) : v, rows = (v) => v?.map((r) => r.map(num)), live = new Function('f', 'rec', 'rows', 'wayRows', 'key', 'num', 'hex', stripTypeScriptTypes(text.slice(a, b)) + '\nreturn rec;');
-  const id = [new Uint8Array(16).fill(7), 3], way = [id, 'stair', 0, 900, 0n, 2600, [[0, 0], [1000n, 2000]]], bytes = new Uint8Array(4), all = [[12, [[1n, 2, 3, 4, 5, 6, 7, 'tag', 1]]], [12, 5], [21, [way]], [21, [[1]]], [22, [[id, 'way', 1, 2n, 3, 4, 5], [1]]], [20, 'eden:extent'], [20, 'eden:hill'], [24, 32000n], [25, [[0n, -1, bytes, bytes]]], [25, new Map([[1, 1], [2, [[0, 0, bytes, 9]]], [3, [0n, 1, 2, 3]]])], [25, new Map([[1, 2]])]];
-  let kept = 0; for (const fields of [...all.map((x) => [x]), all.filter((_, i) => [0, 2, 4, 5, 7, 8].includes(i))]) { const f = new Map(fields), { far: _, ...want } = live(f, {}, rows, wayRows, nativeId, num, String), got = standing(f); assert.deepEqual(got, want, JSON.stringify(fields[0][0])); kept += Object.keys(got).length; }
+  // (the live page's own rows for what stands, source/node-record.ts: `standing` is a second copy of them, held to the first here)
+  const { solids, ways, doorways, bounds, ground } = LEFT_OUT, id = [new Uint8Array(16).fill(7), 3], read = (f, without) => nodeRecord(new Map([[1, id], [2, 'test:thing@1'], [6, f]]), without);
+  const live = (f) => { const rest = read(f, { solids, ways, doorways, bounds, ground }); return Object.fromEntries(Object.entries(read(f)).filter(([k]) => !(k in rest))); };
+  const way = [id, 'stair', 0, 900, 0n, 2600, [[0, 0], [1000n, 2000]]], bytes = new Uint8Array(4), all = [[12, [[1n, 2, 3, 4, 5, 6, 7, 'tag', 1]]], [12, 5], [21, [way]], [21, [[1]]], [22, [[id, 'way', 1, 2n, 3, 4, 5], [1]]], [20, 'eden:extent'], [20, 'eden:hill'], [24, 32000n], [25, [[0n, -1, bytes, bytes]]], [25, new Map([[1, 1], [2, [[0, 0, bytes, 9]]], [3, [0n, 1, 2, 3]]])], [25, new Map([[1, 2]])]];
+  let kept = 0; for (const fields of [...all.map((x) => [x]), all.filter((_, i) => [0, 2, 4, 5, 7, 8].includes(i))]) { const f = new Map(fields), { far: _, ...want } = live(f), got = standing(f); assert.deepEqual(got, want, JSON.stringify(fields[0][0])); kept += Object.keys(got).length; }
   assert.ok(kept >= 13, `${kept} fields compared`);
 });
 test('a verdict only over contests counted by one and the same sum', () => {
