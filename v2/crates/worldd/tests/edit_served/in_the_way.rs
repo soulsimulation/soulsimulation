@@ -153,7 +153,7 @@ impl Down {
 
     /// Everything comes out and lies on the ground, with nobody left on a floor. With `ways`, one with nothing to do
     /// walks into the way of each part before it comes down. Returns how near somebody idle stood to such a place, µm,
-    /// as each part came out of its place or just after.
+    /// while each part was out of its place and did not lie yet.
     fn all_down_past(&mut self, ways: Option<&Ways>) -> BTreeMap<u64, i64> {
         let told = |v: &Value| match v {
             Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
@@ -192,7 +192,11 @@ impl Down {
                 } else if !out.contains_key(k) {
                     progress = now;
                     out.insert(*k, now);
-                    println!("tick {at} OUT {} of {n}: {label}; {:?}", out.len(), self.holds(t));
+                    println!(
+                        "tick {at} OUT {} of {n}: {label}; {:?}",
+                        out.len(),
+                        self.holds(t)
+                    );
                 }
                 if on != Some(self.w.ground) {
                     lain.remove(k);
@@ -224,7 +228,7 @@ impl Down {
                     continue;
                 };
                 let since = out.get(&k).map(|out| world_since(&self.w, *out));
-                if lain.contains_key(&k) || since.is_some_and(|d| d > OUT_FOR) {
+                if lain.contains_key(&k) {
                     continue;
                 }
                 let places = &ways[&k];
@@ -238,7 +242,12 @@ impl Down {
                 let met = stood.get(&k).copied();
                 let there = now_off.into_iter().chain(met).any(|d| d <= THERE);
                 let tried = tries.entry(k).or_default();
-                if there || *tried >= TRIES || go.is_some() || sent.values().any(|s| s.0 == k) {
+                if there
+                    || since.is_some_and(|d| d > OUT_FOR)
+                    || *tried >= TRIES
+                    || go.is_some()
+                    || sent.values().any(|s| s.0 == k)
+                {
                     continue;
                 }
                 let who = (idle.iter())
@@ -252,7 +261,10 @@ impl Down {
                 }
             }
             if let Some((h, k, to)) = go {
-                println!("tick {at} GOES Soul {h} into the way of {}, to {to:?}", self.parts[&k].1);
+                println!(
+                    "tick {at} GOES Soul {h} into the way of {}, to {to:?}",
+                    self.parts[&k].1
+                );
                 self.hands[h].walk_to(self.w.ground, to);
                 sent.insert(h, (k, self.hands[h].sequence));
             }
