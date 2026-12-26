@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { sameTextIn } from './phone-same-text.ts';
+import { glassInOnePass, sameTextIn } from './phone-same-text.ts';
 
 type Parts = Record<string, string>;
 const own = () => ({ ...(THREE.ShaderChunk as unknown as Parts) });
@@ -44,4 +44,14 @@ void test('what the fragment part reads, the vertex part gives; what is not a st
 void test('parts that somebody has changed there are left as they are, all of them', () => {
   const parts = { ...own(), normal_fragment_begin: 'vec3 normal = vec3( 0.0, 1.0, 0.0 );' }, before = { ...parts };
   assert.equal(sameTextIn(parts), false); assert.deepEqual(parts, before);
+});
+
+void test('glass that hides nothing behind it is drawn in one pass; what writes depth, and what asks for itself, is as it was', () => {
+  glassInOnePass(THREE.Material.prototype);
+  try {
+    const pane = new THREE.MeshStandardMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false }); assert.equal(pane.forceSinglePass, true); assert.equal(pane.clone().forceSinglePass, true);
+    pane.depthWrite = true; assert.equal(pane.forceSinglePass, false, 'its back must be there before its front hides it');
+    assert.equal(new THREE.MeshStandardMaterial().forceSinglePass, false); assert.equal(new THREE.MeshBasicMaterial({ transparent: true, forceSinglePass: true }).forceSinglePass, true); assert.equal(new THREE.ShaderMaterial().forceSinglePass, true);
+  } finally { delete (THREE.Material.prototype as { forceSinglePass?: boolean }).forceSinglePass; }
+  assert.equal(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false }).forceSinglePass, false, 'elsewhere three\'s own way');
 });

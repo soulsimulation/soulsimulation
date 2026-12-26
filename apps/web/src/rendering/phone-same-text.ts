@@ -28,4 +28,12 @@ export function sameTextIn(parts: Parts): boolean {
   return true;
 }
 let done = false;
-export function sameTextOnPhones(): void { if (!done) { done = true; sameTextIn(THREE.ShaderChunk as unknown as Parts); } }
+export function sameTextOnPhones(): void { if (!done) { done = true; sameTextIn(THREE.ShaderChunk as unknown as Parts); glassInOnePass(THREE.Material.prototype); } }
+
+/** Glass is seen through and has two sides; three draws it twice, its back and then its front, with a program and a text for each. What hides
+ *  nothing behind it (it writes no depth) looks the same drawn once, both sides together, but for the order in which two panes of one mesh
+ *  lie over each other. `forceSinglePass` is three's word for that; every material sets it as it is made, so it is answered here for all. */
+export function glassInOnePass(of: object): void {
+  type M = THREE.Material & { asksOnePass?: boolean };
+  Object.defineProperty(of, 'forceSinglePass', { configurable: true, get(this: M) { return !!this.asksOnePass || (this.transparent && !this.depthWrite); }, set(this: M, v: boolean) { this.asksOnePass = v; } });
+}
