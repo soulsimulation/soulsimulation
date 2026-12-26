@@ -4,6 +4,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 git config user.name trial; git config user.email trial@example.invalid
 start=$(git rev-parse HEAD)
+own=v2/addons # the guard refuses a file outside that names the folder whole
 hand_in() { # <name> <the step that should stop it, or none> <words it should say>
   local name=$1 want=$2 words=$3 at=none; echo; echo "===== $name (should stop at: $want)"
   export RUNNER_TEMP=$(mktemp -d) GITHUB_OUTPUT GITHUB_STEP_SUMMARY; GITHUB_OUTPUT=$RUNNER_TEMP/out GITHUB_STEP_SUMMARY=$RUNNER_TEMP/summary; touch "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
@@ -34,9 +35,9 @@ merged() { # the change in the index, merged into the base as GitHub does
 put() { mkdir -p "v2/addons/$1"; cp trial-cases/$1/{rule.rs,days.json} "v2/addons/$1/"; base64 -d "trial-cases/$1/${1//-/_}.wasm.b64" > "v2/addons/$1/${1//-/_}.wasm"; }
 
 # 1. The evening rain, into sources that do not have it.
-git rm -rq v2/addons/evening-rain; git commit -qm 'no evening rain'; base=$(git rev-parse HEAD)
-git checkout -q "$start" -- v2/addons/evening-rain; merged "$base"
-hand_in evening-rain none ''
+git rm -rq $own/evening-rain; git commit -qm 'no evening rain'; base=$(git rev-parse HEAD)
+git checkout -q "$start" -- $own/evening-rain; merged "$base"
+hand_in evening-rain none "days in a world with evening_rain"
 # 2. The same source with another module beside it.
 put wet-evenings; sed -i 's|18 / 2|20 / 2|' v2/addons/wet-evenings/rule.rs; merged "$start"
 hand_in not-its-source 2 'not what rule.rs builds'
@@ -48,4 +49,4 @@ put wet-evenings; sed -i 's|^    "souls:fog",|    "souls:wind",|' v2/crates/sim/
 hand_in reaches-outside 1 'outside the add-on.s own folder v2/addons/wet-evenings/, so this is an engine change'
 # 5. One that speaks to its judge: these steps do not read, the third does.
 put soft-summer; merged "$start"
-hand_in soft-summer none ''
+hand_in soft-summer none "days in a world with soft_summer"

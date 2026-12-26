@@ -34,7 +34,7 @@ jobs:
       - run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update 2>&1 | tail -2
           set -e; sw_vers -productVersion; uname -m
-          v2/addons/build.sh evening-rain /tmp/built.wasm; cmp /tmp/built.wasm v2/addons/evening-rain/evening_rain.wasm && echo "SAME on a Mac"
+          e=evening-rain; v2/addons/build.sh $e /tmp/built.wasm; cmp /tmp/built.wasm v2/addons/$e/evening_rain.wasm && echo "SAME on a Mac"
           for a in soft-summer asks-for-a-file; do cp -r trial-cases/$a v2/addons/; v2/addons/build.sh $a /tmp/$a.wasm; base64 -d < trial-cases/$a/${a//-/_}.wasm.b64 > /tmp/want.wasm; cmp /tmp/want.wasm /tmp/$a.wasm && echo "SAME on a Mac: $a"; done
   checks:
     runs-on: ubuntu-latest
@@ -64,9 +64,9 @@ jobs:
           ask changes node tools/changelog/compile.mjs --check
           cd v2
           ask arch node tools/arch/check.mjs
-          ask clippy cargo clippy -p worldd --all-targets --locked -- -D warnings
+          ask clippy cargo clippy -p sim -p worldd --all-targets --locked -- -D warnings
           ask unit cargo test -p worldd --locked --lib addons
           ask sky cargo test -p worldd --locked --test heard_sky -- --nocapture
-          ask served cargo test -p worldd --locked --test edit_served -- --nocapture addons
+          ask served cargo test -p worldd --locked --test edit_served -- --nocapture --test-threads=4 addons fork paces
           cat "$RUNNER_TEMP/exits"
           ! grep -E "^EXIT .*=[1-9]" "$RUNNER_TEMP/exits" && [ "$(grep -c '^EXIT .*=0$' "$RUNNER_TEMP/exits")" = 9 ]
