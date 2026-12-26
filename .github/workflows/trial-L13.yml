@@ -1,0 +1,13 @@
+# Trial, never merged: #11060's own checks on hosted runners.
+name: trial-L13-film-point-1
+on: { push: { branches: [trial/L13-film-point-1] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-film-point-1, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  film:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo 'the commit a film is made of'
