@@ -130,6 +130,7 @@ export function hand(dir, round, to) {
   dir = resolve(dir); to = resolve(to);
   const key = JSON.parse(readFileSync(join(dir, 'key.json'), 'utf8')), from = join(dir, `round-${round}`), copy = join(to, `films-${randomBytes(3).toString('hex')}`);
   if (![1, 2].includes(round)) throw Error('--round 1 or 2');
+  if (key.proof) throw Error('a pair of two identical sides (--proof) is given to no reader');
   for (let up = to; ; up = dirname(up)) { if (existsSync(join(up, 'key.json'))) throw Error(`a key lies above the copy, in ${up}`); if (dirname(up) === up) break; }
   const words = to.toLowerCase().split(/[^a-z0-9]+/), told = Object.keys(key.films).find((n) => words.includes(n.toLowerCase()));
   if (told) throw Error(`the path ${to} names the film "${told}"`);

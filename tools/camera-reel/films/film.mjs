@@ -26,7 +26,8 @@
 // that is due is waited for, so each of the 30 pictures a second is a moment of its own, however slowly the machine draws.
 // The page then draws 30 times a second, as on a middling laptop: Broadcast's choices hang on that too.
 //
-// Beside the film: <out>.list.json (each shot: when, of whom, cut or not; when Broadcast chose nothing, and the picture stands) and <out>.run.json (all settings).
+// Beside the film: <out>.list.json (each shot: when, of whom, cut or not; when Broadcast chose nothing, and the picture stands) and <out>.run.json (all settings, and
+// the director the page said it runs: a film for which that is not the one asked for is not made).
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -115,18 +116,46 @@ export function encoder(command, args) {
     kill: () => { p.kill('SIGKILL'); },
   };
 }
-/** Which build a folder holds: a hash of its page and the names of its files (Vite names them by their contents), and the
- *  commit of the checkout it lies in, when it lies in one. */
-/** The newest commit of main that `HEAD` in `dir` contains, `<commit> <subject>`, or null: main's are landed by GitHub and end in
+const gitIn = (dir, ...a) => { const g = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8' }); return g.status === 0 ? g.stdout.trim() : ''; };
+/** The newest commit of main that `commit` in `dir` contains, `<commit> <subject>`, or null: main's are landed by GitHub and end in
  *  their pull request's number. (A checkout's own `origin/main` may be days old.) */
-export function mainIn(dir) {
-  const g = spawnSync('git', ['-C', dir, 'log', '-1', '--committer=^GitHub ', '--grep=(#[0-9][0-9]*)$', '--all-match', '--format=%H %s', 'HEAD'], { encoding: 'utf8' });
-  return g.status === 0 && g.stdout.trim() ? g.stdout.trim() : null;
+export const mainIn = (dir, commit = 'HEAD') => gitIn(dir, 'log', '-1', '--committer=^GitHub ', '--grep=(#[0-9][0-9]*)$', '--all-match', '--format=%H %s', commit) || null;
+/** The commit a build made at `ms` was built from: the one its checkout stood at then, by git's own record of where `HEAD`
+ *  was when. Null when that goes back less far, or files outside tools/ are changed and no commit holds them. */
+export function builtFrom(dir, ms) {
+  if (gitIn(dir, 'status', '--porcelain', '-uno', '--', ':/', ':(top,exclude)tools')) return null;
+  return gitIn(dir, 'log', '-g', '--date=unix', '--format=%H %gd', 'HEAD').split('\n').map((l) => /^(\w+) .*@\{(\d+)\}$/.exec(l)).find((m) => m && Number(m[2]) * 1000 <= ms)?.[1] ?? null;
 }
+/** Which build a folder holds: a hash of its page and the names of its files (Vite names them by their contents), the commit
+ *  it was built from, and main's newest in that. */
 function buildOf(build) {
-  const git = spawnSync('git', ['-C', build, 'rev-parse', 'HEAD'], { encoding: 'utf8' }), h = createHash('sha256').update(readFileSync(join(build, 'index.html')));
+  const index = join(build, 'index.html'), h = createHash('sha256').update(readFileSync(index)), commit = builtFrom(build, statSync(index).mtimeMs);
   for (const f of readdirSync(join(build, 'assets')).sort()) h.update(`\n${f}`);
-  return { page: h.digest('hex').slice(0, 16), checkout: git.status === 0 ? git.stdout.trim() : null, main: mainIn(build) };
+  return { page: h.digest('hex').slice(0, 16), commit, main: commit && mainIn(build, commit) };
+}
+
+/** The director a query asks for. */
+export const askedOf = (query) => new URLSearchParams(query ?? '').get('director') || 'today';
+/** The director a page's Broadcast (WorldBroadcast.ts) runs, whatever its address says: a name the page does not know is
+ *  today's without a word. One that has no facts of the world (`world`) leaves the choice to today's too. */
+export function directorOf(b, filmed = true) {
+  const p = b.picker;
+  if (!p || typeof b.storiesFirst !== 'boolean') return 'unknown';
+  if (typeof p.name === 'string') return filmed && typeof p.world === 'function' && !p.world() ? `${p.name} without facts, so today` : p.name;
+  return b.storiesFirst ? 'stories' : 'today';
+}
+/** The same of every Broadcast the page has. It publishes none, so they are looked for among all its objects, through the
+ *  browser's debugger: nothing of the page is changed, and its clock stands meanwhile. */
+async function directorIn(context, page, filmed) {
+  const cdp = await context.newCDPSession(page);
+  try {
+    const { result: { objectId: prototypeObjectId } } = await cdp.send('Runtime.evaluate', { expression: 'Object.prototype' });
+    const { objects: { objectId } } = await cdp.send('Runtime.queryObjects', { prototypeObjectId });
+    const { result, exceptionDetails } = await cdp.send('Runtime.callFunctionOn', { objectId, returnByValue: true, arguments: [{ value: filmed }],
+      functionDeclaration: `function (filmed) { const of = ${directorOf}, has = Object.prototype.hasOwnProperty, out = new Set(); for (const o of this) { let b = false; try { b = has.call(o, 'picker') && has.call(o, 'storiesFirst'); } catch { /* no plain object */ } if (b) out.add(of(o, filmed)); } return [...out]; }` });
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value.join(' and ') || 'unknown';
+  } finally { await cdp.detach().catch(() => { /* the page is gone */ }); }
 }
 
 /** Answers for everything but the stream: the build, the media of this checkout and the recording's own replica. */
@@ -279,6 +308,9 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       await wait(1000);
       await page.evaluate(() => { if (window.__soulsRundown) window.__soulsRundown.length = 0; });
     }
+    // the page says itself who directs, before a picture is made and after the last (a new director's code may still be loading)
+    const asked = askedOf(query), directs = async (filmed) => { const d = await within(directorIn(context, page, filmed), 60_000, 'asking the page for its director'); if (d !== asked) throw Error(`the page's director is ${d}, not ${asked}`); return d; };
+    for (let i = 0; ; i++) { try { await directs(false); break; } catch (e) { if (i === 5) throw e; await wait(1000); } }
     const n = Math.round(seconds * fps), wall = [], t0 = Date.now(), track = [], souls = [];
     // where the page draws each Soul, every 5 s: a page that caught up wrongly shows one elsewhere (pair.mjs compares two)
     const drawnAt = () => page.evaluate((names) => { const all = window.__soulsEntity?.transportFrame?.().entities ?? {}; return Object.fromEntries(Object.keys(names).flatMap((id) => (all[id]?.p ? [[id, [...all[id].p].map((v) => +v.toFixed(2))]] : []))); }, names);
@@ -295,13 +327,13 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       if (i % (fps * 10) === 0) log(`${(i / fps).toFixed(0)} of ${seconds} s, ${((Date.now() - t0) / (i + 1)).toFixed(0)} ms a picture`);
     }
     await ff.end();
-    const took = (Date.now() - t0) / 1000, rundown = await page.evaluate(() => window.__soulsRundown ?? []), choices = await page.evaluate(() => (window.__soulsBroadcastCuts ?? []).map(({ t, key }) => ({ t, key })));
+    const took = (Date.now() - t0) / 1000, director = await directs(true), rundown = await page.evaluate(() => window.__soulsRundown ?? []), choices = await page.evaluate(() => (window.__soulsBroadcastCuts ?? []).map(({ t, key }) => ({ t, key })));
     const list = shotList(rundown, { startMs: first, seconds, names });
     // Broadcast's own records cover the film, or something else moved the camera
     const idle = nothingChosen(choices, { startMs: first, seconds }), left = unexplained(list, idle, seconds);
     if (left > 1) throw Error(`Broadcast did not choose the picture for ${left} of ${seconds} s: its shots are ${list.map((r) => `${r.t0} to ${r.t1} s`).join(', ') || 'none'}`);
     wall.sort((a, b) => a - b);
-    const run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
+    const run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, director, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
       ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), parts_late: late, errors, missing: [...missing].slice(0, 40) };
     run.pictures = pictures(out, track, fps); run.souls = souls; run.names = names;
     writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), nothing_chosen: idle, shots: list }, null, 1));

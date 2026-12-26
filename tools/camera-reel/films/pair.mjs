@@ -1,31 +1,35 @@
 #!/usr/bin/env node
 // camera-reel/films/pair.mjs: two films in blind form, in both orders (#10944).
 //
-//   node tools/camera-reel/films/pair.mjs --first <name>=<file.mp4> --second <name>=<file.mp4> --out <folder> [--chosen <name>]
+//   node tools/camera-reel/films/pair.mjs --first <name>=<file.mp4> --second <name>=<file.mp4> --out <folder> [--chosen <name> | --proof]
 //
 // round-1/  A.mp4 and B.mp4 (which is which: a coin), a sheet a minute of each in A/ and B/, and BRIEF.md
 // round-2/  the same with the letters changed over, for another fresh reader
-// key.json  which film is which, what each was made with, and in which seconds its director chose nothing (the picture
-//           stands then, as it does on the page; nothing in the film says so)
+// key.json  which film is which, each one's settings whole (its run.json: recording, seed, span, build, query, director),
+//           and in which seconds its director chose nothing (the picture stands then, as it does on the page; nothing in the
+//           film says so)
 // --chosen  the name of the film somebody chose earlier: the pair then tests the reader (reader.mjs test). Only such a
 //           pair may be of films made elsewhere, of which nobody can say how they were taken.
+// --proof   a pair of two identical sides, to prove the tool: key.json says so, and reader.mjs `hand` gives none out.
 //
 // A reader never sees this folder: reader.mjs `hand` makes a copy of one round for it.
 //
-// The films must be a pair, or the reason why not is given: the same recording, minutes, seed, light, weather, size, rate,
-// machine and browser, the same moment of the world in each picture, and both whole takes: no part of the stream late, no error in the page, no file missing, every
-// picture there. The build and the query may differ: they are what a contest is about, and key.json keeps them.
-// What a file could tell (its name, metadata, how often it cuts) is left behind.
+// The films must be a pair, or the reason why not is given: everything but the director is the same (recording, minutes,
+// seed, light, weather, size, rate, machine, browser, the page's build and what else its address asked), each page ran the
+// director it was asked for, each picture is the same moment of the world, and both are whole takes: no part of the stream
+// late, no error in the page, no file missing, every picture there. And the two sides must differ.
+// What a file could tell (its name, metadata, size, how often it cuts) is left behind.
 import { createHash, randomInt } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isMain } from '../../lib/is-main.mjs';
 import { minutesOf, probe, sheets } from './sheets.mjs';
 import { brief } from './reader.mjs';
-import { TICK_US } from './film.mjs';
+import { askedOf, TICK_US } from './film.mjs';
 
-const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
+const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser,
+  page: (r) => r.build?.page, commit: (r) => r.build?.commit, main: (r) => r.build?.main, 'the query besides the director': (r) => JSON.stringify([...new URLSearchParams(r.query ?? '')].filter(([k]) => k !== 'director').sort()) };
 /** So many of a film's pictures must be moments of their own (the first films made: 99.5 % and more). */
 const MOMENTS = 0.98;
 /** So many of its steps from picture to picture may be uneven: seen as jerks, not as the camera (the first ones made: none, or one in 2,700). */
@@ -43,11 +47,26 @@ export function apart(a, b) {
   return most;
 }
 
+/** Why the two sides of a pair are one, or null: the same director, or the camera at the same places (within `SOUL_M`) all through. */
+export function twins(a, b) {
+  if (a.sha256 && a.sha256 === b.sha256) return 'they are one film';
+  if (a.run && b.run && askedOf(a.run.query) === askedOf(b.run.query)) return `both are ${askedOf(a.run.query)}'s`;
+  const [s, t] = [a.track, b.track], near = (p, q) => p?.length === 7 && q?.length === 7 && Math.hypot(p[1] - q[1], p[2] - q[2], p[3] - q[3]) <= SOUL_M && Math.hypot(p[4] - q[4], p[5] - q[5], p[6] - q[6]) <= SOUL_M;
+  return s?.length && s.length === t?.length && s.every((p, i) => near(p, t[i])) ? 'they show the same from the same places all through' : null;
+}
+/** Files made as long as the longest of them, by a box at the end that players pass over (ISO 14496-12, `free`). */
+export function sameSize(files) {
+  const size = Math.max(...files.map((f) => statSync(f).size)) + 8;
+  for (const f of files) { const box = Buffer.alloc(size - statSync(f).size); box.writeUInt32BE(box.length); box.write('free', 4); appendFileSync(f, box); }
+}
+
 /** What is wrong with a take by its settings (`<film>.run.json`), `[]` when it is whole. */
 export function flaws(run) {
   const out = [], p = run.pictures ?? {}, want = Math.round((run.to - run.from) * run.fps);
   if (run.schema !== 'souls-film/1') return ['its settings are not film.mjs\'s'];
   for (const k of ['recording', 'build']) if (!run[k]) out.push(`its settings name no ${k}`);
+  for (const k of ['commit', 'main']) if (run.build && !run.build[k]) out.push(k === 'main' ? 'its page\'s build names no commit of main' : 'which commit its page was built from is not known');
+  if (run.director !== askedOf(run.query)) out.push(`its page ran ${run.director ?? 'a director it did not name'}, and was asked for ${askedOf(run.query)}`);
   if (run.past) out.push('it was filmed in the page\'s replay (--past)');
   if (run.parts_late !== 0) out.push(`${run.parts_late ?? 'unknown'} parts of the stream came late`);
   if (run.errors?.length !== 0) out.push(`the page had errors: ${run.errors?.[0] ?? 'unknown'}`);
@@ -85,14 +104,18 @@ export function unlike(a, b, { known = false } = {}) {
 /** Which film has which letter in each round. */
 export const rounds = (names, coin = randomInt(2)) => { const [x, y] = coin ? [names[1], names[0]] : names; return [{ A: x, B: y }, { A: y, B: x }]; };
 
-export async function pair({ films, out, chosen = null }) {
+export async function pair({ films, out, chosen = null, proof = false }) {
   const names = Object.keys(films);
   if (names.length !== 2) throw Error('a pair is two films with two names');
   if (chosen !== null && !names.includes(chosen)) throw Error(`--chosen ${chosen} is neither ${names.join(' nor ')}`);
+  if (proof && chosen !== null) throw Error('a proof pair tests no reader: --proof or --chosen');
   const beside = (f, what) => existsSync(`${f}.${what}.json`) ? JSON.parse(readFileSync(`${f}.${what}.json`, 'utf8')) : null;
-  const facts = Object.fromEntries(names.map((n) => { const f = resolve(films[n]); return [n, { name: n, file: f, probe: probe(f), run: beside(f, 'run'), list: beside(f, 'list'), ticks: beside(f, 'track')?.map((t) => t[0]) }]; }));
+  const facts = Object.fromEntries(names.map((n) => { const f = resolve(films[n]), track = beside(f, 'track'); return [n, { name: n, file: f, sha256: createHash('sha256').update(readFileSync(f)).digest('hex'), track, probe: probe(f), run: beside(f, 'run'), list: beside(f, 'list'), ticks: track?.map((t) => t[0]) }]; }));
   const bad = unlike(facts[names[0]], facts[names[1]], { known: chosen !== null });
   if (bad.length) throw Error(`no pair: ${bad.join('; ')}`);
+  const one = twins(facts[names[0]], facts[names[1]]);
+  if (one && !proof) throw Error(`no pair: ${one} (--proof makes a pair that proves the tool and is given to no reader)`);
+  if (proof && !one) throw Error('no proof: the two sides differ');
   out = resolve(out);
   if (existsSync(join(out, 'key.json'))) throw Error(`${out} holds a pair already`);
   const key = rounds(names), made = {}, seconds = facts[names[0]].probe.seconds;
@@ -105,17 +128,18 @@ export async function pair({ films, out, chosen = null }) {
       else await sheets({ film: to, out: join(dir, letter) });
       made[name] ??= join(dir, letter);
     }
+    sameSize(['A', 'B'].map((l) => join(dir, `${l}.mp4`)));
     writeFileSync(join(dir, 'BRIEF.md'), brief({ seconds, minutes: minutesOf(seconds).length }));
   }
-  const of = (n) => ({ sha256: createHash('sha256').update(readFileSync(facts[n].file)).digest('hex'), ...(facts[n].run ? { build: facts[n].run.build, query: facts[n].run.query } : {}), ...(facts[n].list ? { nothing_chosen: facts[n].list.nothing_chosen ?? [] } : {}) });
-  writeFileSync(join(out, 'key.json'), JSON.stringify({ schema: 'souls-film-pair/1', rounds: key, films: Object.fromEntries(names.map((n) => [n, of(n)])), ...(chosen !== null ? { chosen } : {}), seconds }, null, 1));
-  return { out, rounds: key.length, seconds };
+  const of = (n) => ({ sha256: facts[n].sha256, ...(facts[n].run ? { run: facts[n].run } : {}), ...(facts[n].list ? { nothing_chosen: facts[n].list.nothing_chosen ?? [] } : {}) });
+  writeFileSync(join(out, 'key.json'), JSON.stringify({ schema: 'souls-film-pair/1', rounds: key, films: Object.fromEntries(names.map((n) => [n, of(n)])), ...(chosen !== null ? { chosen } : {}), ...(proof ? { proof } : {}), seconds }, null, 1));
+  return { out, rounds: key.length, seconds, ...(proof ? { proof } : {}) };
 }
 
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : null; };
   const named = (v) => { const i = String(v ?? '').indexOf('='); return i > 0 ? [v.slice(0, i), v.slice(i + 1)] : null; }, first = named(opt('first')), second = named(opt('second'));
-  if (!first || !second || first[0] === second[0] || !opt('out')) { console.error('pair.mjs --first <name>=<file.mp4> --second <name>=<file.mp4> --out <folder> [--chosen <name>]'); process.exit(2); }
+  if (!first || !second || first[0] === second[0] || !opt('out')) { console.error('pair.mjs --first <name>=<file.mp4> --second <name>=<file.mp4> --out <folder> [--chosen <name> | --proof]'); process.exit(2); }
   // which letter is which stays in key.json: whoever starts the readers need not know it
-  console.log(JSON.stringify(await pair({ films: Object.fromEntries([first, second]), out: opt('out'), chosen: opt('chosen') })));
+  console.log(JSON.stringify(await pair({ films: Object.fromEntries([first, second]), out: opt('out'), chosen: opt('chosen'), proof: a.includes('--proof') })));
 }

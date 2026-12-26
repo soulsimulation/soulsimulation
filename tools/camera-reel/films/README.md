@@ -15,9 +15,9 @@ node tools/camera-reel/films/reader.mjs check --pair pair
 
 | File | What it does |
 |---|---|
-| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, the cuts, and when Broadcast chose nothing), `.track.json` (the moment and the camera of every picture) and `.run.json` (the recording, the build and the commit of main it contains, the query, the seed, the span and lead, where the camera stood before, light, weather, size, rate, graphics and browser, and what went wrong). It gives up at a deadline and leaves nothing half done. |
+| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, the cuts, and when Broadcast chose nothing), `.track.json` (the moment and the camera of every picture) and `.run.json` (the recording, the build, the commit it was built from and main's newest in that, the query, the director the page itself says it runs, the seed, the span and lead, where the camera stood before, light, weather, size, rate, graphics and browser, and what went wrong). It gives up at a deadline and leaves nothing half done, and films nothing when the page's director is not the one asked for: a page takes a name it does not know for today's without a word. |
 | `sheets.mjs` | A film as pictures: one every 2 s, a sheet a minute. With `--cuts` also the pictures round each cut of the film's list, for whoever works on the director. |
-| `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. It refuses two films that differ in more than build and query, and a take that is not whole, and says why. |
+| `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. Both files have the same size. It refuses two films that differ in anything but the director (another build, another commit of main, any other word in the query), two that do not differ, and a take that is not whole, and says why. `--proof` makes a pair of two identical sides to try the tool; no reader is given one. |
 | `reader.mjs` | A copy of one round for its reader, the brief, the check of the answers, the verdict (JSON and a paragraph), and the reader's own test. |
 | `stream.mjs` | The recorded live stream, given out again as it was at any moment. |
 
@@ -42,6 +42,8 @@ A film far into a recording takes no longer than one at its beginning: the page 
   every half second. A visitor's connection has delays, and Broadcast then learns of things later than here. The picture stays
   a fixed time behind the stream, where a visitor's page falls further back on a poor connection.
 - The page draws exactly 30 times a second, however slow the machine is.
+- So a film is kinder than live: a steady 30 pictures a second, workers waited for, about twice the time to load. It judges
+  which scenes are chosen and how they are shown, not smoothness.
 - The page's camera stands still at one place (`--eye`, `--at`) until Broadcast begins, 5 s before the film does. Those 5 s
   are not in the film: its first choice is not seen being made. On a visitor's page Broadcast begins with the page, and its
   draws are seeded by that moment.
@@ -61,11 +63,12 @@ keeps only its stream's newest generations, about two minutes of a busy world ea
 `SOULS_STREAM_GENERATION_PARTS=0`: one generation, all of it kept. `film.mjs` says which seconds it has if they are too few.
 `cast.json` beside it, if there, gives the names and the moment the seconds count from.
 
-Untried: the late minutes of a long generation. The page starts from the generation's beginning and plays every part up to
-its moment, about 3,000 of them near the end of half an hour, before it shows anything. It may need a longer `--lead`.
+The page starts from the generation's beginning and plays every part up to its moment before it shows anything. A film 28
+minutes into a generation of half an hour needed no longer `--lead` than an early one. Untried: films of more than two
+minutes.
 
-The page must be built, and the library's media and the viewer's files be there (`pnpm assets:pull`,
-`node tools/assets/mars-web.mjs`).
+The page must be built from a commit (`.run.json` names it, and `pair.mjs` refuses a page nobody can name), and the
+library's media and the viewer's files be there (`pnpm assets:pull`, `node tools/assets/mars-web.mjs`).
 
 ## How many pairs
 

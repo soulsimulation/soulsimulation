@@ -4,15 +4,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
-import { flaws, rounds, unlike } from './pair.mjs';
+import { flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
 const T0 = 1_700_000_000_000_000, HALF = 500_000, sha = (b) => createHash('sha256').update(b).digest();
@@ -119,13 +119,16 @@ test('only what a recording cannot answer is let pass as missing', () => {
 });
 
 const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
-const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p', commit: 'c', main: 'm A thing (#1)' }, query: 'x=1', director: 'today', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
 const ticks = Array.from({ length: 900 }, (_, i) => 100 + i * 2 / 3);
 const both = (b, more, other = ticks) => unlike({ name: 'x', probe, run, ticks }, { name: 'y', probe, run: b === null ? null : { ...run, ...b }, ticks: other }, more).join('; ');
 
-test('a pair differs in build and query only, and the second round has the letters the other way round', () => {
-  assert.equal(both({ query: 'x=2', build: { page: 'q' }, recording: { name: 'a copy', stream: 'aa' } }), '');
+test('a pair differs in its director only, and the second round has the letters the other way round', () => {
+  assert.equal(both({ query: 'director=new&x=1', director: 'new', recording: { name: 'a copy', stream: 'aa' } }), '');
   assert.match(both({ seed: 2 }), /seed 1 and 2/);
+  assert.match(both({ query: 'x=1&shadows=0' }), /the query besides the director .*shadows/);
+  assert.match(both({ query: 'x=2' }), /the query besides the director/);
+  for (const [k, v] of [['page', 'q'], ['commit', 'd'], ['main', 'n Another (#2)']]) assert.match(both({ build: { ...run.build, [k]: v } }), new RegExp(`${k} .* and ${v[0]}`));
   assert.match(both({ recording: { name: 'r', stream: 'bb' } }), /stream aa and bb/);
   assert.match(both({ souls: [run.souls[0], [5, { a: [1, 0, 0], b: [5, 0, 8] }]] }), /at 5 s Bo stands 3.0 m apart/, 'a page that left a Soul behind');
   assert.match(both({ souls: [run.souls[0], [5, { a: [1, 0, 0] }]] }), /at 5 s only one of them shows Bo/);
@@ -143,11 +146,39 @@ test('a pair differs in build and query only, and the second round has the lette
 test('a take that is not whole makes no pair, and the reason is said', () => {
   assert.deepEqual(flaws(run), []);
   for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ past: true }, /replay/],
-    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
+    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ build: { page: 'p', commit: null, main: null } }, /which commit its page was built from is not known.*no commit of main/],
+    [{ query: 'x=1&director=storys' }, /its page ran today, and was asked for storys/], [{ director: undefined }, /a director it did not name/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
   assert.match(both(null), /only one has its settings/);
   const bare = { name: 'x', probe, run: null };
   assert.match(unlike(bare, bare).join(), /only a pair chosen earlier may do without/);
   assert.deepEqual(unlike(bare, bare, { known: true }), []);
+});
+
+test('two sides that are one film, one director or one picture all through are no contest', () => {
+  const track = [[1, 0, 0, 0, 5, 0, 0], [2, 1, 0, 0, 5, 0, 0]], side = (query, more = {}) => ({ run: { query }, track, ...more }), off = [track[0], [2, 1, 0, .5, 5, 0, 0]];
+  assert.match(twins(side(''), side('director=today', { track: off })), /both are today's/);
+  assert.match(twins(side(''), side('director=new')), /the same from the same places/);
+  assert.equal(twins(side(''), side('director=new', { track: off })), null);
+  assert.match(twins({ sha256: 'a' }, { sha256: 'a' }), /one film/);
+  assert.equal(twins({ sha256: 'a' }, { sha256: 'b' }), null);
+});
+
+test('the page says which director it runs, not its address', () => {
+  assert.equal(askedOf('weather=rain&director=new'), 'new'); assert.equal(askedOf(''), 'today');
+  assert.equal(directorOf({ picker: {}, storiesFirst: false }), 'today');
+  assert.equal(directorOf({ picker: {}, storiesFirst: true }), 'stories');
+  const b = (facts) => ({ picker: { name: 'new', world: () => facts }, storiesFirst: false });
+  assert.deepEqual([directorOf(b({})), directorOf(b(null)), directorOf(b(null), false)], ['new', 'new without facts, so today', 'new']);
+  assert.equal(directorOf({ storiesFirst: true }), 'unknown');
+});
+
+test('both films of a round are as long as each other in bytes, by a box players pass over', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [a, b] of [[100, 4000], [50, 50], [57, 50]]) {
+    const files = [a, b].map((n, i) => { const f = join(dir, `${i}`); writeFileSync(f, Buffer.alloc(n, 7)); return f; }); sameSize(files);
+    assert.equal(statSync(files[0]).size, statSync(files[1]).size);
+    for (const [i, n] of [a, b].entries()) { const box = readFileSync(files[i]).subarray(n); assert.equal(box.readUInt32BE(), box.length); assert.equal(box.toString('latin1', 4, 8), 'free'); assert.ok(box.subarray(8).every((x) => x === 0)); assert.ok(readFileSync(files[i]).subarray(0, n).every((x) => x === 7)); }
+  }
 });
 
 const scene = (from, to, more = {}) => ({ from, to, who: 'one on a bench', moved: 'her hands', responded: 'nobody', attention: 'the fire', follow: true, hidden: 'nothing', ...more });
@@ -176,6 +207,7 @@ test('a reader gets a copy of its round alone, away from the key, and its answer
   assert.equal(readFileSync(join(copies[1], 'A.mp4'), 'utf8'), '2A');
   assert.throws(() => hand(pair, 1, join(pair, 'x')), /a key lies above/);
   assert.throws(() => hand(pair, 1, join(dir, 'street-main')), /names the film "main"/);
+  assert.throws(() => hand(join(made(t, { proof: true }), 'pair'), 1, join(dir, 'readers')), /given to no reader/);
   assert.equal(check(pair).counts, false);
   writeFileSync(join(copies[0], 'answer.json'), JSON.stringify(answer('A'))); writeFileSync(join(copies[1], 'answer.json'), JSON.stringify(answer('B')));
   assert.equal(check(pair).keep, 'main');
@@ -254,4 +286,16 @@ test('the note says which commit of main a page contains, whatever was committed
   const landed = (git('GitHub', 'commit', '-q', '--allow-empty', '-m', 'A thing (#12)'), git('x', 'rev-parse', 'HEAD'));
   git('Someone', 'commit', '-q', '--allow-empty', '-m', 'More of it (#13)'); git('GitHub', 'commit', '-q', '--allow-empty', '-m', 'Merge main');
   assert.equal(mainIn(dir), `${landed} A thing (#12)`);
+});
+
+test('the note names the commit a page was built from, not the one its checkout stands at when it is filmed', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-git-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (at, ...a) => { const r = spawnSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x@example.invalid', ...a], { encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: `${at} +0000` } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const T = 1_700_000_000, commit = (at, what) => { mkdirSync(join(dir, 'tools'), { recursive: true }); for (const f of ['page.ts', 'tools/film.mjs']) writeFileSync(join(dir, f), what); git(at, 'add', '-A'); git(at, 'commit', '-q', '-m', what); return git(at, 'rev-parse', 'HEAD'); };
+  git(T, 'init', '-q'); const [one, two] = [commit(T, 'one'), commit(T + 100, 'two')];
+  assert.deepEqual([-1, 50, 150].map((s) => builtFrom(dir, (T + s) * 1000)), [null, one, two]);
+  git(T + 200, 'checkout', '-q', one);
+  assert.deepEqual([150, 250].map((s) => builtFrom(dir, (T + s) * 1000)), [two, one], 'an older commit checked out later');
+  writeFileSync(join(dir, 'tools/film.mjs'), 'mine'); assert.equal(builtFrom(dir, (T + 250) * 1000), one, 'the tool is no part of the page');
+  writeFileSync(join(dir, 'page.ts'), 'mine'); assert.equal(builtFrom(dir, (T + 250) * 1000), null, 'no commit holds this page');
 });
