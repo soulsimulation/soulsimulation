@@ -65,7 +65,7 @@ impl Empty {
                 slot,
                 position: Vec3::ZERO,
                 orientation: Quat::IDENTITY,
-                support: Support::None,
+                support: slot.map_or(Support::None, |_| Support::Slot),
             },
             audience: Audience::Everyone,
             fields,

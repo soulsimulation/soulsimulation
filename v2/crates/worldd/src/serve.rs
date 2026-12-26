@@ -1246,10 +1246,11 @@ fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), Stri
         .into_iter()
         .map(|(_, full, _)| full)
         .collect();
-    let has: std::collections::BTreeSet<String> = (built.header.kinds.iter().map(|k| plain(k.as_str())))
-        .chain(built.rules.kinds.keys().map(|k| plain(k)))
-        .map(str::to_owned)
-        .collect();
+    let has: std::collections::BTreeSet<String> =
+        (built.header.kinds.iter().map(|k| plain(k.as_str())))
+            .chain(built.rules.kinds.keys().map(|k| plain(k)))
+            .map(str::to_owned)
+            .collect();
     let text: String = import_eden::known::known()?
         .iter()
         .filter(|k| !has.contains(plain(&k.pin)))
@@ -14122,7 +14123,7 @@ mod header_tests {
         assert!(b.header == header, "none is pinned");
         let read = replica::world_model::known_kinds(&b.kinds_text).unwrap();
         assert!(read.contains_key(&other) && !read.contains_key(&mine));
-        assert!(parse_kinds(&b.kinds_text).unwrap().get(&other).is_none());
+        assert!(!parse_kinds(&b.kinds_text).unwrap().contains_key(&other));
         let was = pin(plain(&other), 5);
         let mut kinds = BTreeMap::new();
         replica::world_model::take_known([was.as_str()].into_iter(), &read, &mut kinds);
