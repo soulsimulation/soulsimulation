@@ -6345,7 +6345,8 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
         Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
     };
     for (name, by) in [("back-old", older.as_path()), ("back-new", this_build())] {
-        let made_before = by == older;
+        // OLDER_READS: the older build reads this one's checkpoints, so a world made here goes back to it as well.
+        let made_before = by == older || std::env::var_os("OLDER_READS").is_some();
         let d = scratch(name);
         let text = testworld::generate(1, 0).unwrap().text;
         let w = seed_by(by, &d, &text, 1, (-40, 30), None);
@@ -6454,8 +6455,20 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
         let last = newest();
         done(ask(&mut world, rows(vec![row(64, 9)])));
         done(ask(&mut world, Asked::Undo));
-        let redone = done(ask(&mut world, Asked::Redo));
-        let begun = shown(redone);
+        let mut last_done = done(ask(&mut world, Asked::Redo));
+        // A row taken out, an edit the older build has no word for: it replays what that did.
+        if std::env::var_os("OLDER_READS").is_some() {
+            let hash = replica::edit::row_hash(&row(3, 1)).expect("a row's hash");
+            let out = vec![Value::Uint(3), Value::Uint(0), Value::Bytes(hash.to_vec())];
+            let op = Op::RowsOut {
+                node: Ref::Node(w.ground),
+                field: FIELD,
+                rows: vec![Value::Array(out)],
+            };
+            last_done = done(ask(&mut world, Asked::Batch(vec![op], None)));
+            println!("{name}: a row taken out by this build: {last_done}");
+        }
+        let begun = shown(last_done);
         println!("{name}: the public stream's generation {first} then, {begun} now");
         assert_ne!(begun, first, "{name}: a generation begun here");
         drop((s, world));
