@@ -68,6 +68,7 @@ relax budgets, samples or gap checks to make a sweep pass.
 | `kit-state-defaults-20261210.json` | kit parts gated on a state field now drawn by the def's default (#7680): construction-view draw overruns one higher |
 | `standing-parts-raise-20261220.json` | `mars:rack_upright_6m` (#9133): it names its foot and how many raise it (four); no finding changes |
 | `building-wear-20261224.json` | building/1's new param `wear` (#10526): two endpoints more and other random points on every building; no revision changed, and the triangles do not depend on it |
+| `painted-grounds-20261225.json` | painted grounds cut on the land's 2 m squares (#10581, #10676): `core-beach-strip@1` and `core-shore@1` have more triangles at 24 sizes, 9 of them over the budget for the first time; no revision changed |
 
 Known findings are documented, not fixed: published revisions are immutable so existing worlds keep their geometry.
 Repair a range or budget in a new revision and pin what remains.

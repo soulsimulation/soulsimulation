@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CARD_SIGHT, cardLook, cardRevealed, fadeCard, type CardSight } from './WorldCardSight.ts';
+import { CARD_SIGHT, cardLook, cardRevealed, fadeCard, sightCounts, sightsDue, ViewCut, type CardSight } from './WorldCardSight.ts';
 
 // #2195: name cards show selectively. A ground camera ~1.7 m up, focused ~10 m ahead.
 const ground = (o: Partial<CardSight> = {}): CardSight => ({ mine: false, revealed: false, state: 'awake', distance: 8, height: 1.7, depth: 8, focusDepth: 10, occluded: false, ...o });
@@ -89,4 +89,35 @@ test('#7966: after Follow is left for Broadcast, the still-selected Soul\'s card
   // a hover and the group selection still reveal it in Broadcast
   assert.equal(cardRevealed({ ...followed, hovered: true, broadcast: true }), true);
   assert.equal(cardRevealed({ selected: false, grouped: true, hovered: false, broadcast: true }), true);
+});
+
+test('#8116: a sightline is looked at only where it changes the card', () => {
+  for (const occluded of [false, true]) {
+    assert.equal(sightCounts(ground({ occluded })), true, 'near, in reach');
+    assert.equal(sightCounts(ground({ occluded, mine: true, distance: 60, depth: 60 })), true, 'your own from the ground');
+    assert.equal(sightCounts(ground({ occluded, distance: 40, depth: 40 })), false, 'out of reach');
+    assert.equal(sightCounts(ground({ occluded, depth: -3 })), false, 'behind the camera');
+    assert.equal(sightCounts(ground({ occluded, revealed: true })), false, 'shown through walls anyway');
+    assert.equal(sightCounts(sky({ occluded, mine: true })), false, 'your own for a camera that looks for them');
+  }
+});
+
+test('#8116: the new ones and the longest unseen go first, a few twice a second; after a cut all at once', () => {
+  const card = (sight: 'none' | 'new' | 'kept', checkedAt: number) => ({ sight, checkedAt });
+  const old = Array.from({ length: 12 }, (_, i) => card('kept', 100 - i)), fresh = [card('new', 500), card('new', 0)], all = [...old, card('none', 0), ...fresh];
+  assert.equal(sightsDue(all, false, 499), null);
+  const due = sightsDue(all, false, 500)!;
+  assert.deepEqual(due.slice(0, 2), [fresh[1], fresh[0]]);
+  assert.deepEqual(due.slice(2), old.slice(6).reverse());
+  assert.equal(sightsDue(all, true, 0)!.length, 14, 'after a cut, but for the one no wall changes');
+  assert.equal(sightsDue([card('none', 0)], true, 9999), null, 'nothing to look at costs nothing');
+});
+
+test('#8116: a jump of the camera is a cut; walking, turning and one long flight are not cuts at every picture', () => {
+  const v = new ViewCut(), at = (x: number, turn = 0) => v.next({ x, y: 2, z: 0 }, { x: Math.cos(turn), y: 0, z: Math.sin(turn) });
+  assert.equal(at(0), true, 'the first picture');
+  assert.equal(at(.1), false); assert.equal(at(.4, .1), false);
+  assert.equal(at(60, .1), true); assert.equal(at(60.1, .1), false);
+  assert.equal(at(60.1, 2), true, 'round to the other side'); assert.equal(at(60.1, 2), false);
+  assert.deepEqual([100, 140, 180, 220, 220.1, 220.2].map((x) => at(x, 2)), [true, false, false, false, true, false], 'a flight: its beginning and its landing');
 });

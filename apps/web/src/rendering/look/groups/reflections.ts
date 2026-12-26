@@ -136,6 +136,7 @@ registerLookFrame({
     if (tier !== 'full' || !box || !sky?.isPMREMTexture || daylight === null || !(wanted('orbs', record) || wanted('glass', record))) { forget(); return; }
     if (changed) { if (mirror && mirror.size !== v.size) forget(); place(v, box); lookedAt = takenAt = -Infinity; settled = 0; anew = true; }
     mirror ??= new InsideMirror(v.size);
+    if (!shot && (ctx.early || !mirror.there(renderer))) return show(record); // #10212
     if (!mirror.busy) {
       // a still picture holds the clock: there frames count, and the picture is taken whole, again until the page has settled
       if (shot ? ++settled % (settled > 60 ? 60 : 2) : seconds - lookedAt < LOOK_AGAIN) return show(record);
@@ -149,7 +150,7 @@ registerLookFrame({
       anew = false; mirror.begin(mirrorPlace.uMirrorAt.value);
       if (!shot) return show(record); // looking and drawing are not for one frame
     }
-    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
+    do if (mirror.step(renderer, scene, sky, daylight, subjects!.left, subjects!.still, record.tone, ctx.whole)) { taken = next; takenAt = seconds; } while (shot && mirror.busy);
     show(record);
   },
 });

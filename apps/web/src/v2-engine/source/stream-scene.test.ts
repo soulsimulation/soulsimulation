@@ -190,3 +190,73 @@ test('what is in a hand in the first picture, or on something in a hand, is know
   const put = (world.diff(layer, 0)!.diff.upserts as { id: string; p: number[]; s?: number }[]).filter((e) => /tray|cup/.test(e.id));
   assert.deepEqual(put.map((e) => [e.id, e.p.map((v) => Math.round(v * 1000) / 1000), e.s]).sort(), [['e_cup1', [4.1, 0.04, 3], 1.2], ['e_tray1', [4, 0, 3], undefined]]);
 });
+
+/** A page that has opened on these nodes: the layer's records, and one look after another (WorldEntityLayer.applyEdge). */
+function opened(nodes: readonly NodeRec[]) {
+  const s = streamSnapshot(nodes, 'hamlet'), model = WorldModel.fromSnapshot({ constants: s.constants, state: s.state, seed: s.seed, seq: 0, editSeq: 0, defs: s.defs, entities: s.entities, ground: s.ground } as never);
+  const world = new WorldState(), layer = { seq: 0, fromStream: true, model };
+  SceneFromStream.of('hamlet', world); // as the page has it (use-v2-souls.ts)
+  const part = (nodes: unknown[], removed: string[] = []) => world.receive({ t: 'part', p: { nodes, removed, from: 0, to: 500_000 } } as never);
+  const step = () => {
+    const d = world.next(layer as never, 0);
+    if (d) { // as the layer takes it (WorldEntityLayer.applyEdge)
+      for (const def of d.diff.defs as { ref: string }[]) model.defs.set(def.ref, def as never);
+      for (const e of d.diff.upserts as { id: string }[]) { if (model.entities.has(e.id)) model.delete(e.id); model.insert(e as never); }
+      layer.seq = d.seq;
+    }
+    return (d?.diff.upserts ?? []).map((e) => (e as { id: string }).id).sort();
+  };
+  world.receive({ t: 'snapshot', s: { nodes, removed: [] } } as never);
+  while (step().length); // whatever the first scene has to say of its own things
+  return { world, layer, model, part, step };
+}
+
+// A creator lays a street on new land, or takes back the removal of a tree that was gone when the page opened: things of the
+// world's own, which the first picture had not. They were drawn by nothing until the page was opened again.
+test('things of the world\'s own that come after the first picture are drawn as the first scene would have them, once', () => {
+  const { world, layer, model, part, step } = opened(WORLD);
+  const street = [
+    at('kerb', 'eden:frame@1', 'g', [100_000_000, 0, 0]), at('seat', 'eden:bench@1', 'kerb', [2_000_000, 0, 0], { origin: 'e_town0001', def: 'core-bench@1' }),
+    at('book', 'eden:book@1', 'soul', [0, 0, 0], { origin: 'e_town0002', def: 'core-book@1', slot: 5 }),
+    at('thing', 'eden:nothing_draws_it@1', 'g', [0, 0, 0], { origin: 'e_town0003' }),
+  ] as NodeRec[];
+  part([...street, { ...WORLD.find((n) => n.id === 'soul')!, slots: [[5, 0, 1000, 300]] }]);
+  assert.deepEqual(step(), ['e_town0001'], 'the bench, not the book in a hand, nor what nothing draws');
+  const bench = model.entities.get('e_town0001')!, whole = streamSnapshot([...WORLD, ...street], 'hamlet').entities.find((e) => e.id === 'e_town0001')!;
+  assert.deepEqual([bench.p, bench.r, bench.def, bench.in], [whole.p, whole.r, whole.def, whole.in], 'as a page opened now has it');
+  assert.ok(model.resolvedDef(bench.def), 'with what it is drawn by');
+  assert.deepEqual([step(), step()], [[], []], 'once');
+  part([at('book', 'eden:book@1', 'g', [3_000_000, 0, 1_000_000], { origin: 'e_town0002', def: 'core-book@1' })]);
+  assert.deepEqual(step(), ['e_town0002'], 'the book once it is set down');
+  part([], ['seat']);
+  world.next(layer as never, 0);
+  assert.deepEqual((world as unknown as { later: Set<string> }).later.size, 0);
+});
+
+// A town that is added changes what the world's far land is made from: the open page went on drawing the old one over the town.
+test('a thing of the world\'s own that is made from something else since is drawn anew, where it is and as it is', () => {
+  const far = (params: unknown) => at('far', 'eden:far_land@1', 'g', [0, 0, 0], { origin: 'e_farland1', def: 'core-far-land@1', params } as never), lamp = (params: unknown, x: number) => at('lamp', 'eden:lamp_post@1', 'g', [x, 0, 0], { origin: 'e_lamp0001', def: 'core-lamp-post@1', params, fields: { 28: true } } as never);
+  const { model, part, step } = opened([...WORLD, far({ radius: 2300 }), lamp({ h: 3 }, 0)]);
+  part([lamp({ h: 3 }, 5_000_000)]); step(); while (step().length); const stood = { ...model.entities.get('e_lamp0001')! };
+  part([far({ radius: 2300 })]); assert.deepEqual(step(), [], 'the same record again: nothing');
+  part([far({ radius: 4000 }), lamp({ h: 4 }, 5_000_000)]);
+  assert.deepEqual(step(), ['e_farland1', 'e_lamp0001']); assert.deepEqual(model.entities.get('e_farland1')!.params, { radius: 4000 });
+  assert.deepEqual(model.entities.get('e_lamp0001'), { ...stood, params: { h: 4 } }, 'nothing else of it changes');
+  assert.deepEqual([step(), step()], [[], []], 'once');
+});
+
+test('the bounds a world says it has once a creator has added land are its land\'s, on the page that is open and on one opened then; undone, it is as large as its tiles', () => {
+  const row = (tx: number) => { const [, , h, c] = tile(1500); return [tx, 0, h, c] as [number, number, Uint8Array, Uint8Array]; };
+  // ±128 m, taken as made of 100 m a side; one tile more to the east, and the place that says the bounds
+  const ground = (n: number) => at('g', 'eden:ground@1', 'w', [0, 0, 0], { origin: 'ground', tileSize: 64_000, tiles: [-2, -1, 0, 1, 2].slice(0, n).flatMap((x) => [-2, -1, 0, 1].map((z) => { const t = row(x); t[1] = z; return t; })) });
+  const place = at('ext', 'eden:place@1', 'g', [0, 0, 0], { bounds: true, outline: [[-128_000, -128_000], [192_000, -128_000], [192_000, 128_000], [-128_000, 128_000]] });
+  assert.deepEqual(streamSnapshot([WORLD[0], ground(4)], 'w').ground.extent, [-100, -100, 100, 100]);
+  assert.deepEqual(streamSnapshot([WORLD[0], ground(5), place], 'w').ground.extent, [-128, -128, 192, 128]);
+  Object.assign(groundTime, { sheets: undefined, box: null, bounds: null, now: null, named: null });
+  try {
+    const s = new SceneFromStream('w', () => {}); s.receive({ t: 'snapshot', s: { nodes: [WORLD[0], ground(4)], removed: [] } }); assert.equal(groundTime.bounds, null);
+    s.receive({ t: 'part', p: { nodes: [ground(5), place], removed: [] } }); assert.deepEqual(groundTime.bounds, [-128, -128, 192, 128]);
+    s.receive({ t: 'part', p: { nodes: [ground(4)], removed: ['ext'] } }); assert.equal(groundTime.bounds, null);
+    s.receive({ t: 'part', p: { nodes: [ground(5), place], removed: [] } }); s.receive({ t: 'snapshot', s: { nodes: [WORLD[0], ground(4)], removed: [] } }); assert.equal(groundTime.bounds, null, 'undone while the page was not connected');
+  } finally { Object.assign(groundTime, { bounds: null, now: null, named: null }); }
+});

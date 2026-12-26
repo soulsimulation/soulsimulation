@@ -125,6 +125,9 @@ on:
       nightly_red_reason:
         description: Why Engine v2 releases although the last scheduled ci run on main is not green or is over 36 h old (release-v2.yml's preflight; the first line of the summary). Empty = a real run stops there
         required: false
+      reads_anyway_reason:
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
+        required: false
       front_door:
         description: 'Engine v2 only, the front door (#6558): install (the default: the owner''s yes of 7 Dec 2026, #6004) = the move installs it, checks it through the front door and puts the file before back on a failed check (unchanged: no reload; a failure only warns); compare = only say whether the live one is this release''s, and the one root command that installs it when not'
         type: choice
@@ -663,16 +666,31 @@ jobs:
           gh --version | head -1 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
       # #9551: the creator whose edits the probe measures: the test person of the look, by the same ticket, seated in the
-      # checks' own standing world with the client the site serves. No seat does not stop the release half way (the
-      # engine has moved): the probe then fails after the activation, its edits named not measured.
+      # checks' own standing world with the client the site serves. No seat fails this step, with an error on the run's
+      # page, and does not stop the release half way (the engine has moved): the probe then fails after the activation,
+      # its edits named not measured. Its browser starts with SHIP_GPU set, as the look's does: without it, it is the full
+      # Chromium, which ends as it starts where TMPDIR is as long as this job's (`Socket path too long`).
       - name: The probe's creator
         if: ${{ !inputs.eyes_only }}
+        continue-on-error: true
         env:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
         run: |
           export HOME="$PER_RUN/home"
-          node tools/release/probe-creator.mjs --site "$SIM_ORIGIN" --dir "$PER_RUN/release-probe" || echo "::warning title=release probe::no creator's seat (above): the probe will fail with its edits not measured"
+          no_seat() {
+            echo "::error title=release probe::no creator's seat ($1): the probe will fail with its edits not measured"
+            echo "**The release probe has no creator's seat ($1):** \`eyes\` will fail with its edits not measured." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          SHIP_GPU=$(node --input-type=module -e '
+            import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";
+            const g = await pickHardwareGl();
+            for (const t of g.tried) console.error(`gl: ${t.label}: ${t.renderer ?? t.error ?? "no WebGL"}`);
+            process.stdout.write(g.label ?? "");') || no_seat "no browser starts"
+          [ -n "$SHIP_GPU" ] || no_seat "no hardware GL renderer"
+          export SHIP_GPU
+          node tools/release/probe-creator.mjs --site "$SIM_ORIGIN" --dir "$PER_RUN/release-probe" || no_seat "why: above"
       - name: Eyes
         id: eyes
         env:
@@ -762,6 +780,7 @@ jobs:
       called: true
       part: move
       nightly_red_reason: ${{ inputs.nightly_red_reason }}
+      reads_anyway_reason: ${{ inputs.reads_anyway_reason }}
       front_door: ${{ inputs.front_door }}
 
   # Once both have moved (or, in a dry run, both stayed): Eden's page answers at its address and names the build it

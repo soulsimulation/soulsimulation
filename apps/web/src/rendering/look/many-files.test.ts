@@ -1,5 +1,6 @@
 import { beforeEach, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { levelSource, placedModels, placeModel } from '../../gen-mesh/placed-models.ts';
@@ -195,4 +196,12 @@ void test('files out of the picture ask for no finer level', async (t) => {
   await run(30); await v.all(); await run(100); assert.deepEqual(counted(v), { files: 1 }); said.set('e_tower', { solids: OLD }); await run(30); assert.deepEqual(counted(v), OWN);
   const before = v.asked.length; camera.position.z = 3; camera.updateMatrixWorld(); await run(100); assert.deepEqual(v.asked.slice(before), []);
   said.set('e_tower', { solids: NEW }); await run(100); assert.ok(v.asked.length > before, 'in the picture again, it does');
+});
+
+void test('a layer built after the page\'s config was taken, before its view is there, still knows the things of many files', () => {
+  const page = `globalThis.window = globalThis; globalThis.location = new URL('https://example.org/w/w/?look=next'); globalThis.__simConfig = { worldId: 'w' };
+    const config = await import(${JSON.stringify(new URL('../../inline-config.ts', import.meta.url).href)}), names = await import(${JSON.stringify(new URL('./first-names.ts', import.meta.url).href)});
+    names.LOOK_MANY.set('w', ['tower']); await config.takeInlineConfig(); if (globalThis.__simConfig) throw Error('the config is still there');
+    console.log(JSON.stringify([names.mayBeMany('tower'), names.mayBeMany('hut'), names.waitingThings()]));`;
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', page], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })), [true, false, ['tower']]);
 });
