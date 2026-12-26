@@ -615,7 +615,7 @@ fn activity_checked(entry: &Json, newer: Option<&RefCell<Vec<String>>>) -> Resul
 }
 
 /// The record with its objects' keys in order, recursively; a number that is not whole is refused.
-fn canonical(v: &Json) -> Result<Json, Why> {
+pub(super) fn canonical(v: &Json) -> Result<Json, Why> {
     Ok(match v {
         Json::Num(t) => return invalid(format!("{t}: numbers are whole (mm, mdeg, permille)")),
         Json::Arr(a) => Json::Arr(a.iter().map(canonical).collect::<Result<_, _>>()?),
@@ -642,13 +642,27 @@ pub fn full_name(kind: &str, bytes: &[u8]) -> String {
 /// and the numbers its fields and links go by stay as they are. A word this version doesn't know is no reason to drop
 /// it either (#11180, [`super::newer`]): its entry says which acts and roles are refused for one.
 pub fn read(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
-    read_as(sent, boot, false)
+    read_as(sent, boot, Whose::Held)
+}
+
+/// [`read`] of a record somebody brings in a file: a word this version doesn't know is refused, as in a new one.
+pub fn read_given(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
+    read_as(sent, boot, Whose::Given)
+}
+
+/// Where a record comes from: a world holds it, a file brings it, or somebody defines it now.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    Held,
+    Given,
+    New,
 }
 
 /// [`read`]; a `new` record's numbers are asked for too ([`numbers_within`]), after the numbers with a rule of
 /// their own (a state field's `n`, the bounds, a body's place), which are refused by that rule's name, and its movements
 /// ([`super::own_moves::check`]), while it still names its own as it was sent.
-fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Defined, Why> {
+fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, whose: Whose) -> Result<Defined, Why> {
+    let (new, held) = (whose == Whose::New, whose == Whose::Held);
     if sent.len() > ENTRY_MOST {
         return Err((
             "kind.too-large",
@@ -662,9 +676,9 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     }
     // What a record is known by is all of it, the words nobody knows here too.
     let bytes = entry.to_json().into_bytes();
-    let newer = RefCell::new(match new {
-        true => Vec::new(),
-        false => super::newer::sections_out(&mut entry, &SECTIONS),
+    let newer = RefCell::new(match held {
+        true => super::newer::sections_out(&mut entry, &SECTIONS),
+        false => Vec::new(),
     });
     if let Some((key, _)) = entry
         .obj()
@@ -757,7 +771,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     if let Some(v) = entry.get("geometry").and_then(|g| g.get("solids_mm")) {
         own_solids(v)?;
     }
-    activity_checked(&entry, (!new).then_some(&newer))?;
+    activity_checked(&entry, held.then_some(&newer))?;
     timed_checked(&entry)?;
     if bytes.len() > ENTRY_MOST {
         return Err((
@@ -842,7 +856,7 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
     // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
     let moves = super::own_moves::moves(&entry, &full);
     super::own_moves::resolve(&mut entry, &full);
-    if !new {
+    if held {
         super::newer::mark(&mut entry, newer.into_inner());
     }
     Ok(Defined {
@@ -887,7 +901,7 @@ fn cover_in(entry: &Json, name: &str) -> Result<Option<crate::world_model::Cover
 /// names one there is). A stored record is read by [`read`] alone, so a
 /// revision kept before keeps its bytes and is still found (`stored`, [`kinds_in`], [`entry_named`]).
 pub fn read_new(sent: &[u8], boot: &dyn Fn(&str) -> bool) -> Result<Defined, Why> {
-    let d = read_as(sent, boot, true)?;
+    let d = read_as(sent, boot, Whose::New)?;
     acts_spelled(&d.entry)?;
     not_too_many(&d.entry)?;
     slot_places_within(&d.entry)?;
@@ -3074,7 +3088,7 @@ mod tests {
             )
         };
         let driven = cart(r#""vehicle":{"drive":"seat","ground":"level"},"#);
-        for read in [read, read_new] {
+        for read in [read_given, read_new] {
             assert_eq!(
                 read(driven.as_bytes(), &|_| false).err(),
                 Some(("kind.invalid", OWN_VEHICLE.to_owned()))
@@ -3315,7 +3329,7 @@ mod tests {
                 }
                 let entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
                 if entry.get("roles").is_some() || entry.get("howtos").is_some() {
-                    activity_checked(&entry)
+                    activity_checked(&entry, None)
                         .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
                     seen += 1;
                 }

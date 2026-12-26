@@ -903,6 +903,11 @@ impl Activities {
         self.newer = roles;
     }
 
+    /// What [`Activities::set_newer`] said last.
+    pub fn newer(&self) -> &Newer {
+        &self.newer
+    }
+
     /// The roles of `kind` an accept or a join by [`ANY`] never takes: those apart from the crew, which are taken by
     /// name only, and those nobody can take.
     fn by_name_only(&self, kind: &Name) -> Cow<'_, BTreeSet<Name>> {

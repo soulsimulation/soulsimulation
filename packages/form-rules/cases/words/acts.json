@@ -1,0 +1,10 @@
+{
+  "about": "#11180: the words an act may have (`act`), a stage of one (`stage`), an argument it takes (`take`), a need, whichever it is (`need`), and a step (`step`). The engine's lists (v2/crates/replica/src/kinds/newer.rs) and the entry check's (tools/entry/format.mjs, asked by tools/entry/act-words.test.mjs) are each tested against this one, so a word added to one of them alone fails: an act with a word the engine's lists lack is refused.",
+  "words": {
+    "act": ["who", "starts", "takes", "needs", "steps", "effects", "stage", "stages", "hatch", "ends"],
+    "stage": ["steps", "effects"],
+    "take": ["type", "of", "default", "select"],
+    "need": ["need", "says", "link", "of", "field", "is", "not", "at_least", "at_most", "slot", "point", "thing", "end", "side", "by", "free", "empty", "holds", "holds_none", "fields", "after_moves"],
+    "step": ["step", "point", "slot", "move", "at", "toward", "for_s", "from", "place", "posture", "us"]
+  }
+}

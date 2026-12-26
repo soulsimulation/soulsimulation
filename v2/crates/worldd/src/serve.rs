@@ -5972,6 +5972,14 @@ fn serve(args: &[String]) -> R<()> {
     // #7320: every revision's activity is known (one started under an older revision runs on after a restart); the
     // newest is the one served.
     let defined = worldd::activity_kinds::definitions(&town.tree);
+    // #11180: a kind made in a newer version of the world stays; what of it is refused here is said once.
+    let newer = worldd::activity_kinds::with_newer_words(&defined);
+    if !newer.is_empty() {
+        println!(
+            "kinds with words this version doesn't know: {}",
+            newer.join(", ")
+        );
+    }
     let made =
         worldd::activity_kinds::of_definitions(&worldd::activity_kinds::revisions(&town.tree));
     let older: Vec<Name> = {

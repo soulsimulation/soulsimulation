@@ -235,3 +235,231 @@ pub fn says(what: &str, word: &str) -> String {
         shown(word)
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kinds::defined::{canonical, full_name, read, read_given, read_new, stored};
+    use crate::rules::json;
+    use std::collections::BTreeSet;
+
+    /// A game table: two seats, a host and guests, an act for each and one that takes the guest's place.
+    fn table(section: &str, host: &str, forms: &str) -> String {
+        format!(
+            r#"{{"format": "souls-entry/1", "kind": "yard:table", "owner": "thing",{section}
+                "state": {{"lit": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}}}},
+                "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}}}},
+                "slots": {{"seat": {{"admits": "body", "most": 1, "at_mm": [0, 450, 0]}}}},
+                "geometry": {{"bounds_mm": [900, 900, 900]}},
+                "roles": {{"host": {{"need": "required", "places": {{"in": "here", "within_mm": 3000}}{host}}},
+                          "guest": {{"need": "optional", "places": {{"in": "here", "within_mm": 3000}}}}, "lasts_s": 90}},
+                "forms": {{"light": {{"who": "anyone", "starts": "act", "needs": [], "steps": [],
+                                    "effects": [{{"change": "set", "field": "lit", "to": true}}]}},
+                          "play": {{"who": "anyone", "starts": "act", "needs": [], "steps": [],
+                                   "effects": [{{"change": "link", "link": "guest", "from": "actor"}}]}}{forms}}}}}"#
+        )
+    }
+
+    fn held(text: &str) -> crate::kinds::defined::Defined {
+        let d = read(text.as_bytes(), &|_| false).unwrap_or_else(|e| panic!("{e:?}: {text}"));
+        // What names it is all it says: the bytes a newer version wrote, and their hash.
+        let sent = canonical(&json::parse(text).unwrap()).unwrap();
+        assert_eq!(d.bytes, sent.to_json().into_bytes());
+        assert_eq!(d.full, full_name("yard:table", &d.bytes));
+        assert!(stored(&d.full, &d.bytes).is_some_and(|s| s.full == d.full));
+        d
+    }
+
+    fn all(e: &Json) -> Vec<&str> {
+        words(e).collect()
+    }
+
+    /// #11180: a record a world holds keeps its bytes, its name and what it knows; a new one, or one a file brings, is
+    /// refused for the same word as ever.
+    #[test]
+    fn a_word_nobody_knows_is_kept_where_a_world_holds_it_and_refused_where_somebody_defines_it() {
+        let plain = held(&table("", "", ""));
+        assert_eq!(all(&plain.entry), [""; 0]);
+        assert_eq!(plain.entry.get(KEY), None);
+        for (text, word) in [
+            (table(r#" "sparks": {"every_us": 5},"#, "", ""), "sparks"),
+            (table(r#" "newer": {"words": []},"#, "", ""), "newer"),
+            (
+                table(
+                    r#" "crew": {"carry_mm": [[0, 0, 0], [0, 0, 1]], "lift_mm": 3},"#,
+                    "",
+                    "",
+                ),
+                "crew.lift_mm",
+            ),
+            (
+                table("", r#", "handed": {"slot": "seat"}"#, ""),
+                "roles.host.handed",
+            ),
+        ] {
+            let d = held(&text);
+            assert_eq!(all(&d.entry), [word]);
+            assert_ne!(d.full, plain.full, "{word}");
+            assert_eq!(d.kind, plain.kind, "{word}: the same rules");
+            for refuses in [read_given, read_new] {
+                let (name, why) = refuses(text.as_bytes(), &|_| false).unwrap_err();
+                assert_eq!(name, "kind.invalid", "{word}: {why}");
+                assert!(
+                    why.contains(word.rsplit('.').next().unwrap()),
+                    "{word}: {why}"
+                );
+            }
+        }
+    }
+
+    /// Only what has the word is refused: a section refuses nothing, a role itself and each act that takes it, an act
+    /// itself alone.
+    #[test]
+    fn an_act_or_a_role_is_refused_for_its_own_word_and_no_other() {
+        let roles = |e: &Json| {
+            of_roles(e)
+                .map(|(r, w)| (r.to_owned(), w.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let e = held(&table(r#" "sparks": {},"#, "", "")).entry;
+        assert_eq!(
+            (of_act(&e, "light"), of_act(&e, "play"), roles(&e)),
+            (None, None, vec![])
+        );
+        assert_eq!(e.get("sparks"), None, "nobody reads half of it");
+
+        let e = held(&table("", r#", "handed": 1"#, "")).entry;
+        assert_eq!(
+            roles(&e),
+            [("host".to_owned(), "roles.host.handed".to_owned())]
+        );
+        assert_eq!((of_act(&e, "light"), of_act(&e, "play")), (None, None));
+
+        // A line that is no role may be a limit of every role.
+        let line =
+            table("", "", "").replace(r#""lasts_s": 90"#, r#""lasts_s": 90, "least_age": 3"#);
+        let e = held(&line).entry;
+        assert_eq!(
+            roles(&e)
+                .iter()
+                .map(|(r, _)| r.as_str())
+                .collect::<BTreeSet<_>>(),
+            ["guest", "host"].into()
+        );
+        assert_eq!(of_act(&e, "play"), Some("roles.least_age"));
+        assert_eq!(e.get("roles").and_then(|r| r.get("least_age")), None);
+        assert_eq!(of_act(&e, "light"), None);
+
+        let act = |f: &str| format!(r#", "new": {f}"#);
+        for (form, word) in [
+            (
+                r#"{"who": "anyone", "starts": "act", "effects": [], "once_a": "day"}"#,
+                "once_a",
+            ),
+            (
+                r#"{"who": "anyone", "starts": "act", "takes": {"n": {"type": "count", "least": 2}}}"#,
+                "takes.n.least",
+            ),
+            (
+                r#"{"who": "anyone", "starts": "act", "needs": [{"need": "hand", "free": true, "gloved": true}]}"#,
+                "needs.0.gloved",
+            ),
+            (
+                r#"{"who": "anyone", "starts": "act", "steps": [{"step": "move", "move": "wave", "softly": true}]}"#,
+                "steps.0.softly",
+            ),
+            (
+                r#"{"who": "anyone", "starts": "act", "effects": [{"change": "offer", "what": "this"}]}"#,
+                "effects.0.change.offer",
+            ),
+            (
+                r#"{"who": "anyone", "starts": "act", "effects": [{"change": "set", "field": "lit", "to": true, "until": 5}]}"#,
+                "effects.0.until",
+            ),
+            (
+                r#"{"who": "anyone", "starts": "act", "stage": "lit", "stages": [{"effects": [], "pause": 1}]}"#,
+                "stages.0.pause",
+            ),
+        ] {
+            let e = held(&table("", "", &act(form))).entry;
+            let at = format!("forms.new.{word}");
+            assert_eq!(of_act(&e, "new"), Some(at.as_str()));
+            assert_eq!(
+                (of_act(&e, "light"), of_act(&e, "play"), roles(&e)),
+                (None, None, vec![])
+            );
+            assert_eq!(all(&e), [at.as_str()]);
+        }
+        // Both at once, as #11170 will write them.
+        let both = held(&table(
+            "",
+            r#", "handed": 1"#,
+            &act(r#"{"who": "anyone", "starts": "act", "effects": [{"change": "offer"}]}"#),
+        ));
+        assert_eq!(
+            all(&both.entry),
+            ["roles.host.handed", "forms.new.effects.0.change.offer"]
+        );
+    }
+
+    /// The words are the entry check's (`tools/entry/act-words.test.mjs` holds that side to the same file).
+    #[test]
+    fn i11180_the_words_are_the_entry_checks() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let at = root.join("packages/form-rules/cases/words/acts.json");
+        let doc = json::parse(&std::fs::read_to_string(at).unwrap()).unwrap();
+        let listed = |of: &str| -> BTreeSet<String> {
+            let list = doc.get("words").and_then(|w| w.get(of)?.arr()).expect(of);
+            list.iter()
+                .filter_map(Json::str)
+                .map(str::to_owned)
+                .collect()
+        };
+        for (of, ours) in [
+            ("act", &ACT[..]),
+            ("stage", &STAGE),
+            ("take", &TAKE),
+            ("need", &NEED),
+            ("step", &STEP),
+        ] {
+            assert_eq!(
+                ours.iter()
+                    .map(|w| (*w).to_owned())
+                    .collect::<BTreeSet<_>>(),
+                listed(of),
+                "{of}"
+            );
+        }
+    }
+
+    /// No kind of the library has a word that isn't on the lists.
+    #[test]
+    fn every_act_of_the_library_is_known() {
+        let mut dirs =
+            vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")];
+        let mut asked = 0;
+        while let Some(dir) = dirs.pop() {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let at = f.unwrap().path();
+                if at.is_dir() {
+                    dirs.push(at);
+                } else if at.extension().is_some_and(|x| x == "json") {
+                    let e = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
+                    for (form, f) in e.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+                        assert_eq!(in_act(f, form), None, "{}", at.display());
+                        asked += 1;
+                    }
+                }
+            }
+        }
+        assert!(asked > 300, "{asked}");
+    }
+
+    #[test]
+    fn a_word_is_shown_by_its_start_and_as_a_name() {
+        assert_eq!(shown("roles.host.handed"), "roles.host.handed");
+        assert_eq!(shown("a\nb \"c\""), "a?b??c?");
+        assert_eq!(shown(&"x".repeat(5_000)).len(), 80);
+        assert!(says("play", "forms.play.once_a").contains("newer version"));
+    }
+}

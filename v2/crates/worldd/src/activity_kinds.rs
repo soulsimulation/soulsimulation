@@ -286,6 +286,42 @@ pub fn revisions(tree: &replica::tree::Tree) -> Vec<(String, Json)> {
         .collect()
 }
 
+/// #11180: the kinds of `definitions` with a word this version of the world doesn't know, each as `kind (word, word)`,
+/// at most three words of one.
+pub fn with_newer_words(definitions: &[(String, Json)]) -> Vec<String> {
+    use replica::kinds::newer::{shown, words};
+    let said = |(kind, entry): &(String, Json)| {
+        let mut all: Vec<String> = words(entry).map(shown).collect();
+        let more = all.len().saturating_sub(3);
+        all.truncate(3);
+        if more > 0 {
+            all.push(format!("{more} more"));
+        }
+        (!all.is_empty()).then(|| format!("{} ({})", shown(kind), all.join(", ")))
+    };
+    definitions.iter().filter_map(said).collect()
+}
+
+/// #11180: by activity kind, the roles nobody can take here: those of the creator's definitions in `tree`, every
+/// revision's, that have a word this version of the world doesn't know (`replica::kinds::newer`), each with the word.
+pub fn newer_roles(tree: &replica::tree::Tree) -> sim::activity::Newer {
+    let mut out = sim::activity::Newer::new();
+    for d in revisions(tree) {
+        let ns = d.0.split_once(':').map_or("world", |(n, _)| n);
+        let roles: BTreeMap<Name, String> = replica::kinds::newer::of_roles(&d.1)
+            .filter_map(|(role, word)| Some((Name::new(&format!("{ns}:{role}"))?, word.to_owned())))
+            .collect();
+        if roles.is_empty() {
+            continue;
+        }
+        // One whose roles do not read has no activity, and is named where the activities are made.
+        for a in activity_kinds(std::slice::from_ref(&d)).unwrap_or_default() {
+            out.insert(a.name, roles.clone());
+        }
+    }
+    out
+}
+
 /// The activity kinds of `definitions` (#7309): each read alone, as a start reads its entries, so each revision keeps
 /// the activity its own roles make; one named twice is taken once. A definition whose roles do not read is left out,
 /// and named: the check at its commit refuses such roles, so only a world older than that check holds one.

@@ -13,8 +13,9 @@
 //!   things are what their fields say. A `souls:` kind this build does not know is refused.
 //! - **The kinds its creator made** (#10891) are the file's `souls:kind` nodes: they are defined here too, each revision
 //!   the things are of, before every thing ([`Given::own`]). So they are the creator's in this world as in that one, to
-//!   change and to export again. Each is read as a served world reads the definitions it holds
-//!   ([`defined::read`]). Where one names another kind by its revision, it names the one this world has.
+//!   change and to export again. Each is read as a served world reads the definitions it holds, and refused for a word
+//!   this build doesn't know ([`defined::read_given`]). Where one names another kind by its revision, it names the one
+//!   this world has.
 //! - **The world and its ground** are the facts' own: the ground takes the file's fields, the world only its palette and
 //!   where new Souls arrive ([`CARRIED`]); its clock, calendar and weather are its own.
 
@@ -164,12 +165,14 @@ impl<'a> Given<'a> {
                     from = b;
                 }
                 said.push_str(&text[from..]);
-                let d = defined::read(said.as_bytes(), &|_| false).map_err(|(name, detail)| {
-                    format!(
-                        "this build cannot read the kind {}: {name}: {detail}",
-                        plain(was)
-                    )
-                })?;
+                let d = defined::read_given(said.as_bytes(), &|_| false).map_err(
+                    |(name, detail)| {
+                        format!(
+                            "this build cannot read the kind {}: {name}: {detail}",
+                            plain(was)
+                        )
+                    },
+                )?;
                 // Two revisions that differed only in what they named may be one now.
                 out.push(Own {
                     was,
