@@ -283,6 +283,7 @@ To keep what you built in a throwaway copy, export it to a full path: `<folder>/
 name is written into the copy's own folder, and goes away with it. The file holds the things, not the Soul or the past.
 `node ~/.souls/soul.mjs god import mine.souls.json` then builds it in the served world your client is paired with. Take
 an empty world for that: into the one a copy came from, everything would be built once more beside what stands there.
+It stops at a thing whose kind that world does not have, says which, and how far it got.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
