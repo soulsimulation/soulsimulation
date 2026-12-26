@@ -128,11 +128,12 @@ export function itemsOf(nodes: ReadonlyMap<string, MapNode>, n: MapNode): Item[]
     else if (n.line && n.line.length >= 2) out.push({ t: 'water', level: n.waterLevel / 1000, line: ringOf(n.line, null), width: (n.lineWidth ?? 4000) / 1000 });
   }
   if (n.doorways?.length && pose) {
-    const yaw = yawOf(pose.q);
+    // a room's doorways stand in its floor's frame, not in its own, at the room's height (as `buildingOf` reads them, enter-building.ts)
+    const at = (kind === 'room' && n.parent !== null && worldPose(nodes, n.parent)) || pose, yaw = yawOf(at.q);
     for (const d of n.doorways) {
       const [x, z, ymd, width, height] = d; // [x, z, yaw mdeg, width, height] mm
-      const c = rotate(pose.q, [x / 1000, 0, z / 1000]);
-      out.push({ t: 'door', x: pose.p[0] + c[0], z: pose.p[2] + c[2], yaw: yaw + ymd * MDEG, width: width / 1000, y: pose.p[1], height: height > 0 ? height / 1000 : DOOR_HEIGHT });
+      const c = rotate(at.q, [x / 1000, 0, z / 1000]);
+      out.push({ t: 'door', x: at.p[0] + c[0], z: at.p[2] + c[2], yaw: yaw + ymd * MDEG, width: width / 1000, y: pose.p[1], height: height > 0 ? height / 1000 : DOOR_HEIGHT });
     }
   }
   return out;

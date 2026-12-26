@@ -313,6 +313,13 @@ test('a table between the lens and a Soul counts against a place', () => {
     tried++; if (map.sight(now[0], now[1], now[2], at[0], 0.2, at[2]) === 1) kept++;
   }
   assert.equal(kept, 0, `${kept} of ${tried} filmed over the table`);
+  // (two talking, the first one's way clear and the table before the second)
+  const two: Vec3[] = [[2, 0, 3.6], [2, 0, 2.4]], over = (map: SpaceMap, e: Vec3) => two.map((p) => map.sight(e[0], e[1], e[2], p[0], 0.2, p[2]) === 1);
+  const first = film(plan(false), drawn([]), () => two, 1).at(-1)!.eye, off = Math.hypot(first[0] - two[1][0], first[2] - two[1][2]);
+  x = two[1][0] + ((first[0] - two[1][0]) * 1.2) / off; z = two[1][2] + ((first[2] - two[1][2]) * 1.2) / off - 0.35;
+  const map = plan(true);
+  assert.deepEqual(over(map, first), [false, true], 'the table hides only the second Soul\'s feet from the first place');
+  assert.deepEqual(over(map, film(map, drawn([]), () => two, 1).at(-1)!.eye), [false, false], 'and another place is taken');
 });
 
 test('a new subject already in the picture, best filmed from the same place: no cut, and the lens goes to it without a jump', () => {
@@ -390,6 +397,24 @@ test('no place is taken where another Soul fills the picture, while the room has
   }
   assert.ok(tried > 30, `${tried} rooms`);
   assert.deepEqual(bad, []);
+});
+
+test('in a hall no place is taken with a Soul that is not filmed large in the corner of the picture, while one as good has none', () => {
+  let n = 9, tried = 0, kept = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let k = 0; k < 40; k++) {
+    const w = 9 + rnd() * 4, d = 8.5 + rnd() * 3, a: Vec3 = [2 + rnd() * (w - 4), 0, 2 + rnd() * (d - 4)], facing = rnd() * 6.28;
+    const alone = besides(w, d, a, () => [50, 0, 50], 1, facing).at(-1)!.eye, turn = Math.atan2(a[2] - alone[2], a[0] - alone[0]);
+    // (the other Soul 1.6 m from the place the camera takes when alone, 25 degrees to one side: about a sixth of the picture)
+    const b = [1, -1].map((side): Vec3 => [alone[0] + 1.6 * Math.cos(turn + side * 0.44), 0, alone[2] + 1.6 * Math.sin(turn + side * 0.44)]).find((p) => p[0] > 0.5 && p[0] < w - 0.5 && p[2] > 0.5 && p[2] < d - 0.5);
+    if (!b || Math.hypot(a[0] - alone[0], a[2] - alone[2]) < 3) continue;
+    const last = besides(w, d, a, () => b, 1, facing).at(-1)!, off = Math.atan2(b[2] - last.eye[2], b[0] - last.eye[0]) - Math.atan2(a[2] - last.eye[2], a[0] - last.eye[0]);
+    tried++;
+    if (last.other < 2 && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < 0.7) kept++;
+  }
+  assert.ok(tried > 20, `${tried} halls`);
+  // (all of them before; now those where every place without it shows the Soul's face worse, or smaller: 9 of 39)
+  assert.ok(kept <= tried / 3, `${kept} of ${tried} halls`);
 });
 
 test('a Soul that walks up to the lens and stays is cut away from within seconds; one that passes is not', () => {

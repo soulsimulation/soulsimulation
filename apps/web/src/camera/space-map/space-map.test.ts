@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { BLOCKED, CLEAR, SOFT, SpaceMap, tileKey } from './space-map.ts';
 import { SpaceWorkerState } from './space-map.worker.ts';
-import type { MapNode } from './inputs.ts';
+import { itemsOf, type MapNode } from './inputs.ts';
 
 const Q = 2 ** 30;
 const node = (id: string, kind: string, at: [number, number, number], extra: Partial<MapNode> = {}): MapNode =>
@@ -113,6 +114,32 @@ test('a doorway in a wall drawn whole is clear up to its lintel, and only betwee
   assert.equal(map.sight(2, 1.5, 3, 2, 1.5, 7), BLOCKED); // the wall away from the door
   // without the doorway the wall is whole
   assert.equal(mapOf(wall).map.sight(5, 1.5, 3, 5, 1.5, 7), BLOCKED);
+});
+
+/** How far (x, z) is from a ring of flat pairs. */
+const toOutline = (r: ArrayLike<number>, x: number, z: number) => {
+  let least = Infinity;
+  for (let k = 0; k < r.length; k += 2) {
+    const j = (k + 2) % r.length, a = r[k], b = r[k + 1], c = r[j] - a, d = r[j + 1] - b, u = Math.max(0, Math.min(1, ((x - a) * c + (z - b) * d) / (c * c + d * d || 1)));
+    least = Math.min(least, Math.hypot(x - a - u * c, z - b - u * d));
+  }
+  return least;
+};
+
+test('each door of a recorded town\'s rooms lies on its own room\'s outline, at the room\'s height (#11001)', () => {
+  const list = JSON.parse(readFileSync(new URL('../enter-building.sample.json', import.meta.url), 'utf8')) as MapNode[], nodes = new Map(list.map((n) => [n.id, n]));
+  let doors = 0, off = 0, most = 0;
+  for (const n of list) {
+    const items = n.kind.endsWith('room') && n.doorways?.length ? itemsOf(nodes, n) : [], room = items.find((i) => i.t === 'room');
+    if (room?.t !== 'room') continue;
+    for (const d of items) if (d.t === 'door') {
+      const far = toOutline(room.ring, d.x, d.z);
+      doors++; most = Math.max(most, far); if (far > 0.15) off++;
+      assert.equal(d.y, room.y0);
+    }
+  }
+  assert.ok(doors > 40, `${doors} doors`);
+  assert.equal(off, 0, `${off} of ${doors} doors are off their room's outline, by ${most.toFixed(2)} m at most`);
 });
 
 test('a record named again with nothing other in it redraws nothing, nor what stands on it; a changed one does (#10075)', () => {
