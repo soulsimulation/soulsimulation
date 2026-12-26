@@ -4,7 +4,11 @@
   "owner": "place",
   "ground": {"cover": "ground", "palettes": ["desert", "sand", "playa"]},
   "geometry": {"bounds_mm":[20000,100,20000]},
-  "looks": {"model":"look:sand_patch"},
+  "looks": { "model": "look:sand_patch", "shape": {
+    "shapes": [
+      {"kind": "box", "at": [0, 20, 0], "size": [20000, 40, 20000], "tint": "sand", "material": "sand"}
+    ],
+    "round": 10, "palette": {"sand": "#d9bf86"}, "tags": ["ground", "sand"] } },
   "text": {"card": "A patch of pale sand on the ground.", "sandbox": "sandbox", "sandpit": "sandpit","ground":"ground","sand":"sand"},
   "card": {"text":"card","category":"ground","synonyms":["sand", "sandbox", "sandpit"]}
 }

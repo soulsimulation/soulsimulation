@@ -65,7 +65,7 @@ const plain = (k: string) => k.split('@')[0];
 /** Entry shape lengths in mm (kit/2: metres); angles in millidegrees (kit/2: radians); `scale` and `glow` in permille. */
 const LENGTH = new Set(['r', 'r2', 'h', 'round', 'width', 'depth', 'thickness', 'tube']);
 const POINTS = new Set(['path', 'profile', 'polygon']);
-const ANGLE = new Set(['pitch', 'yaw', 'roll']);
+const ANGLE = new Set(['pitch', 'yaw', 'roll', 'arc']);
 const mm = (v: number) => v / 1000;
 
 /** One record part as a kit/2 shape: a part written `from`/`to` stands at their middle, turned along them (#3945). */
@@ -670,6 +670,9 @@ export class CreatorKinds {
     const hand = (eid: string) => { handed.push(eid); };
     // a def goes with each diff while the layer does not hold it (a resync takes the world's own defs again)
     const held = (m as { defs?: { has(k: string): boolean } }).defs, need = (d: StoredDef) => !held?.has(d.ref) && !defs.includes(d);
+    // #11029: a library def with no picture of its own takes that of the def it extends (a flower garden: a garden's
+    // beds): those go with it, as the first scene sends them (source/stream-scene.ts), or the layer draws nothing
+    const give = (d: StoredDef) => { for (let of: StoredDef | undefined = d, i = 0; of && i < 9; of = of.extends ? coreLibrary().get(of.extends) : undefined, i++) if (need(of)) defs.push(of); };
     // V2: the old def of each kind the world's own things show (a node's origin is its entity in the layer)
     for (const id of this.unnamed) {
       const n = this.nodes.get(id)!, kind = plain(n.kind), e = n.origin && !n.origin.includes('/') ? (m.entities.get(n.origin) as { def?: string } | undefined) : undefined;
@@ -746,7 +749,7 @@ export class CreatorKinds {
         live.add(eid);
         const e = m.entities.get(eid);
         if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds(e.state?.tint, tint) && !send) return;
-        if (send) defs.push(shaped);
+        if (send) give(shaped);
         // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
         const fact = KIND_COVER[plain(n.kind)];
         upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
@@ -777,7 +780,7 @@ export class CreatorKinds {
       const turn = (v?: number | number[]) => { const [y = 0, x = 0, z = 0] = [v ?? 0].flat(); return mm([y, x, z]); };
       if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && turn(e.r) === turn([to.yaw, ...(to.tilt ?? [])])
         && holds(e.state, shown) && holds(obj((e as Json).params)?.outline, outline) && !(d && need(d.def))) return;
-      if (d && need(d.def)) defs.push(d.def);
+      if (d && need(d.def)) give(d.def);
       if (this.inHands.delete(eid) && !m.entities.has(eid)) hand(eid);
       // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
       // from the sky is for what is put down on the ground
