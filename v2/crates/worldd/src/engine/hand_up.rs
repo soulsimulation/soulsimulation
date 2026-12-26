@@ -3,6 +3,7 @@
 //! ([`crate::held_way`]). Here: whether a place is such a one, how far beside it the part is raised, and who stands
 //! where. Nothing here moves a body and nothing is admitted: the put judges the whole way as it does any other
 //! ([`crate::assembly::fed`]).
+use super::steps::lies_above::lies_above;
 use super::steps::{Stations, end_contacts};
 use super::{Engine, bay_fixed, body_class, body_room, stands_on};
 use crate::assembly::HOLD_BELOW;
@@ -36,7 +37,7 @@ const ASIDES: [i64; 7] = [
 /// its walk ends a little off.
 const ROOM: i64 = 2 * skills::route::AT_SPOT;
 /// How large a body is: its class and how high its head is, mm.
-type Frame = (Size, i64);
+pub(super) type Frame = (Size, i64);
 /// The most who go up to take one part over.
 pub(super) const MOST_ABOVE: usize = 4;
 
@@ -432,7 +433,7 @@ fn held_from(
     (places, sizes): (&Places, &[Size]),
     mut stands: impl FnMut(usize, usize) -> bool,
 ) -> Option<Vec<usize>> {
-    let far = GRIP_REACH - SPARE;
+    let far = GRIP_REACH - SPARE + reach_all(sizes);
     let at = &places.at;
     // The places from which a grip is reached as the part is at point `k` of its way, for the n-th.
     let mut near = |k: usize, n: usize| -> Vec<usize> {
@@ -610,6 +611,8 @@ struct Kept {
     put_off: bool,
     /// One was asked for that finds those who were to do it no place, or takes more than they are.
     none: bool,
+    /// Others are to be asked for a place that some had no way to.
+    others: bool,
     /// When all of a build's members were last asked for in every order ([`orders`]) and none was better, and who they
     /// were.
     asked: BTreeMap<Id, (Micros, Vec<Asks>)>,
@@ -654,11 +657,30 @@ impl Plans {
         self.0.lock().is_ok_and(|kept| kept.put_off)
     }
 
+    /// Notes that what was chosen in this pass is not to be gone by ([`Plans::put_off`]).
+    pub(super) fn puts_off(&self) {
+        if let Ok(mut kept) = self.0.lock() {
+            kept.put_off = true;
+        }
+    }
+
     /// The plan that was asked for takes more than the build has.
     pub(super) fn takes_more(&self) {
         if let Ok(mut kept) = self.0.lock() {
             kept.none = true;
         }
+    }
+
+    /// Notes that others of the build are to be asked, in every order ([`orders`]).
+    pub(super) fn asks_for_others(&self) {
+        if let Ok(mut kept) = self.0.lock() {
+            (kept.none, kept.others) = (true, true);
+        }
+    }
+
+    /// Whether others were to be asked since this was last read for a place that some had no way to.
+    pub(super) fn for_others(&self) -> bool {
+        (self.0.lock()).is_ok_and(|mut kept| std::mem::take(&mut kept.others))
     }
 
     /// Whether since this was last read a plan was asked for that finds those who were to do it no place, or takes more
@@ -807,6 +829,11 @@ impl Engine {
         part: Id,
         (carry, who): (usize, &[Id]),
     ) -> Option<Goes<'a>> {
+        let ground = tree.node(tree.handle(plan)?)?.parent()?;
+        // What lies on one of its floors is fetched down first.
+        if lies_above(tree, part, (plan, ground)) {
+            return None;
+        }
         let turned = tree.node(tree.handle(part)?)?.place()?.orientation;
         let mut goes = self.goes_in(tree, (plan, slot), (part, turned))?;
         let (hands, above) = who.split_at_checked(carry)?;
@@ -1159,10 +1186,13 @@ impl Engine {
         // The finer places are the others too.
         let [_, fine] = &stands;
         let open = fine.open_to(*above.first()?);
+        let c = &b.runner.controller;
+        let sizes: Vec<Size> = above.iter().map(|m| body_class(c, *m)).collect();
+        let far = GRIP_REACH - SPARE + reach_all(&sizes);
         let reached = |from: Vec3| {
             let there = |g: &Vec3| Vec3::new(g.x + from.x, 0, g.z + from.z);
             let mut grips = grips.iter().map(there);
-            grips.any(|g| open.any_about(g, GRIP_REACH - SPARE))
+            grips.any(|g| open.any_about(g, far))
         };
         let (_, got) = self.ways_in((tree, b), goes, (hands, under), reached, |way| {
             let mut all = stands.iter();
@@ -1248,16 +1278,19 @@ impl Engine {
         let mut goes = self.goes_in(tree, (plan, slot), (part, turned))?;
         let above = all.iter().map(|m| m.body).filter(|m| !hands.contains(m));
         let above: Vec<Id> = above.collect();
-        let feet: Vec<Vec3> = (above.iter())
-            .filter_map(|m| stands_on(tree, c, goes.ground, *m).ok())
-            .collect();
+        let (feet, sizes): (Vec<Vec3>, Vec<Size>) = (above.iter())
+            .filter_map(|m| {
+                let at = stands_on(tree, c, goes.ground, *m).ok()?;
+                Some((at, body_class(c, *m)))
+            })
+            .unzip();
         goes.decks = self.decks(tree, b, &goes, (&hands, &above));
         if feet.is_empty() || goes.decks.is_empty() {
             return None;
         }
         let (grips, theirs) = self.taken_at(&goes)?;
         // Each ended its walk a little off its place.
-        let far = GRIP_REACH - SPARE / 3;
+        let far = GRIP_REACH - SPARE / 3 + reach_all(&sizes);
         let (at, turn) = carry.load.lying(goes.at).ok()?;
         let from = |d: i64| turn.rotate(carry.place_from_node([d, 0]).ok()?).ok();
         let under = [from(carry.span / 2)?, from(-carry.span / 2)?];
@@ -1272,6 +1305,11 @@ impl Engine {
         })?;
         Some((Vec3::new(at.x + d.x, at.y, at.z + d.z), turn))
     }
+}
+
+/// How much farther than most everyone of `sizes` reaches (#6521), µm: as the least wide of them does.
+fn reach_all(sizes: &[Size]) -> i64 {
+    sizes.iter().map(|s| s.reach_more_mm()).min().unwrap_or(0) * 1000
 }
 
 /// How large `body` is.

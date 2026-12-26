@@ -295,6 +295,7 @@ impl Engine {
                 return Err(missing_grip());
             }
             hand.feet = stands_on(live, c, carry.ground, id)?;
+            hand.more = reach_more(c, id);
             let actual = if hand.hands.is_some() {
                 held.hands
             } else {
@@ -794,6 +795,7 @@ mod tests {
                 feet: Vec3::new(63_174_151, 0, -23_152_029),
                 grip: Vec3::new(1_057_182, 51_000, -561_404),
                 hands: None,
+                more: 0,
                 reach: 2_060_000,
             },
             Carrier {
@@ -801,6 +803,7 @@ mod tests {
                 feet: Vec3::new(63_909_824, 0, -24_839_888),
                 grip: Vec3::new(-1_057_182, 51_000, 561_404),
                 hands: None,
+                more: 0,
                 reach: 2_060_000,
             },
         ];

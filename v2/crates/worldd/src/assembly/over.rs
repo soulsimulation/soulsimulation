@@ -355,6 +355,7 @@ mod tests {
         [0, 1].map(|k| Carrier {
             body: id(k as u64 + 1),
             feet: Vec3::new(CORNERS[k].0 * MM, 0, z - 600 * MM),
+            more: 0,
             reach: REACH,
             grip: grip(k),
             hands: None,
@@ -377,6 +378,7 @@ mod tests {
         let stands = [2, 3].map(|k| Stands {
             body: id(k as u64 + 1),
             feet: Vec3::new(CORNERS[k].0 * MM, STAGE, EDGE + 340 * MM),
+            more: 0,
             reach: REACH,
             spare: 2,
         });
@@ -418,6 +420,7 @@ mod tests {
             apart: &stands,
             grips: &grips,
             over: &high,
+            into: &|_, _, _| false,
             reads: &|_| Reads {
                 fixed: None,
                 ground: 0,

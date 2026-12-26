@@ -39,6 +39,8 @@ pub(super) struct Deck {
     pub(super) row: Id,
     /// How high the tallest of them reaches above its feet, µm.
     pub(super) reach: i64,
+    /// How much farther than most each of the crew reaches on the plan: those who are wider.
+    pub(super) more: BTreeMap<Id, i64>,
     loose: BTreeMap<u64, Id>,
     floors: [Id; 2],
 }
@@ -118,6 +120,7 @@ impl Deck {
         let mut k = Deck {
             row: ids[&1],
             reach: REACH,
+            more: BTreeMap::new(),
             loose: (0..loose.len() as u64)
                 .map(|n| (n, ids[&(n + 2)]))
                 .collect(),
@@ -174,6 +177,7 @@ impl Deck {
             slots,
             row,
             reach: REACH,
+            more: BTreeMap::new(),
             loose: BTreeMap::new(),
             floors: [row; 2],
         }
@@ -598,7 +602,8 @@ impl Deck {
             for h in held {
                 let at = pose.point(h.middle()).unwrap();
                 let f = feet[&h.body];
-                far = far.max(((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt());
+                let off = ((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt();
+                far = far.max(off - self.more.get(&h.body).unwrap_or(&0));
                 high = high.max(at.y - f.y);
             }
             for (b, f) in feet {
@@ -680,7 +685,7 @@ impl Deck {
             })
             .collect();
         println!(
-            "RESULT {name}: {ticks} ticks, at least {least} hold it, farthest hold {} mm on the plan and {} mm above the \
+            "RESULT {name}: {ticks} ticks, at least {least} hold it, farthest hold {} mm on the plan (a wide one's less what it reaches more) and {} mm above the \
              feet, its longest step {} mm, {} mm beside a body, {} mm over a head; feet {stood:?}; bad {}{way}",
             far / 1000,
             high / 1000,
