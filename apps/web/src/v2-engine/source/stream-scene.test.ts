@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { Terrain, TILE_N } from '@souls/ground';
 import { WorldModel } from '@souls/world-compiler';
-import { entryLooks, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
+import { entryLooks, laterScene, libraryDef, SceneFromStream, solidsDef, streamSnapshot } from './stream-scene.ts';
 import { streamed } from '../ground-versions.ts';
 import { groundTime, tileHeights } from '../ground-time.ts';
 import { fixTerrain, fixedTerrain } from './scene-offer.ts';
 import type { NodeRec } from './source.ts';
 import { WorldState } from '../world-state.ts';
+import { CreatorKinds, entityId, kindDef } from '../creator-kinds.ts';
 
 const Q = 2 ** 30;
 const at = (id: string, kind: string, parent: string | null, pos: [number, number, number], extra: Partial<NodeRec> = {}): NodeRec =>
@@ -259,4 +260,30 @@ test('the bounds a world says it has once a creator has added land are its land\
     s.receive({ t: 'part', p: { nodes: [ground(4)], removed: ['ext'] } }); assert.equal(groundTime.bounds, null);
     s.receive({ t: 'part', p: { nodes: [ground(5), place], removed: [] } }); s.receive({ t: 'snapshot', s: { nodes: [WORLD[0], ground(4)], removed: [] } }); assert.equal(groundTime.bounds, null, 'undone while the page was not connected');
   } finally { Object.assign(groundTime, { bounds: null, now: null, named: null }); }
+});
+
+test('a thing of a creator\'s own kind with a size of its own is drawn from that kind\'s definition, at its size', () => {
+  const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)), sha = 'ab'.repeat(32);
+  const bath = 'mine:birdbath@1220aaaabbbbcccc', lantern = 'mine:lantern@1220ddddeeeeffff', solids = [[0, 0, 500, 500, 0, 0, 1200, 0, 0]];
+  const kit = bytes({ format: 'souls-entry/1', kind: 'mine:birdbath', geometry: { bounds_mm: [1000, 1200, 1000], parts: [{ kind: 'cyl', at: [0, 400, 0], r: 180, h: 800, tint: 'stone' }], palette: { stone: '#aa3322' } } });
+  const model = bytes({ format: 'souls-entry/1', kind: 'mine:lantern', geometry: { bounds_mm: [300, 500, 300] }, looks: { model: `upload:${sha}` } });
+  assert.ok(libraryDef(lantern), 'the library has a lantern too: the case this is about');
+  const big = { scale: 1_500_000 }, sized = [at('b1', bath, 'g', [40_000_000, 0, 0], { origin: 'e_00000b01', solids, ...big }), at('b2', bath, 'g', [42_000_000, 0, 0], { origin: 'e_00000b02', ...big }),
+    at('l1', lantern, 'g', [44_000_000, 0, 0], { origin: 'e_00000c01', solids, ...big }), at('lib', 'eden:bench@1', 'g', [46_000_000, 0, 0], { origin: 'e_00000d01', ...big })];
+  const kinds = [at('k1', 'souls:kind', null, [0, 0, 0], { defines: bath, entry: kit }), at('k2', 'souls:kind', null, [0, 0, 0], { defines: lantern, entry: model })], plain = at('b3', bath, 'g', [48_000_000, 0, 0], { solids });
+  const nodes = [...WORLD, ...kinds, ...sized, plain], own = kindDef(bath, kit)!.def, lamp = kindDef(lantern, model)!.def;
+  const right = (s: { entities: readonly { id: string; def?: string; s?: number }[]; defs: readonly { ref: string }[] }, how: string) => {
+    const of = (id: string) => { const e = s.entities.find((x) => x.id === id); return e && [e.def, e.s]; };
+    assert.deepEqual(['e_00000b01', 'e_00000b02', 'e_00000c01', 'e_00000d01'].map(of), [[own.ref, 1.5], [own.ref, 1.5], [lamp.ref, 1.5], [libraryDef('eden:bench@1')!.ref, 1.5]], how);
+    assert.deepEqual(s.defs.find((d) => d.ref === own.ref), own, `${how}: its own shapes`);
+  };
+  const first = streamSnapshot(nodes, 'hamlet'); right(first, 'a page opened afterwards');
+  right(laterScene(new Set(sized.map((n) => n.id)), new Map(nodes.map((n) => [n.id, n]))), 'a page open while it is placed');
+  // the one of the kind's own size beside them, drawn by CreatorKinds, goes by the same def: what the layer holds is it
+  const held = new Map<string, unknown>(first.defs.map((d) => [d.ref, d])), layer = { seq: 1, model: { entities: new Map<string, { id: string; def?: string }>(first.entities.map((e) => [e.id, e as { id: string; def?: string }])), defs: held, resolvedDef: (r: string) => held.get(r) } };
+  const k = new CreatorKinds(); k.apply(nodes, []);
+  const d = k.next(layer as never, 2)!.diff as unknown as { upserts: { id: string; def?: string }[]; defs: { ref: string }[] };
+  assert.deepEqual(d.upserts.map((e) => [e.id, e.def]), [[entityId('b3'), own.ref]], 'and nothing of the first picture is drawn anew');
+  // solids stand in under a name of their own: the definition, when it comes, is not taken for held
+  assert.notEqual(solidsDef(bath, solids)!.ref, own.ref);
 });
