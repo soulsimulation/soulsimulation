@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { EntityInstancer } from '../../EntityInstancer.ts';
+import { ScatterPools } from '../../ScatterPools.ts';
 import { partOf, type GrownKind } from './growth/plan.ts';
 import { grownPlants } from './grown-plants.ts';
 import type { LookFrameContext } from './registry.ts';
@@ -84,4 +85,46 @@ void test('a worker begins on a kind that is to come, before any stands; not on 
       (look.start!({ scene, tier, shot: false, record: { plants: { kinds: [kind] } } } as unknown as LookFrameContext) as () => void)(); return asked; };
     assert.deepEqual(at('desktop'), [def.make.args]); assert.deepEqual(at('phone'), []);
   } finally { if (had) Object.defineProperty(globalThis, 'Worker', had); else delete (globalThis as { Worker?: unknown }).Worker; }
+});
+
+void test('scattered things named by a kind are stood in for: same draw, own place and size; they stay for rays and come back', () => {
+  const v = view(1), world = new THREE.Group(), thing = new THREE.Group(), field = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 3);
+  world.name = 'entity-world'; field.name = 'scatter wood'; many.name = 'scatter:made-up'; many.userData.scatter = true; for (let i = 0; i < 3; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, 0, 20 + i * 10));
+  v.scene.add(world.add(thing.add(field.add(many)))); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    v.run(); v.run(); const m = v.drawn()!; assert.equal(m.instanceCount, 8); assert.equal(copies(many), 0); assert.equal(many.count, 3);
+    const at = new THREE.Matrix4(), size = (i: number) => { m.getMatrixAt(i, at); return at.getMaxScaleOnAxis(); }, near = size(0), there = [2, 4, 6].map(size); for (const s of there) assert.ok(s > near * 0.4 && s < near * 0.62, `${near} ${s}`);
+    const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm, 'nothing moved, nothing is placed again');
+    thing.remove(field); for (let i = 0; i < 30; i++) v.run(); assert.equal(m.instanceCount, 2); v.undo(); assert.equal(copies(many), 3);
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('a scattered thing that came to rest is drawn from the shared pools: never both crowns, however often it wakes', () => {
+  const v = view(1), world = new THREE.Group(), things = new THREE.Group(), pools = new ScatterPools(), old = new THREE.SphereGeometry(1, 6, 4), bark = new THREE.MeshStandardMaterial();
+  const field = (id: string, n: number, geometry: THREE.BufferGeometry, name: string) => { const f = new THREE.Group(), m = new THREE.InstancedMesh(geometry, bark, n); f.name = id; m.name = name; m.userData.scatter = true; for (let i = 0; i < n; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 9, 0, 20)); things.add(f.add(m)); return f; };
+  const wood = field('wood', 5, old, 'scatter:made-up'), more = field('more', 40, old, 'scatter:made-up'), rocks = field('rocks', 7, new THREE.BoxGeometry(), 'scatter:rock');
+  /** Every copy of a shape that three would draw. */
+  const drawn = (g: THREE.BufferGeometry) => { let n = 0; world.traverseVisible((o) => { const m = o as THREE.InstancedMesh; if (m.isInstancedMesh && m.geometry === g) n += copies(m); }); return n; };
+  const box = (rocks.children[0] as THREE.InstancedMesh).geometry;
+  world.name = 'entity-world'; v.scene.add(world.add(things, pools.group)); (kind as { also?: unknown }).also = [{ of: 'scatter:made*', size: 0.5 }];
+  try {
+    pools.add('wood', wood); pools.add('rocks', rocks); pools.updateBounds(); assert.equal(drawn(old), 45);
+    v.run(); v.run(); assert.equal(v.drawn()!.instanceCount, 2 * 46); assert.equal(drawn(old), 0); assert.equal(drawn(box), 7, 'what nothing stands in for is drawn');
+    pools.add('more', more); pools.updateBounds(); v.run(); assert.equal(drawn(old), 0, 'the pool grew: it has a new mesh');
+    pools.remove('wood'); pools.updateBounds(); v.run(); assert.equal(drawn(old), 0, 'its own mesh shows again'); pools.add('wood', wood); v.run(); assert.equal(drawn(old), 0);
+    assert.equal(v.drawn()!.instanceCount, 2 * 46); v.undo(); assert.equal(drawn(old), 45, 'all is given back');
+  } finally { delete (kind as { also?: unknown }).also; }
+});
+
+void test('a plant that is only scattered brings its shapes: no kind of its name stands there, it is one draw, and not on a phone', () => {
+  const v = view(0), world = new THREE.Group(), thing = new THREE.Group(), many = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 6, 4), new THREE.MeshStandardMaterial(), 30), all = () => v.instancer.group.children.filter((o) => o.name === 'grown forms') as THREE.BatchedMesh[];
+  world.name = 'entity-world'; many.name = 'scatter:made-up'; many.userData.scatter = true; for (let i = 0; i < 30; i++) many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, 0, 20 + i * 10)); const more = many.clone(); more.count = 2; thing.name = 'scatter wood'; v.scene.add(world.add(thing.add(many, more)));   // one drawing in two meshes
+  const own: GrownKind = { of: 'tall one', part: '*', variants: 3, lean: 2, stray: 0.05, size: 0.1, also: [{ of: 'scatter:made*', size: 1 }], shapes: [{ kind: 'sphere', at: [0, 2, 0], r: 1, color: '#5d8f3c' }, { kind: 'cyl', at: [0, 0.6, 0], r: 0.1, h: 1.2, color: '#6b4a30' }], rules: [{ from: { kind: 'sphere' }, as: 'foliage' }, { from: { kind: 'cyl' }, as: 'stem' }] };
+  const plants = (v.ctx.record as unknown as { plants: { kinds: GrownKind[] } }).plants;
+  plants.kinds = []; v.run(); assert.equal(all().length, 0); assert.equal(copies(many), 30);   // a phone's list
+  plants.kinds = [own]; (v.ctx as { changed: boolean }).changed = true; v.run(); v.run();
+  assert.equal(all().length, 1); const m = all()[0]; assert.equal(m.instanceCount, 64); assert.equal(copies(many), 0); assert.equal(copies(more), 0);
+  const at = new THREE.Matrix4(), turned = new Set<string>(), forms = new Set<number>(); for (let i = 0; i < 64; i += 2) { m.getMatrixAt(i, at); turned.add(at.elements.slice(0, 11).map((x) => x.toFixed(4)).join()); forms.add(m.getGeometryIdAt(i)); } assert.equal(turned.size, 32, 'no two alike'); assert.ok(forms.size >= 3);
+  const calm = v.instancer.revision; for (let i = 0; i < 50; i++) v.run(); assert.equal(v.instancer.revision, calm);
+  v.undo(); assert.equal(copies(many), 30); assert.equal(all().length, 0);
 });

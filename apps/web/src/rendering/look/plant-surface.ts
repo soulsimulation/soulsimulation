@@ -14,6 +14,8 @@ export const surfaceUniforms = {
   uPlantDust: { value: new THREE.Color('#b0653a') },
   /** Metres the dust reaches up. */
   uPlantDustHigh: { value: 0.5 },
+  /** How much lichen grows on stems. */
+  uPlantLichen: { value: 1 },
 };
 
 const VERTEX = /* glsl */`attribute vec4 grain;
@@ -38,6 +40,7 @@ varying vec3 vPlantUp;
 uniform vec4 uPlant;
 uniform vec3 uPlantDust;
 uniform float uPlantDustHigh;
+uniform float uPlantLichen;
 /* cells round a tube before the pattern meets itself; 0: it need not */
 float plantRound = 0.0;
 float plantHash( vec2 p ) { if ( plantRound > 0.0 ) p.y = mod( p.y, plantRound ); vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q, q.yzx + 33.33 ); return fract( ( q.x + q.y ) * q.z ); }
@@ -112,7 +115,7 @@ diffuseColor.a = opacity;
 			plantRound = cells * 0.75; pore = smoothstep( 0.0, 0.6, plantMark( vec2( at.x * 13.0 + 7.0 * plantNoise( vec2( at.x * 0.7, 4.0 ) ), at.y * 12.0 ), vec2( 0.05, 0.14 ), 0.16 ) ) * fine;
 			plantRound = cells * 0.5; float patchy = plantNoise( vec2( at.x * 6.0 + own * 53.0, at.y * 8.0 ) );
 			plantRound = cells * 2.0; patchy = 0.6 * patchy + 0.4 * plantNoise( vec2( at.x * 26.0, at.y * 32.0 ) );
-			lichen = smoothstep( 0.54, 0.84, patchy + 0.16 * exp( - max( high, 0.0 ) * 0.7 ) - 0.06 );
+			lichen = uPlantLichen * smoothstep( 0.54, 0.84, patchy + 0.16 * exp( - max( high, 0.0 ) * 0.7 ) - 0.06 );
 		}
 		plantRound = cells;
 		float lip = smoothstep( 0.0, 0.3, scar ) - smoothstep( 0.3, 0.75, scar );
