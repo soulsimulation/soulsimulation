@@ -158,6 +158,14 @@ test('from one face back to both: they face each other again, and the place that
   const three = await stay({ ada: { at: [3, 2.4], to: [3, 5] }, bo: { at: [5.2, 2.4], to: [5.2, 5] }, cy: { at: [4.1, 2.4], to: [4.1, 5] } }, OUTSIDE); three.boxes.push([3.6, 0, 3, 5.6, 3, 3.1]); places(three, [side, front]); three.again(); three.play(20); assert.deepEqual(three.at(), front);
   assert.equal(cuts(three.play(60)).length, 0); three.close();
 });
+test('the second look finds no free place at all: the one on screen stays, with no cut; taken for bad, it is given up as before', async () => {
+  const side: V = [4.1, 1.6, .3], front: V = [4.1, 1.6, 4.6];
+  for (const gone of [false, true]) {
+    const w = await stay(TWO, OUTSIDE); w.boxes.push([4.5, 0, 3, 5.6, 3, 3.1]); places(w, [side, front]); w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; w.again(); w.play(20); assert.deepEqual(w.at(), front);
+    w.inner.rendered.clear = () => false; if (gone) w.boxes.push([2, 0, 3, 5.6, 3, 3.1]);
+    const rows = w.play(60); if (gone) assert.ok(rows.some((r) => r.pose.position[2] !== front[2])); else { assert.equal(cuts(rows).length, 0); assert.ok(rows.every((r) => r.pose.position.every((x, i) => x === front[i]))); } w.close();
+  }
+});
 test('somebody alone wanders about the room, stops and goes on: at least 5 s between two cuts, and no more than five a minute', async () => {
   for (const seed of [1, 2, 3, 4]) {
     const w = await stay({ ada: { at: [3, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(5); let r = seed * 7919, rest = 0, at: [number, number] = [3, 2.5], to: [number, number] = [3, 2.5]; const random = () => (r = r * 16807 % 2147483647) / 2147483647;

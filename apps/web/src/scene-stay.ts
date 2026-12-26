@@ -355,8 +355,8 @@ export class SceneStay {
       // (not at its end, or the scene was listed on this picture: what is on screen stands; the first place in a room is waited for on the picture before)
       if (best?.done) {
         on.search = null;
-        const top = best.value; if (!top) { on.room = null; on.roomless = now + 5; return null; }
-        const better = !was || room !== was.room || top.worth > is.worth * 1.3 || !partly && top.seen > is.seen;
+        const top = best.value; if (!top && !partly) { on.room = null; on.roomless = now + 5; return null; }
+        const better = !!top && (!was || room !== was.room || top.worth > is.worth * 1.3 || !partly && top.seen > is.seen);
         if (better) { on.room = { room, pose: top.pose, turn: { look: top.pose.target as V3, middle: this.middle(top.of), v: null, was: this.middle(top.of), goes: [0, 0, 0] }, since: now, who: who(ids), of: top.of, seen: top.seen, worth: top.worth, judged: now, listed: was?.listed ?? now, badAt: null, all: now }; cut = true; this.b.stage?.leave(); }
         // (nothing better: it stands; while it is worth less than it was, that is asked again when its time is up)
         else if (!partly) Object.assign(was!, { since: now, who: who(ids), seen: is.seen, badAt: null });
