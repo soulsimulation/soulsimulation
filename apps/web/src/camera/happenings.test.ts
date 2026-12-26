@@ -298,6 +298,9 @@ test('the whole picture with the events of the parts it stands for: what they be
   const g = play(before, 3);
   g.snapshot({ nodes: all, removed: [], told: told([started(15, CY, CUP), due(15.05, CY, 60)], 20, false) });
   assert.deepEqual([over(g, 0, 20, 'walk'), g.now(us(20)).map((x) => [x.what, x.who[0]])], [[[3, 'unseen'], [3, 'unseen']], [['walk', key(CY)]]]);
+  // Ann sat on the bench; when the page has a picture again she sits on something else, on the bench still, or stands
+  const sits = (on?: number) => { const s = play([move(1, 8, ANN, 'sit', [1.6, 2], { target: BENCH })], 3); s.snapshot({ nodes: all.map((n) => (n.id === key(ANN) && on ? { ...n, parent: key(on), slot: 0 } : n)), removed: [], told: told([], 20, false) }); return [s.now(us(20)).length, over(s, 0, 20, 'seat')]; };
+  assert.deepEqual([sits(CUP), sits(BENCH), sits()], [[0, [[3, 'unseen']]], [1, []], [0, [[3, 'unseen']]]]);
   // hours in one copy: what was over long ago is not kept
   const first = new Happenings();
   first.snapshot({ nodes: all, removed: [], told: told([started(1, ANN, BO), arrived(5, ANN), said(7, BO, 2, ANN), started(3000, BO, CUP), due(3000.05, BO, 3060)], 3010) });

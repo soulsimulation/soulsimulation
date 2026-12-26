@@ -111,15 +111,15 @@ export class Happenings {
    *  `all` since the last part, every walk and gesture from before them is over too. Who hears a line in them is taken by where the bodies
    *  are in this state. */
   snapshot(s: { nodes: readonly Node[]; removed: readonly string[]; told?: { rows: readonly Told[]; to: number; all: boolean } }): void {
-    const crews = new Set<string>(), uses = new Map<string, string>(), here = new Set<string>(), seated = new Set<string>();
+    const crews = new Set<string>(), uses = new Map<string, string>(), here = new Set<string>(), seated = new Map<string, string | null>();
     for (const n of s.nodes) {
       here.add(n.id);
       if (n.crewMembers && !isTalk(n.kind)) crews.add(n.id);
-      if (n.slot !== null && n.slot !== undefined) seated.add(n.id);
+      if (n.slot !== null && n.slot !== undefined) seated.set(n.id, n.parent ?? null);
       if (n.soul || plain(n.kind) === 'body') for (const [type, other] of n.links ?? []) if (type.split('@')[0] === 'souls:reserves') uses.set(n.id, other);
     }
     if (!s.told?.all) for (const h of this.all.values()) {
-      const held = h.what === 'activity' ? crews.has(h.id) : h.what === 'act' ? uses.get(h.who[0]) === h.target && h.target !== null : h.what === 'seat' ? seated.has(h.who[0]) : h.what !== 'walk' && h.what !== 'move' && here.has(h.who[0]);
+      const held = h.what === 'activity' ? crews.has(h.id) : h.what === 'act' ? uses.get(h.who[0]) === h.target && h.target !== null : h.what === 'seat' ? seated.has(h.who[0]) && (h.target === null || seated.get(h.who[0]) === h.target) : h.what !== 'walk' && h.what !== 'move' && here.has(h.who[0]);
       if (!held) this.end(h, this.to ?? 0, 'unseen');
     }
     if (s.told) {
