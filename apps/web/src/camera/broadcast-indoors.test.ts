@@ -201,6 +201,34 @@ test('the lines of sight asked in one frame are few: with one Soul or eight, and
   }
 });
 
+test('a thing set down before the lens: a Soul at rest is seen again within about five seconds wherever a clear place exists', () => {
+  // (150 rooms drawn from one seed: size, furniture, the Soul's place and the way it faces, how near the lens the thing comes down)
+  let n = 5;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, slow: string[] = [];
+  let rooms = 0;
+  for (let k = 0; k < 150; k++) {
+    const w = 3 + rnd() * 5, d = 3 + rnd() * 4, at: Vec3 = [0.8 + rnd() * (w - 1.6), 0, 0.8 + rnd() * (d - 1.6)], facing = rnd() * 2 * Math.PI, boxes: Box[] = [];
+    const things = Math.floor(rnd() * 5), off = 1 + rnd() * 0.6, half = 0.25 + rnd() * 0.35;
+    for (let i = 0; i < things; i++) { const x = 0.4 + rnd() * (w - 0.8), z = 0.4 + rnd() * (d - 0.8), h = [0.8, 1.2, 1.8][Math.floor(rnd() * 3)], r = 0.2 + rnd() * 0.25; if (Math.hypot(x - at[0], z - at[2]) > r + 0.6) boxes.push([x - r, 0, z - r, x + r, h, z + r]); }
+    const see = drawn(boxes);
+    let eye: Vec3 | null = null, down = false, hidden = 0;
+    film(room(w, d), see, () => [at], 24, { facing, each: (t, p) => {
+      if (down && clear(see, p.eye, at) < 0.6) hidden++;
+      eye = p.eye;
+      if (t < 10 || down) return;
+      const far = Math.hypot(at[0] - eye[0], at[2] - eye[2]), o = Math.min(off, far - half - 0.35), x = eye[0] + ((at[0] - eye[0]) * o) / far, z = eye[2] + ((at[2] - eye[2]) * o) / far;
+      boxes.push([x - half, 0, z - half, x + half, 1.95, z + half]); down = true;
+    } });
+    let open = false;
+    for (let x = 0.35; x <= w - 0.35 && !open; x += 0.15) for (let z = 0.35; z <= d - 0.35 && !open; z += 0.15) open = Math.hypot(x - at[0], z - at[2]) >= 0.8 && !boxes.some((o) => x > o[0] - 0.12 && x < o[3] + 0.12 && z > o[2] - 0.12 && z < o[5] + 0.12) && clear(see, [x, 1.55, z], at) >= 0.6;
+    if (!open) continue;
+    rooms++;
+    if (hidden / 30 > 5.5) slow.push(`room ${k} (${w.toFixed(1)} by ${d.toFixed(1)} m): ${(hidden / 30).toFixed(1)} s`);
+  }
+  assert.ok(rooms > 100, `${rooms} rooms with a clear place`);
+  assert.deepEqual(slow, []);
+});
+
 test('a thing moving to and fro before the camera: no more cuts than main makes, and no place taken again soon', () => {
   // (the last number: the cuts main made in this very scene, counted on 26 December 2026)
   for (const [walks, period, main] of [[false, 10, 2], [false, 6, 2], [true, 10, 7], [true, 15, 7]] as [boolean, number, number][]) {
