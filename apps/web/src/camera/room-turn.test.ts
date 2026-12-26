@@ -16,15 +16,22 @@ function play(turn: RoomTurn, seconds: number, who: (t: number) => RoomBody[], f
 }
 const walksIn = (t: number): RoomBody => ({ ...piano, p: [piano.p[0], 0.1, piano.p[2] - Math.max(0, 5 - t)] });
 
-test('a Soul that sits down near the camera is turned to: one soft move of 1 to 2 s, begun a second after it settled, then still', () => {
+test('a Soul that sits down near the camera is turned to: one soft move of 1 to 2 s, begun when it has settled, then still', () => {
   for (const fps of [10, 30, 60]) {
     const turn = new RoomTurn(), looks = play(turn, 40, (t) => [bench, walksIn(t)], fps), step = looks.slice(1).map((l, i) => between(l, looks[i]) * fps);
     const from = step.findIndex((s) => s > 0.05) / fps, till = (step.length - [...step].reverse().findIndex((s) => s > 0.5)) / fps;
-    assert.ok(from > 5.8 && from < 6.8, `begins at ${from}`); assert.ok(till - from >= 1 && till - from <= 2.4, `takes ${till - from}`);
+    assert.ok(from > 6.2 && from < 7.2, `begins at ${from}`); assert.ok(till - from >= 1 && till - from <= 2.4, `takes ${till - from}`);
     assert.equal(turn.turns, 1); assert.ok(Math.max(...step.slice(Math.ceil((till + 2) * fps))) < 0.01, 'still afterwards');
     const v = { ...view, look: looks.at(-1)! }; assert.equal(cutOffIn(view, piano), true); assert.equal(cutOffIn(v, piano), false); assert.equal(cutOffIn(v, bench), false);
     assert.ok(pitch(v.look) >= -TURN.down - 1e-6, `looks ${pitch(v.look)} down`); assert.ok(between(v.look, view.look) < 20);
   }
+});
+test('who stands before the seat for a second first is turned to where it sits, not where it stood', () => {
+  const turn = new RoomTurn(), looks = play(turn, 30, (t) => [bench, t < 5 ? walksIn(t - 1) : t < 6.2 ? { ...piano, p: [76.81, 0.1, -4.84] } : piano]);
+  assert.equal(turn.turns, 1); assert.equal(cutOffIn({ ...view, look: looks.at(-1)! }, piano), false);
+  // (one who stood longer, and was turned to there: the turn to its seat comes when the next one may)
+  const slow = new RoomTurn(), then = play(slow, 30, (t) => [bench, t < 5 ? walksIn(t - 1) : t < 8 ? { ...piano, p: [76.81, 0.1, -4.84] } : piano]);
+  assert.ok(slow.turns <= 2); assert.equal(cutOffIn({ ...view, look: then.at(-1)! }, piano), false);
 });
 test('nobody who was in the picture falls out: with a Soul at the other edge the picture stays', () => {
   const other: RoomBody = { id: 'other', p: [73.2, 0.1, -4.9], yaw: 0, sits: false }, turn = new RoomTurn();

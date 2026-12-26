@@ -3,12 +3,14 @@
 // out; where that can't be done the picture stays. One soft move, then still. It turns the view of broadcast-page.ts, nothing else.
 import { softTurn, type Point } from '../soft-turn.ts';
 
-/** `near`: so close to the camera a cut-off Soul is turned to (m); `still`: settled after so long (s) within `stir` m; `again`: at
- *  least so long between two turns (s); `tries`: how long after it settled a way is looked for (s), every `ask` s; `down`: the camera
+/** `near`: so close to the camera a cut-off Soul is turned to (m); `still`: settled after so long (s) within `stir` m
+ *  (who is about to sit down stands before the seat for a second first); `again`: at
+ *  least so long between two turns (s); `tries`: how long after it settled, or after that,
+ *  a way is looked for (s), every `ask` s; `down`: the camera
  *  looks no lower than this, `up`: nor so much higher than it did, `round`: nor turns farther (degrees); `edge`: how far out in the
  *  picture (1: its edge) the Soul turned to may reach, `kept`: and one that was in; `spring`: softTurn's; `steady`: the shot's own
  *  look turns slower than this (degrees a second), and `stands` its place moves slower (m/s), before a turn begins. */
-export const TURN = { near: 3.5, still: 1, stir: 0.15, again: 8, tries: 3, ask: 0.5, down: 12, up: 6, round: 30, edge: 0.94, kept: 0.98, spring: 3, steady: 2, stands: 0.2 } as const;
+export const TURN = { near: 3.5, still: 1.5, stir: 0.15, again: 8, tries: 3, ask: 0.5, down: 12, up: 6, round: 30, edge: 0.94, kept: 0.98, spring: 3, steady: 2, stands: 0.2 } as const;
 /** A body in the room: its feet, which way it faces (front = cos, sin in x, z), and whether it sits. */
 export type RoomBody = { id: string; p: readonly number[]; yaw: number; sits: boolean };
 type View = { eye: readonly number[]; look: readonly number[]; fov: number; aspect: number };
@@ -16,8 +18,8 @@ type Aim = { yaw: number; pitch: number };
 const DEG = Math.PI / 180;
 
 /** The crown, the temples, the elbows and the hands of a body: forward, to the side, up from its feet (m). */
-const STANDS = [[0, 0, 1.75], [0, 0.12, 1.6], [0, -0.12, 1.6], [0, 0.3, 1.1], [0, -0.3, 1.1], [0.4, 0.2, 0.9], [0.4, -0.2, 0.9]] as const;
-const SITS = [[0, 0, 1.35], [0, 0.12, 1.2], [0, -0.12, 1.2], [0, 0.3, 0.8], [0, -0.3, 0.8], [0.4, 0.2, 0.75], [0.4, -0.2, 0.75]] as const;
+const STANDS = [[0, 0, 1.75], [0, 0.2, 1.6], [0, -0.2, 1.6], [0, 0.3, 1.1], [0, -0.3, 1.1], [0.4, 0.2, 0.9], [0.4, -0.2, 0.9]] as const;
+const SITS = [[0, 0, 1.35], [0, 0.2, 1.2], [0, -0.2, 1.2], [0, 0.3, 0.8], [0, -0.3, 0.8], [0.4, 0.2, 0.75], [0.4, -0.2, 0.75]] as const;
 const points = (b: RoomBody): Point[] => { const c = Math.cos(b.yaw), s = Math.sin(b.yaw); return (b.sits ? SITS : STANDS).map(([f, r, h]) => [b.p[0] + f * c - r * s, b.p[1] + h, b.p[2] + f * s + r * c]); };
 const aimOf = (v: View): Aim => { const x = v.look[0] - v.eye[0], y = v.look[1] - v.eye[1], z = v.look[2] - v.eye[2]; return { yaw: Math.atan2(z, x), pitch: Math.atan2(y, Math.hypot(x, z)) }; };
 /** How far out in the picture `q` lies (0: its middle, 1: its edge; Infinity: behind the camera). */
@@ -81,8 +83,8 @@ export class RoomTurn {
       const near = bodies.map((b) => ({ b, d: Math.hypot(b.p[0] - v.eye[0], b.p[2] - v.eye[2]), r: this.rest.get(b.id)! })).sort((x, y) => x.d - y.d), view = drawn(this.goal);
       for (const { b, d, r } of near) {
         if (r.done || d > T.near || now - r.since < T.still) continue;
-        const cutOff = cutOffIn(view, b);
-        if (!cutOff && !cut) { if (now - r.since > T.still + T.tries) r.done = true; continue; }
+        const cutOff = cutOffIn(view, b), late = now - Math.max(r.since + T.still, this.turnedAt + T.again) > T.tries;
+        if (!cutOff && !cut) { r.done ||= late; continue; }
         const by = cutOff && sees(points(b)[0]) ? turnFor(view, b, bodies.filter((o) => o !== b)) : null;
         if (by) {
           this.goal = [this.goal[0] + by.yaw, this.goal[1] + by.pitch, 0]; r.done = true;
@@ -90,7 +92,7 @@ export class RoomTurn {
           if (cut) this.at = this.goal; else { this.turnedAt = now; this.turns++; }
           break;
         }
-        if (cut || now - r.since > T.still + T.tries) r.done = true;
+        r.done ||= cut || late;
       }
     }
     const s = softTurn(this.at, this.goal, this.v, T.spring, dt); this.at = s.at; this.v = s.v;
