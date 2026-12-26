@@ -12,7 +12,7 @@ import { apiPath } from '../../world-path.ts';
 import { artOf, brokenLinkLines, coverWhenReady, imageBroken, imageFailed, imageLoaded, videoTexture, whenImageFails } from '../art-media.ts';
 import { CHECKERS_CELL, checkersBoard, checkersSquare, frameMediaKind, gameSquare, gameStatus, notebookLine, NOTEBOOK_LINES_MAX, privateThing, pinSlot, signupSlot, signupPageStart, pollSlot, pollOptions, posterSlot, posterList, posterPaper, wantedSlot, wantedList, POSTER_W, POSTER_H, type WantedRec } from '@souls/world-compiler';
 import { posterMesh, posterAgeDays } from '../../../../../mars/viewer/app/engine-view/poster-sheet.ts';
-import { drawSlide, faceShows, slideOf, wordsOf, type Slide } from './slide.ts';
+import { drawSlide, faceGone, faceShows, slideOf, wordsOf, type Slide } from './slide.ts';
 import { pictureUrl } from './slide-pictures.ts';
 import { drawWork } from './work.ts';
 import type { Laid } from './laid.ts';
@@ -47,14 +47,14 @@ function textTexture(lines: string[], f: Face): THREE.Texture {
   ls.forEach((l, i) => g.fillText(l, cw / 2, ch / 2 + (i - (ls.length - 1) / 2) * size * 1.1));
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; texCache.set(key, t); return t;
 }
-/** A work kept as text, with its title (work.ts): its own canvas, let go with the face it is on. */
-function workTexture(work: string, title: string, f: Face, face: THREE.BufferGeometry): THREE.Texture {
+/** A work kept as text, with its title (work.ts), on its own canvas. */
+function workTexture(work: string, title: string, f: Face): THREE.Texture {
   const c = document.createElement('canvas'), long = 768, k = long / Math.max(f.w, f.h); c.width = Math.round(f.w * k); c.height = Math.round(f.h * k);
   drawWork(c.getContext('2d')!, work, title, c.width, c.height, { bg: f.bg ?? '#f4f2ec', ink: f.ink ?? '#3a2a22' });
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  face.addEventListener('dispose', () => t.dispose());
-  return t;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
+/** The name a thing's work is kept under among its faces (slide.ts `faceShows`); no text field has a space in its name. */
+const WORK = 'a work';
 /** #428: a notebook's page: a printed heading, ruled lines, and each signed line ("words — Name") handwritten on its own
  *  ruling (notebookLine, the place the hand wrote it), the writer's name after it in a second ink. */
 export function notebookTexture(lines: string[], f: Face, closed = false): THREE.Texture {
@@ -366,7 +366,7 @@ registerMesh({
     const same = (a: Face, b: Face) => a.shows === b.shows && a.w === b.w && a.h === b.h && a.bg === b.bg && a.ink === b.ink && a.off === b.off && !!a.lit === !!b.lit;
     const made: [Face, THREE.Mesh][] = [];
     faces.forEach((f, i) => { if (f.slide && f.shows) { const plane = slidePlane(ctx.entity.id, f, i, !ctx.canonicalContext && !ctx.preview, made.find(([g]) => same(g, f))?.[1]); made.push([f, plane]); root.add(plane); } });
-    for (const f of faces) {
+    for (const [i, f] of faces.entries()) {
       if (f.slide) continue;
       let map: THREE.Texture;
       const plane = new THREE.Mesh(new THREE.PlaneGeometry(f.w, f.h));
@@ -388,7 +388,7 @@ registerMesh({
       if (art && art.kind === 'video') map = videoTexture(art.url, plane, broken);
       else if (art && loader && imageBroken(art.url)) { map = textTexture(brokenLinkLines(art.url), { ...f, bg: '#2f2a26', ink: '#e8dcc8' }); art.broken = true; }
       else if (art && loader) { const url = art.url; map = texCache.get(url) ?? loader.load(url, () => imageLoaded(url), undefined, () => { texCache.delete(url); imageFailed(url); }); map.colorSpace = THREE.SRGBColorSpace; texCache.set(url, map); whenImageFails(url, broken); }
-      else if (work) map = workTexture(work, typeof st.title === 'string' ? st.title : '', f, plane.geometry);
+      else if (work) map = workTexture(work, typeof st.title === 'string' ? st.title : '', f);
       else if (f.media && (f.slot !== undefined || f.fadeDays || st.blank === true)) map = textTexture([''], f);
       else if (f.media) map = paintingTexture(ctx.def.name.length + (ctx.entity.seed ?? 0), f.bg ?? '#7fa7c9');
       else if (ctx.def.tags.includes('tictactoe')) map = tictactoeTexture(typeof st.text === 'string' ? st.text : '', f);
@@ -401,6 +401,11 @@ registerMesh({
       else if (ctx.def.tags.includes('poll')) { const opts = pollOptions(st), votes = typeof st.textBy === 'string' && st.textBy ? st.textBy.split(',').map((v) => Number(v.split(':')[1])) : []; map = pollTexture(String(st.title ?? ''), opts, opts.map((_, i) => votes.filter((v) => v === i).length), f); }
       else if (ctx.def.tags.includes('chalkboard') && ctx.def.tags.includes('hand-writable')) map = chalkTexture(text, f);
       else map = textTexture((f.line !== undefined ? [text[f.line] ?? ''] : text).slice(0, 6), f);
+      // a work's canvas is its own: it goes when the thing is built again with another, or leaves the world; a preview's
+      // or a capture's goes with its geometry and never takes the live one's place (as `slidePlane`)
+      if (work && (ctx.canonicalContext || ctx.preview)) plane.geometry.addEventListener('dispose', () => map.dispose());
+      else if (work) faceShows(ctx.entity.id, WORK, i, { redraw() {}, dispose: () => map.dispose() });
+      else if (f.media && !ctx.canonicalContext && !ctx.preview) faceGone(ctx.entity.id, WORK, i);
       // video and images glow a little so art reads in dim rooms; text keeps the matte board look
       plane.material = faceMaterialFor(map, !!art);
       // #430: fainter by a share of its fade per world day (its own material: the shared one may serve a fresher copy)

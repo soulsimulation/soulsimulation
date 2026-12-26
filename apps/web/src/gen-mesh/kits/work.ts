@@ -3,7 +3,7 @@
 // maker set under one another stands so for every viewer, whatever font they have; words are broken at the canvas's edge.
 // Nothing is made up for words: they stand there as a caption. The text is somebody's own: plain characters drawn on a
 // canvas, never markup, and no address in it is loaded.
-import { wrap, type Measure } from './slide.ts';
+import { letters, wrap, type Measure } from './slide.ts';
 
 /** `smallest`: the smallest letters on a canvas, as a part of its height; what does not fit so ends in an ellipsis (the
  *  thing's card has it whole). */
@@ -12,9 +12,9 @@ export const WORK_LIMITS = Object.freeze({ chars: 4000, rows: 64, columns: 96, s
 export type Mark = { text: string; col: number; row: number; wide: 1 | 2 };
 export type Marks = { cols: number; rows: number; marks: Mark[] };
 
-/** What draws nothing or turns a row round: control characters, bidi marks, zero-width ones, tags; not the joiner and the
- *  variation signs a picture character is made of. */
-const UNSEEN = /(?![\u200d\ufe0e\ufe0f])[\p{Cc}\p{Cf}]/gu;
+/** What draws nothing or turns a row round: control characters, bidi marks, zero-width ones, tags; not the two joiners
+ *  (Persian and Indian words have them, and pictures) and the variation signs a picture character is made of. */
+const UNSEEN = /(?![\u200c\u200d\ufe0e\ufe0f])[\p{Cc}\p{Cf}]/gu;
 /** A work's rows as they were saved, their spaces with them; empty rows before and after it left out. */
 export function workRows(work: string): string[] {
   const rows = work.slice(0, WORK_LIMITS.chars).split(/\r\n?|\n/).map((l) => l.replace(/\t/g, '  ').replace(UNSEEN, '').trimEnd());
@@ -23,8 +23,6 @@ export function workRows(work: string): string[] {
   return rows;
 }
 
-const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
-const letters = (s: string) => (segmenter ? Array.from(segmenter.segment(s), (x) => x.segment) : [...s]);
 /** Two cells wide, as a terminal has them: pictures, and the full-width characters and space of East Asian writing. */
 const WIDE = /\p{Emoji_Presentation}|\ufe0f|[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/u;
 
@@ -49,14 +47,23 @@ export function marksOf(work: string): Marks | null {
   return { cols, rows: rows.length, marks };
 }
 
+/** Where writing without spaces may be broken: before and after each Chinese or Japanese character. */
+const BETWEEN = /(?<=[\u2e80-\u30ff\u3400-\ua4cf\uf900-\ufaff\uff00-\uff60])|(?=[\u2e80-\u30ff\u3400-\ua4cf\uf900-\ufaff\uff00-\uff60])/u;
 /** `lines` in a room of `w` by `h` px: as large as lets every row stand whole, at least `smallest` px; there the rows that
- *  fit, the last ended with an ellipsis. A word is broken between its letters only at the smallest size. */
+ *  fit, the last ended with an ellipsis. A word is broken between its letters only at the smallest size. Never more work
+ *  than a few thousand measurings, however long the text and its words are: it is drawn while people look on. */
 function fitted(lines: string[], o: { w: number; h: number; largest: number; smallest: number; most?: number; weight: string }, measure: Measure): { size: number; rows: string[] } {
-  const words = lines.flatMap((l) => l.split(/\s+/)), whole = (px: number) => words.every((x) => measure(x, px, o.weight) <= o.w);
-  const at = (px: number) => lines.flatMap((l) => (l.trim() ? wrap(l.trim(), o.w, px, o.weight, measure) : ['']));
+  // (one Chinese or Japanese character alone always has room)
+  const words = [...new Set(lines.flatMap((l) => l.split(/\s+/)).flatMap((x) => x.split(BETWEEN)))].filter((x) => x.length > 1), whole = (px: number) => words.every((x) => measure(x, px, o.weight) <= o.w);
   const room = (px: number) => Math.min(o.most ?? Infinity, Math.max(1, Math.floor(o.h / (px * 1.2))));
-  let size = Math.max(o.smallest, o.largest), rows = at(size);
-  while (size > o.smallest && (rows.length > room(size) || !whole(size))) { size = Math.max(o.smallest, size - 2); rows = at(size); }
+  const at = (px: number) => { const out: string[] = []; for (const l of lines) { if (out.length > room(px)) break; out.push(...(l.trim() ? wrap(l.trim(), o.w, px, o.weight, measure, room(px)) : [''])); } return out; };
+  // the largest size, by halving: a device meets new characters slowly, at every size again
+  let size = o.smallest, rows: string[] | null = null;
+  for (let lo = 0, hi = Math.max(0, Math.ceil((o.largest - o.smallest) / 2)); lo < hi;) {
+    const k = (lo + hi + 1) >> 1, px = Math.min(o.largest, o.smallest + 2 * k), r = whole(px) ? at(px) : null;
+    if (r && r.length <= room(px)) { lo = k; size = px; rows = r; } else hi = k - 1;
+  }
+  rows ??= at(size);
   const most = room(size);
   if (rows.length > most) {
     rows = rows.slice(0, most);

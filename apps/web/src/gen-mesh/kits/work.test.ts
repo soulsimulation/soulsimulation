@@ -1,6 +1,8 @@
 // A work kept as text, drawn as it was saved: every row of a drawing in its place, words as a caption, nobody's markup.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { forgetAllText, forgetText, textHeld } from './slide.ts';
 import { drawWork, layWork, marksOf, workRows } from './work.ts';
 
 const FLOWERS = '🟡\n　　　　🟡🟤🟡\n　🟣　　　🟡　　　🟠\n🟣🟡🟣　　🟩　　🟠🟡🟠\n　🟣　🩷　🟩　⚪　🟠\n🍃🟩🩷🟡🩷🟩⚪🟡⚪🟩🍃\n　🍃🟩🩷🟩🟩🟩⚪🟩🍃\n　　🟫🟧🟧🟧🟧🟧🟫\n　　　🟧🟧🟧🟫🟫\n　　　🟧🟧🟧🟫🟫\n　　　　🟫🟫🟫';
@@ -56,4 +58,50 @@ test('what a work is made of is only ever characters on the canvas', () => {
   drawWork(g as unknown as CanvasRenderingContext2D, '<img src=https://elsewhere.example/x.png onerror=alert(1)>', '<b>T</b>', S, S, { bg: '#fff', ink: '#000' });
   assert.ok(said.join('').includes('onerror=alert(1)>') && said.includes('<b>T</b>'));
   drawWork(g as unknown as CanvasRenderingContext2D, '🟦'.repeat(5000) + '\n🟥', '', S, S, { bg: '#fff', ink: '#000' }); // far too much is cut, not a fault
+});
+
+test('the longest text the world lets through is laid out at once, also without one space in it', () => {
+  // an act's frame holds 4,096 bytes: about 3,900 letters, or 1,300 characters of three bytes
+  const kanji = Array.from({ length: 1300 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join('');
+  const texts = { letters: 'abcdefghij'.repeat(390), 'one letter': 'W'.repeat(3900), kanji, japanese: '池のほとり春の朝霧'.repeat(145), thai: 'กขคงจฉชซ'.repeat(162), 'letter by letter': 'a b '.repeat(975), pictures: '🟡🟣'.repeat(490) };
+  for (const [name, text] of Object.entries(texts)) for (const [work, title] of [[text, ''], ['x', text]] as const) {
+    let asked = 0; const t0 = performance.now();
+    const t = layWork(work, title, S, S, (x, px) => { assert.ok(++asked < 100_000, `${name}: measured too often`); return measure(x, px); });
+    assert.ok(performance.now() - t0 < 2000, `${name}: ${Math.round(performance.now() - t0)} ms`);
+    const rows = (work === 'x' ? t.title : t.words)!.rows;
+    assert.ok(rows.at(-1)!.endsWith('…'), name); assert.ok(rows.every((r) => measure(r, (work === 'x' ? t.title : t.words)!.size) <= S * 0.9 + 1), `${name}: within the canvas`);
+  }
+});
+
+test('writing without spaces is broken between its characters, large; a word of letters is not', () => {
+  const t = layWork('池のほとりで二羽の鷺が朝の光を待っている、霧はまだ水の上にある', '', S, S, measure).words!;
+  assert.ok(t.rows.length > 1 && t.size > S / 12, `${t.size} px in ${t.rows.length} rows`);
+  assert.equal(t.rows.join(''), '池のほとりで二羽の鷺が朝の光を待っている、霧はまだ水の上にある');
+  assert.deepEqual(workRows('می\u200cخواهم'), ['می\u200cخواهم'], 'Persian keeps its joiner');
+});
+
+test('a work painted over lets go of its picture; a preview never takes the live one', async () => {
+  const globals = globalThis as unknown as { document?: unknown }, before = globals.document;
+  const g = { font: '', fillStyle: '', textAlign: '', textBaseline: '', fillRect() {}, beginPath() {}, arc() {}, fill() {}, moveTo() {}, quadraticCurveTo() {}, lineTo() {}, measureText: (t: string) => ({ width: t.length * 12 }), fillText() {} };
+  globals.document = { createElement: () => ({ width: 0, height: 0, getContext: () => g }) };
+  try {
+    await import('../kit.mesh.ts'); await import('./sign.mesh.ts');
+    const { CORE_KIT, WorldModel, applyBatch, coreRef } = await import('@souls/world-compiler'), { meshFor } = await import('../registry.ts'), { MaterialLib } = await import('../materials.ts');
+    forgetAllText();
+    const model = new WorldModel({ constants: { ground: 'land' }, seed: 'painted-over' }), def = model.defineDef(CORE_KIT.find((d) => d.name === 'core-easel' && d.version === 2)!, 'core', 0);
+    applyBatch(model, { ops: [{ op: 'place', def: coreRef('easel', 2), name: 'easel', p: [0, 0] }] }, 'god', 1);
+    const placed = [...model.entities.values()].find((e) => e.name === 'easel')!, materials = new MaterialLib(), gone: string[] = [];
+    const build = (text: string, how: object = {}) => {
+      const root = meshFor(def)!.build({ def, entity: { ...placed, state: { text } }, params: {}, args: def.make.kind === 'gen' ? def.make.args ?? {} : {}, baked: model.bake(def, {}, 1), model, materials, tint: (_k: string, c: string) => c, ...how } as never)!;
+      const face = root.getObjectByName('sign-face') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      face.material.map!.addEventListener('dispose', () => gone.push(text)); return face;
+    };
+    build('first'); const ghost = build('ghost', { preview: true });
+    assert.deepEqual(gone, []);
+    build('second'); assert.deepEqual(gone, ['first']);
+    ghost.geometry.dispose(); assert.deepEqual(gone, ['first', 'ghost']);
+    build(''); assert.deepEqual(gone, ['first', 'ghost', 'second'], 'wiped');
+    build('third'); forgetText(placed.id); assert.deepEqual(gone.slice(3), ['third'], 'its thing left the world');
+    assert.equal(textHeld().faces, 0);
+  } finally { globals.document = before; }
 });
