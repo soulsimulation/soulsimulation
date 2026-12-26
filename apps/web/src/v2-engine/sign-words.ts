@@ -32,8 +32,15 @@ function fitted(rows: string[], def: SignDef): string[] {
   const out = rows.flatMap((l) => l.split(' ').reduce<string[]>((o, w) => { const n = o.length - 1; if (n >= 0 && o[n]!.length + w.length < most) o[n] += ` ${w}`; else o.push(w); return o; }, []));
   return out.length > 6 ? rows : out;
 }
+/** What a thing shows of the words of an entry it borrows from another kind (field 27): those an act writes. The
+ *  rest it brought with it, and its own def has that already. */
+export const borrowedSign = (kind: SignKind | null | undefined): SignKind | undefined => {
+  const written = Object.entries(kind?.textFields ?? {}).filter(([name]) => kind!.written?.includes(name));
+  return written.length ? { textFields: Object.fromEntries(written), written: kind!.written } : undefined;
+};
 /** The state library sign `def` draws the words of a thing by: `texts` are its node's (null: not here yet, so what is
- *  drawn, `was`, stays). `blank`: a field a Soul may write holds nothing, so the sign's printed words are not drawn either.
+ *  drawn, `was`, stays). `blank`: a field a Soul may write holds nothing, so neither the sign's printed words nor a
+ *  stand-in for a picture are drawn.
  *  Null: the def is no sign, or the entry has no words. */
 export function signState(def: SignDef | null | undefined, kind: SignKind | null | undefined, texts: Record<number, string | null> | undefined, was?: Json): Json | null {
   const names = Object.keys(kind?.textFields ?? {}), keys = def?.state ?? {};
@@ -48,9 +55,10 @@ export function signState(def: SignDef | null | undefined, kind: SignKind | null
       if (w === null) continue;
       // every viewer's browser loads a picture's address, so of one an act can write only a path on this site is given;
       // any other words are drawn as words
-      const loads = !written.has(name) || OWN_PATH.test(w ?? '');
+      const loads = !written.has(name) || !w || OWN_PATH.test(w);
       out.media = loads ? w ?? '' : '';
-      out.text = loads ? '' : fitted(lines(w ?? ''), def).join('\n');
+      out.text = loads ? '' : w!; // whole, as it was saved: the canvas lays it out (gen-mesh/kits/work.ts)
+      if (written.has(name)) out.blank = !w?.trim();
     } else if (name !== 'text' && has(name)) { if (w !== null) out[name] = w ?? ''; }
     else if (has('text')) rest.push(name);
   }
