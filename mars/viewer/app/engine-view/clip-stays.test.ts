@@ -11,6 +11,8 @@ import {CHARACTER_WIRE} from './character-wire.ts';
 import {WORLD_BEAT, clipTime, libraryPick} from './clip-library.ts';
 import {HumanViews, setHumanGround, type SampledHuman} from './humans.ts';
 import {learnOwn, ownActivity} from './own-drawings.ts';
+import {BEAT_US} from '../../../../apps/web/src/v2-engine/takes.ts';
+import {gestureFrom, gestureNow} from '../../../../apps/web/src/v2-engine/take-gestures.ts';
 
 const rigDir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
 async function template(name: string) {
@@ -45,6 +47,13 @@ test('a kneeling clip is kept at its pose as a loop, and played through as once'
   assert(clipTime({ ...kneel, mode: 'once' }, 5.2, 0, 'ada', 5) > 4.9, 'once: down and up, as before');
   const dance = libraryPick({ activity: act('sway'), base: 'idle', seated: false, ground: false, speaking: false, speed: 0 })!;
   for (const since of [3, 33]) assert(Math.abs(clipTime(dance, 2, since + .5, WORLD_BEAT, since + .5) - clipTime(dance, 2, since, WORLD_BEAT, since)) > .4, 'a clip that is meant to repeat goes on');
+});
+
+test('made again and again on the beat, it is one kneeling: the page never leaves the pose between two records', () => {
+  const id = act('kneel'), made = [0, 1, 2].map((n) => gestureFrom({ name: KIND + '/kneel', start: n * (3_000_000 + BEAT_US), ends: [500_000, 2_500_000, 3_000_000].map((e) => e + n * (3_000_000 + BEAT_US)) })!);
+  const last = made[2].end;
+  for (let t = 0; t < last; t += 50_000) assert.equal(gestureNow(made, t)?.activity, id, t / 1e6 + ' s'); // so its age runs on
+  assert.equal(gestureNow(made, last), null, 'and then it ends');
 });
 
 test('for 40 seconds the hips stay low, then the body gets up once; kneading goes on to its end', async t => {
