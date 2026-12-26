@@ -350,6 +350,55 @@ async function oars() {
   await film('oars-gets-out', t3 - 1000, t4 + 1500, { fixed: { position: [-126.4, 1.2, 19], target: [-130, -1.2, 23.5], fov: 50 } }, 30);
 }
 /** How a boat lies: its hull's lowest point, its rim and the drawn water, in every picture; moored, boarded, left, boarded again and rowed off. One more stands on dry land. */
+/** Four trips into the boat below the jetty and out: what the page has of each body, beside what a plain reader of the same stream has. */
+async function trips() {
+  const NAME = 'land-west-lake-rowboat', sol = await seat('sol'), mia = await seat('mia');
+  await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id), marks = [], mark = (what) => { marks.push([what, Date.now()]); };
+  // the plain reader: every sample and every node of the two bodies, when it was read
+  const read = [], who = new Map([[sol.is, 'Sol'], [mia.is, 'Mia']]), nameOf = (id) => who.get(id) ?? who.get(clientKey(id)) ?? null, inner = globalThis.self, post = inner.postMessage;
+  inner.postMessage = (m) => {
+    if (m.t === 'part') {
+      for (const [id, frame, slot, at, x, y, z] of m.p.samples ?? []) { const n = nameOf(id); if (n) read.push([Date.now(), n, 's', at, +(x / 1e6).toFixed(3), +(y / 1e6).toFixed(3), +(z / 1e6).toFixed(3), slot ?? null, clientKey(node(NAME)?.id ?? '') === clientKey(frame) ? 'boat' : 'ground']); }
+      for (const q of m.p.nodes ?? []) { const n = nameOf(q.id); if (n) read.push([Date.now(), n, 'n', q.at ?? m.p.to, ...(q.pos ?? []).map((x) => +(x / 1e6).toFixed(3)), q.slot ?? null, clientKey(q.parent ?? '') === b ? 'boat' : 'ground']); }
+      read.push([Date.now(), null, 'p', m.p.to]);
+    } else if (m.t !== 'part') read.push([Date.now(), null, m.t, m.t === 'pointer' ? m.p?.newestTo ?? null : null]);
+    post(m);
+  };
+  await sol.cli('act', 'walk:-125.5,24.3', '--wait'); await mia.cli('act', 'walk:-124,27.6', '--wait'); await place(); await start();
+  let walking = true; const pace = (async () => { for (let k = 0; walking; k++) { await mia.cli('act', `walk:${k % 2 ? '-124' : '-118'},${k % 2 ? 27.2 : 26.4}`, '--wait').catch(() => {}); } })();
+  const heard = [];
+  const look = async () => {
+    const a = await open({ eye: [-118, 3.4, 18], at: [-127, -0.4, 24.4] });
+    a.p.on('console', (m) => { if (['error', 'warning'].includes(m.type())) heard.push([Date.now(), m.text().replace(/\w+:\/\/\S+/g, '<url>').slice(0, 300)]); }); a.p.on('pageerror', (e) => heard.push([Date.now(), 'pageerror ' + String(e.message).slice(0, 300)])); a.p.on('requestfailed', (r) => heard.push([Date.now(), 'failed ' + r.resourceType() + ' ' + r.failure()?.errorText]));
+    await a.p.evaluate(() => {
+      const s = window.__soulsEntity, rec = window.__rec = { rows: [], stop: false }; let drew = -1, last = 0;
+      const step = () => {
+        if (rec.stop) return; requestAnimationFrame(step); const now = Date.now(); if (s.renderer.info.render.frame === drew || now - last < 90) return; drew = s.renderer.info.render.frame; last = now;
+        const V = window.__soulsV2, T = s.transportFrame?.(), of = (n) => { const x = [...(V?.souls?.values?.() ?? [])].find((q) => q.name === n), f = x && T?.entities?.[x.entityId]; return f ? [...f.p.map((c) => +c.toFixed(3)), f.state?.seatIn ? 1 : 0, f.activity ?? null] : null; };
+        rec.rows.push([now, V?.newestTo ?? null, T?.tick ?? null, V?.parts ?? null, V?.error ?? null, of('Sol'), of('Mia')]);
+      };
+      requestAnimationFrame(step);
+    });
+    return a;
+  };
+  const rows = [], take = async (a) => { rows.push(...await a.p.evaluate(() => { const r = window.__rec.rows; window.__rec.rows = []; return r; })); };
+  const save = () => writeFileSync(join(OUT, `trips-rows.json`), JSON.stringify({ marks, heard, rows, read, errors: viewer.errors }));
+  let a = await look(); await sleep(3000);
+  const wrong = async () => { await take(a); const r = rows.at(-1), t = read.findLast((x) => x[1] === 'Sol' && x[8] === 'ground'); return !r?.[5] || !t ? null : +Math.hypot(r[5][0] - t[4], r[5][2] - t[6]).toFixed(2); };
+  for (let n = 1; n <= 4; n++) {
+    mark('boards' + n); let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt');
+    mark('sits' + n); await sleep(4000); await still(a.p, 'seated-' + n);
+    mark('leaves' + n); const off = await sol.cli('act', 'walk:-125.5,24.3', '--wait'); mark('ashore' + n); await sleep(4000); await still(a.p, 'ashore-' + n);
+    let w = await wrong(); say('trip', { n, in: brief(on), out: brief(off), pageOffBy: w });
+    if (w === null || w > 0.5) {
+      mark('wrong' + n); for (let k = 0; k < 12 && (w === null || w > 0.5); k++) { await sleep(5000); w = await wrong(); }
+      await still(a.p, 'later-' + n); say(w !== null && w <= 0.5 ? 'the page caught up by itself' : 'the page is still wrong after a minute', { n, pageOffBy: w, afterMs: Date.now() - marks.at(-1)[1] });
+      if (w === null || w > 0.5) { mark('anew' + n); await a.close(); a = await look(); await sleep(3000); w = await wrong(); await still(a.p, 'anew-' + n); say('the page opened anew', { n, pageOffBy: w }); }
+    }
+    save();
+  }
+  walking = false; await take(a); mark('end'); save(); say('heard', { heard: heard.slice(0, 30), readErrors: viewer.errors }); await a.close(); await end(); await Promise.race([pace, sleep(20_000)]);
+}
 async function float() {
   const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
   await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id), marks = [], mark = (what) => { marks.push([what, Date.now()]); };
@@ -388,7 +437,7 @@ try {
   if (what === 'crowd') process.env.V2_SEED_SOULS = '80';
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars }[what] ?? easel)();
+  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars, trips }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);
