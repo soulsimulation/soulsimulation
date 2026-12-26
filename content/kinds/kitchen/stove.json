@@ -13,7 +13,7 @@
     },
     "cooking": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
     "ingredients": { "n": 30, "type": "int", "unit": "count", "default": 3, "min": 0, "max": 3, "audience": { "rule": "everyone" } },
-    "food": { "n": 31, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 12, "audience": { "rule": "everyone" } }
+    "food": { "n": 31, "type": "int", "unit": "count", "default": 12, "min": 0, "max": 12, "audience": { "rule": "everyone" } }
   },
   "points": {
     "knob": {
@@ -124,6 +124,7 @@
         { "need": "state", "field": "lit", "is": true, "says": "not_lit" },
         { "need": "state", "field": "ingredients", "at_least": 1, "says": "no_ingredients" },
         { "need": "state", "of": { "arg": "pot" }, "field": "food", "at_most": 0, "says": "pot_has_food" },
+        { "need": "room" },
         { "need": "hand", "free": true }
       ],
       "steps": [
@@ -137,8 +138,8 @@
       ],
       "effects": [
         { "change": "set", "field": "ingredients", "by": -1, "event": "ingredients_used" },
-        { "change": "set", "field": "food", "to": 12, "event": "food_cooked" },
         { "change": "transfer", "field": "food", "from": "this", "into": { "arg": "pot" }, "amount": 12, "event": "food_ready" },
+        { "change": "set", "field": "food", "to": 12, "event": "food_cooked" },
         { "change": "set", "field": "cooking", "to": false, "event": "cooking_ended" }
       ]
     },
@@ -191,7 +192,7 @@
     "not_lit": "The hotplates are cold: switch the stove on first.",
     "no_ingredients": "There is nothing left here to cook: bring_ingredients first.",
     "ingredients_left": "There are ingredients here still: cook them first.",
-    "pot_has_food": "There is food in that pot already: serve it into bowls first.",
+    "pot_has_food": "There is food in that pot already: serve it into bowls first, or name an empty pot.",
     "howto_supper": "Stand an empty pot on the stove, switch it on and cook: about 20 seconds later that pot holds 12 spoonfuls, three bowlfuls. Take the pot and serve it into empty bowls; a bowl keeps its food until somebody eats it.",
     "cooker": "cooker",
     "range": "range",
