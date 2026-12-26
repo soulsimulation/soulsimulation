@@ -34,7 +34,7 @@ export const MOVES = {
   /** A pan or pull-out starts only on a cut within this many seconds of its beat's start. */
   late: 1.5,
   /** #11216: the most the drawn lens changes with no cut, degrees (tall) a second, whatever asks it (`SlowLens`). */
-  lens: 8,
+  lens: 6,
   /** A push-in starts at least this long after the last cut, on a cue no older than `cue` seconds. */
   settle: 2, cue: 3,
 };
@@ -231,7 +231,7 @@ export class Moves {
  *  same way: only the lens would jump). Broadcast itself goes on from the pose it asked: no shot, place or cut depends
  *  on this. */
 export class SlowLens {
-  private fov = 0; private speed = 0; private at = -Infinity; private from: Vec3 = [0, 0, 0]; private to: Vec3 = [0, 0, 0];
+  private fov = 0; private speed = 0; private at = -Infinity; private from: Vec3 = [0, 0, 0]; private to: Vec3 = [0, 0, 0]; private turn = [0, 0];
   /** Something else is on screen: the next lens is drawn as asked. */
   reset(): void { this.at = -Infinity; }
   /** The pose asked at `t`, as it is drawn. `cut`: this frame is one. `lead`: where the shot's first Soul stands: where
@@ -244,14 +244,23 @@ export class SlowLens {
     if (cut) this.speed = 0; else this.speed += Math.max(-4 * most * dt, Math.min(4 * most * dt, Math.max(-most, Math.min(most, gap * 3)) - this.speed));
     const step = this.speed * dt, there = cut || Math.abs(gap) < 0.01 || step * gap >= 0 && Math.abs(step) >= Math.abs(gap);
     this.fov = there ? asked : this.fov + step;
-    if (!lead || this.fov >= asked) return { look, fov: this.fov };
-    // the least turn that keeps the head and chest in (near an edge in the picture asked, no further out than
-    // there; well out of it there, no turn)
+    // (the turn to the head is itself spread over about 0.3 s, but on a cut)
+    const bearing = (l: Vec3) => { const x = l[0] - eye[0], y = l[1] - eye[1], z = l[2] - eye[2]; return [Math.atan2(z, x), Math.atan2(y, Math.hypot(x, z)), Math.hypot(x, y, z)]; };
+    const a = bearing(look), b = bearing(this.kept(eye, look, asked, aspect, lead)), soft = cut ? 1 : 1 - Math.exp(-dt / 0.1), yaw = b[0] - a[0];
+    this.turn = [Math.atan2(Math.sin(yaw), Math.cos(yaw)), b[1] - a[1]].map((v, i) => this.turn[i] + (v - this.turn[i]) * soft);
+    if (Math.hypot(this.turn[0], this.turn[1]) < 1e-4) return { look, fov: this.fov };
+    const to = a[0] + this.turn[0], up = a[1] + this.turn[1], flat = Math.cos(up) * a[2];
+    return { look: [eye[0] + Math.cos(to) * flat, eye[1] + Math.sin(up) * a[2], eye[2] + Math.sin(to) * flat], fov: this.fov };
+  }
+  /** `look` turned by the least that keeps the head and chest of the Soul at `lead` in the picture drawn (near an edge in
+   *  the picture asked, no further out than there; well out of it there, no turn). */
+  private kept(eye: Vec3, look: Vec3, asked: number, aspect: number, lead?: readonly number[]): Vec3 {
+    if (!lead || this.fov >= asked) return look;
     const at = (w: number): Vec3 => [look[0] + (lead[0] - look[0]) * w, look[1] + (lead[1] + 1.475 - look[1]) * w, look[2] + (lead[2] - look[2]) * w];
     const off = (l: Vec3, fov: number) => Math.max(...[1.75, 1.2].map((h) => offCentre(eye, l, fov, aspect, [lead[0], lead[1] + h, lead[2]]))), out = off(look, asked), edge = Math.max(0.9, out * Math.max(1, 3 * out - 2));
-    if (off(look, this.fov) <= edge) return { look, fov: this.fov };
+    if (off(look, this.fov) <= edge) return look;
     let lo = 0, hi = 1;
     for (let i = 0; i < 16; i++) { const w = (lo + hi) / 2; if (off(at(w), this.fov) <= edge) hi = w; else lo = w; }
-    return { look: at(hi), fov: this.fov };
+    return at(hi);
   }
 }

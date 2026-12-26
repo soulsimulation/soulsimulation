@@ -6,7 +6,7 @@ import { headInView, MOVES, SlowLens } from './camera/broadcast-moves.ts';
 import { speakNow, speakingNow } from './dialogue-speaking.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 
-// #11216: a lens that opens or closes fast while the camera moves is what makes a viewer dizzy: with no cut the drawn lens
+// #11216: a lens that opens or closes fast while the camera moves bends the picture: with no cut the drawn lens
 // changes by at most MOVES.lens degrees a second, and nothing else of Broadcast changes with it.
 // (as on the page: its address, and a worker for the map, which stays empty here)
 Object.assign(globalThis, { window: globalThis, location: { search: '', pathname: '/', href: 'http://localhost/' }, Worker: class { addEventListener() {} postMessage() {} terminate() {} } });
