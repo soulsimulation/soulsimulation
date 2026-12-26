@@ -24,6 +24,7 @@
   ],
   "browser": [
     "boot-failure.browser.mjs",
+    "build-tray-card.browser.mjs",
     "dialogue-dock.browser.mjs",
     "public-soul-record.browser.mjs",
     "subtitles.browser.mjs",

@@ -142,6 +142,48 @@ fn with_no_other_place_it_is_told_that_it_is_taken() {
     assert!(other.is_some_and(|p| p[0].abs() > 2_800_000), "{other:?}");
 }
 
+/// A yard walled all round, with room for several, and no gate: no way leads to any place in it. Whoever is steered there
+/// is named the nearest place it can come to, outside, and comes to it: with nobody in the yard, with one that stands at
+/// the point, and with the point a hut in its middle. With another standing outside where it would come to, it is named no
+/// place at all.
+#[test]
+fn with_no_way_to_any_place_there_it_is_named_one_it_can_come_to() {
+    let yard = [
+        solid(0, 10 * M, 9 * M, 200_000),
+        solid(0, 28 * M, 9 * M, 200_000),
+        solid(-9 * M, 19 * M, 200_000, 9 * M + 200_000),
+        solid(9 * M, 19 * M, 200_000, 9 * M + 200_000),
+    ];
+    let hut = [&yard[..], &[solid(0, 19 * M, M, M)]].concat();
+    let (from, to) = (at(0, -20, 0), [0, 19 * M]);
+    let there = parked(&car(), at(0, 19, 0));
+    let mut outside = None;
+    for (walls, kept, what) in [
+        (&yard[..], vec![], "an empty yard"),
+        (&yard[..], vec![there.clone()], "one that stands there"),
+        (&hut[..], vec![], "a hut in the yard"),
+        (&hut[..], vec![there.clone()], "a hut and one beside it"),
+    ] {
+        let ground = cut_square(40 * M, walls, None);
+        let found = comes(&ground, &car(), from, to, &kept);
+        println!("driven: {what}: {found:?}");
+        let named = match (&found, what) {
+            (Found::Kept(p), "one that stands there") => *p,
+            (Found::None(Some(p)), _) if what != "one that stands there" => *p,
+            _ => panic!("{what}: {found:?}"),
+        };
+        assert!(named[0].abs() > 9 * M || (named[1] - 19 * M).abs() > 9 * M);
+        let end = end_of(comes(&ground, &car(), from, named, &kept), what);
+        assert!(off(end.at, named) <= SQUARE / 2, "{what}: {end:?}");
+        outside = Some(named);
+    }
+    let ground = cut_square(40 * M, &yard, None);
+    let [x, z] = outside.expect("named");
+    let there_too = parked(&car(), Pose { at: [x, z], yaw: 0 });
+    let found = comes(&ground, &car(), from, to, &[there, there_too]);
+    assert_eq!(found, Found::Taken(None), "both places are others'");
+}
+
 /// One after the other to one point, as many as there is room for: each leaves all before it their room, and stands no
 /// farther off than the steer allows. The last is told that it is taken.
 #[test]
