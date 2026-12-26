@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import * as THREE from 'three';
+// @ts-ignore -- a plain script of tools/, with no types
 import { defOf, framesOf } from '../../../tools/entry/look.mjs';
 import { WorldEntityLayer } from './WorldEntityLayer.ts';
 import { buildKit } from './gen-mesh/kit.mesh.ts';
