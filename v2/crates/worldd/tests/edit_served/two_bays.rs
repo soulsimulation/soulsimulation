@@ -2725,6 +2725,7 @@ fn sheet_return(rise: bool) {
                 feet,
                 grip: h.middle(),
                 hands: None,
+                more: 0,
                 reach: sim::slots::standing_reach(sim::slots::STANDARD_BUILD),
             };
             worldd::assembly::out_of_reach(&[grip], (pose.pos, pose.rot)).unwrap();

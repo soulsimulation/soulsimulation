@@ -557,6 +557,7 @@ impl Raising {
                 hands: Some(contact_pair(at, height)),
                 body,
                 feet: *feet,
+                more: 0,
                 reach: self.reach,
                 grip: at,
             })
@@ -2111,6 +2112,7 @@ impl Engine {
                     &[Carrier {
                         body: h.body,
                         feet,
+                        more: super::reach_more(c, h.body),
                         reach: slots.reach_of(h.body),
                         grip: h.middle(),
                         hands: Some(h.hands),
@@ -3472,6 +3474,7 @@ pub(super) mod contact_tests {
                                     let carrier = Carrier {
                                         body: id(j as u64 + 2),
                                         feet: feet[j],
+                                        more: 0,
                                         reach: 1_950_000,
                                         grip: grips[j],
                                         hands: Some(contact_pair(grips[j], height)),
@@ -3501,6 +3504,7 @@ pub(super) mod contact_tests {
             body: id(3),
             feet: Vec3::new(x, 0, 250_000),
             grip,
+            more: 0,
             reach: 1_950_000,
             hands: Some(contact_pair(grip, 3_658_000)),
         };
@@ -3534,6 +3538,7 @@ pub(super) mod contact_tests {
         let carrier = Carrier {
             body: id(2),
             feet: Vec3::new(420_000, 0, 0),
+            more: 0,
             reach: 1_950_000,
             grip: p,
             hands: Some(contact_pair(p, 3_657_600)),

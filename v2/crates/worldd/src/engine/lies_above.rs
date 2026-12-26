@@ -7,7 +7,7 @@ use super::carried_aside::{self, Because};
 use super::*;
 use crate::assembly::{Crew, Stated, Stood};
 use crate::bodies::Bodies;
-use crate::engine::{feed_out, for_ends};
+use crate::engine::{feed_out, for_ends, reach_more};
 use sim::activity::carry::{Holder, NoLift, yaw_toward};
 use sim::ground::scene::{FLOOR, floors_held, stood_on, xform_to};
 use std::slice::from_ref;
@@ -237,6 +237,7 @@ impl Engine {
             body,
             feet,
             reach: b.slots.reach_of(body),
+            more: reach_more(c, body),
         };
         let take = |(f, k): (Vec3, Vec3)| {
             let crew = Crew {

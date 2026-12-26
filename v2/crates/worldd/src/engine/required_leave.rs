@@ -1300,6 +1300,7 @@ impl Engine {
                 return None;
             }
             hand.feet = stands_on(t, c, k.ground, hand.body).ok()?;
+            hand.more = reach_more(c, hand.body);
             crate::assembly::out_of_reach(&[hand], here).ok()?;
         }
         let order = by_holders(t, a, crew);

@@ -261,6 +261,14 @@ clear, set it down there, and then carry it to its place as any other. Whoever i
 it cannot be slid out, the build says why (`member.part-above`) and looks again. Two who come to a stop with it on its way
 out let it down there and are not asked for it again for ten minutes; others are. Only parts carried by two are fetched.
 
+**Who could not does not go again first (#9142).** Where a crew finds no way to a place with its part, the place is open at
+once to as many others of the build, the narrowest and then the lowest of those with nothing in hand, whoever joined
+first. Those who had no way make room for them. Where these have no way either, the place is passed over: a minute, then
+two, then four at most. The build says what is in the way, and with wide or tall ones in that crew, who
+could make way for one no wider or taller than most. With another part in the build, the count starts afresh at
+the next try; a wait that is running goes on.
+A wide body reaches a part from its edge as far as any, while it holds one too.
+
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight
 down, then for a carrier gone the four nearest clear places beside, in order. The crew holds the load meanwhile, and
