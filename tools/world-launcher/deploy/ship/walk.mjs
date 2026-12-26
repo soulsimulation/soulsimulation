@@ -24,15 +24,17 @@ export function uploadOf(url, page) {
 }
 /** Whether an answer says "not there yet" of a piece of a world's live stream (`…/g/<generation>/<number>`), which a page asks
  *  for by its number just before it is due and then again (apps/web/src/v2-engine/source/part-ask.ts). The answer itself says so,
- *  never the address: it carries the stream's pointer (v2/tools/origin/origin.mjs, #9657), and that names no such piece, for its
- *  generation has not come so far or ended before it. A piece the pointer does name, or an answer that carries none, is missing. */
+ *  never the address: it carries the stream's pointer (v2/tools/origin/origin.mjs, #9657), and the piece is the next one after
+ *  what that names, or the one after (a piece is written just before its pointer): in its generation, or past the end of the one
+ *  before. A piece the pointer names, one further on (the stream went back) or an answer that carries none is missing. */
 export function notYet({ url, status, headers }) {
   const [, generation, number] = /\/g\/([0-9a-f]{64})\/(\d+)$/.exec(url) ?? [], told = headers?.['x-souls-pointer'];
   if (status !== 404 || !generation || !told) return false;
   let p; try { p = decodeCbor(Buffer.from(told, 'base64')); } catch { return false; }
   const is = (v) => v instanceof Uint8Array && Buffer.from(v).toString('hex') === generation;
   if (!(p instanceof Map)) return false;
-  return is(p.get(8)) ? Number(number) > (p.get(1) ?? -1) : is(p.get(10)) && Number(number) >= p.get(9)?.[1];
+  const next = is(p.get(8)) ? (p.get(1) ?? -1) + 1 : is(p.get(10)) ? p.get(9)?.[1] : NaN;
+  return Number(number) >= next && Number(number) <= next + 1;
 }
 /** An answer of 400 or more as a visit keeps it, its address whole but for a long question; null for any other. */
 export function badAnswer({ url, status, headers }, page) {

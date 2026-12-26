@@ -309,7 +309,7 @@ const met404 = (answers) => { const all = answers.map((a) => badAnswer({ status:
   return { ...x, ...checkWalks([{ name: 'walk-phone', entries: [x] }], 1) }; };
 
 test('checks.mjs walks: a piece of the live stream that is not there yet is a note, told by the stream\'s state in the answer', () => {
-  for (const [why, url, told] of [['the one after the newest', piece('a', 58), pointer({ now: 'a', newest: 57 })], ['the first of all', piece('a', 0), pointer({ now: 'a' })],
+  for (const [why, url, told] of [['the one after the newest', piece('a', 58), pointer({ now: 'a', newest: 57 })], ['the one after that, its pointer a moment late', piece('a', 59), pointer({ now: 'a', newest: 57 })], ['the first of all', piece('a', 0), pointer({ now: 'a' })],
     ['past the end of the generation before', piece('b', 240), pointer({ now: 'a', newest: 3, after: { was: 'b', count: 240 } })]]) {
     const r = met404([{ url, headers: { 'x-souls-pointer': told } }]);
     assert.equal(r.ok, true, `${why}: ${r.problems.join()}`); assert.deepEqual(r.errors, [], why); assert.match(r.notes[0], /1 piece\(s\) of the live stream asked for before they were there/, why);
@@ -320,6 +320,7 @@ test('checks.mjs walks: a piece that is missing, or that no answer calls early, 
   const now = { now: 'a', newest: 57, after: { was: 'b', count: 240 } }, early = { url: piece('a', 58), headers: { 'x-souls-pointer': pointer(now) } };
   for (const [why, answer] of [
     ['the stream names it', { url: piece('a', 57), headers: { 'x-souls-pointer': pointer(now) } }], ['one of the generation before', { url: piece('b', 239), headers: { 'x-souls-pointer': pointer(now) } }],
+    ['far past the newest', { url: piece('a', 60), headers: { 'x-souls-pointer': pointer(now) } }], ['far past the end of the generation before', { url: piece('b', 242), headers: { 'x-souls-pointer': pointer(now) } }],
     ['a generation the stream does not know', { url: piece('c', 58), headers: { 'x-souls-pointer': pointer(now) } }], ['nothing beside the 404', { url: piece('a', 58) }],
     ['a state that cannot be read', { url: piece('a', 58), headers: { 'x-souls-pointer': 'bm90IG9uZQ==' } }], ['the words of a piece', { url: `${piece('a', 58)}.text`, headers: { 'x-souls-pointer': pointer(now) } }],
     ['another answer than 404', { ...early, status: 503 }], ['a script', { url: `${PAGE}assets/index.js`, headers: { 'x-souls-pointer': pointer(now) } }],
@@ -332,7 +333,7 @@ test('checks.mjs walks: a piece that is missing, or that no answer calls early, 
 });
 
 test('the release\'s workflows give each address 2.5 s to connect, in words this Node takes', () => {
-  for (const [file, at] of [['release', '  '], ['publish', '  '], ['first-day', '      ']]) {
+  for (const [file, at] of [['release', '  '], ['release-v2', '  '], ['publish', '  '], ['first-day', '      ']]) {
     const NODE_OPTIONS = readFileSync(join(HERE, `../../.github/workflows/${file}.yml`), 'utf8').match(new RegExp(`^${at}NODE_OPTIONS: (.+)$`, 'm'))?.[1];
     assert.ok(NODE_OPTIONS, file);
     assert.equal(spawnSync(process.execPath, ['-p', 'net.getDefaultAutoSelectFamilyAttemptTimeout()'], { env: { NODE_OPTIONS }, encoding: 'utf8' }).stdout.trim(), '2500', file);
