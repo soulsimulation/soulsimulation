@@ -1363,13 +1363,18 @@ impl OpenGround {
         let threads = fan_out(threads, squares.len());
         let chunk = squares.len().div_ceil(threads).max(1);
         let f = &f;
+        let rest = crate::pieces::rest();
         std::thread::scope(|s| {
             let parts: Vec<_> = squares
                 .chunks(chunk)
                 .map(|c| {
                     s.spawn(move || {
+                        crate::pieces::take(rest);
                         c.iter()
-                            .map(|&(i, j)| ((i, j), f(i, j)))
+                            .map(|&(i, j)| {
+                                crate::pieces::next();
+                                ((i, j), f(i, j))
+                            })
                             .collect::<Vec<_>>()
                     })
                 })

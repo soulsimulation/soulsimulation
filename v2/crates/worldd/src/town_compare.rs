@@ -1,31 +1,35 @@
 //! A look now and then in a running world: whether the ground the edit checker keeps, renewed part by part as edits
-//! change it, is the one built whole from the same tree (#10130). It only tells: one line in the log when something
-//! differs (`worldd: edit-check.town-differs: …`), and the counts in the health's `edit_check`. Nothing is stopped or
-//! mended by it.
+//! change it, is the one built whole from the same tree (#10130). It only tells: one line in the log for each look, with
+//! how long it took and what differs, where (`worldd: edit-check.town-compared: …`, `edit-check.town-differs: …`), and
+//! the counts in the health's `edit_check`. Nothing is stopped or mended by it.
 //!
 //! At most one an hour, and only when an edit or a load put down has cut ground, floors or buildings again since the
 //! last, once none has come for a while; a world where nothing is built is never looked at, and one that sleeps has no
 //! process to look with. The checker's thread hands over a copy, which takes it milliseconds; the ground is built whole
-//! and compared on a thread of its own, behind every other thread of the world, one body size at a time. The worlds of
-//! one machine take turns: one looks at a time ([`Turn`]).
+//! and compared on a thread of its own, behind every other thread of the world, one body size at a time, in pieces with
+//! rests between them ([`rest`]). The worlds of one machine take turns: one looks at a time ([`Turn`]).
 //!
 //! `WORLDD_TOWN_COMPARE_S` sets the seconds between two looks (0: never).
 use crate::measures::EDIT_CHECKS;
 use sim::walk::town::{Town, compared::Kept};
+use std::cell::Cell;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const EVERY: Duration = Duration::from_secs(3600);
 /// How soon after the start the first may come.
 const FIRST: Duration = Duration::from_secs(600);
-/// How long the ground must have stood as it is; after twice the time between two looks, none is waited for: where
-/// loads are put down all day it never stands still.
+/// How long the ground must have stood as it is: edits one after another, for however long, are looked at once, after
+/// the last.
 const STILL: Duration = Duration::from_secs(20);
 /// How soon it asks again while another world of the machine looks.
 const AGAIN: Duration = Duration::from_secs(60);
+/// How much a look works on end, in the time of its core, and how many times as long it then rests: a fifth of a core.
+const WORK: Duration = Duration::from_millis(50);
+const RESTS: u32 = 4;
 /// The file whose lock is the machine's one look, in the folder its worlds share.
 const LOCK: &str = "ground-look.lock";
 
@@ -66,8 +70,8 @@ impl When {
         }
         let still = now - self.since >= STILL.min(self.every);
         cut && !self.every.is_zero()
+            && still
             && now >= self.next.max(self.again)
-            && (still || now >= self.next + self.every)
     }
 
     fn begun(&mut self, now: Duration) {
@@ -77,6 +81,37 @@ impl When {
     fn put_off(&mut self, now: Duration) {
         self.again = now + AGAIN.min(self.every);
     }
+}
+
+/// The time of a core the looks of this process took, µs.
+static WORKED: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// The time of a core this thread had taken when it last rested.
+    static RESTED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// The time of a core this thread has taken.
+fn taken() -> Duration {
+    let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    let (s, ns) = (u64::try_from(t.tv_sec), u32::try_from(t.tv_nsec));
+    Duration::new(s.unwrap_or(0), ns.unwrap_or(0))
+}
+
+/// Before each piece of a look: a rest, [`RESTS`] times as long as the work since the last, once that is [`WORK`].
+fn rest() {
+    let now = taken();
+    let work = now.saturating_sub(RESTED.get());
+    if work >= WORK {
+        worked(work);
+        RESTED.set(now);
+        std::thread::sleep(work * RESTS);
+    }
+}
+
+fn worked(work: Duration) {
+    let us = u64::try_from(work.as_micros()).unwrap_or(u64::MAX);
+    WORKED.fetch_add(us, Ordering::Relaxed);
 }
 
 /// Whose turn it is among the worlds of this machine.
@@ -176,11 +211,15 @@ impl Looks {
 #[allow(clippy::disallowed_methods)] // A measure of this process, never in the world.
 pub(crate) fn said(kept: &Kept, parts: u64) -> String {
     let from = Instant::now();
-    let found = kept.differences();
+    let before = WORKED.load(Ordering::Relaxed);
+    RESTED.set(taken());
+    let found = sim::pieces::resting(rest, || kept.differences());
+    worked(taken().saturating_sub(RESTED.get()));
     let ms = u64::try_from(from.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let work = (WORKED.load(Ordering::Relaxed) - before) / 1000;
     let differs = !matches!(&found, Ok(d) if d.is_empty());
     EDIT_CHECKS.compared(ms, differs);
-    let after = format!("after {parts} parts, compared in {ms} ms");
+    let after = format!("after {parts} parts, compared in {ms} ms, {work} of them at work");
     match found {
         Ok(d) => {
             // One that names a place says most.
@@ -204,6 +243,7 @@ pub(crate) fn said(kept: &Kept, parts: u64) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)] // The looks' own time, never the world's.
 mod tests {
     use super::*;
 
@@ -225,15 +265,27 @@ mod tests {
         assert!(!w.due(s(4_395), 5, false), "looked at");
         assert!(w.due(s(4_395), 5, true));
         w.begun(s(4_395));
-        for t in 4_396..11_595 {
-            assert!(!w.due(s(t), t, true), "loads put down each second, at {t}");
+        for t in 8_000..18_000 {
+            let edited = w.due(s(t), t, true);
+            assert!(!edited, "edits one after another, at {t}");
         }
-        assert!(
-            w.due(s(11_595), 11_595, true),
-            "not waited for longer than two hours"
-        );
+        assert!(w.due(s(18_019), 17_999, true), "once, after the last");
         let mut off = When::new(Duration::ZERO);
         assert!(!off.due(s(9_000), 5, true), "switched off");
+    }
+
+    #[test]
+    fn a_look_rests_four_times_as_long_as_it_works() {
+        let (from, before) = (Instant::now(), WORKED.load(Ordering::Relaxed));
+        RESTED.set(taken());
+        let start = taken();
+        while taken() - start < WORK * 4 {
+            rest();
+        }
+        let work = taken() - start;
+        let took = from.elapsed();
+        assert!(took >= work * 3, "{took:?} for {work:?}");
+        assert!(WORKED.load(Ordering::Relaxed) - before >= 150_000);
     }
 
     #[test]

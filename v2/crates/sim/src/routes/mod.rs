@@ -1001,6 +1001,7 @@ impl Map {
         let reads = {
             let m = &m;
             let read = |&(id, place): &(Id, Xform)| {
+                crate::pieces::next();
                 let on = |sq: (i32, i32), p: [i64; 2]| m.on_square(ground, sq, p);
                 let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
                 let open = Open {
@@ -1019,10 +1020,12 @@ impl Map {
             // them) spread over the threads, not all on one (#7618); the reads are put back in the buildings' order.
             let threads = crate::ground::fan_out(threads, placed.len());
             let placed = &placed;
+            let rest = crate::pieces::rest();
             let mut reads: Vec<_> = std::thread::scope(|s| {
                 let parts: Vec<_> = (0..threads)
                     .map(|t| {
                         s.spawn(move || {
+                            crate::pieces::take(rest);
                             (t..placed.len())
                                 .step_by(threads)
                                 .map(|k| (k, read(&placed[k])))

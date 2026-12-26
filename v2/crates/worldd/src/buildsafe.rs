@@ -2164,7 +2164,7 @@ mod checker_town_tests {
         let line = crate::town_compare::said(&town.kept(), 1);
         let same = "worldd: edit-check.town-compared: as the ground built whole, after 1 parts, ";
         assert!(line.starts_with(same), "{line}");
-        assert!(line.ends_with(" ms"), "{line}");
+        assert!(line.ends_with(" of them at work"), "{line}");
         let mut tree = town.tree.frozen();
         tree.apply(&header, &set_solids(&header, building, next, Vec::new()))
             .unwrap();

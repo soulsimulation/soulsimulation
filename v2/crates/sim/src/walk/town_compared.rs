@@ -34,6 +34,7 @@ pub(super) fn differ(t: &Parts<'_>, w: &Parts<'_>) -> Vec<String> {
     let (a, b) = (t.basis, w.basis);
     let sq: BTreeSet<_> = a.open.squares.keys().chain(b.open.squares.keys()).collect();
     for s in sq {
+        crate::pieces::next();
         if format!("{:?}", a.square(*s)) != format!("{:?}", b.square(*s)) {
             out.push(square_at(*s));
         }
@@ -111,7 +112,10 @@ pub(super) fn differ(t: &Parts<'_>, w: &Parts<'_>) -> Vec<String> {
     let buildings = |x: &Parts<'_>| -> BTreeMap<Id, String> {
         x.buildings
             .iter()
-            .map(|b| (b.thing, building_key(b)))
+            .map(|b| {
+                crate::pieces::next();
+                (b.thing, building_key(b))
+            })
             .collect()
     };
     let (bt, bw) = (buildings(t), buildings(w));

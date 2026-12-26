@@ -811,6 +811,7 @@ impl Index {
         let gh = tree.handle(ground).ok_or("no such ground")?;
         let mut parts = BTreeMap::new();
         for &c in tree.children(gh).ok_or("the ground")? {
+            crate::pieces::next();
             let id = tree.node(c).ok_or("a node that is gone")?.id();
             parts.insert(id, Part::of(tree, gh, c, terrain.as_deref())?);
         }
