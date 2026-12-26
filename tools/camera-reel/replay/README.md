@@ -69,7 +69,8 @@ Beside every result stand each director's commit, query and code: the sum of the
 - Run a contest from an unpacked copy (`git archive`), not from a checkout somebody works in: a file changed and changed back while it runs is not seen.
 
 ## What it cannot judge
-- **Framing.** The page's planner runs with the world's solids, doorways, floors and ground, as the live page has them; a recording without solids is refused, and so is one of the
+- **Framing.** The page's planner runs with the world's solids, doorways, stairs, floors and ground, as the live page has them. (Of other things the live page knows, a recording has
+  not the names of places nor the seats of rides.) A recording without solids is refused, or with fewer than it was made with, be it the contest's or one a director brings along; and so is one of the
   first kind (`broadcast-recording/1`), which had none: no wall stood in the camera's way there. But nothing is drawn: a shot blocked by scenery, an empty
   frame or a found view is not noticed, and the page would leave some shots that the box keeps.
 - **Walls in the picture, backs and empty pictures.** The planner goes round a wall, but no line of the table sees one, so clips of any winner have to be watched.
@@ -312,6 +313,7 @@ difference of their means with its 95 % interval. That is the noise of the draws
   - Most jumps back let off as somebody's turn came from an idle scene or the town. Those count again.
   - `camera` is in the rule for a winner, and no longer counts a view that is new only because the Soul moved.
   - From here the scoreboard stays as it is until the owner has chosen a director.
+- A recording nobody may know anything of yet is made with `--quiet`: it says only `done` or `failed`.
 - 26 December, walls: a recording now keeps each thing's solids, doorways and stairs and the ground's heights, which the page's reader of the past leaves out. Before, the replay's camera
   flew through houses where the page's cuts. Every number of a contest held on a recording of the first kind is to be made again.
 - 26 December, a fault of the count, no new rule: a glide to a new choice begins a new entry in the shot list, and every entry was counted as a cut, against the definition of a shot above.

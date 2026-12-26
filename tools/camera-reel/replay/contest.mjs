@@ -115,6 +115,11 @@ export const ranIn = (contests, d) => ({ line: [...new Set(contests.map((c) => r
 /** Why these contests can't be compared, or null: counted by other sums, or by an unknown one. `now`: this checkout's. */
 export const countedApart = (contests, now) => contests.every((c) => c.counted === now) ? null : `not all of these were counted by this checkout's rules (${now}): ${contests.map((c) => `${c.name} by ${c.counted ?? 'nobody knows which'}`).join(', ')}. Count their lists anew with --again, then ask for the verdict`;
 
+/** Before any viewing: a recording a director brings along is read by this checkout too, and refused unless the same walls stand in it as in the contest's. */
+export function everyRecording(directors, contests, rec, { load, sameWorld }) {
+  for (const [d, { rec: file }] of directors) if (file !== rec) { let r; try { r = load(file); } catch (e) { throw new Error(`the recording of ${d} can't stand beside the contest's: ${e.message}`); } sameWorld(contests, r, d); }
+}
+
 async function main() {
   const counted = codeOf(resolve(HERE, '../../../..'), COUNTS).sum; // (now: what this process has loaded)
   if (process.argv.includes('--verdict')) {
@@ -126,9 +131,10 @@ async function main() {
   const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; }, has = (k) => args.includes('--' + k);
   const rec = resolve(opt('rec', '')), out_ = resolve(opt('out', '')), name = opt('name'), here = resolve(HERE, '../../../..');
   if (!opt('rec') || !opt('out') || !name) { console.error('usage: contest.mjs --rec <file> --name "<world, day, how many Souls>" --out <folder> [--directors today,stories] [--seeds 50] [--jobs 2] [--code <name>=<checkout>[:<recording>]]'); process.exit(2); }
-  const { load } = await import('./recording.mjs'), { Shown, DIRECTORS } = await import('./box.mjs'), { truthFor } = await import('./truth.mjs');
-  const shown = new Shown(load(rec)), truth = truthFor(shown), seconds = Math.min(Number(opt('seconds', 1e9)), truth.seconds - 1), seeds = Number(opt('seeds', 50)), fps = Number(opt('fps', 20)), n = Number(opt('jobs', 2));
+  const { load, sameWorld } = await import('./recording.mjs'), { Shown, DIRECTORS } = await import('./box.mjs'), { truthFor } = await import('./truth.mjs');
+  const own = load(rec), shown = new Shown(own), truth = truthFor(shown), seconds = Math.min(Number(opt('seconds', 1e9)), truth.seconds - 1), seeds = Number(opt('seeds', 50)), fps = Number(opt('fps', 20)), n = Number(opt('jobs', 2));
   const directors = directorsOf(opt('directors', 'today,stories').split(',').filter(Boolean), args.flatMap((a, i) => a === '--code' ? [args[i + 1]] : []), { here, rec, known: DIRECTORS }), names = [...directors.keys()], of = (d) => directors.get(d);
+  everyRecording(directors, own, rec, { load, sameWorld });
   const ran = Object.fromEntries(names.map((d) => [d, ranWith(of(d))])); for (const [d, r] of Object.entries(ran)) console.error(`${d}: ${ranLine(r)}`);
   const at = moments(truth), soulOf = new Map([...shown.entityOf].map(([s, e]) => [e, s])), jobs = [], add = (d, what, options) => jobs.push({ ...of(d), d, what, options: { search: of(d).search, fps, ...options } });
   const rateSeeds = has('no-rates') ? 0 : Math.min(10, seeds), openings = has('no-openings') ? 0 : Number(opt('openings', 200));

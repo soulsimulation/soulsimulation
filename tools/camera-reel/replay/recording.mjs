@@ -10,7 +10,7 @@
 // hold, so nothing here has it: the words of a line (only how long it takes to say), and what the page drew.
 //
 //   node tools/camera-reel/replay/recording.mjs --history <folder or address> --from <ISO time or world s> --minutes 10
-//        [--pkg <replica package>] [--bodies <bodies.json>] --out <file>
+//        [--pkg <replica package>] [--bodies <bodies.json>] [--quiet: says only `done` or `failed`] --out <file>
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -175,18 +175,41 @@ export async function readRecording({ history, fromUs, toUs, pkg = REPLICA_PKG, 
     const t = thin(c), key = JSON.stringify(t.records); chunks.push(t.chunk);
     if (key !== last) { records.push({ tick: c.fromTick, records: t.records }); last = key; }
   }
-  return { format: FORMAT, name, fromUs, toUs, chunks, records, ...world };
+  const r = { format: FORMAT, name, fromUs, toUs, chunks, records, ...world };
+  return { ...r, stands: standsIn(r) };
 }
 
-/** Refuses a recording without a single solid: the camera would go through everything there. */
-export function solid(r, what = 'the recording') { if (!r.first.nodes.some((n) => n.solids?.length)) throw new Error(`${what}: none of its ${r.first.nodes.length} things has solids, so no wall would stand in the camera's way`); return r; }
+/** How many of a recording's things (at the start and told later) have solids, doorways, the ground's heights. */
+export function standsIn(r) {
+  const o = { solids: 0, doorways: 0, ground: 0 };
+  for (const l of [r.first.nodes, ...r.parts.map((p) => p.nodes)]) for (const n of l) { if (n.solids?.length) o.solids++; if (n.doorways?.length) o.doorways++; if (n.tiles?.length || n.farBox) o.ground++; }
+  return o;
+}
+/** Refuses a recording without solids, and one that has fewer or more of what stands than it was made with: the camera would go through what is missing. */
+export function solid(r, what = 'the recording') {
+  const has = standsIn(r), say = (o) => `${o.solids} things with solids, ${o.doorways} with doorways, ${o.ground} with the ground's heights`;
+  if (!has.solids) throw new Error(`${what}: none of its ${r.first.nodes.length} things has solids, so no wall would stand in the camera's way`);
+  if (!r.stands) throw new Error(`${what} does not say how much stood there when it was made: make it anew from the world's history (recording.mjs)`);
+  if (Object.keys(has).some((k) => has[k] !== r.stands[k])) throw new Error(`${what} has ${say(has)}, and was made with ${say(r.stands)}`);
+  return r;
+}
+/** Refuses to set beside each other two recordings that are not of the same time with the same things standing (a director from another checkout may bring its own). */
+export function sameWorld(a, b, what) {
+  if (a.fromUs !== b.fromUs || a.toUs !== b.toUs) throw new Error(`${what}: its recording is of another time than the contest's`);
+  if (JSON.stringify(a.stands) !== JSON.stringify(b.stands)) throw new Error(`${what}: in its recording stand other things than in the contest's (${JSON.stringify(b.stands)}, not ${JSON.stringify(a.stands)})`);
+}
 export const save = (file, r) => writeFileSync(file, gzipSync(serialize(r), { level: 1 }));
 export function load(file) { const r = deserialize(gunzipSync(readFileSync(file))); if (r.format === 'broadcast-recording/1') throw new Error(`${file} has no solids, so no wall would stand in the camera's way: make it anew from the world's history (recording.mjs)`); if (r.format !== FORMAT) throw new Error(`${file} is not a ${FORMAT}`); solid(r, file); return r; }
 
 if (isMain(import.meta.url)) {
+  // (a recording nobody may know anything of before its turn: only whether it was made, not what is in it)
+  if (process.argv.includes('--quiet')) {
+    const say = console.log.bind(console), exit = process.exit.bind(process); for (const k of ['log', 'info', 'warn', 'error', 'debug']) console[k] = () => {};
+    process.exit = (code = 0) => { say(code ? 'failed' : 'done'); exit(code); }; for (const e of ['uncaughtException', 'unhandledRejection']) process.on(e, () => process.exit(1));
+  }
   const args = process.argv.slice(2), opt = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
   const from = opt('from'), fromUs = /^\d+(\.\d+)?$/.test(from ?? '') ? Number(from) * 1e6 : Date.parse(from ?? '') * 1000, minutes = Number(opt('minutes') ?? 10);
-  if (!opt('history') || !opt('out') || !Number.isFinite(fromUs)) { console.error('usage: recording.mjs --history <folder or address> --from <ISO time | world seconds> [--minutes 10] [--pkg <dir>] [--bodies <bodies.json>] --out <file>'); process.exit(2); }
+  if (!opt('history') || !opt('out') || !Number.isFinite(fromUs)) { console.error('usage: recording.mjs --history <folder or address> --from <ISO time | world seconds> [--minutes 10] [--pkg <dir>] [--bodies <bodies.json>] [--quiet] --out <file>'); process.exit(2); }
   const r = await readRecording({ history: opt('history'), fromUs, toUs: fromUs + minutes * 60e6, pkg: opt('pkg') ?? REPLICA_PKG, bodies: opt('bodies') ?? null, name: opt('name') ?? '' });
   solid(r); save(opt('out'), r);
   const people = Object.values(r.records.at(-1)?.records ?? {}).filter((x) => x.kind === 'human');
