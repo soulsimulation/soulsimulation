@@ -1,6 +1,8 @@
 import type { HeldEntry } from '../../../mars/viewer/app/engine-view/held-entry.ts';
 import { heldMeshBounds, type HeldPicture } from '../../../mars/viewer/app/engine-view/held-projection.ts';
-import { heldKindOf, entityId } from './v2-engine/held-kind.ts';
+import { holdOf } from '../../../mars/viewer/app/engine-view/held-hold.ts';
+import { heldKindOf, entityId, isBox, type HeldKind } from './v2-engine/held-kind.ts';
+import { kindEntriesGeneration } from './v2-engine/kind-entries.ts';
 import type { Made, PastThings } from './v2-engine/history-feed.ts';
 import {handActuatorFrame,knockContacts,opPoint,HAND_REACH_SECONDS,LOCK_TURN_SECONDS,type HandActuatorMotion} from '../../../mars/viewer/engine/social/hand-motion.ts';
 import {lockPose, paletteTint, applyLook} from './gen-mesh/vocab-look.ts';
@@ -926,7 +928,7 @@ export class WorldEntityLayer {
       const d=this.drawn.get(id);
       if(d){this.noPast(p);this.nativeTransports.set(id,pose??this.nativeTransports.get(id)??{p:d.to.p.toArray(),q:[1,0,0,0]});this.live.add(id);continue;}
       if(made){if(p.made!==made){this.noPast(p);p.made=made;p.lent=true;this.thingsGroup.add(made.object);this.staticRevision++;}}
-      else if(entry&&this.model&&p.made===undefined&&pose&&heldKindOf(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
+      else if(entry&&this.model&&p.made===undefined&&pose&&this.heldKind(entry)&&(p.made=this.heldPicture(entry)))this.thingsGroup.add(p.made.object); // (one asked for before there is a world is no refusal)
       if(p.made){const o=p.made.object,there=inPlaceOf===undefined?undefined:this.drawn.get(inPlaceOf);o.visible=!!pose&&(!there||this.storeySeen(inPlaceOf!,there));if(pose){o.position.fromArray(pose.p);o.quaternion.set(pose.q[1],pose.q[2],pose.q[3],pose.q[0]);p.made.step?.(this.now/1000);}}
     }
     if(this.loose.size)this.letGo();
@@ -2180,7 +2182,7 @@ export class WorldEntityLayer {
   /** The same canonical mesh factory as scenery, detached from world entities while native-held. */
   heldPicture(entry: HeldEntry, mode?:'probe'): HeldPicture | null {
     if (!this.model) return null;
-    const resolved = heldKindOf(entry); if (!resolved) return null;
+    const resolved = this.heldKind(entry); if (!resolved) return null;
     if(mode==='probe'){try{return this.probeHeld(entry,resolved);}catch{return null;}}
     // The stream world layer removes hand children; never draw a second copy during that handoff.
     if ([entityId(entry.id), entry.origin].some((id) => id && this.drawn.has(id) && this.past.get(id)?.pose !== null)) return null;
@@ -2190,14 +2192,26 @@ export class WorldEntityLayer {
     this.retainGeometry(object);
     const box = heldMeshBounds(object);
     if (box.isEmpty()) { disposeObject(object); this.releaseGeometry(object); return null; }
-    let disposed = false;
-    return { object, grip: resolved.grip, bounds: {min:box.min.toArray(),max:box.max.toArray()}, dispose: () => {
+    let disposed = false; const size={min:box.min.toArray(),max:box.max.toArray()};
+    if(this.heldSizes.size>=200)this.heldSizes.clear();this.heldSizes.set(this.heldLook(entry,resolved),size);
+    // one drawn as its box, or before the page knows its kinds' grips, is asked for again: its look can come while it is held
+    const points=Object.keys(resolved.points).length,rough=isBox(resolved.def)||!kindEntriesGeneration();
+    const current=()=>{const now=this.heldKind(entry);return !!now&&now.def.ref===resolved.def.ref&&Object.keys(now.points).length===points;};
+    return { object, ...this.holdOf(resolved,size), bounds: size, ...(rough?{current}:{}), dispose: () => {
       if (disposed) return; disposed = true; object.removeFromParent(); disposeObject(object); this.releaseGeometry(object);
     } };
   }
 
+  private heldKind(entry:HeldEntry){return heldKindOf(entry,ref=>this.model?.resolvedDef(ref));}
+  private holdOf(kind:HeldKind,size:NonNullable<HeldPicture['bounds']>){return holdOf(Object.values(kind.points).filter(p=>p.role==='grip').map(p=>p.at),size);}
+  /** The sizes of the things drawn in hands, by what they were drawn as: a probe of one that is not a kit's recipe needs no more. */
+  private readonly heldSizes=new Map<string,NonNullable<HeldPicture['bounds']>>();
+  private heldLook(entry:HeldEntry,kind:HeldKind){return JSON.stringify([kind.def.hash,kind.state,entry.params??null]);}
+
   /** Same canonical kit recipe, isolated from live prototype/effect/material and geometry-owner caches. */
-  private probeHeld(entry:HeldEntry,resolved:NonNullable<ReturnType<typeof heldKindOf>>):HeldPicture|null {
+  private probeHeld(entry:HeldEntry,resolved:HeldKind):HeldPicture|null {
+    const known=this.heldSizes.get(this.heldLook(entry,resolved));
+    if(known){const object=new THREE.Group();return {object,...this.holdOf(resolved,known),bounds:known,dispose(){object.removeFromParent();}};}
     const def=resolved.def;if(def.make.kind!=='gen'||def.make.gen!=='kit/2')return null;
     const entity={id:entry.id,def:def.ref,in:{parent:'world'},state:resolved.state,...(entry.params?{params:entry.params}:{})} as Entity;
     const params=paramsOf(entity,def),args=def.make.args??{};
@@ -2213,8 +2227,8 @@ export class WorldEntityLayer {
       object=buildKit(args,{materials,tint:ctx.tint,params,state:resolved.state,smokeFx:false});collect(object);
       object=applyLook(object,ctx);if(!object)return null;
       const box=heldMeshBounds(object);if(box.isEmpty())return null;
-      const metadata=new THREE.Group();
-      return {object:metadata,grip:resolved.grip,bounds:{min:box.min.toArray(),max:box.max.toArray()},dispose(){metadata.removeFromParent();}};
+      const metadata=new THREE.Group(),size={min:box.min.toArray(),max:box.max.toArray()};
+      return {object:metadata,...this.holdOf(resolved,size),bounds:size,dispose(){metadata.removeFromParent();}};
     } finally {
       if(object)object.traverse(c=>{const m=c as THREE.Mesh;if(!m.isMesh)return;geometries.add(m.geometry);for(const mat of Array.isArray(m.material)?m.material:[m.material])if(!initialMaterials.has(mat))mat.dispose();});
       for(const geometry of geometries)geometry.dispose();materials.dispose();object?.removeFromParent();
