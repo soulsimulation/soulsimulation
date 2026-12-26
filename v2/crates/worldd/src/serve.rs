@@ -6436,6 +6436,12 @@ fn serve(args: &[String]) -> R<()> {
     cfg.place_classes = Some(place_classes);
     cfg.kept_ways = Some(kept_ways);
 
+    // The world's own paces (#8641), as `worldd pace` left them. Ones it cannot have never keep it from starting: it goes
+    // at those its root says.
+    cfg.paces = worldd::paces::wished(&meta).unwrap_or_else(|e| {
+        eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
+        None
+    });
     let ground = built.ground;
     cfg.join = Some(Join {
         entry: (ground, birth),
@@ -14125,6 +14131,8 @@ mod header_tests {
 /// bodies at a job's tick however long the tick takes, so a run fed the same inputs writes the same log.
 #[cfg(test)]
 mod s10c_lockstep {
+    mod paces_tests;
+
     use super::*;
     use replica::edit::wire::{VERB, parameters};
     use replica::edit::{Op, Ref, Spot};
@@ -14405,8 +14413,13 @@ mod s10c_lockstep {
                     sequence: planned,
                 }
                 .to_value(),
-                // Lockstep world time starts at 0: an expiry far ahead, the same in every run.
-                expiry: i64::MAX,
+                // Lockstep world time starts at 0: an expiry far ahead, the same in every run. A standing order has to
+                // end within the hour: ten minutes from now.
+                expiry: if replica::intents::ORDERS.contains(&verb) {
+                    (self.tick + self.ahead) * 50_000 + 600_000_000
+                } else {
+                    i64::MAX
+                },
                 resources: Vec::new(),
                 fallbacks: Vec::new(),
                 replaces: None,
