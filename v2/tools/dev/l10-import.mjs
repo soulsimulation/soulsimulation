@@ -23,7 +23,7 @@ for (const act of [`sit:${chair?.id}`, `join_teller:${bench?.id}`]) { const a = 
 // a file without the model, into a world that lacks it: nothing is built
 const f = JSON.parse(readFileSync(file, 'utf8')); delete f.models; writeFileSync(`${file}.bare.json`, JSON.stringify(f));
 await w.end();
-const x = await open(template, port + 10), n = x.god('describe').nodes.length, no = x.god('import', `${file}.bare.json`);
+const x = await open(template, Number(port) + 10), n = x.god('describe').nodes.length, no = x.god('import', `${file}.bare.json`);
 console.log(JSON.stringify(no)); assert.equal(no.code, 'import.model'); assert.equal(x.god('describe').nodes.length, n, 'nothing was built');
 await x.end();
 console.log('import: as it must be');
