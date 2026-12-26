@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useSyncExternalStore,type CSSProperties,type RefObject} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties,type RefObject} from 'react';
 import type {WorldViewerState} from './WorldViewer.ts';
 import type {DialogueThread} from './dialogue-threads.ts';
 import {participants} from './dialogue-threads.ts';
@@ -6,7 +6,7 @@ import {coloursFor,soulColours} from './soul-colours.ts';
 import {session,watchSession} from './auth-session.ts';
 import {playSpeed} from './v2-engine/history.ts';
 import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech} from './dialogue-speaking.ts';
-import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
+import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from './v2-engine/tick.ts';
 import './Subtitles.css';
 
@@ -23,13 +23,30 @@ export function ConversationChoice(){
 
 /** Whom the camera follows, or flies to. */
 const followedIn=(state:WorldViewerState|null)=>state?.flyingTo??(state?.cameraMode==='follow'?state.selection.soulId:null);
-/** How speech is shown now, and whose places in the picture the subtitles need. */
-export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean):{look:SpeechLook;wanted:readonly string[]}{
- const choice=useSyncExternalStore(onConversationChoice,conversationChoice,()=>'automatic' as const),look=speechLook(choice,state);
+/** How far God Mode's Build bar reaches up from the picture's bottom edge, px; 0 while it is closed (#11103). The browser tells when
+ *  the bar comes, goes or changes its height, also while the world is paused: nothing asks in between. */
+export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
+ const [up,setUp]=useState(0),watched=useRef<{home:Element|null;stop:()=>void}>({home:null,stop:()=>{}});
+ useEffect(()=>{
+  const frame=root.current,home=frame?.querySelector('.world-viewer')??null;if(!frame||watched.current.home===home)return;
+  watched.current.stop();let bar:Element|null=null;
+  const measure=()=>setUp(bar?.isConnected?Math.max(0,Math.ceil(frame.getBoundingClientRect().bottom-bar.getBoundingClientRect().top)):0);
+  const size=new ResizeObserver(measure),look=()=>{const now=home?.querySelector(':scope>[data-build-bar]')??null;if(now===bar)return;size.disconnect();bar=now;if(bar)size.observe(bar);measure();};
+  const come=new MutationObserver(look);if(home)come.observe(home,{childList:true});look();
+  watched.current={home,stop:()=>{come.disconnect();size.disconnect();}};
+ });
+ useEffect(()=>()=>{watched.current.stop();watched.current={home:null,stop:()=>{}};},[]);
+ return up;
+}
+/** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
+export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean,noRoom:boolean):{look:SpeechLook;wanted:readonly string[]}{
+ const choice=useSyncExternalStore(onConversationChoice,conversationChoice,()=>'automatic' as const),wish=speechLook(choice,state),look=noRoom&&wish==='subtitles'?'bubbles':wish;
  const talk=look==='subtitles'&&held?speakersLately(threads,state!.shownTick!*TICK_MS,TICK_MS,state!.presentation==='history').slice(0,24):NOBODY,lead=followedIn(state)??state?.broadcastSoulId;
  // the Soul the camera is on may only listen: what is said near it is said to it
  return {look,wanted:talk.length&&lead&&!talk.includes(lead)?[...talk,lead]:talk};
 }
+
+export const noRoomIn=(frame:HTMLElement|null,build:number,state:WorldViewerState|null)=>!!frame&&noRoomOver(build,frame.clientWidth,frame.clientHeight,!!followedIn(state));
 
 /** How a line is cut on a screen `wide` pixels wide: a part takes one row of text on a wide screen, two on a narrower one, its speaker's
  *  name included. Measured in the very letters it is drawn with (Subtitles.css). */
@@ -55,8 +72,8 @@ export function useScreen(scope:string,threads:()=>Iterable<DialogueThread>):Scr
 }
 
 /** Subtitles at the bottom of the picture: one conversation, at most two speakers, each with its name in its own colour. */
-export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook}){
- const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>());
+export function Subtitles({root,screen:s,state,threads,held,look,build,readInCard}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook;/** The Build bar's reach (useBuildBar). */build:number;/** The panel's thread whose newest line is seen in the open card: its words aren't drawn here as well. Its speakers keep their marks. */readInCard:string|null}){
+ const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>()),foot=useRef<number|null>(null),plates=useRef(new Map<string,HTMLElement>());
  const past=state?.presentation==='history',on=held&&look==='subtitles'&&!(past&&playSpeed()>=TOO_FAST),tick=state?.shownTick??0,now=tick*TICK_MS;
  const {up,places,colours,speakers}=useMemo(()=>{
   if(!on){s.of.hide();return {up:[] as Up[],places:new Map<string,Place>(),colours:new Map<string,string>(),speakers:NOBODY};}
@@ -74,14 +91,24 @@ export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObjec
   return {up,places,colours,speakers:shown?.speakers??NOBODY};
  },[on,s,s.viewer,threads,state]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{showSpeech(look,new Map(up.map(u=>[u.soulId,{colour:colours.get(u.soulId)??'#fff',thread:u.thread}])));setOnAir(up.length?{speakers,speaking:up.map(u=>({soulId:u.soulId,from:u.from/TICK_MS,until:u.until/TICK_MS}))}:null);});
- useEffect(()=>()=>{s.of.hide();showSpeech('bubbles');setOnAir(null);},[s]);
- // clear of an open card: beside it on a wide screen, above it on a phone
+ useEffect(()=>()=>{s.of.hide();showSpeech('bubbles');setOnAir(null);for(const el of plates.current.values())el.classList.remove('under-its-words');plates.current.clear();},[s]);
+ // clear of an open card: beside it on a wide screen, above it on a phone; and above the Build bar on both
  useLayoutEffect(()=>{
-  const el=box.current,frame=root.current;if(!el||!frame||!up.length)return;
+  const el=box.current,frame=root.current;if(!up.length)foot.current=null;if(!el||!frame||!up.length)return;
   const f=frame.getBoundingClientRect(),panel=frame.querySelector<HTMLElement>('.human-panel:not([hidden])')?.getBoundingClientRect(),dock=frame.querySelector<HTMLElement>('.dialogue-dock.contextual')?.getBoundingClientRect();
   const wide=!media('(max-width: 700px)'),set=(k:string,v:number)=>{const t=v>0?`${Math.ceil(v)}px`:'0px';if(el.style.getPropertyValue(k)!==t)el.style.setProperty(k,t);};
-  set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',!wide&&panel?.height?f.bottom-panel.top:0);
+  set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',Math.max(build,!wide&&panel?.height?f.bottom-panel.top:0));
+  // on a phone also above the chip at the foot, when there is one; lines that stand don't sink when it goes
+  if(!wide)foot.current=Math.max(foot.current??0,...[...frame.querySelectorAll('.soul-chip')].map(e=>e.getBoundingClientRect()).filter(r=>r.height>0).map(r=>f.bottom-r.top));
+  set('--foot',wide?0:foot.current!);
+  // a plate that lies under its own Soul's words goes until they are said: the name is at their front
+  const words=[...el.querySelectorAll('p')].map(p=>p.getBoundingClientRect());
+  for(const u of up)if(!plates.current.has(u.soulId)){
+   const plate=frame.querySelector<HTMLElement>(`.world-labels [data-soul-id="${CSS.escape(u.soulId)}"]:not(.world-speech-bubble)`),r=plate?.getBoundingClientRect();
+   if(plate&&r&&words.some(w=>Math.min(w.right,r.right)>Math.max(w.left,r.left)&&Math.min(w.bottom,r.bottom)>Math.max(w.top,r.top))){plate.classList.add('under-its-words');plates.current.set(u.soulId,plate);}
+  }
  });
+ useEffect(()=>{for(const [id,el] of plates.current)if(!up.some(u=>u.soulId===id&&u.thread!==readInCard)){el.classList.remove('under-its-words');plates.current.delete(id);}});
  // a third speaker moves the line that stays up one row: it glides there, and the new one comes in below it at the same pace, never over it
  useLayoutEffect(()=>{
   const next=new Map<string,{row:number;top:number}>(),come:HTMLElement[]=[];let by=0;
@@ -93,10 +120,11 @@ export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObjec
   rows.current=next;
  });
  if(look!=='subtitles')return null;
+ const drawn=up.filter(u=>u.thread!==readInCard);
  return <>
-  <div className="subtitles" ref={box} aria-hidden="true" hidden={!up.length}>{up.map(u=>{const arrow=arrowOf(places.get(u.soulId));
-   return <p key={u.key} data-line={u.key} data-row={u.row} data-older={u.row===0&&up.length>1?'':undefined} style={{'--soul':colours.get(u.soulId)} as CSSProperties}><span><b>{arrow==='left'&&<i>←</i>}{u.name}{arrow==='right'&&<i>→</i>}:</b> {u.private?'🔒 ':''}{u.text}</span></p>;})}</div>
-  {/* read out once each, as it comes up: what the eye sees now and nothing else */}
+  <div className="subtitles" ref={box} aria-hidden="true" hidden={!drawn.length}>{drawn.map(u=>{const arrow=arrowOf(places.get(u.soulId));
+   return <p key={u.key} data-line={u.key} data-row={u.row} data-older={u.row===0&&drawn.length>1?'':undefined} style={{'--soul':colours.get(u.soulId)} as CSSProperties}><span><b>{arrow==='left'&&<i>←</i>}{u.name}{arrow==='right'&&<i>→</i>}:</b> {u.private?'🔒 ':''}{u.text}</span></p>;})}</div>
+  {/* read out once each, as it comes up: what the eye sees now, here or in the card, and nothing else */}
   <div className="subtitles-read" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation">{up.map(u=><p key={`${u.key}/${u.part}`}>{u.name}{u.private?', privately':''}: {u.text}</p>)}</div>
  </>;
 }

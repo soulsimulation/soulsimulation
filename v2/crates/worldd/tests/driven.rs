@@ -41,6 +41,7 @@ use worldd::engine::driven::{Does, order_of};
 
 mod body_steps;
 use body_steps::{Row, flat, jumps, parts, rows};
+mod one_place;
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -193,6 +194,13 @@ const STREET: [(&str, [i64; 2], [i64; 2]); 2] = [
     ("block-east", [132_200, -180_000], [30_000, 30_000]),
 ];
 
+/// Three huts on the open ground, in a world with a [`HUT_CAR`] or a [`HUT_BICYCLE`].
+const HUTS: [(&str, [i64; 2], [i64; 2]); 3] = [
+    ("hut-north", [40_000, -20_000], [1_000, 1_000]),
+    ("hut-long", [70_000, -50_000], [1_500, 1_000]),
+    ("hut-far", [25_000, -80_000], [800, 1_200]),
+];
+
 /// Two roads 8 m wide that meet, in a world with [`ROAD_CAR`]: their lines, mm. Both are driven in both directions, on the
 /// right.
 const ROADS: [(&str, [[i64; 2]; 2]); 2] = [
@@ -250,6 +258,16 @@ const ROAD_BICYCLE: Thing = Thing {
     name: "road-bicycle",
     at: [180_000, -125_000],
     yaw: 270_000,
+    ..BICYCLE
+};
+
+/// The first car and the first bicycle in a world with [`HUTS`].
+const HUT_CAR: Thing = Thing {
+    name: "hut-car",
+    ..CAR
+};
+const HUT_BICYCLE: Thing = Thing {
+    name: "hut-bicycle",
     ..BICYCLE
 };
 
@@ -315,6 +333,11 @@ const SOFA_ENTRY: &str = r#"{
 /// A rack frame that stands loose on the open ground, for two to carry.
 const LOAD: (&str, [i64; 2]) = ("load", [28_000, -40_000]);
 
+/// Whether the world of the thing so named has [`HUTS`].
+fn by_huts(name: &str) -> bool {
+    name.starts_with("hut-")
+}
+
 fn world(driven: &[Thing]) -> String {
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut f else {
@@ -363,7 +386,8 @@ fn world(driven: &[Thing]) -> String {
                 }
                 let street = driven.iter().any(|d| d.name == STREET_CARS[0].name);
                 let street = STREET.into_iter().filter(|_| street);
-                for (id, at, half) in BOXES.into_iter().chain(far).chain(street) {
+                let huts = HUTS.into_iter().filter(|_| by_huts(driven[0].name));
+                for (id, at, half) in BOXES.into_iter().chain(far).chain(street).chain(huts) {
                     let solid = format!("[0, 0, {}, {}, 0, 0, 2000, 5, 0]", half[0], half[1]);
                     a.push(on_ground(id, "testworld-box", (at, 0), &solid));
                 }
@@ -529,6 +553,8 @@ struct Ride {
     legs: Vec<(Micros, Vec3, i64, Option<Table>)>,
     /// What it said of its driver and its waits, each from when on.
     said: Vec<(Micros, Option<Does>)>,
+    /// Its F_STEER as it is now.
+    steer: Value,
     /// The world time of the log's first tick with an effect, and that tick.
     clock: (u64, Micros),
     /// The boxes in its world.
@@ -553,11 +579,13 @@ impl Ride {
     fn read(dir: &Path, thing: Id, of: Thing) -> Ride {
         let street = STREET_CARS.iter().any(|c| c.name == of.name);
         let street = STREET.into_iter().filter(|_| street);
+        let huts = HUTS.into_iter().filter(|_| by_huts(of.name));
         let mut ride = Ride {
-            boxes: BOXES.into_iter().chain(street).collect(),
+            boxes: BOXES.into_iter().chain(street).chain(huts).collect(),
             make: make(of),
             legs: Vec::new(),
             said: Vec::new(),
+            steer: Value::Map(BTreeMap::new()),
             clock: (0, 0),
         };
         for p in parts(dir) {
@@ -589,6 +617,7 @@ impl Ride {
                                 Change::Set {
                                     node, field, to, ..
                                 } if node == thing && field == F_STEER => {
+                                    ride.steer = to.clone();
                                     let order = order_of(&BTreeMap::from([(field, to)]));
                                     ride.said.push((at, order.map(|o| o.does)));
                                 }
@@ -610,6 +639,11 @@ impl Ride {
 
     fn stands(&self) -> bool {
         self.legs.last().is_some_and(|l| l.3.is_none())
+    }
+
+    /// Whether it says that it was put down short of where it was steered.
+    fn short(&self) -> bool {
+        matches!(&self.steer, Value::Map(m) if m.get(&6) == Some(&Value::Uint(3)))
     }
 
     /// Where it is at world time `t`.

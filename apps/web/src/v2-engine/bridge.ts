@@ -38,6 +38,7 @@ import { NodeTree } from './node-tree.ts';
 import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
 import { doingOf, nameOf, WOUND, type Doing, type Load, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { learnOwn } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
 type NodeRec = { id: string; kind: string; parent: string | null; slot: number | null; pos: [number, number, number]; rot: [number, number, number, number];
@@ -429,6 +430,7 @@ export class V2Bridge {
       }
       // #8300: a press whose record says where on its thing it touches puts the hand there (take-gestures.ts `FormPress.at`)
       if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
+      else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
       if (g) addGesture(t.gestures, this.memberMove(m, t.gestures) ? heldToBeat(g) : g); // (a reach of this part is in the list already)
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
@@ -466,6 +468,7 @@ export class V2Bridge {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
           this.kindSlots.set(n.defines, bodySlotsOf(entry));
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
+          learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
         } catch { /* malformed entry supplies no metadata */ }
         this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines); this.kindDrives.delete(n.defines);
       }
@@ -818,6 +821,13 @@ export class V2Bridge {
     return key ?? layerId(n);
   }
 
+  /** #11025: each ring of seats as this copy has it, for a past window to keep (history.ts): its thing's entity id and node, and
+   *  where its seats were declared (µm), by slot. */
+  ringsHeld(): { entity: string; id: string; rests: Map<number, [number, number, number]> }[] {
+    return [...this.seatRings()].map(([entity, { id, slots }]) => ({ entity, id, rests: new Map(slots.map((slot) => {
+      const row = this.slotRow(this.nodes.get(id), slot)!; return [slot, [row[1] * 1000, row[2] * 1000, row[3] * 1000]]; })) }));
+  }
+
   /** #6812: the turn of thing `entity`'s ring of seats at world time `t`: from their declared points to where their
    *  courses have them (seat-turns.ts `ringTurn`); null when the world moves none of its seats round a ring. */
   seatTurn(entity: string, t: number): SeatTurn | null {
@@ -852,16 +862,26 @@ export class V2Bridge {
   /** K4: the things on a course (a balloon), each where its course has it, as the takes carry them; keyed by the old
    *  page's entity id (the node's `origin`) where it has one, so the layer that draws it and the camera find it. */
   private things(): Thing[] {
-    const out: Thing[] = [];
+    const out: Thing[] = [], goes = (n: NodeRec) => !!n.course || this.places.has(n.id);
+    // #11015: and what stands in or on one (a loaf in a bicycle's basket) goes with it; not what its rider holds. By its frame,
+    // whose answer is kept: most things of a world stand in a few
+    const takes = new Map<string, boolean>();
+    const along = (id: string | null, d = 0): boolean => {
+      if (id === null || d > 32) return false;
+      let is = takes.get(id);
+      if (is === undefined) { const f = this.nodes.get(id); takes.set(id, is = !!f && !isBody(f) && (goes(f) || along(f.parent, d + 1))); }
+      return is;
+    };
     for (const n of this.nodes.values()) {
-      if (!n.course && !this.places.has(n.id) || isBody(n)) continue;
+      const own = goes(n);
+      if (!own && !along(n.parent) || isBody(n)) continue;
       const id = n.id;
       const plain = n.kind.split('@')[0].split(':').pop()!;
       const entity = this.pageKey(n);
-      if (n.turns || this.places.has(facingKey(id))) isDriven(entity);
+      if (!own || n.turns || this.places.has(facingKey(id))) isDriven(entity);
       // #10758: a boat's course says no headings (it lies as it was moored): it is driven once it is away from its mooring
       const rowed = (t: number) => { const p = n.course && !n.turns && this.driveOf(n.kind) ? this.coursePos(n, t) : null; if (p && Math.hypot(p[0] - n.pos[0], p[1] - n.pos[1], p[2] - n.pos[2]) > MOORED) isDriven(entity); };
-      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
+      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: own,
         at: (t) => { rowed(t); const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
