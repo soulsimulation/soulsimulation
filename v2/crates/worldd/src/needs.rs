@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use replica::effects::{Effect, Refusal, Told};
 use replica::encode::{Name, Value as Cbor};
 use replica::ids::Id;
-use replica::intents::{FindIn, NextStep, StepArg};
+use replica::intents::{FindIn, NEXT_STEP, NextStep, Said, StepArg};
 use replica::pose::Vec3;
 use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts, ties_to};
@@ -767,13 +767,36 @@ fn of_the_thing(
     e
 }
 
+/// What to do next about a thing that changed under an act, when its refusal names no step.
+const LOOK_AGAIN: &str = "look at it again and ask for what it offers now";
+
+/// The refusal `name` whose words are `said`, whole and in their parts, with its step as a fact (`next`).
+fn told_in(name: &'static str, said: Said, next: Option<Box<NextStep>>) -> Told {
+    Told {
+        refusal: Refusal {
+            name,
+            detail: said.words(),
+        },
+        place: None,
+        next,
+        said: Some(Box::new(said)),
+    }
+}
+
 /// Refusal `t` of a need that held when the act was asked: it says so, and what to do next (its own step, if it has
 /// one).
 fn changed(t: Told, when: &str) -> Told {
     let r = &t.refusal;
-    let next = match r.detail.contains("; next: ") {
-        true => "",
-        false => "; next: look at it again and ask for what it offers now",
+    // The words' own step, by the parts they were made of.
+    if let Some(p) = t.parts() {
+        let mut said = p.clone();
+        said.what = format!("it changed {when}: {}", said.what);
+        said.step.get_or_insert_with(|| LOOK_AGAIN.to_owned());
+        return told_in(r.name, said, t.next);
+    }
+    let next = match r.detail.contains(NEXT_STEP) {
+        true => String::new(),
+        false => format!("{NEXT_STEP}{LOOK_AGAIN}"),
     };
     let refusal = Refusal {
         name: r.name,
@@ -1116,7 +1139,7 @@ fn decide(
             .as_ref()
             .map(|(there, take)| (&there[..], &take[..])),
     };
-    let (words, step) = words(need, reason, &verdict, &asked);
+    let (mut parts, step) = words(need, reason, &verdict, &asked);
     // #10067: a kind to hold is looked for: which thing of it is the asker's to choose.
     let find = asked
         .to_find(reason, &verdict)
@@ -1146,32 +1169,19 @@ fn decide(
     // way out beside the fix's step. A form the world starts is asked by nobody, so its refusal
     // (`souls:timer-refused`) names no step, and keeps the change as data.
     let changes = verdict.get("detail").and_then(|d| d.get("changes"));
-    let words = match words.rsplit_once("; next: ") {
-        Some((said, _)) if by_world => said.to_owned(),
-        _ => words,
-    };
     if by_world {
-        next = None;
+        (next, parts.step) = (None, None);
+        if let Some(c) = changes {
+            let c = Value::object([("changes", c.clone())]).to_json();
+            parts.then.push_str(&format!(" {c}"));
+        }
+    } else if let Some((then, wait)) = changes.and_then(|c| {
+        let field = verdict.get("detail")?.get("field")?.str()?;
+        changes_said(field, c)
+    }) {
+        next = next.or(wait.map(|s| NextStep::Wait { s }));
+        parts = with_wait(parts, &then, wait);
     }
-    let detail = match changes {
-        Some(c) if by_world => format!(
-            "{words} {}",
-            Value::object([("changes", c.clone())]).to_json()
-        ),
-        Some(c) => match verdict
-            .get("detail")
-            .and_then(|d| d.get("field"))
-            .and_then(Value::str)
-            .and_then(|field| changes_said(field, c))
-        {
-            Some((when, wait)) => {
-                next = next.or(wait.map(|s| NextStep::Wait { s }));
-                with_wait(&words, &when)
-            }
-            None => words,
-        },
-        None => words,
-    };
     // A body a seat holds is in the posture the hold keeps it in (its `posture`, stated above, #7274). A need of the
     // body's own posture that this one does not meet is the hold's to answer, as the hold refuses the legs of a move
     // not made from a seat (#4143): `resource-held`, naming what holds it and what frees it (#7192), not the posture.
@@ -1194,11 +1204,7 @@ fn decide(
     if let Some(r) = left_by_the_crew(name, body, sim::slots::hands::on_load(tree, body)) {
         return Err(r.into());
     }
-    Err(Told {
-        refusal: Refusal { name, detail },
-        place: None,
-        next: next.map(Box::new),
-    })
+    Err(told_in(name, parts, next.map(Box::new)))
 }
 
 /// What a Soul is told whose own place holds the legs its act needs (`resource-held`, #8122): the thing it sits, lies or
@@ -2322,13 +2328,13 @@ fn kept_out(
 /// from the entry's `text`), and the next step R2's fix names. Never the need's index or R2's JSON: an agent reads
 /// these words and acts on them. `need` is the form's need R2 refused (none: the form as a whole), `verdict` R2's,
 /// `asked` the act and the world R2 decided it on. With them, the step they name last as a fact, when it is one act the
-/// rules take now ([`Asked::act_now`], #9480).
+/// rules take now ([`Asked::act_now`], #9480). In their parts: the kind's own words apart from the world's.
 fn words(
     need: Option<&Value>,
     reason: &str,
     verdict: &Value,
     asked: &Asked,
-) -> (String, Option<ActNow>) {
+) -> (Said, Option<ActNow>) {
     let d = verdict.get("detail");
     let get = |k: &str| d.and_then(|d| d.get(k));
     let text = |k: &str| get(k).map(said).unwrap_or_default();
@@ -2351,7 +2357,7 @@ fn words(
             _ => format!("its {field}"),
         }
     };
-    let mut out = match reason {
+    let what = match reason {
         "field_differs" if is_kept && get("fields").is_some() => {
             let names: Vec<String> = (get("fields").and_then(Value::arr).unwrap_or(&[]).iter())
                 .map(|f| said(f).replace('_', " "))
@@ -2659,6 +2665,10 @@ fn words(
             }
         }
     };
+    let mut out = Said {
+        what,
+        ..Said::default()
+    };
     // A state need's words are about its field's value; read through a link that ends nowhere, there is no value to
     // speak of (a barrel in no place is not waiting for rain), so they are not said.
     let says = verdict
@@ -2672,13 +2682,13 @@ fn words(
             .and_then(|t| t.get(key))
             .and_then(Value::str)
             .unwrap_or(key);
-        out.push_str(&format!(": {says}"));
+        out.own = Some(says.to_owned());
     }
     // A count of this thing's own that only acts for others move, and R2 names no fix (#8721): said as a fact.
     if let Some(movers) = sole_movers(asked.entry, need, reason, verdict)
         && let Some(fact) = asked.others_move(&movers)
     {
-        out.push_str(&format!("; its {} {fact}", movers.field.replace('_', " ")));
+        out.then = format!("; its {} {fact}", movers.field.replace('_', " "));
     }
     // #8122: a count the fix's act moves one fixed step at a time: how many times it takes from where the count stands.
     let often = way
@@ -2699,10 +2709,8 @@ fn words(
         .or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
     {
-        out.push_str(&format!("; next: {}", way.words));
-        if let Some(n) = often {
-            out.push_str(&format!(", {n} times"));
-        }
+        let often = often.map_or_else(String::new, |n| format!(", {n} times"));
+        out.step = Some(format!("{}{often}", way.words));
         // The act once: asked again after it, the refusal states what is then left.
         step = way.step;
     }
@@ -2790,24 +2798,24 @@ fn times(entry: &Value, need: Option<&Value>, reason: &str, verdict: &Value) -> 
     (n > 1).then_some(n)
 }
 
-/// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, last, the fix's step
-/// and then the wait, "next: hush, or wait 2 s, then ask again".
-fn with_wait(words: &str, when: &str) -> String {
-    match (words.rsplit_once("; next: "), when.rsplit_once("; next: ")) {
-        (Some((said, step)), Some((change, wait))) => {
-            format!("{said}{change}; next: {step}, or {wait}")
-        }
-        // A change that brings no wait goes before the fix's step, so the step stays last.
-        (Some((said, step)), None) => format!("{said}{when}; next: {step}"),
-        _ => format!("{words}{when}"),
+/// The words of a refusal with the world's own change `then` after them ([`changes_said`]): one step, the fix's and then
+/// the wait, "next: hush, or wait 2 s, then ask again".
+fn with_wait(mut said: Said, then: &str, wait: Option<u64>) -> Said {
+    said.then.push_str(then);
+    if let Some(s) = wait {
+        let wait = format!("wait {s} s, then ask again");
+        said.step = Some(match said.step {
+            Some(step) => format!("{step}, or {wait}"),
+            None => wait,
+        });
     }
+    said
 }
 
 /// When the world itself next changes a refused need's field (R2's `changes`, #8184), as words: what it becomes, in
-/// how many seconds and by what (the trip under way ending, or a form the world starts), then the wait as the next
-/// step when that, or a later change on the way, meets the need; or, when a form the world starts will be refused on
-/// the way (`stops`), what that form lacks. None when `changes` says neither. With them, the seconds of that wait
-/// (#9480).
+/// how many seconds and by what (the trip under way ending, or a form the world starts); or, when a form the world starts
+/// will be refused on the way (`stops`), what that form lacks. None when `changes` says neither. With them, the seconds
+/// to wait (#9480), when that change, or a later one on the way, meets the need.
 fn changes_said(field: &str, changes: &Value) -> Option<(String, Option<u64>)> {
     let whole = |v: &Value, k: &str| match v.get(k) {
         Some(Value::Int(n)) => Some(*n),
@@ -2830,14 +2838,9 @@ fn changes_said(field: &str, changes: &Value) -> Option<(String, Option<u64>)> {
         match whole(changes, "met_in_s") {
             Some(met) if met > in_s => {
                 wait = Some(met);
-                out.push_str(&format!(
-                    ", and as needed in {met} s; next: wait {met} s, then ask again"
-                ));
+                out.push_str(&format!(", and as needed in {met} s"));
             }
-            Some(_) => {
-                wait = Some(in_s);
-                out.push_str(&format!("; next: wait {in_s} s, then ask again"));
-            }
+            Some(_) => wait = Some(in_s),
             None => out.push_str(", which is not as needed"),
         }
     }
@@ -2972,7 +2975,7 @@ mod tests {
 
     /// A refusal's words alone ([`super::words`]).
     fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> String {
-        super::words(need, reason, verdict, asked).0
+        super::words(need, reason, verdict, asked).0.words()
     }
 
     /// #8867: a hand on a crew's load reads as full but holds nothing of the actor's own. A form of the load that only
@@ -3459,15 +3462,38 @@ mod tests {
             "{said}"
         );
         assert!(said.ends_with("…; next: stop"), "{said}");
-        // An author's own words that hold "; next: " leave the step, the last, as the step (as `answer_detail` reads it).
+        // An author's own words are said whole, and the step is the world's.
+        let own = || Said {
+            what: "it is wet".into(),
+            own: Some("Wait; next: dry it".into()),
+            ..Said::default()
+        };
+        let trip = "; its rain becomes 0 in 2 s, when its trip ends";
+        let stop = Said {
+            step: Some("stop".into()),
+            ..own()
+        };
         assert_eq!(
-            with_wait(
-                "it is wet: Wait; next: dry it; next: stop",
-                "; its rain becomes 0 in 2 s, when its trip ends; next: wait 2 s, then ask again"
-            ),
+            with_wait(stop, trip, Some(2)).words(),
             "it is wet: Wait; next: dry it; its rain becomes 0 in 2 s, when its trip ends; next: stop, or wait 2 s, \
              then ask again"
         );
+        let waits = with_wait(own(), trip, Some(2));
+        assert_eq!(waits.own, own().own, "not split at its own words");
+        assert_eq!(waits.step.as_deref(), Some("wait 2 s, then ask again"));
+        // One whose need no longer holds as it lands says what to do next.
+        let now = changed(
+            told_in("field_differs", own(), None),
+            "before you were done",
+        );
+        assert_eq!(
+            now.refusal.detail,
+            "it changed before you were done: it is wet: Wait; next: dry it; next: look at it again and ask for what \
+             it offers now"
+        );
+        let parts = now.parts().expect("its words are its parts'");
+        assert_eq!(parts.own, own().own);
+        assert_eq!(parts.step.as_deref(), Some(LOOK_AGAIN));
         // A bass guitar not in hand (`held_by_actor`, an empty detail), and a yes-or-no field.
         let verdict = p(
             r#"{"verdict": "no", "reason": "not_held", "need": 0, "detail": {},
@@ -3759,7 +3785,7 @@ mod tests {
             {
                 me.push(("kind".into(), Value::s("eden:humanoid")));
             }
-            let (w, step) = super::words(
+            let (parts, step) = super::words(
                 need,
                 verdict.get("reason").and_then(Value::str).unwrap_or(""),
                 &verdict,
@@ -3773,6 +3799,7 @@ mod tests {
                     filling: None,
                 },
             );
+            let w = parts.words();
             let says = case.get("says").and_then(Value::str).unwrap();
             if w != says {
                 let about = case.get("about").and_then(Value::str).unwrap();
@@ -3959,7 +3986,8 @@ mod tests {
                 hidden: &hidden,
                 filling: filling.as_deref().map(|f| (f, f)),
             };
-            let (words, step) = super::words(need, reason, &verdict, &asked);
+            let (parts, step) = super::words(need, reason, &verdict, &asked);
+            let words = parts.words();
             let find = asked.to_find(reason, &verdict).map(str::to_owned);
             Some((reason.to_owned(), words, step, find))
         }
@@ -4467,13 +4495,11 @@ mod tests {
     #[test]
     fn a_change_in_time_is_said_with_the_wait_when_it_meets_the_need() {
         let both = |c: &str| changes_said("under_way", &replica::rules::json::parse(c).unwrap());
-        // #9480: the seconds as a number are the words' own, and none where they name no wait.
+        // #9480: the wait is the step's, never among the words before it.
         let said = |c: &str| {
-            let (words, wait) = both(c)?;
-            let named = words.split_once("; next: wait ").map(|(_, w)| w);
-            let named = named.and_then(|w| w.split(' ').next()?.parse().ok());
-            assert_eq!(wait, named, "{words}");
-            Some(words)
+            let (then, wait) = both(c)?;
+            assert!(!then.contains("next:"), "{then}");
+            Some(with_wait(Said::default(), &then, wait).words())
         };
         assert_eq!(
             said(r#"{"trip_end":true,"to":false,"in_s":5,"met_in_s":5}"#).unwrap(),
@@ -4506,18 +4532,23 @@ mod tests {
     /// #8188 with #8184: the fix's step and the world's wait are one `next:`.
     #[test]
     fn i8188_the_fix_and_the_wait_are_one_next_step() {
-        let when = "; its ringing becomes false in 2 s, by the world's fade; next: wait 2 s, then ask again";
+        let when = "; its ringing becomes false in 2 s, by the world's fade";
+        let hush = |step: Option<&str>| Said {
+            what: "it is ringing; it must not be".into(),
+            step: step.map(str::to_owned),
+            ..Said::default()
+        };
         assert_eq!(
-            with_wait("it is ringing; it must not be; next: hush", when),
+            with_wait(hush(Some("hush")), when, Some(2)).words(),
             "it is ringing; it must not be; its ringing becomes false in 2 s, by the world's fade; next: hush, or wait 2 s, then ask again"
         );
         assert_eq!(
-            with_wait("it is ringing; it must not be", when),
-            format!("it is ringing; it must not be{when}")
+            with_wait(hush(None), when, Some(2)).words(),
+            format!("it is ringing; it must not be{when}; next: wait 2 s, then ask again")
         );
         let stops = "; the world's echo in 3 s will be refused: its ringing will be false then, and must be true";
         assert_eq!(
-            with_wait("it is ringing; it must not be; next: hush", stops),
+            with_wait(hush(Some("hush")), stops, None).words(),
             format!("it is ringing; it must not be{stops}; next: hush")
         );
     }

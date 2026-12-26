@@ -99,6 +99,33 @@ test('a window past the newest bundle (a quiet minute writes none) is played fro
   assert.ok(Math.abs(at(got[0]) - 20) < 0.01 && Math.abs(at(got.at(-1)!) - 20) < 0.01, `${at(got[0])} m: where it stopped`);
 });
 
+test('a moment long after the last kept minute makes its own seconds, not the hour before them, and they are the same', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  // the minute 0:00 to 1:00 and the next one two hours later: an hour kept as its first minute, or a still stretch
+  const sky = { 60: 86_400, 61: Date.UTC(2026, 5, 21, 10, 30) * 1000 }, NEXT = T0 + 120 * BUNDLE;
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const start = m.at < NEXT ? T0 : NEXT, samples: Seeked['samples'] = [];
+    for (let t = start; t <= start + 31_000_000; t += 1_000_000) samples.push(['b.7', 'w.0', null, t, t - start, 0, 0]);
+    const s = { seq: m.seq, at: m.at, start, length: BUNDLE, next: start === T0 ? NEXT : null, nodes: [{ ...place, sky }, body(0)], samples: [], timeline: { from: start, transitions: samples.map((x) => ({ at: x[3], nodes: [], removed: [], samples: [x] })) } } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const made = new Set<number>(), real = V2Bridge.prototype.receive;
+  V2Bridge.prototype.receive = function (m) { real.call(this, m); for (const c of this.view.takes.chunks) made.add(c.fromTick); };
+  try {
+    for (const minutes of [1.5, 20, 59, 100, 119.7]) { // the last goes on into the next kept minute
+      const read = (from: number, limit: number) => new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }).chunks(from, to, limit, undefined, (NEXT + 10 * BUNDLE) / TICK_US);
+      const from = (T0 + minutes * BUNDLE) / TICK_US, to = from + 40 * TICKS;
+      made.clear();
+      const got = await read(from, 120), count = made.size;
+      assert.equal(got.length, 40, `${minutes} min: every second of the window`);
+      assert.ok(count <= 40 + 120, `${minutes} min after the kept minute began: ${count} seconds made for 40`);
+      // the same seconds of one window that is read from the kept minute on, which makes all of them on the way
+      const all = await read(T0 / TICK_US, Infinity);
+      assert.deepEqual(got, all.filter((c) => c.fromTick >= from), `${minutes} min: the seconds themselves`);
+    }
+  } finally { V2Bridge.prototype.receive = real; }
+});
+
 test('the history export: the route\'s, else beside the stream\'s views', () => {
   assert.equal(historyBase('/s/w/eden/views/a/b/', { v2History: '/s/w/eden/history/' }), '/s/w/eden/history/');
   assert.equal(historyBase('/s/v2w/views/a/b/', {}), '/s/v2w/history/');

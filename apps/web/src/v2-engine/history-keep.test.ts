@@ -1,7 +1,7 @@
 // #6357: the history reader keeps answers, never failures (history-keep.ts).
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayKeeper, named, once } from './history-keep.ts';
+import { dayKeeper, lastKept, named, once } from './history-keep.ts';
 import { lateWords } from './history-nodes.ts';
 
 test('once: a load that fails is not kept, so the next call loads again and that answer is kept', async () => {
@@ -49,6 +49,28 @@ test('dayKeeper: today\'s index is kept five seconds, then read again', async ()
   assert.equal(await day(10, 10), 1, 'within five seconds: kept');
   clock = 5000;
   assert.equal(await day(10, 10), 2, 'after: read again');
+});
+
+test('lastKept: one answer, by its name, until another is read, its time is over or it failed', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const last = lastKept<string>(60_000);
+  let reads: string[] = [];
+  const read = (key: string) => last(key, async () => { reads.push(key); if (key === 'bad') throw new Error('503'); return `read ${key}`; });
+  assert.equal(last('a'), undefined, 'nothing read yet');
+  assert.equal(await read('a'), 'read a');
+  assert.equal(await read('a'), 'read a');
+  assert.equal(await last('a'), 'read a');
+  assert.equal(last('b'), undefined, 'a question does not let the kept one go');
+  assert.equal(await read('b'), 'read b');
+  assert.equal(last('a'), undefined, 'one only');
+  assert.deepEqual(reads, ['a', 'b']);
+  mock.timers.tick(59_999); assert.equal(await last('b'), 'read b', 'asked for: kept a minute more');
+  mock.timers.tick(59_999); assert.equal(await last('b'), 'read b');
+  mock.timers.tick(60_000); assert.equal(last('b'), undefined);
+  reads = [];
+  await assert.rejects(read('bad'), /503/); await assert.rejects(read('bad'), /503/);
+  assert.deepEqual(reads, ['bad', 'bad'], 'a failure is not kept');
+  mock.timers.reset();
 });
 
 test('#10267: an index that names a copy the world has let go is read again, once, and what it names now is read', async () => {

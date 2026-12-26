@@ -1,0 +1,17 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:yard_heap_tyres",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Old tyres, a washing machine and a broken trailer frame in a heap.",
+    "junk": "junk",
+    "tyres": "tyres",
+    "tires": "tires",
+    "junk_pile": "junk pile",
+    "scrap": "scrap",
+    "washing_machine": "washing machine"
+  },
+  "card": { "text": "card", "category": "junk", "synonyms": ["tyres", "tires", "junk_pile", "scrap", "washing_machine"] }
+}

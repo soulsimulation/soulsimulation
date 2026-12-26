@@ -43,7 +43,7 @@ test('the front door sends the owner\'s Soul calls of a world page to the direct
   assert.ok(!paths.includes('/v1/worlds') && !paths.includes('/v1/worlds/*'), 'the world list stays with today\'s launcher');
 });
 
-let dir, gateway, relay, stats, port, asked;
+let dir, gateway, relay, stats, port, asked, sent;
 before(async () => {
   const scratch = fileURLToPath(new URL('../../../.local/', import.meta.url));
   mkdirSync(scratch, { recursive: true });
@@ -54,7 +54,10 @@ before(async () => {
   gateway = createServer((req, res) => {
     asked = req.url;
     // #6471: the creator's list and removal answer what they were asked, with a cache header the relay replaces
-    if ((req.method === 'GET' && req.url === '/v2/uploads') || req.method === 'DELETE') return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' }).end(JSON.stringify({ method: req.method, url: req.url, auth: req.headers.authorization ?? null }));
+    if ((req.method === 'GET' && req.url === '/v2/uploads') || req.method === 'DELETE') {
+      sent = '';
+      return req.on('data', (b) => { sent += b; }).on('end', () => res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' }).end(JSON.stringify({ method: req.method, url: req.url, auth: req.headers.authorization ?? null })));
+    }
     if (req.url === `/v2/uploads/1220${'cd'.repeat(32)}`) return res.writeHead(200, { 'content-type': 'model/gltf-binary', 'cache-control': 'public, max-age=31536000, immutable' }).end('glb');
     if (req.method === 'POST' && req.url.startsWith('/v2/creator-helper')) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, asked: req.url }));
     res.writeHead(404).end();
@@ -172,6 +175,10 @@ test('#6471 A4: a creator lists its world\'s uploads and removes one through the
     assert.equal(removed.status, 200, base);
     assert.deepEqual(await removed.json(), { method: 'DELETE', url: `/v2/uploads/${hash}`, auth: 'Bearer creator-x' });
     assert.equal(removed.headers.get('cache-control'), 'no-store');
+    // the word that a file still shown somewhere may go is the removal's body
+    const word = '{"anyway":true}';
+    assert.equal((await fetch(`http://127.0.0.1:${port}${base}/v2/uploads/${hash}`, { method: 'DELETE', headers: auth, body: word })).status, 200, base);
+    assert.equal(sent, word, base);
   }
   // Other methods, a name that is no hash and an archived world are refused by the relay, as today
   assert.equal((await fetch(`http://127.0.0.1:${port}/w/eden/v2/uploads`, { method: 'POST', headers: auth })).status, 405);

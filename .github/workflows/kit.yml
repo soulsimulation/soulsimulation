@@ -4,7 +4,7 @@
 # kit-<protocol>.<n> with kit.json and the tarball's sha256 beside it, so `soul` never builds Rust. The contents, the
 # version rule and the compatibility rule: docs/design/soul-repository.md, section 3. The pack: tools/kit/pack.mjs.
 # Started by hand, or by a Souls release for the commit it releases (release-v2.yml's job kit calls it, #6559); nothing
-# publishes a kit on every merge.
+# publishes a kit on every merge. The programs for Apple silicon Macs follow in a run of their own (kit-mac.yml, #8641).
 #   gh workflow run kit.yml --ref main -f sha=<full sha on main>            (build, check and publish)
 #   gh workflow run kit.yml --ref main -f sha=<full sha on main> -f dry_run=true   (build and check only)
 name: kit
@@ -84,8 +84,8 @@ jobs:
         run: |
           k="$RUNNER_TEMP/kit"
           hash=$(cut -d' ' -f1 "$k/souls-kit-$VERSION.sha256")
-          printf 'World kit %s for the `soul` client, built from %s.\n\nsouls-kit-%s.tar.gz sha256 `%s`\n\nContents and compatibility: docs/design/soul-repository.md, section 3.\n' \
-            "$VERSION" "$SHA" "$VERSION" "$hash" > "$k/notes.md"
+          printf 'World kit %s for the `soul` client, built from %s.\n\nsouls-kit-%s.tar.gz sha256 `%s`\n\nIts programs are for Linux x64. Those for Apple silicon Macs are souls-kit-%s-darwin-arm64.tar.gz, added here within some hours; while it is missing there are none for this kit.\n\nContents and compatibility: docs/design/soul-repository.md, section 3.\n' \
+            "$VERSION" "$SHA" "$VERSION" "$hash" "$VERSION" > "$k/notes.md"
           # --latest=false and --prerelease: a kit never takes the latest-release place from a Souls release
           gh release create "kit-$VERSION" --target "$SHA" --latest=false --prerelease --title "World kit $VERSION" --notes-file "$k/notes.md" \
             "$k/souls-kit-$VERSION.tar.gz" "$k/souls-kit-$VERSION.sha256" "$k/kit.json"

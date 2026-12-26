@@ -119,6 +119,8 @@
 // The process reads the wall clock once for the stream's anchor (V1 rule 5); the engine never does.
 #![allow(clippy::disallowed_methods)]
 
+mod past_uploads;
+
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
@@ -4423,6 +4425,8 @@ struct Off {
     /// The log compactor's floors from here (#3837): the shipper's marks, and how far the archive has closed.
     mark: shipping::Mark,
     floor: Option<crate::compactor::Archive>,
+    /// A fork's first checkpoint, kept in its folder until its archive's head is in the store (#10936).
+    origin: Option<sim::checkpoint::First>,
 }
 
 impl Off {
@@ -4731,6 +4735,8 @@ fn archive_parts(
     let (mut kept, mut looked) = (false, None);
     // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
     let (most, mut weighed, mut refused) = (history_most(), None, false);
+    // Which uploads the recorded past needs, for the gateway (`past_uploads`).
+    let mut uploads = past_uploads::Told::beside(&feed.log.path);
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -4807,6 +4813,13 @@ fn archive_parts(
             a.publish_open()?;
             feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
+        }
+        // None while a record waits to be taken, so what is written holds every name the world had until then.
+        if let Some(to) = feed.handover.taken_to()
+            && let (Some(real), Some(names)) = (a.real_at(to), a.past_uploads())
+        {
+            let ahead = measures::CLOCK_AHEAD_MS.load(std::sync::atomic::Ordering::Relaxed);
+            uploads.tell(past_uploads::on_machine(real, ahead), names);
         }
         if looked.is_none_or(|at: std::time::Instant| at.elapsed() >= OLDER_EVERY) {
             older_go(&mut a, std::time::Instant::now(), &mut kept);
@@ -5317,6 +5330,7 @@ fn off_machine(
     .claimed(still_ours)
     .copying();
     let mut archive_floor = None;
+    let mut origin = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
     let feed = |rx, based, base, cut| Feed {
         rx,
@@ -5336,6 +5350,10 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
+        // Until the archive's head is in the store, a start reads this base from the folder's first checkpoint, so that
+        // one stays (#10936).
+        let from = sim::checkpoint::First::default();
+        origin = Some(from.clone());
         let mut opens = asking(again.clone(), move || {
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
@@ -5345,6 +5363,7 @@ fn off_machine(
                 closed_kinds.clone(),
                 kept.clone(),
             )?;
+            from.let_go();
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
                 return Err(Refusal {
@@ -5439,6 +5458,7 @@ fn off_machine(
         archive_base,
         mark,
         floor: archive_floor,
+        origin,
     };
     // Every record to both: the shipper passes over those under its claim's start, which it learns on its own thread.
     log.each_from(first, &mut |record, bytes| {
@@ -5472,9 +5492,11 @@ fn directory_time_zone(spec: &str, lineage: [u8; 16], zone: Id) -> R<Option<Stri
 /// each [`CREATOR_EVERY`] on a thread of its own: a change replaces it (there is never more than one), and a failed
 /// read keeps the last.
 fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
-    let store = Patient::new(supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?);
+    let bucket = supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?;
+    let store = Arc::new(Patient::new(bucket));
+    let roles = Arc::clone(&store);
     let (lineage, zone) = (built.header.lineage.0, built.header.zone);
-    let read = Arc::new(move || directory_creator_of(&store, &lineage, zone));
+    let read = Arc::new(move || directory_creator_of(&*store, &lineage, zone));
     let admission = Arc::clone(&read);
     // R17: one try at the start: the list and the name record, two reads of up to the client's 5 s each, so about 10 s
     // at most before listening. A store that does not answer starts the world with no creator known (edits fail
@@ -5494,10 +5516,17 @@ fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
         }
         Err(e) => return Err(refusal(e)),
     };
-    let creator = Arc::new(Creator::with_reader(
+    let creator = Creator::with_reader(
         (!waiting).then_some(first),
         Arc::new(move || admission().ok().flatten()),
-    ));
+    )
+    // The site's operators, read from the same store, and only when one edits.
+    .with_operators(Arc::new(move |principal| {
+        directoryd::accounts::operators::operator_of(&*roles, principal)
+            .map(|o| o.is_some())
+            .map_err(|e| e.name)
+    }));
+    let creator = Arc::new(creator);
     let say = |c: Option<Id>| c.map_or_else(|| "none".to_owned(), principal_text);
     println!("creator: {}", say(first));
     let watched = Arc::clone(&creator);
@@ -5556,7 +5585,7 @@ fn serve(args: &[String]) -> R<()> {
     let dir = PathBuf::from(arg(args, "--dir").ok_or(
         "usage: worldd serve --dir <world folder> [--socket <path>] [--checkpoint-every <bytes>] \
          [--compact-after <bytes>] [--store <store>] [--machine <name>] [--directory <file>] [--rate <num>/<den>] \
-         [--sleep <alarm socket> [--world-name <name>]]",
+         [--sleep <alarm socket> [--world-name <name>]] [--addons]",
     )?);
     // A folder whose restore was cut off lacks files that no later check names (#9580): it is not started.
     directoryd::backup::finished(&dir).map_err(refusal)?;
@@ -5666,6 +5695,8 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("name").and_then(Json::str) != Some(name.as_str()) {
         return Err("world-identity-mismatch".into());
     }
+    // #10197: what its operator asked of the world's tiles: the world is copied as it stands before anything writes it.
+    let tiles = crate::turning::begin(&dir, &name);
     let moves = match std::fs::read_to_string(dir.join("moves.json")) {
         Ok(t) => json::parse(&t)?,
         Err(_) => Json::Obj(Vec::new()),
@@ -5890,6 +5921,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #10197: tried on a copy in memory here, before the world is anyone's; the first tick writes it.
+    let turn = tiles.settle(&built.header, &town.tree);
+    stamp("tiles");
     // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
     // from, not the world's first record, which a compacted log no longer holds.
     let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
@@ -6189,6 +6223,7 @@ fn serve(args: &[String]) -> R<()> {
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
     let (mut off, with) = match &bucket {
         Some(spec) => {
+            past_uploads::recording(&dir);
             let machine = arg(args, "--machine")
                 .cloned()
                 .or_else(|| std::env::var("WORLDD_MACHINE").ok())
@@ -6216,7 +6251,10 @@ fn serve(args: &[String]) -> R<()> {
             )?;
             (Some(off), with)
         }
-        None => (None, directoryd::backup::With::default()),
+        None => {
+            past_uploads::none(&dir);
+            (None, directoryd::backup::With::default())
+        }
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
@@ -6248,6 +6286,7 @@ fn serve(args: &[String]) -> R<()> {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
     cfg.checkpoints = Some((dir.join("checkpoints"), every));
+    cfg.first_checkpoint = off.as_ref().and_then(|o| o.origin.clone());
     cfg.restoring = Some(engine_restored);
     let compact_after = arg(args, "--compact-after")
         .map_or(Ok(crate::compactor::MIN_DEAD), |n| {
@@ -6338,6 +6377,10 @@ fn serve(args: &[String]) -> R<()> {
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
     cfg.laid = Arc::clone(&built.laid);
     cfg.define = define;
+    if let Some((turn, watch)) = turn {
+        cfg.turn = Some(turn);
+        crate::turning::watch(watch);
+    }
     // With a directory, its authoritative creator (including none) is always used; static metadata is only the
     // standalone seeded-world fallback. A lookup refused above ended the start; one the store did not answer (R17)
     // left no creator known until it does, so edits fail closed meanwhile.
@@ -6403,6 +6446,21 @@ fn serve(args: &[String]) -> R<()> {
     cfg.place_classes = Some(place_classes);
     cfg.kept_ways = Some(kept_ways);
 
+    // The world's own paces (#8641), as `worldd pace` left them. Ones it cannot have never keep it from starting: it goes
+    // at those its root says.
+    cfg.paces = worldd::paces::wished(&meta).unwrap_or_else(|e| {
+        eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
+        None
+    });
+    // A rule of its own for the weather (#10895), as `worldd addon` left it, where this server is started for them. A wish
+    // that does not read leaves the rule the root names.
+    cfg.addons = (args.iter().any(|a| a == "--addons")).then(|| worldd::addons::Start {
+        dir: dir.clone(),
+        asked: worldd::addons::wished(&meta).unwrap_or_else(|e| {
+            eprintln!("worldd: add-on: {e}; the world keeps the rule it had");
+            None
+        }),
+    });
     let ground = built.ground;
     cfg.join = Some(Join {
         entry: (ground, birth),
@@ -6614,6 +6672,7 @@ fn serve(args: &[String]) -> R<()> {
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
     let stream_handed = Arc::clone(&stream_hand);
+    let archive_handed = off.as_ref().map(|o| Arc::clone(&o.handover));
     let mut stream_log = LogReader {
         path: disk.path.clone(),
         at: disk.tail,
@@ -6651,6 +6710,9 @@ fn serve(args: &[String]) -> R<()> {
                         worldd::stalled::remove(&dir);
                     }
                     stream_handed.handed_to(to);
+                    if let Some(archive) = &archive_handed {
+                        archive.handed_to(to);
+                    }
                 }
             }
         })
@@ -8217,6 +8279,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in [
             (0, &part, false),
@@ -8243,6 +8306,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in
             [(10, &input, true), (11, &part, false), (12, &part, false)]
@@ -8361,6 +8425,7 @@ mod tests {
             archive_base: 0,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
@@ -8688,6 +8753,7 @@ mod tests {
                 archive_base: 0,
                 mark: shipping::Mark::default(),
                 floor: None,
+                origin: None,
             };
             AtWork {
                 off,
@@ -11781,6 +11847,11 @@ mod tests {
             }
             assert!(measures::HISTORY_EXPORT.count() >= before + run);
         }
+        let left_out = format!("bundles/00000000/{began:020}");
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&left_out, "again"),
+            "said, and by its name"
+        );
         let _ = std::fs::remove_dir_all(&world.dir);
     }
 
@@ -14083,6 +14154,8 @@ mod header_tests {
 /// bodies at a job's tick however long the tick takes, so a run fed the same inputs writes the same log.
 #[cfg(test)]
 mod s10c_lockstep {
+    mod paces_tests;
+
     use super::*;
     use replica::edit::wire::{VERB, parameters};
     use replica::edit::{Op, Ref, Spot};
@@ -14363,8 +14436,13 @@ mod s10c_lockstep {
                     sequence: planned,
                 }
                 .to_value(),
-                // Lockstep world time starts at 0: an expiry far ahead, the same in every run.
-                expiry: i64::MAX,
+                // Lockstep world time starts at 0: an expiry far ahead, the same in every run. A standing order has to
+                // end within the hour: ten minutes from now.
+                expiry: if replica::intents::ORDERS.contains(&verb) {
+                    (self.tick + self.ahead) * 50_000 + 600_000_000
+                } else {
+                    i64::MAX
+                },
                 resources: Vec::new(),
                 fallbacks: Vec::new(),
                 replaces: None,

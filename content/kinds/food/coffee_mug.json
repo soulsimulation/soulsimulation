@@ -78,6 +78,7 @@
   },
   "text": {
     "card": "A coffee mug: a grinder doses it when it is empty; tip the grounds out again.",
+    "cup": "cup",
     "no_grounds": "The mug holds no grounds.",
     "kitchen": "kitchen",
     "mug": "mug",
@@ -88,7 +89,8 @@
     "category": "kitchen",
     "synonyms": [
       "mug",
-      "coffee"
+      "coffee",
+      "cup"
     ]
   }
 }

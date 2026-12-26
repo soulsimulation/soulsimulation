@@ -10,6 +10,7 @@ import type { DefaultFamily } from './family-record.ts';
 import type { SheetName } from './far-ground.ts';
 import type { Fields } from './kinds-state.ts';
 import type { MovedRows, Roam } from './moving.ts';
+import type { Change } from './early-rows.ts';
 
 /** One node as the page needs it, read from R1's replica after a part. */
 export type NodeRec = {
@@ -148,7 +149,9 @@ export function wayRows(v: unknown, key: (id: unknown) => string): WayRow[] | un
 /** Where the world is: its newest part's end, world time against wall time, and the world time up to which a still
  * world wrote nothing (V5b, #3460); the worker gives the latest `quietUntil` it found with every part before it
  * played, and keeps it after (it never steps back). */
-export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null };
+export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null;
+  /** The world's time by its newest word, played here or not. */
+  worldTo?: number };
 
 /** One motion sample, as the part carried it: node, frame (parent node and slot), world time µs, position µm (V6). */
 export type SampleRec = [string, string, number | null, number, number, number, number, [number, number, number, number]?];
@@ -185,6 +188,8 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
   /** #5584: the samples, in this part, of the drawn nodes it removed (`samples` has none of theirs), in entry order; absent
    *  when there are none. Only the carry recording reads them: a load's way down with a crew that goes as it lands. */
   removedSamples?: SampleRec[];
+  /** What is drawn over it of the newest edit of this page's own creator, whose part has not come (early-rows.ts). */
+  early?: Change;
   /** K4 (0.135): where each node on a course is over the part (../course-samples.ts). */
   courses?: Record<string, number[]>;
   /** First-day round 4: when each still node on a course moves on, world µs (../course-samples.ts `courseLeaves`). */
@@ -194,7 +199,9 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */
-export type SnapshotRec = { nodes: NodeRec[]; removed: string[] };
+export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change;
+  /** What the parts it stands for told beside their nodes, as far as it still holds (passed-parts.ts). */
+  passed?: Pick<PartRec, 'said' | 'happened' | 'moves' | 'runEnds'> };
 
 /** Reconcile a full snapshot against the actual caller's retained state, including a history/live/source restart. */
 export function reconcileSnapshot(previous: Iterable<string>, snapshot: SnapshotRec): SnapshotRec {

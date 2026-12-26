@@ -1,12 +1,12 @@
 // The world kit's pack script (K44, #6107), with stand-in programs and library so it needs no Rust build. The real
 // build is kit.yml's; the same `check` runs there on the real kit.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { PROGRAMS, check, hostPlatform, nextVersion, pack, readProtocol, shareFiles, verifyFiles } from './pack.mjs';
+import { PROGRAMS, check, hostPlatform, nextVersion, pack, packPrograms, readProtocol, shareFiles, verifyFiles } from './pack.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'kit-test-'));
 const bin = join(dir, 'bin');
@@ -50,6 +50,9 @@ test('the pack names the library, the programs and the shared files in kit.json,
   assert.equal(kit.version, version);
   assert.equal(kit.commit, commit);
   assert.deepEqual(kit.platforms, [hostPlatform()]);
+  const key = execFileSync(process.execPath, [new URL('../../v2/tools/dev/engine-build.mjs', import.meta.url).pathname, '--key'], { encoding: 'utf8' }).trim();
+  assert.equal(`${kit.sources.v2}-${kit.sources.content.slice(0, 12)}`, key, 'the engine version it was built from (#8641)');
+  assert.match(kit.sources.content, /^[0-9a-f]{40}$/);
   assert.deepEqual(kit.library.exports, ['WasmReplica', 'initSync', 'wire_hello']);
   const names = kit.files.map(f => f.name);
   for (const p of PROGRAMS) assert.ok(names.includes(`bin/${hostPlatform()}/${p}`), p);
@@ -67,12 +70,49 @@ test('the pack names the library, the programs and the shared files in kit.json,
   assert.ok(tarball.endsWith(`souls-kit-${version}.tar.gz`));
 });
 
-test('kit.yml builds every program the kit carries, register-world among them (#6612)', () => {
-  const workflow = readFileSync(new URL('../../.github/workflows/kit.yml', import.meta.url), 'utf8');
-  const built = new Set([...workflow.matchAll(/^\s*cargo build --release [^\n]*$/gm)]
-    .flatMap(([line]) => [...line.matchAll(/(?:-p|--bin) ([\w-]+)/g)].map(m => m[1])));
+const workflow = name => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), 'utf8');
+test('kit.yml and kit-mac.yml build every program the kit carries, register-world among them (#6612)', () => {
   assert.ok(PROGRAMS.includes('register-world'));
-  for (const p of PROGRAMS) assert.ok(built.has(p), `kit.yml builds no ${p}`);
+  for (const name of ['kit.yml', 'kit-mac.yml']) {
+    const built = new Set([...workflow(name).matchAll(/^\s*cargo build --release [^\n]*$/gm)]
+      .flatMap(([line]) => [...line.matchAll(/(?:-p|--bin) ([\w-]+)/g)].map(m => m[1])));
+    for (const p of PROGRAMS) assert.ok(built.has(p), `${name} builds no ${p}`);
+  }
+});
+
+test('the Mac programs follow the runs that publish a kit, and none of those has a job on a Mac to wait for (#8641)', () => {
+  const after = /^    workflows: \[(.*)\]$/m.exec(workflow('kit-mac.yml'))[1].split(', ');
+  assert.deepEqual(after, ['kit', 'release', 'release-v2']);
+  for (const name of after) {   // GitHub follows a run by the workflow's `name:`, and says nothing about one there is not
+    const text = workflow(`${name}.yml`);
+    assert.match(text, new RegExp(`^name: ${name}$`, 'm'));
+    assert.doesNotMatch(text, /runs-on:.*macos|uses:.*kit-mac/);
+  }
+  assert.doesNotMatch(workflow('kit-mac.yml'), /runs-on: .*(large|xlarge)/, 'a larger runner is billed');
+});
+
+test('the programs for one more machine are a file of their own, for the kit of these same sources alone (#8641)', async () => {
+  const out = join(dir, 'more'), other = { ...packed.kit, platforms: ['plan9-mips'] }, name = `souls-kit-${version}-${hostPlatform()}`;
+  const { tarball, sha256 } = await packPrograms({ kit: other, bin, out });
+  assert.equal(tarball, join(out, `${name}.tar.gz`));   // the name ready.mjs asks for
+  assert.equal(readFileSync(join(out, `${name}.sha256`), 'utf8'), `${sha256}  ${name}.tar.gz\n`);
+  const r = await check(tarball);
+  assert.equal(r.programs, PROGRAMS.length);
+  assert.ok(Number.isFinite(r.startedInMs));
+  await assert.rejects(packPrograms({ kit: { ...other, sources: { ...other.sources, content: 'c0ffee'.padEnd(40, '0') } }, bin, out }), /built from another content\/ than this checkout's \(c0ffee000000, here /);
+  await assert.rejects(packPrograms({ kit: { ...other, sources: undefined }, bin, out }), /it does not say which/);
+  await assert.rejects(packPrograms({ kit: packed.kit, bin, out }), /has programs for .* itself/);
+  await assert.rejects(packPrograms({ bin, out }), /<protocol>\.<n>/);
+  await assert.rejects(packPrograms({ kit: other, bin: pkg, out }), /worldd is missing/);
+});
+
+test('a file of programs with one missing, or with anything beside them, is refused (#8641)', async () => {
+  const at = join(dir, 'bad'), here = join(at, 'bin', hostPlatform()), file = join(dir, 'bad.tar.gz');
+  mkdirSync(here, { recursive: true });
+  for (const p of PROGRAMS.slice(0, -1)) copyFileSync(join(bin, p), join(here, p));
+  writeFileSync(join(at, 'read-me'), '');
+  assert.equal(spawnSync('tar', ['-czf', file, '-C', at, 'bin', 'read-me']).status, 0);
+  await assert.rejects(check(file), new RegExp(`${PROGRAMS.at(-1)}: missing; read-me: not one of the programs`));
 });
 
 test('the check unpacks the kit, loads the library and starts worldd from it', async () => {
