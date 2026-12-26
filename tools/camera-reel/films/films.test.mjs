@@ -48,17 +48,21 @@ test('the origin of then has only what the world had written by then', (t) => {
   const [g] = readStream(recorded(t, [[1, 2, 6]])), live = new Live(g), at = (halves) => (T0 + halves * HALF) / 1000 + PART_LAG_MS;
   const part = `g/${g.id}/1`;
   assert.equal(live.answer(part, at(2) - 1).status, 404, 'a part is not there before its time');
-  assert.equal(live.owed(at(2)), 1, 'the page has yet to ask for the newest part');
+  assert.equal(live.known(at(2) - 1), T0 + HALF);
+  assert.equal(live.known(at(2)), T0 + 2 * HALF, 'how far a page knows the world by then');
   assert.equal(live.answer(part, at(2)).status, 200);
-  assert.equal(live.owed(at(2)), null);
   assert.equal(live.answer(`${part}.text`, at(2)).status, 200);
   assert.equal(live.answer(`g/${g.id}/baseline`, at(0)).body.compare(g.baseline), 0);
   assert.equal(live.answer(`g/${'0'.repeat(64)}/1`, at(6)).status, 404);
   const p = decode(live.answer('pointer', at(4)).body);
   assert.equal(Number(p.get(1)), 1);
   assert.equal(Number(p.get(4)), T0 + 2 * HALF);
-  assert.ok(Number(p.get(7)) > T0 + 2 * HALF, 'a stretch without parts is said to be still, not late');
-  assert.equal(decode(live.answer('pointer', at(2) + 1).body).get(7) === undefined, false);
+  assert.equal(Number(p.get(7)), T0 + 4 * HALF, 'a stretch without parts is said to be still, not late');
+  assert.equal(live.known(at(4)), T0 + 4 * HALF);
+  assert.equal(live.quiet(at(5)), T0 + 5 * HALF, 'to where the next part begins');
+  assert.equal(live.quiet(at(6) - 1), T0 + 5 * HALF, 'and never past it');
+  assert.equal(live.quiet(at(3) - 1), null);
+  assert.equal(live.quiet(at(4) - 1), T0 + 3 * HALF, 'every half second');
   assert.equal(decode(new Live(g).pointer(at(1))).get(7), undefined, 'the next part follows at once: nothing was still');
 });
 
@@ -112,6 +116,7 @@ test('a pair differs in build and query only, and the second round has the lette
   assert.equal(both({ query: 'x=2', build: { page: 'q' }, recording: { name: 'a copy', stream: 'aa' } }), '');
   assert.match(both({ seed: 2 }), /seed 1 and 2/);
   assert.match(both({ recording: { name: 'r', stream: 'bb' } }), /stream aa and bb/);
+  assert.match(both({ eye: '1,2,3' }), /eye null and 1,2,3|eye undefined and 1,2,3/);
   assert.match(both({ lead: 60, browser: '2' }), /lead 40 and 60; browser 1 and 2/);
   assert.match(unlike({ name: 'x', probe, run }, { name: 'y', probe: { ...probe, seconds: 31 }, run }).join(), /length/);
   for (const coin of [0, 1]) { const [a, b] = rounds(['x', 'y'], coin); assert.deepEqual([a.A, a.B], [b.B, b.A]); }

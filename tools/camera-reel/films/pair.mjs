@@ -23,7 +23,7 @@ import { isMain } from '../../lib/is-main.mjs';
 import { minutesOf, probe, sheets } from './sheets.mjs';
 import { brief } from './reader.mjs';
 
-const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
+const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
 /** So many of a film's pictures must be moments of their own (the first films made: 99.5 % and more). */
 const MOMENTS = 0.98;
 

@@ -15,7 +15,7 @@ node tools/camera-reel/films/reader.mjs check --pair pair
 
 | File | What it does |
 |---|---|
-| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, and the cuts) and `.run.json` (the recording, the build, the query, the seed, the span and lead, light, weather, size, rate, graphics and browser, and what went wrong). It gives up at a deadline and leaves nothing half done. |
+| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, and the cuts) and `.run.json` (the recording, the build, the query, the seed, the span and lead, where the camera stood before, light, weather, size, rate, graphics and browser, and what went wrong). It gives up at a deadline and leaves nothing half done. |
 | `sheets.mjs` | A film as pictures: one every 2 s, a sheet a minute. With `--cuts` also the pictures round each cut of the film's list, for whoever works on the director. |
 | `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. It refuses two films that differ in more than build and query, and a take that is not whole, and says why. |
 | `reader.mjs` | A copy of one round for its reader, the brief, the check of the answers, the verdict (JSON and a paragraph), and the reader's own test. |
@@ -36,11 +36,18 @@ part by part as each was written, and its clock says it is then. It knows nothin
 
 - Nobody is signed in, so no Soul is the viewer's own, and Broadcast does not lean to one.
 - The weather is clear unless `--query weather=...` says otherwise, and the light is `--hour`'s, not the world's.
-- Every part of the stream comes a tenth of a second after its time, never late and never lost. A visitor's connection
-  has delays, and Broadcast then learns of things later than here.
+- Every part of the stream comes a tenth of a second after its time, never late and never lost, and a still world's word
+  every half second. A visitor's connection has delays, and Broadcast then learns of things later than here. The picture stays
+  a fixed time behind the stream, where a visitor's page falls further back on a poor connection.
 - The page draws exactly 30 times a second, however slow the machine is.
-- Broadcast begins 5 s before the film does, and those 5 s are not in it: its first choice is not seen being made.
+- The page's camera stands still at one place (`--eye`, `--at`) until Broadcast begins, 5 s before the film does. Those 5 s
+  are not in the film: its first choice is not seen being made. On a visitor's page Broadcast begins with the page, and its
+  draws are seeded by that moment.
 - The picture is the world alone, without the page's bar, captions or subtitles, and there is no sound.
+
+The same settings give the same shots at the same times, also when the page loads slowly (`--hold`): `playhead` in
+`.run.json` says whether two films showed the same moments. A director may read something new that hangs on the page's own
+past or on the machine's speed, so film one side twice when a director is new. Flames, smoke and leaves still differ.
 
 ## What a recording must have
 

@@ -2,18 +2,21 @@
 // camera-reel/films/film.mjs: a recorded span of a world, filmed by the page's own Broadcast (#10944).
 //
 //   node tools/camera-reel/films/film.mjs --recording <folder> --from <s> --to <s> --out <file.mp4>
-//        [--query director=stories] [--seed 1] [--build <built page>] [--lead 40] [--hour 12:00]
-//        [--size 1280x720] [--fps 30] [--past] [--gpu gl-egl] [--deadline <s>]
+//        [--query director=stories] [--seed 1] [--build <built page>] [--lead 60] [--hour 12:00]
+//        [--size 1280x720] [--fps 30] [--past] [--gpu gl-egl] [--deadline <s>] [--eye <x,y,z>] [--at <x,y,z>] [--hold <s>]
 //
 // --recording  a folder with the world's folder in `world/` and, if there, `cast.json` (`from_us`: where the seconds
 //              count from; without it from the recorded stream's first part).
 // --query      what the page is asked besides: the director under test. It is written into <out>.run.json only, never into
 //              the picture, the film's name or its metadata.
-// --seed       Broadcast's seed. The same seed, span, build and query give the same shots at the same times.
+// --seed       Broadcast's seed, and its planner's (`?camera-seed=`). The same seed, span, build and query give the same shots at the same times.
 // --build      the page's build (`apps/web/dist` of the commit under test; default: this checkout's).
 // --lead       how many seconds before --from the page is opened: it has arrived and settled when the film begins.
 // --past       the page's own replay instead of the live page. Broadcast runs there too, but without what Souls do
 //              together, what is reserved and who speaks (stream.mjs): for a look at that difference, not for a contest.
+// --eye, --at  where the page's camera stands, and looks, until Broadcast takes it. A page left to itself is filmed by a
+//              Broadcast of its own before, seeded by the moment it loaded, and what that one showed last steers the next.
+// --hold       the page is answered so many seconds late: to see that a film does not hang on how fast a page loads.
 // --deadline   when the whole take is given up, nothing kept (default: three minutes, the lead and ten times the span).
 //
 // No server and no port, under a name that cannot exist: the page, the media and the recorded stream are answered
@@ -37,7 +40,7 @@ import { blackFrames } from '../../launch-video/black-frames.mjs';
 import { gpuArgs } from '../take.mjs';
 import { generationFor, Live, readStream } from './stream.mjs';
 
-const SITE = 'https://recorded.invalid', WORLD = 'recorded', TICK_US = 50_000, SETTLE_S = 3, RUN_IN_S = 5;
+const SITE = 'https://recorded.invalid', WORLD = 'recorded', TICK_US = 50_000, SETTLE_S = 3, STEADY_S = 15, RUN_IN_S = 5;
 /** What a page asks its site and its world's door for (who is here, which worlds there are): a recording has neither. */
 export const NO_SITE = /^\/(?:__sim\/worlds(?:\.json|\/[^/]+)|w\/[^/]+\/v1\/world\/(?:visitors|context|seq))$/;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -112,14 +115,15 @@ function coreModels() {
 
 /** Films, or fails within the deadline with nothing left where the film should be. */
 export async function film(o) {
-  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? 40) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`]) rmSync(f, { force: true }); };
+  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? 60) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`]) rmSync(f, { force: true }); };
   mkdirSync(dirname(out), { recursive: true }); drop();
   const work = take({ ...o, out }, open); work.catch(() => { /* after the deadline nobody waits for it */ });
   try { return await within(work, ms, 'the film'); }
   catch (e) { for (const c of open) c.kill?.(); await within(Promise.all(open.map((c) => c.close?.())), 15_000, 'closing the browser').catch(() => { /* the process ends it */ }); drop(); throw e; }
 }
 
-async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = 40, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, log = () => {} }, open) {
+async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = 60, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, log = () => {} }, open) {
+  if (!past && lead < 30) throw Error('--lead is less than 30 s');
   if (!(to > from)) throw Error('--to is before --from');
   recording = resolve(recording); build = resolve(build);
   const [width, height] = size.split('x').map(Number), worldDir = join(recording, 'world'), gens = readStream(worldDir);
@@ -161,6 +165,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
           return await route.fulfill(range && a.status === 200 ? { ...a, status: 206, body: a.body.subarray(0, Number(range[1]) + 1), headers: { ...a.headers, 'content-range': `bytes 0-${range[1]}/${a.body.length}` } } : a);
         }
         const a = answerFile(u.pathname, q.resourceType() === 'document');
+        if (hold && q.resourceType() === 'document') await wait(hold * 1000);
         if (!a) { if (!NO_SITE.test(u.pathname)) missing.add(u.pathname); return await route.fulfill({ status: 404, headers: cors, body: '' }); }
         const body = a.body ?? readFileSync(a.file), worker = /worker[^/]*\.js$/i.test(u.pathname);
         return await route.fulfill({ status: 200, headers: { ...cors, 'cache-control': 'no-store' }, contentType: a.type ?? typeOf(a.file), body: worker ? workerClock(pageMs(), stood === null) + body : body });
@@ -169,12 +174,12 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     await page.clock.install({ time: clock0 });
     await page.addInitScript(PRESERVE);
     await page.addInitScript(SEEDED);
-    const params = new URLSearchParams(query);
+    const params = new URLSearchParams(query), room = lead - RUN_IN_S - STEADY_S - SETTLE_S;
     hour ??= params.get('hour');
-    for (const [k, v] of Object.entries({ track: '/__film/shot.json', dpr: '1', weather: params.get('weather') ?? 'clear', hour })) if (v) params.set(k, v);
+    for (const [k, v] of Object.entries({ track: '/__film/shot.json', dpr: '1', weather: params.get('weather') ?? 'clear', hour, ...(past ? {} : { eye, at }), 'camera-seed': String(seed) })) if (v) params.set(k, v);
     await page.goto(`${SITE}/w/${WORLD}/?${params}`, { waitUntil: 'commit' });
-    const arrived = await page.waitForFunction(worldArrived, null, { polling: 250, timeout: past ? 180_000 : Math.max(5_000, (lead - SETTLE_S) * 1000) }).then(() => (Date.now() - began) / 1000, () => null);
-    if (arrived === null) throw Error(`the page had not arrived ${lead - SETTLE_S} s after it was opened: a longer --lead (missing: ${[...missing].slice(0, 5).join(', ') || 'nothing'}; ${errors[0] ?? 'no error'})`);
+    const arrived = await page.waitForFunction(worldArrived, null, { polling: 250, timeout: past ? 180_000 : Math.max(5_000, room * 1000) }).then(() => (Date.now() - began) / 1000, () => null);
+    if (arrived === null) throw Error(`the page had not arrived ${room} s after it was opened: a longer --lead (missing: ${[...missing].slice(0, 5).join(', ') || 'nothing'}; ${errors[0] ?? 'no error'})`);
     log(`arrived after ${arrived.toFixed(1)} s`);
     // the page's bar takes some of the window: grown until the picture itself has the asked size
     const drawn = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return c && [c.clientWidth, c.clientHeight]; });
@@ -185,19 +190,37 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     const gl = await page.evaluate(() => { const c = document.createElement('canvas').getContext('webgl2'), x = c?.getExtension('WEBGL_debug_renderer_info'); return x ? c.getParameter(x.UNMASKED_RENDERER_WEBGL) : null; });
     // from the run-in on the clock is stepped, whatever the machine did before it. The run-in is not kept: the page's pace
     // settles in it, and Broadcast is at work when the film begins (a range of the past begins on its first picture)
+    // Before it the page is stepped too, its camera still: its playhead goes toward its place by half in 1.4 s, so by then it
+    // is where it would be however the page loaded (live-clock.ts CATCH_S). STEADY_S leaves less than a thousandth.
     const runIn = past ? 0 : RUN_IN_S * fps, stop = past ? Math.round(pageMs()) + 1000 : startMs - RUN_IN_S * 1000, first = stop + runIn * 1000 / fps;
-    if (!past) await wait(Math.max(0, stop - pageMs() - 1000));
-    await page.clock.pauseAt(stop); stood = stop;
+    const steady = past ? 0 : STEADY_S * fps, mark = stop - 500 - steady * 1000 / fps;
+    if (!past) await wait(Math.max(0, mark - pageMs() - 1000));
+    if (!past && pageMs() > mark) throw Error('the page was ready too late to be stepped in: a longer --lead');
+    stood = past ? stop : mark; await page.clock.pauseAt(stood);
     const tell = () => page.evaluate((t) => { (window.__filmClock ??= new BroadcastChannel('film-clock')).postMessage(t); }, stood);
-    /** The part that is due is in the page's hands before the next picture is drawn (2 s at most: then it is late, and said so). */
-    let late = 0;
-    const inHand = async () => { for (let i = 0; live.owed(stood) !== null; i++) { if (i > 400) { late++; return; } await wait(5); } };
+    /** The part that is due is in the page's view of the world, not only asked for, before the next picture is drawn: else it
+     *  is one picture later now and then, and the page's playhead with it (4 s at most: then it is late, and said so).
+     *  A still world's word is waited for too. */
+    let late = 0, had = 0;
+    const inHand = async () => {
+      const due = live.known(stood);
+      for (let i = 0; due !== null && due > had; i++) { had = await page.evaluate(() => window.__soulsV2?.newestTo ?? 0); if (due > had) { if (i > 800) { late++; return; } await wait(5); } }
+    };
     await tell(); if (!past) await inHand();
 
     const names = await page.evaluate(() => Object.fromEntries([...(window.__soulsV2?.souls?.values() ?? [])].map((s) => [s.entityId, s.name])));
     const ff = encoder('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-an', '-map_metadata', '-1', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out]);
     open.push(ff);
+    for (let i = 1; i <= steady; i++) { const next = mark + Math.round(i * 1000 / fps); await page.clock.fastForward(next - stood); stood = next; await tell(); await inHand(); }
+    // (half a second is left for making the film's Broadcast)
     await page.evaluate(() => window.__soulsShot.play());
+    // the shot's own Broadcast is made in the next picture. It begins with no shot before it, and with its planner loaded
+    const mounts = () => page.evaluate(() => (window.__soulsBroadcastLog ?? []).filter((l) => l.ev === 'mount').at(-1)?.t ?? 0), before = await mounts();
+    if (!past) {
+      for (let i = 0; await mounts() === before; i++) { if (i === 9) throw Error('the page made no Broadcast for the film'); stood += 50; await page.clock.fastForward(50); await tell(); await inHand(); }
+      await wait(1000);
+      await page.evaluate(() => { if (window.__soulsRundown) window.__soulsRundown.length = 0; });
+    }
     const n = Math.round(seconds * fps), wall = [], shown = new Set(), t0 = Date.now(), world = [];
     for (let i = -runIn; i < n; i++) {
       const f0 = Date.now(), next = first + Math.round(i * 1000 / fps) + 1;
@@ -217,8 +240,8 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     const covered = list.reduce((n, r) => n + r.t1 - r.t0, 0);
     if (covered < seconds - 1) throw Error(`Broadcast chose the picture for ${covered.toFixed(1)} of ${seconds} s only`);
     wall.sort((a, b) => a - b);
-    const black = blackFrames(out), run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, seed: past ? fromTick : seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
-      pictures: { file: Number(probe.nb_read_frames), rate: probe.avg_frame_rate, moments: shown.size, world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, black: black.black }, ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), parts_late: late, errors, missing: [...missing].slice(0, 40) };
+    const black = blackFrames(out), run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
+      pictures: { file: Number(probe.nb_read_frames), rate: probe.avg_frame_rate, moments: shown.size, playhead: createHash('sha256').update(JSON.stringify(world)).digest('hex').slice(0, 16), world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, black: black.black }, ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), parts_late: late, errors, missing: [...missing].slice(0, 40) };
     writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), shots: list }, null, 1));
     writeFileSync(`${out}.run.json`, JSON.stringify(run, null, 1));
     return { run, list };
@@ -228,6 +251,6 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : d; };
   if (!opt('recording') || !opt('out') || opt('to') === null) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
-  const { run, list } = await film({ recording: opt('recording'), from: Number(opt('from', 0)), to: Number(opt('to')), out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', 40)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) });
+  const { run, list } = await film({ recording: opt('recording'), from: Number(opt('from', 0)), to: Number(opt('to')), out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', 60)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) });
   console.log(JSON.stringify({ out: opt('out'), pictures: run.pictures, ms_a_picture: run.ms_a_picture, filmed_in_s: run.filmed_in_s, parts_late: run.parts_late, shots: list.length, cuts: cutsOf(list), errors: run.errors.length }));
 }

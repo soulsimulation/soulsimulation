@@ -119,7 +119,7 @@ export function paragraph(v) {
   const said = v.keep === 'no difference'
     ? `No difference: the two readers kept ${v.kept_by_round.join(' and ')}${v.turned_with_order ? ', the same letter both times, so the order chose and not the film' : ''}.`
     : `Both readers, who had the films in opposite order, would keep watching "${v.keep}".`;
-  const only = v.looked_at.includes('sheets') ? ' They saw a picture every 2 s and the pictures round each cut, no motion: nothing here says anything about timing.' : '';
+  const only = v.looked_at.includes('sheets') ? ' They saw a picture every 2 s, no motion: nothing here says anything about timing.' : '';
   return `${said} One pair proves nothing: guessers would name a film in half of all pairs. First: ${v.why[0].trim()} Second: ${v.why[1].trim()} Of the film's time they could follow, without explaining text, ${Object.keys(v.films).map((n) => `${share(n)} of "${n}"`).join(', ')}.${only}`;
 }
 

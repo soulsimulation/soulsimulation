@@ -16,6 +16,10 @@ import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 /** How long after its half second a part can be read: a tick of the world and the writing of it. */
 export const PART_LAG_MS = 100;
 const PERIOD_US = 500_000;
+/** A still world says so all the time (view_out PUBLIC_QUIET_EVERY_US), and which of those words a page reads hangs on when it
+ *  was loaded. Here it is given every half second, as parts are, so each film has it at the same moments and its playhead
+ *  never waits for it; and once more where the still stretch ends. And how long the world waits for its last records first. */
+const QUIET_EVERY_US = 500_000, SETTLE_US = 100_000;
 const hex = (b) => Buffer.from(b).toString('hex'), num = (v) => Number(v);
 
 /** Canonical CBOR of `{<small number>: whole number | bytes}`, all a pointer holds. */
@@ -77,16 +81,23 @@ export function generationFor(gens, fromUs, toUs) {
 
 /** One generation as the viewers' origin has it at a wall time (ms; the world's time is the wall's). */
 export class Live {
-  constructor(generation) { this.g = generation; this.asked = new Set(); }
+  constructor(generation) { this.g = generation; }
   /** How many parts are out at `ms`. */
   out(ms) { let n = 0; while (n < this.g.parts.length && this.g.parts[n].to / 1000 + PART_LAG_MS <= ms) n++; return n; }
-  /** The newest part out at `ms` that the page has not asked for, or null. */
-  owed(ms) { const p = this.g.parts[this.out(ms) - 1]; return p && !this.asked.has(p.n) ? p.n : null; }
+  /** Where the newest part out at `ms` ends, world µs, or null: how far a page knows the world by then. */
+  known(ms) { return this.quiet(ms) ?? this.g.parts[this.out(ms) - 1]?.to ?? null; }
+  /** Until when the world has said by `ms` that it stood still, world µs, or null: a stretch in which nothing happened wrote
+   *  no part. */
+  quiet(ms) {
+    const n = this.out(ms), last = this.g.parts[n - 1], next = this.g.parts[n];
+    if (!last || !next || next.from <= last.to) return null;
+    if (ms * 1000 - SETTLE_US >= next.from) return next.from;
+    const words = Math.floor((ms * 1000 - SETTLE_US - last.to) / QUIET_EVERY_US);
+    return words > 0 ? last.to + words * QUIET_EVERY_US : null;
+  }
   pointer(ms) {
-    const n = this.out(ms), last = this.g.parts[n - 1] ?? null, next = this.g.parts[n] ?? null, now = Math.floor(ms) * 1000;
-    // a stretch in which nothing happened wrote no part: the world says it was still up to now
-    const still = last && next && next.from > last.to ? Math.min(now, next.from) : null;
-    return cborMap([[1, last?.n ?? null], [2, PERIOD_US], [3, this.g.headerHash], [4, last?.to ?? null], [5, now], [6, Math.floor(ms)], [7, still !== null && still > last.to ? still : null], [8, Buffer.from(this.g.id, 'hex')]]);
+    const n = this.out(ms), last = this.g.parts[n - 1] ?? null, now = Math.floor(ms) * 1000;
+    return cborMap([[1, last?.n ?? null], [2, PERIOD_US], [3, this.g.headerHash], [4, last?.to ?? null], [5, now], [6, Math.floor(ms)], [7, this.quiet(ms)], [8, Buffer.from(this.g.id, 'hex')]]);
   }
   /** The answer to a path under the stream's folder: `{status, body, headers}`. */
   answer(path, ms) {
@@ -98,7 +109,6 @@ export class Live {
     if (m[2] === 'baseline') { const b = m[3] ? this.g.text : this.g.baseline; return b ? ok(b) : none(); }
     const p = this.g.parts.slice(0, this.out(ms)).find((x) => x.n === Number(m[2]));
     if (!p) return none();
-    if (!m[3]) this.asked.add(p.n);
     return ok(m[3] ? p.text : p.bytes);
   }
 }
