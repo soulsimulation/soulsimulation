@@ -35,7 +35,7 @@ const path = want.map((w, i) => {
   return { eye: drive.eye.map((v, k) => +mix(stand.eye[k], v, u).toFixed(3)), at: drive.at.map((v, k) => +mix(stand.at[k], v, u).toFixed(3)) };
 });
 const N = Math.round(o.span * 4), pieces = [];
-for (let a = 0, n = 1; a < path.length - 8; a += N, n++) { const b = Math.min(path.length - 1, a + N); pieces.push({ name: `w${String(n).padStart(2, '0')}`, from: Math.round(from + a * STEP), to: Math.round(from + b * STEP), path: path.slice(a, b + 1).map((p, i) => ({ at: i * 0.25, position: p.eye, target: p.at, fov: 47 })) }); }
+for (let a = 0, n = 1; a < path.length - 8; a += N, n++) { const b = Math.min(path.length - 1, a + N); pieces.push({ name: `w${String(n).padStart(2, '0')}`, from: Math.round(from + a * STEP), to: Math.round(from + b * STEP), path: path.slice(Math.max(0, a - 2), b + 4).map((p, i) => ({ at: (i - Math.min(2, a)) * 0.25, position: p.eye, target: p.at, fov: 47 })) /* past both ends: a path starts and ends at rest */ }); }
 writeFileSync(out, JSON.stringify(pieces));
 let jump = 0; for (let i = 1; i < path.length; i++) jump = Math.max(jump, Math.hypot(...path[i].eye.map((v, k) => v - path[i - 1].eye[k])) * 4);
 console.log(JSON.stringify({ seconds: Math.round((to - from) / 1e6), spans: pieces.length, fastestCameraMPerS: +jump.toFixed(1), standsShare: +(1 - go.reduce((a, b) => a + b, 0) / go.length).toFixed(2) }));

@@ -22,10 +22,11 @@ try {
   say('the recorded world and its page run');
   for (const p of pieces) {
     const rows = p.track ? evenly(readFileSync(join(REC, p.track), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) : null, c = p.camera ?? {}, T = (p.to - p.from) / 1e6;
-    const where = (t) => { let i = Math.round((t - rows[0][0]) / 50_000); i = Math.max(0, Math.min(rows.length - 1, i)); return rows[i]; };
+    // the place between the two rows around t: the nearer row alone would let the camera's path fall behind and catch up again
+    const where = (t) => { const k = Math.max(0, Math.min(rows.length - 1.001, (t - rows[0][0]) / 50_000)), i = Math.floor(k), u = k - i, a = rows[i], b = rows[i + 1]; return a.map((v, j) => v + (b[j] - v) * u); };
     // the car's place and heading, evened over 1.2 s to each side, so that the camera never jerks
     const even = (t, s = 12) => { let x = 0, y = 0, z = 0, a = 0, b = 0, n = 0; for (let d = -s; d <= s; d++) { const r = where(t + d * 1e5); x += r[1]; z += r[2]; a += Math.sin(r[3]); b += Math.cos(r[3]); y += r[4] ?? 0; n++; } return { x: x / n, y: y / n, z: z / n, yaw: Math.atan2(a, b) }; };
-    const path = p.path ?? []; if (!p.path) for (let at = 0; at <= T + 0.001; at += 0.25) {
+    const path = p.path ?? []; if (!p.path) for (let at = -0.5; at <= T + 0.8; at += 0.25) /* past both ends: a path starts and ends at rest */ {
       if (c.eye) { path.push({ at, position: c.eye, target: c.at, fov: c.fov ?? 45 }); continue; }
       const q = even(p.from + at * 1e6, c.even ?? 14), h = even(p.from + at * 1e6, 25).yaw, f = [Math.sin(h), Math.cos(h)], r = [-f[1], f[0]];
       path.push({ at, position: [q.x - f[0] * c.back + r[0] * (c.side ?? 0), q.y + c.up, q.z - f[1] * c.back + r[1] * (c.side ?? 0)], target: [q.x + f[0] * (c.ahead ?? 4), q.y + 1, q.z + f[1] * (c.ahead ?? 4)], fov: c.fov ?? 46 });
