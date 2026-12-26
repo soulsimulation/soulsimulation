@@ -35,6 +35,7 @@ import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { boardOf, boardWords } from './board-words.ts';
 import { nameOf } from './doing.ts';
+import { isLaid, planksOf } from './laid-planks.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
@@ -46,7 +47,7 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null; roam?: object };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -576,12 +577,14 @@ export class CreatorKinds {
     }
     if (n.origin && !n.origin.includes('/') && !this.oldDefs.has(plain(n.kind))) this.unnamed.add(n.id);
     if (this.due) for (const id of !was || UNDER.some((k) => !sameRecord(was[k], n[k])) ? this.under(n.id) : [n.id]) this.due.add(id);
+    if (this.due && n.parent != null && (isLaid(n) || isLaid(was))) this.due.add(n.parent); // #11070: drawn as its thing's planks
   }
   private drop(id: string): void {
     const n = this.nodes.get(id);
     if (!n) return;
     if (n.origin && !n.origin.includes('/')) this.due = null; // another node may be the same thing: its words went with this one
     if (this.due) for (const c of this.under(id)) this.due.add(c);
+    if (this.due && n.parent != null && isLaid(n)) this.due.add(n.parent);
     const eid = entityId(id);
     if (this.sent.has(eid)) this.loose.set(eid, id);
     this.leave(n.parent, id);
@@ -617,6 +620,9 @@ export class CreatorKinds {
     return { ...state, tint: tintState(n.tint) ?? '' };
   }
 
+  /** #11070: the planks the world laid along a thing's line, where they lie, if it did. */
+  private planksOf(id: string) { for (const c of this.children.get(id) ?? []) { const f = this.nodes.get(c)!; if (isLaid(f)) return planksOf(f, placedOf(this.nodes, c)); } return undefined; }
+
   /** The layer's id of a node: its own origin when the world's scene draws it, else the one this class gives it. */
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
 
@@ -644,6 +650,7 @@ export class CreatorKinds {
   hand(layer: LayerLike | null | undefined, nodes: NodeLike[], removed: string[]): WorldDiff | null {
     const ids = new Set([...nodes.map((n) => n.id), ...removed]), only = new Set<string>();
     for (const id of ids) for (const c of this.under(id)) if (this.nodes.has(c)) only.add(c);
+    for (const n of [...nodes, ...removed.map((id) => this.nodes.get(id))]) if (n?.parent != null && isLaid(n)) only.add(n.parent);
     this.apply(nodes, removed);
     return this.next(layer, 0, undefined, only);
   }
@@ -740,16 +747,18 @@ export class CreatorKinds {
       const eid = entityId(id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
       // imported one is (stream-scene.ts), with no pose of its own; by the world's own roads' def, else the library's
-      const shaped = own || isBody(n) ? undefined : placedDef(n.kind, n), shape = shaped ? shapeOf(shaped, n) : null;
+      // #11070: one that is walked along its line is drawn as the planks the world laid; a creator's own kind by the library's bridge
+      const planks = isBody(n) ? undefined : this.planksOf(id);
+      const shaped = isBody(n) ? undefined : own ? planks && placedDef('way:bridge', n) : placedDef(n.kind, n), shape = shaped ? shapeOf(shaped, n) : null;
       if (shaped && shape) {
-        const ref = old ?? shaped.ref, key = JSON.stringify([ref, shape, tint ?? null]), send = !old && need(shaped);
+        const ref = old ?? shaped.ref, key = JSON.stringify([ref, shape, tint ?? null, planks ?? null]), send = !old && need(shaped);
         live.add(eid);
         const e = m.entities.get(eid);
-        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds(e.state?.tint, tint) && !send) return;
+        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds(e.state?.tint, tint) && holds(obj((e as Json).params)?.planks, planks) && !send) return;
         if (send) defs.push(shaped);
         // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
         const fact = KIND_COVER[plain(n.kind)];
-        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
+        upserts.push({ id: eid, def: ref, in: { parent: 'world' }, shape, ...(planks ? { params: { planks } } : {}), ...(tint !== undefined ? { state: { tint } } : {}), ...(fact ? { cover: fact } : {}) });
         this.sent.set(eid, key);
         return;
       }
