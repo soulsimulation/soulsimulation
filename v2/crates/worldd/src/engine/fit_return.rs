@@ -216,6 +216,7 @@ impl Engine {
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
         let (a, board) = (carry.activity, carry.board);
+        if by.0 % 5_000_000 < 50_000 { eprintln!("worldd: KEEPLIFT {rule} at {}", by.0); }
         self.carries.insert(a, carry);
         self.kept.insert(a, (LIFT_RETURN, None));
         self.no_break_off(a);
