@@ -35,7 +35,9 @@ export function withLoads(facts, loads) {
   return facts;
 }
 
-export async function record({ timetable, file, out, work = null, souls, minutes }) {
+/** One recording. `onBegin({world, page, fromUs})`, if given, is called once as the timetable begins (`page`: the address
+ *  of the world's page) and waited for before anything is stopped; its failure is logged and costs no recording. */
+export async function record({ timetable, file, out, work = null, souls, minutes, onBegin = null }) {
   const p = cut(plan(timetable), { souls, minutes });
   if (!p.scenes.length) throw Error('no scene of this timetable fits that cast and length');
   if (existsSync(join(out, 'cast.json'))) throw Error(`${out} already holds a recording`);
@@ -62,6 +64,7 @@ export async function record({ timetable, file, out, work = null, souls, minutes
     await sleep(35_000);
     const t0 = Date.now(), now = () => (Date.now() - t0) / 1000;
     log(`begins: ${p.scenes.length} scenes, ${p.cast.length} Souls, ${p.length} s`);
+    const beside = onBegin && Promise.resolve().then(() => onBegin({ world, page: world.page, fromUs: t0 * 1000 })).catch((e) => log('onBegin:', String(e?.stack ?? e)));
     const late = p.cast.filter((c) => c.joins).map((c) => sleep(c.joins * 1000 - 4000).then(() => settle(c, 'walk')).catch((e) => log(c.name, e.message)));
     const played = await play({ plan: p, seats, now, log: (m) => log(`${now().toFixed(0)} s`, m) });
     await Promise.all(late);
@@ -73,6 +76,7 @@ export async function record({ timetable, file, out, work = null, souls, minutes
     // a still world writes no minute: two of them wave until the last one is written
     const wave = setInterval(() => { for (const c of p.cast.slice(0, 2)) seats[c.name].cli('act', 'wave', 'for=3s').catch(() => {}); }, 15_000);
     try { await historyCovering({ history: join(dir, 'world/history'), fromUs: toUs - 5e6, toUs, waitS: 180, log }); } finally { clearInterval(wave); }
+    await beside;
     await stop();
     cpSync(dir, join(out, 'world'), { recursive: true });
     log('stopped; reading what happened');
