@@ -5,7 +5,7 @@ import type * as THREE from 'three';
 import type { Baked, Value } from '@souls/generators';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 import type { MaterialLib } from './materials.ts';
-import { atRest } from './at-rest.ts';
+import { alike, atRest, fixed } from './at-rest.ts';
 import { applyLook, buildOnOutline, buildOnOutlineSteps, lookKey } from './vocab-look.ts';
 
 export type MeshCtx = {
@@ -59,16 +59,16 @@ export function meshFor(def: StoredDef): MeshBuilder | undefined {
 }
 /** VOCAB-MECH: every builder gets the catalogue's look conventions (stretch, warp, paint, wear, state roles; vocab-look.ts),
  *  laid on the thing's outline when it has one (#6895).
- *  An instance with a look is never merged into the plain instances' InstancedMesh, but for one whose looks table leaves
- *  it as built: that one is drawn, and merged, as a thing with nothing to move (at-rest.ts, #10998). */
+ *  An instance with a look is never merged into the plain instances' InstancedMesh, but for a kit whose looks
+ *  table draws it as it draws others of its kind: those share theirs, at rest or in the same state (at-rest.ts, #10998). */
 const wrapped = new WeakMap<MeshBuilder, MeshBuilder>();
 function looked(b: MeshBuilder): MeshBuilder {
   if (b.world) return b;
   let w = wrapped.get(b);
   if (!w) {
     const steps = b.buildSteps;
-    w = { ...b, build: (ctx) => { const rest = atRest(ctx); return rest ? b.build(rest) : buildOnOutline((c) => applyLook(b.build(c), c), ctx); },
-      instanceKey: b.instanceKey ? (ctx) => { const rest = atRest(ctx); return rest ? b.instanceKey!(rest) : lookKey(ctx) ? null : b.instanceKey!(ctx); } : undefined,
+    w = { ...b, build: (ctx) => { const rest = atRest(ctx); if (rest) return b.build(rest); const obj = buildOnOutline((c) => applyLook(b.build(c), c), ctx); return alike(ctx) ? fixed(obj) : obj; },
+      instanceKey: b.instanceKey ? (ctx) => { const rest = atRest(ctx), same = rest ? null : alike(ctx); return rest ? b.instanceKey!(rest) : same ? `${b.instanceKey!(ctx)}|${same}` : lookKey(ctx) ? null : b.instanceKey!(ctx); } : undefined,
       // #7047: a builder with steps keeps them, with the same look laid on as `build`
       buildSteps: steps ? (ctx) => buildOnOutlineSteps(function* (c) { return applyLook(yield* steps.call(b, c), c); }, ctx) : undefined };
     wrapped.set(b, w);

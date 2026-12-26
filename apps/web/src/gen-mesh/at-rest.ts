@@ -1,7 +1,8 @@
-// #10998: a thing whose looks table leaves every part as it is built, or hides it, is drawn without its moving parts: one
-// picture, shared by all of its kind (EntityInstancer), as a kind with no table is. A village's stoves that are out,
-// its shut fridges and its full bowls cost the draws of one each. A part that is turned, moved, sized or coloured needs a
-// picture of its own, so a thing in use has one.
+// #10998: things of one kind that a looks table draws alike share one picture (EntityInstancer), as things of a kind with
+// no table do. One whose every part is as built, or hidden, is drawn without its moving parts (`atRest`): a village's
+// stoves that are out, its shut fridges and its full bowls cost the draws of one each. One in use, with a part turned,
+// moved, sized or coloured, is shared by those in the same state (`alike`), for a table with few states.
+import type * as THREE from 'three';
 import { declaredState, isTimed, looks, type LookRow, type Placement } from '../../../../packages/form-rules/src/looks.ts';
 import type { MeshCtx } from './registry.ts';
 import { lookOf, onOutlineOf } from './vocab-look.ts';
@@ -19,26 +20,49 @@ function placed(s: Shape, p: Placement, tint: MeshCtx['tint']): Shape | null | u
   return p.glow_permille === 0 || glow === undefined ? rest : { ...rest, glow };
 }
 
-/** The same thing with nothing left to move, for a kit whose table has every part as built or hidden; null when it is not so. */
-export function atRest(ctx: MeshCtx): MeshCtx | null {
-  const { def, args } = ctx, table = args?.looks_table as LookRow[] | undefined, shapes = args?.shapes as Shape[] | undefined;
-  if (def.make.kind !== 'gen' || def.make.gen !== 'kit/2' || !Array.isArray(table) || !table.length || !Array.isArray(shapes) || ctx.preview) return null;
+/** The most states a number may have for things in each of them to be shared. */
+const FEW = 8;
+/** What the table makes of each part now, for a kit whose picture is still between changes of state; null for any other thing. */
+function still(ctx: MeshCtx): Record<string, Placement> | null {
+  const { def, args } = ctx, table = args?.looks_table as LookRow[] | undefined;
+  if (def.make.kind !== 'gen' || def.make.gen !== 'kit/2' || !Array.isArray(table) || !table.length || !Array.isArray(args.shapes) || ctx.preview || def.tags?.includes('beat')) return null;
   // a move that takes time starts from the thing's own last picture (vocab-look.ts tableRoles), which a shared one is not
-  if (table.some((r) => r.over_us)) return null;
+  if (table.some((r) => r.over_us || ['steam', 'flame', 'grow', 'wilt', 'sound'].includes(r.do))) return null;
   const look = lookOf(ctx);
   if (!look || look.recolour || look.sx !== 1 || look.sy !== 1 || look.sz !== 1 || look.taper || look.bend || look.skew || look.tint || look.vary > 0 || look.condition !== 'new' || onOutlineOf(ctx)) return null;
   const state = declaredState(look.state, (args.looks_units ?? {}) as Record<string, string>);
   if (Object.values(state).some(isTimed)) return null;
-  const parts = looks({ table, state, fields: (def.state ?? {}) as Record<string, { min?: number; max?: number }> });
-  const left: Shape[] = [];
+  return looks({ table, state, fields: (def.state ?? {}) as Record<string, { min?: number; max?: number }> });
+}
+
+/** The same thing with nothing left to move, for a kit whose table has every part as built or hidden; null when it is not so. */
+export function atRest(ctx: MeshCtx): MeshCtx | null {
+  const parts = still(ctx); if (!parts) return null;
+  const shapes = ctx.args.shapes as Shape[], left: Shape[] = [];
+  let seen = '';   // what is left names the picture: two states that leave the same parts share it
   for (const s of shapes) {
     const p = s.role === undefined ? undefined : parts[s.role], now = p ? placed(s, p, ctx.tint) : s;
-    if (now === undefined) return null;
+    if (now === undefined || now?.role !== undefined) return null;
     if (now) left.push(now);
+    if (p) seen += now ? p.glow_permille ?? '+' : '-';
   }
-  if (!left.length || left.some((s) => s.role !== undefined)) return null;
-  const { looks_table: _table, ...rest } = args;
-  // what is left names the picture: two states that leave the same parts share it
-  const seen = shapes.map((s) => (s.role !== undefined && parts[s.role] ? (placed(s, parts[s.role], ctx.tint) ? (parts[s.role].glow_permille ?? '+') : '-') : '')).join('');
-  return { ...ctx, args: { ...rest, shapes: left }, def: { ...def, hash: `${def.hash}|rest:${seen}` } };
+  if (!left.length) return null;
+  const { looks_table: _table, ...rest } = ctx.args;
+  return { ...ctx, args: { ...rest, shapes: left }, def: { ...ctx.def, hash: `${ctx.def.hash}|rest:${seen}` } };
+}
+
+/** The name of the picture a thing in use shares with those in the same state; null when it has one of its own. */
+export function alike(ctx: MeshCtx): string | null {
+  const table = ctx.args?.looks_table as LookRow[] | undefined, parts = still(ctx);
+  if (!parts || table!.some((r) => r.range && r.range[1] - r.range[0] > FEW)) return null;
+  // a part with a role the table does not name may be moved by other hands
+  return (ctx.args.shapes as Shape[]).every((s) => s.role === undefined || parts[s.role]) ? JSON.stringify(parts) : null;
+}
+/** Its parts stay where the table put them: none is anybody's to move any more, so the picture can be shared. */
+export function fixed(obj: THREE.Object3D | null): THREE.Object3D | null {
+  if (!obj) return obj;
+  const hidden: THREE.Object3D[] = [];
+  obj.traverse((o) => { if (!o.visible) hidden.push(o); if (o.userData.role) o.userData = { ...o.userData, role: undefined }; });
+  for (const o of hidden) o.removeFromParent();
+  return obj;
 }
