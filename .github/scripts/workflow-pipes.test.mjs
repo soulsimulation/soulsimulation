@@ -187,8 +187,8 @@ export function outcomes(expression, known) {
 }
 const whole = text => /^\$\{\{((?:(?!\}\}).)*)\}\}$/s.exec(text.trim())?.[1];
 
-/** The names of the events that start a workflow: `on:` is one, a list in either form, or a mapping. */
-const eventsOf = on => (typeof on === 'string' ? on.replace(/[[\]'"]/g, '').split(',') : Array.isArray(on) ? on : Object.keys(on ?? {}))
+/** The names of the events that start a workflow: `on:` is one, a list or a mapping, each on one line or on several. */
+const eventsOf = on => (typeof on === 'string' ? on.match(/\w+/g) ?? [] : Array.isArray(on) ? on : Object.keys(on ?? {}))
   .map(name => String(name).replace(/['"]|\s#.*$/g, '').trim().toLowerCase());
 
 /** The jobs that somebody from outside could start on a machine that is not GitHub's, by a pull request from a fork, an
@@ -266,7 +266,7 @@ test('a job that a change from a fork could start on another machine is named (#
   assert.equal(forksElsewhere(RUNNERS.replace('  pull_request:\n', '  pull_request_target:\n')).length, 8);
   // However the event is written, and for the others that somebody outside can cause.
   const [, jobs] = RUNNERS.split(/(?=^jobs:)/m), named = on => forksElsewhere(on + jobs).length;
-  for (const on of ['on: pull_request\n', 'on: [push, pull_request]\n', 'on:\n  - push\n  - pull_request\n', 'on:\n- "Pull_Request"   # so\n', 'on:\n  PULL_REQUEST:\n']) assert.equal(named(on), 8, on);
+  for (const on of ['on: pull_request\n', 'on: [push, pull_request]\n', 'on: { push: { branches: [a] }, pull_request: { paths: [b] } }\n', 'on:\n  - push\n  - pull_request\n', 'on:\n- "Pull_Request"   # so\n', 'on:\n  PULL_REQUEST:\n']) assert.equal(named(on), 8, on);
   // These have no pull request to ask about, so the question whose it is keeps nobody out.
   for (const on of ['on: issues\n', 'on: [issue_comment]\n', 'on:\n  workflow_run:\n    workflows: [ci]\n']) assert.ok(named(on) >= 8, on);
   const capitals = "on: pull_request\njobs:\n  a:\n    if: github.event_name == 'Pull_Request'\n    runs-on: ours\n";
