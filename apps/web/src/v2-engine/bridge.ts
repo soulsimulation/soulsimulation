@@ -83,6 +83,8 @@ type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeR
  *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
 type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number] };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
+  /** The world's time by its newest word, however far the page has played. */
+  worldTo?: number;
   /** #9657: the world stands by this word, and the page draws on past it (still-time.ts). */
   stands?: true;
   /** N14: the courses' places up to the time a still world is still to (the worker's), since it writes no part; as far past
@@ -334,6 +336,7 @@ export class V2Bridge {
     // second). That is the world's time as surely as a part's end (the v2 page's clock.ts caughtUp), so the chunks it
     // completes are made, and a line said just before the world went still is shown, not held until something moves.
     if (m.t === 'pointer') {
+      this.worldTo = m.p.worldTo ?? this.worldTo;
       if (m.p.asks) { this.view.directAsks = m.p.asks.asked; this.view.earlyAsks = m.p.asks.early; this.view.askFallbacks = m.p.asks.fallbacks; this.view.originLooks = m.p.asks.looks; this.view.lateTurns = m.p.asks.lateTurns; }
       keepPlaces(this.places, m.p.courses);
       this.keepLeaves(m.p.leaves);
@@ -1100,7 +1103,7 @@ export class V2Bridge {
       for (const from of this.stale) if (from > playing && this.built.has(from)) make(from, this.datetime((from + this.chunk) * TICK_US));
       this.stale.clear();
     }
-    if (whole !== this.whole) this.speak(whole);
+    this.speak(whole); // also where the time stands: what was said long before may come after it (source/passed-parts.ts)
     // #9657: what was drawn ahead of a still world holds once the world has said so; after a part it is made again
     for (const from of [...this.assumed]) {
       if (why === 'part' || why === 'state' || from >= end) this.built.delete(from);
@@ -1168,7 +1171,7 @@ export class V2Bridge {
       if (!s.private || this.saidSeen.has(saidKey(s))) continue;
       this.saidSeen.set(saidKey(s), s.at);
       const p = s.private as { conversation: string };
-      const turn = privateTurnOf(s, Math.floor(s.at / TICK_US), Date.now(), who)
+      const turn = privateTurnOf(s, Math.floor(s.at / TICK_US), this.worldTo === null ? Date.now() : Date.now() - Math.max(0, this.worldTo - s.at) / 1000, who)
         ?.filter((m) => m.kind !== 'conversation.talking' || !this.heardSeen.has(turnKey(p.conversation, s.speaker, s.at))); // R3b: its words are shown
       if (turn) this.view.conversations = [...this.view.conversations, ...turn].slice(-300);
     }
@@ -1181,6 +1184,7 @@ export class V2Bridge {
       if (line) this.view.ticker = [...this.view.ticker, line].slice(-40);
     }
   }
+  private worldTo: number | null = null;
   /** Ticker lines shown (node|name|at, with its world time): the last SAID_KEEP_US only, as saidSeen. */
   private readonly tickerSeen = new Map<string, number>();
 

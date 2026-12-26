@@ -63,8 +63,9 @@ const RETAKES = 3;
 const RETAKE_MS = 4000;
 /** How long a page's first picture waits for the parts written since the baseline it opens from. A generation is cut by its
  *  count of parts, so where little happens its baseline can be hours old, with things and kinds the world no longer has:
- *  shown first, the page asks for models that are gone. Not longer: a part that does not come must not hold the picture. */
-const SINCE_MS = 2000;
+ *  shown first, the page asks for models that are gone. It waits while files of the stream go on coming, this long after the
+ *  last one, and never longer than COVER_MS after the baseline: a part that does not come must not hold the picture. */
+const SINCE_MS = 2000, COVER_MS = 6000;
 /** When a part ends (world µs), by its file; Infinity where the file does not say. */
 const endOf = (file: Uint8Array): number => { try { const to = (decode(file) as Map<number, unknown>).get(3); return to === undefined ? Infinity : num(to); } catch { return Infinity; } };
 /** #8808: a baseline's first bytes, which name its format (stream-format.ts). */
@@ -335,7 +336,7 @@ async function run(stream: URL) {
       let lost = false;
       const read = get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => null);
       fetching.set(file, read);
-      void read.then((b) => { if (b) partRead = true; else if (lost && fetching.get(file) === read) fetching.delete(file); });
+      void read.then((b) => { if (b) { partRead = true; cameNow(file); } else if (lost && fetching.get(file) === read) fetching.delete(file); });
     }
     const file = path(p, `${n}${suffix}`);
     const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS);
@@ -398,7 +399,7 @@ async function run(stream: URL) {
         fetching.set(file, read);
       }
       readJoined(new URL(path(p, `${j.from}-${j.to}.${j.kind}`), stream), j, (n, b) => {
-        if (b) partRead = true;
+        if (b) { partRead = true; cameNow(waiting.get(n)!.file); }
         waiting.get(n)!.give(b);
         waiting.delete(n);
       }).catch((e: unknown) => {
@@ -547,7 +548,9 @@ async function run(stream: URL) {
     const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
     // what stays drawn of this page's own creator's newest edit, in the message that would undo it (early-rows.ts)
     const still = told?.(), onTop = still ? { early: still } : {};
-    if (rest) timed = true;
+    // a page's first part may be too short to fill a chunk of its picture, and the next may not come: it is told when this one began
+    if (rest && !timed && known.size) post({ t: 'pointer', p: { ...ptr, quietUntil: rest.from, worldTo: worldTo(ptr) } });
+    if (rest) { timed = true; rest.said = [...passed.take().said ?? [], ...rest.said ?? []]; }
     if (rest) post({ t: 'part', p: { ...rest, ...onTop, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
     else {
       const told = passed.take();
@@ -637,6 +640,7 @@ async function run(stream: URL) {
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
     if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(p, baseline);
+    coverTo ??= performance.now() + COVER_MS;
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
@@ -661,11 +665,21 @@ async function run(stream: URL) {
     if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
     if (known.size) return showAll(nodes);
-    if (p.newest === null) showAll(nodes); else [unshown, dueBy] = [nodes, performance.now() + SINCE_MS];
-    (setTimeout(() => { showBase(); sayTime(); }, SINCE_MS) as unknown as { unref?: () => void }).unref?.();
+    if (p.newest === null) showAll(nodes); else unshown = nodes;
+    cameAt = performance.now();
+    uncover();
   };
-  /** The baseline of a page that has shown nothing yet and waits for the parts since, and until when (SINCE_MS). */
-  let unshown: NodeRec[] | null = null, dueBy = Infinity;
+  /** The baseline of a page that has shown nothing yet and waits for the parts since. */
+  let unshown: NodeRec[] | null = null;
+  /** It waits until none of the stream's files has come for SINCE_MS, each counted once, and never past COVER_MS after the
+   *  baseline. */
+  let coverTo: number | null = null, cameAt = -Infinity;
+  const cameOnce = new Set<string>(), cameNow = (file: string) => { if (unshown && !cameOnce.has(file)) { cameOnce.add(file); cameAt = performance.now(); } };
+  const dueBy = () => Math.min(coverTo ?? Infinity, cameAt + SINCE_MS);
+  const uncover = () => {
+    const left = dueBy() - performance.now();
+    if (left <= 0) { showBase(); if (!timed) sayTime(); } else if (unshown || !timed) (setTimeout(uncover, left) as unknown as { unref?: () => void }).unref?.();
+  };
   /** Its first picture: the copy as far as it is played, or the baseline where no part is, or those played make a state that
    *  is not the claimed one. */
   const showBase = () => {
@@ -684,8 +698,7 @@ async function run(stream: URL) {
    *  once every part before it is played. A page whose next part is missing, late or refused is told the time of the copy
    *  it was given: the end of the last part in it; of a baseline alone, when the first part after it began at the latest. */
   const sayTime = () => {
-    if (timed || !known.size) return;
-    tell(copyTo ?? (ptr.newestTo === null ? ptr.anchorWorld : ptr.newestTo - (ptr.newest! + 1 - Number(player.next())) * ptr.period));
+    if (known.size) tell(copyTo ?? (ptr.newestTo === null ? ptr.anchorWorld : ptr.newestTo - (ptr.newest! + 1 - Number(player.next())) * ptr.period));
   };
   // The whole public copy as one snapshot: what a baseline or a catch-up shows.
   const showAll = (nodes: NodeRec[]) => {
@@ -706,22 +719,25 @@ async function run(stream: URL) {
     let any = false, recent = false, held = false;
     while (Number(player.next()) <= end) {
       const n = Number(player.next());
-      const early = n > last ? null : partFile(p, n, '.text', last).catch(() => null);
+      // Words are asked for beside their parts, before a refused read stops the reading ahead; but those of the few parts
+      // after a joined object's only once the part is known to be old: a recent one needs few
+      const ahead = joins && joinedTo >= 0 ? joinedTo : until > -Infinity ? p.newest! : end, early = n > ahead ? null : partFile(p, n, '.text', ahead).catch(() => null);
       const bytes = await partFile(p, n, '');
       if (!bytes) { held = true; break; }
-      if (n > last && !(endOf(bytes) < until)) { recent = true; fetching.set(path(p, String(n)), Promise.resolve(bytes)); break; }
-      const said = early ?? partFile(p, n, '.text', Math.min(end, n + 7)).catch(() => null);
+      if (n > last && !(endOf(bytes) < until)) { recent = true; fetching.set(path(p, String(n)), Promise.resolve(bytes)); if (early) fetching.set(path(p, `${n}.text`), early); break; }
+      const said = early ?? partFile(p, n, '.text', end).catch(() => null);
       await checkHead(p);
       const played = JSON.parse(apply(n, () => player.playDeferred(bytes)));
       [version, copyTo] = [played.version, played.to];
-      const told = toldIn(bytes);
-      passed.add(unshown ? told : { ...told, said: [] }); // what was said before the page opened is listed, as a part's is
-      addWords(await wordsFile(path(p, `${n}.text`), said, 1));
-      for (const x of told.said) if (!x.private) x.words = words.get(x.ref) ?? null;
+      const { said: lines, ...told } = toldIn(bytes), lack = () => lines.some((x) => !x.private && !words.has(x.ref)), again = n <= shownTo;
+      passed.add(told);
+      addWords(await wordsFile(path(p, `${n}.text`), said, lack() ? WORDS_TRIES : 1));
+      for (const x of lines) if (!x.private) x.words = words.get(x.ref) ?? null;
+      if (!again) passed.add({ said: lines }); // once they have their words, which may be after the first picture: the next copy or part takes them
       any = true;
       playedAt = performance.now();
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
-      if (unshown && performance.now() >= dueBy) { held = true; break; } // parts that are here are played with no pause for the timer
+      if (unshown && performance.now() >= dueBy()) { held = true; break; } // parts that are here are played with no pause for the timer
     }
     if (!any && recent) { showBase(); return true; }
     if (!any || Number(player.next()) <= shownTo) return false;
@@ -730,7 +746,7 @@ async function run(stream: URL) {
     if (unshown && to + 1 === p.newest) return true; // the newest may be as old: playOne sees
     showAll(whole());
     shownTo = to;
-    if (held) sayTime();
+    if (held || timed) sayTime(); // a later copy too: what is in it was said by then
     return true;
   };
   // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
@@ -831,7 +847,7 @@ async function run(stream: URL) {
       coursedTo = ahead!;
     }
     const moved = to === null ? undefined : moving.rows(replica.roamAt, drawn, to); // #10179: a still world's go on too
-    post({ t: 'pointer', p: { ...ptr, quietUntil: upTo === undefined ? quiet : to, ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
+    post({ t: 'pointer', p: { ...ptr, quietUntil: upTo === undefined ? quiet : to, worldTo: worldTo(ptr), ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
   };
   // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
   // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the
@@ -978,6 +994,7 @@ async function run(stream: URL) {
         if (res.ok) b = new Uint8Array(await res.arrayBuffer()); else drop(res);
       } catch (e) { failed = e; no = true; }
       answered = Date.now();
+      if (b) cameNow('pointer');
       while (busy) await new Promise<void>((go) => { waiting = go; });
       reading = false;
       // a part met on the way was refused, and the wait it set stands (#8808: a random one, so that a world's pages do not all

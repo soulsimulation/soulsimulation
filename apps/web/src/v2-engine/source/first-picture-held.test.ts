@@ -1,8 +1,8 @@
 // A page that opens on a world where little happens is given the parts since its baseline as one copy (first-picture.test.ts).
 // Beside what stands where, those parts also tell what time it is in the world, without which the page draws nothing and its
 // card stays, and what a Soul was last said to do. The page's worker runs here on a stand-in replica with the page's own
-// bridge behind it: whatever is missing, late or refused, the page draws within 2.5 s of its first data; and its list of
-// Souls says who is idle, zombie or asleep, however long ago each was said to be.
+// bridge behind it: whatever is missing, late or refused, the page draws within 2.5 s of the last file that came, and
+// within 6 s of its first data; and its list of Souls says who is idle, zombie or asleep, however long ago each was said to be.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -58,8 +58,9 @@ const fileOf = (n: number, p: Part) => encode(new Map<number, unknown>([[1, n], 
 const ten = Array.from({ length: 10 }, (_, i): Part => ({ to: (i + 2) * HOUR / 2 }));
 
 let pages = 0;
-/** Opens a page on `parts` in a world that stands now; `answer` may hold a part's read up, or give another file for it. */
-async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => boolean, answer: (n: number) => Promise<void> | Response | undefined = () => undefined, for_ = 4000) {
+/** Opens a page on `parts` in a world that stands now; `answer` may hold a part's read up, or give another file for it;
+ *  `text` holds up that of its words. */
+async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => boolean, answer: (n: number) => Promise<Response | void> | Response | undefined = () => undefined, for_ = 4000, text: (n: number) => Promise<void> | undefined = () => undefined) {
   const baseline = encode(new Map<number, unknown>([[3, new Map([[1, 100]])], [9, ROWS], [99, ++pages]])), generation = createHash('sha256').update(baseline).digest('hex'), dir = `/a/b/c/d/g/${generation}/`;
   const pointer = () => JSON.stringify({ newest: parts.length - 1, newestTo: parts.at(-1)!.to, period: PERIOD_US, anchorWorld: NOW, anchorWallMs: Date.now(), quietUntil: NOW, header: 'h', baseline: generation, generation });
   const bridge = new V2Bridge({ rulesVersion: 'test/1' } as never), polls: (() => Promise<void>)[] = [], posts: string[] = [];
@@ -71,6 +72,7 @@ async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => b
       if (path === '/a/b/c/d/pointer') return new Response(pointer());
       if (path === '/a/headers/h') return new Response('header');
       if (file === 'baseline') { first ??= performance.now(); return new Response(baseline as BodyInit); }
+      if (file.endsWith('.text')) await text(parseInt(file, 10));
       if (file.endsWith('.text')) return new Response(encode((parts[parseInt(file, 10)]?.said ?? []).map(([ref, words]) => [ref, new TextEncoder().encode(words)])) as BodyInit);
       if (!/^\d+$/.test(file) || Number(file) >= parts.length) return new Response(null, { status: 404 });
       return (await answer(Number(file))) ?? new Response(fileOf(Number(file), parts[Number(file)]!) as BodyInit);
@@ -81,7 +83,7 @@ async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => b
     (g.self as { onmessage: (e: unknown) => void }).onmessage({ data: { stream: 'https://stream.example.invalid/a/b/c/d/' } });
     for (const until = Date.now() + for_; !done(bridge) && Date.now() < until;) { await new Promise((r) => setTimeout(r, 20)); void polls[0]?.(); }
   } finally { Object.assign(g, before); }
-  return { bridge, posts, take: take as number | null, souls: Object.fromEntries([...bridge.view.souls.values()].map((s) => [s.name.replace('Soul ', ''), [s.doing, s.state]])) };
+  return { bridge, posts, take: take as number | null, took: performance.now() - (first ?? 0), /* until `done` */ souls: Object.fromEntries([...bridge.view.souls.values()].map((s) => [s.name.replace('Soul ', ''), [s.doing, s.state]])) };
 }
 const told = (posts: string[]) => posts.filter((t) => t === 'snapshot' || t === 'part');
 const drawn = (b: InstanceType<typeof V2Bridge>) => b.view.takes.chunks.length > 0, toNow = (b: InstanceType<typeof V2Bridge>) => b.view.newestTo === NOW;
@@ -127,8 +129,61 @@ test('a move begun hours ago that goes on is drawn; one whose run has ended, or 
   assert.deepEqual([r.souls[1], r.souls[2], r.souls[3]].map((x) => x![0]), ['dancing', 'standing', 'standing']);
 });
 
+const ref = (k: number): Id => [new Uint8Array(16).fill(k), k], said = (who: number, at: number, k: number) => new Map<number, unknown>([[1, 'souls:said'], [2, new Map<number, unknown>([[1, new Map([[21, ref(k)]])], [2, 10_000], [4, 2e6]])], [3, id(who)], [4, at]]);
+/** `n` parts over six hours, each with a line. */
+const spoken = (n: number) => Array.from({ length: n }, (_, i): Part => { const to = Math.round((i + 1) * 6 * HOUR / n); return { to, events: [said(1 + i % 4, to - 1000, i + 1)], said: [[ref(i + 1), `line ${i}`]] }; });
+const lines = (b: InstanceType<typeof V2Bridge>) => b.view.speech.map((s) => s.text), all = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`), after_ = (ms: number) => () => new Promise<void>((go) => setTimeout(go, ms));
+
 test('what was said in those parts is listed, once each', async () => {
-  const ref = (k: number): Id => [new Uint8Array(16).fill(k), k], said = (who: number, at: number, k: number) => new Map<number, unknown>([[1, 'souls:said'], [2, new Map<number, unknown>([[1, new Map([[21, ref(k)]])], [2, 10_000], [4, 2e6]])], [3, id(who)], [4, at]]);
-  const r = await open([{ to: 2 * HOUR, events: [said(1, 2 * HOUR - 1000, 1)], said: [[ref(1), 'Good morning']] }, { to: 3 * HOUR, events: [said(2, 3 * HOUR - 1000, 2)], said: [[ref(2), 'And to you']] }, { to: 7 * HOUR }], toNow);
-  assert.deepEqual(r.bridge.view.speech.map((s) => s.text), ['Good morning', 'And to you']);
+  const r = await open(spoken(3), toNow);
+  assert.deepEqual(lines(r.bridge), all(3));
+});
+
+test('also what was said in the parts that come after the first picture, and where the words come late', async () => {
+  const listed = (b: InstanceType<typeof V2Bridge>) => toNow(b) && lines(b).length >= 10;
+  assert.deepEqual(lines((await open(spoken(10), listed, (k) => (k === 1 ? late() : undefined), 7000)).bridge), all(10), 'a part is late');
+  assert.deepEqual(lines((await open(spoken(10), listed, undefined, 7000, (k) => (k === 2 ? late() : undefined))).bridge), all(10), 'its words are');
+});
+
+test('and where the world of today never comes: the lines, and the time, of the parts that are in the picture', async () => {
+  const r = await open(spoken(10), (b) => lines(b).length >= 8, (k) => (k === 5 ? late() : k === 9 ? refused(9) : undefined), 7000);
+  assert.deepEqual(lines(r.bridge), all(8), 'the ninth was said in the last moment of that time, and the page plays two seconds behind it');
+  assert.ok(r.bridge.view.newestTo! >= spoken(10)[8]!.to);
+});
+
+test('two Souls talked in private hours ago: the talk is as old as it is', async () => {
+  const talk = new Map<number, unknown>([[1, 'souls:said-privately'], [2, new Map<number, unknown>([[1, id(77)], [3, [id(1), id(2)]]])], [3, id(1)], [4, 3 * HOUR]]);
+  for (const n of [10, 60]) {
+    const parts = spoken(n), r = await open(parts.map((p) => (p.to >= 3 * HOUR && p.to - 6 * HOUR / n < 3 * HOUR ? { ...p, events: [talk] } : p)), toNow);
+    const at = r.bridge.view.conversations.filter((c) => c.kind === 'conversation.talking').map((c) => (Date.now() - (c as unknown as { at: number }).at) / 3600e3);
+    assert.equal(at.length, 1);
+    assert.ok(Math.abs(at[0]! - 5) < 0.01, `${at[0]} h ago, of ${n} parts`);
+  }
+});
+
+test('a slow line: while files go on coming the page waits for the world of today, and shows that first', async () => {
+  const r = await open(spoken(30), toNow, after_(1000), 9000, after_(1000));
+  assert.deepEqual(told(r.posts), ['snapshot', 'part']);
+  assert.ok(r.take! < 5000, `${Math.round(r.take!)} ms`);
+  assert.deepEqual(lines(r.bridge), all(30));
+});
+
+test('but no longer than six seconds from its first data, whatever still comes', async () => {
+  let then: number | null = null;
+  const r = await open(ten.slice(0, 5), (b) => { if (drawn(b)) then ??= b.view.newestTo; return toNow(b); }, (k) => after_(1400 * (k + 1))(), 9500);
+  assert.ok(r.take! > 5500 && r.take! < 6500, `${Math.round(r.take!)} ms`);
+  assert.equal(then, ten[3]!.to, 'the world as far as its parts came');
+  assert.ok(toNow(r.bridge), 'and the rest once it is there');
+});
+
+test('one read of the newest part refused: the others go on being read ahead, and today comes at once after', async () => {
+  let k = 0;
+  const r = await open(spoken(30), toNow, async (n) => { await after_(200)(); return n === 29 && ++k === 1 ? new Response(null, { status: 410 }) : undefined; } , 9000, after_(200));
+  assert.equal(k, 2);
+  assert.ok(toNow(r.bridge) && r.took < 3500, `${Math.round(r.took)} ms`);
+});
+
+test('the first part half a second long, and the next refused: the page draws all the same', async () => {
+  const r = await open([{ to: NOW - PERIOD_US }, { to: NOW }], drawn, (k) => (k === 1 ? new Response(null, { status: 410 }) : undefined));
+  assert.ok(r.take !== null && r.take < 2500, `${r.take}`);
 });
