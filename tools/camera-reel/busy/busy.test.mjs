@@ -247,4 +247,6 @@ test('turning to somebody is not getting up, an act the world broke off is told 
   assert.equal(solo(['sow:@bed-2', 'weed:@bed-2']), false, 'done on another thing');
   assert.equal(solo(['build_sandcastle:@pit'], { who: 'c' }), false, 'broken off is not done');
   assert.equal(solo(['play:@drums']), false, 'what one goes on with needs its time');
+  const mat = happenings([{ at: us(10), t: 'act-began', body: 'e', thing: 'mat' }, { at: us(11), t: 'moves', body: 'e' }, { at: us(12), t: 'act', body: 'e', act: 'yoga', how: 'done', thing: 'mat' }, { at: us(80), t: 'rose', body: 'e' }], { fromUs: 0, toUs: us(100) });
+  assert.deepEqual(mat.filter((h) => h.kind === 'stay').map((h) => [h.what, h.from / 1e6, h.to / 1e6]), [['yoga', 12, 80]], 'on the mat until one gets up');
 });

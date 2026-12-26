@@ -114,8 +114,9 @@ export function hearersOf(line, { where, circles = [] }) {
   return [...heard].filter((b) => b !== speaker).sort();
 }
 
-/** Acts after which a Soul stays where the act put it until it gets up. */
-const STAYS = new Set(['sit', 'ride', 'board', 'play', 'lie', 'sleep', 'sail', 'drive', 'play_white', 'play_black']);
+/** Acts after which a Soul stays where the act put it, and goes on, until it gets up. On a yoga mat too: asked again the
+ *  world says "you are already its yogi". */
+const STAYS = new Set(['sit', 'yoga', 'ride', 'board', 'play', 'lie', 'sleep', 'sail', 'drive', 'play_white', 'play_black']);
 /** How long after a line the next one still belongs to the talk, µs: people at a table let half a minute go by. */
 const TALK_GAP = 45e6;
 
