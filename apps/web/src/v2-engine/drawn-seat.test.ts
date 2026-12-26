@@ -1,9 +1,16 @@
 // #11149: whoever sits down on a thing that is drawn moved of its own accord, and gets up from it, comes into that motion and out
 // of it without a jump, whatever the thing is: a see-saw's plank (a part its looks table turns) and a raft (the thing whole).
 import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { CHARACTER_WIRE } from '../../../../mars/viewer/app/engine-view/character-wire.ts';
+import type { HumanViews } from '../../../../mars/viewer/app/engine-view/humans.ts';
+import { templateFromGltf } from '../../../../mars/viewer/app/engine-view/people.ts';
+import { TakePeople } from '../../../../mars/viewer/app/engine-view/take-replay.ts';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 // @ts-expect-error the look gate is plain JS.
@@ -12,7 +19,7 @@ import { WorldEntityLayer } from '../WorldEntityLayer.ts';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import { V2Bridge } from './bridge.ts';
-import { carryPoint, partMove, rideOf } from './drawn-frame.ts';
+import { bodyMove, carry, carryPoint, partMove, rideOf } from './drawn-frame.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { TICKS, TICK_US } from './takes.ts';
 
@@ -38,10 +45,10 @@ function plankDown() {
 /** A raft that has bobbed up and rolled, whole. */
 const raft = () => layerOf(new THREE.Group(), new THREE.Matrix4().makeRotationZ(.12).setPosition(0, .2, 0));
 
-/** Somebody walks up, does `moves` (s after T0) at the first place, and is where the world has them at each time; what the page
- *  has of them, sampled 60 times a second. `past`: read out of the world's history, in windows as history.ts makes them.
- *  `handLate`: the record that hands the body over comes this much after the contact, s. */
-function sits(layer: WorldEntityLayer, moves: Move[], past = false, handLate = 0) {
+/** Somebody walks up, does `moves` (s after T0) at the first place, and is where the world has them at each time: the page's
+ *  windows of it. `past`: read out of the world's history, in windows as history.ts makes them. `handLate`: the record that hands
+ *  the body over comes this much after the contact, s. */
+function windowsOf(moves: Move[], past = false, handLate = 0) {
   const kind = 'eden:see_saw@1', thing = { ...world, id: 'w.5', kind, parent: 'w.0', origin: 'e_thing' }, stand: V3 = [0, 0, -1_900_000], seat: V3 = [0, 0, -1_600_000];
   const body = (on: boolean, s: number) => ({ ...world, id: 'b.7', kind: 'souls:body@1', soul: 'soul-7', name: 'Ada', at: T0 + s * 1e6, ...(on ? { parent: 'w.5', slot: 1, pos: [0, 0, 0] } : { parent: 'w.0', slot: null, pos: stand }) });
   const b = new V2Bridge({ rulesVersion: 'drawn-seat/1' }, undefined, past ? TICKS : undefined), got = new Map<number, (typeof b.view.takes.chunks)[number]>();
@@ -60,7 +67,11 @@ function sits(layer: WorldEntityLayer, moves: Move[], past = false, handLate = 0
     // a page that is there keeps each window as it was first shown
     for (const c of b.view.takes.chunks) if (past || !got.has(c.fromTick)) got.set(c.fromTick, c);
   }
-  const out: { s: number; off: V3; p: V3 }[] = [];
+  return { got, last };
+}
+/** What the page has of that body, sampled 60 times a second. */
+function sits(layer: WorldEntityLayer, moves: Move[], past = false, handLate = 0) {
+  const { got, last } = windowsOf(moves, past, handLate), out: { s: number; off: V3; p: V3 }[] = [];
   for (let s = 1.2; s < last - 1; s += 1 / 60) {
     const tick = (T0 + s * 1e6) / TICK_US, c = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick); assert.ok(c, `a window at ${s}`);
     const e = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * TICK_US / 1e6).entities[E], p = [...e.p] as V3, r = rideOf(e.state, p, T0 + s * 1e6);
@@ -118,4 +129,48 @@ test('a body in no thing costs nothing, and an old rise does not hide a later ri
   const old = { kind: 'rise', start: 0, contact: 500_000, in: 'x', at: [0, .5, 0], up: .5 };
   assert.equal(rideOf({ seatIn: null, seatMove: old }, [0, 0, 0], 9e6), null);
   assert.deepEqual(rideOf({ seatIn: 'y', seatHeight: .4, seatMove: old }, [1, 0, 2], 9e6), { thing: 'y', at: [1, .4, 2], goes: 1 });
+});
+
+const rigs = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../../../mars/viewer/public/modular/environment/', import.meta.url));
+async function template(name: 'casual' | 'woman', height: number) {
+  const read = async (file: string) => { const b = await readFile(rigs + '/' + file), l = new GLTFLoader(); l.register(() => ({ name: 'drawn-seat-material', loadMaterial: async () => new THREE.MeshStandardMaterial() })); return l.parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
+  const wire = CHARACTER_WIRE[name], mesh = await read(wire.mesh); mesh.animations = (await read(wire.clips)).animations; mesh.scene.userData.humanoid = { look: { height } };
+  return templateFromGltf(name, mesh);
+}
+test('on a low end the feet stay on the ground, from sitting down to getting up, and knees and hips are where they were', async () => {
+  for (const [name, height] of [['casual', 1.75], ['casual', 2], ['woman', 1.45]] as const) {
+    const layer = plankDown(), chunks = [...windowsOf([{ name: 'souls:sit', start: 2, contact: 2.6 }, { name: 'souls:rise', start: 4, contact: 4.5 }]).got.values()].sort((a, b) => a.fromTick - b.fromTick);
+    const people = new TakePeople(chunks[0].take as unknown as Take), points: [THREE.SkinnedMesh, number[]][][] = [[], []], who = `${name}, ${height} m`;
+    const views = (people as unknown as { humans: HumanViews }).humans, setFrame = views.setFrame.bind(views); views.setFrame = (f, ...more) => setFrame(f.map(({ bodyModel: _, ...b }) => b as never), ...more); // each rig in turn, whatever look the id picks
+    people.setTemplates([await template(name, height)]);
+    /** The body as drawn at `s`, its feet on the ground or (`sunk`) taken along with the rest of it. */
+    const draw = (s: number, sunk: boolean) => {
+      const tick = (T0 + s * 1e6) / TICK_US, c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
+      people.setTake(c.take as unknown as Take); people.setWaterHistory(chunks.map((x) => x.take as unknown as Take));
+      const e = people.show((tick - c.fromTick) * TICK_US / 1e6, s).entities[E], h = people.bodyObject(E)!, r = rideOf(e.state, e.p, T0 + s * 1e6), drawn = r && layer.drawnMoveAt(r.thing, r.at);
+      if (r && drawn) carry(h, sunk ? partMove(drawn, r.at, r.goes) : bodyMove(drawn, r, layer.drawnMoveOf(r.thing), layer.lightObject(r.thing)!.position.y));
+      h.updateMatrixWorld(true);
+      if (!points[0].length) h.traverse((o) => { const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh || m.userData.bodyDraw) return; const { skinIndex: at, skinWeight: w } = m.geometry.attributes;
+        ['FootL', 'FootR'].forEach((n, side) => { const bone = m.skeleton.bones.findIndex((b) => b.name === n), own: number[] = []; for (let i = 0; i < at.count; i++) if ([0, 1, 2, 3].some((j) => at.getComponent(i, j) === bone && w.getComponent(i, j) > .5)) own.push(i); if (own.length) points[side].push([m, own]); }); });
+      const p = new THREE.Vector3(), at = (n: string) => h.getObjectByName(n)!.getWorldPosition(new THREE.Vector3());
+      return { soles: points.map((l) => Math.min(...l.flatMap(([m, own]) => own.map((i) => m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld).y)))), joints: ['Hips', 'Head', 'LowerLegL', 'LowerLegR'].map(at), feet: ['FootL', 'FootR'].map(at) };
+    };
+    let deep = 0, was: THREE.Vector3[] | null = null, step = 0;
+    for (let s = 2.05; s < 5.2; s += 1 / 60) {
+      const old = draw(s, true), now = draw(s, false), sits = s > 2.6 && s < 4;
+      deep = Math.max(deep, -Math.min(...old.soles));
+      assert.ok(Math.min(...now.soles) > -.005, `${who}, ${s.toFixed(2)} s: a sole ${(-Math.min(...now.soles) * 1000).toFixed(0)} mm under the ground`);
+      if (sits) { assert.ok(Math.max(...now.soles) < .01, `${who}, ${s.toFixed(2)} s: on the ground`); now.joints.forEach((x, i) => assert.ok(x.distanceTo(old.joints[i]) < .005, `${who}, ${s.toFixed(2)} s: joint ${i} moved`)); }
+      if (was) step = Math.max(step, ...now.feet.map((x, i) => x.distanceTo(was![i]))); was = now.feet;
+    }
+    assert.ok(deep > .1, `${who}: with the rest of the body they went ${(deep * 1000).toFixed(0)} mm under it`);
+    assert.ok(step < .1, `${who}: a foot moves ${(step * 1000).toFixed(0)} mm between two pictures`);
+  }
+});
+
+test('feet keep to the ground only where one part of a thing carries the seat, and never where the seat itself is under it', () => {
+  const down = new THREE.Matrix4().makeTranslation(0, -.3, 0), ride = { at: [0, .5, 0], goes: 1 };
+  assert.equal(bodyMove(down, ride, null, 0).floor, 0); assert.equal(bodyMove(down, ride, down, 0).floor, undefined, 'a boat takes its floor along');
+  assert.equal(bodyMove(down, ride, null, .25).floor, undefined, 'a cabin gone down past its thing\'s foot'); assert.equal(bodyMove(down, ride, null, undefined).floor, undefined);
+  assert.ok(Math.abs(bodyMove(down, { ...ride, goes: .5 }, null, 0).elements[13] + .15) < 1e-9);
 });
