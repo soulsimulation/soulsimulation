@@ -11,6 +11,7 @@
 //
 //   node tools/camera-reel/replay/recording.mjs --history <folder or address> --from <ISO time or world s> --minutes 10
 //        [--pkg <replica package>] [--bodies <bodies.json>] [--quiet: says only `done` or `failed`] --out <file>
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -193,10 +194,21 @@ export function solid(r, what = 'the recording') {
   if (Object.keys(has).some((k) => has[k] !== r.stands[k])) throw new Error(`${what} has ${say(has)}, and was made with ${say(r.stands)}`);
   return r;
 }
+const STANDS = ['solids', 'ways', 'doorways', 'bounds', 'tileSize', 'tiles', 'farBox'];
+/** The sum of what stands and where, at the start and part by part: each thing with its place, turn and all that `standing` reads, what it is in or on (it stands where that stands), and what is gone. */
+export function standsSum(r) {
+  const h = createHash('sha256'), plain = (_, v) => v instanceof Uint8Array ? Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') : typeof v === 'bigint' ? Number(v) : v;
+  const all = [r.first, ...r.parts].flatMap((p) => p.nodes), up = new Map(), counts = new Set(); for (const n of all) up.set(n.id, (up.get(n.id) ?? new Set()).add(n.parent));
+  const add = (id) => { if (!id || counts.has(id)) return; counts.add(id); for (const p of up.get(id) ?? []) add(p); }; for (const n of all) if (STANDS.some((k) => n[k] !== undefined)) add(n.id);
+  const put = (at, { nodes, removed = [] }) => { const l = nodes.filter((n) => counts.has(n.id)); if (l.length || removed.length) h.update(JSON.stringify([at, l.map((n) => [n.id, n.parent, n.slot, n.pos, n.rot, n.slots, ...STANDS.map((k) => n[k] ?? null)]).sort((a, b) => a[0] < b[0] ? -1 : 1), [...removed].sort()], plain)); };
+  put('start', r.first); for (const p of r.parts) put(p.to ?? null, p);
+  return h.digest('hex').slice(0, 16);
+}
 /** Refuses to set beside each other two recordings that are not of the same time with the same things standing (a director from another checkout may bring its own). */
 export function sameWorld(a, b, what) {
   if (a.fromUs !== b.fromUs || a.toUs !== b.toUs) throw new Error(`${what}: its recording is of another time than the contest's`);
   if (JSON.stringify(a.stands) !== JSON.stringify(b.stands)) throw new Error(`${what}: in its recording stand other things than in the contest's (${JSON.stringify(b.stands)}, not ${JSON.stringify(a.stands)})`);
+  if (standsSum(a) !== standsSum(b)) throw new Error(`${what}: as many things stand in its recording as in the contest's, but not the same ones in the same places and sizes`);
 }
 export const save = (file, r) => writeFileSync(file, gzipSync(serialize(r), { level: 1 }));
 export function load(file) { const r = deserialize(gunzipSync(readFileSync(file))); if (r.format === 'broadcast-recording/1') throw new Error(`${file} has no solids, so no wall would stand in the camera's way: make it anew from the world's history (recording.mjs)`); if (r.format !== FORMAT) throw new Error(`${file} is not a ${FORMAT}`); solid(r, file); return r; }

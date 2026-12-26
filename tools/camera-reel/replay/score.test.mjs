@@ -13,7 +13,7 @@ import { Lens } from './box.mjs';
 import { stripTypeScriptTypes } from 'node:module';
 import { wayRows } from '../../../apps/web/src/v2-engine/source/source.ts';
 import { nativeId } from '../../../apps/web/src/v2-engine/source/carry-fields.ts';
-import { FORMAT, load, sameWorld, save, solid, standing, standsIn } from './recording.mjs';
+import { FORMAT, load, sameWorld, save, solid, standing, standsIn, standsSum } from './recording.mjs';
 
 const item = (what, who, since, end, more = {}) => ({ what, name: null, who: new Set(who), target: null, since, begun: what === 'walk' ? null : since, end, ended: true, lines: [], ...more });
 const line = (who, at, end) => item('line', [who], at, end);
@@ -276,14 +276,17 @@ test('what stands in the way is kept, and a recording without it is refused', ()
   const o = standing(f); assert.deepEqual([o.solids, o.doorways, o.tileSize, o.tiles[0].slice(0, 2), 'ways' in o, 'bounds' in o], [[[1000, 0, 500, 100, 90000, 0, 2600]], [[0, 0, 90000, 900, 2000]], 32000, [0, -1], false, false]);
   assert.deepEqual([standing(new Map()), standing(new Map([[20, 'eden:extent']]))], [{}, { bounds: true }]);
   const wall = { id: 'b', ...o }, rec = (n, more = {}) => { const x = { format: FORMAT, fromUs: 0, toUs: 9, first: { nodes: [{ id: 'a' }, n] }, parts: [{ nodes: [{ id: 'c', solids: [[1]] }] }], ...more }; return { ...x, stands: more.stands ?? standsIn(x) }; };
+  const on = (pos) => rec({ ...wall, parent: 'a' }, { first: { nodes: [{ id: 'a', pos }, { ...wall, parent: 'a' }] } }); assert.notEqual(standsSum(on([0, 0, 0])), standsSum(on([1, 0, 0])), 'a wall in a house that stands elsewhere stands elsewhere');
   assert.deepEqual(standsIn(rec(wall)), { solids: 2, doorways: 1, ground: 1 }); assert.doesNotThrow(() => solid(rec(wall)));
   assert.throws(() => solid(rec({ id: 'b', solids: [] }, { parts: [] }), 'x.rec'), /x\.rec: none of its 2 things has solids/); assert.throws(() => solid({ ...rec(wall), stands: undefined }), /does not say how much stood/);
   for (const k of ['solids', 'doorways', 'ground']) assert.throws(() => solid(rec(wall, { stands: { solids: 2, doorways: 1, ground: 1, [k]: 7 } })), /was made with .*7/, k);
   const dir = mkdtempSync(join(tmpdir(), 'rec-')), put = (name, r) => { save(join(dir, name), r); return join(dir, name); }, main = put('main', rec(wall)), main_ = load(main);
   assert.throws(() => load(put('r', { format: 'broadcast-recording/1' })), /no wall would stand/);
   // a director from another checkout with a recording of its own: none is held beside the others but one of the same time with the same walls
-  const beside = (own) => everyRecording(new Map([['today', { rec: main }], ['next', { rec: own }]]), main_, main, { load, sameWorld }); beside(main); beside(put('same', rec(wall)));
-  for (const [r, why] of [[{ format: 'broadcast-recording/1' }, /recording of next can't stand .*no wall/], [rec({ id: 'b' }, { parts: [] }), /recording of next .*none of its 2/], [rec({ id: 'b' }), /next: .*other things/], [rec(wall, { fromUs: 5 }), /next: .*another time/]]) assert.throws(() => beside(put('other', r)), why);
+  const beside = (own) => everyRecording(new Map([['today', { rec: main }], ['next', { rec: own }]]), main_, main, { load, sameWorld }); beside(main); beside(put('same', rec(wall))); assert.equal(standsSum(rec(wall)), standsSum(rec({ name: 'not a wall', ...Object.fromEntries(Object.entries(wall).reverse()) })));
+  for (const [r, why] of [[{ format: 'broadcast-recording/1' }, /recording of next can't stand .*no wall/], [rec({ id: 'b' }, { parts: [] }), /recording of next .*none of its 2/], [rec({ id: 'b' }), /next: .*other things/], [rec(wall, { fromUs: 5 }), /next: .*another time/],
+    // (as many things, but every box 2 mm wide; a box fewer; moved; turned; below something else; another ground; the same told later)
+    ...[{ solids: o.solids.map(([x, z, , , ...more]) => [x, z, 1, 1, ...more]) }, { solids: [...o.solids, ...o.solids] }, { pos: [1, 0, 0] }, { rot: [0, 1, 0, 0] }, { parent: 'a' }, { doorways: [[0, 0, 90000, 901, 2000]] }, { tiles: [[0, -1, new Uint8Array(16).fill(1), new Uint8Array(4)]] }, { ways: [['x']] }, { bounds: true }].map((x) => [rec({ ...wall, ...x }), /next: as many things .*not the same/]), [rec(wall, { parts: [{ nodes: [{ id: 'c', solids: [[2]] }] }] }), /next: as many/]]) assert.throws(() => beside(put('other', r)), why);
 });
 test('what stands is read as the live page reads it', () => {
   // (the live reader's own lines, taken out of its file: a second copy of them is held to the first here)

@@ -70,7 +70,7 @@ Beside every result stand each director's commit, query and code: the sum of the
 
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, doorways, stairs, floors and ground, as the live page has them. (Of other things the live page knows, a recording has
-  not the names of places nor the seats of rides.) A recording without solids is refused, or with fewer than it was made with, be it the contest's or one a director brings along; and so is one of the
+  not the names of places nor the seats of rides.) A recording without solids is refused, or with fewer than it was made with; and one a director brings along unless the very same walls stand in it, in the same places, as in the contest's; and so is one of the
   first kind (`broadcast-recording/1`), which had none: no wall stood in the camera's way there. But nothing is drawn: a shot blocked by scenery, an empty
   frame or a found view is not noticed, and the page would leave some shots that the box keeps.
 - **Walls in the picture, backs and empty pictures.** The planner goes round a wall, but no line of the table sees one, so clips of any winner have to be watched.
