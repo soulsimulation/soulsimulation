@@ -881,15 +881,25 @@ export class WorldEntityLayer {
       if (d.glides?.length) this.gliding = new Set(d.glides.flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
       const upserted = new Set(d.diff.upserts.map(e => e.id));
       try {
-        try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
+        try { for (const e of d.diff.upserts) this.tryDraw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
         // children ride with a moved parent: refresh their targets without easing
-        for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, this.gliding.has(cid)); }
+        for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.tryDraw(c, this.gliding.has(cid)); }
       } finally { this.gliding = this.fromHand = NONE; }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
-      if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.draw(e, false, true); }
+      if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.tryDraw(e, false, true); }
     }
   }
+  /** #11023: the things of a diff whose drawing failed, by how often, and when each is tried again. */
+  private readonly undrawn = new Map<string, { n: number; at: number }>();
+  /** One thing of a diff: if it cannot be drawn the others still are, and it is tried again a few times. */
+  private tryDraw(e: Entity, ease: boolean, force = false, existingParent = false) {
+    try { this.draw(e, ease, force, existingParent); this.undrawn.delete(e.id); } catch (error) {
+      this.stats.lastError = `${e.id}: ${String(error)}`; const n = (this.undrawn.get(e.id)?.n ?? 0) + 1;
+      this.undrawn.set(e.id, { n, at: n < 5 ? this.now + 500 * 2 ** (n - 1) : Infinity });
+    }
+  }
+  private drawAgain() { for (const [id, u] of this.undrawn) { const e = this.model?.entities.get(id); if (!e) this.undrawn.delete(id); else if (this.now >= u.at) this.tryDraw(e, false, true); } }
 
   /** E-life B7: god things that follow a native engine entity of the same name (a god balloon flying as its native ride,
    *  server god/rides.ts): world position from the recording, or none (back at its own pose). */
@@ -1100,14 +1110,15 @@ export class WorldEntityLayer {
   }
   /** Draw the god thing named `name` where its native twin is (`p`: the recorded engine position), or at its own pose (null).
    *  A thing moored aloft keeps its own height above the ground (drawn y = recorded y + its lift); one standing on the ground
-   *  (lift < 0.5 m) draws at the recorded y, so the cabin floor is where Core stands the riders. */
+   *  (lift < 0.5 m) draws at the recorded y, so the cabin floor is where Core stands the riders. A driven thing always does:
+   *  what is under a boat is the bed of its water (#10758). */
   poseOverride(name: string, p: readonly [number, number, number] | null, yaw?: number) {
     const e = this.entityNamed(name);
     if (!e) return;
     if (!p) { this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
     const d = this.drawn.get(e.id); if (!d) return;
     const g = this.groundAt(d.to.p.x, d.to.p.z) ?? 0;
-    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
+    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 || drivenThings().has(e.id) ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
     if (yaw === undefined) this.overrideYaw.delete(e.id); else this.overrideYaw.set(e.id, yaw);
   }
 
@@ -1140,6 +1151,7 @@ export class WorldEntityLayer {
     this.now = nowMs;
     if (!this.active) return;
     this.sites.update(nowMs);
+    if (this.undrawn.size) this.drawAgain();
     if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
     if (this.ring && !this.building) this.streamStep();   // PERF-STREAM
     const moving = !this.immutable && arrivalOver();
@@ -1216,7 +1228,7 @@ export class WorldEntityLayer {
       }
       d.obj.visible = shown;
       if (d.removing && t >= 1) { this.motionInstancer.untrack(d.obj); this.thingsGroup.remove(d.obj); disposeObject(d.obj); this.releaseGeometry(d.obj); this.drawn.delete(id); this.left(id); continue; }
-      if (t >= 1 && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !ride && !inHand) d.settled = true;
+      if (t >= 1 && (!d.motion || (this.freezeSettled && d.motion.glowOnly)) && !d.removing && !ride && !inHand && !d.opening) d.settled = true;   // #11023: a door still swinging is not at rest: frozen now, it was drawn as good as shut from then on
       else if (t >= 1 && !d.removing && !ride && !inHand && this.lain.get(id)?.t0 !== d.t0) this.lies(id, d);   // it keeps moving about its place: told once, when it has come there
       // P1: a hidden thing (a storey its building hides, or far furniture on a phone) is not animated: nobody sees it
       // P7b: things stay at their stored pose under the arrival card (the creatures' first route search was ~0.09 s of a 4x
