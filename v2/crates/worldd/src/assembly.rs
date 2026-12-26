@@ -852,19 +852,6 @@ fn goes_into<T>(
     stand.find(into).map(|c| c.body)
 }
 
-/// [`WAY_BLOCKED`] by the body of `carrier`, one of those who carry the part.
-fn into_carrier(carrier: Id) -> Refusal {
-    let who = show(carrier);
-    way_blocked(
-        None,
-        format!(
-            "would go into the body of {who}, who carries it; next: carry it nearer to the line of its place, then put it \
-             again"
-        ),
-    )
-    .refusal
-}
-
 /// Whether turning the node from `a` to `b` moves hold `grip` (the node's frame) up or down by more than
 /// [`WALK_LEAST`]: the set-in tilts the part, it does not only bring it to another height.
 fn tilted(grip: Vec3, a: Quat, b: Quat) -> R<bool> {
@@ -5541,18 +5528,6 @@ impl Assembly {
             },
             (straight, _) => straight,
         };
-        // #9142: who of its carriers a part that does not stand would go into on the straight way, clear or a last resort,
-        // standing where it goes. It is fed then (below), straight up first and then level, where that goes into nobody.
-        let lies = feed.filter(|_| bay && !s.stands(pk.as_str()));
-        let through = |w: &[Walk]| {
-            let walkers: Vec<Id> = w.iter().map(|w| w.body).collect();
-            goes_into(&rest, &walkers, &[from, end], lies?)
-        };
-        let in_carrier = match &straight {
-            Ok(w) if planned.is_none() => through(w),
-            _ => None,
-        };
-        let straight = in_carrier.map_or(straight, |c| Err(into_carrier(c)));
         // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
         // (judged where its carriers stand: a feed walks nobody to a place first).
         // #8717: a thing at rest that the part would meet at its place itself, whichever way it is brought there: it
@@ -5661,23 +5636,12 @@ impl Assembly {
         };
         let mut feeding = None;
         let mut unfed = None;
-        let mut walks = match (straight, feed.filter(|_| rests || in_carrier.is_some())) {
+        let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
             (Err(mut r), Some(feed)) => {
-                let fed = fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed);
-                let fed = fed.and_then(|f| {
-                    let mut track = vec![from];
-                    track.extend(f.before.iter().map(|b| b.0).chain([f.via, end]));
-                    let moves = f.walks.iter().chain(f.asides.iter().map(|a| &a.0));
-                    let moves: Vec<Id> = moves.map(|w| w.body).collect();
-                    let into = in_carrier.and_then(|_| goes_into(carriers, &moves, &track, feed));
-                    into.map_or(Ok(f), |c| Err(into_carrier(c)))
-                });
-                match fed {
+                match fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed) {
                     Ok(f) => {
-                        // It takes no last resort: this way is clear.
-                        unclear = None;
-                        let f = match end.0.y < from.0.y && in_carrier.is_none() {
+                        let f = match end.0.y < from.0.y {
                             true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
                             false => f,
                         };
@@ -5685,9 +5649,14 @@ impl Assembly {
                         feeding = Some(f);
                         w
                     }
+                    // #9142: straight is no last resort where the part would go through one of its carriers, who stands
+                    // there: the crew is sent to another place, as with no way at all.
                     Err(_)
                         if !way_refuses()
-                            && unswept.as_ref().is_some_and(|w| through(w).is_none()) =>
+                            && unswept.as_ref().is_some_and(|w| {
+                                let walkers: Vec<Id> = w.iter().map(|w| w.body).collect();
+                                goes_into(&rest, &walkers, &[from, end], feed).is_none()
+                            }) =>
                     {
                         unclear = Some(r);
                         unswept.take().unwrap_or_default()
