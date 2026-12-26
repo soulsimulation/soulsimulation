@@ -1691,8 +1691,9 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   to each other, for one hand, `"point"` in place of its numbers: `"hands": [null, "point"]`. The step names the point, as
   for a common move: `{"step": "move", "move": "ring_wide", "at": "rim"}`; one that names none is refused, and so is a role.
   The first such key is the contact, at the end of `start_up_us`; the hand comes to it from the key before, rests on the
-  point until the last such key and goes on to the key after. `effector` is `hand`, without `loop`. The world measures from
-  the body to the point with `reach_mm` and refuses `out-of-reach`, as for a common move. Only a point of the kind's own
+  point until the last such key and goes on to the key after. `effector` is `hand`, without `loop`. As for a
+  common move, the Soul first walks up to the thing, and a point it then does not reach within `reach_mm` is refused
+  `out-of-reach`. Only a point of the kind's own
   thing: another kind cannot use such a movement by its full name.
 - **What it draws, it claims:** `manipulator` for a hand, `gaze` for `look_mrad`, `locomotion` for the lean, the hop, the
   side lean and the feet, all three for a clip. One hand drawn is made with that hand when it holds nothing, else with

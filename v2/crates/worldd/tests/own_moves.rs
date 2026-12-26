@@ -347,9 +347,10 @@ fn to_the_point(there: u32) -> String {
 }
 
 /// #11060: a creator's movement whose hand goes to a point of the thing, of two kinds that have nothing in common but the
-/// key: a bell with its rim before the chest and a stone with a mark above the shoulder.
+/// key: a bell with its rim before the chest and a stone with a mark above the shoulder. The Soul walks up to each, as for a
+/// common move. A lamp whose point no arm reaches is refused, and nobody moves a hand.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_from_too_far_not_at_all() {
+async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_beyond_reach_not_at_all() {
     let (w, socket, process, scope, mut god) = opened("ownpt", 1).await;
     let table = |there: u32| format!(r#"{{"ring_wide":{}}}"#, to_the_point(there));
     let at = |p: &str| format!(r#"{{"step":"move","move":"ring_wide","at":"{p}"}}"#);
@@ -357,7 +358,7 @@ async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_from_too_
         board(kind, &table(there), step)
             .replacen("knob", point, 1)
             .replacen("[0,900,0]", &format!("[0,{up},0]"), 1)
-            .replacen("[300,900,300]", "[300,1800,300]", 1)
+            .replacen("[300,900,300]", &format!("[300,{},300]", up + 250), 1)
     };
     god.refused(
         &w,
@@ -390,11 +391,9 @@ async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_from_too_
         let before = told(&w, body).len();
         let got = does(&mut h, "mine:greet", thing);
         println!("{kind} from two metres: {got:?}");
-        refused_as(&got, "out-of-reach", kind);
-        assert_eq!(told(&w, body).len(), before, "{kind}: nothing moves");
-        walked(&mut h, &w, x - 400_000);
-        let got = does(&mut h, "mine:greet", thing);
         assert_eq!(got.kind, 1, "{kind}: {got:?}");
+        let gone = body_at(&w, body).x - (x - 2 * M);
+        assert!(gone > 500_000, "{kind}: it walked up to it, {gone} um");
         let now = told(&w, body);
         println!("{kind}: {:?}", &now[before..]);
         let [Value::Map(r)] = &now[before..] else {
@@ -403,6 +402,14 @@ async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_from_too_
         assert_eq!(text(&r[&2]), format!("{full}/ring_wide"));
         assert_eq!(text(&r[&6]), point, "the point its step names");
     }
+    let lamp = tall("mine:lamp", "bulb", 3400, 400, &at("bulb"));
+    let full = god.defines(&w, &lamp).await;
+    let thing = god.places(&w, &full, 12 * M).await;
+    let before = told(&w, body).len();
+    let got = does(&mut h, "mine:greet", thing);
+    println!("a point 3.4 m up: {got:?}");
+    refused_as(&got, "out-of-reach", "mine:lamp");
+    assert_eq!(told(&w, body).len(), before, "no hand moves");
     drop(process);
 }
 
