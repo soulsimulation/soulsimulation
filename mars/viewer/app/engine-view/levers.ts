@@ -8,11 +8,13 @@
 // stopped: a replay, a seek and a page opened late draw the same stroke at the same moment. While the thing stands, the levers
 // lie as they are built and the hands are free.
 
+import type { Round } from './round-thing.ts';
+
 type P3 = readonly [number, number, number];
 type Pair<T> = readonly [T, T];
 /** The two levers of a thing, as built, in its own frame (m, its front +z): each its pivot and its hand's point; and whoever
  *  drives it, in the same frame: the ground point (x, height, z) and the way it faces, radians from +z toward +x. */
-export type Levers = { at: Pair<Pair<P3>>; seat: readonly [number, number, number, number] };
+export type Levers = { at: Pair<Pair<P3>>; seat: readonly [number, number, number, number]; /** #11076: how thick the levers are where the hands hold them (radius, m) */ r?: number };
 /** When the thing set out and, once it stands again, when it stopped, world µs; `from` 0: before anything known. */
 export type Pulls = { from: number; to?: number };
 
@@ -63,7 +65,7 @@ export const swungLevers = new Map<string, { pivots: Pair<P3>; turns: Pair<Turn3
 /** The two hand targets (world m) of a body that drives a thing by its levers (`state.levers`), where the stroke has their grips,
  *  and how far the hands have come to them. Null for a body that swings none now. */
 export function leverHands(state: Readonly<Record<string, unknown>>, timeUs: number, p: readonly number[], yaw: number, swung = swungLevers):
-  { hands: { left: [number, number, number]; right: [number, number, number] }; carryWeight: number } | null {
+  { hands: { left: [number, number, number]; right: [number, number, number] }; carryWeight: number; rounds?: { left: Round; right: Round } } | null {
   const s = state.levers as (Levers & { pulls?: Pulls; until?: unknown }) | null | undefined;
   if (!s || !finite(s.pulls?.from) || !Array.isArray(s.at) || s.at.length !== 2 || !Array.isArray(s.seat) || s.seat.length !== 4 || !s.at.flat(2).every(finite) || !s.seat.every(finite)) return null;
   const { swing, hands } = strokeAt(s.pulls!, timeUs), up = finite(s.until) ? 1 - ease((timeUs - s.until) / 1e6 / HANDS_ON) : 1;
@@ -74,8 +76,10 @@ export function leverHands(state: Readonly<Record<string, unknown>>, timeUs: num
   if (typeof state.seatIn === 'string') swung.set(state.seatIn, { pivots: [s.at[0][0], s.at[1][0]], turns });
   const grips = s.at.map(([pivot, grip], i) => {
     const arm = [grip[0] - pivot[0], grip[1] - pivot[1], grip[2] - pivot[2]], of = (k: 0 | 1 | 2) => pivot[k] + turns[i][k][0] * arm[0] + turns[i][k][1] * arm[1] + turns[i][k][2] * arm[2];
-    const x = of(0) - x0, z = of(2) - z0, ahead = x * sf + z * cf, right = z * sf - x * cf;
-    return { right, at: [p[0] + c * ahead - n * right, p[1] + of(1) - y0, p[2] + n * ahead + c * right] as [number, number, number] };
+    const x = of(0) - x0, z = of(2) - z0, ahead = x * sf + z * cf, right = z * sf - x * cf, at = [p[0] + c * ahead - n * right, p[1] + of(1) - y0, p[2] + n * ahead + c * right] as [number, number, number];
+    // the lever runs from its grip to its pivot
+    const dx = pivot[0] - of(0), dz = pivot[2] - of(2), da = dx * sf + dz * cf, dr = dz * sf - dx * cf, far = Math.hypot(...arm) || 1;
+    return { right, at, round: { at, along: [(c * da - n * dr) / far, (pivot[1] - of(1)) / far, (n * da + c * dr) / far] as [number, number, number], r: s.r! } };
   }).sort((a, b) => a.right - b.right);
-  return { hands: { left: grips[0].at, right: grips[1].at }, carryWeight: hands * up };
+  return { hands: { left: grips[0].at, right: grips[1].at }, carryWeight: hands * up, ...(finite(s.r) ? { rounds: { left: grips[0].round, right: grips[1].round } } : {}) };
 }
