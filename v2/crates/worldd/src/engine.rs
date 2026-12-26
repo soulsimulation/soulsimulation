@@ -2539,6 +2539,13 @@ type LiftHolds = BTreeMap<Id, (Micros, Micros, Option<Id>)>;
 
 const LIFT_RETURN: &str = "souls:lift-held";
 
+/// #11174: why any other lift somebody held up was ended: one that also drew its load in to its carriers has no straight
+/// way back, and an ordinary crew asked. Its load comes down as any they hold: below, else beside.
+const LIFT_ENDED: &str = "souls:lift-ended";
+
+/// #11174: for how long somebody holds an ordinary crew's lift up before a set-down or a leave asked of it ends it, µs.
+const LIFT_GIVEN_UP: Micros = 5_000_000;
+
 /// A lift held again within this much world time is the same wait, µs.
 const LIFT_HELD_GAP: Micros = 500_000;
 
@@ -6168,7 +6175,7 @@ impl Engine {
                 // taken and waits, as the last member's leave waits above: the crew keeps holding, the world says why on
                 // the crew ([`Engine::say_waiting`]), and the leave is asked again each tick ([`Engine::reruns`]) until
                 // the place is clear.
-                let in_way = if self.held_for_good(activity) {
+                let mut in_way = if self.held_for_good(activity) {
                     BTreeSet::new()
                 } else {
                     let work = self.work.clone();
@@ -6178,6 +6185,12 @@ impl Engine {
                         .map(|k| work.on(activity, k.board));
                     self.leave_lands_on(c, &tree, activity, a.body, now)
                 };
+                // #11174: nor does a lift that somebody holds up end by itself: the leave ends it, and goes on once the
+                // load is on its way down, beside them if need be.
+                if !in_way.is_empty() && self.lift_given_up(&tree, activity, now) {
+                    self.end_lift_for(c, &mut tree, activity, LIFT_ENDED, now);
+                    in_way = self.leave_lands_on(c, &tree, activity, a.body, now);
+                }
                 if !in_way.is_empty() {
                     let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
                     let why = "souls:partner-left";
@@ -7580,7 +7593,32 @@ impl Engine {
                     None => (ground, f, k),
                 };
                 // #5067: a lift or a set-down asked while the load is on its way down waits until it rests; a set-down
-                // asked during the lift waits for the lift's end.
+                // asked during the lift waits for the lift's end. #11174: one that somebody holds up ends for it
+                // ([`Engine::lifts_given_up`]); with no room for the load, it is told who stands there.
+                if a.verb == Verb::SetDown && self.ended_with_no_room(activity) {
+                    let by = self.waiting_said.get(&activity).filter(|by| !by.is_empty());
+                    let (why, next) = match by {
+                        Some(by) => (
+                            format!(
+                                "{} stand{} where its load would rest, and nowhere beside is clear",
+                                named(&tree, by),
+                                if by.len() == 1 { "s" } else { "" }
+                            ),
+                            "it comes down once they stand clear",
+                        ),
+                        None => (
+                            "no ground below its load or beside it is clear".to_owned(),
+                            "it comes down once there is room",
+                        ),
+                    };
+                    return Err(refusal(
+                        replica::edit::BURIES,
+                        format!(
+                            "{}: {why}; next: ask them to stand clear, {next}",
+                            show(activity)
+                        ),
+                    ));
+                }
                 if let Some(c) = self.carries.get(&activity)
                     && (c.lowering() || (a.verb == Verb::SetDown && c.lifting()))
                 {
@@ -8104,17 +8142,32 @@ impl Engine {
 
     /// #9219: ends carry `crew`'s begun lift, held for `why`: broken off as every break-off of the world is
     /// ([`Engine::kept_over`]), so its load goes down where it was taken up, never onto a body. While one stands there it
-    /// is kept, the lift over, and goes down once that ground is clear.
+    /// is kept, the lift over, and goes down once that ground is clear. #11174: one that also drew its load in to its
+    /// carriers has no straight way back: it comes down from where it is, below or beside.
     pub(super) fn end_lift(&mut self, c: &Controller, tree: &mut Tree, crew: Id, now: Micros) {
-        let why = LIFT_RETURN;
+        let hoist = self.carries.get(&crew).and_then(|k| k.hoist);
+        let straight = hoist.is_none_or(|h| Carry::straight_up(h.from, h.to) == h.to);
+        let why = if straight { LIFT_RETURN } else { LIFT_ENDED };
+        self.end_lift_for(c, tree, crew, why, now);
+    }
+
+    fn end_lift_for(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        crew: Id,
+        why: &'static str,
+        now: Micros,
+    ) {
         let world = (now, Actor::World, Cause::World);
         let Some(mut carry) = self.carries.remove(&crew) else {
             return;
         };
+        carry.back &= why == LIFT_RETURN;
         if let Some(h) = carry.hoist {
             carry.check_released_box(tree, &self.entries, h.from.1);
         }
-        let Some(mut carry) = self.kept_over(c, tree, carry, None, why, world) else {
+        let Some(mut carry) = self.kept_or_down(c, tree, carry, None, why, world) else {
             return;
         };
         if let Err(r) = self.broke_off(c, &mut carry, tree, now, None, why, None) {
@@ -8122,6 +8175,34 @@ impl Engine {
         }
         self.carries.insert(crew, carry);
         self.collect(None);
+    }
+
+    /// #11174: whether somebody has held ordinary crew `crew`'s lift up for so long that a set-down or a leave asked of it
+    /// ends it. A build ends its own by itself ([`Engine::lift_waits`]).
+    fn lift_given_up(&self, tree: &Tree, crew: Id, now: Micros) -> bool {
+        steps::member_parent(tree, crew).is_none()
+            && !self.kept.contains_key(&crew)
+            && (self.lift_held_for(crew, now)).is_some_and(|held| held >= LIFT_GIVEN_UP)
+    }
+
+    /// #11174: whether crew `crew`'s ended lift keeps its load held, as no ground near takes it now.
+    fn ended_with_no_room(&self, crew: Id) -> bool {
+        self.no_ground.contains(&crew) && self.kept.get(&crew).is_some_and(|k| k.0 == LIFT_ENDED)
+    }
+
+    /// #11174: ends each lift that somebody holds up and a set-down waits for. The set-down is answered once the load lies,
+    /// or at once where no ground near takes it.
+    fn lifts_given_up(&mut self, c: &Controller, tree: &mut Tree, now: Micros) {
+        let asked = |acts: &[Act]| acts.iter().any(|a| a.verb == Verb::SetDown);
+        let crews = self.held.iter().filter(|(_, acts)| asked(acts));
+        for crew in crews.map(|(crew, _)| *crew).collect::<Vec<_>>() {
+            if self.lift_given_up(tree, crew, now) {
+                self.end_lift_for(c, tree, crew, LIFT_ENDED, now);
+            }
+            if self.ended_with_no_room(crew) {
+                self.unhold(crew);
+            }
+        }
     }
 
     /// The bodies kept off a crew whose load is kept held, as they stand where it would come down (#9219): none while its
@@ -8430,7 +8511,7 @@ impl Engine {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
-        match why == "souls:partner-left" {
+        match matches!(why, "souls:partner-left" | LIFT_ENDED) {
             true => self.gone_down(c, tree, carry, here, why, by, true),
             false => self.kept_over(c, tree, carry, here, why, by),
         }
@@ -10907,6 +10988,7 @@ impl Engine {
                     }
                 }
             }
+            self.lifts_given_up(c, tr, now);
             // #5067: each load on its way down, one sample a tick; at its track's end it rests, out of the crew's slot,
             // and the carry is over.
             let mut changed = false;
