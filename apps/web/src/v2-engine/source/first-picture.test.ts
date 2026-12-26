@@ -51,7 +51,7 @@ type Told = { at: number; t: string; kinds?: string[]; number?: number; message?
 let pages = 0;
 
 /** Opens a page on a stream whose parts end at `ends` (world time) in a world that stands until `now`; `answer` may hold a
- *  part's read up or refuse it (`n`: its number, `k`: how many reads of it came before). Polls until `done`, or 8 s. */
+ *  part's read up or refuse it (`n`: its number, `k`: how many reads of it came before). Polls until `done`, or 12 s. */
 async function open(ends: number[], now: number, done: (told: Told[]) => boolean, answer: (n: number, k: number) => Promise<void> | Response | undefined = () => undefined) {
   const baseline = encode(new Map([[3, new Map([[1, 0]])], [99, new Map([[1, ++pages]])]])), generation = createHash('sha256').update(baseline).digest('hex');
   const newestTo = ends.at(-1)!, dir = `/a/b/c/d/g/${generation}/`;
@@ -75,7 +75,7 @@ async function open(ends: number[], now: number, done: (told: Told[]) => boolean
       told.push({ at: performance.now() - t0, t: m.t, ...(m.t === 'snapshot' ? { kinds: m.s!.nodes.map((n) => n.kind) } : m.t === 'part' ? { number: m.p!.number } : m.t === 'error' ? { message: m.message } : {}) }) };
     await import(new URL(`./worker.ts?first-picture-${pages}`, import.meta.url).href);
     (g.self as { onmessage: (e: unknown) => void }).onmessage({ data: { stream: 'https://stream.example.invalid/a/b/c/d/' } });
-    for (const until = Date.now() + 8000; !done(told) && Date.now() < until;) { await new Promise((r) => setTimeout(r, 10)); void polls[0]?.(); }
+    for (const until = Date.now() + 12000; !done(told) && Date.now() < until;) { await new Promise((r) => setTimeout(r, 10)); void polls[0]?.(); }
   } finally { Object.assign(g, before); }
   return { told, pictures: told.filter((m) => m.t === 'snapshot'), parts: told.filter((m) => m.t === 'part').map((m) => m.number), errors: told.filter((m) => m.t === 'error') };
 }
@@ -124,13 +124,13 @@ test('a part that does not come holds the first picture up for two seconds, no l
   assert.deepEqual(r.parts, [2]);
 });
 
-test('a slow device with every part at hand: the first picture comes after two seconds all the same', async () => {
+test('a slow device: while it plays the parts that come the first picture waits, but no longer than six seconds', async () => {
   const g = globalThis as { __slow?: number };
-  g.__slow = 40;
+  g.__slow = 58;
   try {
     const r = await open(Array.from({ length: 120 }, (_, i) => (i + 1) * HOUR / 60), 8 * HOUR, played(119));
     assert.deepEqual(r.errors, []);
-    assert.ok(r.pictures[0]!.at < 2900, `${Math.round(r.pictures[0]!.at)} ms`);
+    assert.ok(r.pictures[0]!.at < 6900, `${Math.round(r.pictures[0]!.at)} ms`);
     assert.deepEqual(r.pictures[0]!.kinds, ['world'], 'the world as far as its parts are played');
     assert.deepEqual(r.parts.at(-1), 119);
   } finally { g.__slow = 0; }

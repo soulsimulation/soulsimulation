@@ -12,8 +12,9 @@ export const GRID = .5;
 export const WORTH = { idle: .5, way: 1, brief: 1, alone: 2, shared: 2, ride: 2, play: 2.5, busy: 3 };
 /** From this worth on a Soul does something. */
 export const DOES = 1;
-/** With hindsight a talk goes on while its people's next line comes within this long (the page itself waits 8 s). */
-export const TALK_S = 20, HEARS_M = 5;
+/** With hindsight a talk goes on while its people's next line comes within this long (the page itself waits 8 s; 45 s is
+ *  the recorder's own number, people at a table let half a minute go by). */
+export const TALK_S = 45, HEARS_M = 5;
 export const BRIEF_S = 4, HALF_S = 20, LEAST = .7, NEAR_M = 4, GIVE_S = 3;
 
 /** Everything that went on, each once: `{ what, name, who: Set, when, since, begun, end, ended }` in seconds of the recording. `when`:
@@ -62,13 +63,17 @@ export function happened(rec) {
 
 /** The talks as they were, with hindsight: talks and single lines become one talk while the next line of the same people comes within TALK_S,
  *  and a talk ends with its last line. The same people: all of the next are in it already; or one of them is, and those of both stand
- *  together (each within HEARS_M of another of them). `place(body, t)` → [x, y, z] or null. */
+ *  together (each within HEARS_M of another of them). Who is in it, listening too, stays in it until it ends, he walks off or does something else. `place(body, t)` → [x, y, z] or null. */
 export function wholeTalks(items, place) {
   const lines = items.filter((i) => i.what === 'line'), inTalk = new Set(items.flatMap((i) => i.what === 'talk' ? i.lines ?? [] : []));
   const units = [...items.filter((i) => i.what === 'talk').map((i) => ({ i, who: new Set(i.who), lines: i.lines ?? [], since: i.since, end: i.lines?.length ? Math.max(...i.lines.map((l) => l.end)) : i.end })),
     ...lines.filter((l) => !inTalk.has(l)).map((l) => ({ i: null, who: new Set(l.who), lines: [l], since: l.since, end: l.end }))].sort((a, b) => a.since - b.since);
   const apart = (a, b, t) => { const p = place(a, t), q = place(b, t); return p && q && Math.abs(p[1] - q[1]) < 2.5 ? Math.hypot(p[0] - q[0], p[2] - q[2]) : Infinity; };
   const together = (who, t) => { const all = [...who], got = new Set([all[0]]); for (let more = true; more;) { more = false; for (const b of all) if (!got.has(b) && [...got].some((g) => apart(g, b, t) <= HEARS_M)) { got.add(b); more = true; } } return got.size === all.length; };
+  // when a body is gone from a talk: it walks out of earshot, or does something else that lasts
+  const busy = new Map(), add = (b, from, to, walk) => busy.set(b, [...busy.get(b) ?? [], { from, to, walk }]);
+  for (const i of items) if (['walk', 'ride', 'play', 'act', 'activity', 'asleep'].includes(i.what)) { const from = i.what === 'walk' ? i.since : startOf(i); if (from !== null && (i.what === 'walk' || !brief(i))) for (const b of i.who) for (const [x, y] of i.when?.get(b) ?? [[-Infinity, Infinity]]) { const a = Math.max(x, from), z = Math.min(y, i.end); if (z > a) add(b, a, z, i.what === 'walk'); } }
+  const goneAt = (b, who, after, end) => { let t = end; for (const x of busy.get(b) ?? []) { if (x.to <= after || x.from >= t) continue; if (x.walk) { const z = Math.min(x.to, end); if ([...who].some((o) => o !== b && apart(o, b, z) <= HEARS_M)) continue; } t = Math.max(after, x.from); } return t; };
   const chains = [];
   for (const u of units) {
     const c = chains.findLast((x) => u.since - x.end <= TALK_S && (() => { const last = x.units.at(-1).who, all = [...u.who], of = (b) => x.who.has(b);
@@ -82,7 +87,7 @@ export function wholeTalks(items, place) {
     if (who.size < 2) continue;
     const first = us.find((u) => u.i)?.i, spells = new Map([...who].map((b) => [b, []]));
     for (const u of us) for (const b of u.who) for (const [a, z] of u.i?.when?.get(b) ?? [[-Infinity, Infinity]]) { const x = Math.max(a, u.since), y = Math.min(z, u.end); if (y > x) spells.get(b).push([x, y]); }
-    for (const l of spells.values()) { l.sort((a, b) => a[0] - b[0]); for (let k = 0; k + 1 < l.length;) if (l[k + 1][0] - l[k][1] <= TALK_S) { l[k][1] = Math.max(l[k][1], l[k + 1][1]); l.splice(k + 1, 1); } else k++; if (l.length && end - l.at(-1)[1] <= TALK_S) l.at(-1)[1] = Infinity; }
+    for (const [b, l] of spells) { for (const x of l) { x[1] = goneAt(b, who, x[1], end); if (x[1] >= end) x[1] = Infinity; } l.sort((a, b) => a[0] - b[0]); for (let k = 0; k + 1 < l.length;) if (l[k + 1][0] <= l[k][1] + .01) { l[k][1] = Math.max(l[k][1], l[k + 1][1]); l.splice(k + 1, 1); } else k++; }
     out.push({ ...(first ?? { what: 'talk', name: null, target: null }), who, when: spells, since: us[0].since, begun: us[0].since, end, ended: true, lines: us.flatMap((u) => u.lines) });
   }
   return out;

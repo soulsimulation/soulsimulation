@@ -26,7 +26,7 @@ import { unreadFormat } from '../stream-format.ts';
 import { ifRead, Moving, roamOf } from './moving.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
 import { gestureEvent } from './move-record.ts';
-import { toldOf, ToldRows, type Wrote } from './told-record.ts';
+import { toldOf, ToldParts, type Wrote } from './told-record.ts';
 import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
@@ -34,6 +34,7 @@ import { JoinedError, joinedFor, readJoined } from './joined.ts';
 import { drop } from './unread.ts';
 import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 import { asQueried, EarlyRows, readTold, type Change } from './early-rows.ts';
+import { PassedParts } from './passed-parts.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
  *  a cold arrival on an hour-old checkpoint reads some 7,000 small part files. Only while no read is refused (#5068). */
@@ -63,8 +64,9 @@ const RETAKES = 3;
 const RETAKE_MS = 4000;
 /** How long a page's first picture waits for the parts written since the baseline it opens from. A generation is cut by its
  *  count of parts, so where little happens its baseline can be hours old, with things and kinds the world no longer has:
- *  shown first, the page asks for models that are gone. Not longer: a part that does not come must not hold the picture. */
-const SINCE_MS = 2000;
+ *  shown first, the page asks for models that are gone. It waits while files of the stream go on coming, this long after the
+ *  last one, and never longer than COVER_MS after the baseline: a part that does not come must not hold the picture. */
+const SINCE_MS = 2000, COVER_MS = 6000;
 /** When a part ends (world µs), by its file; Infinity where the file does not say. */
 const endOf = (file: Uint8Array): number => { try { const to = (decode(file) as Map<number, unknown>).get(3); return to === undefined ? Infinity : num(to); } catch { return Infinity; } };
 /** #8808: a baseline's first bytes, which name its format (stream-format.ts). */
@@ -162,11 +164,12 @@ async function toldBy(res: Response): Promise<StreamPointer | null> {
 }
 
 /** A text reference has only its identity and optional removed/words fields (audience rules 6–8).
- * A kind's ordinary record may also have key 21, such as a plan's prerequisite slots. */
+ * A kind's ordinary record may also have key 21, such as a plan's prerequisite slots, and it can be the only one there
+ * (#9142): a list of numbers, or a bare number, is no identity. */
 const refOf = (v: unknown): string | null => {
   if (!(v instanceof Map) || !v.has(21) || [...v.keys()].some(k => k !== 21 && k !== 22 && k !== 23)) return null;
   const id = v.get(21);
-  return id ? key(id) : null;
+  return Array.isArray(id) && id[0] instanceof Uint8Array ? key(id as IdValue) : null;
 };
 /** The key of a name's hash (field 4), kept apart from `{21: id}` references. */
 const nameKey = (b: Uint8Array) => `n:${hex(b)}`;
@@ -335,7 +338,7 @@ async function run(stream: URL) {
       let lost = false;
       const read = get(new URL(file, stream), READ_MS, () => { lost = true; }).catch(() => null);
       fetching.set(file, read);
-      void read.then((b) => { if (b) partRead = true; else if (lost && fetching.get(file) === read) fetching.delete(file); });
+      void read.then((b) => { if (b) { partRead = true; cameNow(file); } else if (lost && fetching.get(file) === read) fetching.delete(file); });
     }
     const file = path(p, `${n}${suffix}`);
     const bytes = fetching.get(file) ?? get(new URL(file, stream), READ_MS);
@@ -398,7 +401,7 @@ async function run(stream: URL) {
         fetching.set(file, read);
       }
       readJoined(new URL(path(p, `${j.from}-${j.to}.${j.kind}`), stream), j, (n, b) => {
-        if (b) partRead = true;
+        if (b) { partRead = true; cameNow(waiting.get(n)!.file); }
         waiting.get(n)!.give(b);
         waiting.delete(n);
       }).catch((e: unknown) => {
@@ -493,7 +496,7 @@ async function run(stream: URL) {
   };
   const moving = new Moving(); // #10179
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
-  const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>, told?: () => Change | undefined) => {
+  const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>, told?: () => Change | undefined, upTo = Number(player.next()) - 1) => {
     const ending: NodeRec[] = [];
     // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
     // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
@@ -547,8 +550,16 @@ async function run(stream: URL) {
     const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
     // what stays drawn of this page's own creator's newest edit, in the message that would undo it (early-rows.ts)
     const still = told?.(), onTop = still ? { early: still } : {};
+    // a page's first part may be too short to fill a chunk of its picture, and the next may not come: it is told when this one began
+    if (rest && !timed && known.size) post({ t: 'pointer', p: { ...ptr, quietUntil: rest.from, worldTo: worldTo(ptr) } });
+    if (rest) { timed = true; rest.said = [...passed.take().said ?? [], ...rest.said ?? []]; }
+    const begun = starts.take(upTo); // #10941: of the parts up to the one this shows, those not told yet
+    if (rest) rest.told = begun?.rows ?? [];
     if (rest) post({ t: 'part', p: { ...rest, ...onTop, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
-    else post({ t: 'snapshot', s: { nodes: visible, removed: gone, ...onTop } }, transfer);
+    else {
+      const told = passed.take();
+      post({ t: 'snapshot', s: { nodes: visible, removed: gone, ...onTop, ...(Object.keys(told).length ? { passed: told } : {}), ...(begun ? { told: begun } : {}) } }, transfer);
+    }
     letWordsGo();
   };
   // What this page's own creator has just changed, before its part: from this page's origin, as no edge is to keep it.
@@ -633,6 +644,7 @@ async function run(stream: URL) {
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
     if ((globalThis.crypto?.subtle ? hex(new Uint8Array(await crypto.subtle.digest('SHA-256', baseline as BufferSource))) : sha256Hex(baseline)) !== p.baseline) throw new Error('stream-baseline-hash');
     refuseFormat(p, baseline);
+    coverTo ??= performance.now() + COVER_MS;
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
@@ -643,9 +655,11 @@ async function run(stream: URL) {
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
       nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
+    passed.drop();
+    copyTo = null;
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
-    if (active !== p.generation) shownTo = -1;
+    if (active !== p.generation) { shownTo = -1; starts.next(true); }
     player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = anewNext = false; joinedTo = -1;
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
@@ -654,27 +668,47 @@ async function run(stream: URL) {
     const open = nodes.find((n) => n.far);
     if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
-    if (known.size || p.newest === null) return showAll(nodes);
-    [unshown, dueBy] = [nodes, performance.now() + SINCE_MS];
-    (setTimeout(showBase, SINCE_MS) as unknown as { unref?: () => void }).unref?.();
+    if (known.size) return showAll(nodes);
+    if (p.newest === null) showAll(nodes); else unshown = nodes;
+    cameAt = performance.now();
+    uncover();
   };
-  /** The baseline of a page that has shown nothing yet and waits for the parts since, and until when (SINCE_MS). */
-  let unshown: NodeRec[] | null = null, dueBy = Infinity;
+  /** The baseline of a page that has shown nothing yet and waits for the parts since. */
+  let unshown: NodeRec[] | null = null;
+  /** It waits until none of the stream's files has come for SINCE_MS, each counted once, and never past COVER_MS after the
+   *  baseline. */
+  let coverTo: number | null = null, cameAt = -Infinity;
+  const cameOnce = new Set<string>(), cameNow = (file: string) => { if (unshown && !cameOnce.has(file)) { cameOnce.add(file); cameAt = performance.now(); } };
+  const dueBy = () => Math.min(coverTo ?? Infinity, cameAt + SINCE_MS);
+  const uncover = () => {
+    const left = dueBy() - performance.now();
+    if (left <= 0) { showBase(); if (!timed) sayTime(); } else if (unshown || !timed) (setTimeout(uncover, left) as unknown as { unref?: () => void }).unref?.();
+  };
   /** Its first picture: the copy as far as it is played, or the baseline where no part is, or those played make a state that
    *  is not the claimed one. */
   const showBase = () => {
     if (!unshown) return;
     let to = Number(player.next()) - 1;
-    try { player.verify(); } catch { to = -1; }
-    showAll(to < 0 ? unshown : whole());
+    try { player.verify(); } catch { to = -1; passed.drop(); }
+    showAll(to < 0 ? unshown : whole(), to);
     shownTo = Math.max(shownTo, to);
   };
   const whole = (): NodeRec[] => { const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec); resolveWords(nodes); return nodes; };
+  /** What the parts played but not posted told beside their nodes: it goes with the copy they make (passed-parts.ts). */
+  const passed = new PassedParts();
+  /** Up to when the copy is played, and whether the page has a time of the world: from a part, or a still world's word. */
+  let copyTo: number | null = null, timed = false;
+  /** The page draws nothing, not even what it holds, until it has a time, and a part or a still world's word brings that only
+   *  once every part before it is played. A page whose next part is missing, late or refused is told the time of the copy
+   *  it was given: the end of the last part in it; of a baseline alone, when the first part after it began at the latest. */
+  const sayTime = () => {
+    if (known.size) tell(copyTo ?? (ptr.newestTo === null ? ptr.anchorWorld : ptr.newestTo - (ptr.newest! + 1 - Number(player.next())) * ptr.period));
+  };
   // The whole public copy as one snapshot: what a baseline or a catch-up shows.
-  const showAll = (nodes: NodeRec[]) => {
+  const showAll = (nodes: NodeRec[], upTo?: number) => {
     unshown = null;
     const present = new Set(nodes.map(n => n.id));
-    observe(nodes, [...known.keys()].filter(id => !present.has(id)), [], undefined, () => early.whole());
+    observe(nodes, [...known.keys()].filter(id => !present.has(id)), [], undefined, () => early.whole(), upTo);
   };
   // #3822: a joiner far behind plays the parts the clock would cut past anyway (more than BEHIND_US + CUT_US before
   // the newest) deferred: no digest each, nothing read back or posted. The state they make is then checked against
@@ -686,21 +720,29 @@ async function run(stream: URL) {
   // `until`: and those after `last` that end before this time of the world, but the newest: it is played as a part.
   const catchUp = async (p: StreamPointer, last: number, until = -Infinity): Promise<boolean> => {
     const end = until > -Infinity ? Math.max(last, p.newest! - 1) : last;
-    let any = false, recent = false;
+    let any = false, recent = false, held = false;
     while (Number(player.next()) <= end) {
       const n = Number(player.next());
-      const early = n > last ? null : partFile(p, n, '.text', last).catch(() => null);
+      // Words are asked for beside their parts, before a refused read stops the reading ahead; but those of the few parts
+      // after a joined object's only once the part is known to be old: a recent one needs few
+      const ahead = joins && joinedTo >= 0 ? joinedTo : until > -Infinity ? p.newest! : end, early = n > ahead ? null : partFile(p, n, '.text', ahead).catch(() => null);
       const bytes = await partFile(p, n, '');
-      if (!bytes) break;
-      if (n > last && !(endOf(bytes) < until)) { recent = true; fetching.set(path(p, String(n)), Promise.resolve(bytes)); break; }
-      const said = early ?? partFile(p, n, '.text', Math.min(end, n + 7)).catch(() => null);
+      if (!bytes) { held = true; break; }
+      if (n > last && !(endOf(bytes) < until)) { recent = true; fetching.set(path(p, String(n)), Promise.resolve(bytes)); if (early) fetching.set(path(p, `${n}.text`), early); break; }
+      const said = early ?? partFile(p, n, '.text', end).catch(() => null);
       await checkHead(p);
-      version = JSON.parse(apply(n, () => player.playDeferred(bytes))).version;
-      addWords(await wordsFile(path(p, `${n}.text`), said, 1));
+      const played = JSON.parse(apply(n, () => player.playDeferred(bytes)));
+      [version, copyTo] = [played.version, played.to];
+      const { said: lines, wrote, ...told } = toldIn(bytes), lack = () => lines.some((x) => !x.private && !words.has(x.ref)), again = n <= shownTo;
+      passed.add(told);
+      starts.add(n, wrote, [], (id) => known.get(id)?.kind, played.to);
+      addWords(await wordsFile(path(p, `${n}.text`), said, lack() ? WORDS_TRIES : 1));
+      for (const x of lines) if (!x.private) x.words = words.get(x.ref) ?? null;
+      if (!again) passed.add({ said: lines }); // once they have their words, which may be after the first picture: the next copy or part takes them
       any = true;
       playedAt = performance.now();
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
-      if (unshown && performance.now() >= dueBy) break; // parts that are here are played with no pause for the timer
+      if (unshown && performance.now() >= dueBy()) { held = true; break; } // parts that are here are played with no pause for the timer
     }
     if (!any && recent) { showBase(); return true; }
     if (!any || Number(player.next()) <= shownTo) return false;
@@ -709,6 +751,7 @@ async function run(stream: URL) {
     if (unshown && to + 1 === p.newest) return true; // the newest may be as old: playOne sees
     showAll(whole());
     shownTo = to;
+    if (held || timed) sayTime(); // a later copy too: what is in it was said by then
     return true;
   };
   // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
@@ -721,32 +764,15 @@ async function run(stream: URL) {
     for (const id of now.removed) lacking.delete(id);
     return now.nodes;
   };
-  /** #10941: what of the world's words on starts and ends the page's thread is told: nothing on how long a private talk lasted, or why an offer is over. */
-  const toldRows = new ToldRows();
+  /** #10941: what of the world's words on starts and ends the page's thread is told: each part's once, in order, with the picture that
+   *  first holds the part; nothing on how long a private talk lasted, or why an offer is over. */
+  const starts = new ToldParts();
   /** Up to when the part last played goes (world µs). */
   let playedTo: number | null = null;
   /** #9657: and the last sample of a body on the move in the parts played: a standing one has none. */
   let movedTo = -Infinity;
-  // `asked`: the part's bytes, got by a direct ask (#8089)
-  const playOne = async (p: StreamPointer, asked?: Uint8Array): Promise<boolean> => {
-    const n = Number(player.next());
-    refuseFormat(p);
-    const bytes = asked ?? await partFile(p, n, '');
-    if (!bytes) return false;
-    await checkHead(p);
-    // The picture this part changes comes before it. Where the page has none yet and nothing has happened since this part
-    // either, its first one is the world after it: what it took away hours ago is not shown, nor asked for.
-    const past = !!unshown && endOf(bytes) < worldTo(p) - BEHIND_US - CUT_US;
-    if (!past) showBase();
-    // #3822: the state's digest is worked out once a batch, at the newest part, not at each one before it.
-    const played = JSON.parse(apply(n, () => (n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes))));
-    const changed = query(new Map<number, unknown>([[1, 5], [2, version]])) as [IdValue, number][];
-    version = played.version;
-    playedTo = played.to;
-    playedAt = performance.now();
-    const { nodes, removed } = asPlayed(changed.map(([id]) => id));
-    const samples = JSON.parse(player.samples()) as PartRec['samples'];
-    for (const s of samples) movedTo = Math.max(movedTo, s[3]);
+  /** What the part played last, whose file is `bytes`, tells beside its nodes. */
+  const toldIn = (bytes: Uint8Array) => {
     let happened: PartRec['happened'] = [];
     try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
     const events = decode(player.events()) as Map<number, unknown>[];
@@ -764,6 +790,33 @@ async function run(stream: URL) {
       const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
+    return { happened, said, moves, runEnds, wrote };
+  };
+  // `asked`: the part's bytes, got by a direct ask (#8089)
+  const playOne = async (p: StreamPointer, asked?: Uint8Array): Promise<boolean> => {
+    const n = Number(player.next());
+    refuseFormat(p);
+    // A catch-up that stopped at a part it could not play, with the first picture shown meanwhile, leaves parts played that
+    // the page was not given: they come before this one, which tells only what it changed itself.
+    if (!unshown && n - 1 > shownTo) { apply(n - 1, () => player.verify()); showAll(whole()); shownTo = n - 1; }
+    const bytes = asked ?? await partFile(p, n, '');
+    if (!bytes) return false;
+    await checkHead(p);
+    // The picture this part changes comes before it. Where the page has none yet and nothing has happened since this part
+    // either, its first one is the world after it: what it took away hours ago is not shown, nor asked for.
+    const past = !!unshown && endOf(bytes) < worldTo(p) - BEHIND_US - CUT_US;
+    if (!past) showBase();
+    // #3822: the state's digest is worked out once a batch, at the newest part, not at each one before it.
+    const played = JSON.parse(apply(n, () => (n < (p.newest ?? n) ? player.playDeferred(bytes) : player.play(bytes))));
+    const changed = query(new Map<number, unknown>([[1, 5], [2, version]])) as [IdValue, number][];
+    version = played.version;
+    playedTo = played.to;
+    playedAt = performance.now();
+    const { nodes, removed } = asPlayed(changed.map(([id]) => id));
+    const samples = JSON.parse(player.samples()) as PartRec['samples'];
+    for (const s of samples) movedTo = Math.max(movedTo, s[3]);
+    const { happened, said, moves, runEnds, wrote } = toldIn(bytes);
+    starts.add(n, wrote, nodes, (id) => known.get(id)?.kind, played.to); // before its words are waited for: a fault there leaves them to the next picture
     const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName, r.aliases, r.what, ...Object.values(r.texts ?? {})])].filter((r): r is string => !!r);
     // N8 (28 Nov): its words through the read ahead, as a catch-up's are: read one part at a time, they were 4.8 of the
     // 10 to 12 s a cold Verdelis Eden took to reach now (44 parts, each naming a word none had given). Not needed, the
@@ -776,11 +829,10 @@ async function run(stream: URL) {
     nodes.push(...filled(new Set([...removed, ...nodes.map(r => r.id)])));
     for (const x of said) if (!x.private) x.words = words.get(x.ref) ?? null;
     resolveWords(nodes);
-    const told = toldRows.rows(wrote, nodes, (id) => known.get(id)?.kind, played.to);
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
     try{carryChanges=carryChangesInPart(bytes);}catch(error){carryError=String(error);}
     if (past && unshown) showAll(whole());
-    observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, told, carryChanges, ...(carryError?{carryError}:{}) }, () => early.after(n, new Set([...removed, ...nodes.map((r) => r.id)])));
+    observe(nodes, removed, samples, { number: played.number, from: played.from, to: played.to, hash: played.hash, said, happened, moves, runEnds, carryChanges, ...(carryError?{carryError}:{}) }, () => early.after(n, new Set([...removed, ...nodes.map((r) => r.id)])));
     shownTo = n;
     return true;
   };
@@ -789,24 +841,27 @@ async function run(stream: URL) {
   const ask = /[#&]ask=pointer(&|$)/.test(stream.hash) ? null : new PartAsk();
   /** The world's time as far as the pointer tells it: the end of its newest part, or up to when nothing has changed since. */
   const worldTo = (p: StreamPointer) => Math.max(p.newestTo ?? -Infinity, p.quietUntil ?? -Infinity, (p as { asleep?: true }).asleep ? p.anchorWorld + (Date.now() - p.anchorWallMs) * 1000 : -Infinity);
-  const tell = () => {
+  /** Hands the pointer on. `upTo` (sayTime): with the time of a copy whose next part is not there. */
+  const tell = (upTo?: number) => {
     const q = ptr.quietUntil;
     if (q !== null && (ptr.newest === null || Number(player.next()) > ptr.newest)) quiet = Math.max(quiet ?? q, q);
     // N14: a still or sleeping world writes no part, but a balloon and a ride's seats go on along their courses: their
     // places up to the time it is still to come with its pointer (the bridge's stillTo), else they stand at the last.
     const now = ptr.anchorWorld + (Date.now() - ptr.anchorWallMs) * 1000;
     const sleep = ptr as StreamPointer & { asleep?: true; stillUntil?: number | null };
-    const to = sleep.asleep ? Math.max(quiet ?? -Infinity, sleep.stillUntil == null ? now : Math.min(now, sleep.stillUntil)) : quiet;
+    const to = sleep.asleep ? Math.max(quiet ?? -Infinity, sleep.stillUntil == null ? now : Math.min(now, sleep.stillUntil)) : upTo === undefined ? quiet : Math.max(upTo, quiet ?? upTo);
+    timed ||= to !== null && known.size > 0;
     let courses: CoursePlaces = {}, leaves: Record<string, number> = {};
     // #9657: and as far ahead of it as the page draws on while the world stands
-    const standing = to !== null && stands(to, playedTo, movedTo), ahead = standing ? to! + GO_ON_US : to;
+    const standing = to !== null && upTo === undefined && stands(to, playedTo, movedTo), ahead = standing ? to! + GO_ON_US : to;
+    if (upTo !== undefined && !Number.isFinite(coursedTo)) coursedTo = upTo - 2 * GO_ON_US; // what the first chunk takes in
     if (to !== null && ahead! > coursedTo && Number.isFinite(coursedTo) && replica.courseAt) {
       courses = coursePlaces(replica.courseAt, onCourse(), Math.max(coursedTo, to - COURSE_KEEP_US), ahead!);
       leaves = courseLeaves(replica.courseAt, onCourse(), to);
       coursedTo = ahead!;
     }
     const moved = to === null ? undefined : moving.rows(replica.roamAt, drawn, to); // #10179: a still world's go on too
-    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
+    post({ t: 'pointer', p: { ...ptr, quietUntil: upTo === undefined ? quiet : to, worldTo: worldTo(ptr), ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
   };
   // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
   // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the
@@ -953,6 +1008,7 @@ async function run(stream: URL) {
         if (res.ok) b = new Uint8Array(await res.arrayBuffer()); else drop(res);
       } catch (e) { failed = e; no = true; }
       answered = Date.now();
+      if (b) cameNow('pointer');
       while (busy) await new Promise<void>((go) => { waiting = go; });
       reading = false;
       // a part met on the way was refused, and the wait it set stands (#8808: a random one, so that a world's pages do not all
@@ -1003,7 +1059,7 @@ async function run(stream: URL) {
             });
             try { player.cross(latest.generation!, latest.legacyHash!); } catch (e) { retake = anew = true; post({ t: 'out-of-step', waits: false }); throw e; }
             left = active; leftAt = performance.now();
-            active = latest.generation; shownTo = joinedTo = -1;
+            active = latest.generation; shownTo = joinedTo = -1; starts.next(false);
           } else await install(latest);
         } else if (!latest.generation && active !== undefined) throw new Error('stream-generation-gap');
         else { starting = true; await install(latest); }

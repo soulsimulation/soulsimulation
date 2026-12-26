@@ -78,7 +78,7 @@ export function stateAt(rec, us) {
 const turn = () => new Promise((ok) => setImmediate(ok));
 
 /** One viewing: Broadcast opened at `openS` seconds into the recording with `seed`, for `seconds`. `search`: the page's switches. `views`: a world's town views.
- *  → `{ shots, framings, frames, ms }`; `framings`: each row of the page's rundown, `{ t, key, souls, cut }`; a shot: `{ from, to (s from the opening), key, label, subject, souls, sort, scale, beats, why, cut }`. */
+ *  → `{ shots, framings, views, frames, ms }`; `views`: when the camera had a new one (`Lens`); `framings`: each row of the page's rundown, `{ t, key, souls, cut }`; a shot: `{ from, to (s from the opening), key, label, subject, souls, sort, scale, beats, why, cut }`. */
 export async function run(shown, { seed, search = '', openS = 0, seconds = Infinity, fps = 20, frames: drawn = null, arrived = null, openMs = OPEN_MS, daylight = .8, views = [], mine = [], eden = false, aspect = 16 / 9, onFrame = null, onOpen = null } = {}) {
   const { rec } = shown, t0 = realNow(), epoch = rec.fromUs / 1000 + openS * 1000 - openMs;
   const least = Math.max(shown.first, Math.ceil(rec.fromUs / TICK_US)), openTick = drawn?.[0].tick ?? least + Math.round(openS * 1e6 / TICK_US);
@@ -98,7 +98,7 @@ export async function run(shown, { seed, search = '', openS = 0, seconds = Infin
   for (let i = 0; i < 400 && !(b.stage && b.viewsModule); i++) await turn();
   if (!b.stage) throw new Error('the page\'s camera planner did not load: ' + JSON.stringify(globalThis.__soulsBroadcastLog));
   onOpen?.(b);
-  const rows = []; let row = null, frames = 0, spoken = 0, carrierRecords = null, carrierIds = [];
+  const rows = [], lens = new Lens(); let row = null, frames = 0, spoken = 0, carrierRecords = null, carrierIds = [];
   const end = Math.min(shown.last - 1, openTick + seconds * 1e6 / TICK_US); let before = null;
   for (;; frames++) {
     if (drawn && frames >= drawn.length) break;
@@ -133,10 +133,25 @@ export async function run(shown, { seed, search = '', openS = 0, seconds = Infin
     const r = globalThis.__soulsRundown.at(-1), c = b.choice;
     if (r && r !== row?.r) { row = { r, t, key: c?.key ?? r.key, label: c?.label ?? '', subject: c?.kind === 'subjects' ? r.souls[0] ?? c.focus : null, path: b.framing?.path ?? 'view', why: c?.why ?? r.why }; rows.push(row); }
     if (row) row.end = t + step;
+    if (shot?.pose) { const who = r?.souls[0] ?? null; lens.see(t, shot.pose, frame[who]?.p ?? null, who, !!row && row.t === t && !!r.cut); }
     onFrame?.({ t, tick, broadcast: b, shot, frame });
   }
   clockAt(null);
-  return { seed, search, openS, shots: shotsOf(rows), framings: rows.map(({ t, r }) => ({ t, key: r.key, souls: [...r.souls], cut: !!r.cut })), log: globalThis.__soulsBroadcastLog.slice(), frames, spoken, ms: Math.round(realNow() - t0) };
+  return { seed, search, openS, shots: shotsOf(rows), framings: rows.map(({ t, r }) => ({ t, key: r.key, souls: [...r.souls], cut: !!r.cut })), log: globalThis.__soulsBroadcastLog.slice(), frames, spoken, views: lens.views, ms: Math.round(realNow() - t0) };
+}
+
+/** When the camera itself has a new view: a cut, another Soul in front, or since the last new view 30 degrees round that Soul or 1.6 times its size. (The shot list
+ *  does not tell when the camera wanders within a framing.) */
+export class Lens {
+  views = []; last = null;
+  see(t, { position, target, fov }, body, who, cut) {
+    const from = (at) => { const d = position.map((x, i) => x - at[i]), far = Math.hypot(...d) || 1e-6; return { dir: d.map((x) => x / far), size: far * Math.tan(fov * Math.PI / 360) }; }, l = this.last, at = body ?? target;
+    const same = ({ dir, size }) => dir[0] * l.dir[0] + dir[1] * l.dir[1] + dir[2] * l.dir[2] > Math.cos(Math.PI / 6) && size < 1.6 * l.size && l.size < 1.6 * size;
+    if (l && !cut && l.who === who && (same(from(at)) || same(from(l.at)))) return; // (against where the Soul stood then: it alone has moved, not the camera)
+    this.last = { ...from(at), who, at: [...at] };
+    if (!cut && this.views.length && t - this.views.at(-1) < 2) return; // (a glide under way belongs to the view it goes to)
+    this.views.push(+t.toFixed(2));
+  }
 }
 
 /** The framings of the page's rundown as shots: one from cut to cut. A framing glided to stays in its shot, but for a new choice. */
