@@ -6642,11 +6642,11 @@ fn i10933_a_movement_of_a_creators_kind_is_made_to_its_end_however_long() {
         let mut b = Bench::new();
         let press = (b.library.iter()).find(|m| m.name.as_str() == "souls:press");
         let mut vigil = press.expect("the fixture press").clone();
-        vigil.name = name("test:post@1220aa/vigil");
-        (vigil.contact, vigil.reach) = (name("grip"), 700_000);
+        vigil.name = Name::new("test:post@1220aa/vigil").expect("a name");
+        (vigil.contact, vigil.reach) = (Name::new("grip").expect("a name"), 700_000);
         vigil.phases = [(500_000, false), (length - 500_000, held)]
             .map(|(length, held)| replica::moves::Phase {
-                name: name("part"),
+                name: Name::new("part").expect("a name"),
                 length,
                 held,
             })
@@ -6658,7 +6658,11 @@ fn i10933_a_movement_of_a_creators_kind_is_made_to_its_end_however_long() {
         let [e] = b.forms.ended.as_slice() else {
             panic!("{:?}", b.forms.ended)
         };
-        println!("{length} µs, held {held}: {} at {} µs", e.how.as_str(), e.at);
+        println!(
+            "{length} µs, held {held}: {} at {} µs",
+            e.how.as_str(),
+            e.at
+        );
         let end = (e.how.as_str().to_owned(), e.at, e.why.clone());
         b.clean();
         end

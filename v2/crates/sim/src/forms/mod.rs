@@ -5816,9 +5816,7 @@ pub fn span(steps: &[Step], limits: &Limits) -> Micros {
                 repeat: Some(r), ..
             } => r.saturating_add(limits.of_move()),
             Step::Move { .. } => limits.of_move(),
-            Step::Sit { .. } | Step::Rise | Step::Settle { .. } => {
-                limits.step_move
-            }
+            Step::Sit { .. } | Step::Rise | Step::Settle { .. } => limits.step_move,
             Step::Wait(us) => *us,
             Step::Hand | Step::UseHeld => 0,
         })
