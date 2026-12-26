@@ -31,8 +31,10 @@ import { rng } from './WorldTour.ts';
 import { freshness, live, FRESH_DEVELOP, type Story } from './camera/broadcast-interest.ts';
 import { overWide } from './camera/broadcast-wides.ts';
 
-/** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), from boarding on. */
-export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean };
+/** `riding`: standing in a ride carrier's basket this frame (WorldBroadcast knows the carriers), from boarding on.
+ *  `inWater`: in water too deep to wade (WorldBroadcast asks the world's ground and waters); absent where that is not known.
+ *  How high a body stands says neither: people live on hills, on upper floors and in valleys. */
+export type DirectorBody = { id: string; p: readonly number[]; activity?: string; riding?: boolean; inWater?: boolean };
 /** `rank` (#6511, camera/broadcast-views.ts): the night order, 0 lit, 1 the rest, 2 water and open ground; absent 1. */
 export type Landmark = { id: string; label: string; p: readonly [number, number, number]; target: readonly [number, number, number]; rank?: number };
 export type DirectorInput = {
@@ -89,7 +91,7 @@ export const CAST_HOLD = 18, CAST_SPEED = .6;
  *  first). A ride takes at most RIDE_SHARE of any RIDE_WINDOW seconds of air time (so of any 10 minutes too), and is
  *  started only with room for MIN_HOLD of it. */
 export const HOLD_LIMIT = 28, RIDE_SHARE = .25, RIDE_WINDOW = 60;
-const IN_WATER_Y = -.8, NEAR = 3.2, GROUP = 6, CONVERSATION_RECENT = 40, BAN_SECONDS = 40, COOLDOWN = 30;
+const NEAR = 3.2, GROUP = 6, CONVERSATION_RECENT = 40, BAN_SECONDS = 40, COOLDOWN = 30;
 /** #2202: novelty decays over NOVELTY seconds; the draw is among candidates within BAND of the best priority; a place is a
  *  PLACE_CELL-metre grid cell; activity changes count as motion for MOTION_WINDOW seconds. */
 export const NOVELTY = 90, BAND = .2, PLACE_CELL = 20;
@@ -224,7 +226,7 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     if (inConversation.has(b.id)) continue;
     if (b.riding) { inConversation.add(b.id); out.push({ kind: 'subjects', key: 'ride:' + b.id, label: 'riding', score: 8.5, focus: b.id, members: [b.id], phase: 'working', twoShot: false }); continue; }
     const at = input.arrivals?.get(b.id);
-    if (at !== undefined && input.now - at < ARRIVAL && b.p[1] >= IN_WATER_Y) {
+    if (at !== undefined && input.now - at < ARRIVAL && !b.inWater) {
       inConversation.add(b.id);
       out.push({ kind: 'subjects', key: 'arrival:' + b.id, label: 'arriving', score: 8.5, focus: b.id, members: [b.id], phase: 'walking', twoShot: false });
     }
@@ -236,11 +238,9 @@ export function candidates(input: DirectorInput): SubjectChoice[] {
     const crowd = bodies.filter(o => flat(o.p, b.p) < GROUP), active = crowd.filter(o => activityScore(o.activity).score >= 2.5).length;
     let { score, label } = activityScore(b.activity);
     if (label === 'resting') { if (near.some(o => activityScore(o.activity).score >= 2.5)) { score = 4; label = 'company'; } else score = 2; } // alone on a bench: the tour is better
-    const riding = b.p[1] > 4.5 && label !== 'swimming';
-    if (riding) { score = Math.max(score, 8); label = 'riding'; }
-    // A body below the ground line is in the water (pond, lake): from Broadcast distance the shot is all water,
-    // whatever it is doing there. Never worth a shot of its own.
-    if (label === 'swimming' || b.p[1] < IN_WATER_Y) { score = .8; label = 'swimming'; }
+    // A body in the water (pond, lake): from Broadcast distance the shot is all water, whatever it is doing there. Never
+    // worth a shot of its own.
+    if (label === 'swimming' || b.inWater) { score = .8; label = 'swimming'; }
     if (label !== 'swimming' && label !== 'sleeping' && crowd.length >= 3 && active >= 2 && score < 4 + .5 * (crowd.length - 3)) {
       score = Math.min(6, 4 + .5 * (crowd.length - 3)); label = 'group';
     }
@@ -473,7 +473,7 @@ export class WorldDirector {
     // #7048: nor by day when Souls are awake and none of them is near the opening view (the first view would be an empty town).
     if (input.landmarks.length && this.started === null) {
       // (awake: not asleep, and out of the water, where a lone Soul is never a shot of its own)
-      const awake = input.bodies.filter(b => !/sleeping|swimming/.test(activityScore(b.activity).label) && b.p[1] >= IN_WATER_Y);
+      const awake = input.bodies.filter(b => !/sleeping|swimming/.test(activityScore(b.activity).label) && !b.inWater);
       this.soulFirst = night(input) ? input.bodies.length > 0 : awake.length > 0 && !nearView(input.landmarks[0], awake);
       this.started = this.openingShown || this.soulFirst ? now - OPENING : now; this.openingShown = false; this.lastCut = -Infinity;
     }
@@ -980,7 +980,7 @@ export class WorldDirector {
   /** C21: whether a body is walking: labelled so, moving at CAST_SPEED or more, out of the water. */
   private walker(input: DirectorInput, id: string): boolean {
     const b = input.bodies.find(x => x.id === id), m = this.motion.get(id);
-    return !!b && !!m && activityScore(b.activity).label === 'walking' && m.speed >= CAST_SPEED && b.p[1] >= IN_WATER_Y;
+    return !!b && !!m && activityScore(b.activity).label === 'walking' && m.speed >= CAST_SPEED && !b.inWater;
   }
   /** C21: the walker least recently shown; ties (those never shown) are broken by the seeded draw. */
   private castTurn(input: DirectorInput, floor: 'only' | 'away' | null = null): SubjectChoice | null {

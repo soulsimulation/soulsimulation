@@ -1,0 +1,82 @@
+// Whom Broadcast takes for riding, for swimming and for a Soul: never by how high a body stands. People live on hills, on
+// upper floors and in basins; and a world may hold a body that is nobody's, a thing in the shape of a person.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { WorldBroadcast, inDeepWater, type WaterAt } from '../src/WorldBroadcast.ts';
+import { WorldDirector, candidates, type DirectorBody, type DirectorInput, type Landmark } from '../src/WorldDirector.ts';
+import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
+import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
+import { fakeStage, loaded } from './broadcast-stage-fake.ts';
+
+type P = [number, number, number];
+/** Two worlds as they stood one day: their named views (the first few), where their Souls were, and the bodies that are nobody's. */
+const PLACES: Record<string, { views: { id: string; label: string; p: P; target: P }[]; souls: P[]; empty: P[] }> = {
+  // six Souls in one hall; a body 575 m away on a hillside, 4.8 m up
+  'a hall and a hill': {
+    views: [{ id: 'mast', label: 'Mast', p: [226, 8.3, -9.7], target: [228, .1, -22] }, { id: 'habitat', label: 'Habitat', p: [171.9, 4.8, -38.6], target: [181.9, -1.8, -45.6] }],
+    souls: [[-20.4, 0, -49.4], [-19.5, 0, -52.4], [-12.3, 0, -51.8], [-16.9, 0, -50.7], [-23.2, 0, -52.3], [-7.6, 0, -53.4]],
+    empty: [[249.2, 4.8, 458.7]],
+  },
+  // five Souls about a town; 22 bodies in its houses and streets, one of them on an upper floor
+  'a town': {
+    views: [{ id: 'lake', label: 'West lake', p: [-122.9, 28.6, -63.4], target: [-148, -2, 2] }, { id: 'canal', label: 'Canal', p: [106.9, 28.6, 72.6], target: [136.5, -.7, 9.2] }, { id: 'pond', label: 'Commons shore pond', p: [-111.3, 28.6, -52], target: [-64.5, -2, 0] }, { id: 'classroom', label: 'Classroom', p: [27.5, 28.6, -77], target: [42, 1.2, -8.5] }],
+    souls: [[1.6, 0, -64.7], [46.3, .2, -92], [-48.2, 0, -51.1], [-21.2, 0, -32], [-20.6, 0, 53.7]],
+    empty: [[105.5, 0, -55], [99.7, 0, -67.3], [65.2, 0, -67.8], [97.5, 3.3, -6.4], [-228.2, 0, -61.1], [71.8, 0, 43.4], [94, 3.3, -6.4], [-16.5, 3.8, -125.9], [102.3, 0, -7.4], [144.3, 0, -21], [91.5, 0, -76.3],
+      [168.5, 9.3, 124.1], [117.2, 0, -37.4], [141.3, 0, 13], [-168, 0, -76.6], [103.3, 0, -47.4], [143, 0, 147.6], [108.2, 0, -45], [30.4, 3.3, -141.8], [21, 0, -101.6], [85.5, 0, -49.1], [98.9, 0, -76.9]],
+  },
+};
+const scene = { bounds: [-500, -500, 500, 500] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
+const at = (p: P, activity = 'idle'): SampledEntity => ({ p, yaw: 0, pitch: 0, roll: 0, activity, state: {} });
+const cast = (souls: P[], empty: P[]) => ({
+  frame: Object.fromEntries([...souls.map((p, i) => [`soul${i}`, at(p)]), ...empty.map((p, i) => [`empty${i}`, at(p)])]) as Record<string, SampledEntity>,
+  records: Object.fromEntries([...souls.map((_, i) => [`soul${i}`, { kind: 'human', human: { activity: 'idle', level: 0 } }]), ...empty.map((_, i) => [`empty${i}`, { kind: 'human', human: { activity: 'idle', level: 0, empty: true } }])]) as unknown as Record<string, Entity>,
+});
+/** What Broadcast chooses over `seconds`, each choice once as it begins. */
+async function shown(souls: P[], empty: P[], views: (t: number) => typeof PLACES[string]['views'], daylight: number, seed: number, seconds = 40) {
+  const c = new WorldBroadcast(fakeStage(), seed), { frame, records } = cast(souls, empty), seen: string[] = []; let t = 0, poses = 0;
+  c.hints = () => ({ soulEntity: () => null, eden: false, daylight, views: views(t) }); await loaded();
+  (c as unknown as { watchEmpty(): void }).watchEmpty = () => {}; // (its frame time is a real page's)
+  for (; t < seconds; t += .25) {
+    const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .25); if (shot?.pose) poses++;
+    const k = (c as unknown as { choice: { kind: string; key: string; focus?: string; members?: string[] } | null }).choice;
+    const key = !k ? shot ? 'view' : 'none' : k.kind === 'subjects' ? [k.focus, ...k.members!].join() : 'view'; if (seen.at(-1) !== key) seen.push(key);
+  }
+  return { seen, poses };
+}
+
+for (const [name, w] of Object.entries(PLACES)) test(`${name}: Broadcast opens on its Souls or on a view with them, never on a body that is nobody's`, async () => {
+  for (const daylight of [.8, 0]) for (const late of [0, 1]) for (let seed = 1; seed <= 25; seed++) {
+    const { seen, poses } = await shown(w.souls, w.empty, (t) => t < late ? [] : w.views, daylight, seed), say = `daylight ${daylight}, views ${late} s late, seed ${seed}: ${seen.join(' | ')}`;
+    assert.ok(poses > 0, say); assert.ok(!seen.some((k) => k.includes('empty')), say);
+    if (daylight) assert.match(seen[0], /^soul/, say); else assert.ok(seen.every((k) => k === 'view' || k.startsWith('soul')), say);
+  }
+});
+
+test('a world with bodies and no Soul shows a view: a named one, else the world itself', async () => {
+  const { views, empty } = PLACES['a town'];
+  for (let seed = 1; seed <= 10; seed++) assert.deepEqual((await shown([], empty, () => views, .8, seed)).seen, ['view']);
+  const bare = await shown([], empty, () => [], .8, 1); assert.deepEqual(bare.seen, ['view']); assert.ok(bare.poses > 0);
+});
+
+const body = (id: string, x: number, y: number, activity = 'idle', more: Partial<DirectorBody> = {}): DirectorBody => ({ id, p: [x, y, 0], activity, ...more });
+const one = (b: DirectorBody) => { const [c] = candidates({ bodies: [b], speaking: new Map(), now: 0, landmarks: [] }); return [c.label, c.score]; };
+test('a Soul counts for the same on a hill, on a roof, in a basin and on level ground', () => {
+  for (const activity of ['idle', 'walk', 'read', 'sit', 'sleep']) for (const y of [-40, -2.2, 4.8, 9.3, 120]) assert.deepEqual(one(body('a', 0, y, activity)), one(body('a', 0, 0, activity)), `${activity} at ${y} m`);
+  assert.deepEqual(one(body('a', 0, 0, 'ride')), ['riding', 8]); assert.equal(one(body('a', 0, 30, 'idle', { riding: true }))[0], 'riding'); assert.equal(one(body('a', 0, 0, 'swim'))[0], 'swimming');
+  assert.deepEqual(one(body('a', 0, 3, 'dance', { inWater: true })), one(body('a', 0, 0, 'swim')), 'in a lake up in the hills');
+  // who works on level ground, or in a basin, is shown before who only stands on a hill
+  const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [8, 1, 0] }, { id: 'w', label: 'W', p: [83, 12, 42], target: [70, 1, 29] }];
+  for (const y of [0, -2.2]) for (let seed = 1; seed <= 20; seed++) {
+    const d = new WorldDirector(seed, { cast: true }), input = (now: number): DirectorInput => ({ bodies: [body('hill', 300, 6), body('works', -200, y, 'paint')], speaking: new Map(), now, landmarks: L, daylight: .8 }), air: Record<string, number> = {};
+    for (let t = 0; t < 120; t += .25) { const c = d.choose(input(t)); const k = c?.kind === 'subjects' ? c.focus : 'view'; air[k] = (air[k] ?? 0) + 1; }
+    assert.ok(air.works > 0 && !air.hill, `seed ${seed}: ${JSON.stringify(air)}`);
+  }
+});
+
+test('in deep water is told by the water over the ground there; where the page cannot say, nobody is', () => {
+  const lake: WaterAt = (x) => x < 0 ? null : x < 10 ? { level: 12, ground: 11.8 } : { level: 12, ground: 9 };
+  assert.equal(inDeepWater([20, 12, 0], 'idle', lake), true, 'afloat'); assert.equal(inDeepWater([20, 10, 0], 'walk', lake), true, 'under its face');
+  assert.equal(inDeepWater([5, 11.8, 0], 'walk', lake), false, 'wading'); assert.equal(inDeepWater([-5, -30, 0], 'idle', lake), false, 'a dry basin');
+  assert.equal(inDeepWater([20, 12.4, 0], 'walk', lake), false, 'on a pier over it'); assert.equal(inDeepWater([20, 11.9, 0], 'sit', lake), false, 'in a boat');
+  assert.equal(inDeepWater([20, 12, 0], 'idle', undefined), false); assert.equal(inDeepWater([20, 12, 0], 'idle', () => null), false);
+});

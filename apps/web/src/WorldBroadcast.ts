@@ -41,6 +41,19 @@ export function ridingCarrier(p: readonly number[], carriers: readonly CarrierPo
   for (const c of carriers) if (Math.hypot(p[0] - c.p[0], p[2] - c.p[2]) <= reach && p[1] > c.p[1] - .4 && p[1] < c.p[1] + height) return c;
   return null;
 }
+/** The water at a place: how high it stands and the ground under it (m); null where there is none or the page cannot say. */
+export type WaterAt = (x: number, z: number) => { level: number; ground: number } | null;
+/** The deepest water a body wades in (m), as the world has it; and how far over the water's face its feet may be while it swims. */
+const WADES = .3, AFLOAT = .05;
+/** A body in water too deep to wade: no higher than the water's face. One on a bridge or a pier is over it, and one that sits
+ *  has something under it (a boat). (A hovering body is over water, never in it: asked of no floater.) */
+export function inDeepWater(p: readonly number[], activity: string | undefined, water: WaterAt | undefined): boolean {
+  if (!water || /sit|ride/.test(activity ?? '')) return false;
+  const w = water(p[0], p[2]);
+  return !!w && w.level - w.ground > WADES && p[1] <= w.level + AFLOAT;
+}
+/** Whom Broadcast films: a Soul's body. One that is nobody's (takes.ts `empty`) is part of the scene. */
+const isSoul = (e: Entity | undefined): boolean => e?.kind === 'human' && !e.human?.empty;
 /** V1 (3.2 walk): a rider's shot. A ridden carrier gets its own side-on shot: the eye a little above the
  * basket floor (under the envelope mouth), RIDER_DISTANCE out, looking at the basket and lower envelope. It holds for
  * any carrier (Eden 2026's native ride and god balloons alike) because it uses only the carrier's pose. */
@@ -294,6 +307,8 @@ export class WorldBroadcast {
     views?: readonly TourView[];
     /** V1: where the world's ride carriers are this frame (basket floor centre and yaw): Eden's balloon, a god's balloons. */
     carriers?: readonly CarrierPose[];
+    /** The world's water: who swims is told by it. Absent: only a body's activity tells. */
+    water?: WaterAt;
     /** C21: the page's chunks, for the planner's forecast of where bodies are going. */
     chunks?: readonly ChunkLike[];
     /** #5365: the page plays the past: the planner films what is drawn, without the present's facts. */
@@ -466,7 +481,7 @@ export class WorldBroadcast {
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
     if (!scene || !Number.isFinite(tick) || !Number.isFinite(dt) || dt <= 0) return null;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
-    const people = Object.keys(frame).filter(id => records[id]?.kind === 'human').sort(); this.people = people;
+    const people = Object.keys(frame).filter(id => isSoul(records[id])).sort(); this.people = people;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (!people.length) { // nobody here at all: the town tour (Eden), else nothing to direct
       const hints = this.hints?.(), v = this.viewsOf(hints);this.lastTick = tick;
@@ -487,8 +502,8 @@ export class WorldBroadcast {
         this.speaking = said; }
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
       const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds, !!hints?.past) ?? [] : [];
-      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
-      this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories,
+      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && isSoul(records[id])));
+      this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers), inWater: records[id]?.body?.family !== 'floater' && inDeepWater(frame[id].p, frame[id].activity, hints?.water) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories,
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       if (this.choice?.key !== this.refused) this.refused = null;
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
