@@ -250,6 +250,13 @@ test('a line names one list that exists, for a page that has none of its own', (
   assert.throws(() => readCdnManifest({ version: 1, assets: {}, uses: { '/w/next-door': '/w/littlemartians' } }), /Invalid CDN world line/, 'no lists at all');
 });
 
+test('the published list: the figures of /w/verdelis-eden come from the CDN, and stay off every other page', () => {
+  const m = readCdnManifest(JSON.parse(readFileSync(new URL('./cdn-manifest.json', import.meta.url), 'utf8')));
+  const list = Object.entries(m.worlds!['/w/littlemartians']); assert.equal(list.length, 21);
+  for (const [path, a] of list) assert.equal(manifestAsset(m, path, 'https://soul.game/w/verdelis-eden/'), a, path);
+  for (const slug of ['eden', 'mars-college-2027', 'big-place']) for (const [path] of list) assert.notEqual(manifestAsset(m, path, `https://soul.game/w/${slug}/`)?.licence, 'world-scoped', `${slug} ${path}`);
+});
+
 test('a large CDN body that keeps moving outlasts the stall timeout and reports progress', async () => {
   const progress: number[] = [];
   const original: typeof fetch = async () => new Response(new ReadableStream({ async start(c) {

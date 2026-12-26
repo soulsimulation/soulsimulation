@@ -31,7 +31,14 @@
    "worldId": "littlemartians-1",
    "page": "https://soul.game/w/littlemartians",
    "audience": "public: anyone who opens the world page",
-   "descriptor": "<team>/runtime/convergence-1080cfa9/successor-littlemartians-descriptor.json"
+   "descriptor": "<team>/runtime/convergence-1080cfa9/successor-littlemartians-descriptor.json",
+   "usedBy": [
+    {
+     "page": "/w/verdelis-eden",
+     "reason": "This world's page draws the Little Martians' figures and requests the same files. The origin already serves them to anyone there. The page takes a CDN copy only when its bytes match the SHA-256 recorded here. Nothing is uploaded, and no other page gets the list.",
+     "decision": "open: waits for the project owner"
+    }
+   ]
   }
  },
  "held": [
