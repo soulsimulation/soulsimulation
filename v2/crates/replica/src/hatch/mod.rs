@@ -24,6 +24,7 @@
 use crate::effects::Refusal;
 use crate::ids::{SHA2_256, sha256};
 use wasmi::core::{TrapCode, ValueType};
+use wasmi::errors::InstantiationError;
 use wasmi::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 #[cfg(all(target_arch = "wasm32", feature = "vectors"))]
@@ -146,7 +147,7 @@ impl Loaded {
             .and_then(|pre| pre.ensure_no_start(&mut s).map_err(wasmi::Error::from));
         match started {
             Ok(_) => {}
-            Err(wasmi::Error::Table(e)) => {
+            Err(wasmi::Error::Instantiation(InstantiationError::Table(e))) => {
                 return refuse(
                     "hatch-module-tables",
                     format!("one table of at most {TABLE_MOST} entries: {e}"),

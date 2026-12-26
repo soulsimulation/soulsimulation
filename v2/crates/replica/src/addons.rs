@@ -8,10 +8,12 @@ use crate::encode::{Name, Value};
 use crate::time::Micros;
 use std::collections::BTreeMap;
 
-/// The world's own rules, on its root: `{1: {1: [name, module]}, 2: since}`, the weather's rule under 1 of the inner map,
+/// The world's own rules, on its root: `{1: {1: ["rule:" and its name, module]}, 2: since}`, the weather's rule under 1 of the inner map,
 /// which is empty once the world goes by the core's own again. Written by the world alone; an edit that sets it is
 /// refused [`REFUSED`].
 pub const F_ADDONS: u64 = 170;
+/// What stands before a rule's name in [`F_ADDONS`]: a text of the record is a name with a namespace.
+const NAMESPACE: &str = "rule:";
 /// The refusal of an edit that sets [`F_ADDONS`].
 pub const REFUSED: &str = "edit.world-addons";
 
@@ -25,7 +27,8 @@ pub struct Named {
 /// [`F_ADDONS`]'s value: the weather's rule, or none, since world time `since`.
 pub fn value(weather: Option<&Named>, since: Micros) -> Value {
     let rules = weather.map(|r| {
-        let row = vec![Value::Text(r.name.clone()), Value::Bytes(r.module.clone())];
+        let name = Name::new(&format!("{NAMESPACE}{}", r.name.as_str())).expect("two names");
+        let row = vec![Value::Text(name), Value::Bytes(r.module.clone())];
         (1, Value::Array(row))
     });
     Value::Map(BTreeMap::from([
@@ -52,8 +55,9 @@ pub fn read(fields: &BTreeMap<u64, Value>) -> Result<Option<(Named, Micros)>, St
     };
     if let Value::Array(row) = rule
         && let [Value::Text(name), Value::Bytes(module)] = &row[..]
+        && let Some(name) = name.as_str().strip_prefix(NAMESPACE).and_then(Name::new)
     {
-        let (name, module) = (name.clone(), module.clone());
+        let module = module.clone();
         let since = Micros::try_from(*since).map_err(|_| bad())?;
         return Ok(Some((Named { name, module }, since)));
     }
@@ -71,7 +75,9 @@ mod tests {
             name: Name::new("evening_rain").unwrap(),
             module: vec![0x12, 32, 7],
         };
-        assert_eq!(of(value(Some(&rule), 5)), Ok(Some((rule, 5))));
+        let set = value(Some(&rule), 5);
+        assert_eq!(crate::effects::not_a_name(&set), None, "the log takes it");
+        assert_eq!(of(set), Ok(Some((rule, 5))));
         assert_eq!(of(value(None, 5)), Ok(None));
         assert_eq!(read(&BTreeMap::new()), Ok(None));
         let odd = Value::Map(BTreeMap::from([(1, Value::Uint(3))]));

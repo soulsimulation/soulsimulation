@@ -508,7 +508,7 @@ impl Daylight {
         let next = c.next_change(
             t,
             most,
-            &weather,
+            weather,
             |j| j != k,
             |l| (l.div_euclid(SLOT_US) + 1) * SLOT_US,
         )?;
