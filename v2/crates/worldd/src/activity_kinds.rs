@@ -404,11 +404,15 @@ pub fn served_activities(
             .and_then(|t| entry.get("text")?.get(t)?.str())
             .or_else(|| entry.get("text")?.get("card")?.str())
             .unwrap_or("");
-        // #10933: a movement of a creator's kind reaches as far as that kind's definition says, µm.
+        // #10933: an aimed movement of a creator's kind reaches as far as that kind's definition says, µm; any other is
+        // made at the member itself, however far the others stand.
         let own_reach = |mv: &str| {
             let (full, name) = replica::kinds::own_moves::parts(mv)?;
-            let table = by_kind.get(plain(full))?.get("moves")?;
-            match table.get(name)?.get("reach_mm")? {
+            let mv = by_kind.get(plain(full))?.get("moves")?.get(name)?;
+            if mv.get("effector").and_then(Json::str) != Some("aim") {
+                return None;
+            }
+            match mv.get("reach_mm")? {
                 Json::Int(mm) => i64::try_from(*mm).ok()?.checked_mul(1000),
                 _ => None,
             }

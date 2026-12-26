@@ -3,12 +3,14 @@
 //! names the salute in full. A second kind makes the board's salute by that full name. A record past a limit is refused
 //! by the world itself, at whatever path the fault is, and so is a movement made at a point of a thing. A Soul with a
 //! loaf in one hand salutes with the other, and is refused a movement of both. The same is true after the world is
-//! started again.
+//! started again. Two in an activity whose roles name a movement of its own each make it where they stand, metres apart.
 #![allow(clippy::disallowed_methods, dead_code)]
 include!("creator_restart/support.rs");
 include!("creator_geometry/actor.rs");
 
+use replica::activity::{F_MEMBERS, F_STATE};
 use replica::kinds::defined;
+use replica::world_model::show;
 
 const M: i64 = 1_000_000;
 
@@ -160,19 +162,29 @@ fn does(h: &mut Hand, verb: &str, thing: Id) -> Got {
     socket_end(&mut h.s)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a_restart() {
-    let d = scratch("ownmv");
+/// A quarter loaf as content writes it, in the creator's namespace: a thing one hand holds.
+fn loaf() -> String {
+    let text = std::fs::read_to_string(content("food/loaf_quarter.json")).unwrap();
+    text.replacen("eden:loaf_quarter", "mine:loaf", 1)
+}
+
+fn content(kind: &str) -> PathBuf {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    kinds.join(kind)
+}
+
+/// A new world of `souls` Souls, served, and its god signed in: with its socket and the scope of its Souls' ids.
+async fn opened(tag: &str, souls: u64) -> (Seeded, PathBuf, Served, Scope, God) {
+    let d = scratch(tag);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
-    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     std::fs::copy(
-        kinds.join("body/humanoid.json"),
+        content("body/humanoid.json"),
         entries.join("humanoid.json"),
     )
     .unwrap();
     let facts = testworld::generate(1, 0).unwrap().text;
-    let w = seed_entries(&d, &facts, 1, (5, 5), Some(&entries));
+    let w = seed_entries(&d, &facts, souls, (5, 5), Some(&entries));
     let (id, actor) = creator(0xda);
     static_creator(&w, id);
     let socket = d.join("s");
@@ -185,11 +197,17 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
             .try_into()
             .unwrap();
     let (url, tokens) = gateway(&socket, &[actor]).await;
-    let mut god = God {
+    let god = God {
         ws: sign_in(&url, &tokens[0]).await,
         actor,
         sequence: 0,
     };
+    (w, socket, process, Scope(scope), god)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a_restart() {
+    let (w, socket, process, scope, mut god) = opened("ownmv", 1).await;
 
     // The world itself refuses what is past a limit, whatever sent it.
     let table = |n: &str, hands: &str, more: &str| format!(r#"{{"{n}":{}}}"#, raised(hands, more));
@@ -232,9 +250,7 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     .await;
     let steps = [step(&named), step("hail"), step("cheer_on")].join(",");
     let post_kind = god.defines(&w, &board("mine:post", &cheer, &steps)).await;
-    let loaf = std::fs::read_to_string(kinds.join("food/loaf_quarter.json")).unwrap();
-    let loaf = loaf.replacen("eden:loaf_quarter", "mine:loaf", 1);
-    let loaf_kind = god.defines(&w, &loaf).await;
+    let loaf_kind = god.defines(&w, &loaf()).await;
     let at = god.places(&w, &full, 6 * M).await;
     let post = god.places(&w, &post_kind, 8 * M).await;
     let loaf = god.places(&w, &loaf_kind, 10 * M).await;
@@ -252,7 +268,7 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     let words = "mine:post still uses the movement salute of mine:board";
     assert!(got.detail.contains(words), "{}", got.detail);
 
-    let mut h = Hand::new(&socket, &w, Id::new(Scope(scope), 1).unwrap());
+    let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
     walked(&mut h, &w, 5_600_000);
     let body = body_of(&w, h.soul);
     let got = does(&mut h, "mine:greet", at);
@@ -301,11 +317,163 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     drop(process);
     let process = serve_with(&w, &socket, None);
     process.line("listening ", 120);
-    let mut h = Hand::new(&socket, &w, Id::new(Scope(scope), 1).unwrap());
+    let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
     h.sequence = sequence;
     walked(&mut h, &w, 5_600_000);
     let got = does(&mut h, "mine:greet", at);
     assert_eq!(got.kind, 1, "the greeting after a restart: {got:?}");
     assert_eq!(names(&made(&w, body)[before..]), [&*named, "souls:wave"]);
+    drop(process);
+}
+
+/// An activity of two, `plain`, with `moves` of its own, whose roles each name `mv` and no place: each stays where it
+/// stands.
+fn shared(plain: &str, moves: &str, mv: &str, beat: bool) -> String {
+    let beat = if beat { r#""on_beat":true,"# } else { "" };
+    let role = format!(
+        r#"{{"need":"required","move":"{mv}",{beat}"places":{{"in":"here","within_mm":6000}}}}"#
+    );
+    let link = |n: u8| {
+        format!(r#"{{"n":{n},"from":"body","most":1,"audience":{{"rule":"everyone"}}}}"#)
+    };
+    format!(
+        r#"{{"format":"souls-entry/1","kind":"{plain}","owner":"thing",
+        "links":{{"one":{},"other":{}}},
+        "geometry":{{"bounds_mm":[600,100,600]}},"moves":{moves},"forms":{{}},
+        "roles":{{"one":{role},"other":{role}}},
+        "motion":{{"how":"fixed"}},"loose":{{"ever":true}},
+        "text":{{"card":"Two make one movement, each where it stands."}},"card":{{"text":"card"}}}}"#,
+        link(1),
+        link(2)
+    )
+}
+
+/// What `f` finds, waited for.
+fn found<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(t) = f() {
+            return t;
+        }
+        assert!(Instant::now() < end, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The live activity of kind `plain`: how many are in it, and whether it has started.
+fn live(w: &Seeded, plain: &str) -> Option<(Id, usize, bool)> {
+    let (copy, _) = served_copy(w);
+    let of = format!("{plain}_activity@");
+    let state = copy.tree().to_state();
+    let (id, n) = (state.nodes.iter()).find(|(_, n)| n.kind.as_str().starts_with(&of))?;
+    let members = match n.fields.get(&F_MEMBERS) {
+        Some(Value::Array(m)) => m.len(),
+        _ => 0,
+    };
+    Some((*id, members, n.fields.get(&F_STATE) == Some(&Value::Uint(2))))
+}
+
+fn asks(h: &mut Hand, verb: &str, target: Id, name: Option<&str>) {
+    let p = name.map(|n| (1, Value::Text(Name::new(n).unwrap())));
+    h.send(verb, target, p.into_iter().collect());
+    let got = socket_end(&mut h.s);
+    assert_eq!(got.kind, 1, "{verb} {name:?}: {got:?}");
+}
+
+/// The two of `hands` in the activity `plain`, which the world serves since its definition: proposed by the first,
+/// joined by both and started.
+fn together(w: &Seeded, hands: &mut [Hand], plain: &str) {
+    let row = found("the activity is served", || {
+        let text = std::fs::read_to_string(w.dir.join("activities.json")).ok()?;
+        let all = json::parse(&text).ok()?;
+        let mut rows = all.get("activities")?.arr()?.iter();
+        rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
+            .cloned()
+    });
+    assert!(row.get("near_m").is_none(), "nobody need stand near: {row:?}");
+    let name = row.get("name").and_then(json::Value::str).unwrap();
+    asks(&mut hands[0], "activity:propose", w.ground, Some(name));
+    let (a, ..) = found("the proposed activity", || live(w, plain));
+    asks(&mut hands[0], "activity:join", a, Some("mine:one"));
+    asks(&mut hands[1], "activity:join", a, Some("mine:other"));
+    if live(w, plain).is_some_and(|(_, _, started)| !started) {
+        asks(&mut hands[0], "activity:start", a, None);
+    }
+}
+
+/// Both leave the activity `plain`, or it ended with its movements.
+fn over(w: &Seeded, hands: &mut [Hand], plain: &str, beat: bool) {
+    if beat {
+        let (a, ..) = live(w, plain).expect("it goes on until they leave");
+        for h in hands.iter_mut() {
+            asks(h, "activity:leave", a, None);
+        }
+    }
+    found("nobody is in it", || {
+        live(w, plain).is_none_or(|(_, members, _)| members == 0).then_some(())
+    });
+}
+
+/// A role names a movement of its own. Each member makes it where it stands, three metres from the other, off the beat
+/// and on it. One with a hand full is refused a movement of both hands, by name, and stays a member.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_roles_own_movement_is_made_where_each_member_stands_and_full_hands_leave_nobody_out() {
+    let (w, socket, process, scope, mut god) = opened("ownrole", 2).await;
+    let table = format!(
+        r#"{{"salute":{},"cheer_on":{}}}"#,
+        raised("[null,[180,90,190]]", ""),
+        raised("[[180,90,190],[180,90,190]]", "")
+    );
+    let loaf_kind = god.defines(&w, &loaf()).await;
+    let loaf = god.places(&w, &loaf_kind, 10 * M).await;
+    let mut hands: Vec<Hand> = (1..=2)
+        .map(|n| Hand::new(&socket, &w, Id::new(scope, n).unwrap()))
+        .collect();
+    for (h, x) in hands.iter_mut().zip([5 * M, 8 * M]) {
+        walked(h, &w, x);
+    }
+    let bodies: Vec<Id> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    // The last movement of `body` that is one of the kind `full`.
+    let last = |body: Id, full: &str| {
+        let mut all = made(&w, body).into_iter().rev();
+        all.find(|(n, _)| n.starts_with(full))
+    };
+
+    for (plain, beat) in [("mine:rally", false), ("mine:drill", true)] {
+        let full = god
+            .defines(&w, &shared(plain, &table, "salute", beat))
+            .await;
+        together(&w, &mut hands, plain);
+        for body in &bodies {
+            let (name, with) = found("each makes it", || last(*body, &full));
+            println!("{plain}: {name} with {with:?}");
+            assert_eq!(name, format!("{full}/salute"));
+            assert_eq!(with, ["souls:hand-right"]);
+        }
+        over(&w, &mut hands, plain, beat);
+    }
+
+    walked(&mut hands[1], &w, 9_600_000);
+    let got = does(&mut hands[1], "mine:take", loaf);
+    assert_eq!(got.kind, 1, "the loaf is taken: {got:?}");
+    walked(&mut hands[1], &w, 8 * M);
+    for (plain, beat) in [("mine:cheers", false), ("mine:chant", true)] {
+        let full = god
+            .defines(&w, &shared(plain, &table, "cheer_on", beat))
+            .await;
+        together(&w, &mut hands, plain);
+        let of = format!("worldd: {}'s move was not aimed: ", show(bodies[1]));
+        let why = process.line(&of, 30);
+        println!("{plain}: {why}");
+        assert!(why.contains("hands-full") && why.contains("cheer_on"), "{why}");
+        let (_, with) = found("the other makes it", || last(bodies[0], &full));
+        assert_eq!(with.len(), 2, "{with:?}");
+        assert_eq!(last(bodies[1], &full), None, "not with a full hand");
+        if beat {
+            let now = live(&w, plain).expect("it goes on");
+            assert_eq!(now.1, 2, "both are in it still");
+        }
+        over(&w, &mut hands, plain, beat);
+    }
     drop(process);
 }

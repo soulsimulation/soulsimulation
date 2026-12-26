@@ -4,6 +4,7 @@
     "moves": 16,
     "world_moves": 512,
     "name": 40,
+    "kind": 80,
     "keys": 64,
     "key_gap_us": 100000,
     "us": [500000, 60000000],

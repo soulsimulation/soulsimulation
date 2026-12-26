@@ -1673,6 +1673,7 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   shows it as `<the kind's full name>/<name>` (`mine:board@1220…/salute`), and another kind may write that name to use
   it. The full name holds the hash of the record, so a changed movement is another one and the past keeps its own. A name
   is a small letter, then small letters, digits and `_`, at most 40, never a common move's nor `sit`, `lie` or `rise`.
+  The kind's own name is at most 80 letters, as every record of the movement holds it.
 - **One body, where it stands.** No `contact`, `round`, `ground` or `hold_us`, and no step makes it `at` a point of a
   thing: a common move does that. `effector` is `hand` (at most 700 mm) or `aim` (at most 20 m); a role's movement
   that is not aimed is made at the member itself, not at another. `seated` and `uses_held` are as above.
@@ -1695,10 +1696,9 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
 entry; both and the world are tested against `packages/form-rules/cases/words/own-moves.json`. The page checks the
 numbers again before it draws (`mars/viewer/app/engine-view/own-drawings.ts`).
 
-**A kind of `content/kinds` with no shape of its own is not drawn making one.** The page has the record of a kind a
-creator defines whole, from the world. Of a kind shipped with the page it has a short copy (`apps/web/vite.config.ts`),
-and only for a kind with `looks.shape`: without one the world still makes the movement and records it, and the page
-draws nothing for it. Give such a kind a shape, or use a common move.
+**Only a kind defined in a world brings movements.** A kind of `content/kinds` or `content/activities` does not: the world
+reads no `moves` there and would leave the whole kind out. `tools/entry/own-moves.test.mjs` refuses one that has them. Such
+a kind uses a common move, and a new common move is a file of `content/moves` ([new-activity.md](new-activity.md)).
 
 ## The looks table
 

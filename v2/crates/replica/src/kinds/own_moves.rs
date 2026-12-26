@@ -35,6 +35,8 @@ struct Rules {
     moves: usize,
     world_moves: usize,
     name: usize,
+    /// The most letters of the name of a kind that brings movements: each record of one made holds it in full.
+    kind: usize,
     keys: usize,
     key_gap_us: i128,
     us: (i128, i128),
@@ -76,6 +78,7 @@ fn read_rules() -> Option<Rules> {
         moves: count("moves")?,
         world_moves: count("world_moves")?,
         name: count("name")?,
+        kind: count("kind")?,
         keys: count("keys")?,
         key_gap_us: int(limits.get("key_gap_us")?)?,
         us: range(limits.get("us")?)?,
@@ -533,6 +536,13 @@ pub fn check(entry: &Json) -> Result<(), String> {
         return Err(format!(
             "moves: a table of 1 to {} movements",
             rules().moves
+        ));
+    }
+    let kind = entry.get("kind").and_then(Json::str).unwrap_or("");
+    if table.is_some() && kind.chars().count() > rules().kind {
+        return Err(format!(
+            "kind: a kind with movements of its own has a name of at most {} letters",
+            rules().kind
         ));
     }
     for (name, m) in &own {

@@ -1803,6 +1803,9 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
         let solids = defined::solids_of(&d.entry);
         made.insert(i, (d.full, d.kind, solids, d.entry));
     }
+    if made.is_empty() {
+        return Ok(made);
+    }
     // #10933: a movement of another kind that a new record names is there, and the world's movements are not too many.
     let before = defined::nodes(tree).into_iter().map(|(_, full, _)| full);
     let all: Vec<_> = (before.chain(made.values().map(|(full, ..)| full.clone())))

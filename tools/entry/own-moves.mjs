@@ -134,6 +134,7 @@ export function ownMovesWrong(entry) {
   if (!isObj(entry)) return null;
   const table = entry.moves;
   if (table !== undefined && !(isObj(table) && keysOf(table).length >= 1 && keysOf(table).length <= L.moves)) return `moves: a table of 1 to ${L.moves} movements`;
+  if (table !== undefined && typeof entry.kind === 'string' && [...entry.kind].length > L.kind) return `kind: a kind with movements of its own has a name of at most ${L.kind} letters`;
   for (const n of keysOf(table)) { const why = movementWrong(n, table[n]); if (why) return why; }
   for (const [p, n, s, role] of namings(entry)) {
     if (typeof n !== 'string') return `${p}.move: names a movement`;

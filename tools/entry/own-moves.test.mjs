@@ -3,8 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {RULES, nearest, ownMovesWrong} from './own-moves.mjs';
 import {rigClips} from './draws.mjs';
+import {loadDir} from './format.mjs';
 
 const root = new URL('../../', import.meta.url);
 const {cases} = JSON.parse(readFileSync(new URL('packages/form-rules/cases/words/own-moves.json', root), 'utf8'));
@@ -19,6 +21,12 @@ test('the common movements are content/moves, and every clip is one the characte
   assert.deepEqual([...RULES.common].sort(), names);
   const rig = rigClips();
   for (const c of RULES.clips) assert.ok(rig.has(c), c);
+});
+
+test('no kind we ship brings movements: the world reads them of a kind defined in it alone', () => {
+  const files = ['content/kinds', 'content/activities'].flatMap(d => loadDir(fileURLToPath(new URL(d, root))));
+  assert.ok(files.length > 500, String(files.length));
+  assert.deepEqual(files.filter(f => JSON.parse(readFileSync(f, 'utf8')).moves !== undefined), []);
 });
 
 test('no refusal repeats a line break or a sentence of the name it was given', () => {
