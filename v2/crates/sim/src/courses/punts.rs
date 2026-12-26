@@ -201,6 +201,7 @@ fn mooring(w: &Water, terrain: Option<&Terrain>, clear: &impl Fn(Vec3) -> bool) 
                 speed: (length * 1_000_000 / LAP).clamp(1, ROWING),
                 t0: 0,
                 within: LAP * 4,
+                going: Default::default(),
             };
             let Ok(table) = course.load() else { continue };
             let mut at = 0;
@@ -491,6 +492,7 @@ pub fn once_through(
         speed,
         t0: now,
         within: Micros::MAX / 8,
+        going: Default::default(),
     };
     let t = c.load()?;
     c.within = t.legs.last().map_or(0, |l| l.start).max(1);

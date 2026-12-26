@@ -171,3 +171,25 @@ test('soak: three simulated days of world clock stay finite, deterministic and r
   assert.equal(a.sun.intensity, 2.6); assert.deepEqual((a.scene.background as THREE.Color).toArray(), [.5, .6, .7]);
   a.atmos.dispose(); b.atmos.dispose();
 });
+
+test('#8116: the first scan goes through the scene at once, a later one a walk a picture; a switched lamp is seen at once', () => {
+  const scene = new THREE.Scene(), atmos = createWorldAtmosphere(scene), cam = new THREE.PerspectiveCamera(50, 1, .1, 600); cam.position.set(0, 3, 10);
+  const lamps = new THREE.Group(); lamps.userData.edenLightSources = [[1, 2, 3, 'lamp', 1]]; scene.add(lamps);
+  let walks = 0; const walk = scene.traverse; scene.traverse = function (f) { walks++; walk.call(this, f); };
+  let seconds = 0; const picture = () => { walks = 0; atmos.update({seconds: seconds += 1 / 30, dt: 1 / 30, daylight: 0, camera: cam, eden: true, reducedMotion: false, clock: '2026-10-07T23:00:00'}); return walks; };
+  assert.ok(picture() >= 4, 'the first');
+  const beams = () => { let n = 0; walk.call(scene, o => { if (o.name === 'atmosphere: lighthouse beam') n++; }); return n; }, before = beams();
+  const tower = new THREE.Group(); tower.userData.edenLighthouses = [[0, 20, 0]]; scene.add(tower);
+  // the lamp is switched before each picture of the scan: whichever step that picture has, it takes the new list up
+  const taken = () => { const i = atmos.inspect(); return i.lightRefreshes + i.lightCollects; }; let scanning = false, switched = 0;
+  const later = Array.from({length: 90}, () => {
+    const was = taken(), on = scanning && switched < 7; if (on) { switched++; lamps.userData.edenLightSources = [[1, 2, 3, 'lamp', 1], [4, 2, 3, 'lamp', switched]]; }
+    const n = picture(); if (on) assert.ok(taken() > was, `the lamp, switched for the ${switched}. time`); scanning ||= n > 0;
+    return n;
+  });
+  assert.equal(switched, 7);
+  assert.ok(later.some(n => n > 0), 'scanned again after a second and a half');
+  assert.ok(later.every(n => n <= 1), `at most one walk a picture: ${later}`);
+  assert.equal(beams(), before + 1, 'and what had come was found');
+  atmos.dispose();
+});

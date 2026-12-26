@@ -129,7 +129,9 @@
             "at_least": 1
           }
         },
-        "fix": null
+        "fix": {
+          "form": "fill_feed"
+        }
       }
     },
     {

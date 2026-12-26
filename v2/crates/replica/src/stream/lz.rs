@@ -157,6 +157,11 @@ pub fn pack(raw: &[u8]) -> Vec<u8> {
     out
 }
 
+/// How many bytes [`unpack`] would give, as the packed bytes say; it gives those or refuses.
+pub fn length(packed: &[u8]) -> Result<usize, Refusal> {
+    get(packed, &mut 0)
+}
+
 /// Unpacks what [`pack`] wrote, or refuses it by name.
 pub fn unpack(packed: &[u8]) -> Result<Vec<u8>, Refusal> {
     let mut at = 0;

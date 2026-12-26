@@ -12,8 +12,11 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    last `--records` records of its `log` (the first it has, always), are copied to `$WORLDS_ROOT/rehearsals/<build>/`,
    with the checkpoints the copied log reaches, so the copy starts as the world would: from its newest checkpoint and
    the log after it. A compacted log is read and copied from its cut. Such a world, and one made through New world (a
-   fork of a template), starts only from a checkpoint: when it keeps none that early, its copy reaches its oldest. The
-   new build is started
+   fork of a template), starts only from a checkpoint: when it keeps none that early, its copy reaches the oldest its log
+   still reaches. Nothing is copied when the disk has no room for the copy and 1 GiB beside it (`rehearsal.no-room`).
+   The copy of a build that passes is removed. A refused one's stays until that build is rehearsed again, in a release on
+   the next world, so the refusal ends with the last three lines the build said there (`the copy said: ...`); a
+   release's public log leaves them out, and `release-log.txt` on the machine has them. The new build is started
    on that copy as the launcher starts it, `worldd serve --dir <scratch> --socket <scratch>/gateway.sock`, with
    `WORLDD_REHEARSAL=1` (its output goes to `<scratch>/worldd.err`) and otherwise only `PATH`, `HOME`, `TMPDIR`,
    `LANG`, `LC_ALL`, `TZ`, `RUST_LOG` and `RUST_BACKTRACE` from the deploy's environment: no store, backup, socket,
@@ -49,10 +52,17 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    `canary.not-serving` (it does not start, or dies), `canary.exited`, `canary.unanswered` (its clock does not tick),
    `canary.refused: <reason>` (it refuses the probe).
 3. **Roll back on a fault, by itself.** Code rolls back, data never. If the new build wrote any record (the timeline
-   says how many; a log that cannot be counted, or holds fewer than before, is taken as written to), the old build
-   must read every schema the new one writes (each build prints them: `worldd schemas`), or the rollback is refused
-   `rollback.schema-unread` and the world keeps running the new build: a person decides then. Otherwise the pin goes
-   back, the world restarts, and the deploy ends when the old build answers the probe.
+   says how many the log gained; a log that cannot be counted, or holds fewer than before, is taken as written to), the
+   old build must read every schema the new one writes and every format it keeps a world in: its checkpoint's, that
+   one's seed's (`carry`), its log's and its cut file's (each build prints them: `worldd schemas`; 0.197 and before
+   print no such format and read the first of each). Checkpoint format 2, a ground in blocks, is asked of the world's own
+   header and of its step (`tiles.step`): a world made before there were blocks holds none, whatever build it ran on
+   since, and goes back, until its operator has turned it to blocks ([below](#a-worlds-tiles-in-blocks)). A world that
+   was turned goes back only to a build that says `kept-reads turned 1`: the first builds with blocks know those made so
+   and not those turned since. The same holds for stream format 4, a large ground in files, which only a world kept in blocks writes. Else the
+   rollback is refused `rollback.schema-unread` or `rollback.kept-unread` and the world keeps running the new build: a
+   person decides then. Otherwise the pin goes back, the world restarts, and the deploy ends when the old build answers
+   the probe.
 
 **A rollback puts back the entries the old build cannot read** (#9512). A build from before a release leaves out
 every entry with a section it does not know (its start says `worldd: entry <kind> is left out of the kinds acts read
@@ -73,8 +83,18 @@ it. Before the pin moves, the build being left (it reads both sets) runs `worldd
    a key the world's entry has: an old build passes over a key it has no reader for without a word. Every other
    entry stays the release's.
 3. The world's state must fit the earlier entry, by the rules an upgrade holds a change by, the other way round, and
-   by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). The old build is
-   then asked once more on the scratch copy with the mix.
+   by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). A kind the old
+   build reads as it is keeps the release's entry too while the world uses what only that entry has: a link of a type
+   the earlier entry lacks (`entries.link-removed`), or a thing in a slot that only the release's forms take things
+   out of (`entries.slot-unopened`). A kind the old build leaves out goes back all the same, since nothing of it could
+   be used otherwise, and the timeline says `unserved: entries.<name>: <world>: <kind>: ...` for each such use. The
+   world runs on while this is read: what a Soul does between then and the restart is not seen. The old build is then asked once more on the scratch copy with the mix.
+   A world made from a template, where a release changed entries it was made with (#10234), needs those on a build from
+   before that: it starts with no other. So they are made ready as `entries.back` before the old build is asked anything,
+   and go in however the asking ends, late or not at all; nothing holds these, and only the other kinds wait for the old
+   build. One that says it starts with the release's (`entries-fit`, from `worldd entries unread`) is given them: the
+   set that was ready goes again, and this world is as any other. Nothing is put back in such a world that its start
+   would refuse: a kind with no such entry is `entries.no-earlier`.
 4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, in one step
    (`entries.swapping`, as a deploy's swap): `entries/` is the release's set or the mix, whole, at every moment. The
    release's set is kept as `entries.next`. A sleeper gets its pin and its entries and stays asleep.
@@ -86,16 +106,24 @@ restarted. Only the set with that digest is ever swapped in by it, so a note tha
 and restarts it. With another `--from`, or with no such note, it is refused `rollback.wrong-from` as before.
 
 The timeline says `entries: <world>: put back <kind> <release's>..<earlier> (from ...)` for each kind put back and
-`kept: entries.<name>: <world>: <kind>: <why>` for each that is held. **A kind held keeps the release's entry, and the
-old build goes on leaving it out**: nothing of that kind can be used until the world is on a build that reads it, or
-its entry is put right by hand with the world stopped (from the old release's `content/kinds`: after a put-back the
+`kept: entries.<name>: <world>: <kind>: <why>` for each that is held. **A kind held keeps the release's entry, and an
+old build that leaves it out goes on doing so**: nothing of that kind can be used until the world is on a build that
+reads it, or its entry is put right by hand with the world stopped (from the old release's `content/kinds`: after a put-back the
 world's own set from before the release is gone, replaced by the mix). `entries.no-earlier` is a kind with no earlier entry anywhere
 (one the release added), with the number of its things. A slot or role that only the release's entry has holds the
 kind whether or not anything is in it.
 
-This never stops a rollback. If the check fails, the build being left is from before #9512, or it is not done within
+**One thing stops a rollback before its pin: `rollback refused: entries.made-not-ready: <why>`.** A world made from a
+template, where a release changed entries it was made with (#10234), whose way back could not be made ready (the disk is
+full, a file of its `entries.made/` is missing or damaged, an earlier swap could not be settled), would not start on an old
+build that does not say it starts with the release's. Nothing is changed and the world stays on the build it has, asleep
+or awake. Mend what `<why>` names (free the disk; bring a missing file of `entries.made/` back from the world's newest
+backup), then run the same rollback again.
+
+Nothing else here stops one. If the check fails, the build being left is from before #9512, or it is not done within
 its limit (`--entries-within-s`, 300 s), the timeline says `entries: not put back: <why>` and the code goes back as
-before, with the entries the world has. A deploy that rolls itself back after the new build wrote a record does the
+before, with the entries the world has; where a set was ready by then (above), `entries: <why>: the set it had ready by
+then goes in`. A deploy that rolls itself back after the new build wrote a record does the
 same; one whose new build wrote nothing puts the world's own set back whole, as does a rollback of a world never
 started on the release's set.
 
@@ -129,6 +157,71 @@ its body first, as any watch does.
 Agents' sockets are the gateway's (I1): they stay open through every restart, intents sent while the world is away
 are answered `world.restarting`, and those the world had not answered are sent again when it is back. Every act the
 bad build answered is in the log, which the old build reads on its start.
+
+## A world's tiles in blocks
+
+A world made before there were blocks keeps its ground in one piece, and every land edit writes all of it. One edit may write at most
+16 MiB, so on such a world the ground stops growing there: `edit.too-large`. A world made since keeps its ground in blocks,
+and an edit writes only the pieces it changes. No start changes a world from the one to the other (#10197). An operator
+does it for one world, on the machine, with the installed `deploy` program:
+
+- `deploy tiles <world>`: how it stands; changes nothing.
+- `deploy tiles <world> --into-blocks`: turns it.
+- `deploy tiles <world> --into-one-piece`: turns it back.
+- `deploy tiles <world> --remove-copy`: takes away the copy the first turn left.
+
+What to know before:
+
+- **What it does.** The build the world is pinned to does it, so a build that can goes in first
+  (`tiles.build-cannot`). It turns a scratch copy beside the running world, at the lowest priority and within the
+  world's own memory limit; what it took is said. That is the copy's own figure, not what the world's start will hold: a
+  world with 8.4 MB of ground took up to 475 MB there, and the process that served it held 1.4 to 1.6 GiB at most of the
+  2 GiB a world has, before the turn too. So look at what the world holds now, and give it room first where that is
+  close. Only then is the world asked and restarted once. That start tries the
+  new form in memory, reads it back and compares every thing and every tile, and its first tick writes one record: field
+  168 of the world's root. A checkpoint in the new form follows at once. The world is away for one restart and the compare
+  on top; its last line says for how many seconds. Do it before land is laid that needs it, never while an edit is under
+  way: like any restart it ends what could be undone.
+- **What stays.** The world's id, address, Souls, things and every height, its log and its public history. The command
+  compares them; nothing is moved or made anew.
+- **Creators need a client that reads blocks**, one after 0.6.37: an older one is told `land.no-ground` when it shapes or
+  lays land, until its owner runs `upgrade`. Souls on an older client go on as before.
+- **Pages.** A world on at most 49 squares of 256 m gives its pages the stream it gave before, and one left open goes on.
+  A larger one gives its ground in files of their own from the turn on: the client the world serves must be one after
+  0.6.37, whose library every page reads it with, and whoever has the page open loads it again once after the turn, or
+  sees no change of the land from then on.
+- **When it goes wrong.** Before the record is written nothing of the world has changed: it serves as it was, and `deploy
+  tiles <world>`, `tiles.step` in its folder and `health.json` (`tiles`) say why. A start killed on the way leaves the
+  old world, or the turned one if the record was written; it is never tried again by itself, so ask again. If the record
+  was written, the next start says `turned` once a checkpoint of the world so is on the disk, and `turning` until then: a
+  world that stays there has a disk that takes no checkpoint, and no rollback is allowed before it is put right.
+- **A machine that restarts after the ask**, or a `deploy tiles` that is ended there, leaves the ask in the world's folder,
+  and the world's next start carries it out with nobody watching: no canary, and no second start without the ask if this
+  one is slow. That start tries and compares as any other, and one that is cut off is not tried again. To see how it went:
+  `deploy tiles <world>` says how the world stands, as do `tiles.step` and `health.json` (`tiles`); the start's own lines
+  in the world's journal begin with `tiles: `. `asked` means that no start has taken it up yet, `turned` that it is done.
+  Then look, as after any deploy, that the world serves and answers.
+- **Which builds read it.** After the turn only builds whose `worldd schemas` says `kept-reads turned 1`. A rollback to
+  any other is refused, `rollback.kept-unread`, and a deploy of one, `deploy.kept-unread`: the first builds with blocks
+  too, which take such a world for one in one piece and refuse its land edits.
+- **The way back** is `--into-one-piece`, and then the rollback. It loses nothing: what was done since stays, in the world
+  and in its public history. It is refused, with nothing changed, once the ground is over 15 MiB or lies on more than 49
+  squares of 256 m (`tiles.too-large` says how many tiles have to go first), and in a world that was made in blocks
+  (`tiles.made-in-blocks`). An older build serves the world whole,
+  but cannot read the land edits between the two turns: its archive and the public history stand still while it serves
+  (`health.json`: `archive` is `stopped`), the log is kept uncut meanwhile, and a build that reads blocks brings both up
+  to date once it serves again. So go back only for as long as it takes to mend the newer build.
+- **The copy** is for a world that no build can serve after the turn: `before-blocks` in the world's folder holds it as it
+  stood at that start. Nothing ships, serves or counts it; its owner and rights are the folder's. **By going back to it
+  everything since the turn is lost:** what Souls did, said and made, every edit, who joined, and the public history.
+  **It cannot be served where the world's log was ever cut** (the folder has a `log.cut`, as any world that ran for long):
+  the store's log is ahead of the copy, a fresh `generation` begins at record 0, and the start ends with `restart-gap`.
+  Then the copy is only there to read. Where the log was never cut: stop the world and set its folder aside whole; copy
+  it; in the new one put what `before-blocks` holds in place of its own (not `copy.json`), take away `views`, `history`,
+  `history.pending`, `stream-backup`, `tiles.step` and `before-blocks`, write a new `generation`, and pin the older build
+  (`supervisor pin`): a fresh place holds no pin yet. Nobody has done this on a live world.
+- **A copy from a store** is what it was that day: a restore of a day before the turn is a world in one piece, of a day
+  after it one in blocks. The start writes `tiles.step` anew from what the world itself says.
 
 ## Commands
 

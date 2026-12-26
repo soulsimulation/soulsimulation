@@ -1637,6 +1637,10 @@ mod act_named;
 mod act_while_walked;
 #[path = "band_places.rs"]
 mod band_places;
+#[path = "from_a_count.rs"]
+mod from_a_count;
+#[path = "gone_soul.rs"]
+mod gone_soul;
 #[path = "line_role.rs"]
 mod line_role;
 #[path = "place_asked_again.rs"]
@@ -1645,3 +1649,5 @@ mod place_asked_again;
 mod played_card;
 #[path = "table_leave.rs"]
 mod table_leave;
+#[path = "tied_by_an_act.rs"]
+mod tied_by_an_act;

@@ -35,7 +35,7 @@
 use crate::effects::Refusal;
 use crate::encode::{Value, decode, encode};
 use crate::ids::{Hash, Id, Purpose, Version};
-use crate::tree::{CHUNK_KEY, Sealed, Tree};
+use crate::tree::{CHUNK_KEY, Sealed, Tree, blocks};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type R<T> = Result<T, Refusal>;
@@ -172,6 +172,12 @@ impl Records {
                 }
             }
         }
+        // A block of a field that is cut into fewer now, or no longer cut (`tree::blocks`).
+        for k in &sealed.gone {
+            if let Some(old) = self.current.remove(k) {
+                self.replaced(seal, *k, old);
+            }
+        }
         while self.big.front().is_some_and(|r| r.seal + BIG_SEALS <= seal) {
             if let Some(r) = self.big.pop_front() {
                 self.let_go(r);
@@ -206,21 +212,16 @@ impl Records {
     }
 
     /// Drops a replaced record, unless it was replaced again since (the later entry lets it go) or is its node's
-    /// record again: for a chunk, any of its node's chunks (#6689: a chunk moved one place over is still listed).
+    /// record again, under any of its places: a chunk moved one place over is still listed (#6689), and a field's index
+    /// is the same record at its top and under it (`tree::blocks`), when a field that lay in one square grows past it.
     fn let_go(&mut self, r: Replaced) {
         if self.replaced_at.get(&r.hash) != Some(&r.seal) {
             return;
         }
         self.replaced_at.remove(&r.hash);
-        let (id, k) = r.node;
-        let current = if k >= CHUNK_KEY {
-            self.current
-                .range((id, CHUNK_KEY)..=(id, u64::MAX))
-                .any(|(_, h)| *h == r.hash)
-        } else {
-            self.current.get(&r.node) == Some(&r.hash)
-        };
-        if !current {
+        let (id, _) = r.node;
+        let mut places = self.current.range((id, 0)..=(id, u64::MAX));
+        if !places.any(|(_, h)| *h == r.hash) {
             self.by_hash.remove(&r.hash);
         }
     }
@@ -319,7 +320,13 @@ pub struct Descent {
     s: Synced,
     roots: BTreeMap<Id, Vec<u8>>,
     taken: Vec<Vec<u8>>,
+    /// The bytes of each record of a field cut into blocks, as its index gives them ([`ASK_BYTES`]).
+    sizes: BTreeMap<Vec<u8>, u64>,
 }
+
+/// One request asks for no more than this many bytes of blocks (`tree::blocks`), as their index gives their sizes: an
+/// answer is one frame, and 64 blocks of rough ground are more than a frame may hold. At least one is always asked for.
+pub const ASK_BYTES: u64 = 4 << 20;
 
 impl Descent {
     /// Requests asked ([`Copy::ask`]) and not yet answered ([`Copy::take`]).
@@ -352,11 +359,18 @@ pub struct Copy {
     loose: BTreeMap<Vec<u8>, Loose>,
 }
 
+/// How an index begins (`tree::blocks`): a map of six keys, its node's id the first. Few other records do, so few are
+/// decoded to be told from one.
+const INDEX: [u8; 2] = [0xa6, 1];
+
+/// What a record names below it, and the sizes it gives of those (a field's index alone: `tree::blocks`).
+type Below = (Vec<Vec<u8>>, Vec<(Vec<u8>, u64)>);
+
 /// Checks a record against the hash that named it (rule 3) and gives the hashes it names below it: its big fields'
 /// records (key 0) and its children's (field 10).
-fn check(want: &[u8], bytes: &[u8]) -> R<Vec<Vec<u8>>> {
+fn check(want: &[u8], bytes: &[u8]) -> R<Below> {
     if bytes.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Below::default());
     }
     let Ok(d) = decode(bytes) else {
         return refuse("sync-record", "not a record");
@@ -404,7 +418,18 @@ fn check(want: &[u8], bytes: &[u8]) -> R<Vec<Vec<u8>>> {
         }
         Some(_) => return refuse("sync-record", "children are not a list"),
     }
-    Ok(below)
+    Ok((below, blocks::sizes(&m)))
+}
+
+/// A field written as one record where the world has it in blocks: what a client's own store kept of it
+/// ([`Copy::record_whole`]). Cut again, its top index must be the one asked for; gives every record, that one last.
+fn cut_again(want: &[u8], bytes: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+    let Value::Map(m) = decode(bytes).ok()?.value else {
+        return None;
+    };
+    let all = blocks::cut_again(&m)?;
+    let same = all.last().is_some_and(|(h, _)| h.to_bytes() == want);
+    same.then(|| all.into_iter().map(|(h, b)| (h.to_bytes(), b)).collect())
 }
 
 fn size(v: &Value) -> u64 {
@@ -501,6 +526,7 @@ impl Copy {
             s,
             roots,
             taken: Vec::new(),
+            sizes: BTreeMap::new(),
         }
     }
 
@@ -510,6 +536,7 @@ impl Copy {
     /// ([`Descent::in_flight`]) either.
     pub fn ask(&mut self, d: &mut Descent, most: usize) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
+        let mut in_blocks = 0;
         while out.len() < most {
             if d.want.is_empty() {
                 // A child named twice, or asked for already, is fetched once.
@@ -533,6 +560,12 @@ impl Copy {
                 self.keep(d, h, bytes, below);
                 continue;
             }
+            let size = d.sizes.get(&h).copied().unwrap_or(0);
+            if !out.is_empty() && in_blocks + size > ASK_BYTES {
+                d.want.push(h);
+                break;
+            }
+            in_blocks += size;
             d.pending.insert(h.clone());
             out.push(h);
         }
@@ -595,7 +628,24 @@ impl Copy {
         d.s.rounds += 1;
         d.s.sent += asked.iter().map(|h| h.len() as u64).sum::<u64>();
         for (h, bytes) in asked.iter().zip(got) {
-            let below = check(h, &bytes)?;
+            let (below, sizes) = match check(h, &bytes) {
+                Ok(b) => b,
+                Err(e) => {
+                    let Some(all) = cut_again(h, &bytes) else {
+                        return Err(e);
+                    };
+                    d.pending.remove(h);
+                    d.s.got += bytes.len() as u64;
+                    d.s.fetched += 1;
+                    // The blocks first, so that nothing the index names is asked for.
+                    for (h, bytes) in all {
+                        let (below, _) = check(&h, &bytes)?;
+                        self.keep(d, h, bytes, below);
+                    }
+                    continue;
+                }
+            };
+            d.sizes.extend(sizes);
             d.pending.remove(h);
             if bytes.is_empty() {
                 d.withheld.insert(h.clone());
@@ -697,7 +747,9 @@ impl Copy {
         {
             return Some(v.clone());
         }
-        match decode(self.record(big_field(record, n)?)?).ok()?.value {
+        let h = big_field(record, n)?;
+        match decode(self.record(h)?).ok()?.value {
+            Value::Map(r) if blocks::is_index(&r) => self.uncut(h, r).map(|(_, v)| v),
             Value::Map(mut r) => match r.remove(&6) {
                 Some(Value::Map(mut f)) => f.remove(&n),
                 _ => None,
@@ -706,9 +758,53 @@ impl Copy {
         }
     }
 
+    /// The field whose top index is `index`, named by `h`, read whole from its blocks (`tree::blocks`), when all are
+    /// held.
+    fn uncut(&self, h: &[u8], index: BTreeMap<u64, Value>) -> Option<(blocks::Of, Value)> {
+        let of = blocks::of(&index)?;
+        let mut fetch = |h: &[u8]| {
+            let Some(b) = self.record(h) else {
+                return refuse("sync-missing", crate::encode::to_hex(h));
+            };
+            match decode(b) {
+                Ok(d) => Ok((d.value, b.to_vec())),
+                Err(e) => refuse("sync-record", e.to_string()),
+            }
+        };
+        let top = (Value::Map(index), self.record(h)?.to_vec());
+        let (v, _) = blocks::read(of, top, h, &mut fetch).ok()?;
+        Some((of, v))
+    }
+
+    /// The record a hash names, if held, as a client's own code reads it: a field cut into blocks (`tree::blocks`) as
+    /// the one record it was before, `{1: id, 5: audience, 6: {field: value}}`. A record in that form is taken back
+    /// where the index is asked for ([`Copy::take`]), so what a client stores of a copy is a copy again.
+    pub fn record_whole(&self, hash: &[u8]) -> Option<Vec<u8>> {
+        let bytes = self.record(hash)?;
+        if bytes.starts_with(&INDEX)
+            && let Value::Map(index) = decode(bytes).ok()?.value
+            && blocks::is_index(&index)
+        {
+            let (of, v) = self.uncut(hash, index)?;
+            return encode(&blocks::as_one(&of, v)).ok();
+        }
+        Some(bytes.to_vec())
+    }
+
     /// The bytes of every record held: what a snapshot of the scope (a sync from nothing) would fetch.
     pub fn held_bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// The same for a client that stores what it reads ([`Copy::record_whole`]): a field in blocks counts whole too. The
+    /// `soul` client writes its saved copy anew once the file is twice this.
+    pub fn held_whole_bytes(&self) -> u64 {
+        let indexes = self.records.values().filter(|b| b.starts_with(&INDEX));
+        let whole = indexes.map(|b| match decode(b).map(|d| d.value) {
+            Ok(Value::Map(m)) => blocks::whole(&m),
+            _ => 0,
+        });
+        whole.fold(self.bytes, u64::saturating_add)
     }
 
     /// The hashes the scope reaches, each record held and checked; refused by name if one is missing.
@@ -726,7 +822,7 @@ impl Copy {
             let Some(bytes) = self.records.get(&h) else {
                 return refuse("sync-missing", crate::encode::to_hex(&h));
             };
-            stack.extend(check(&h, bytes)?);
+            stack.extend(check(&h, bytes)?.0);
             seen.insert(h);
         }
         Ok(seen)

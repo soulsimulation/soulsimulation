@@ -10,6 +10,8 @@
 .bring-agent-row span{color:var(--dim);font-size:13px}
 .bring-agent-fine{color:var(--dim);font-size:13px;overflow-wrap:anywhere}
 .bring-agent-close{position:absolute;top:12px;right:12px;width:32px;height:32px;padding:0;border:0;background:transparent;color:var(--dim);font-size:22px;cursor:pointer}
+/* #9959: the line over the title when the new Soul has come, clear of the close button */
+.bring-agent .bring-agent-arrived{gap:8px 12px;margin:0 32px 14px 0}
 @media (max-width:600px){.bring-agent{padding:18px}.bring-agent h2{font-size:19px}}
 
 .bring-agent-open{display:inline-flex;align-items:center;justify-content:center;gap:7px}.bring-agent-open svg{width:18px;height:18px;flex:none}

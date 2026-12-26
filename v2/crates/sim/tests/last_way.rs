@@ -15,8 +15,8 @@
 mod common;
 
 use common::yard::{
-    POST_A, POST_B, Thing, Way, anew, crossings, edit, house_and_roof, loft, reached, read, right,
-    set_solids, stairs, told, ways, yard,
+    POST_A, POST_B, Thing, Way, anew, crossings, edit, house_and_roof, loft, moved, reached, read,
+    right, set_solids, stairs, standing, told, ways, yard,
 };
 use import_eden::{F_DEF, F_LEVEL, FLOOR, Import};
 use replica::encode::Value;
@@ -24,10 +24,11 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::tree::Tree;
 use replica::world_model::plain;
+use sim::edit::safety::{Known, Who, guard_on};
 use sim::ground::HUMAN_RADIUS;
 use sim::links::last_way::{KEPT, KeptWay, kept_ways};
 use sim::links::{Building, Kind, Link, Open};
-use sim::routes::{ALL, Map};
+use sim::routes::{ALL, HANDS, Map};
 use sim::walk::water::WALKER;
 use std::collections::BTreeMap;
 
@@ -100,8 +101,8 @@ fn a_way_too_narrow_for_the_body_does_not_count_as_another() {
         width: 640,
         ..right()
     });
-    // 238 mm from the line: in a small body's way too.
-    t.solids = vec!["[-2000, 288, 50, 50, 0, 0, 3500]"];
+    // 198 mm from the line: in a small body's way too.
+    t.solids = vec!["[-2000, 248, 50, 50, 0, 0, 3500]"];
     assert_eq!(ways(std::slice::from_ref(&t), Size::Standard)["a"], "kept");
     assert_eq!(ways(&[t], Size::Small)["a"], "link-no-room");
 }
@@ -133,8 +134,8 @@ fn tower() -> Thing {
         ],
         solids: vec![
             POST_A,
-            "[2000, -512, 50, 50, 0, 3000, 6500]",
-            "[2000, 512, 50, 50, 0, 6000, 9500]",
+            "[2000, -572, 50, 50, 0, 3000, 6500]",
+            "[2000, 572, 50, 50, 0, 6000, 9500]",
         ],
         ..Thing::default()
     }
@@ -171,7 +172,7 @@ fn a_loft_whose_only_ladder_has_no_room_keeps_it() {
         ways: vec![ladder],
         ..loft()
     };
-    t.solids = vec!["[-500, 388, 50, 50, 0, 0, 2500]"];
+    t.solids = vec!["[-500, 328, 50, 50, 0, 0, 2500]"];
     assert_eq!(
         ways(std::slice::from_ref(&t), Size::Standard)["ladder"],
         "kept"
@@ -228,7 +229,7 @@ fn an_edited_town_keeps_what_one_started_anew_keeps() {
     house.solids.clear();
     // Each edit: whose solids, what they become, and how many crossings are kept then. The house's post beside `up`,
     // a chest on the roof, the post gone, both back, the chest gone.
-    let post = [2500, 388, 50, 50, 0, 3000, 6500];
+    let post = [2500, 328, 50, 50, 0, 3000, 6500];
     let chest = [2000, 1000, 200, 200, 0, 6000, 6800];
     let edits: [(&str, &[[u64; 7]], usize); 5] = [
         ("house", &[post], 1),
@@ -254,6 +255,284 @@ fn an_edited_town_keeps_what_one_started_anew_keeps() {
                 assert!(reached(t, roof, [3000, 6000, 0]), "after edit {n}");
             }
         }
+    }
+}
+
+/// An edit may not count on a way that stays offered only because it is the last (#9127). A sheet stood across a loft's
+/// one flight cuts off a Soul up there and buries one on the flight, though the crossing is offered after it; so does
+/// one across the second of two flights when a post stands beside the first already. With the first clear, only the
+/// Soul on the second is in the way. An edit elsewhere is judged as before, though the last way was kept already.
+#[test]
+fn an_edit_that_shuts_a_floors_last_way_is_refused_for_a_soul_up_there() {
+    let sheet = Thing {
+        name: "sheet",
+        at: [20_000, 0],
+        solids: vec!["[0, 0, 100, 600, 0, 0, 3500]"],
+        ..Thing::default()
+    };
+    let lofts = |ways: Vec<Way>, solids: Vec<&'static str>| Thing {
+        ways,
+        solids,
+        ..loft()
+    };
+    let left = || loft().ways.remove(0);
+    let (cut, bury) = (Some("edit.would-cut-off"), Some("edit.would-bury"));
+    let across = [6000, 0, 0];
+    for (what, loft, to, want) in [
+        (
+            "the one flight",
+            lofts(vec![right()], vec![]),
+            across,
+            [cut, bury],
+        ),
+        (
+            "the second, a post by the first",
+            lofts(vec![left(), right()], vec![POST_A]),
+            across,
+            [cut, bury],
+        ),
+        (
+            "the second, the first clear",
+            lofts(vec![left(), right()], vec![]),
+            across,
+            [None, bury],
+        ),
+        (
+            "elsewhere, the last way kept already",
+            lofts(vec![left()], vec![POST_A]),
+            [20_000, 0, 10_000],
+            [None, None],
+        ),
+    ] {
+        let im = yard(&[loft, sheet.clone()]);
+        let (loft, sheet) = (im.nodes["loft"], im.nodes["sheet"]);
+        let (t, _) = common::town_reading(im, b"souls/last-way/2", true);
+        let b = t.buildings.iter().find(|b| b.thing == loft).unwrap();
+        let floor = *b.floors.keys().next().unwrap();
+        // The flight furthest right: the second, or the only one.
+        let flights = b
+            .links
+            .iter()
+            .filter(|l| l.kind == Kind::Stairs && !l.line.is_empty());
+        let on = flights.max_by_key(|l| l.line[0].x).unwrap();
+        let who = |pose, crossing| Who {
+            soul: loft,
+            body: loft,
+            pose,
+            has: ALL,
+            crossing,
+            rise: None,
+            held_at: None,
+        };
+        let above = who(standing(floor, [2000, 0, -1000]), None);
+        let climbing = who(standing(t.ground, [6000, 1500, 0]), Some(on.id));
+        let below = who(standing(t.ground, [0, 0, 20_000]), None);
+        let part = moved(&t, sheet, standing(t.ground, to));
+        let (tree, known) = (t.tree.frozen(), Known::of(&t));
+        let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
+        let judged = |w: Who| guard.judge(&[w]).first().map(|u| u.name);
+        assert_eq!([above, climbing].map(judged), want, "{what}");
+        assert_eq!(judged(below), None, "{what}: a Soul on the ground");
+    }
+}
+
+/// What counts is how much stood on the way to a floor before the change, whichever flight it was (#9127). A flight kept
+/// already and made worse cuts off a Soul up there, and so does one that takes over from a better. One that takes over
+/// from a worse does not: the edit only helped.
+#[test]
+fn a_last_way_is_shut_only_where_the_way_to_its_floor_gets_worse() {
+    // Beside the left flight a post reaches 100 mm into a body. The post beside the right one is a thing of its own:
+    // 200 mm, 50 mm, or in the middle of it.
+    let left = "[-2000, 230, 50, 50, 0, 0, 3500]";
+    let (deep, slight, middle) = ([6000, 0, 130], [6000, 0, 280], [6000, 0, 0]);
+    let cut = Some("edit.would-cut-off");
+    for (what, both, from, to, now, want) in [
+        (
+            "less on it than the other's",
+            true,
+            deep,
+            slight,
+            "right",
+            None,
+        ),
+        (
+            "back, so the other takes over",
+            true,
+            slight,
+            deep,
+            "left",
+            cut,
+        ),
+        (
+            "the only one, less on it",
+            false,
+            deep,
+            slight,
+            "right",
+            None,
+        ),
+        (
+            "the only one, more on it",
+            false,
+            slight,
+            deep,
+            "right",
+            cut,
+        ),
+        (
+            "the only one, a post in it",
+            false,
+            slight,
+            middle,
+            "right",
+            cut,
+        ),
+    ] {
+        let post = Thing {
+            name: "post",
+            at: [from[0], from[2]],
+            solids: vec!["[0, 0, 50, 50, 0, 0, 3500]"],
+            ..Thing::default()
+        };
+        let mut l = loft();
+        (l.solids, l.ways) = match both {
+            true => (vec![left], vec![l.ways.remove(0), right()]),
+            false => (vec![], vec![right()]),
+        };
+        let im = yard(&[l, post]);
+        let (loft, post) = (im.nodes["loft"], im.nodes["post"]);
+        let (mut t, _) = common::town_reading(im, b"souls/last-way/3", true);
+        let b = t.buildings.iter().find(|b| b.thing == loft).unwrap();
+        let above = Who {
+            soul: loft,
+            body: loft,
+            pose: standing(*b.floors.keys().next().unwrap(), [2000, 0, -1000]),
+            has: ALL,
+            crossing: None,
+            rise: None,
+            held_at: None,
+        };
+        let part = moved(&t, post, standing(t.ground, to));
+        let (tree, known) = (t.tree.frozen(), Known::of(&t));
+        let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
+        let judged = guard.judge(&[above]).first().map(|u| u.name);
+        drop(known);
+        assert_eq!(judged, want, "{what}");
+        // The flight kept once the edit is in is the one the case means.
+        edit(&mut t, &part);
+        let b = t.buildings.iter().find(|b| b.thing == loft).unwrap();
+        let kept: Vec<_> = (b.links.iter().filter(|l| l.kept.is_some()))
+            .map(|l| if l.line[0].x > 0 { "right" } else { "left" })
+            .collect();
+        assert_eq!(kept, [now], "{what}");
+    }
+}
+
+/// A house keeps its own flight, a post beside it, though a clear way leads to its floor over its neighbour's roof
+/// (`a_floor_whose_other_way_leads_over_a_neighbours_keeps_its_own`). An edit that touches neither shuts nobody off and
+/// buries nobody on that flight (#9127). One across the flight is in the way of who is on it. One that takes the
+/// neighbour's way, or leaves less than room on it, cuts off who is upstairs, and not who is on the flight, whose foot
+/// still leads out. Where the neighbour's way is a ladder, the flight is all there is for one who does not climb.
+#[test]
+fn a_last_way_nothing_touched_stays_open_where_a_neighbours_floor_leads_too() {
+    let (cut, bury) = (Some("edit.would-cut-off"), Some("edit.would-bury"));
+    let sheet = "[0, 0, 100, 600, 0, 0, 5000]";
+    // 1 mm in a body's way beside the neighbour's flight: less than the 2 mm beside the house's own.
+    let post = "[0, 329, 50, 50, 0, 0, 5000]";
+    let elsewhere = [20_000, 0, 14_000];
+    let flight = || stairs("b", [0, 1], [[12000, 0], [4000, 0]], [0, 6000]);
+    let ladder = || Way {
+        name: "b",
+        kind: "ladder",
+        levels: [0, 1],
+        path: vec![[4500, 0], [4500, 0], [4000, 0]],
+        width: 600,
+        y: [0, 6000],
+    };
+    for (what, b, has, solid, to, kept, want) in [
+        (
+            "elsewhere",
+            flight(),
+            ALL,
+            sheet,
+            elsewhere,
+            1,
+            [None, None],
+        ),
+        (
+            "elsewhere, the neighbour's way a ladder",
+            ladder(),
+            HANDS,
+            sheet,
+            elsewhere,
+            1,
+            [None, None],
+        ),
+        (
+            "across the flight itself",
+            flight(),
+            ALL,
+            sheet,
+            [-2000, 0, 0],
+            1,
+            [None, bury],
+        ),
+        (
+            "across the neighbour's flight",
+            flight(),
+            ALL,
+            sheet,
+            [12_000, 0, 0],
+            2,
+            [cut, None],
+        ),
+        (
+            "beside the neighbour's flight",
+            flight(),
+            ALL,
+            post,
+            [12_000, 0, 0],
+            2,
+            [cut, None],
+        ),
+    ] {
+        let [mut house, mut roof] = house_and_roof();
+        house.solids = vec![POST_A];
+        roof.ways.push(b);
+        let thing = Thing {
+            name: "thing",
+            at: [20_000, 10_000],
+            solids: vec![solid],
+            ..Thing::default()
+        };
+        let im = yard(&[house, roof, thing]);
+        let (house, thing) = (im.nodes["house"], im.nodes["thing"]);
+        let (mut t, _) = common::town_reading(im, b"souls/last-way/4", true);
+        assert_eq!(kept_ways(&t.buildings).len(), 1, "{what}: the house's own");
+        let b = t.buildings.iter().find(|b| b.thing == house).unwrap();
+        let floor = *b.floors.keys().next().unwrap();
+        let flights = (b.links.iter()).filter(|l| l.kind == Kind::Stairs && !l.line.is_empty());
+        let on = flights.min_by_key(|l| l.line[0].x).unwrap();
+        assert!(on.kept.is_some(), "{what}: the house's own flight");
+        let who = |pose, crossing| Who {
+            soul: house,
+            body: house,
+            pose,
+            has,
+            crossing,
+            rise: None,
+            held_at: None,
+        };
+        let above = who(standing(floor, [2000, 0, -1000]), None);
+        let climbing = who(standing(t.ground, [-2000, 1500, 0]), Some(on.id));
+        let part = moved(&t, thing, standing(t.ground, to));
+        let (tree, known) = (t.tree.frozen(), Known::of(&t));
+        let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
+        let judged = |w: Who| guard.judge(&[w]).first().map(|u| u.name);
+        assert_eq!([above, climbing].map(judged), want, "{what}");
+        drop(known);
+        edit(&mut t, &part);
+        assert_eq!(kept_ways(&t.buildings).len(), kept, "{what}: kept after it");
     }
 }
 
@@ -374,8 +653,7 @@ fn kept_in(world: &str, im: &Import) -> Vec<[usize; 3]> {
 fn the_test_world_keeps_every_floor_of_every_size() {
     let w = testworld::generate(1, 0).expect("the test world");
     let im = import_eden::load(&w.text).expect("the test world loads");
-    // The medium body reaches 4 mm into what stands by the one ladder.
-    assert_eq!(kept_in("the test world", &im), [[0; 3], [0; 3], [1, 0, 0]]);
+    assert_eq!(kept_in("the test world", &im), [[0; 3]; 3]);
 }
 
 fn exported(file: &str) -> Import {
@@ -393,7 +671,7 @@ fn eden_keeps_every_floor_of_every_size() {
     // since the bridges' ends let it on (#9447).
     assert_eq!(
         kept_in("Eden", &exported("eden-2026.facts.json")),
-        [[1, 1, 0], [1, 1, 0], [70, 1, 0]]
+        [[1, 1, 0], [1, 1, 0], [5, 1, 0]]
     );
 }
 

@@ -132,6 +132,14 @@ fn kinds() -> Vec<(&'static str, String)> {
         "eden:mosaic_board",
         // #9150: a Soul's body by the name the view tier follows bodies by.
         BODY,
+        // #9728: a thing that borrows a shipped entry.
+        "test:borrower",
+        // #3915: a cart with a place on it, and a sign to tie to one.
+        "test:cart",
+        "test:sign",
+        // #9134: the ladle a meal's cook takes with the pot, and the spoon a diner takes with its place.
+        "eden:ladle",
+        "eden:spoon",
     ]
     .iter()
     .enumerate()
@@ -335,6 +343,7 @@ fn tree_rules() -> TreeRules {
         ..k("thing", &[], &[], None)
     };
     TreeRules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (
                 fullname(PLACE),
@@ -385,12 +394,24 @@ fn tree_rules() -> TreeRules {
                     ..k("thing", &[], &[], None)
                 },
             ),
+            // #9728: a thing that borrows a shipped entry, whichever its places are and whatever they take.
+            (
+                fullname("test:borrower"),
+                Kind {
+                    slots: (1..=40)
+                        .map(|s| (s, ["thing", "family"].map(str::to_owned).into()))
+                        .collect(),
+                    ..k("thing", &[], &[], None)
+                },
+            ),
             (fullname("test:sorter"), k("thing", &[], &[], None)),
             (fullname("test:tag"), k("thing", &[], &[], Some(1))),
             (fullname("test:locker"), k("thing", &[], &[1], None)),
             // Places that take some kinds alone: no tag on the rail, and one in a tray's second place.
             (fullname("test:cup_rail"), only(&[&["test:cup"]])),
             (fullname("test:tray"), only(&[&["test:cup"], &["test:tag"]])),
+            (fullname("test:cart"), k("thing", &[], &[1], None)),
+            (fullname("test:sign"), k("thing", &[], &[], None)),
             (
                 fullname(WHEEL),
                 Kind {
@@ -511,6 +532,10 @@ fn entries() -> Json {
             { "step": "walk_to", "point": "yonder" }], "effects": [] },
         "ring_holding": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
           "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
+        "ring_with": { "who": "anyone", "starts": "act", "takes": { "item": { "type": "thing", "select": { "of": "things",
+            "in": "held", "anchor": "me", "order": "nearest", "rank": 1 } } },
+          "needs": [{ "need": "held_by_actor", "thing": { "arg": "item" } }, { "need": "hand", "holds": "test:vessel" }],
+          "steps": [{ "step": "move", "move": "press", "at": "edge" }], "effects": [] },
         "ring": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" },
             { "change": "timer", "form": "fade", "after_us": 2000000, "event": "will_fade" }] },
@@ -525,6 +550,12 @@ fn entries() -> Json {
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "echoed" }] },
         "strike": { "who": "anyone", "starts": "act", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "strike_told": { "who": "anyone", "starts": "act", "steps": [],
+          "needs": [{ "need": "state", "field": "ringing", "is": false, "says": "busy" }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "strike_told_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
+          "needs": [{ "need": "state", "field": "ringing", "is": false, "says": "busy" }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
         "ring_later": { "who": "anyone", "starts": "act", "steps": [],
           "effects": [{ "change": "timer", "form": "echo", "after_us": 1000000, "event": "will_echo" }] },
@@ -556,7 +587,8 @@ fn entries() -> Json {
           "effects": [{ "change": "timer", "form": "haunt_again", "after_us": 1, "event": "haunting" }] },
         "haunt_again": { "who": "anyone", "steps": [],
           "effects": [{ "change": "create", "kind": "GHOST", "into": "rest", "event": "haunted" },
-            { "change": "timer", "form": "haunt_again", "after_us": 1, "event": "again" }] } } }"#
+            { "change": "timer", "form": "haunt_again", "after_us": 1, "event": "again" }] } },
+      "text": { "busy": "It rings already; next: stand by the old door" } }"#
             .replace("PLANK", &fullname(PLANK))
             .replace("GHOST", &full("test:ghost", 0xff)),
     )
@@ -1159,6 +1191,23 @@ impl Client {
         }
     }
 
+    /// The last answer's words in their parts (its field 13): the world's, the kind's own, what changes, the step.
+    fn parts(&self) -> Option<[Option<String>; 4]> {
+        let Value::Map(m) = decode(&self.4).ok()?.value else {
+            return None;
+        };
+        let Value::Map(a) = m.get(&2)? else {
+            return None;
+        };
+        let Value::Map(p) = a.get(&13)? else {
+            return None;
+        };
+        Some([1, 2, 3, 4].map(|n| match p.get(&n) {
+            Some(Value::Bytes(b)) => String::from_utf8(b.clone()).ok(),
+            _ => None,
+        }))
+    }
+
     /// Waits for the progress answer of the act just sent (C20: sent in the tick its run starts).
     fn started(&mut self) {
         let mut len = [0u8; 4];
@@ -1736,7 +1785,7 @@ fn c24_a_forms_timer_fires_and_starts_its_form_with_the_world_as_actor() {
         now += 50_000;
         tick += 1;
         let _ = b.step(now);
-        acts.tick(r.tree(), Some(&mut b), tick, now);
+        acts.tick(r.tree(), Some(&mut b), tick, now, |_| false);
         let mut out = acts.out();
         for (k, e) in out.iter_mut().enumerate() {
             e.envelope.sequence = r.version() + k as u64;
@@ -1822,7 +1871,7 @@ fn i6369_a_take_lowers_the_stock_and_its_restock_comes_600_s_after_the_last_take
             *now += 50_000;
             *tick += 1;
             let _ = b.step(*now);
-            acts.tick(r.tree(), Some(&mut *b), *tick, *now);
+            acts.tick(r.tree(), Some(&mut *b), *tick, *now, |_| false);
             let mut out = acts.out();
             for (k, e) in out.iter_mut().enumerate() {
                 e.envelope.sequence = r.version() + k as u64;
@@ -1967,7 +2016,7 @@ fn i3991_fired_timers_are_kept_one_tick_over_a_long_run() {
         now += 50_000;
         tick += 1;
         let _ = b.step(now);
-        acts.tick(r.tree(), Some(&mut b), tick, now);
+        acts.tick(r.tree(), Some(&mut b), tick, now, |_| false);
         most = most.max(acts.fired.len());
         total += acts.fired.len();
         let mut out = acts.out();
@@ -2104,6 +2153,8 @@ mod display_follows;
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
 mod effect_refused;
+#[path = "acts/entry_limits.rs"]
+mod entry_limits;
 #[path = "acts/form_walk_bodies.rs"]
 mod form_walk_bodies;
 #[path = "acts/form_walk_marks.rs"]
@@ -2124,6 +2175,8 @@ mod hosted_stand;
 mod kept_timers;
 #[path = "acts/listed.rs"]
 mod listed;
+#[path = "acts/lying_room.rs"]
+mod lying_room;
 #[path = "acts/make_way_one.rs"]
 mod make_way_one;
 #[path = "acts/mid_turn_copy.rs"]
@@ -2132,12 +2185,22 @@ mod mid_turn_copy;
 mod named_args;
 #[path = "acts/no_reach.rs"]
 mod no_reach;
+#[path = "acts/one_standing_point.rs"]
+mod one_standing_point;
 #[path = "acts/place_on_another.rs"]
 mod place_on_another;
 #[path = "acts/put_reach.rs"]
 mod put_reach;
 #[path = "acts/reopened.rs"]
 mod reopened;
+#[path = "acts/round_a_holder.rs"]
+mod round_a_holder;
+#[path = "acts/round_on_a_slope.rs"]
+mod round_on_a_slope;
+// Its worlds are set up through hooks that only a debug build has.
+#[cfg(debug_assertions)]
+#[path = "acts/same_moment.rs"]
+mod same_moment;
 #[path = "acts/seat_held.rs"]
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]
@@ -2148,8 +2211,12 @@ mod seated_hearing;
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]
 mod sloped_ground;
+#[path = "acts/spoken_as_one_rises.rs"]
+mod spoken_as_one_rises;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
+#[path = "acts/way_to_ones_place.rs"]
+mod way_to_ones_place;
 
 /// #3888 A1, A2: the world decides a form's needs at commit, links included, by R2's one evaluator, whatever the
 /// client said. A throw to an end nobody plays is refused `not_linked` naming need 1, and nothing changes; with a
@@ -2488,31 +2555,26 @@ fn lockstep() -> Run {
 }
 
 /// [`lockstep`], its bodies made by `make`.
-fn lockstep_with(make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
+fn lockstep_with(make: impl MakeThem) -> Run {
     lockstep_on(world(), make)
 }
 
+/// What makes a lockstep world's bodies.
+trait MakeThem: Fn() -> Result<Bodies, replica::effects::Refusal> + Send + 'static {}
+impl<F: Fn() -> Result<Bodies, replica::effects::Refusal> + Send + 'static> MakeThem for F {}
+
 /// [`lockstep_with`] on `built`, the world as built.
-fn lockstep_on(built: Replica, make: fn() -> Result<Bodies, replica::effects::Refusal>) -> Run {
+fn lockstep_on(built: Replica, make: impl MakeThem) -> Run {
     lockstep_from(built, make, Mem::with(Vec::new()))
 }
 
 /// [`lockstep_on`] on the log `store` holds: a world started again after a stop reads it back.
-fn lockstep_from(
-    built: Replica,
-    make: fn() -> Result<Bodies, replica::effects::Refusal>,
-    store: Mem,
-) -> Run {
+fn lockstep_from(built: Replica, make: impl MakeThem, store: Mem) -> Run {
     lockstep_kinds(built, make, store, entries())
 }
 
 /// [`lockstep_from`] with the world's entries `kinds` (#8971: the test entries and one more).
-fn lockstep_kinds(
-    built: Replica,
-    make: fn() -> Result<Bodies, replica::effects::Refusal>,
-    store: Mem,
-    kinds: Json,
-) -> Run {
+fn lockstep_kinds(built: Replica, make: impl MakeThem, store: Mem, kinds: Json) -> Run {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| make()));
@@ -2749,6 +2811,39 @@ fn a_walk_a_whole_body_gesture_takes_the_legs_from_ends_claim_taken() {
     run.world.stop();
 }
 
+/// The records of move `mv` in the world's log so far, in its order.
+fn records_of_move(run: &Run, mv: &str) -> Vec<Value> {
+    said(run, "souls:form-move")
+        .iter()
+        .filter_map(|f| f.get(&3).cloned())
+        .filter(|r| matches!(r, Value::Map(m) if m.get(&2) == Some(&Value::Bytes(mv.as_bytes().to_vec()))))
+        .collect()
+}
+
+/// The limbs the record of move `mv` names, the one after `seen` earlier ones, waited for on the world: the log is
+/// written after the answer.
+// A real world on the real clock: its log is waited for in real time.
+#[allow(clippy::disallowed_methods)]
+fn limbs_of_move(run: &Run, mv: &str, seen: usize) -> Vec<String> {
+    let records = || records_of_move(run, mv);
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while records().len() <= seen && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let last = records().into_iter().nth(seen).expect("its record");
+    let Value::Map(m) = last else { panic!("a map") };
+    let Some(Value::Array(limbs)) = m.get(&4) else {
+        panic!("its limbs")
+    };
+    limbs
+        .iter()
+        .filter_map(|l| match l {
+            Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
 /// #5608 through the gateway: a Soul with a thing in its left hand waves with its right, and with the thing in its
 /// right hand, with its left. Before, it waved with its left either way (the first hand no running move holds). The
 /// first wave is made with the vessel taken into the left hand; the second once the near can is taken into the right
@@ -2761,32 +2856,7 @@ fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
     let store = Mem::with(Vec::new());
     let (run, mut a, _) = serve_on("i5608a", store.clone());
     let none = BTreeMap::new;
-    // The newest record of move `mv`, waited for on the world: the log is written after the answer.
-    let moved = |run: &Run, mv: &str, seen: usize| -> Vec<String> {
-        let records = || -> Vec<Value> {
-            said(run, "souls:form-move")
-                .iter()
-                .filter_map(|f| f.get(&3).cloned())
-                .filter(|r| matches!(r, Value::Map(m) if m.get(&2) == Some(&Value::Bytes(mv.as_bytes().to_vec()))))
-                .collect()
-        };
-        let until = std::time::Instant::now() + Duration::from_secs(10);
-        while records().len() <= seen && std::time::Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let last = records().into_iter().nth(seen).expect("its record");
-        let Value::Map(m) = last else { panic!("a map") };
-        let Some(Value::Array(limbs)) = m.get(&4) else {
-            panic!("its limbs")
-        };
-        limbs
-            .iter()
-            .filter_map(|l| match l {
-                Value::Bytes(b) => String::from_utf8(b.clone()).ok(),
-                _ => None,
-            })
-            .collect()
-    };
+    let moved = limbs_of_move;
     a.act("test:take", Some(vessel()), none())
         .expect("the vessel taken");
     assert_eq!(
@@ -2848,6 +2918,76 @@ fn i5608_a_wave_with_a_thing_in_one_hand_names_the_other_hand() {
     let second = moved(&run, "souls:wave", 1);
     println!("#5608 the can in the right hand: the wave names {second:?}");
     assert_eq!(second, ["souls:hand-left"], "the empty left hand");
+    run.stop();
+}
+
+/// #10386: with a can in its left hand and the vessel in its right, a Soul's sip from the vessel, and a press whose form
+/// needs the vessel in a hand, are made with the right hand, which holds it, not with the first free one, and are
+/// recorded so; a press whose form's argument names one of the two, with the hand that holds that one. With the left empty the sip still is; a move that needs nothing held takes the left, as before.
+#[test]
+fn i10386_a_move_made_with_a_held_thing_names_the_hand_that_holds_it() {
+    let (run, mut a, _) = serve_on("i10386", Mem::with(Vec::new()));
+    let none = BTreeMap::new;
+    let held = |run: &Run, thing: Id| parent(&run.replay(), thing);
+    a.act("test:take", Some(near_can()), none())
+        .expect("the can taken");
+    a.act("test:take", Some(vessel()), none())
+        .expect("the vessel taken");
+    assert_eq!(
+        (held(&run, near_can()), held(&run, vessel())),
+        ((Some(w1()), Some(1)), (Some(w1()), Some(2))),
+        "the can in the left hand, the vessel in the right"
+    );
+    a.act("test:sip", Some(vessel()), none())
+        .expect("the sip lands");
+    let sip = limbs_of_move(&run, "souls:consume", 0);
+    let hands = |limbs: &[String]| -> Vec<String> {
+        let hand = |l: &&String| l.starts_with("souls:hand-");
+        limbs.iter().filter(hand).cloned().collect()
+    };
+    assert_eq!(hands(&sip), ["souls:hand-right"], "the hand it sips from");
+    // The takes' own presses are in the log by now, as the sip after them is.
+    let seen = records_of_move(&run, "souls:press").len();
+    a.act("test:ring_holding", Some(rack()), none())
+        .expect("the ring lands");
+    let ring = limbs_of_move(&run, "souls:press", seen);
+    assert_eq!(
+        ring,
+        ["souls:hand-right"],
+        "the hand that holds what it needs"
+    );
+    // The thing its form's argument names comes before one of a kind it needs: with either named, the hand that holds it.
+    for (thing, hand) in [
+        (near_can(), "souls:hand-left"),
+        (vessel(), "souls:hand-right"),
+    ] {
+        let seen = records_of_move(&run, "souls:press").len();
+        let named = Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"item".to_vec()),
+            thing.to_value(),
+        ])]);
+        a.act("test:ring_with", Some(rack()), p(&[(1, named)]))
+            .expect("the ring lands");
+        assert_eq!(limbs_of_move(&run, "souls:press", seen), [hand], "named");
+    }
+    let item = Value::Array(vec![Value::Array(vec![
+        Value::Bytes(b"item".to_vec()),
+        near_can().to_value(),
+    ])]);
+    a.act("test:put", Some(rack()), p(&[(1, item)]))
+        .expect("the can put down");
+    a.act("test:sip", Some(vessel()), none())
+        .expect("the sip lands");
+    let sip = limbs_of_move(&run, "souls:consume", 1);
+    assert_eq!(
+        hands(&sip),
+        ["souls:hand-right"],
+        "with the left hand empty"
+    );
+    a.act("test:wave", Some(w1()), none())
+        .expect("the wave lands");
+    let wave = limbs_of_move(&run, "souls:wave", 0);
+    assert_eq!(wave, ["souls:hand-left"], "a move that needs nothing held");
     run.stop();
 }
 
@@ -4331,6 +4471,45 @@ fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
     run.stop();
 }
 
+/// A refusal says its own next step in a field of its own, apart from the kind's own words: as
+/// the act is asked, and as it ends after a walk.
+#[test]
+fn a_refusals_next_step_has_its_own_field() {
+    let (run, mut a, _) = serve("own-step");
+    let none = BTreeMap::new;
+    let own = "It rings already; next: stand by the old door";
+    let of = |a: &Client| a.parts().map(|p| p.map(Option::unwrap_or_default));
+    a.act("test:ring_later", Some(rack()), none())
+        .expect("it will ring in 1 s");
+    let late = a.act("test:strike_told_round", Some(rack()), none());
+    assert_eq!(late, Err("field_differs".to_owned()));
+    let [what, says, _, step] = of(&a).expect("its parts, after the walk too");
+    assert!(what.starts_with("it changed "), "{what}");
+    assert_eq!((says.as_str(), step.as_str()), (own, "hush"));
+    a.act("test:hush", Some(rack()), none()).expect("hushed");
+    a.act("test:ring", Some(rack()), none()).expect("it rings");
+    let again = a.act("test:strike_told", Some(rack()), none());
+    assert_eq!(again, Err("field_differs".to_owned()));
+    let [what, says, then, step] = of(&a).expect("its parts");
+    assert_eq!(
+        (what.as_str(), says.as_str()),
+        ("it is ringing; it must not be", own)
+    );
+    assert!(then.ends_with(", by the world's fade"), "{then}");
+    assert!(
+        step.starts_with("hush, or wait ") && !step.contains("door"),
+        "{step}"
+    );
+    assert_eq!(
+        a.detail(),
+        Some(format!("{what}: {own}{then}; next: {step}"))
+    );
+    // One refused for no need of the kind gives no parts.
+    let missing = a.act("test:strike", Some(id(9_999)), none());
+    assert!(missing.is_err() && a.parts().is_none(), "{missing:?}");
+    run.stop();
+}
+
 /// N14 review: a small wheel of four gondolas (bottom, right, top, left of a ring 2 m across, its bottom 0.45 m up), all
 /// boarded from one stand point 1 m in front of it, 5 m north of the first walker. Its `board` names no gondola.
 fn wheel() -> Id {
@@ -5124,6 +5303,64 @@ fn motion_start_does_not_change_slot_or_surface_handoffs() {
     assert_eq!(samples[0].handoff, risen);
     assert_eq!(samples[0].to, Some(risen.pose));
     assert!(b.motion(r.tree()).is_empty());
+}
+
+/// A body that has walked, then is in another's hand by the tree alone, stands on its own feet again at the next
+/// motion, where the controller has it, and is still from then on.
+#[test]
+fn a_body_in_anothers_hand_stands_on_its_own_feet_again() {
+    let (mut b, mut r) = motion_pulses(vec![(1_500_000, 1_600_000)]);
+    for at in (1_550_000..=1_650_000).step_by(50_000) {
+        b.step(at);
+        let part = motion_start_part(&mut b, &r);
+        r.apply(&part).unwrap();
+    }
+    b.step(2_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "it stands, written");
+    let stood = b.runner.controller.body(w1()).unwrap().pose;
+    let hand = Frame {
+        node: w2(),
+        slot: Some(1),
+    };
+    let write = |r: &mut Replica, at: i64, entries: Vec<sim::slots::hands::Entry>| {
+        let effects = (r.version()..)
+            .zip(entries)
+            .map(|(sequence, (node, audience, body))| Effect {
+                envelope: Envelope {
+                    sequence,
+                    at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node,
+                },
+                body,
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect();
+        let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+        r.apply(&Part::read(&encode(&part.to_value()).unwrap()).unwrap())
+            .unwrap();
+    };
+    let everyone = Audience::Everyone;
+    let taken = sim::slots::hands::transfer(r.header(), w1(), everyone, hand, id(9_001));
+    write(&mut r, 2_000_000, taken.to_vec());
+    assert_eq!(parent(&r, w1()), (Some(w2()), Some(1)), "in the hand");
+    b.step(3_000_000);
+    let samples = b.motion(r.tree());
+    assert_eq!(samples.len(), 1, "{samples:?}");
+    assert_eq!(samples[0].to, Some(stood), "back where it stands");
+    b.step(3_050_000);
+    assert!(
+        b.motion(r.tree()).is_empty(),
+        "one the world did not write isn't tried again each tick"
+    );
+    let back = sim::slots::hands::transfer_at(r.header(), w1(), everyone, stood, id(9_002));
+    write(&mut r, 3_050_000, back.to_vec());
+    assert_eq!(parent(&r, w1()), (Some(stood.frame.node), None));
+    b.step(5_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "written once");
 }
 
 #[test]

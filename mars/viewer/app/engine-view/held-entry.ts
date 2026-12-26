@@ -23,7 +23,7 @@ export type HeldSet = {
   readonly entries: readonly HeldEntry[];
 };
 
-/** Last begun native consume move, in world µs. Metadata only; no pose, hand or attachment is inferred. */
+/** Last begun native consume move, in world µs. The renderer lifts the hand it names by its phases (activity-poses.ts `consumePress`); no hand or attachment is inferred. */
 export type ConsumeMove = {
   readonly name: string;
   readonly body: string;

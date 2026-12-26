@@ -63,7 +63,9 @@
 //!   `accepted`, `receipt`, `refused`, `resolved`), and the agent's own `{"close": …}` once the directory took it.
 //!   Whether each grant's agent is connected (a socket signed in for it, a page's own apart, #8335) and listening (its client said a reader of
 //!   its messages is open, `{"listening": true|false}`), first when the view socket starts watching and then on each
-//!   change: `{"agent": {"grant", "connected", "listening"}}`.
+//!   change: `{"agent": {"grant", "connected", "listening"}}`. At sign-in after that first word (at a renewal, for a
+//!   grant new to it, before), what became of the grant's messages while the page was away (#9885, `kept_mail.rs`):
+//!   the frames above, then `{"kept": ["<id>", …]}`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, RwLock};
@@ -75,12 +77,15 @@ pub mod agents;
 pub mod bulk;
 pub mod control;
 pub mod creator;
+pub mod directory;
 pub mod entries;
 pub mod floor;
 pub mod gate;
 pub mod inbox;
+pub mod kept_mail;
 pub mod listed;
 pub mod mailbox;
+pub mod operator;
 pub mod receipts;
 pub mod resume;
 pub mod socket;
@@ -88,6 +93,7 @@ pub mod times;
 pub mod token;
 pub mod uploads;
 pub mod views;
+pub mod wake;
 pub mod world_link;
 
 pub use gate::{End, Entry, Gate};
@@ -160,6 +166,8 @@ pub struct Gateway {
     pub entries: std::sync::OnceLock<entries::Entries>,
     /// The creator's live helpers (#3727): each helper's actor id and its token's hash, until it lapses.
     pub helpers: Mutex<BTreeMap<replica::ids::Id, [u8; 32]>>,
+    /// The operators of the site signed in here ([`operator`]).
+    pub operators: Mutex<BTreeMap<replica::ids::Id, operator::Live>>,
     /// A creator's bulk edits' counts (#3695, `bulk.rs`).
     pub bulk: bulk::Gauge,
     /// A creator's uploads (`--uploads`, #3697, `uploads.rs`); unset, the routes answer 404.
@@ -174,29 +182,41 @@ pub struct Gateway {
     hub: Mutex<Hub>,
     /// The view sockets that watch their grants' messages (W10): by number, the grants' keys and the socket's queue.
     watchers: Mutex<Watchers>,
+    /// What became of the owners' messages, for a page that was away (#9885). What is told of them is kept, and
+    /// read for a page that starts watching, with `watchers` held, so it misses nothing between the two; a put is noted
+    /// without it.
+    pub(crate) kept_mail: kept_mail::KeptMail,
 }
 
 type Watchers = BTreeMap<u64, (Vec<Vec<u8>>, mpsc::Sender<String>)>;
 
-/// An owner's initial presence snapshot, followed by later mailbox frames. The
-/// snapshot does not compete with changes and replies for the bounded live queue.
+/// An owner's initial presence snapshot and what became of their messages (#9885), each frame with its grant's key,
+/// followed by later mailbox frames. The snapshot does not compete with changes and replies for the bounded live queue.
 pub struct WatchedMail {
-    initial: std::vec::IntoIter<String>,
+    initial: std::collections::VecDeque<(Vec<u8>, String)>,
     changes: mpsc::Receiver<String>,
 }
 
 impl WatchedMail {
+    /// The socket's token was renewed for `grants`: a frame not told yet of any other grant is never told, and
+    /// `more` ([`Gateway::rewatch`]) comes before the later changes.
+    pub fn renewed(&mut self, grants: &[Grant], more: Vec<(Vec<u8>, String)>) {
+        let holds: BTreeSet<Vec<u8>> = grants.iter().map(|g| g.key()).collect();
+        self.initial.extend(more);
+        self.initial.retain(|(key, _)| holds.contains(key));
+    }
+
     pub async fn recv(&mut self) -> Option<String> {
-        match self.initial.next() {
-            Some(frame) => Some(frame),
+        match self.initial.pop_front() {
+            Some((_, frame)) => Some(frame),
             None => self.changes.recv().await,
         }
     }
 
     #[cfg(test)]
     fn try_recv(&mut self) -> Result<String, mpsc::error::TryRecvError> {
-        match self.initial.next() {
-            Some(frame) => Ok(frame),
+        match self.initial.pop_front() {
+            Some((_, frame)) => Ok(frame),
             None => self.changes.try_recv(),
         }
     }
@@ -297,6 +317,9 @@ struct Held {
     /// #5924: the grant's last [`CLOSED_KEPT`] messages whose close the directory took, and when (the steady clock,
     /// µs): one reply sent after the close is told to the owner's page within [`CLOSED_REPLY_US`].
     closed: std::collections::VecDeque<(String, u64)>,
+    /// #10276: the grant's last [`CLOSED_KEPT`] messages whose close went to the directory with no answer in time, and
+    /// when: it may have taken that close. Kept as long as those in `closed`.
+    unsure: std::collections::VecDeque<(String, u64)>,
     /// Whether the view sockets were last told the grant's agent listens ([`Held::listening`]): a socket let go for a
     /// full queue leaves without a word, so a change is found against what was said, not what was.
     said_listening: bool,
@@ -439,6 +462,14 @@ impl Gateway {
         Some(hub.grants.get(&grant.key()).is_some_and(Held::agent))
     }
 
+    /// Whether the actor `key` holds an open socket here now, an agent's or a page's.
+    pub(crate) fn holds_socket(&self, key: &[u8]) -> bool {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        hub.grants
+            .get(key)
+            .is_some_and(|h| h.sessions.values().any(|l| !l.frames.is_closed()))
+    }
+
     pub fn new(tokens: Tokens, build: Vec<u8>, log: Log) -> Arc<Gateway> {
         Gateway::with_receipts(tokens, build, log, Receipts::off())
     }
@@ -465,6 +496,7 @@ impl Gateway {
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
+            operators: Mutex::new(BTreeMap::new()),
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
             floor: std::sync::OnceLock::new(),
@@ -472,6 +504,7 @@ impl Gateway {
             closing: tokio::sync::watch::channel(false).0,
             hub: Mutex::new(Hub::default()),
             watchers: Mutex::new(BTreeMap::new()),
+            kept_mail: kept_mail::KeptMail::default(),
         })
     }
 
@@ -771,45 +804,49 @@ impl Gateway {
     }
 
     /// W10: a view socket watches the messages of `grants`; its number, reply sender and incoming frames.
-    /// Every grant's current presence (`mailbox::agent`) precedes later changes, including after a page reload.
+    /// Every grant's current presence (`mailbox::agent`), then what became of its messages (#9885), precede later
+    /// changes, including after a page reload.
     pub fn watch(&self, grants: &[Grant]) -> (u64, mpsc::Sender<String>, WatchedMail) {
         let (tx, rx) = mpsc::channel(OUTBOUND);
         // the state is read and the socket registered under the hub's lock, so no change falls between them
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
-        let initial = grants
-            .iter()
-            .map(|g| self.presence(&hub, *g))
-            .collect::<Vec<_>>();
+        let presence = grants.iter().map(|g| (g.key(), self.presence(&hub, *g)));
+        let mut initial: std::collections::VecDeque<_> = presence.collect();
         let mut w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        initial.extend(grants.iter().flat_map(|g| self.kept_for(*g)));
         let n = w.keys().next_back().map_or(1, |n| n + 1);
         w.insert(n, (grants.iter().map(|g| g.key()).collect(), tx.clone()));
         (
             n,
             tx,
             WatchedMail {
-                initial: initial.into_iter(),
+                initial,
                 changes: rx,
             },
         )
     }
 
     /// W10: what a watching view socket may see changed (its token was renewed for other grants); a grant new to it
-    /// is told whether its agent is connected.
-    pub fn rewatch(&self, n: u64, grants: &[Grant]) {
+    /// is told whether its agent is connected. What became of that grant's messages is returned, for
+    /// [`WatchedMail::renewed`].
+    pub fn rewatch(&self, n: u64, grants: &[Grant]) -> Vec<(Vec<u8>, String)> {
         let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         let now: Vec<(Vec<u8>, String)> = grants
             .iter()
             .map(|g| (g.key(), self.presence(&hub, *g)))
             .collect();
+        let mut kept = Vec::new();
         let mut w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((keys, tx)) = w.get_mut(&n) {
-            for (k, frame) in &now {
+            for (grant, (k, frame)) in grants.iter().zip(&now) {
                 if !keys.contains(k) {
                     let _ = tx.try_send(frame.clone());
+                    kept.extend(self.kept_for(*grant));
                 }
             }
             *keys = now.into_iter().map(|(k, _)| k).collect();
         }
+        kept
     }
 
     /// The owner's box's presence frame for `grant` as it is now (read under the hub's lock): whether its agent is
@@ -852,10 +889,38 @@ impl Gateway {
         }
     }
 
+    /// #10276: `grant`'s close of message `id` went to the directory and no answer came in time. One whose close it
+    /// took before is not unsure: that frame was the reply after it, and is still allowed.
+    pub fn close_unsure(&self, grant: Grant, id: &str) {
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = hub.grants.get_mut(&grant.key())
+            && !held.closed.iter().any(|(c, _)| c == id)
+        {
+            held.unsure.retain(|(c, _)| c != id);
+            held.unsure.push_back((id.to_owned(), times::stamp()));
+            while held.unsure.len() > CLOSED_KEPT {
+                held.unsure.pop_front();
+            }
+        }
+    }
+
+    /// #10276: whether message `id`, found closed already, is one whose close by `grant` was unsure
+    /// ([`Gateway::close_unsure`]) within [`CLOSED_REPLY_US`]: then that close was taken, and this one is its repeat.
+    pub fn was_unsure(&self, grant: Grant, id: &str) -> bool {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let now = times::stamp();
+        hub.grants.get(&grant.key()).is_some_and(|held| {
+            held.unsure
+                .iter()
+                .any(|(c, at)| c == id && now.saturating_sub(*at) < CLOSED_REPLY_US)
+        })
+    }
+
     /// #5924: the directory took `grant`'s close of message `id`: kept, the newest [`CLOSED_KEPT`], for a reply after it.
     pub fn closed_mail(&self, grant: Grant, id: &str) {
         let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = hub.grants.get_mut(&grant.key()) {
+            held.unsure.retain(|(c, _)| c != id);
             held.closed.retain(|(c, _)| c != id);
             held.closed.push_back((id.to_owned(), times::stamp()));
             while held.closed.len() > CLOSED_KEPT {
@@ -903,8 +968,10 @@ impl Gateway {
     }
 
     /// W10: a text frame for every view socket whose token holds the grant `key`, and no other. A full queue drops it.
+    /// What it says of a message is kept for a page that is away (#9885).
     pub fn tell_watchers(&self, key: &[u8], text: String) {
         let w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        self.kept_mail.told(key, &text, times::stamp());
         for (keys, tx) in w.values() {
             if keys.iter().any(|k| k == key) {
                 let _ = tx.try_send(text.clone());
@@ -945,6 +1012,24 @@ impl Gateway {
             key,
             mailbox::doing(sequence, &verb, phase, outcome.as_deref()),
         );
+    }
+
+    /// An edit of the creator `key` was carried out: told to the creator's own open pages ([`mailbox::edited`]), whichever
+    /// of the creator's sockets sent it. The answer is read only while such a page is open.
+    fn tell_edited(&self, key: &[u8], frame: &[u8]) {
+        let w = self.watchers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pages = w
+            .values()
+            .filter(|(keys, _)| keys.iter().any(|k| k == key))
+            .peekable();
+        if pages.peek().is_none() || !token::creators(key) {
+            return;
+        }
+        if let Some(to) = mailbox::carried_out(frame) {
+            for (_, tx) in pages {
+                let _ = tx.try_send(mailbox::edited(to));
+            }
+        }
     }
 
     /// A text frame for the socket signed in as `session` for `key`, now (G11: the directory's reply to that socket's
@@ -1017,6 +1102,7 @@ impl Gateway {
         // #4978: an answer names a sequence sent for the grant, also one sent before the gateway restarted.
         held.newest = held.newest.max(a.sequence);
         self.answered(held, &key, &frame);
+        self.tell_edited(&key, &frame);
         held.kept.push(at, frame.clone());
         let trace = world_link::delivery_trace(&frame);
         let to = held.route(a);
@@ -1225,6 +1311,36 @@ mod tests {
         gw.detach(b, second.session);
         gw.tell_agents();
         assert_eq!(*told.lock().unwrap(), [0, 1, 0]);
+    }
+
+    /// An edit carried out is told to its creator's own open pages, and to nobody else's: not another creator's page, not
+    /// a Soul's owner's, and nothing of an answer that carried nothing out.
+    #[test]
+    fn a_creators_open_page_is_told_of_the_creators_edits_alone() {
+        let gw = gateway();
+        let (creator, soul) = (grant("creator"), grant("soul"));
+        let other = Grant::parse(&format!("creator-{}-1", "6b".repeat(16))).unwrap();
+        let (_, _, mut page) = gw.watch(&[creator]);
+        let (_, _, mut others) = gw.watch(&[other, soul]);
+        let answer = |kind: u64, entries: &[u64]| {
+            let entries = entries.iter().map(|n| Value::Uint(*n)).collect();
+            let answer = [
+                (2, Value::Uint(1)),
+                (3, Value::Uint(kind)),
+                (5, Value::Array(entries)),
+            ];
+            let answer = Value::Map([(2, Value::Map(answer.into()))].into());
+            replica::encode::encode(&answer).unwrap()
+        };
+        gw.deliver(creator.key(), ends(1), at(1), answer(1, &[41, 42]));
+        gw.deliver(creator.key(), ends(2), at(2), answer(2, &[43]));
+        gw.deliver(creator.key(), ends(3), at(3), answer(1, &[]));
+        gw.deliver(soul.key(), ends(1), at(4), answer(1, &[44]));
+        let told = |p: &mut WatchedMail| -> Vec<String> {
+            std::iter::from_fn(|| p.changes.try_recv().ok()).collect()
+        };
+        assert_eq!(told(&mut page), [r#"{"edited":{"to":42}}"#]);
+        assert_eq!(told(&mut others), Vec::<String>::new());
     }
 
     fn ends(sequence: u64) -> Answering {
@@ -1848,7 +1964,7 @@ mod tests {
     #[test]
     fn a_grant_with_an_intent_still_out_is_kept() {
         let gw = gateway();
-        gw.link.set_wake(Arc::new(|| {}));
+        gw.link.set_wake(Arc::new(|_| {}));
         let soul = grant("soul");
         let Grant::Actor(actor) = soul;
         let a = sign_in(&gw, soul);
@@ -1921,5 +2037,116 @@ mod tests {
         }
         assert!(!gw.reply_after_close(soul, "m_0"));
         assert!(gw.reply_after_close(soul, &format!("m_{CLOSED_KEPT}")));
+    }
+
+    /// #10276: a close was taken, and the one reply after it went to the directory with no answer in time: the reply's
+    /// repeat is that one reply, told once, and allows no second.
+    #[test]
+    fn a10276_a_reply_after_a_close_whose_answer_was_late_is_still_the_only_one() {
+        let gw = gateway();
+        let soul = grant("soul");
+        let _a = sign_in(&gw, soul);
+        gw.closed_mail(soul, "m_1");
+        gw.close_unsure(soul, "m_1");
+        assert!(!gw.was_unsure(soul, "m_1"), "its close was taken before");
+        assert!(gw.reply_after_close(soul, "m_1"), "the repeat is told");
+        assert!(!gw.was_unsure(soul, "m_1"));
+        assert!(!gw.reply_after_close(soul, "m_1"), "and no second reply");
+        // A close no answer came for: its repeat is that close, and the one reply after it is still to come.
+        gw.close_unsure(soul, "m_2");
+        assert!(gw.was_unsure(soul, "m_2"));
+        gw.closed_mail(soul, "m_2");
+        assert!(!gw.was_unsure(soul, "m_2"), "once");
+        assert!(gw.reply_after_close(soul, "m_2"));
+        assert!(!gw.reply_after_close(soul, "m_2"));
+    }
+
+    /// All a watching page is told now.
+    fn heard(page: &mut WatchedMail) -> Vec<String> {
+        std::iter::from_fn(|| page.try_recv().ok()).collect()
+    }
+
+    /// #9885: the agent of `soul` has a token here, was given the message m_1 a page put, read it and answered.
+    fn answered_with_no_page_there(soul: Grant) -> (Arc<Gateway>, token::Token, Attached) {
+        let gw = gateway();
+        let agent = token::Token::issue(soul).unwrap();
+        gw.tokens.write().unwrap().add(soul, agent.hash());
+        let live = sign_in(&gw, soul);
+        gw.kept_mail.put(&soul.key(), "m_1", times::stamp());
+        let frame = r#"{"mail":{"id":"m_1","text":"walk to the library"}}"#.to_owned();
+        gw.post_mail(vec![(soul.key(), "m_1".to_owned(), frame)]);
+        gw.read_mail(soul, "m_1");
+        gw.tell_watchers(&soul.key(), CLOSE.to_owned());
+        (gw, agent, live)
+    }
+    const CLOSE: &str =
+        r#"{"close":{"id":"m_1","state":"done","outcome":"arrived","reply":"I am here."}}"#;
+    const READ: &str = r#"{"mail":{"id":"m_1","state":"read","ago":0}}"#;
+    const KNOWN: &str = r#"{"kept":["m_1"]}"#;
+
+    #[test]
+    fn a9885_a_page_that_comes_back_is_told_what_it_missed_and_nobody_else_is() {
+        let soul = grant("soul");
+        let other = Grant::parse(&format!("soul-{}-1", "6b".repeat(16))).unwrap();
+        let (gw, _agent, _live) = answered_with_no_page_there(soul);
+        let presence = |g: Grant, on: bool| mailbox::agent(g, on, false);
+        let (_, _, mut page) = gw.watch(&[soul]);
+        let here = presence(soul, true);
+        let told = [here.as_str(), READ, CLOSE, KNOWN];
+        assert_eq!(heard(&mut page), told);
+        assert!(
+            !told.iter().any(|f| f.contains("library")),
+            "the owner's own words are not kept"
+        );
+        // somebody whose token does not hold the grant hears nothing of it
+        let (n, _, mut theirs) = gw.watch(&[other]);
+        assert_eq!(heard(&mut theirs), [presence(other, false)]);
+        // a renewed token that holds it now: told then, before what comes later
+        let more = gw.rewatch(n, &[other, soul]);
+        gw.tell_watchers(&other.key(), "later".into());
+        theirs.renewed(&[other, soul], more);
+        assert_eq!(
+            heard(&mut theirs),
+            [READ, CLOSE, KNOWN, here.as_str(), "later"]
+        );
+        // a renewal that holds the same grants says it no second time
+        assert!(gw.rewatch(n, &[other, soul]).is_empty());
+        // a token renewed without the grant before it was told: never told
+        let (n, _, mut late) = gw.watch(&[other, soul]);
+        let more = gw.rewatch(n, &[other]);
+        late.renewed(&[other], more);
+        assert_eq!(heard(&mut late), [presence(other, false)]);
+    }
+
+    #[test]
+    fn a9885_what_is_kept_goes_with_the_agents_token() {
+        let soul = grant("soul");
+        let (gw, agent, _live) = answered_with_no_page_there(soul);
+        gw.tidy_mail();
+        assert_eq!(gw.kept_mail.size().1, 1, "its agent has a token: kept");
+        gw.tokens.write().unwrap().revoke(&agent.hash());
+        // not told from that moment on, also before it is let go
+        let (_, _, mut page) = gw.watch(&[soul]);
+        assert_eq!(heard(&mut page), [mailbox::agent(soul, true, false)]);
+        gw.tidy_mail();
+        assert_eq!(gw.kept_mail.size(), (0, 0, 0));
+        // a new agent of the same Soul does not bring it back
+        let again = token::Token::issue(soul).unwrap();
+        gw.tokens.write().unwrap().add(soul, again.hash());
+        let (_, _, mut page) = gw.watch(&[soul]);
+        assert_eq!(heard(&mut page), [mailbox::agent(soul, true, false)]);
+    }
+
+    #[test]
+    fn a9885_a_pages_own_short_token_is_not_an_agents() {
+        let creator = grant("creator");
+        let gw = gateway();
+        let page = token::Token::issue(creator).unwrap();
+        let mut tokens = gw.tokens.write().unwrap();
+        tokens.add_helper(creator, page.hash());
+        assert!(!tokens.has_agent(creator) && tokens.agents().is_empty());
+        let agent = token::Token::issue(creator).unwrap();
+        tokens.add(creator, agent.hash());
+        assert!(tokens.has_agent(creator) && tokens.agents().contains(&creator.key()));
     }
 }

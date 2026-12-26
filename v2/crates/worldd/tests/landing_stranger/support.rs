@@ -301,8 +301,14 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
     let first = replica::effects::Part::read(first).expect("a non-input log record is a part");
     let path = PathBuf::from(replica::stream::header_path(&prefix))
         .with_file_name(replica::encode::to_hex(&first.header));
+    // The world writes it on another thread: right after a start its log can be there first.
+    let file = w.dir.join("views").join(&path);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !file.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let header = replica::effects::Header::read(
-        &std::fs::read(w.dir.join("views").join(&path)).expect("the actual served header"),
+        &std::fs::read(&file).expect("the actual served header"),
     )
     .expect("a canonical served header");
     assert_eq!(

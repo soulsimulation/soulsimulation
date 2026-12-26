@@ -39,6 +39,11 @@ enum Layout {
     OnePlace,
     /// Its fourth joist and its second sheet are not there yet, and a body has an act of its own that takes a while.
     JoistLater,
+    /// Its stair stands already, so the loose part is the plan's last.
+    LastPart,
+    /// The same as now, in a world whose crews give up so many of a lift's ways aside at their first step (a debug
+    /// build's switch).
+    AsidesUp(&'static str),
 }
 
 /// The act of [`Layout::JoistLater`], and how long it takes, s of world time.
@@ -150,11 +155,12 @@ fn prepare_in(
     let (maker_id, actor) = creator(0xe3);
     static_creator(&w, maker_id);
     let socket = d.join("s");
-    let straight: &[_] = match layout {
-        Layout::SentStraight => &[("WORLDD_TEST_NO_ROUTES", "1")],
-        _ => &[],
+    let switches = match layout {
+        Layout::SentStraight => vec![("WORLDD_TEST_NO_ROUTES", "1")],
+        Layout::AsidesUp(n) => vec![("WORLDD_TEST_ASIDES_UP", n)],
+        _ => Vec::new(),
     };
-    let server = serve_clocked_env(&w, &socket, straight);
+    let server = serve_clocked_env(&w, &socket, &switches);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut ops = Vec::new();
@@ -166,6 +172,7 @@ fn prepare_in(
         "s2" => (13, &["j3", "j4", "j5"]),
         _ => panic!("unknown target"),
     };
+    let count = count + usize::from(layout == Layout::LastPart);
     let there = |name: &str| layout != Layout::JoistLater || !matches!(name, "j4" | "s2");
     for &(kind, name) in BUILT[..count].iter().filter(|(_, n)| there(n)) {
         let loose = name == target;
@@ -577,7 +584,7 @@ pub(super) fn restart_on_time_as(w: &Seeded, tick: i64, envs: &[(&str, &str)]) -
     serve_env(w, &w.dir.with_file_name("r"), None, &env)
 }
 
-pub(super) fn reason(w: &Seeded, name: &str) -> Option<(Id, String)> {
+pub(crate) fn reason(w: &Seeded, name: &str) -> Option<(Id, String)> {
     logged(w).iter().flat_map(|p| &p.effects).find_map(|e| {
         let v = e.events.iter().flatten().find(|v| {
             v.name.as_str() == "souls:member-waiting"
@@ -746,7 +753,21 @@ fn a_walk_held_up_by_a_seated_beam_is_given_up() {
     // member and beam; the sheet is never fitted through the beam.
     assert_eq!(child, where_carried(w, stock, "souls:lift"));
     assert!(phase(w, stock, "souls:set-down"));
-    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    // Its set-down has begun: it lies there once that is over, however the second above fell in it.
+    let from = world_tick(w);
+    let longest = sim::activity::carry::HOIST_TICK * sim::activity::carry::HOIST_MOST;
+    while where_is(w, stock).0 != Some(w.ground) {
+        let lowered = world_since(w, from);
+        assert!(
+            lowered <= Duration::from_micros(longest as u64),
+            "{lowered:?}"
+        );
+        pass(w, Duration::from_millis(50));
+    }
+    println!(
+        "held up: down {:?} later than looked for",
+        world_since(w, from)
+    );
     let over = passed_over(w, "souls:crew-held-up").expect("the place is passed over");
     for id in [ms[1], beam] {
         assert!(over.contains(&replica::world_model::show(id)), "{over}");
@@ -797,6 +818,121 @@ pub(super) fn passed_over(w: &Seeded, name: &str) -> Option<String> {
             _ => None,
         })
         .rfind(|words| words.contains("is passed over"))
+}
+
+/// Whether log parts `parts` have build `parent` say it waits for something.
+fn waits_said(parts: &[replica::effects::Part], parent: Id) -> bool {
+    let events = parts.iter().flat_map(|p| &p.effects);
+    events.flat_map(|e| e.events.iter().flatten()).any(|v| {
+        v.name.as_str() == "souls:member-waiting"
+            && v.fields[&1] == parent.to_value()
+            && v.fields[&2] != Value::Bytes(Vec::new())
+    })
+}
+
+/// `workers` Souls have joined the build of a bay that lacks its second sheet alone, `dancer` among them, who dances
+/// from then on: the sheet comes into its place. The yard, the bay, the build, its members' bodies and where they stood
+/// then.
+fn last_sheet_in(
+    tag: &str,
+    workers: usize,
+    dancer: Option<usize>,
+) -> (Yard, Id, Id, Vec<Id>, Vec<Vec3>) {
+    let loose = (7_500, 2_707);
+    let (mut y, site, stock, _) =
+        prepare_in(tag, "s2", loose, workers, None, false, Layout::LastPart);
+    let all: Vec<usize> = (0..workers).collect();
+    let parent = join(&mut y, site, &all, workers);
+    let bodies: Vec<Id> = all
+        .iter()
+        .map(|&i| body_of(&y.w, y.hands[i].soul))
+        .collect();
+    if let Some(i) = dancer {
+        y.hands[i].send("eden:dance", bodies[i], BTreeMap::new());
+    }
+    let from = world_tick(&y.w);
+    while in_slot(served_copy(&y.w).0.tree(), site, y.slots["s2"]) != Some(stock) {
+        assert!(world_since(&y.w, from) < Duration::from_secs(90));
+        pass(&y.w, Duration::from_millis(250));
+    }
+    let stood = bodies.iter().map(|b| body_at(&y.w, *b)).collect();
+    (y, site, parent, bodies, stood)
+}
+
+/// Lets the world go on until `body` is 200 mm from where it `stood`, 5 s at most.
+fn until_off(w: &Seeded, body: Id, stood: Vec3) {
+    let from = world_tick(w);
+    while super::super::member_unloaded::flat(body_at(w, body), stood) < 200_000
+        && world_since(w, from) < Duration::from_secs(5)
+    {
+        pass(w, Duration::from_millis(50));
+    }
+}
+
+/// #6499: a build whose last place is filled is finished: it waits for nobody, also when a member has left it and after
+/// a restart. Its members stand back from it, one who leaves on the way too; one who is given something else to do does
+/// that and is not fetched back. A restart sends nobody anywhere.
+#[test]
+fn i6499_a_finished_build_waits_for_nobody_and_its_members_stand_back_once() {
+    let (mut y, site, parent, four, stood) = last_sheet_in("i6499-end", 4, None);
+    let seated = logged(&y.w).len();
+    until_off(&y.w, four[1], stood[1]);
+    y.leave(1, parent);
+    y.walk(&[(2, (5_000, 5_000))], "Soul 3 to a place of its own");
+    pass(&y.w, Duration::from_secs(10));
+    let waits = |w: &Seeded| {
+        let (copy, _) = served_copy(w);
+        let t = copy.tree();
+        let n = t.node(t.handle(parent).unwrap()).unwrap();
+        assert_eq!(Node::from_fields(n.fields()).unwrap().members.len(), 3);
+        let wait = n.fields().get(&sim::activity::F_MEMBER_WAIT);
+        wait.is_some_and(|v| !matches!(v, Value::Map(m) if m.is_empty()))
+    };
+    assert!(
+        !waits(&y.w) && !waits_said(&logged(&y.w)[seated..], parent),
+        "the finished build says it waits"
+    );
+    super::super::member_bay::stood_back(&y.w, site, &[four[0], four[1], four[3]]);
+    let far = |a, b| super::super::member_unloaded::flat(a, b);
+    for i in [0, 1] {
+        let now = body_at(&y.w, four[i]);
+        assert!(far(stood[i], now) > 500_000, "{:?} {now:?}", stood[i]);
+    }
+    let own = body_at(&y.w, four[2]);
+    assert!(far(own, y.at(5_000, 5_000)) <= skills::route::AT_SPOT);
+    let places = |w: &Seeded| -> Vec<Vec3> { four.iter().map(|b| body_at(w, *b)).collect() };
+    let (tick, before) = (world_tick(&y.w), places(&y.w));
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    let stopped = logged(&y.w).len();
+    y._s = restart_on_time(&y.w, tick);
+    y._s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(5));
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    assert!(!waits(&y.w) && !waits_said(&logged(&y.w)[stopped..], parent));
+    assert_eq!(before, places(&y.w), "nobody is sent on");
+}
+
+/// #6499: an act of its Soul's own ends a member's step back from a finished build and is not ended by it: a bow made on
+/// the way, and a dance held since before.
+#[test]
+fn i6499_a_step_back_gives_way_to_an_act_of_its_souls_own() {
+    let (mut y, site, _, three, stood) = last_sheet_in("i6499-act", 3, Some(2));
+    let far = |a, b| super::super::member_unloaded::flat(a, b);
+    until_off(&y.w, three[0], stood[0]);
+    let bow = y.hands[0].act("eden:bow", three[0], BTreeMap::new());
+    assert_eq!(bow.kind, 1, "the bow is made: {bow:?}");
+    let bowed = body_at(&y.w, three[0]);
+    let off = far(stood[0], bowed);
+    assert!((200_000..1_200_000).contains(&off), "on the way: {off}");
+    pass(&y.w, Duration::from_secs(10));
+    super::super::member_bay::stood_back(&y.w, site, &three[1..2]);
+    // The dance goes on until its Soul's next act.
+    y.hands[2].send("eden:wave", three[2], BTreeMap::new());
+    let dance = socket_end(&mut y.hands[2].s);
+    let walked_on = body_at(&y.w, three[0]) != bowed;
+    assert_eq!((walked_on, dance.reason.as_str()), (false, "left"));
 }
 
 /// #9201: a body that is not of the crew stands beside where the crew's walk ends, so that the leader comes no nearer.
@@ -992,6 +1128,116 @@ fn i9306_a_stopped_walk_waits_for_support_and_tries_again_when_the_joist_goes() 
     assert!(passed_over(&y.w, "souls:crew-held-up").is_some());
 }
 
+/// #9242: what the builds of the yard have said they wait for, in order.
+fn build_words(y: &Yard) -> Vec<String> {
+    let log = logged(&y.w);
+    let events = (log.iter().flat_map(|p| &p.effects))
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:member-waiting");
+    events
+        .filter_map(|ev| match (ev.fields.get(&2), ev.fields.get(&3)) {
+            (Some(Value::Bytes(n)), Some(Value::Bytes(w))) => {
+                let [n, w] = [n, w].map(|v| String::from_utf8_lossy(v).into_owned());
+                Some(format!("{n}: {w}"))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// #9242: two hold a frame that cannot go on, for somebody stands in its way, and that would tip if it were put down, for
+/// a stud lies under one end of it. `up` of their ways aside are given up at their first step. Whoever stands in the way
+/// stays until `done`. The yard, the site, the frame, and what the build said meanwhile, in order.
+fn held_over_a_stud(
+    tag: &str,
+    up: &'static str,
+    done: impl Fn(&Yard, Id, &[String]) -> bool,
+) -> (Yard, Id, Id, Vec<String>) {
+    let layout = Layout::AsidesUp(up);
+    let from = (-3_200, -1_508);
+    let (mut y, site, stock, _) = prepare_in(tag, "upright_a", from, 3, None, false, layout);
+    // The frame lies 3,658 mm along z from its foot, held at both ends, and is carried 3.2 m along x.
+    y.walk(
+        &[(2, (-1_600, -1_250)), (3, (-1_600, -5_400))],
+        "two into the frame's way",
+    );
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "member.crew-held-up").is_some());
+    let [a, b] = [0, 1].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
+    let (_, rules) = served_copy(&y.w);
+    let spot = (
+        (a.x + b.x) / 2_000,
+        (a.z + b.z) / 2_000 + if a.z > b.z { 900 } else { -900 },
+    );
+    println!("#9242 {tag}: the crew stands at {a:?} and {b:?}, the stud goes to {spot:?} mm");
+    let at = (spot.0 * 1000, spot.1 * 1000);
+    let stud = on_ground(&y.w, &rules, "mars:two_by_four", at);
+    let socket = y.w.dir.with_file_name("s");
+    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[stud]);
+    let held = world_tick(&y.w);
+    let mut said = 0;
+    loop {
+        let words = build_words(&y);
+        for line in &words[said..] {
+            println!("#9242 {tag}: {:?}: {line}", world_since(&y.w, held));
+        }
+        said = words.len();
+        if done(&y, stock, &words) {
+            return (y, site, stock, words);
+        }
+        assert!(
+            world_since(&y.w, held) < Duration::from_secs(150),
+            "{tag}: {words:#?}"
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+}
+
+/// Where the two of [`held_over_a_stud`] go in the end.
+const CLEAR: [(usize, (i64, i64)); 2] = [(2, (-1_600, 2_000)), (3, (-1_600, -7_400))];
+
+/// How often a build has said that its part is carried aside.
+fn asides(words: &[String]) -> usize {
+    let aside = |w: &&String| w.contains(" mm aside and sets it down there");
+    words.iter().filter(aside).count()
+}
+
+/// #9242: a way aside that is given up is not the last: the crew takes another, puts its frame down there and has its
+/// hands free. Once whoever was in the way has gone, the frame is seated.
+#[test]
+fn i9242_a_way_aside_that_is_given_up_is_followed_by_another() {
+    let down = |y: &Yard, stock: Id, _: &[String]| phase(&y.w, stock, "souls:released");
+    let (mut y, site, stock, words) = held_over_a_stud("i9242-up-1", "1", down);
+    assert!(asides(&words) >= 2, "{words:#?}");
+    y.walk(&CLEAR, "the two go");
+    assert!(seated_in(&y, site, y.slots["upright_a"], stock), "seated");
+}
+
+/// #9242: four ways aside are the most of one lift, so nobody is led to and fro for good. The crew then holds, as with
+/// none, and once whoever was in the way has gone it walks on with its frame, never having put it down.
+#[test]
+fn i9242_a_crew_whose_ways_aside_are_used_up_walks_on_once_its_way_is_clear() {
+    let used_up = |_: &Yard, _: Id, words: &[String]| asides(words) == 4;
+    let (mut y, site, stock, _) = held_over_a_stud("i9242-up-4", "9", used_up);
+    let count = |y: &Yard, what: &str| {
+        let words = track_words(&y.w, 0, stock);
+        words.iter().filter(|w| w.0 == what).count()
+    };
+    pass(&y.w, Duration::from_secs(20));
+    let words = build_words(&y);
+    println!("#9242 held on, saying {:?}", words.last());
+    assert_eq!(asides(&words), 4, "no fifth way: {words:#?}");
+    assert!(!phase(&y.w, stock, "souls:set-down"), "still held");
+    y.walk(&CLEAR, "the two go");
+    let seated = seated_in(&y, site, y.slots["upright_a"], stock);
+    let words = build_words(&y);
+    for line in &words[words.len().saturating_sub(6)..] {
+        println!("#9242 once their way is clear: {line}");
+    }
+    assert!(seated, "held for good: {:?}", words.last());
+    assert_eq!(count(&y, "souls:lifted"), 1, "never taken up again");
+}
+
 /// #9278. Only the bystander moves on request. The original crew lifts the same
 /// part a second time and fits it without another set-down or a new command.
 pub(super) fn recover_after(
@@ -1073,8 +1319,8 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
 
 /// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of
 /// it, and stays. The leader is at its place, so no walk of its own is counted; the build still says within 10 s that
-/// it waits and names who stands there. Within a minute the sheet is down or in its place, or, where the body stands
-/// under it, the build says that this is why it cannot go down; and once the body has gone the crew goes on.
+/// it waits and names who stands there. Soon after a minute the sheet is down or in its place: where the body stands under
+/// it, its crew has carried it aside. The body is never moved, and once it has gone the sheet is seated.
 #[test]
 fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_not_held_for_ever() {
     for (tag, dz) in [("there", 0), ("south", 500), ("north", -500)] {
@@ -1109,42 +1355,29 @@ fn i9242_a_body_where_the_other_carrier_has_to_come_is_named_and_the_sheet_is_no
             }
             words.clone()
         };
-        let (mut said, mut down, mut under) = (None, None, None);
-        while down.is_none() && under.is_none() {
+        let stood = body_at(&y.w, body_of(&y.w, y.w.souls[2]));
+        let (mut said, mut down) = (None, None);
+        while down.is_none() {
             let since = world_since(&y.w, lifted);
-            assert!(since <= Duration::from_secs(62), "{tag}: still held");
-            let words = hear(&y);
-            if said.is_none() && words.iter().any(|w| w.contains(&who)) {
+            assert!(since <= Duration::from_secs(75), "{tag}: still held");
+            if said.is_none() && hear(&y).iter().any(|w| w.contains(&who)) {
                 said = Some(since);
-            }
-            if words
-                .iter()
-                .any(|w| w.starts_with("edit.would-bury") && w.contains(&who))
-            {
-                under = Some(since);
             }
             if over(&y) {
                 down = Some(since);
             }
             pass(&y.w, Duration::from_secs(1));
         }
-        println!("#9242 {tag}: named {said:?}, over {down:?}, under it {under:?}");
+        println!("#9242 {tag}: named {said:?}, over {down:?}");
         assert!(
             said.is_some_and(|t| t <= Duration::from_secs(12)),
             "{tag}: named {said:?}"
         );
-        if under.is_some() {
-            y.walk(&[(2, (1_105, -6_000))], "Soul 3 goes");
-            let gone = world_tick(&y.w);
-            while !over(&y) {
-                hear(&y);
-                assert!(
-                    world_since(&y.w, gone) <= Duration::from_secs(40),
-                    "{tag}: held on after Soul 3 has gone"
-                );
-                pass(&y.w, Duration::from_secs(1));
-            }
-        }
+        assert_eq!(body_at(&y.w, body_of(&y.w, y.w.souls[2])), stood);
+        y.walk(&[(2, (1_105, -6_000))], "Soul 3 goes");
+        let seated = seated_in(&y, site, y.slots["s1"], stock);
+        hear(&y);
+        assert!(seated, "{tag}: seated once Soul 3 has gone");
     }
 }
 
@@ -1742,4 +1975,87 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
         );
     }
     assert!(phase(&y.w, stock, "souls:raised"));
+}
+
+/// #9242: a frame turned back on its way up comes down over somebody who has come to stand under it meanwhile and stays:
+/// it leans there, held. Whoever stopped it on its way up goes: the build stands it up again and seats it, and the one
+/// under it has not moved.
+#[test]
+fn i9242_a_frame_held_leaning_over_somebody_who_stays_is_stood_up_again() {
+    let (mut y, site, stock, _) = prepare_in(
+        "i9242-leans",
+        "upright_a",
+        (-3_200, -1_508),
+        3,
+        None,
+        false,
+        Layout::OnePlace,
+    );
+    join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || phase(&y.w, stock, "souls:set-down"));
+    let ground = y.w.ground;
+    until(&y.w, || where_is(&y.w, stock).0 == Some(ground));
+    let lies = served_copy(&y.w).0;
+    let lies = lies
+        .tree()
+        .node(lies.tree().handle(stock).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
+    let along = lies.orientation.rotate(v3(0, M, 0)).unwrap();
+    let off = |mm: i64| {
+        v3(
+            lies.position.x + along.x * mm / 1000,
+            0,
+            lies.position.z + along.z * mm / 1000,
+        )
+    };
+    let said = |y: &Yard| -> Vec<String> {
+        let words = track_words(&y.w, 0, stock).into_iter().map(|w| w.0);
+        words.skip_while(|w| w != "souls:raise").collect()
+    };
+    let wait = |y: &Yard, what: &str| {
+        let t0 = world_tick(&y.w);
+        while !phase(&y.w, stock, what) {
+            pass(&y.w, Duration::from_millis(100));
+            assert!(
+                world_since(&y.w, t0) < Duration::from_secs(60),
+                "never {what}: {:?}",
+                said(y)
+            );
+        }
+    };
+    y.hands[2].walk_to(ground, off(-1_200));
+    wait(&y, "souls:raise");
+    let got = socket_end(&mut y.hands[2].s);
+    assert_eq!(got.kind, 1, "behind the frame's foot: {got:?}");
+    y.hands[2].walk_to(ground, off(-300));
+    wait(&y, "souls:raise-waits");
+    // Under it, from the side, where it leans high enough for a body.
+    y.hands[3].walk_to(ground, off(1_300));
+    wait(&y, "souls:raise-held");
+    let under = body_of(&y.w, y.hands[3].soul);
+    let stood = body_at(&y.w, under);
+    println!(
+        "#9242 held over somebody at {stood:?}, {} mm from its foot: {:?}",
+        super::super::member_unloaded::flat(stood, lies.position) / 1000,
+        said(&y)
+    );
+    y.hands[2].walk_to(ground, off(-3_000));
+    let t0 = world_tick(&y.w);
+    while where_is(&y.w, stock).0 != Some(site) {
+        pass(&y.w, Duration::from_millis(500));
+        assert!(
+            world_since(&y.w, t0) < Duration::from_secs(60),
+            "never stood up again: {:?}",
+            said(&y)
+        );
+    }
+    println!(
+        "#9242 seated {:?} on: {:?}",
+        world_since(&y.w, t0),
+        said(&y)
+    );
+    assert_eq!(body_at(&y.w, under), stood, "nobody moved the one under it");
+    assert!(!phase(&y.w, stock, "souls:lowered"), "never laid down");
 }

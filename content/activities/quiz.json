@@ -33,7 +33,7 @@
           "side_a_4": { "at_mm": [-1000, 0, 700] }
         }
       },
-      "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins; a new game clears the count, and ask_next_question opens its first vote." }
+      "howto": { "quiz": "Join a side in front of the board; anyone votes a point to the side that answered right, one vote for each Soul and question, and a vote stands. Then ask_next_question, which anyone sends once there is a vote, opens the vote again; the Soul that asks a question does not vote on it. The first side to 5 wins, and the board says so by itself; a new game clears the count, and ask_next_question opens its first vote." }
     },
     "side_b": {
       "need": "required",
@@ -55,34 +55,36 @@
     "vote_side_a": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_most": 4 }, { "need": "state", "field": "side_b_score", "at_most": 4 }, { "need": "unlinked", "link": "voter", "end": "actor", "says": "already_voted" }, { "need": "unlinked", "link": "asker", "end": "actor", "says": "you_asked" }],
+      "needs": [{ "need": "state", "field": "phase", "is": "playing", "says": "game_is_over" }, { "need": "state", "field": "side_a_score", "at_most": 4, "says": "a_side_has_5" }, { "need": "state", "field": "side_b_score", "at_most": 4, "says": "a_side_has_5" }, { "need": "unlinked", "link": "voter", "end": "actor", "says": "already_voted" }, { "need": "unlinked", "link": "asker", "end": "actor", "says": "you_asked" }],
       "steps": [{ "step": "move", "move": "point", "at": "tally" }],
-      "effects": [{ "change": "set", "field": "side_a_score", "by": 1, "event": "voted_side_a" }, { "change": "link", "link": "voter", "from": "actor", "event": "vote_counted" }]
+      "effects": [{ "change": "set", "field": "side_a_score", "by": 1, "event": "voted_side_a" }, { "change": "link", "link": "voter", "from": "actor", "event": "vote_counted" }, { "change": "timer", "form": "side_a_wins", "after_us": 3000000, "event": "count_read" }]
     },
     "vote_side_b": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_most": 4 }, { "need": "state", "field": "side_a_score", "at_most": 4 }, { "need": "unlinked", "link": "voter", "end": "actor", "says": "already_voted" }, { "need": "unlinked", "link": "asker", "end": "actor", "says": "you_asked" }],
+      "needs": [{ "need": "state", "field": "phase", "is": "playing", "says": "game_is_over" }, { "need": "state", "field": "side_b_score", "at_most": 4, "says": "a_side_has_5" }, { "need": "state", "field": "side_a_score", "at_most": 4, "says": "a_side_has_5" }, { "need": "unlinked", "link": "voter", "end": "actor", "says": "already_voted" }, { "need": "unlinked", "link": "asker", "end": "actor", "says": "you_asked" }],
       "steps": [{ "step": "move", "move": "point", "at": "tally" }],
-      "effects": [{ "change": "set", "field": "side_b_score", "by": 1, "event": "voted_side_b" }, { "change": "link", "link": "voter", "from": "actor", "event": "vote_counted" }]
+      "effects": [{ "change": "set", "field": "side_b_score", "by": 1, "event": "voted_side_b" }, { "change": "link", "link": "voter", "from": "actor", "event": "vote_counted" }, { "change": "timer", "form": "side_b_wins", "after_us": 3000000, "event": "count_read" }]
     },
     "ask_next_question": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "linked", "link": "voter", "says": "no_votes_yet" }],
+      "needs": [{ "need": "state", "field": "phase", "is": "playing", "says": "game_is_over" }, { "need": "linked", "link": "voter", "says": "no_votes_yet" }],
       "steps": [],
       "effects": [{ "change": "unlink", "link": "voter", "from": "all", "event": "votes_cleared" }, { "change": "unlink", "link": "asker", "from": "all", "event": "asker_done" }, { "change": "link", "link": "asker", "from": "actor", "event": "asks" }, { "change": "set", "field": "question", "by": 1, "event": "next_question" }]
     },
     "side_a_wins": {
-      "who": "anyone",
-      "starts": "act",
+      "who": "world",
+      "starts": "timer",
+      "ends": "side_a_has_won",
       "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_a_score", "at_least": 5 }],
       "steps": [],
       "effects": [{ "change": "set", "field": "winner", "to": "side_a", "event": "side_a_won" }, { "change": "set", "field": "phase", "to": "over", "event": "game_over" }]
     },
     "side_b_wins": {
-      "who": "anyone",
-      "starts": "act",
+      "who": "world",
+      "starts": "timer",
+      "ends": "side_b_has_won",
       "needs": [{ "need": "state", "field": "phase", "is": "playing" }, { "need": "state", "field": "side_b_score", "at_least": 5 }],
       "steps": [],
       "effects": [{ "change": "set", "field": "winner", "to": "side_b", "event": "side_b_won" }, { "change": "set", "field": "phase", "to": "over", "event": "game_over" }]
@@ -101,6 +103,10 @@
     }
   },
   "text": {
+    "side_a_has_won": "The game is over: side A has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
+    "side_b_has_won": "The game is over: side B has 5 and won. Leave the board, or play again: new_game sets both counts back to 0.",
+    "game_is_over": "The game is over; winner says who won. To play again, new_game sets both counts back to 0.",
+    "a_side_has_5": "A side has 5 and has won: no more votes. The board ends the game in a moment by itself; if it stays at 5, new_game begins the next one from 0 for both sides.",
     "already_voted": "You have voted on this question, and a vote stands. Vote again after ask_next_question.",
     "you_asked": "You asked this question, so others vote on it.",
     "no_votes_yet": "Nobody has voted on this question yet."

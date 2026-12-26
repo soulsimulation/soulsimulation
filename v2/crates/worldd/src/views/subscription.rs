@@ -55,7 +55,8 @@
 //!    (`replica::activity::addressed`); an activity's join, start, leave, end and carry set-down
 //!    (and why its load may not come down yet, #8109, or it or a member's leave waits, #9545:
 //!    `replica::activity::TO_MEMBERS`, 0.135) to its members wherever they stand: those it held as the entry was
-//!    written and those the entry joins, and its end to those who left it before too. A word for one member (that it
+//!    written and those the entry joins, and its end to those who left it before too. Why a load may not come down
+//!    goes to the bodies it names in the way as well, where everybody may see the load (#10083). A word for one member (that it
 //!    holds nothing of its crew's part, that its hold is kept, #9552: `replica::activity::to_one`) goes to that one.
 //!
 //! 6. **Audience** (T7 rule 5, T8): a subscriber is sent the public entries and those of the audience ids it is in
@@ -290,11 +291,17 @@ pub enum Kind {
     /// 12: what was addressed to this subscriber since the second it asked for has been sent (#9515), `{1: 12, 2: that
     /// second, 3: 1 when that is all of it, 0 when some of it is no longer kept here}`.
     Again = 12,
+    /// 13: some of what is being sent again is no longer kept here (#9515), `{1: 13, 2: the second it asked from}`: told
+    /// once, as soon as it is known, and before anything said after what is missing. The end is told all the same
+    /// ([`Kind::Again`]).
+    Lost = 13,
 }
 
 /// How many utterances the hub keeps to send again to one who missed them (#9515): some twenty minutes of 20 Souls
 /// talking, about 2 MB.
 const SAID_KEPT: usize = 2_048;
+/// Of how many bodies the hub notes since when an inbox listens for them (#9515): as many as a gateway keeps inboxes.
+const LISTENS_KEPT: usize = 4_096;
 
 /// One item sent, and its bytes (shared with every subscriber sent the same).
 #[derive(Clone, Debug)]
@@ -337,6 +344,8 @@ struct Behind {
     /// The second it asked from, and whether the hub still has all it heard since.
     since: i64,
     whole: bool,
+    /// It was told that some is missing ([`Kind::Lost`]).
+    told: bool,
 }
 
 struct Sub {
@@ -358,6 +367,8 @@ struct Sub {
     /// Counts by cell were not sent this second: every table is sent whole next second.
     resync: bool,
     urgent: VecDeque<Out>,
+    /// The first inbox to listen for its body in this run, or no inbox at all (#9515, [`Hub::again`]).
+    new: bool,
     /// What it asked to be sent again and was not yet ([`Hub::again`]): until it has it all, what is said to it now waits
     /// its turn in the hub too.
     behind: Option<Behind>,
@@ -449,10 +460,16 @@ impl Sub {
             let queued = s.urgent.iter().skip(from);
             queued.map(|o| o.bytes.len() as u64).sum()
         };
-        let mut full = self.spent + bytes(self, 0);
         if b.next < gone {
             (b.next, b.whole) = (gone, false);
         }
+        if !b.whole && !std::mem::replace(&mut b.told, true) {
+            self.push_urgent(
+                Kind::Lost,
+                map(vec![(1, Value::Uint(13)), (2, int(b.since))]),
+            )?;
+        }
+        let mut full = self.spent + bytes(self, 0);
         // One more than fits, which goes first the next second.
         while full <= self.budget {
             let at = usize::try_from(b.next - gone).unwrap_or(usize::MAX);
@@ -660,6 +677,19 @@ impl Members {
     }
 }
 
+/// The note since when an inbox listens for `body`, made with `at` if there is none. Past [`LISTENS_KEPT`] the one that
+/// listens longest is let go: without its note it is told, when it asks, that words may be missing.
+fn noted(listens: &mut BTreeMap<Id, i64>, body: Id, at: i64) -> &mut i64 {
+    if listens.len() >= LISTENS_KEPT
+        && !listens.contains_key(&body)
+        && let Some((oldest, _)) = listens.iter().min_by_key(|(_, at)| **at)
+    {
+        let oldest = *oldest;
+        listens.remove(&oldest);
+    }
+    listens.entry(body).or_insert(at)
+}
+
 /// Queues an utterance for one subscriber, if it hears it and may read it.
 fn tell(s: &mut Sub, store: Option<&Store>, u: &Utterance) -> R<()> {
     let (bytes, hearers, readers, words, speaker, to) = u;
@@ -726,6 +756,11 @@ pub struct Hub {
     /// not run. Nobody heard of one from this log, so who asks from one heard of it before the world went back to an
     /// older state. At most [`SAID_KEPT`].
     holes: VecDeque<(i64, i64)>,
+    /// The newest second of the log this run began with ([`Hub::log_ends`]; the least there is, if no record of it was
+    /// read), and for each body the newest second reached when a Soul's inbox first listened for it since (#9515): it
+    /// has heard nothing of this run before that. At most [`LISTENS_KEPT`].
+    log_end: Option<i64>,
+    listens: BTreeMap<Id, i64>,
     nodes: BTreeMap<Id, NodeSecond>,
     /// Every node's counts by cell at the last world second, and the grid's size.
     tables: BTreeMap<Id, (i64, Table)>,
@@ -935,6 +970,17 @@ impl Hub {
         }))
     }
 
+    /// The bodies entry `e` names in the way of a crew's load ([`replica::activity::in_loads_way`]), the world's own or
+    /// one of who asks to leave; none when that load is private or in a closed container.
+    fn in_loads_way(&self, e: &Effect) -> BTreeSet<Id> {
+        (e.events.iter().flatten())
+            .filter_map(|ev| replica::activity::in_loads_way(ev.name.as_str(), &ev.fields))
+            .filter(|(load, _)| !self.private.hides(*load) && !self.inside.hides(*load))
+            .flat_map(|(_, who)| who)
+            .filter(|b| self.places.is_body(*b))
+            .collect()
+    }
+
     /// The bodies that are members of `activity` now.
     fn members_of(&self, activity: Id) -> BTreeSet<Id> {
         self.members.of(activity).collect()
@@ -1073,6 +1119,7 @@ impl Hub {
             tables: BTreeSet::new(),
             resync: false,
             urgent: VecDeque::new(),
+            new: true,
             behind: None,
             out: Vec::new(),
             spent: 0,
@@ -1096,6 +1143,13 @@ impl Hub {
                 }
             }
         }
+        // So a Soul's kept inbox listens: for its body alone, at counts.
+        if let [Scope::Follow(body)] = s.scopes[..]
+            && s.asked == Level::Counts
+        {
+            s.new = !self.listens.contains_key(&body);
+            noted(&mut self.listens, body, self.reached);
+        }
         // Initial grants and scopes use the same urgent budget without waiting for another world commit.
         s.send(Vec::new());
         // An ended one's number is used again: the list is as long as the most held at once (#8107).
@@ -1113,24 +1167,48 @@ impl Hub {
     /// here.
     ///
     /// A second this world has not reached was heard of it before it went back to an older state: what it has is sent
-    /// from the first, and is not all. Nor is it all from a second it has no tick of, though it is past it by now.
+    /// from the first, and is not all. Nor is it all from a second it has no tick of, though it is past it by now; nor
+    /// from one after the end of the log this run began with, for an inbox that has not listened in this run, whatever
+    /// was written then (a world that starts runs the ticks it owes at their own past times): it heard that second of a
+    /// world that is no more, and is sent all that was said since the log's end.
     pub fn again(&mut self, sub: usize, since: i64) -> R<()> {
         let ahead = since > self.reached;
         let hole = self.holes.iter().any(|(a, b)| (*a..=*b).contains(&since));
-        let whole = !ahead && !hole && self.said_from.is_some_and(|from| from <= since);
         let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {
             return Ok(());
         };
+        // From when it listened: a word it had may be of the second before, and is heard up to the one before that.
+        let listened = match s.scopes[..] {
+            [Scope::Follow(body)] if !s.new => self.listens.get(&body).map(|at| at - 2),
+            _ => None,
+        };
+        let gone = |end: &i64| since > *end && listened.is_none_or(|at| since < at);
+        let end = self.log_end.filter(gone);
+        if let (Some(_), [Scope::Follow(body)]) = (end, &s.scopes[..]) {
+            // Asked again before it could note that, it is told again; and at each ask while this world has yet to pass
+            // the second it asked from, though it may have heard one since: that errs on the safe side.
+            let at = noted(&mut self.listens, *body, since);
+            *at = (*at).max(since.saturating_add(3));
+        }
+        let whole =
+            !ahead && !hole && end.is_none() && self.said_from.is_some_and(|from| from <= since);
         // Each is kept with the newest second reached, so their seconds never go back.
-        let first = self.said.partition_point(|(s, _)| !ahead && *s < since);
+        let from = end.map_or(since, |end| end + 1);
+        let first = self.said.partition_point(|(s, _)| !ahead && *s < from);
         s.behind = Some(Behind {
             next: self.gone + first as u64,
             since,
             whole,
+            told: false,
         });
         s.catch_up(&self.said, self.gone, self.words.as_deref())?;
         s.send(Vec::new());
         Ok(())
+    }
+
+    /// The log this run began with has been read: what is read from now on is of this run (#9515).
+    pub fn log_ends(&mut self) {
+        self.log_end = Some(self.said_from.map_or(i64::MIN, |_| self.reached));
     }
 
     /// Ends a subscription.
@@ -1280,6 +1358,10 @@ impl Hub {
                     Some(r) => actor.intersection(r).copied().collect(),
                 };
                 readers = Some(Arc::new(kept));
+            }
+            // #10083: who is in the way of a crew's load is told so, member or not, where everybody may see that load.
+            if e.envelope.audience == Audience::Everyone && kept_inside.is_none() {
+                members.extend(self.in_loads_way(e));
             }
             if let Some((c, was)) = &creator {
                 // A private thing's entry, or one kept to its actor in a closed container, names nothing (#8824).
@@ -2337,6 +2419,11 @@ mod seed_speech_tests {
                 ])
             };
             assert!(last == whole(1) || last == whole(0), "{last:?}");
+            // That some is missing is told before what there is.
+            let lost = out.iter().position(|o| o.kind == Kind::Lost);
+            let word = out.iter().position(|o| heard(&o.bytes).unwrap().is_some());
+            assert_eq!(lost.is_some(), last == whole(0));
+            assert!(lost.is_none_or(|at| word.is_none_or(|word| at < word)));
             (sequences, last == whole(1))
         };
         assert_eq!(again(&mut hub, 2, 5), (vec![], false), "nothing is known");
@@ -2412,6 +2499,81 @@ mod seed_speech_tests {
         assert!(!again(&mut hub, 2, 14).1, "before the oldest run held");
         assert!(again(&mut hub, 2, 41).1);
         assert!(again(&mut hub, 2, 41 + 10 * runs).1);
+        // The same log, and a world that starts from it in second 40: it writes first what it owed (its sky changed in
+        // second 25). It is told where the log ended: no inbox heard it after that, whatever was written there.
+        let restarted = || {
+            let mut hub = Hub::new();
+            whisper(&mut hub, 13, 4_998, 2);
+            whisper(&mut hub, 14, 4_999, 2);
+            hub.log_ends();
+            whisper(&mut hub, 25, 5_000, 4);
+            whisper(&mut hub, 40, 5_001, 2);
+            whisper(&mut hub, 41, 5_002, 2);
+            hub
+        };
+        for second in [15, 23, 24, 25, 26, 38, 39, 40, 41] {
+            let mut hub = restarted();
+            // Told so again when it asks again, having lost what it was sent; then it hears this run.
+            for _ in 0..2 {
+                let sent = vec![5_001, 5_002];
+                assert_eq!(again(&mut hub, 2, second), (sent, false), "{second}");
+            }
+            whisper(&mut hub, 50, 5_003, 2);
+            assert_eq!(again(&mut hub, 2, 50), (vec![5_003], true), "{second}");
+        }
+        let mut hub = restarted();
+        assert_eq!(again(&mut hub, 2, 14), (vec![4_999, 5_001, 5_002], true));
+        // It listened from second 41 on, and may have had a word of second 40, so all before that.
+        assert_eq!(again(&mut hub, 2, 39), (vec![5_001, 5_002], true));
+        assert_eq!(again(&mut hub, 3, 39), (vec![], false), "its own alone");
+        // Nothing of the log was read, as after a checkpoint: nothing is known of any second before this run.
+        for second in [24, 25, 26, 40] {
+            let mut hub = Hub::new();
+            hub.log_ends();
+            whisper(&mut hub, 25, 5_000, 4);
+            whisper(&mut hub, 40, 5_001, 2);
+            assert_eq!(again(&mut hub, 2, second), (vec![5_001], false), "{second}");
+        }
+    }
+
+    /// #9515: no more inboxes are noted than the bound. The one that listens longest is let go first, and is told that
+    /// words may be missing when it asks.
+    #[test]
+    fn i9515_so_many_inboxes_are_noted_and_no_more() {
+        let mut hub = Hub::new();
+        whisper(&mut hub, 14, 1, 2);
+        hub.log_ends();
+        whisper(&mut hub, 40, 2, 2);
+        // An inbox for `body` that asks from second `since`, if it does: whether it is told that it has everything.
+        let listens = |hub: &mut Hub, body: u64, since: Option<i64>| {
+            let r = Request {
+                scopes: vec![Scope::Follow(id(body))],
+                level: Level::Counts,
+                budget: 1_000_000,
+            };
+            let sub = hub.subscribe_as(r, BTreeSet::from([id(body)])).unwrap();
+            if let Some(since) = since {
+                hub.again(sub, since).unwrap();
+            }
+            let sent = hub.drain(sub);
+            hub.unsubscribe(sub);
+            let mark = sent.iter().find(|o| o.kind == Kind::Again)?;
+            let Value::Map(m) = decode(&mark.bytes).unwrap().value else {
+                panic!("a map");
+            };
+            Some(m[&3] == Value::Uint(1))
+        };
+        assert_eq!(listens(&mut hub, 2, None), None);
+        whisper(&mut hub, 41, 3, 2);
+        let others = 1_000..1_000 + LISTENS_KEPT as u64;
+        for body in others.clone().skip(1) {
+            listens(&mut hub, body, None);
+        }
+        assert_eq!(listens(&mut hub, 2, Some(41)), Some(true), "still noted");
+        listens(&mut hub, others.start, None);
+        assert_eq!(hub.listens.len(), LISTENS_KEPT);
+        assert_eq!(listens(&mut hub, 2, Some(41)), Some(false), "let go");
+        assert_eq!(hub.listens.len(), LISTENS_KEPT);
     }
 
     /// #9515: one who missed more than its budget holds is sent it over the seconds that follow, in order and each once,
@@ -2441,6 +2603,8 @@ mod seed_speech_tests {
             let sub = hub.subscribe_as(r, BTreeSet::from([id(3)])).unwrap();
             hub.again(sub, 11).unwrap();
             let (mut got, mut told) = (Vec::new(), None);
+            // How many it had when it was told that some is missing.
+            let mut lost = None;
             let mut last = 0;
             for second in 12..200 {
                 let queued: usize = {
@@ -2460,6 +2624,9 @@ mod seed_speech_tests {
                         };
                         assert_eq!(told, None, "told once");
                         told = Some(m[&3] == Value::Uint(1));
+                    } else if o.kind == Kind::Lost {
+                        assert_eq!((lost, told), (None, None), "once, before the end");
+                        lost = Some(got.len());
                     }
                 }
                 if told.is_some() && got.last() == Some(&last) {
@@ -2471,6 +2638,9 @@ mod seed_speech_tests {
             assert!(got.is_sorted_by(|a, b| a < b), "in order, each once");
             let all = 2..=last;
             assert_eq!(all.eq(got.iter().copied()), whole, "{} sent", got.len());
+            // It is told just where the missing ones would have been.
+            let hole = got.windows(2).position(|w| w[0] + 1 != w[1]);
+            assert_eq!(lost, hole.map(|at| at + 1));
         }
     }
 }

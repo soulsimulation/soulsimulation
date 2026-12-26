@@ -706,3 +706,6 @@ fn i7773_a_last_holder_with_no_claims_is_bound_to_its_part_until_it_is_relieved(
 
 #[path = "holder_there.rs"]
 mod holder_there;
+
+#[path = "kept_share.rs"]
+mod kept_share;

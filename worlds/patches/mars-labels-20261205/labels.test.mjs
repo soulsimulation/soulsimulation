@@ -48,3 +48,13 @@ test('the file names every label once, and says why the draft entries it leaves 
   assert.deepEqual(LABELS.not_applied.map((n) => n.name), ['Tool camp fridge', 'Mural', "Mimos aliases 'tea room' and 'study lounge'"]);
   for (const a of LABELS.about) assert.ok(a.node && (a.title_as_alias || a.title) && a.what, a.node);
 });
+
+// #8503: in a new world the projector is a thing on its table, and answers to its own name.
+test('the name "Projector" is the table\'s only where no projector stands on it', () => {
+  const table = { id: `${S}-119`, kind: 'eden:mars_projector_table', name: 'projector-table', parent: `${S}-74` };
+  const entry = LABELS.about.find((a) => a.node === 'projector-table');
+  assert.deepEqual(commandOf('about', entry, [table]).args, ['about', `${S}-119`, '--alias', 'Projector', '--alias', 'projector table', '--alias', 'projector-table']);
+  const now = commandOf('about', entry, [table, { id: `${S}-227`, kind: 'eden:mars_projector', name: 'projector', parent: `${S}-119` }]);
+  assert.deepEqual(now.args, ['about', `${S}-119`, '--alias', 'Projector table', '--alias', 'projector-table']);
+  assert.match(now.what, /^The small table/);
+});

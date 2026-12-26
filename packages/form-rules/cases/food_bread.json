@@ -14,7 +14,7 @@
       "act": {"this": "bb1", "form": "prepare"},
       "state": {"actor": "b1", "nodes": {"bb1": {"kind": "eden:bread_board", "fields": {"dough": 0}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "dough", "found": 0, "wanted": {"at_least": 1}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "dough", "found": 0, "wanted": {"at_least": 1}}, "fix": {"form": "lay_out_dough"}}
     },
     {
       "name": "bread_board_prepare_rack_taken",

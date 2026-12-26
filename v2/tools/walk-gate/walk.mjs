@@ -108,6 +108,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const t of list) {
     const t0 = Date.now(), { text, report } = walk(bin, t.name, factsOf(t, out), t.entry);
     if (write) { mkdirSync(join(HERE, 'baseline'), { recursive: true }); writeFileSync(baselineFile(t.name), text); console.log(`wrote baseline/${t.name}.json: ${JSON.stringify(report.totals)}`); continue; }
+    if (!existsSync(baselineFile(t.name))) { worse = true; console.log(`${t.name}: a new template without a baseline; this is its report, for v2/tools/walk-gate/baseline/${t.name}.json:\n${text}`); continue; }
     const c = compare(readBaseline(t.name), report);
     worse ||= !c.ok;
     console.log(`${describe(t.name, c)} (${Math.round((Date.now() - t0) / 1000)} s)`);

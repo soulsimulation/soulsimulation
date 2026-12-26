@@ -38,6 +38,8 @@ const FRAME_MOST: usize = 64 * 1024;
 
 enum Cmd {
     Record(Vec<u8>, Option<Arc<PlacesAt>>),
+    /// The records of the log this run began with are all read.
+    LogEnds,
     Subscribe {
         conn: u64,
         n: u64,
@@ -73,6 +75,11 @@ impl Feed {
     /// [`super::placed`]). Never waits.
     pub fn record_with(&self, bytes: Vec<u8>, placed: Option<Arc<PlacesAt>>) {
         let _ = self.tx.send(Cmd::Record(bytes, placed));
+    }
+
+    /// Every record handed over so far is of the log this run began with, and none after (#9515, [`Hub::log_ends`]).
+    pub fn log_ends(&self) {
+        let _ = self.tx.send(Cmd::LogEnds);
     }
 }
 
@@ -131,6 +138,7 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
                     sent
                 });
             }
+            Cmd::LogEnds => hub.log_ends(),
             Cmd::Subscribe {
                 conn,
                 n,

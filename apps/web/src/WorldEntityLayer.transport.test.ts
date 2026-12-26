@@ -46,3 +46,37 @@ test('#7084: a part redrawn mid-carry is inside its pool\'s culling sphere on th
  assert.ok(!mesh.frustumCulled||mesh.boundingSphere!.containsPoint(new THREE.Vector3(...p)),'the part is drawn this frame, not culled until the next');
  layer.dispose();
 });
+
+test('#9849: looking back, a thing is where it was then and hidden while it is in a hand; back in the present it lies and is turned as it is', async () => {
+ const index=new URL('./gen-mesh/index.ts',import.meta.url).href,h=registerHooks({load(url,c,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,c);}});
+ const {WorldEntityLayer}=await import('./WorldEntityLayer.ts').finally(()=>h.deregister());const {setHeldKindResolver}=await import('./v2-engine/held-kind.ts');
+ const entry={id:'n-1',kind:'fixture:thing',parent:'b',slot:1,pos:[0,0,0],rot:[1,0,0,0]} as never,then={p:[1,.5,2] as [number,number,number],q:[Math.SQRT1_2,0,Math.SQRT1_2,0] as [number,number,number,number]};
+ for(const instanced of [false,true]){const layer=new WorldEntityLayer(p=>p);layer.active=true;const a=layer as any,obj=new THREE.Group(),today=new THREE.Vector3(5,0,6);a.thingsGroup.add(obj);
+  a.model={entities:new Map([['thing',{id:'thing',in:{parent:'world'},r:[.7,.1,.2]}]]),resolvedDef:()=>({}),ground:()=>({extent:[0,0,0,0]}),worldPose:()=>({x:5,y:0,z:6,yaw:.7,s:1})};
+  const proto=new THREE.Group();proto.add(new THREE.Mesh(new THREE.BoxGeometry(1,2,3),new THREE.MeshStandardMaterial()));if(instanced)a.instancer.ensure('native',proto);
+  obj.position.copy(today);obj.rotation.set(.1,.7,.2);a.drawn.set('thing',{obj,from:{p:today.clone(),s:1},to:{p:today.clone(),s:1},t0:0,dur:.001,defHash:'thing',world:true,settled:true,...(instanced?{inst:'native'}:{})});
+  let now=30000;const frame=(pose?:typeof then|null)=>{layer.nativeTransportPoses({});layer.pastThings(pose===undefined?undefined:{thing:{entry,pose}});layer.update(.016,now+=16);return {seen:layer.keptView('thing')!.visible,p:obj.position.toArray(),turn:obj.rotation.toArray().slice(0,3)};};
+  const before=frame();assert.deepEqual([before.seen,before.p],[true,[5,0,6]]);
+  const past=frame(then);assert.deepEqual([past.seen,past.p],[true,[1,.5,2]]);assert.ok(Math.abs(obj.quaternion.y-Math.SQRT1_2)<1e-6);
+  assert.equal(frame(null).seen,false,'in a hand, so not here');assert.equal(frame(null).seen,false);assert.equal(frame(then).seen,true,'laid down again');assert.equal(frame(null).seen,false);
+  const back=frame();assert.deepEqual([back.seen,back.p],[true,[5,0,6]]);back.turn.forEach((v,i)=>assert.ok(Math.abs((v as number)-[.1,.7,.2][i])<1e-9,'turned as it is now'));assert.equal(a.past.size,0);
+  // what the layer does not have today is made from its record, once, and let go of with the past
+  let made=0,gone=0;const undo=setHeldKindResolver(()=>({}) as never);layer.heldPicture=(()=>{made++;const object=new THREE.Group();return {object,grip:[0,0,0],bounds:{min:[0,0,0],max:[1,1,1]},dispose(){gone++;object.removeFromParent();}};}) as never;
+  const copy=(pose:typeof then|null)=>{layer.pastThings({other:{entry,pose}});return a.past.get('other').made?.object as THREE.Object3D|undefined;};
+  assert.equal(copy(null),undefined,'nothing is made for a thing that is in a hand');const world=a.model,real=layer.heldPicture;a.model=null;layer.heldPicture=(()=>null) as never;assert.equal(copy(then),undefined);a.model=world;layer.heldPicture=real;
+  const o=copy(then)!;assert.deepEqual([o.visible,o.position.toArray(),o.parent===a.thingsGroup],[true,[1,.5,2],true]);
+  assert.equal(copy(null)!.visible,false);assert.equal(copy(then),o);layer.pastThings();assert.deepEqual([made,gone,o.parent],[1,1,null]);undo();layer.dispose();
+ }
+});
+
+test('looking back, a picture that is lent is drawn while it is told, and is its keeper\'s when the past ends', async () => {
+ const index=new URL('./gen-mesh/index.ts',import.meta.url).href,h=registerHooks({load(url,c,next){return url===index?{format:'module',shortCircuit:true,source:"export {meshFor} from './registry.ts';"}:next(url,c);}});
+ const {WorldEntityLayer}=await import('./WorldEntityLayer.ts').finally(()=>h.deregister());
+ const layer=new WorldEntityLayer(p=>p);layer.active=true;const a=layer as any;let gone=0;
+ const picture=()=>{const object=new THREE.Group();return{object,dispose(){gone++;object.removeFromParent();}};},one=picture(),two=picture(),pose={p:[1,0,2] as [number,number,number],q:[1,0,0,0] as [number,number,number,number]};
+ const shown=(o:THREE.Object3D)=>o.parent===a.thingsGroup&&o.visible,still=layer.staticRevision;
+ layer.pastThings({'x@then':{pose,made:one}});assert.deepEqual([shown(one.object),one.object.position.toArray()],[true,[1,0,2]]);assert.ok(layer.staticRevision>still,'its shadow is drawn');
+ layer.pastThings({'x@then':{pose,made:two}});assert.deepEqual([shown(one.object),shown(two.object)],[false,true],'another shape takes its place in one step');
+ layer.pastThings();assert.deepEqual([shown(two.object),gone,a.past.size],[false,0,0],'out of the scene, and not thrown away');
+ layer.pastThings({'x@then':{pose,made:two}});assert.ok(shown(two.object),'shown again as it was made');layer.dispose();
+});

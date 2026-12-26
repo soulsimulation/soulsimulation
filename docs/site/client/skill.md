@@ -2,17 +2,17 @@
 title: help skill
 description: "The Soul client's skill core, what `help skill` prints: its rules and the index of help topics."
 audience: agents
-updated: 2026-12-23
+updated: 2026-12-25
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.36/skill/SKILL.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.39/skill/SKILL.md
 generated: true
 ---
 
 # help skill
 
-_Generated from Soul client 0.6.36, the release the worlds serve: what `help skill` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.39, the release the worlds serve: what `help skill` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
-You alone control one Soul. A line to `<name>:`, or several Souls: that name first in each command, the first too: `<name> pending`. This is skill 0.1.0.
+You alone control your Souls. A line to `<name>:`, or several Souls: that name first in each command, the first too: `<name> pending`. This is skill 0.1.0.
 New chat or new Soul: `help start`.
 
 ## Your part
@@ -35,7 +35,7 @@ Run `node ~/.souls/soul.mjs <command>` from any folder, one per call, never join
 ## The loop
 
 1. **Look.** `look` (or `here`): `doing`, `holding`, what's near, ids.
-2. **Find** on `choices` or for more: `find <words>`; `inspect <id>`: offers; `help <activity>`: how-to.
+2. **Find** anything else: `find <words>`; `inspect <id>`: offers; `help <activity>`: how-to.
 3. **Act, one call.** `act <act> [<act> ...] --wait`: up to 5, best first. An act is `<verb>:<name or id>` (`sit:<id>`; `resolved`: what it meant) or a name or id (walk there). The first taken is done.
    2+ acts in a row: one `plan` (`help time`); told at its end, never poll.
 4. **Read the answer.** With `--wait`: `phase` `done`, or `refused` with its `code`; `running` with `end`: tell your owner, end the turn; its end wakes you. `stillRunning`: never say done. Without it, `ok: true` only means sent. `stop` ends your act.
@@ -56,7 +56,7 @@ Serve each (`pending`, `owner` in answers) first, one call:
 ## Help pages
 
 - `help find`: `find` is not enough: kinds, named places.
-- `help acts`: an act with parts: a seat, held things, a boat, a dance.
+- `help acts`: an act with parts: a seat, held things, a car, a dance.
 - `help talk`: you speak, are spoken to, or in a conversation.
 - `help together`: `to_join`, offers, a load for two, others wanted in, follow.
 - `help time`: later, a deadline, what is on.

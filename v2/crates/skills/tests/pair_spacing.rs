@@ -54,6 +54,7 @@ impl Ground {
                 id: id(3 - me),
                 position: other,
                 velocity: Vec3::ZERO,
+                end: false,
             },
             apart,
             width: i64::MAX,
@@ -325,6 +326,7 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
             id: id(3),
             position: people[1],
             velocity: Vec3::ZERO,
+            end: false,
         });
         let mut route = sent(goal);
         for _ in 0..4_000_000 / TICK {

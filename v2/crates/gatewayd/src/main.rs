@@ -14,7 +14,9 @@
 //! creator uploads a model or a picture through the check and hold point, and allowed ones are served by hash
 //! (#3697, `uploads.rs`; the checker is `assets-check` beside this program unless `--assets-check <path>`;
 //! `--uploads-hold` holds every upload for review; `--uploads-most-files <n>` and `--uploads-most-bytes <n>` set the
-//! world's quota, 200 files and 200 MB by default, counted from the folder at start, #6583, #6471). With `--wake <alarm daemon's socket> --world-name <world>` (O2,
+//! world's quota, 200 files and 200 MB by default, counted from the folder at start, #6583, #6471;
+//! `--uploads-most-past-bytes <n>`, 200 MB by default, bounds what only the recorded past needs, counted apart from it).
+//! With `--wake <alarm daemon's socket> --world-name <world>` (O2,
 //! #2731), an intent for the world while it sleeps is held and the alarm daemon asked to wake it.
 //! With `--machines <list> --machine <name>` (#7348), it listens on that machine's listed private address too, at
 //! `--listen`'s port, and answers there only a source the list names (`gatewayd::listed`); a public listed address
@@ -24,7 +26,6 @@
 //! (O16, #2809; `v2/docs/runbook/gateway-upgrade.md`).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gatewayd::receipts::Receipts;
@@ -206,13 +207,17 @@ async fn main() {
             eprintln!("gatewayd: {why}");
             std::process::exit(2);
         });
+        let past_most = gatewayd::uploads::past_most(arg).unwrap_or_else(|why| {
+            eprintln!("gatewayd: {why}");
+            std::process::exit(2);
+        });
         match gatewayd::uploads::Uploads::open(
             std::path::Path::new(&dir),
             program,
             args.iter().any(|a| a == "--uploads-hold"),
         ) {
             Ok(u) => {
-                let u = u.with_limits(limits);
+                let u = u.with_limits(limits).with_past_most(past_most);
                 let used = u.used();
                 (gw.log)(&format!(
                     "uploads: {} files, {} bytes held, of {} and {}",
@@ -265,24 +270,10 @@ async fn main() {
     );
     tokio::spawn(gatewayd::views::run(gw.clone(), views));
     if let (Some(socket), Some(name)) = (arg("--wake"), arg("--world-name")) {
-        // Off the socket's task: one line to the local daemon, its answer read and dropped.
-        let wake_socket = socket.clone();
-        let say = move |line: String| {
-            let socket = wake_socket.clone();
-            std::thread::spawn(move || {
-                use std::io::{Read, Write};
-                match std::os::unix::net::UnixStream::connect(&socket) {
-                    Ok(mut s) => {
-                        let _ = s.write_all(format!("{line}\n").as_bytes());
-                        let _ = s.read(&mut [0u8; 64]);
-                    }
-                    Err(e) => eprintln!("gatewayd: {line}: {e}"),
-                }
-            });
-        };
-        let (wake, wake_name) = (say, name.clone());
-        gw.link
-            .set_wake(Arc::new(move || wake(format!("wake {wake_name}"))));
+        gw.link.set_wake(gatewayd::wake::by_daemon(
+            PathBuf::from(&socket),
+            name.clone(),
+        ));
         // #6531: whether any agent could see the world, so the daemon wakes it for its due changes only then; told
         // now (none yet), and each time that changes.
         let _ = gw
@@ -303,6 +294,8 @@ async fn main() {
             if let Some(f) = reread.tokens_file.get() {
                 f.refresh(&reread.tokens);
             }
+            // #9885: what is kept of an owner's messages goes with the agent's token
+            reread.tidy_mail();
         }
     });
     let listener = match tokio::net::TcpListener::bind(&listen).await {
@@ -345,6 +338,7 @@ async fn main() {
             gw.closing.send_replace(true);
         }
     };
+    let listener = gatewayd::listed::prompt(listener);
     if let Err(e) = axum::serve(listener, socket::router(gw.clone()))
         .with_graceful_shutdown(stopping)
         .await

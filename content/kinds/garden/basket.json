@@ -9,7 +9,23 @@
     "grip": { "role": "grip", "at_mm": [0, 305, 0] }
   },
   "geometry": { "bounds_mm": [300, 310, 220] },
-  "forms": {},
+  "forms": {
+    "take_out": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "fruit", "at_least": 1, "says": "already_empty" },
+        { "need": "not_in_hand", "says": "set_down_first" },
+        { "need": "hand", "free": true },
+        { "need": "within_reach", "point": "grip" }
+      ],
+      "steps": [{ "step": "move", "move": "press", "at": "grip" }],
+      "effects": [
+        { "change": "set", "field": "fruit", "by": -1, "event": "fruit_used" },
+        { "change": "create", "kind": "eden:tomato", "into": "actor_hand", "event": "taken_out" }
+      ]
+    }
+  },
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
   "looks": {
@@ -21,7 +37,9 @@
     "shape": {"round":6,"shapes":[{"kind":"box","at":[0,45,0],"size":[280,90,200],"round":20,"tint":"wicker"},{"kind":"box","at":[0,92,0],"size":[290,10,210],"round":4,"tint":"band"},{"kind":"box","at":[0,125,0],"size":[220,70,150],"round":30,"tint":"fruit","role":"fill","pivot":[0,92,0]},{"kind":"sweep","at":[0,0,0],"path":[[-130,95,0],[-90,260,0],[0,305,0],[90,260,0],[130,95,0]],"r":10,"segments":5,"tint":"band"}],"palette":{"wicker":"#b98a4e","band":"#8a6235","fruit":"#d8452f"},"tags":["garden","basket","object"]}
   },
   "text": {
-    "card": "A basket that holds what is picked from a planter, up to six.",
+    "card": "A basket for six tomatoes picked from a planter: take one out to eat it.",
+    "already_empty": "The basket is empty: pick from a fruiting planter into it.",
+    "set_down_first": "A tomato is taken out of a basket that stands: it is in a hand now.",
     "garden": "garden",
     "harvest": "harvest"
   },

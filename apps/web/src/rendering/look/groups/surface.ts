@@ -26,6 +26,8 @@ function bodyOf(object: THREE.Object3D | null): string | null {
   for (let o = object; o; o = o.parent) if (typeof o.userData.bodyModel === 'string') return `body:${o.userData.bodyModel}`;
   return null;
 }
+/** Does a pattern (`body:<model>`) name the floating body this is part of? */
+export const namesBody = (patterns: readonly string[], object: THREE.Object3D | null): boolean => { const body = patterns.length ? bodyOf(object) : null; return !!body && lookMatches(patterns, { name: body } as THREE.Material, null); };
 export function mapsFor(maps: readonly SubjectMaps[], material: THREE.Material, object: THREE.Object3D | null): MapSizes | null {
   if (!maps.length) return null;
   const body = bodyOf(object), named = body && { name: body } as THREE.Material;
@@ -37,7 +39,7 @@ const wanted = ({ surface: { maps } }: LookRecord, tier: LookTier) => tier === '
 // A subject loaded before the look is switched on in a running page may keep its usual size; accepted.
 registerLookFrame({ id: 'surface-maps', start: ({ record, tier }) => wanted(record, tier) ? keepMapFiles() : undefined });
 registerLookPatch({
-  id: 'surface-maps', order: 5,
+  id: 'surface-maps', order: 5, named: true,
   applies: (material, object, record, tier) => wanted(record, tier) && mapsFor(record.surface.maps, material, object) !== null,
   enter: (material, object, { record }) => raiseMaps(material, mapsFor(record.surface.maps, material, object) ?? {}),
 });

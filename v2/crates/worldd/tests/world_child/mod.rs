@@ -119,6 +119,79 @@ pub fn socket_dir(tag: &str) -> std::path::PathBuf {
     d
 }
 
+/// Both of a served world's streams as one list of lines, each shown to `seen` first. A line of stderr stands before
+/// every line of stdout the world wrote after it: what a start says of itself on stderr is there once the test reads
+/// `listening`. Two threads, one for each pipe, do not keep that order (#9548).
+// A real process on the real clock.
+#[allow(dead_code, clippy::disallowed_methods)]
+pub fn lines(
+    out: std::process::ChildStdout,
+    err: std::process::ChildStderr,
+    seen: impl Fn(&str) + Send + 'static,
+) -> Receiver<String> {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, RawFd};
+    /// Whether a read of any of `fds` gives something now, its end included; -1 is one that has ended. Waits for it if
+    /// `wait`.
+    fn ready(fds: [RawFd; 2], wait: bool) -> [bool; 2] {
+        let mut p = fds.map(|fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        // SAFETY: `p` is two valid pollfds for the length of the call; poll passes over a negative descriptor.
+        let n = unsafe { libc::poll(p.as_mut_ptr(), 2, if wait { -1 } else { 0 }) };
+        p.map(|p| n > 0 && p.revents != 0)
+    }
+    /// One read of `from` onto `held`; false at its end.
+    fn read(from: &mut impl Read, held: &mut Vec<u8>) -> bool {
+        let mut some = [0; 8192];
+        loop {
+            match from.read(&mut some) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Ok(n) if n > 0 => {
+                    held.extend_from_slice(&some[..n]);
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+    let (tx, lines) = std::sync::mpsc::channel();
+    // The whole lines of `held`, and with `ended` what is left after them.
+    let tell = move |held: &mut Vec<u8>, ended: bool| {
+        let whole = match held.iter().rposition(|b| *b == b'\n') {
+            _ if ended => held.len(),
+            Some(at) => at + 1,
+            None => 0,
+        };
+        let told: Vec<u8> = held.drain(..whole).collect();
+        for l in String::from_utf8_lossy(&told).lines() {
+            seen(l);
+            let _ = tx.send(l.to_owned());
+        }
+    };
+    std::thread::spawn(move || {
+        let (mut out, mut err) = (out, err);
+        let mut fds = [out.as_raw_fd(), err.as_raw_fd()];
+        let (mut of_out, mut of_err) = (Vec::new(), Vec::new());
+        while fds != [-1, -1] {
+            // Stdout is read first and told last: all that stderr held by then is told before it.
+            if ready(fds, true)[0] && !read(&mut out, &mut of_out) {
+                fds[0] = -1;
+            }
+            while ready([-1, fds[1]], false)[1] {
+                if !read(&mut err, &mut of_err) {
+                    fds[1] = -1;
+                }
+            }
+            tell(&mut of_err, fds[1] == -1);
+            tell(&mut of_out, fds[0] == -1);
+        }
+    });
+    lines
+}
+
 /// The first of a served world's `lines` that starts with `prefix`, within `secs`. With none, the test fails with how
 /// the process `pid` ended, or that it still runs, and the last lines it printed: a world that refuses its start says
 /// why and ends, and the test's failure is then all there is to read (#9548).

@@ -120,6 +120,7 @@ pub fn course(
         speed: ride.speed,
         t0,
         within: Micros::MAX / 4,
+        going: Default::default(),
     };
     // It states exactly the time from leaving its stop to coming back to it.
     let table = c.load().ok()?;
@@ -144,6 +145,34 @@ pub struct SeatRun {
     pub own: std::collections::BTreeSet<usize>,
     /// What a trip's end sets back ([`trip_ends`]): the same for every seat of a ride.
     pub ends: Vec<(u64, replica::encode::Value)>,
+}
+
+/// The stand point of `base`, as registered, from the point `at` of its floor, in the place's own frame.
+fn own_stand(base: &PlaceAt, at: Vec3) -> Option<[i64; 2]> {
+    use replica::pose::Quat;
+    let s = base.stand().ok()?;
+    let [w, x, y, z] = base.facing.parts();
+    // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
+    let back = Quat::new(w, -x, -y, -z).or_else(|_| Quat::new(-w, x, y, z));
+    let d = back
+        .ok()?
+        .rotate(Vec3::new(s.x - at.x, 0, s.z - at.z))
+        .ok()?;
+    Some([d.x, d.z])
+}
+
+impl SeatRun {
+    /// Its own stops stand the rider at the stand point of `base`, its place as registered: for one whose stand point
+    /// was moved clear after its run was worked out (#10384).
+    pub fn stands_at(&mut self, base: &PlaceAt) {
+        for (i, stop) in &mut self.stops {
+            if self.own.contains(i)
+                && let Some(stand) = own_stand(base, stop.point)
+            {
+                stop.place.stand = stand;
+            }
+        }
+    }
 }
 
 /// What a ride's trip set going and its end sets back (N14): each field its `start` form's effects `set` (a cable car's
@@ -339,6 +368,7 @@ pub fn seat_runs(
             speed: ride.speed,
             t0,
             within: Micros::MAX / 4,
+            going: Default::default(),
         };
         // It states the time from leaving a stop to reaching the next: a stop is always reached within a lap.
         let Ok(table) = course.load() else {
@@ -349,12 +379,6 @@ pub fn seat_runs(
         let own_station = |i: usize| !ride.returns || i == 0;
         // The registered place's stand point (moved clear of a wall or a doorway at registration, as the case may be),
         // in the floor's frame, where a form walks the rider and where it is set down at its own stop.
-        let registered_stand = base.stand().ok();
-        let [w, x, y, z] = base.facing.parts();
-        // Its turn back; a half turn (w 0) is its own, with every sign changed (#5629).
-        let back = replica::pose::Quat::new(w, -x, -y, -z)
-            .or_else(|_| replica::pose::Quat::new(-w, x, y, z))
-            .ok();
         let at_stops = stations
             .iter()
             .enumerate()
@@ -364,13 +388,8 @@ pub fn seat_runs(
                 if !in_reach(height) {
                     return None;
                 }
-                let offset = match (own_station(i), registered_stand, back) {
-                    (true, Some(s), Some(q)) => {
-                        let d = q.rotate(Vec3::new(s.x - p.x, 0, s.z - p.z)).ok()?;
-                        [d.x, d.z]
-                    }
-                    _ => [stand.x - at.x, stand.z - at.z],
-                };
+                let own = own_station(i).then(|| own_stand(base, p)).flatten();
+                let offset = own.unwrap_or([stand.x - at.x, stand.z - at.z]);
                 Some((
                     i,
                     PlaceAt {
@@ -620,6 +639,48 @@ mod tests {
         let horses = seat_runs(&c, &places_of(&c), &|p| Some(p), &|_, _| Some(0), 0);
         assert_eq!(horses.len(), 6);
         assert!(horses.iter().all(|r| r.stops.len() == 6));
+    }
+
+    /// #10108: no published kind's seat runs out of the thing it belongs to. A ride's `stops` are where its seats go,
+    /// so a kind that names the two steps of a cab as its stops has its seats carried out through the cab's side.
+    #[test]
+    fn i10108_no_published_rides_seat_leaves_its_thing() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let mut files = Vec::new();
+        for family in std::fs::read_dir(root).unwrap() {
+            let family = family.unwrap().path();
+            if family.is_dir() {
+                files.extend(
+                    std::fs::read_dir(family)
+                        .unwrap()
+                        .map(|f| f.unwrap().path()),
+                );
+            }
+        }
+        files.retain(|f| f.extension().is_some_and(|e| e == "json"));
+        files.sort();
+        let mut ran = 0;
+        let mut out = Vec::new();
+        for f in &files {
+            let e = parse(&std::fs::read_to_string(f).unwrap()).unwrap();
+            if e.get("ride").is_none() {
+                continue;
+            }
+            let size = at_mm(e.get("geometry").unwrap().get("bounds_mm")).unwrap();
+            // A cabin's seat at a station may stand up to a metre past the edge of the thing's box.
+            let past = |at: i64, wide: i64| at.abs() > wide / 2 + 1_000_000;
+            for r in seat_runs(&e, &places_of(&e), &|p| Some(p), &|_, _| Some(0), 0) {
+                ran += 1;
+                for s in &r.course.stations {
+                    if past(s.at.x, size.x) || past(s.at.z, size.z) {
+                        out.push(format!("{} slot {}: {:?}", f.display(), r.slot, s.at));
+                    }
+                }
+            }
+        }
+        // The cable car's 2 cabins, the big wheel's 16 gondolas and the carousel's 6 horses at least.
+        assert!(ran >= 24, "{ran} places run");
+        assert!(out.is_empty(), "{out:#?}");
     }
 
     /// N14 review: a slot is boarded at its own stations, marked by index, and stands its rider at the registered

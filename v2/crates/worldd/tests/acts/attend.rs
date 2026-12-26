@@ -7,8 +7,8 @@
 //! it leaves; a listener who rises instead stays in the audience while it stands near (#7943: the listener's places
 //! are `here`, within 12 m), and leaves it once it walks off beyond that. The gathering lecture's `attend` selects its seat
 //! from the free slots `in` its `parent`, never a private one: a Soul nearer one bench is given that bench's nearest
-//! free seat; one standing as near both is refused `arg-ambiguous`, by name. A private bench, another Soul's body and
-//! an undeclared slot are refused by name.
+//! free seat; one standing as near both is given the seat of the bench with the lower id (#9767). A private bench,
+//! another Soul's body and an undeclared slot are refused by name.
 use super::*;
 
 const HALL_LECTURE: &str = "eden:hall_lecture";
@@ -30,8 +30,9 @@ const NOTICE: &str = "test:timed_notice";
 const HELD_POST: &str = "test:held_post";
 const QUESTION: &str = "eden:conference_question";
 const CHEST: &str = "eden:chest";
+const LOCKERS: &str = "eden:lockers";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 16] = [
+const KINDS: [&str; 17] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -48,6 +49,7 @@ const KINDS: [&str; 16] = [
     HELD_POST,
     QUESTION,
     CHEST,
+    LOCKERS,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -241,6 +243,7 @@ fn pinned(kind: &str) -> String {
         HELD_POST => 0x4e,
         QUESTION => 0x4f,
         CHEST => 0x50,
+        LOCKERS => 0x51,
         _ => 0x42,
     };
     full(kind, n)
@@ -273,6 +276,7 @@ fn entry(kind: &str) -> Json {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }
         CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
+        LOCKERS => include_str!("../../../../../content/kinds/storage/lockers.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -446,6 +450,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             chest_keeper::chest(),
             CHEST,
             chest_keeper::chest_at(),
+            BTreeMap::new(),
+        ),
+        (
+            chest_keeper::lockers(),
+            LOCKERS,
+            chest_keeper::lockers_at(),
             BTreeMap::new(),
         ),
     ]
@@ -870,8 +880,33 @@ fn hall_world_with(
     notice: Option<bool>,
     hall: bool,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
-    let old = world();
-    let header = hall_header(&old);
+    hall_world_on(
+        &world(),
+        tag,
+        lockstep,
+        store,
+        gone_after,
+        checkpoints,
+        standing,
+        notice,
+        hall,
+    )
+}
+
+/// [`hall_world_with`] on the test world `old`.
+#[allow(clippy::too_many_arguments)]
+fn hall_world_on(
+    old: &Replica,
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    let header = hall_header(old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
     initial
         .apply(&furniture_part(
@@ -1004,12 +1039,8 @@ fn e14b_a_soul_attends_the_halls_lecture_on_a_bench_seat_through_the_gateway() {
     };
     let (mut a, mut b) = (client(w1()), client(w2()));
 
-    // The bench nearest the lecture is private to someone else, so never chosen: of the other two, standing as near
-    // one as the other, and the lecture as far from both, the world cannot choose.
-    let ambiguous = a.act("eden:attend", Some(lecture()), BTreeMap::new());
-    println!("E14b gathering attend, seat left out, on the axis: {ambiguous:?}");
-    assert_eq!(ambiguous, Err("arg-ambiguous".to_owned()));
-
+    // The bench nearest the lecture is private to someone else, so never chosen (nor by a Soul as near the other two:
+    // `i9767_…`).
     // Nearer the west bench: its nearest free seat, `left` (not the nearer private bench's).
     let picked = b.act("eden:attend", Some(lecture()), BTreeMap::new());
     println!("E14b gathering attend, seat left out, west of the axis: {picked:?}");
@@ -1060,6 +1091,69 @@ fn e14b_a_soul_attends_the_halls_lecture_on_a_bench_seat_through_the_gateway() {
     assert_eq!(listeners(&r, hall_lecture()), 0);
     world.stop();
     let _ = std::fs::remove_file(&path);
+}
+
+/// #9767: a Soul as near a seat of the west bench as one of the east, both as far from the lecture, asks for a seat of the
+/// lecture with none named, and another asks in the same tick. Before, the first was refused `arg-ambiguous`, whatever
+/// it did until it had moved. The world takes the seat of the bench with the lower id, and the act's end says which;
+/// the other Soul gets a seat of its own, and its end says nothing of a choice, for its seat was the nearest.
+#[test]
+fn i9767_a_soul_as_near_two_free_seats_is_given_one_and_told_which() {
+    let (world, store, initial, _) = hall("even", true);
+    let ask = |soul| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 1,
+                bytes: intent_bytes(soul, 1, "eden:attend", Some(lecture()), BTreeMap::new()),
+                reply: tx,
+            })
+            .unwrap();
+        rx
+    };
+    let asked = [ask(w1()), ask(w2())];
+    for tick in 1..=600 {
+        ran(&world, tick);
+    }
+    for (rx, who) in asked.iter().zip(["on the axis", "west of it"]) {
+        let answer = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+            .next();
+        println!("I9767 {who}: {answer:?}");
+        assert!(matches!(answer, Some(Ok(_))), "{who}: {answer:?}");
+    }
+    let r = replay(&initial, &store);
+    assert_eq!(parent(&r, w1()), (Some(west_bench()), Some(2)));
+    assert_eq!(parent(&r, w2()), (Some(west_bench()), Some(1)));
+    assert_eq!(listeners(&r, lecture()), 2);
+    let words = |body: Id| {
+        let mut out = Vec::new();
+        for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                for ev in e.events.iter().flatten() {
+                    if ev.name.as_str() == answers::FORM_ENDED
+                        && ev.fields.get(&1) == Some(&body.to_value())
+                    {
+                        out.push(ev.fields.get(&8).cloned());
+                    }
+                }
+            }
+        }
+        out
+    };
+    let said = format!(
+        "eden:bench {}, place right, one of several equally near",
+        replica::world_model::show(west_bench())
+    );
+    assert_eq!(words(w1()), vec![Some(Value::Bytes(said.into_bytes()))]);
+    assert_eq!(words(w2()), vec![None]);
+    world.stop();
 }
 
 /// Soul `soul`'s `souls:cancel` (#3705) of its own act `replaces`: how its agent stops what it is doing.
@@ -2895,6 +2989,52 @@ fn refused_with(
     (name, String::from_utf8_lossy(words).into_owned())
 }
 
+/// #9990: `play_on` is for the piano's player. Asked by a Soul that is not, it names the act that makes it one, and that
+/// act is done, and then `play_on`. While the first plays, the second is told what stands in the way, and no act that
+/// would be refused in turn; `stop` gives up a part that is the first's, so it names no way to it.
+#[test]
+fn i9990_an_act_for_a_part_names_the_act_that_gives_the_part() {
+    let (world, ..) = hall_world(
+        "piano-part",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let send = |who, n, verb| intent_bytes(who, n, verb, Some(piano()), BTreeMap::new());
+    let (name, words) = refused_with(&world, (1, 20), send(w1(), 1, "eden:play_on"));
+    println!("#9990 nobody plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        "who may: its player, and it has none now; next: play"
+    );
+    let (done, t, _) = run_to(&world, 600, Some((21, send(w1(), 2, "eden:play"))));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    let (done, t, _) = run_to(&world, t + 60, Some((t + 1, send(w1(), 3, "eden:play_on"))));
+    assert!(matches!(done, Some(Ok(_))), "played on: {done:?}");
+
+    let (name, words) = refused_with(&world, (t + 1, t + 20), send(w2(), 1, "eden:play_on"));
+    println!("#9990 another plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.contains("; play makes you that, but not now: its music is calm"),
+        "{words}"
+    );
+    assert!(words.ends_with("; next: choose another act"), "{words}");
+    let (name, words) = refused_with(&world, (t + 21, t + 40), send(w2(), 2, "eden:stop"));
+    println!("#9990 another's to stop: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.starts_with("who may: its player") && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert!(!words.contains("makes you that"), "{words}");
+    world.stop();
+}
+
 /// #8122: one Soul plays the piano from its bench, so another's `play_primo`, which needs the bench free too, is refused.
 /// The answer says the bench is taken, that no other place will do, and to wait until it is free, and never who is on
 /// it. The first gets up and goes, and the same act is done.
@@ -3182,7 +3322,7 @@ mod entry_end;
 #[path = "about_link.rs"]
 mod about_link;
 
-/// #9526: a locked chest's keeper, and who sees inside.
+/// #9526, #10069: the keeper of a locked chest or lockers, and who sees inside.
 #[path = "chest_keeper.rs"]
 mod chest_keeper;
 

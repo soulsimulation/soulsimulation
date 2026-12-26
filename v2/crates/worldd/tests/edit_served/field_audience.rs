@@ -36,14 +36,19 @@ fn writes(e: &Effect, node: Id, field: u64) -> Vec<Value> {
 
 /// What `actor`'s copy holds in `field` of `node`, synced afresh past the log's newest entry: none when its record of
 /// the node has no such field, or it has no record of it.
-fn held(w: &Seeded, socket: &Path, actor: Actor, node: Id, field: u64) -> Option<Value> {
+pub(super) fn held(w: &Seeded, socket: &Path, actor: Actor, node: Id, field: u64) -> Option<Value> {
     record_of(w, socket, actor, node)?.get(&field).cloned()
 }
 
 /// The fields of `actor`'s records of `node`, synced afresh past the log's newest entry: those of its own record and
 /// each one held as a record of its own; under 0, the numbers of the fields its record names by hash. None when the
 /// copy has no record of it.
-fn record_of(w: &Seeded, socket: &Path, actor: Actor, node: Id) -> Option<BTreeMap<u64, Value>> {
+pub(super) fn record_of(
+    w: &Seeded,
+    socket: &Path,
+    actor: Actor,
+    node: Id,
+) -> Option<BTreeMap<u64, Value>> {
     let newest = logged(w)
         .iter()
         .flat_map(|p| &p.effects)

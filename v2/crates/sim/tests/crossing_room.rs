@@ -94,17 +94,17 @@ fn flight(solids: &str) -> (Option<&'static str>, usize) {
 /// What stands clear of the flight: nothing; then each refused case moved just out of the body's way.
 const CLEAR: [&str; 6] = [
     "",
-    // The soffit where the head only reaches it as the body leaves it (3108 mm).
-    "[1000, 0, 200, 600, 0, 3108, 3200]",
-    // The post's face 342 mm from the line.
-    "[1000, 392, 50, 50, 0, 1000, 3500]",
-    // A kerb across the line whose top is 220 mm over the feet where the body first reaches it (1348 mm).
-    "[1000, 0, 20, 600, 0, 1000, 1348]",
+    // The soffit where the head only reaches it as the body leaves it (3096 mm).
+    "[1000, 0, 200, 600, 0, 3096, 3200]",
+    // The post's face 282 mm from the line.
+    "[1000, 332, 50, 50, 0, 1000, 3500]",
+    // A kerb across the line whose top is 220 mm over the feet where the body first reaches it (1360 mm).
+    "[1000, 0, 20, 600, 0, 1000, 1360]",
     // A kerb the body walks out over the top of is stepped onto, as a flight's own body is climbed: where the
     // centre leaves it the feet are 204 mm up, a step below its top, 424 mm over the lower floor.
     "[1000, 0, 20, 600, 0, 1000, 1424]",
-    "[1000, 0, 200, 600, 0, 3108, 3200], [1000, 392, 50, 50, 0, 1000, 3500], \
-     [1000, -392, 50, 50, 0, 1000, 3500], [1000, 0, 20, 600, 0, 1000, 1348]",
+    "[1000, 0, 200, 600, 0, 3096, 3200], [1000, 332, 50, 50, 0, 1000, 3500], \
+     [1000, -332, 50, 50, 0, 1000, 3500], [1000, 0, 20, 600, 0, 1000, 1360]",
 ];
 
 /// What leaves a whole body no room on the flight, though both its ends stand clear.
@@ -114,10 +114,10 @@ const NO_ROOM: [(&str, &str); 5] = [
     // The same 8 mm under where the head clears it.
     (
         "a soffit just too low",
-        "[1000, 0, 200, 600, 0, 3100, 3200]",
+        "[1000, 0, 200, 600, 0, 3088, 3200]",
     ),
-    // Its near face 338 mm from the line: inside a standard body's 340.
-    ("a post beside it", "[1000, 388, 50, 50, 0, 1000, 3500]"),
+    // Its near face 278 mm from the line: inside a standard body's 280.
+    ("a post beside it", "[1000, 328, 50, 50, 0, 1000, 3500]"),
     // 750 mm high across the line.
     ("a table across it", "[1000, 0, 100, 600, 0, 1000, 1950]"),
     // A kerb 4 mm higher: its top stands more than a step over the feet all the way over it. The feet come within

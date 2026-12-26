@@ -81,7 +81,9 @@ export const ALLOWED = {
   // W11 (#2749): a Soul's picture passes G6's check and hold point (assets).
   // W15 (#3582): socket2 bounds Unix connect; rustix supplies the monotonic lookup deadline.
   // #7520: listen binds the private listener once its address is up, the gateway's rule too.
-  directoryd: ['replica', 'ring', 'rusqlite', 'serde_json', 'ureq', 'sim', 'assets', 'socket2', 'rustix', 'machines', 'listen'],
+  // md-5: what an object store's list gives as the ETag of an object put in one piece, so a start sees in the list
+  // which of its files are there as it made them (#10008). For that comparison alone, never for a signature or a name.
+  directoryd: ['replica', 'ring', 'rusqlite', 'serde_json', 'ureq', 'sim', 'assets', 'socket2', 'rustix', 'machines', 'listen', 'md-5'],
   // machines: the machines list and its private-address rule, read by the directory and the gateway alike (#7348).
   machines: ['serde_json'],
   // O1 (#2730): the launcher reads a world's pin from its directory record.
@@ -122,7 +124,11 @@ export function floats(file, src) {
 // G1e (#3532): the served-edit test drives a real gateway. These dependencies stay test-only;
 // listing them here never permits them in worldd's normal or build dependencies, or in another crate.
 // templates: test-only: tests/serve.rs rehearses a world forked from a published template (#5066).
-export const DEV_ALLOWED = { worldd: ['gatewayd', 'tokio', 'tokio-tungstenite', 'futures-util', 'axum', 'templates'] };
+// directoryd: test-only: gatewayd's tests/creator.rs asks the real directory who a session is (#9787).
+export const DEV_ALLOWED = {
+  worldd: ['gatewayd', 'tokio', 'tokio-tungstenite', 'futures-util', 'axum', 'templates'],
+  gatewayd: ['directoryd'],
+};
 
 /** The crates under v2/crates and their dependencies, from `cargo metadata`, against ALLOWED. */
 export function dependencies(packages) {

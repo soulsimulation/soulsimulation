@@ -85,6 +85,7 @@ impl Store {
         )
         .map_err(owned)?;
         db.execute_batch(super::now::SCHEMA).map_err(owned)?;
+        db.execute_batch(super::prayers::SCHEMA).map_err(owned)?;
         db.execute_batch(super::feedback::SCHEMA).map_err(owned)?;
         let store = Store { db: Mutex::new(db) };
         // Notes and reports past their keeping go at the start too, with no feedback request (#5949, D4).
@@ -148,6 +149,19 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// The principal of `account`, if it signed in here.
+    pub fn principal_of(&self, account: &str) -> Result<Option<Id>, StoreError> {
+        let db = self.db.lock().expect("the store");
+        let text: Option<String> = db
+            .query_row(
+                "SELECT principal_id FROM account_principals_v1 WHERE account_id = ?1",
+                params![account],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(text.as_deref().and_then(principal_from_text))
     }
 
     /// Records that `account` owns `grant` (a Soul, `soul-…`, or a world it creates, `creator-…`; V13b), with the

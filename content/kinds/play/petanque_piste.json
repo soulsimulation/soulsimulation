@@ -465,17 +465,20 @@
         {
           "need": "state",
           "field": "phase",
-          "is": "playing"
+          "is": "playing",
+          "says": "game_is_over"
         },
         {
           "need": "state",
           "field": "side_a_score",
-          "at_most": 12
+          "at_most": 12,
+          "says": "a_side_has_13"
         },
         {
           "need": "state",
           "field": "side_b_score",
-          "at_most": 12
+          "at_most": 12,
+          "says": "a_side_has_13"
         },
         {
           "need": "state",
@@ -507,6 +510,12 @@
           "field": "turn",
           "to": "side_b",
           "event": "turn_passed"
+        },
+        {
+          "change": "timer",
+          "form": "side_a_wins",
+          "after_us": 3000000,
+          "event": "count_read"
         }
       ]
     },
@@ -519,17 +528,20 @@
         {
           "need": "state",
           "field": "phase",
-          "is": "playing"
+          "is": "playing",
+          "says": "game_is_over"
         },
         {
           "need": "state",
           "field": "side_b_score",
-          "at_most": 12
+          "at_most": 12,
+          "says": "a_side_has_13"
         },
         {
           "need": "state",
           "field": "side_a_score",
-          "at_most": 12
+          "at_most": 12,
+          "says": "a_side_has_13"
         },
         {
           "need": "state",
@@ -561,6 +573,12 @@
           "field": "turn",
           "to": "side_a",
           "event": "turn_passed"
+        },
+        {
+          "change": "timer",
+          "form": "side_b_wins",
+          "after_us": 3000000,
+          "event": "count_read"
         }
       ]
     },
@@ -631,8 +649,9 @@
       ]
     },
     "side_a_wins": {
-      "who": "anyone",
-      "starts": "act",
+      "who": "world",
+      "starts": "timer",
+      "ends": "side_a_has_won",
       "needs": [
         {
           "need": "state",
@@ -662,8 +681,9 @@
       ]
     },
     "side_b_wins": {
-      "who": "anyone",
-      "starts": "act",
+      "who": "world",
+      "starts": "timer",
+      "ends": "side_b_has_won",
       "needs": [
         {
           "need": "state",
@@ -846,7 +866,11 @@
     "petanque": "petanque",
     "boules": "boules",
     "play": "play",
-    "howto_play": "Join a side at the throwing end. The sides take turns: any player of the side whose turn it is throws for a point, then the other side throws. Where the boules lie is not measured, so the side farther from the jack is not known and does not throw again. While nobody plays on the side whose turn it is, the other side takes the turn. The first side to 13 wins; a new game clears the count, and the side whose turn it is begins.",
+    "howto_play": "Join a side at the throwing end. The sides take turns: any player of the side whose turn it is throws for a point, then the other side throws. Where the boules lie is not measured, so the side farther from the jack is not known and does not throw again. While nobody plays on the side whose turn it is, the other side takes the turn. The first side to 13 wins, and the piste says so by itself; a new game clears the count, and the side whose turn it is begins.",
+    "side_a_has_won": "The game is over: side A has 13 and won. Leave the piste, or play again: new_game sets both counts back to 0.",
+    "side_b_has_won": "The game is over: side B has 13 and won. Leave the piste, or play again: new_game sets both counts back to 0.",
+    "game_is_over": "The game is over; winner says who won. To play again, new_game sets both counts back to 0.",
+    "a_side_has_13": "A side has 13 and has won: nobody throws again. The piste ends the game in a moment by itself; if it stays at 13, new_game begins the next one from 0 for both sides.",
     "turn_of_side_a": "It is side A's turn to throw. If nobody plays on side A, send take_turn_side_b.",
     "turn_of_side_b": "It is side B's turn to throw. If nobody plays on side B, send take_turn_side_a.",
     "on_side_a": "You play on side A: leave it first.",

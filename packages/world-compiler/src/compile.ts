@@ -1246,7 +1246,7 @@ function substitute(v: number | string | boolean, params: Record<string, Value>)
 }
 
 const MAX_DEPENDENTS = 500;
-const ROADS = new Set(['road/1', 'path/1']);
+const ROADS = new Set(['road/1', 'path/1', 'railway/1']);
 /** Does a polyline pass through any of these 64 m tiles (sampled every 8 m)? */
 function crossesTiles(path: [number, number][], tiles: Set<string>, tileOf: (x: number, z: number) => string): boolean {
   for (let i = 0; i < path.length; i++) {

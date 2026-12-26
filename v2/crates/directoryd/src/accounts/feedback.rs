@@ -635,7 +635,7 @@ pub fn route(
         Err(e @ "store") => return Some(refuse(500, e)),
         Err(e @ "request") => return Some(refuse(400, e)),
         Err(e @ "pairing-off") => return Some(refuse(404, e)),
-        Err(e) => return Some(refuse(401, e)),
+        Err(e) => return Some(refuse(super::session::status_of(e), e)),
     };
     // A note or report that carries the sender's own token is refused, never kept (the client tidies it out first).
     if let Some(t) = token.filter(|t| send && t.len() >= 8) {

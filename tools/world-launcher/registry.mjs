@@ -1,6 +1,8 @@
 // The launcher's registry of local worlds (<dataDir>/worlds.json) and the
 // genesis templates it offers (worlds/templates/*.json). Plain data, atomic
-// writes; no world process is touched here.
+// writes; no world process is touched here. The launcher keeps a copy beside
+// the list (worlds.json.kept) and starts from it when the list is damaged or
+// lost (#9991).
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { shadowsExisting } from './production.mjs';
@@ -56,29 +58,68 @@ export function readWorkersOf(w, env = process.env) {
 export const worldIdOf = (w) => w.worldId ?? `${w.slug}-1`;
 export const dataSlugOf = (w) => w.dataSlug ?? w.slug;
 
+/** A list's text as the registry holds it; throws when it is damaged or not a list the launcher can use. */
+function listOf(text, file) {
+  let j; try { j = JSON.parse(text); } catch { throw new Error(`${file}: damaged, not a worlds registry`); }
+  if (!Array.isArray(j?.worlds)) throw new Error(`${file}: not a worlds registry`);
+  const { worlds: all, legacyBases: bases, ...extra } = j, legacyBases = bases ?? [];
+  if (!Array.isArray(legacyBases) || legacyBases.length > 8 || legacyBases.some((b) => !/^\/[a-z][a-z0-9-]{0,31}$/.test(b))) throw new Error('invalid registry legacyBases');
+  const worlds = all.filter((w) => SLUG_RE.test(w?.slug ?? '')), used = new Set(worlds.map((w) => w.slug));
+  for (const w of worlds) {
+    if (!SLUG_RE.test(dataSlugOf(w)) || (w.worldKey !== undefined && !SLUG_RE.test(w.worldKey)) || (w.worldId !== undefined && !/^[a-z][a-z0-9-]{0,63}$/.test(w.worldId))) throw new Error('invalid stable world identity');
+    if (w.aliases !== undefined && (!Array.isArray(w.aliases) || w.aliases.length > 32)) throw new Error('invalid world aliases');
+    for (const alias of w.aliases ?? []) { if (!SLUG_RE.test(alias) || used.has(alias)) throw new Error('world alias collision'); used.add(alias); }
+  }
+  return { text, extra, legacyBases, worlds };
+}
+/** The list in `file`: null when there is none, `{ problem }` when it is damaged. A file that is there and may not be
+ *  read (its rights, say) throws: that is nothing a copy mends. */
+function readList(file) {
+  let text;
+  try { text = readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; if (e.code === 'EIO') return { problem: e }; throw e; }
+  try { return listOf(text, file); } catch (e) { return { problem: e }; }
+}
+
+/** Written whole: on the disk before it takes the old one's place. */
+export function writeWhole(file, text) { const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, text, { flush: true }); renameSync(tmp, file); }
+
 export class Registry {
-  constructor(dataDir) {
+  /** `keep` (the launcher): a copy of the list stays beside it, and a damaged or lost list is mended from that copy, which
+   *  `log` tells. Without it (a tool that only reads) the copy is read the same way and nothing is written. */
+  constructor(dataDir, { keep = false, log = () => {} } = {}) {
     this.dataDir = resolve(dataDir);
     this.file = join(this.dataDir, 'worlds.json');
+    this.copy = `${this.file}.kept`;
+    this.keep = keep; this.log = log;
     mkdirSync(this.dataDir, { recursive: true });
-    this.worlds = [];
-    this.legacyBases = [];
-    this.extra = {};
-    if (existsSync(this.file)) {
-      const j = JSON.parse(readFileSync(this.file, 'utf8'));
-      if (!Array.isArray(j.worlds)) throw new Error(`${this.file}: not a worlds registry`);
-      const { worlds, legacyBases, ...extra } = j;
-      this.extra = extra;
-      this.legacyBases = legacyBases ?? [];
-      if (!Array.isArray(this.legacyBases) || this.legacyBases.length > 8 || this.legacyBases.some((b) => !/^\/[a-z][a-z0-9-]{0,31}$/.test(b))) throw new Error('invalid registry legacyBases');
-      this.worlds = j.worlds.filter((w) => SLUG_RE.test(w?.slug ?? ''));
-      const used = new Set(this.worlds.map((w) => w.slug));
-      for (const w of this.worlds) {
-        if (!SLUG_RE.test(dataSlugOf(w)) || (w.worldKey !== undefined && !SLUG_RE.test(w.worldKey)) || (w.worldId !== undefined && !/^[a-z][a-z0-9-]{0,63}$/.test(w.worldId))) throw new Error('invalid stable world identity');
-        if (w.aliases !== undefined && (!Array.isArray(w.aliases) || w.aliases.length > 32)) throw new Error('invalid world aliases');
-        for (const alias of w.aliases ?? []) { if (!SLUG_RE.test(alias) || used.has(alias)) throw new Error('world alias collision'); used.add(alias); }
+    let list = readList(this.file);
+    if (!list || list.problem) {
+      const kept = readList(this.copy);
+      // with a copy that is damaged too, a missing list is not an empty one
+      if (kept?.problem) throw new Error(`${list ? list.problem.message : `${this.file}: missing`}; and its copy: ${kept.problem.message}`);
+      if (list && !kept) throw list.problem;
+      if (kept) this.mend(list, kept);
+      else {
+        const dir = join(this.dataDir, 'worlds'), folders = existsSync(dir) ? readdirSync(dir).filter((d) => SLUG_RE.test(d) && d !== 'assets').length : 0;
+        if (folders) log(`registry: ${this.file} is missing, with no copy beside it, and there are ${folders} world folder(s): starting with no worlds in the list`);
       }
+      list = kept;
     }
+    this.worlds = list?.worlds ?? [];
+    this.legacyBases = list?.legacyBases ?? [];
+    this.extra = list?.extra ?? {};
+    if (list) this.keepCopy(list.text);
+  }
+  mend(damaged, kept) {
+    const aside = `${this.file}.damaged-${Date.now()}`;
+    if (this.keep) { if (damaged) renameSync(this.file, aside); writeWhole(this.file, kept.text); }
+    this.log(`registry: ${this.file} was ${damaged ? `damaged (${damaged.problem.message})` : 'missing'}: ${this.keep ? 'mended' : 'read'} from its copy ${this.copy}, ${kept.worlds.length} world(s)${this.keep && damaged ? `; the damaged one is ${aside}` : ''}`);
+  }
+  /** The copy is the list as it is now, not as it was before: a world just made is in it, one just removed is not. */
+  keepCopy(text) {
+    if (!this.keep) return;
+    try { if (!existsSync(this.copy) || readFileSync(this.copy, 'utf8') !== text) writeWhole(this.copy, text); }
+    catch (e) { this.log(`registry: no copy of the list was kept (${e.code ?? e.message})`); }
   }
   get(slug) { return this.worlds.find((w) => w.slug === slug) ?? null; }
   resolveSlug(slug) { return this.get(slug)?.slug ?? this.worlds.find((w) => w.aliases?.includes(slug))?.slug ?? null; }
@@ -95,9 +136,9 @@ export class Registry {
   worldDir(slug, entry = this.get(slug)) { return join(this.dataDir, 'worlds', entry ? dataSlugOf(entry) : slug); }
   save() {
     if (this.frozen) return;   // handing over to a newer launcher (keeper.mjs): it owns the file now
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ ...this.extra, schema: 'world-launcher-registry/1', worlds: this.worlds, ...(this.legacyBases.length ? { legacyBases: this.legacyBases } : {}) }, null, 2) + '\n');
-    renameSync(tmp, this.file);
+    const text = JSON.stringify({ ...this.extra, schema: 'world-launcher-registry/1', worlds: this.worlds, ...(this.legacyBases.length ? { legacyBases: this.legacyBases } : {}) }, null, 2) + '\n';
+    writeWhole(this.file, text);
+    this.keepCopy(text);
   }
 }
 

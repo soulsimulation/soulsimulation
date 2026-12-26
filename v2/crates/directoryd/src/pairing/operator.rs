@@ -4,6 +4,7 @@ use super::{Pairing, is_soul_grant, route::Answer};
 use crate::accounts::{
     random,
     serve::{App, now},
+    session::fault,
 };
 use replica::encode::to_hex;
 use rusqlite::{OptionalExtension, params};
@@ -158,7 +159,7 @@ pub fn route(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> 
                     json!({"ok": true, "soul": soul, "world": world, "test": true}),
                     "operator-approved",
                 ),
-                Err(e) => refuse(400, e),
+                Err(e) => refuse(fault(e).unwrap_or(400), e),
             },
             _ => refuse(400, "request"),
         },
@@ -183,7 +184,7 @@ pub fn route(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> 
                     json!({"ok": true, "soul": soul, "test": true}),
                     "operator-retired",
                 ),
-                Err(e) => refuse(400, e),
+                Err(e) => refuse(fault(e).unwrap_or(400), e),
             },
             None => refuse(400, "request"),
         },
@@ -194,7 +195,7 @@ pub fn route(app: &App, method: &str, path: &str, body: &[u8], direct: bool) -> 
                     json!({"ok": true, "world": world, "retired": retired, "test": true}),
                     "operator-retired-all",
                 ),
-                Err(e) => refuse(400, e),
+                Err(e) => refuse(fault(e).unwrap_or(400), e),
             },
             None => refuse(400, "request"),
         },

@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(super) struct Trip {
     pub(super) driver: Option<Driver>,
-    start: Pose,
+    pub(super) start: Pose,
     line: Arc<[Vec3]>,
     pub(super) wait: u32,
     pub(super) returning: bool,

@@ -9,6 +9,8 @@
 //   (max-age takes whole seconds; half of V1's 0.5 s period would round to 0, and every read would reach here);
 // - every 404, a temporary file (`*.tmp`) and any URL with a query string: `no-store`. A 404 a browser asked for as a
 //   page (Accept naming text/html, not an API path) carries site.mjs's "No page here" page (C1, #3673).
+//   One for a part of a stream carries the stream's pointer (#9657): the page that asked for it knows at once whether
+//   the world is still.
 //
 // Each 200 carries a strong ETag, the SHA-256 of the bytes, which the reader tool checks.
 //
@@ -58,6 +60,8 @@ export const TEXT = 'public, max-age=60, no-transform';
 /** A world's public history object that is rewritten in place: asked again each time, a 304 while its ETag holds. */
 export const REVALIDATE = 'public, no-cache, no-transform';
 export const MISS = 'no-store';
+/** What a creator's edit just changed (worldd's `view_out/early.rs`): there for a second, and never kept anywhere. */
+export const NOW = 'no-store, no-transform';
 /** Smaller immutable files (a part is a few hundred bytes, already packed) are always sent as they are. */
 export const COMPRESS_FROM = 16 * 1024;
 
@@ -124,11 +128,12 @@ export function rewritten(path) {
     || /(?:^|\/)history\/bundles\/-?\d+\/(?:index|-?\d+)$/.test(path);
 }
 
-/** What a path is: the pointer, an immutable file (a part or a header), or nothing to serve. */
+/** What a path is: the pointer, what an edit just changed (`now`, beside it), an immutable file (a part or a header), or nothing to serve. */
 export function kindOf(path) {
   const name = basename(path);
   if (name.endsWith('.tmp')) return null;
   if (name === 'pointer' || /(?:^|\/)history\/live$/.test(path)) return 'pointer';
+  if (name === 'now') return 'now';
   return 'immutable';
 }
 
@@ -160,6 +165,12 @@ export function watchedSender(socket, { everyMs = 60_000, now = Date.now } = {})
   };
 }
 const NUMBERED = /(?:^|\/)\d+$/;
+
+/** #9657: a part of a generation of a stream, by the stream's directory, where its pointer is. */
+const PART = /^(.+)[/\\]g[/\\][0-9a-f]{64}[/\\]\d+$/;
+/** The stream's pointer in the answer that such a part is not there, base64, beside the same bytes as the body: a cache or
+ *  a proxy may put a page of its own in the body's place. */
+export const POINTER_HEADER = 'x-souls-pointer';
 
 /**
  * Counts by key for the newest `most` keys at most (#5667): the newest half, and the half before it, which goes all at
@@ -399,10 +410,12 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
   const encode = encoder(stats);
   const packedJoined = packedWords(packedBytes, stats, (found, out) => sendJoined(out, found, stats.joined));
   const server = createServer(async (req, res) => {
-    const miss = () => {
+    const miss = (pointer) => {
       stats.miss++;
       if (wantsPage(req)) return noPage(req, res); // C1 (#3673): a person gets a page, a program the empty 404
-      res.writeHead(404, { 'cache-control': MISS, 'content-length': 0 }).end();
+      if (!pointer) return res.writeHead(404, { 'cache-control': MISS, 'content-length': 0 }).end();
+      res.writeHead(404, { 'cache-control': MISS, 'content-type': 'application/octet-stream', 'content-length': pointer.length,
+        [POINTER_HEADER]: pointer.toString('base64'), 'access-control-expose-headers': POINTER_HEADER }).end(req.method === 'HEAD' ? undefined : pointer);
     };
     try {
       if (upgrade.handle(req, res)) return;
@@ -466,11 +479,19 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
         etag = `"${createHash('sha256').update(body).digest('hex')}"`;
       }
     } catch {
-      return miss();
+      const stream = PART.exec(served)?.[1];
+      // nothing changed just now, in a stream that is there: an answer, not a fault (a browser writes each 404 in its console)
+      if (kind === 'now' && await stat(join(dirname(file), 'pointer')).then(() => true, () => false)) return res.writeHead(204, { 'cache-control': MISS }).end();
+      if (stream === undefined) return miss();
+      // #9657: a stream's part that is not there: the answer carries the stream's pointer. The part is looked for once
+      // more after the pointer is read: the writer puts the part first, so the pointer never names one said not to be there
+      let pointer;
+      try { pointer = await readFile(join(root, stream, 'pointer')); } catch { return miss(); }
+      try { ({ body, etag } = await shared(file)); } catch { return miss(pointer); }
     }
-    if (kind === 'pointer') watched(served);
+    if (kind === 'pointer') watched(served); // a "not there" that carries it does not count: its page reads this one too
     const again = kind === 'immutable' && rewritten(file);
-    const cache = kind === 'pointer' ? POINTER : again ? REVALIDATE : file.endsWith('.text') ? TEXT : IMMUTABLE;
+    const cache = kind === 'pointer' ? POINTER : kind === 'now' ? NOW : again ? REVALIDATE : file.endsWith('.text') ? TEXT : IMMUTABLE;
     const headers = { 'content-type': 'application/octet-stream', 'cache-control': cache, etag };
     let status = 200;
     if (kind === 'immutable') {
@@ -499,7 +520,7 @@ export function createOrigin(dir, site = {}, { cacheBytes = Number(process.env.O
       stats[kind]++;
       return res.writeHead(304, { 'cache-control': REVALIDATE, etag: headers.etag, ...(headers.vary ? { vary: headers.vary } : {}) }).end();
     }
-    stats[kind]++;
+    stats[kind === 'now' ? 'pointer' : kind]++;
     if (NUMBERED.test(served)) stats.perPath.add(served);
     if (req.method === 'GET') {
       const first = served.split(sep, 1)[0];

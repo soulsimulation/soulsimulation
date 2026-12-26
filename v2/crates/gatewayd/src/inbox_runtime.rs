@@ -30,12 +30,20 @@ enum Profile {
 
 /// What a proof that this Soul owns its body found (#7104). `Unanswered`: the world did not answer in time (its link
 /// down, an ask past its 3 s, the proof past its 5 s). That is not a "no": the capture keeps listening, and words said
-/// meanwhile wait for the next proof. `Refused`: the world answered, and its records do not prove the body.
+/// meanwhile wait for the next proof. `Refused`: the world answered, and its records do not prove the body. `Bodiless`: it
+/// answered that this Soul has none (#10063).
 enum Owner {
     /// The recipient, the stream it was proven on, and the sequence the world had sealed when it was.
     Proven(Recipient, Hash, u64),
     Refused,
+    Bodiless,
     Unanswered,
+}
+/// What a proof that found no recipient met: an ask the world did not answer, or its word that the Soul has no body.
+#[derive(Default)]
+struct Met {
+    unanswered: AtomicBool,
+    bodiless: AtomicBool,
 }
 
 /// How many times in turn a capture that gets no further asks for the same words again (#9515). A try that brings a
@@ -89,6 +97,12 @@ fn heard_for(world: &Hash, r: &Recipient) -> [u8; 32] {
     ]);
     sha256(&encode(&of).unwrap_or_default())
 }
+/// #10063: how long after its last client a Soul counts as gone, ms. A body is made only by an intent of the Soul's own,
+/// which waits at most 10 s for the world ([`crate::world_link::DEADLINE`]): past this no other body is made for it.
+pub(super) const GONE_AFTER: i64 = 30_000;
+/// #10063: how long the world's answer for a gone Soul stands, µs ([`Runtime::rests`]). Nothing is known that changes it
+/// and is not told in another way; it is asked now and then all the same.
+pub(super) const RESTS_FOR: u64 = 60_000_000;
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
 /// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
 /// gateway's gauge ([`Runtime::let_go`]).
@@ -151,6 +165,39 @@ struct Writing {
     unproven: AtomicU64,
 }
 
+/// Tests: the capture's beats, given one by one by the test and not by the clock, so that what is asked in a beat is
+/// counted in beats, however busy the machine is.
+#[cfg(test)]
+pub(super) struct Beats {
+    given: Semaphore,
+    taken: AtomicU64,
+    /// How many of them the capture is done with.
+    done: watch::Sender<u64>,
+}
+#[cfg(test)]
+impl Beats {
+    pub(super) fn new() -> Self {
+        Self {
+            given: Semaphore::new(0),
+            taken: AtomicU64::new(0),
+            done: watch::channel(0).0,
+        }
+    }
+    /// The capture waits for its next one: it is done with those before.
+    async fn next(&self) {
+        self.done.send_replace(self.taken.load(Ordering::SeqCst));
+        self.given.acquire().await.unwrap().forget();
+        self.taken.fetch_add(1, Ordering::SeqCst);
+    }
+    /// Gives one, and waits until the capture is done with it.
+    pub(super) async fn give(&self) {
+        let nth = self.taken.load(Ordering::SeqCst) + 1;
+        self.given.add_permits(1);
+        let mut done = self.done.subscribe();
+        done.wait_for(|n| *n >= nth).await.unwrap();
+    }
+}
+
 pub struct Runtime {
     store: Mutex<Store>,
     /// #7045: the kept words' writer, a thread of its own. The store syncs each file it writes to disk; a capture that
@@ -169,6 +216,8 @@ pub struct Runtime {
     grace_ms: AtomicU64,
     /// #9515: when it was last handed over to be written how far each Soul's words were heard, Unix ms.
     reached_at: AtomicI64,
+    #[cfg(test)]
+    pub(super) beats: std::sync::OnceLock<Beats>,
     /// #7147: the folder's lock, held for this runtime's life. The writer holds the runtime through each burst it
     /// writes, so the lock is let go only after the last file this runtime writes is on disk.
     _held: File,
@@ -194,6 +243,8 @@ impl Runtime {
             loopback: AtomicBool::new(false),
             grace_ms: AtomicU64::new(30_000),
             reached_at: AtomicI64::new(0),
+            #[cfg(test)]
+            beats: std::sync::OnceLock::new(),
             _held: held,
         });
         let weak = Arc::downgrade(&runtime);
@@ -237,6 +288,11 @@ impl Runtime {
                 Ok(runtime) => {
                     if refused > 0 {
                         log("kept inbox: the other gateway has ended; taken");
+                    }
+                    for name in runtime.store().set_aside_now() {
+                        log(&format!(
+                            "kept inbox: one Soul's file cannot be taken and is set aside as {name}: its inbox says that words may be missing"
+                        ));
                     }
                     if runtime.store().reached_unread() {
                         log(
@@ -384,6 +440,17 @@ impl Runtime {
         for grant in grants {
             self.start(gw, grant);
         }
+        // #9923: a file set aside holds a Soul's words, and goes when the last of them would have.
+        let runtime = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(next) = runtime
+                .upgrade()
+                .and_then(|r| r.store().let_unread_go(now()))
+            {
+                let left = u64::try_from(next.saturating_sub(now())).unwrap_or(0);
+                tokio::time::sleep(Duration::from_millis(left.max(1_000))).await;
+            }
+        });
     }
     fn start(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         if !self
@@ -695,6 +762,40 @@ impl Runtime {
             self.notify();
         }
     }
+    /// #10063: whether the Soul has gone: no client of its own nor a page is signed in for it, for [`GONE_AFTER`]. Every
+    /// sign-in and every leaving renews its entry ([`Store::register`]), but not a gateway that stops: after its restart
+    /// a Soul that was here until then may count as gone at once, and its answer rests only until its client is back.
+    fn gone(&self, gw: &Gateway, grant: Grant) -> bool {
+        let until = self
+            .store()
+            .entries()
+            .get(&grant.to_text())
+            .map(|e| e.until);
+        let left = until.map(|until| now().saturating_sub(until.saturating_sub(super::store::TTL)));
+        !gw.holds_socket(&grant.key()) && left.is_some_and(|ms| ms >= GONE_AFTER)
+    }
+    /// #10063: whether the world's answer of whose body this is, given `at` (the steady clock, µs) on `connection`, still
+    /// stands, so that it is not asked again: lately given, by the world connected now, for a Soul that has gone. A word
+    /// for it is proven by itself all the same ([`Runtime::prove`]).
+    pub(super) fn rests(&self, gw: &Gateway, grant: Grant, (at, connection): (u64, u64)) -> bool {
+        crate::times::stamp().saturating_sub(at) < RESTS_FOR
+            && connection == gw.link.asks_bodies().0
+            && self.gone(gw, grant)
+    }
+    /// Tests: as if the Soul's last client had left `ms` ago.
+    #[cfg(test)]
+    pub(super) fn left(&self, grant: Grant, ms: i64) {
+        let hash = self.store().entries()[&grant.to_text()].hash;
+        let _ = self.store().register(&grant.to_text(), hash, now() - ms);
+    }
+    /// The capture's next beat.
+    async fn beat(&self, every: &mut tokio::time::Interval) {
+        #[cfg(test)]
+        if let Some(beats) = self.beats.get() {
+            return beats.next().await;
+        }
+        every.tick().await;
+    }
     async fn capture(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         let mut subscription: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
         let mut recipient: Option<Recipient> = None;
@@ -712,6 +813,12 @@ impl Runtime {
         let mut begun = false;
         // Whom it hears for now.
         let mut hears_for = None;
+        // #10063: when, and on which connection, the world gave the answer that may stand ([`Runtime::rests`]): a proof,
+        // or that the Soul has no body when it had none as it went. A body that disappears later may be back by an undo:
+        // that is asked every beat. (One a creator removed while the Soul's client was here, and brings back once it has
+        // gone, is found when the answer has stood its time: words said to it before are a gap.)
+        let mut answered: Option<(u64, u64)> = None;
+        let mut went_without = false;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -746,6 +853,7 @@ impl Runtime {
                     gw.views.end(n);
                 }
                 recipient = None;
+                answered = None;
                 waiting.clear();
                 heard_to = None;
                 owed = false;
@@ -753,8 +861,25 @@ impl Runtime {
             }
             tokio::select! {
                 _ = closing.changed() => break,
-                _ = retry.tick() => {
-                    let owner = match self.profile(grant) { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => Owner::Refused };
+                _ = self.beat(&mut retry) => {
+                    let profile = self.profile(grant);
+                    let unchanged = match (&profile, &recipient) {
+                        (Profile::Available(name), Some(r)) => r.name == name.trim() && subscription.is_some(),
+                        (Profile::Available(_), None) => true,
+                        _ => false,
+                    };
+                    if unchanged && waiting.is_empty() && answered.is_some_and(|a| self.rests(gw, grant, a)) {
+                        continue;
+                    }
+                    let asked = (crate::times::stamp(), gw.link.asks_bodies().0);
+                    let owner = match profile { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => Owner::Refused };
+                    went_without = match owner {
+                        Owner::Proven(..) => false,
+                        Owner::Bodiless => went_without || !self.gone(gw, grant),
+                        _ => went_without,
+                    };
+                    let stands = matches!(owner, Owner::Proven(..)) || matches!(owner, Owner::Bodiless) && went_without;
+                    answered = stands.then_some(asked);
                     match owner {
                         Owner::Proven(r,stream,sealed) => {
                             let same = recipient.as_ref().is_some_and(|old| old.body == r.body && old.name == r.name) && subscribed_stream == Some(stream);
@@ -789,7 +914,7 @@ impl Runtime {
                         // #7104: an ask the world did not answer is not a "no". The capture keeps its subscription;
                         // words said meanwhile wait for the next proof.
                         Owner::Unanswered => {}
-                        Owner::Refused => {
+                        Owner::Refused | Owner::Bodiless => {
                             if let Some((n,_)) = subscription.take() { gw.views.end(n); }
                             recipient = None; waiting.clear(); heard_to = None; owed = false; self.gap(grant);
                         }
@@ -822,6 +947,9 @@ impl Runtime {
                                     (owed, whole) = (true, false);
                                     self.store().behind(&grant.to_text());
                                 }
+                                // Kept at once: this capture may be let go before the end, and the next one asks only
+                                // for what came after. The rest of them are still owed.
+                                Some(Again::Lost) => self.gap(grant),
                                 Some(Again::Sent { whole }) => {
                                     owed = false;
                                     if !whole { self.gap(grant); }
@@ -853,6 +981,7 @@ impl Runtime {
                         }
                         if waiting.len() > before {
                             self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
+                            answered = None; // whatever it found, the next beat asks
                         }
                         // Not while a word still waits for its proof.
                         if whole && waiting.is_empty() { self.heard(gw, grant, hears_for.zip(heard_to)); }
@@ -873,7 +1002,7 @@ impl Runtime {
     }
     /// Proves ownership once for every addressed word waiting, at the newest one's sequence, and hands them to the
     /// writer. #7104: when the world does not answer, they keep waiting for the next proof (this one's next word, or
-    /// the 2 s recheck); when it answers that this body is not the Soul's, they are a gap.
+    /// the next beat's); when it answers that this body is not the Soul's, they are a gap.
     async fn prove(
         &self,
         gw: &Arc<Gateway>,
@@ -946,40 +1075,42 @@ impl Runtime {
     /// public body is judged here. No public speech stream is read. Ownership must be proven at least as recently as the
     /// candidate event before it can be retained; a stale seal fails closed.
     async fn resolve(&self, gw: &Gateway, grant: Grant, name: &str, minimum: u64) -> Owner {
-        let unanswered = AtomicBool::new(false);
+        let met = Met::default();
         match tokio::time::timeout(
             Duration::from_secs(5),
-            self.resolve_inner(gw, grant, name, minimum, &unanswered),
+            self.resolve_inner(gw, grant, name, minimum, &met),
         )
         .await
         {
             Ok(Some((r, stream, sealed))) => Owner::Proven(r, stream, sealed),
-            Ok(None) if !unanswered.load(Ordering::Relaxed) => Owner::Refused,
-            _ => Owner::Unanswered,
+            Ok(None) if met.unanswered.load(Ordering::Relaxed) => Owner::Unanswered,
+            Ok(None) if met.bodiless.load(Ordering::Relaxed) => Owner::Bodiless,
+            Ok(None) => Owner::Refused,
+            Err(_) => Owner::Unanswered,
         }
     }
-    /// `unanswered` is set when the world did not answer an ask: the `None` that follows is not a "no".
+    /// `met` says when the world did not answer an ask: the `None` that follows is not a "no".
     async fn resolve_inner(
         &self,
         gw: &Gateway,
         grant: Grant,
         name: &str,
         minimum: u64,
-        unanswered: &AtomicBool,
+        met: &Met,
     ) -> Option<Proof> {
         let Ok(_permit) = self.reads.acquire().await else {
-            unanswered.store(true, Ordering::Relaxed);
+            met.unanswered.store(true, Ordering::Relaxed);
             return None;
         };
         let (connection, asks) = gw.link.asks_bodies();
         if asks {
-            let asked = self.ask_bodies(gw, grant, name, minimum, unanswered).await;
+            let asked = self.ask_bodies(gw, grant, name, minimum, met).await;
             if let Ok(proof) = asked {
                 return proof;
             }
             gw.link.no_bodies(connection);
         }
-        self.read_whole(gw, grant, name, minimum, unanswered).await
+        self.read_whole(gw, grant, name, minimum, met).await
     }
     /// The proof by [`wire::BODIES`] (#9509), or [`NoSuchAsk`] from an older world, which refuses the question as none it
     /// knows. A refusal under any other name proves nothing.
@@ -989,12 +1120,12 @@ impl Runtime {
         grant: Grant,
         name: &str,
         minimum: u64,
-        unanswered: &AtomicBool,
+        met: &Met,
     ) -> Result<Option<Proof>, NoSuchAsk> {
         let (cursor, records) = loop {
             let ask = BTreeMap::from([(wire::BODIES, Value::Uint(1))]);
             let Some(raw) = gw.link.passive(grant, ask).await else {
-                unanswered.store(true, Ordering::Relaxed);
+                met.unanswered.store(true, Ordering::Relaxed);
                 return Ok(None);
             };
             let answer = decode(&raw).ok().map(|d| d.value);
@@ -1016,6 +1147,7 @@ impl Runtime {
             }
             break (at, records.to_vec());
         };
+        met.bodiless.store(records.is_empty(), Ordering::Relaxed);
         let one = one_body(grant, name, &records);
         Ok(one.and_then(|r| Some((r, stream_of(&cursor)?, cursor.sequence))))
     }
@@ -1028,11 +1160,11 @@ impl Runtime {
         grant: Grant,
         name: &str,
         minimum: u64,
-        unanswered: &AtomicBool,
+        met: &Met,
     ) -> Option<Proof> {
         let asked = |raw: Option<Vec<u8>>| {
             if raw.is_none() {
-                unanswered.store(true, Ordering::Relaxed);
+                met.unanswered.store(true, Ordering::Relaxed);
             }
             raw
         };
@@ -1176,18 +1308,22 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
 enum Again {
     /// The gateway asked the world for them (`{1: 12}`, its own item).
     Asked,
+    /// The world no longer has some of them (`{1: 13}`). What it has comes first, and then [`Again::Sent`].
+    Lost,
     /// The world has sent them again (`{1: 12, 3: 1}`), or those it still had (`{1: 12, 3: 0}`).
     Sent { whole: bool },
 }
 fn sent_again(item: &[u8]) -> Option<Again> {
     let v = decode(item).ok()?.value;
     let m = map(&v)?;
-    (m.get(&1)? == &Value::Uint(12)).then(|| match m.get(&3) {
-        None => Again::Asked,
-        Some(all) => Again::Sent {
+    match (m.get(&1)?, m.get(&3)) {
+        (Value::Uint(12), None) => Some(Again::Asked),
+        (Value::Uint(12), Some(all)) => Some(Again::Sent {
             whole: all == &Value::Uint(1),
-        },
-    })
+        }),
+        (Value::Uint(13), _) => Some(Again::Lost),
+        _ => None,
+    }
 }
 /// The kept-words writer (#7045): takes every job waiting, keeps the words with one write and sync for each changed
 /// file, after the store's lock is let go, then rings each recipient's bell (on the runtime its word came from) or
@@ -1560,7 +1696,8 @@ mod retention_tests {
                     assert!(proven, "{what} proves nothing");
                     assert_eq!((r.principal, at), (me, 100), "{what}");
                 }
-                Owner::Refused => assert!(!proven, "{what} is a proof"),
+                Owner::Refused => assert!(!proven && what != "none", "{what}"),
+                Owner::Bodiless => assert_eq!(what, "none"),
                 Owner::Unanswered => panic!("{what} was answered"),
             }
             assert_eq!(

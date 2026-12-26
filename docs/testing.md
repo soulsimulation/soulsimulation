@@ -41,8 +41,8 @@ when you change `tools/body-authoring/robot/` or the humanoid renderer it fits.
 
 Web unit tests (`apps/web/src`, `apps/web/test`) run in CI through `tools/test-harness/web-suite.sh`, all of them, with
 the web loader: it gives the page a `location` and stands in for Vite's `import.meta.glob`. Without it, some layer tests
-fail at import under a bare `node --test`; that is not a failure of the code. CI runs the suite in three parallel legs,
-`web-0` to `web-2` (`web-suite.sh <leg>`), split by measured seconds per file as the launcher legs are
+fail at import under a bare `node --test`; that is not a failure of the code. CI runs the suite in four parallel legs,
+`web-0` to `web-3` (`web-suite.sh <leg>`), split by measured seconds per file as the launcher legs are
 (`.github/scripts/test-legs.mjs`, #8363); with no leg the script runs everything, as the remote gate does.
 
 `pretest` checks that the media the tests read is in place (`pnpm assets:pull` fixes it). Server tests run with
@@ -91,9 +91,12 @@ node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberat
 node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
-`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
-worse, is in the same pull request as the change that moves it, with one line saying why.
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
+request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-1`
+leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
+also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
+can use what a standard one can.
 
 ## Crowd gate
 
@@ -150,18 +153,24 @@ PR that causes it; and V3-bundle in the release gate. A PR that changes only the
 `tools/test-harness/e2e-controls/controls.mjs` opens every moved world's page (`/w/<slug>/` whose config carries
 `v2Stream`) in headless Chromium and clicks each main header control. Time: the header's one time control is the pill
 (it must read "Live", with no other time control beside it); every time control is pressed in the panel it opens: Pause
-(the pill reads "Recorded · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
+(the pill reads "Earlier · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
 on the same page, never "could not be loaded"), Back again, From the start, Link to this moment (the button says
 "Copied"; the link opened in a new tab must show that moment) and Return to live (the pill reads "Live"). Then the
 Broadcast menu, the sound switch, Explore, its places, following a Soul from
 Explore (a world whose Explore lists no Soul passes that step with "no Soul listed in Explore: nothing to follow"),
 New Soul (the dialog opens; nothing is submitted) and Sign in (a sign-in form must appear). A world fails on a
-failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is the
-only exception and is empty. A world still for days has no history index for those days, and the page's walk asks for each on its way back to
+failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is
+empty. Two kinds of 404 pass. One is a file of the world's own (`/w/<slug>/v2/uploads/1220…`) that its creator took away:
+a moment of the past still asks for it. The world as it is now is asked who names the file, on a page of its own opened
+live, 170 s at most in all. Nobody names it: a note. Somebody does, or nobody could be asked: the step fails
+(`settleUploads`). The other 404 that passes: a world still for days has no history index for those days, and the page's walk asks for each on its way back to
 the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when the page found an index on the nearest
 day it read below it with every day between read, the day is not after the world's own today, and the world had no
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
-events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
+events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`).
+A moment of the past that comes only after the old limit (25 s, 45 s in the link's tab), while the page
+said it was loading, passes with a note too. Notes are in the log, in `summary.json` (`notes`) and in the run's warnings.
+A world whose `load` step fails has nothing to click: its remaining steps are not run and
 are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
 context (`webglcontextlost` on a connected canvas) that the page did not release itself (a page's own
 `WEBGL_lose_context.loseContext()`, as when the arrival light ends, is not a loss; #7106) fails its world with one line, "the GPU runner lost the WebGL
@@ -332,8 +341,8 @@ full run also builds a bay five times and the shade once through real clients (j
 `tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
 `look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
 six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. It also runs one local
-world with ten Souls for thirty minutes and fails when a process's memory keeps climbing, naming it (job `memory-flat`,
-`tools/bench/memory-flat/run.mjs`, #8111). The daily run on
+world with ten Souls for 75 minutes and fails when a process's memory keeps climbing, naming it, or when the world's
+history archive was not running all through (job `memory-flat`, `tools/bench/memory-flat/run.mjs`, #8111, #9795). The daily run on
 main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
 the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
 (#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
@@ -533,10 +542,13 @@ gh workflow run away-native.yml --ref main -f idle_minutes=60
 
 `node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
 that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
-restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use, proportional set size
-with swapped pages for the others. The table gives each process at minute 20 and at the end, and its slope: the
-least-squares line of the 5-minute medians. A process passes under 5 MB an hour and within 10 % of minute 20. `slope.mjs
-<folder>` makes the table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
+restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use less its archive's open
+object (kept until it makes 64 MiB, then written), proportional set size with swapped pages for the others. The table
+gives each process at minute 20 and at the end, and its slope: the least-squares line of the 5-minute medians; the
+world with that object too, not judged. A process passes under 5 MB an hour and within 10 % of minute 20. A run whose
+archive is not `current` from its first minutes on fails, for a world without an archiver is about 220 MB smaller, and
+so does one whose open object passes 64 MiB, for a buffer past its limit is a leak. `slope.mjs <folder>` makes the
+table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
 file has the machine's load beside every reading.
 
 `--snapshots <minute>,<minute>` keeps heap snapshots, and `heap.mjs <snapshot>` names their largest holders. A run that is
@@ -591,6 +603,12 @@ the document and every file the build holds come from the local build, through t
 world's config and clock are taken from the page the site sent; the stream, the replica and the models come from the
 real servers, as for any visitor. There is no local world, server or port. Each page is a fresh browser context with no
 stored state, so nobody is signed in. `--dist-before` compares two builds.
+
+**One moment, many runs.** `--keep <dir>` saves what the page loads (its document, the world's state, kinds, models) into a
+folder while a run goes on as usual; `--kept <dir>` answers later runs from there. Every clock of the page and its workers
+then stands at the moment that was kept, so each run shows the same world, on any machine, and the live world is visited
+once. Model files that the folder lacks still come from their real address; anything else it lacks is answered "not
+there" and named. Nothing is sent and no socket is opened. It works with `--dist` as well as with the page as released.
 
 **One page, both sides.** Where the page can flip the look (`window.__soulsLookNext`), both frames and all timings come
 from one page load, off and on in turn. `--reload` loads a page for each side: slower, and the only way to see what the
@@ -650,7 +668,11 @@ into a checkout's `v2/target` (`release/`, `wasm-load/pkg/`), where every tool l
 change `v2/` builds nothing; one that does builds once, through `sccache` (one cache, `.local/sccache`, 20 GB; without
 sccache it says so and builds plainly), and shares the result. Cargo judges a source file by its time alone, so before
 it compiles, engine-build gives the time now to every file whose content differs from what the build folder was last
-compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). Run `node v2/tools/dev/engine-build.mjs` alone to
+compiled from (`engine-build.compiled`): a file put back with an old time is still built (#7626). `run.sh` first looks for a published kit
+of the same version and puts its programs into that folder (`v2/tools/dev/ready.mjs`,
+[a first copy without a build](development.md#a-first-copy-without-a-build)); the kit's WASM package lacks the `vectors`
+exports. `v2/tools/ci.sh` builds its own; `v2/tools/encoding-vectors/run.mjs`, `v2/tools/bench/replica-equal` and
+`v2/tools/import-body/refresh-metadata.mjs`, run by hand, stop with an error without them and need a build. Run `node v2/tools/dev/engine-build.mjs` alone to
 fetch a checkout's build for a tool that does not start a world (a bench). V2_BIN and V2_REPLICA_PKG still name
 other builds; in CI (`CI` set) nothing is shared and the builds are as before.
 

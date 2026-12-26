@@ -1,7 +1,7 @@
 //! The session check (W1): the provider's session token is a JWT signed with RS256, checked here against the
 //! provider's public keys (`<issuer>/.well-known/jwks.json`). The keys are fetched when a token names a key id this
-//! program has not seen, at most once a minute, and kept; so a request makes no call to the provider, and the fetches
-//! are one per key change. The checks are today's (`apps/server/src/auth.ts`): RS256 only, whatever the token's header
+//! program has not seen, at most once a minute (ten seconds after a fetch that failed), and kept; so a request makes no
+//! call to the provider, and the fetches are one per key change. The checks are today's (`apps/server/src/auth.ts`): RS256 only, whatever the token's header
 //! says; the exact issuer; `exp`, `nbf`, `iat`, `sub`, `sid` and `azp` present; `azp` on the allowed list.
 
 use super::from_b64url;
@@ -12,6 +12,11 @@ use std::sync::Mutex;
 
 /// An unknown key id makes a fetch at most this often (seconds).
 pub const REFETCH_AFTER_S: u64 = 60;
+/// And this long after a fetch that failed: a short fault of the provider's keeps nobody out for a minute.
+pub const RETRY_AFTER_S: u64 = 10;
+/// How long the provider has to give its keys (#9787): every sign-in with a key not seen yet waits for it, and a gateway
+/// waits 5 s for the directory's word.
+const KEYS_WITHIN: std::time::Duration = std::time::Duration::from_secs(4);
 /// Clock difference allowed on `exp` and `nbf` (seconds).
 pub const LEEWAY_S: u64 = 5;
 
@@ -35,6 +40,9 @@ pub struct Jwks {
 impl KeySource for Jwks {
     fn fetch(&self) -> Result<BTreeMap<String, PublicKey>, String> {
         let text = ureq::get(&self.url)
+            .config()
+            .timeout_global(Some(KEYS_WITHIN))
+            .build()
             .call()
             .map_err(|e| format!("the provider's keys: {e}"))?
             .body_mut()
@@ -89,7 +97,8 @@ pub enum Refused {
     Algorithm,
     /// No key with the token's key id, after the one fetch a minute allows.
     UnknownKey,
-    /// The keys could not be fetched.
+    /// The keys could not be fetched, now or within the last [`RETRY_AFTER_S`]. It says nothing about the token
+    /// ([`status_of`]).
     KeysUnavailable,
     Signature,
     Issuer,
@@ -118,9 +127,35 @@ impl Refused {
     }
 }
 
+/// The status of a refusal `name` that is a fault on the directory's side, which the caller may ask again as it is
+/// (#9850): 503 when what the directory needs did not answer (the provider's keys, the world store), 500 when its own
+/// store or files failed. None for a refusal of what was asked.
+pub fn fault(name: &str) -> Option<u16> {
+    match name {
+        "keys-unavailable"
+        | "store-unreachable"
+        | "store-error"
+        | "contended"
+        | "world-authority-unavailable" => Some(503),
+        "store" | "tokens-file" | "souls-file" => Some(500),
+        _ => None,
+    }
+}
+
+/// What a person is told of a [`fault`].
+pub const FAULT_SAID: &str =
+    "The directory could not check this just now. Try again in a few seconds.";
+
+/// The status a refused sign-in is answered with, by its name (#9787): a [`fault`]'s own, else 401.
+pub fn status_of(name: &str) -> u16 {
+    fault(name).unwrap_or(401)
+}
+
 struct Cache {
     keys: BTreeMap<String, PublicKey>,
     fetched_at: Option<u64>,
+    /// Whether that fetch failed.
+    failed: bool,
     fetches: u64,
 }
 
@@ -130,6 +165,8 @@ pub struct Verifier {
     parties: Vec<String>,
     source: Box<dyn KeySource>,
     cache: Mutex<Cache>,
+    /// Held while the provider is asked, so it is asked once at a time; a kept key never waits for it.
+    asking: Mutex<()>,
 }
 
 impl Verifier {
@@ -141,8 +178,10 @@ impl Verifier {
             cache: Mutex::new(Cache {
                 keys: BTreeMap::new(),
                 fetched_at: None,
+                failed: false,
                 fetches: 0,
             }),
+            asking: Mutex::new(()),
         }
     }
 
@@ -212,20 +251,37 @@ impl Verifier {
         })
     }
 
-    /// The key `kid`, from the cache, or from one fetch when it is unknown and the last fetch is a minute old.
+    /// The key `kid`, from the cache, or from one fetch when it is unknown and the last fetch is old enough.
     fn key(&self, kid: &str, now: u64) -> Result<PublicKey, Refused> {
-        let mut c = self.cache.lock().expect("the key cache");
+        let cache = || self.cache.lock().expect("the key cache");
+        if let Some(k) = cache().keys.get(kid) {
+            return Ok(k.clone());
+        }
+        let _one = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = cache();
+        // Whoever was asking may have brought it.
         if let Some(k) = c.keys.get(kid) {
             return Ok(k.clone());
         }
-        if c.fetched_at
-            .is_some_and(|t| now < t.saturating_add(REFETCH_AFTER_S))
-        {
-            return Err(Refused::UnknownKey);
+        let after = if c.failed {
+            RETRY_AFTER_S
+        } else {
+            REFETCH_AFTER_S
+        };
+        if c.fetched_at.is_some_and(|t| now < t.saturating_add(after)) {
+            return Err(if c.failed {
+                Refused::KeysUnavailable
+            } else {
+                Refused::UnknownKey
+            });
         }
         c.fetched_at = Some(now);
         c.fetches += 1;
-        c.keys = self.source.fetch().map_err(|_| Refused::KeysUnavailable)?;
+        drop(c);
+        let got = self.source.fetch();
+        let mut c = cache();
+        c.failed = got.is_err();
+        c.keys = got.map_err(|_| Refused::KeysUnavailable)?;
         c.keys.get(kid).cloned().ok_or(Refused::UnknownKey)
     }
 }

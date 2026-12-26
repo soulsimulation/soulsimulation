@@ -17,8 +17,8 @@
 mod common;
 
 use common::yard::{
-    Thing, Way, anew, change, crossings, edit, loft, moved, part_of, reached, read, read_in, right,
-    standing, told, ways, yard,
+    POST_A, POST_UP, Thing, Way, anew, change, crossings, edit, house_and_roof, loft, moved,
+    part_of, reached, read, read_in, right, standing, told, ways, yard,
 };
 use import_eden::F_SOLIDS;
 use replica::effects::Change;
@@ -27,7 +27,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::ground::scene::{solids_for_entry, solids_under};
-use sim::links::last_way::kept_ways;
+use sim::links::last_way::{UNHELD, kept_ways, own_ways};
 use sim::links::{Building, Kind, Link, swept};
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
@@ -253,7 +253,9 @@ impl Site {
         let tree = &self.town.tree;
         let on = tree.handle(self.town.ground).unwrap();
         let boxes = solids_under(tree, tree.handle(self.nodes[part]).unwrap(), on).unwrap();
-        swept::worst(line, &boxes, reach * 1000).map(|d| d / 1000)
+        let way = swept::in_the_way(line, &boxes, reach * 1000);
+        let deep = |s: usize| swept::depth(line, &boxes[s], reach * 1000) / 1000;
+        way.iter().map(|m| deep(m.solid)).max()
     }
 }
 
@@ -310,6 +312,65 @@ fn the_step_onto_the_deck_leads_through_the_ladders_own_frame() {
         // Up the rungs there is room: 349 mm from them to the frame's middle panel.
         assert_eq!(site.depth(of, &line[..2], 340), None);
     }
+}
+
+/// Nothing holds a crossing against its own thing's boxes where the thing has no floor to stand on, nor on the piece
+/// that joins a flight to another thing's floor: each that leads through them there is listed by name (#9127), so what
+/// the check lets by is known. A bay's two outer ladders; and, on no rack, a flight that stands alone and lands on a loft
+/// beside it, with a post of its own beside its line, and a house's flight onto the roof next door.
+#[test]
+fn a_crossing_through_its_own_thing_that_nothing_holds_it_against_is_listed() {
+    let site = Site::built(BAY.1);
+    let tree = &site.town.tree;
+    let (_, bs) = read_in(tree, site.town.ground, Size::Standard, true);
+    let listed = own_ways(tree, &bs).unwrap();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    for w in &listed {
+        assert_eq!((w.kind, w.reaches / 1000), (Kind::Ladder, THROUGH[1]));
+        let of = site.nodes.iter().find(|(_, n)| **n == w.thing).unwrap().0;
+        assert!(of.starts_with("frame_"), "{of}");
+        assert!(w.to_string().starts_with(UNHELD), "{w}");
+    }
+
+    let mut floor = loft();
+    let flight = Thing {
+        name: "flight",
+        ways: std::mem::take(&mut floor.ways),
+        solids: vec![POST_A],
+        ..Thing::default()
+    };
+    let through = |things: &[Thing]| {
+        let im = yard(things);
+        let (_, bs) = read(&im, Size::Standard, true);
+        let open = bs.iter().flat_map(|b| &b.links);
+        let open = open.filter(|l| told(l) == "open").count();
+        let listed = own_ways(&im.tree, &bs).unwrap();
+        (open, listed.iter().map(|w| w.reaches).collect::<Vec<_>>())
+    };
+    // The post's near face is 278 mm from the line, 2 mm inside a standard body.
+    assert_eq!(through(&[floor.clone(), flight.clone()]), (1, vec![2_000]));
+    let clear = Thing {
+        solids: Vec::new(),
+        ..flight
+    };
+    assert_eq!(through(&[floor, clear]), (1, vec![]));
+    // The loft's own flight past the same post is held against it: kept as its last way, and not listed twice.
+    let own = Thing {
+        solids: vec![POST_A],
+        ..loft()
+    };
+    assert_eq!(through(&[own]), (0, vec![]));
+
+    // A house with a floor, whose flight goes on from its top, 4 m along, to the roof beside it: 341 mm on, where that
+    // floor's patch begins (the body's 280, the margin's 60 and the cut's 1). A post of the house's own 109 mm past
+    // there, 171 mm inside the body, is on no line the house is held against.
+    let [mut house, roof] = house_and_roof();
+    house.solids = vec!["[4500, 0, 50, 50, 0, 6000, 8000]"];
+    let past = through(&[house.clone(), roof.clone()]);
+    assert_eq!(past, (2, vec![171_000]));
+    // One beside the flight itself is: the flight is kept as the roof's last way, and not listed here too.
+    house.solids = vec![POST_UP];
+    assert_eq!(through(&[house, roof]), (1, vec![]));
 }
 
 #[test]
@@ -428,16 +489,16 @@ fn a_ladder_300_mm_from_a_wall_up_to_a_19_mm_loft_floor_is_offered() {
     for size in [Size::Small, Size::Standard, Size::Medium, Size::Large] {
         assert_eq!(ways(&[loft_and_wall(UNDER)], size)["ladder"], "open");
     }
-    // At its back a standard body, 280 mm, has 20 mm to spare, and is 40 mm short of its 60 mm of clearance. The
-    // loft's only way, the ladder stays offered; beside another it is refused.
+    // At its back a standard body, 280 mm, has 20 mm to spare: the 60 mm it keeps from things where it stands and
+    // turns are not asked of it on the ladder (#9127). A medium one, 390 mm, reaches 90 mm into the wall: the loft's
+    // only way, the ladder stays offered to it; beside another it is refused.
     let mut t = loft_and_wall(BEHIND);
-    let (_, bs) = read(&yard(std::slice::from_ref(&t)), Size::Standard, true);
+    for size in [Size::Small, Size::Standard] {
+        assert_eq!(ways(std::slice::from_ref(&t), size)["ladder"], "open");
+    }
+    let (_, bs) = read(&yard(std::slice::from_ref(&t)), Size::Medium, true);
     let kept = kept_ways(&bs);
-    assert_eq!(kept.iter().map(|w| w.reaches).collect::<Vec<_>>(), [40_000]);
-    assert_eq!(
-        ways(std::slice::from_ref(&t), Size::Small)["ladder"],
-        "open"
-    );
+    assert_eq!(kept.iter().map(|w| w.reaches).collect::<Vec<_>>(), [90_000]);
     t.ways.push(right());
-    assert_eq!(ways(&[t], Size::Standard)["ladder"], "link-no-room");
+    assert_eq!(ways(&[t], Size::Medium)["ladder"], "link-no-room");
 }

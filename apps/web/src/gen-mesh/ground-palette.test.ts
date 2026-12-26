@@ -11,7 +11,7 @@ test('the horizon ring is near the world\'s ground colour; grass, none or an unk
 });
 
 test('#8148: every palette of the one list the engine checks has its own ground colour', () => {
-  assert.deepEqual([...GROUND_PALETTES], ['grass', 'desert', 'dust', 'sand', 'snow', 'rock', 'garden', 'playa', 'meadow']);
+  assert.deepEqual([...GROUND_PALETTES], ['grass', 'desert', 'dust', 'sand', 'snow', 'rock', 'garden', 'playa', 'meadow', 'clay']);
   const bases = GROUND_PALETTES.map(groundBaseFor);
   assert.equal(new Set(bases).size, GROUND_PALETTES.length, bases.join(' '));
 });

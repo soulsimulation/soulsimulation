@@ -344,6 +344,34 @@ pub fn not_held_by_another(c: &Controller, at: Option<Frame>, body: Id, thing: I
     }
 }
 
+/// What is on its way into a hand: a thing, or one of a kind that the act makes there.
+#[derive(Clone, Copy, Debug)]
+pub enum Going<'a> {
+    Thing(Id),
+    Kind(&'a str),
+}
+
+/// `moves_by` when `thing`, on its way into a hand, is one no hand carries: `how` it moves instead, as its kind's entry
+/// says it, if it says so. Every form that puts a thing into a hand is asked it, unless it needs that thing to move by
+/// push, as a push does: pushing is holding too.
+pub fn not_pushed(thing: Id, how: Option<String>) -> R<()> {
+    let Some(how) = how else {
+        return Ok(());
+    };
+    let next = match how.as_str() {
+        "pushed_by_one" | "wheeled" => "push it",
+        "two_souls" => "ask another Soul to carry it with you",
+        _ => "leave it where it is",
+    };
+    refuse(
+        "moves_by",
+        format!(
+            "{} is not carried in the hand (it moves by {how}); next: {next}",
+            show(thing)
+        ),
+    )
+}
+
 /// `mv` steered to `hands`: its claims of any one manipulator name these hands, in order, and a hand left over is
 /// added as a claim by name (a two-handed take holds both). Other claims are kept.
 pub fn steer(mv: &Move, hands: &[Name]) -> Move {
@@ -358,6 +386,12 @@ pub fn steer(mv: &Move, hands: &[Name]) -> Move {
     }
     out.claims.extend(left.cloned().map(Want::Named));
     out
+}
+
+/// `mv` made with `hand` ([`steer`]), when it claims one manipulator and leaves open which; none for any other.
+pub fn one_hand(mv: &Move, hand: Name) -> Option<Move> {
+    let open = |w: &&Want| **w == Want::One(Class::Manipulator);
+    (mv.claims.iter().filter(open).count() == 1).then(|| steer(mv, &[hand]))
 }
 
 /// The pose a thing arrives at in `to`: the frame's origin, held by the slot, or standing on the parent with none.

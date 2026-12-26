@@ -232,3 +232,24 @@ test('first-day 27 Nov: a message the directory let lapse unread while the agent
   assert.match(html, /waited until 14:17 and was not read: send it again\./);
   assert.doesNotMatch(html, /Not picked up yet/);
 });
+
+test('#9885: after a break in the connection the card says it does not know whether the message was read, and never "not read: send it again"', () => {
+  const at = new Date(2026, 10, 27, 14, 2).getTime(), min = 60_000;
+  const link = (state, reason) => ({state, reason, since: null, holder: null});
+  const box = (now, latest = {}, more = {}) => render(h(AgentMessageBoxView, {...props, kind: 'soul', name: 'Juniper', now,
+    inbox: {connected: true, lastSeenAt: null, queued: 0, latest: {id: 'm', text: 'wave', state: 'sent', sentAt: at, missed: true, ...latest}, link: link('connected', 'listening'), waitsMs: 15 * min, ...more}}));
+  const wrong = /Not picked up|Expired|not read|not answered|no answer yet|Waiting|Thinking|check your messages/;
+  const unread = box(at + 14 * min);
+  assert.match(unread, /data-not-known="1"/); assert.match(unread, />Sent</);
+  assert.match(unread, /can&#x27;t tell whether your agent read it\. If not, it waits until 14:17\./); assert.doesNotMatch(unread, wrong);
+  for (const l of [link('connected', 'listening'), link('connected', 'asleep'), link('disconnected', 'stopped-listening')]) {
+    const late = box(at + 16 * min, {}, {link: l});
+    assert.match(late, /can&#x27;t tell whether your agent read it\. See what your Soul did before you send it again\./); assert.doesNotMatch(late, wrong);
+  }
+  const read = {state: 'delivered', readAt: at + min};
+  assert.match(box(at + 5 * min, read), />Read 14:03</); assert.match(box(at + 5 * min, read), /can&#x27;t tell whether it answered\.</); assert.doesNotMatch(box(at + 5 * min, read), wrong);
+  assert.match(box(at + 16 * min, read), /can&#x27;t tell whether it answered\. See what your Soul did/); assert.doesNotMatch(box(at + 16 * min, read), wrong);
+  // the world down: the outage's line alone; an answered message: its answer alone
+  assert.doesNotMatch(box(at + min, {}, {unavailable: true, link: undefined}), /data-not-known/);
+  assert.doesNotMatch(box(at + min, {state: 'acknowledged', result: 'arrived', outcome: 'done', missed: undefined}), /data-not-known/);
+});

@@ -1,0 +1,52 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-24 (#4932). core-open-car@1 is drawn in 7 pieces where its class has 4: the body, its glass and its lamps are three materials, and each of the four wheels turns by itself, so it is its own draw. The four wheels and one body alone would be 5. While it is being built (condition construction) the scaffold that every kind shows then (scaffold in apps/web/src/gen-mesh/vocab-look.ts) adds 10 draws and one material. The geometry stays within its triangle budget at every point. No budget or sample was relaxed.",
+  "findings": [
+    {
+      "def": "core-open-car@1",
+      "hash": "d9a90e5262b73dc796cc8f50574039c4271eba56eee8f51b50f34cdf01d1acd3",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "7 > 4",
+      "fields": [
+        "defaults",
+        "params.sx.min",
+        "params.sx.max",
+        "params.sy.min",
+        "params.sy.max",
+        "params.sz.min",
+        "params.sz.max",
+        "params.vary.min",
+        "params.vary.max",
+        "params.condition=new",
+        "params.condition=worn",
+        "params.condition=damaged",
+        "size.scale.min",
+        "size.scale.max",
+        "random[1]"
+      ]
+    },
+    {
+      "def": "core-open-car@1",
+      "hash": "d9a90e5262b73dc796cc8f50574039c4271eba56eee8f51b50f34cdf01d1acd3",
+      "stage": "gallery-budget",
+      "code": "draws",
+      "detail": "17 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    },
+    {
+      "def": "core-open-car@1",
+      "hash": "d9a90e5262b73dc796cc8f50574039c4271eba56eee8f51b50f34cdf01d1acd3",
+      "stage": "gallery-budget",
+      "code": "materials",
+      "detail": "5 > 4",
+      "fields": [
+        "params.condition=construction",
+        "random[0]"
+      ]
+    }
+  ]
+}

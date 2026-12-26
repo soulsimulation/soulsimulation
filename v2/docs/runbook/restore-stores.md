@@ -25,13 +25,18 @@ Each has one owning program; the list says how each is copied.
 The log and its checkpoints are listed too, as `o3`: O3 ships them. A task that adds a store adds a line;
 `cargo test -p backup` makes a data folder with every program's own open calls and fails on any file no line covers.
 
-**The copy.** SQLite's online backup, never a file copy. A folder is listed before and after its files are read,
-and read again when it changed meanwhile; one that cannot be read is a failure of that store, never an empty folder, and
-nothing is sent. Each copy is sealed (AES-256-GCM, the object's key bound
-in) under a key derived from the recovery passphrase, and put at `store/<name>` (a world's at
-`store/worlds/<world>/<name>`) in the world's bucket, beside O3's `part/` pieces. The bucket holds the newest copy of
-each store. The shape is today's offsite target's: an S3-compatible bucket and its key pair
-(`BACKUP_OFFSITE_URL`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET`; W8's S3 client reads them as `DIRECTORY_STORE_*`).
+**The copy.** SQLite's online backup, never a file copy. A folder is listed before and after its files are read, and
+read again when it changed meanwhile; one that cannot be read is a failure of that store, never an empty folder, and
+nothing is sent. Each copy is sealed (AES-256-GCM, the object's key bound in) under a key derived from the recovery
+passphrase, and put at `store/<name>` (a world's at `store/worlds/<world>/<name>`) in the world's bucket, beside O3's
+`part/` pieces. The bucket holds the newest copy of each store. Of a world's support it also keeps every one the world
+has had, at `store/worlds/<world>/supports/<epoch>-<record>-<hash>`: the epoch of the claim that shipped it, how many
+records the world's log had when it came into force, and the hash of the copy (under `supports/g/<label>/` for a world
+with a store generation of its own). Each is written once, when it changed, and nothing takes one away. One weighs 2.4
+MB for an empty world and 14.5 MB for one as large as Eden (12.6 MB of it `facts.courses`, which is new with each
+build), and a world makes one at its first start under each release. A world with no store ships only its newest. The
+shape is today's offsite target's: an S3-compatible bucket and its key pair (`BACKUP_OFFSITE_URL`, `BACKUP_S3_KEY_ID`,
+`BACKUP_S3_SECRET`; W8's S3 client reads them as `DIRECTORY_STORE_*`).
 
 **The recovery key** is a passphrase kept off the machine: the maintainer's password manager and the repository
 secret `BACKUP_RECOVERY_PASSWORD`, as today's ([operations.md](../../../docs/operations.md#off-site-copy)). A
@@ -92,7 +97,7 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
   |---|---|---|
   | `missing <world>: not in the bucket` | support, facts or `world.json` is not there, or the `generation` of a world whose log lies under a label (one reseeded since #4954) | run it without `--check` |
   | `missing <world>: there but does not fit` | the bucket has another copy, or one that does not open | a running world ships its own within minutes; else see the next points |
-  | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; a world from before `boot` gets one at its next start |
+  | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; with no `boot` in it, it is damaged or was made without one (with Souls in its seed, or before worlds kept one), and no start writes one |
   | `missing <world>: could not be judged` | a fault of this one world | the line names it |
   | `log-missing <world>: <why>` | the three are there, but the store holds no record of the world, a log that does not read, or one that ends before the folder's (a stop up to and including 0.197 ships no last piece, and neither does a kill: up to the last ten seconds are then in the folder alone) | start the world with its store and let it ship (`shipping` in its `health.json`) |
   | `fits <world>` | the three and the log are there, to the end of the folder's: it comes back without this machine | |
@@ -101,6 +106,11 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
 - The exit is 0 when every world fits, 1 when some are missing or lack their log, 3 when it could not ask (one `unread`
   world is enough, and so is a passphrase that opens nothing) or refused, 2 for wrong use. Worlds that the world list
   places on another machine are not looked at; the last line counts them.
+- Who holds a world's claim is told by the token in its folder (`claim`), which each start with a store writes. 0.197 and
+  before claim and do not write it. So a world that last ran on one of those, after a later build, has an old token when
+  it sleeps: the line says that another holds its claim, and only the bucket's copy is judged, in a release too. Its next
+  start on a later build mends that. A folder with no such file (restored, or only ever run by those) goes by its row in
+  the world list.
 - `fits` says nothing of the Souls' words or the gateway's uploads: a world ships those itself when it runs.
 - The log is looked at from the world's newest checkpoint on, each piece read, as a restore reads it. The checkpoint
   itself is only seen to be there. Only a restore into an empty folder shows that a world comes back.
@@ -108,9 +118,19 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
   that does not run and whose folder is whole. The older copy is put aside in the bucket first, and a line says where:
   `replaced <world>: support, ... is kept at aside/support-ship/<hash>/<key>`. It is not replaced when it has a file
   the folder lacks and `boot` does not name (`library`, `hatches`, `births.json`, `stock.json`, `header.kinds`,
-  `world.kinds`): the folder may have lost it, and the line names it. Damage inside such a file is not found.
+  `world.kinds`): the folder may have lost it, and the line names it. The list of the kinds it holds (`entries.held`)
+  comes and goes with releases and is no such file. Damage inside such a file is not found.
+- A world made from a template whose entries a release changed (#10234) is whole only with `entries.made/`, which is part of
+  its support. A copy without it, from a tool of before that, does not fit (`a file boot names differs`): a restore takes
+  the newest copy that fits, with the entries the world was made with, or refuses, and leaves nothing. A copy a build from
+  before that ships after a rollback lacks `entries.made/left/`, what the release had put in. A world restored from it
+  is whole, but a kind whose things still hold a value of that release's is held at the next one
+  (`entries.state-number-held`): it stays on the world's entry.
 - To bring an older copy back, copy the object `aside/support-ship/<hash>/<key>` over `<key>` in the bucket, as it is:
   it is sealed for that key. The world must not run, for a running one ships its folder's again.
+- Each line and the last one say how many supports the bucket keeps beside the newest, and how large they are: `its
+  supports kept: <n>, <bytes> bytes`. It is a count and judges nothing: `not counted` when the bucket does not let them be
+  read, and always with `--in-release`, which does not ask. This command writes none of those; a world does, at its start.
 - `--in-release` does not look at the logs. A world whose three copies fit is `support-fits` there, never `fits`.
 - It writes only where nothing lies, deletes nothing, and stops, starts and locks no world. It can be run again after it
   was stopped halfway, and beside another run. It refuses while a release runs, and stops before it writes when more
@@ -123,7 +143,8 @@ Check: `node --test tools/ops/support-ship.test.mjs`, from `v2/` after the build
 ## The programs ship their own stores (O20b, #3523)
 
 `worldd serve` keeps its words in `<world folder>/log.text/` and ships them, keyed by the world's lineage as O12's
-restore reads them. directoryd ships the stores it was started with (`--store`, `--pairing`, `--gateway-tokens`, at
+restore reads them. How the directory's copies stand is in `backup.json` beside its account store, for the watcher
+([alerts.md](alerts.md), #9853). directoryd ships the stores it was started with (`--store`, `--pairing`, `--gateway-tokens`, at
 whatever paths they are given) and hands over the account store's copy itself. Each runs the shipper on a thread of
 its own, once a second, never on the tick. The list, the seal and the shipper live in `directoryd::backup`; the
 restore stays in `v2/tools/ops/backup/`.
@@ -144,6 +165,48 @@ holds no other store up, and is tried again after 1 s, then less and less often,
 through; `backup: shipping again: <store> (<n> s behind)` then follows. Up to and including 0.197 a copy that failed once
 was not tried again until its file changed or the program restarted, though the log said it was.
 
+A damaged file of a world's words or of its removal list is never saved over a whole copy. The shipper reads each of
+them through once it has changed. A damaged place is mended from the copy saved before, in what is saved and in the file
+on the disk, and `backup: text: 1 damaged place(s) in its file on the disk` says so. Words that no copy holds are
+missing from what is saved. `backup: not shipped, ...: text-corrupt` means that nothing is saved until the file is
+mended: the removal list is damaged where the saved copy does not mend it, or the saved copy is damaged too. Keep both,
+and put a whole one in its place while the world is stopped.
+
+A world starts on damaged files (#9986; up to and including 0.197 it refused with `text-corrupt`). A damaged sentence is
+lost by itself, and is read as an unknown one. Its bytes stay in `log.text/text.damaged-<byte>`, on this machine only,
+and go when it is erased or its author's words are. A damaged entry of the removal list may have hidden any word, so
+every word said before is held back, not deleted; the entry's bytes stay in `log.text/removed.damaged-<byte>`. The world
+says `worldd: kept words: <n> lost …, <n> held back …`, and `health.json` has it as `kept_words`. When the saved copy has
+what is missing, the next save puts it back and shows again what was held back: both numbers fall to 0 and nothing is to
+be done. A sentence that no copy has stays `lost`, and nobody can do anything about it. When words stay held back, the
+copy does not have the entry: put a whole `log.text/removed` from an older copy in place while the world is stopped, or
+leave the words hidden. Whatever was hidden after that older copy was taken is shown again from the start until the
+first save puts it back: to be sure, hide it again with `worldd remove-words` before the world starts. `damaged` counts
+the places found damaged under the running world that its saved copy does not mend: start the world again, and it goes
+on as above.
+
+A file of them that ends too early, but where a record does, reads as a whole one. So the first time after a start the
+world compares it with the copy saved last before it saves anything: what only the copy has is put back at the end of
+the file, `backup: not shipped, …: text-short: <n> record(s) were missing` says so, and a second later everything is
+saved. Until then such a sentence is read as an unknown one. A removal of all that somebody said does not find it either:
+ask for that removal again after a `text-short` line. `text-waits` means that the words wait for the removal list, which
+is compared first; the line about `removals` says why that did not go through. A world at its first start compares
+nothing: the copy there can be that of a world that had its name before.
+
+`backup-sealed` in such a line means that the saved copy does not open. As it cannot be compared, nothing of that store is
+saved, also when its files on the disk are whole. See first that the file `SOULS_BACKUP_KEY_FILE` names holds the
+passphrase that the copies were made with; the world reads that file at its start, so restart it after correcting it. If
+the lines name both stores, suspect the passphrase; if only one, that object. If the passphrase is right, the copy is
+damaged: move that object (`store/worlds/<world>/text`, or `removals`) to `aside/store/worlds/<world>/` in the bucket.
+The next look, at most a minute later, saves the files as they are. Delete the object put aside once that save has gone
+through and nobody needs it to look into the damage: words that are erased later are still in it.
+
+Before going back to 0.197 or older after such a start, wait until a save has gone through (`lost` and `held_back` are
+0, or stay as they are after `backup: text: … damaged place(s)`): the older build does not mend, and saves the file as
+it stands over the whole copy. It also goes on hiding whatever was held back, even once the list is mended, for those
+entries stay in the list: nothing is lost by that, and this build shows them again. Do not show one of them there while
+words are held back: that build shows it for good.
+
 A world with a store (`--store`, `WORLDD_STORE` or `DIRECTORY_STORE_URL`) writes its backup only while it holds the
 world's claim there: before each write it reads the world's record. `claim-taken` in that line means that another
 process has claimed the world since, and this one writes nothing more. `claim-unread` means that the store does not
@@ -151,8 +214,14 @@ answer: the backup waits for it, the list of erased words too. A world with a bu
 all the same, and says `backup: WARNING: this world has no store` at its start; a directory whose store is set by
 `DIRECTORY_STORE_ENDPOINT` alone gives its worlds none, so set `DIRECTORY_STORE_URL`. `backup` in the world's
 `health.json` says how it stands: `state` is `current`, `behind` (the bucket or a file fails), `claim-taken`,
-`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds. A claim
+`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds;
+`starting` until its first look at the stores has ended. `last_pass_s` is how long ago the last look ended: 0 to 3 is
+right, and one that grows is a thread that hangs or has panicked, whose `state` is then an old one. A claim
 that was taken shows at the world's next change of a store, for only then is it asked.
+
+`behind` for good with one store, and `backup: not shipped, ...: supports (...)` in the journal: the bucket does not let
+the world list its keys. The newest copy of every store still ships, `support` too, and a restore works from it. Only the
+older supports are not kept. Give the bucket's key the right to list.
 
 Not yet: O20's drill still runs its own stand-in machine-a. The next step is to make machine-a start `directoryd
 --test-sign-in --pairing ... --gateway-tokens ...` and `worldd serve` on a seeded world, with `SOULS_BACKUP_URL=folder:
@@ -205,7 +274,17 @@ identity's bounded port, configures the existing units, probes native and advanc
 only that world's authority row, refreshes routing and writes a new protected ready receipt. A mismatch refuses;
 existing world data is retained. Imported aliases remain explicit operator configuration.
 
-This also recovers an interrupted placement with the same request identity. A partial fork without its complete
-serving metadata is retained and named `placement-fork-incomplete`; it requires operator inspection rather than an
-automatic destructive refork. A route refresh failure leaves the protected request pending and can be retried without
-replacing its world or touching another route, including preview Eden.
+This also recovers an interrupted placement with the same request identity. Each try forks into a folder of its own,
+`creating/<request>.try-<n>`, and only a whole fork is renamed to `creating/<request>`; a cut one is kept and the next
+try forks again: eight tries at once, then one a minute. `placement-fork-incomplete` means such a pause, or a cut
+`creating/<request>` that a placed world may stand on (a ready receipt, a folder under `worlds/`, an authority row, or
+one of them unreadable), which an operator inspects. The `.try-<n>` folders can go once the world is placed. A route
+refresh failure leaves the protected request pending and can be retried without replacing its world or touching another
+route, including preview Eden.
+
+`authority.json.before`, beside `authority.json`, is the map's last whole state, renewed by each placement. When the map
+is cut, gone or emptied, the next placement takes that copy and keeps the damaged file as `authority.json.damaged`. Two
+refusals leave everything as it is, for an operator: `placement-authority-damaged`, when there is no whole copy or it
+lacks a world of this machine (a ready receipt, or a folder under `worlds/`, that it doesn't name), and
+`placement-authority-missing`, when there is neither map nor copy and other worlds are here. Write the map anew from the
+receipts in `status/`, the mirror in `directory/placement-backup/` and the imported worlds' own registration.

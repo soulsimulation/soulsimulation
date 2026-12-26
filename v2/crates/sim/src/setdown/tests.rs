@@ -7,7 +7,7 @@
 //! The bodies are stand-ins (a thing with two hand slots, a Soul's each) placed where the case needs them; walking to
 //! the spot and taking the thing up are N9's and B4's, so the things are put in the hands by B4's transfer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use import_eden::Import;
@@ -26,7 +26,8 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
 use super::{
-    Ask, Chosen, Reach, SetDown, What, World, judge, judge_on, part, plan, rest_on, root_of,
+    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_from, rest_on,
+    root_of,
 };
 use crate::edit::safety::{Known, Who};
 use crate::ground::scene::Scene;
@@ -48,6 +49,8 @@ const HOLDER: &str = "{1: \"test:holder\", 2: \"thing\", 6: {1: [\"thing\"], 2: 
 const HOPSCOTCH: &str = "{1: \"test:hopscotch\", 2: \"thing\", 7: {1: [1000, 0, 3000]}}";
 /// A carry weight, its geometry as the catalog's (`content/kinds/exercise/carry_weight.json`, #6320).
 const WEIGHT: &str = "{1: \"test:weight\", 2: \"thing\", 7: {1: [380, 280, 240]}}";
+/// A small thing one hand holds: 90 by 84 mm, 90 mm high.
+const SMALL: &str = "{1: \"test:small\", 2: \"thing\", 7: {1: [90, 90, 84]}}";
 
 fn content(path: &str) -> String {
     let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds/");
@@ -81,7 +84,7 @@ struct Eden {
     nodes: BTreeMap<String, Id>,
     ground: Id,
     holder: Name,
-    /// The test kinds' full names: the holder, the hopscotch, the tent, the weight.
+    /// The test kinds' full names: the holder, the hopscotch, the tent, the weight, the small thing.
     names: Vec<Name>,
     /// Today's def ref to its kind's full name.
     kinds_by_ref: BTreeMap<String, String>,
@@ -94,6 +97,14 @@ struct Eden {
     cleared_as_standard: bool,
     /// Whether a set-down is judged by its body's reach (#8798); the checks of where a thing fits are not.
     reach: bool,
+    /// Set-downs are planned as a running world plans them: no kind gives an outline.
+    live: bool,
+    /// How far the clock has got past the tick set-downs are planned at, as when the world owes ticks.
+    owed: Micros,
+    /// What its asker cannot see ([`World::unseen`]).
+    unseen: BTreeSet<Id>,
+    /// The way its asker faces, in its own pose's axes ([`Ask::ahead`]).
+    ahead: Vec3,
     spare: Vec<Id>,
     /// The tree as imported, and every part committed since.
     start: Tree,
@@ -141,15 +152,16 @@ fn eden_of(text: &str) -> Eden {
     } = import_eden::load(text).expect("Eden loads");
     let [w, h, d] = bounds("containers/tent.json");
     let tent = format!("{{1: \"test:tent\", 2: \"thing\", 7: {{1: [{w}, {h}, {d}]}}}}");
-    let texts = [HOLDER, HOPSCOTCH, tent.as_str(), WEIGHT];
+    let texts = [HOLDER, HOPSCOTCH, tent.as_str(), WEIGHT, SMALL];
     let mut kinds = Kinds::default();
     let names = kinds.load(&[
         ("holder", HOLDER),
         ("hopscotch", HOPSCOTCH),
         ("tent", &tent),
         ("weight", WEIGHT),
+        ("small", SMALL),
     ]);
-    assert_eq!(names.len(), 4, "{:?}", kinds.refused());
+    assert_eq!(names.len(), 5, "{:?}", kinds.refused());
     rules
         .kinds
         .extend(parse_kinds(&texts.join("\n")).expect("the test kinds"));
@@ -192,6 +204,10 @@ fn eden_of(text: &str) -> Eden {
         sizes: BTreeMap::new(),
         cleared_as_standard: false,
         reach: false,
+        live: false,
+        owed: 0,
+        unseen: BTreeSet::new(),
+        ahead: super::AHEAD,
         spare,
         start,
         log: Vec::new(),
@@ -445,6 +461,20 @@ impl Eden {
         anchor: Option<Id>,
         facing: Facing,
     ) -> Result<(SetDown, Part), Refusal> {
+        self.plan_from(body, what, word, anchor, facing, 0)
+            .map(|(sd, p, _)| (sd, p))
+    }
+
+    /// [`Eden::plan`], its search going on from `from`, with where it goes on after this place.
+    fn plan_from(
+        &mut self,
+        body: Id,
+        what: What,
+        word: Word,
+        anchor: Option<Id>,
+        facing: Facing,
+        from: usize,
+    ) -> Result<(SetDown, Part, Option<usize>), Refusal> {
         let (_, at) = self.bodies();
         let soul = self.souls[&body];
         let hd = self.header();
@@ -457,23 +487,26 @@ impl Eden {
             facing,
             bodies: &at,
             reach: self.reach_of(body),
+            ahead: self.ahead,
         };
         let (kinds, by_plain) = (&self.kinds, &self.by_plain);
-        let outline = |k: &Name| outline(kinds, by_plain, k);
+        let (live, unseen) = (self.live, &self.unseen);
+        let outline = |k: &Name| (!live).then(|| outline(kinds, by_plain, k)).flatten();
         let mint = &mut self.mint;
         let rules = self.town.doors.rules.clone();
-        let at_now = self.at;
-        let sd = self.town.with_ground(|tree, g| {
+        let (at_now, clock) = (self.at, self.at + self.owed);
+        let (sd, next) = self.town.with_ground(|tree, g| {
             let mut w = World {
                 tree,
                 rules: &rules,
                 ground: g,
                 sized: None,
                 outlines: &outline,
+                unseen: &|id| unseen.contains(&id),
                 header: &hd,
                 mint,
             };
-            plan(&mut w, &ask, at_now)
+            plan_from(&mut w, &ask, at_now, clock, from).map_err(NoPlan::said)
         })?;
         let p = part(
             &hd,
@@ -483,7 +516,7 @@ impl Eden {
             Cause::World,
             sd.entries.clone(),
         )?;
-        Ok((sd, p))
+        Ok((sd, p, next))
     }
 
     /// Plans a set-down, judges it by G2's rule for the bodies as they stand, and commits it.
@@ -901,7 +934,9 @@ impl Eden {
             p,
         )
         .expect("the rebuild");
-        r.prepare_rebind_surfaces(&movers, g).map(|_| ())
+        r.prepare_rebind_surfaces(&movers, g)
+            .map(|_| ())
+            .map_err(crate::walk::town::NotPlaced::refusal)
     }
 
     /// A carry weight ([`WEIGHT`]) in `body`'s hand, with its solid box as a world gives a placed weight (field 12:
@@ -936,48 +971,42 @@ fn a_wider_holder_sets_a_weight_down_clear_of_its_own_class() {
     let probe = Minter::new(Scope([0x63; 16])).mint().unwrap();
     // The weight's narrower half (mm): its footprint reaches at least this far from its middle on every side.
     let least_half = 120;
+    // Only as it is now: since a thing set down `here` lands in front (#9535), the old order's place no longer shows the
+    // fault on this lawn; the small world's test below shows it.
     for size in [Size::Medium, Size::Large, Size::Giant] {
         let clear = (size.radius_mm() + crate::ground::MARGIN + least_half) * 1000;
-        for old in [true, false] {
-            let mut e = eden();
-            e.town.prepare_classes([size]).unwrap();
-            e.cleared_as_standard = old;
-            let when = if old { "before" } else { "after" };
-            assert!(
-                e.stand_as(probe, size, lawn).is_ok(),
-                "{size:?} stands on the lawn"
-            );
-            let holder = e.on_ground(lawn);
-            e.sizes.insert(holder, size);
-            let w = e.weight_for(holder);
-            let (sd, p) = e
-                .plan(holder, What::Held(w), Word::Here, None, Facing::AsItWas)
-                .unwrap_or_else(|r| panic!("{size:?} {when}: {}: {}", r.name, r.detail));
-            let gap = flat(sd.chosen.pose.position, lawn);
-            println!("{size:?} {when}: here, {} m from the holder", m(gap));
-            if old {
-                assert!(gap < clear, "{size:?} before: within its own clearance");
-                continue;
-            }
-            assert!(gap >= clear, "{size:?}: {} m, inside its clearance", m(gap));
-            assert!(
-                sd.walk,
-                "a weight is gone round: its set-down rebuilds the ground"
-            );
-            e.placed_again(&p)
-                .unwrap_or_else(|r| panic!("{size:?} placed again: {}: {}", r.name, r.detail));
-            let (whos, _) = e.bodies();
-            let known = Known::of(&e.town);
-            judge_on(&e.town.tree, &e.header(), &p, &whos, &known)
-                .unwrap_or_else(|r| panic!("{size:?} judged: {}: {}", r.name, r.detail));
-            drop(known);
-            e.commit(p);
-            assert_eq!(
-                e.pos(w),
-                sd.chosen.pose.position,
-                "{size:?}: the weight is down"
-            );
-        }
+        let mut e = eden();
+        e.town.prepare_classes([size]).unwrap();
+        assert!(
+            e.stand_as(probe, size, lawn).is_ok(),
+            "{size:?} stands on the lawn"
+        );
+        let holder = e.on_ground(lawn);
+        e.sizes.insert(holder, size);
+        let w = e.weight_for(holder);
+        let (sd, p) = e
+            .plan(holder, What::Held(w), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{size:?}: {}: {}", r.name, r.detail));
+        let gap = flat(sd.chosen.pose.position, lawn);
+        println!("{size:?}: here, {} m from the holder", m(gap));
+        assert!(gap >= clear, "{size:?}: {} m, inside its clearance", m(gap));
+        assert!(
+            sd.walk,
+            "a weight is gone round: its set-down rebuilds the ground"
+        );
+        e.placed_again(&p)
+            .unwrap_or_else(|r| panic!("{size:?} placed again: {}: {}", r.name, r.detail));
+        let (whos, _) = e.bodies();
+        let known = Known::of(&e.town);
+        judge_on(&e.town.tree, &e.header(), &p, &whos, &known)
+            .unwrap_or_else(|r| panic!("{size:?} judged: {}: {}", r.name, r.detail));
+        drop(known);
+        e.commit(p);
+        assert_eq!(
+            e.pos(w),
+            sd.chosen.pose.position,
+            "{size:?}: the weight is down"
+        );
     }
 }
 
@@ -1149,6 +1178,166 @@ fn two_things_made_here_on_one_tree_take_two_places() {
     }
 }
 
+/// A place passed over is not chosen again: the nearest of the others is, one after the other.
+#[test]
+fn a_place_passed_over_gives_way_to_the_next_nearest() {
+    let mut e = built();
+    let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
+    let hop = e.names[1].clone();
+    let (mut from, mut tried): (usize, Vec<(u16, u16)>) = (0, Vec::new());
+    for n in 0..20 {
+        let made = What::Make(hop.clone());
+        let (sd, _, next) = e
+            .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
+            .unwrap_or_else(|r| panic!("place {n}: {}: {}", r.name, r.detail));
+        tried.push((sd.chosen.ring, sd.chosen.k));
+        from = next.expect("on the ground the search goes on");
+    }
+    let once: BTreeSet<_> = tried.iter().collect();
+    assert_eq!(once.len(), tried.len(), "each once: {tried:?}");
+    let in_order = tried.windows(2).all(|w| w[0].0 <= w[1].0);
+    assert!(in_order, "the nearest first: {tried:?}");
+}
+
+/// Which side of a body facing `ahead` the step `off` goes to: 0 in front of it, 1 beside it, 2 behind it; none on the
+/// line between two.
+fn side(ahead: [i64; 2], off: [i64; 2]) -> Option<u8> {
+    let deg = |v: [i64; 2]| (v[1] as f64).atan2(v[0] as f64).to_degrees();
+    let turn = (deg(off) - deg(ahead)).rem_euclid(360.0);
+    let turn = turn.min(360.0 - turn);
+    let clear = [45.0, 135.0].iter().all(|line| (turn - line).abs() > 0.1);
+    clear.then_some(u8::from(turn > 45.0) + u8::from(turn > 135.0))
+}
+
+/// `here` is in front of the body first, the way it faces, then beside it, then behind it, in each the nearest first:
+/// for a body facing any way, and in a world, place after place as each is passed over.
+#[test]
+fn here_is_in_front_of_the_body_then_beside_it_then_behind_it() {
+    let points = super::rings(100_000, 12).unwrap();
+    for ahead in [
+        [1_000, 0],
+        [0, 1_000],
+        [-1_000, 0],
+        [0, -1_000],
+        [600, -800],
+    ] {
+        let mut sorted = points.clone();
+        sorted.sort_by_key(|p| super::round_a_body(ahead, *p));
+        let order: Vec<(u8, u16)> = sorted[1..]
+            .iter()
+            .map(|(ring, _, off)| (super::round_a_body(ahead, (*ring, 0, *off)).0, *ring))
+            .collect();
+        assert!(order.is_sorted(), "{ahead:?}: {order:?}");
+        for (_, _, off) in &sorted[1..] {
+            let said = super::round_a_body(ahead, (1, 0, *off)).0;
+            let is = side(ahead, *off).unwrap_or(said);
+            assert_eq!(said, is, "{ahead:?} {off:?}");
+        }
+    }
+
+    // Standing, and in a seat whose slot is turned a quarter in its thing.
+    for own in [super::AHEAD, crate::slots::slot_front(0).unwrap()] {
+        let mut e = built();
+        e.ahead = own;
+        let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
+        let at = e.pos(maker);
+        let ahead = root_of(&e.town.tree, maker).unwrap().rot;
+        let ahead = ahead.rotate(own).unwrap();
+        let hop = e.names[1].clone();
+        let (mut from, mut sides) = (0, Vec::new());
+        while !sides.contains(&2) {
+            let made = What::Make(hop.clone());
+            let (sd, _, next) = e
+                .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
+                .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+            let to = e
+                .pos(sd.chosen.parent)
+                .plus(sd.chosen.pose.position)
+                .unwrap();
+            sides.extend(side([ahead.x, ahead.z], [to.x - at.x, to.z - at.z]));
+            from = next.expect("on the ground the search goes on");
+        }
+        assert_eq!(sides[0], 0, "in front of it");
+        assert!(sides.contains(&1) && sides.is_sorted(), "{sides:?}");
+    }
+}
+
+/// `here` stays on the near side of what stands close before the body (a wall, a fence, a railing, a counter) while there
+/// is room there, beside it or behind it; with no room on the near side it goes past all the same, never refused. What a
+/// body steps over (a rug), what hangs over its head and the thing it is in itself are nothing between.
+#[test]
+fn here_stays_on_the_near_side_of_what_stands_before_the_body() {
+    // Where a thing goes, mm from the body it faces +x with, among boxes: each its middle on the plan from the body, its
+    // half sizes, and its height span.
+    let goes = |small: bool, round: &[([i64; 2], [u64; 4])]| {
+        let mut e = built();
+        e.reach = true;
+        let spot = far_from(&e, lawn());
+        let body = e.on_ground(spot);
+        let g = e.ground;
+        let solid = |row: [u64; 7]| {
+            let row = Value::Array(row.map(Value::Uint).to_vec());
+            BTreeMap::from([(crate::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+        };
+        for ([x, z], [half_x, half_z, y0, y1]) in round {
+            let at = Vec3::new(spot.x + x * 1_000, 0, spot.z + z * 1_000);
+            let row = [0, 0, *half_x, *half_z, 0, *y0, *y1];
+            e.create_with(e.names[3].clone(), g, at, g, solid(row));
+        }
+        let w = if small {
+            let row = solid([0, 0, 45, 42, 0, 0, 90]);
+            let w = e.create_with(e.names[4].clone(), g, spot, g, row);
+            e.take(body, w);
+            w
+        } else {
+            e.weight_for(body)
+        };
+        let (sd, _) = e
+            .plan(body, What::Held(w), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{round:?}: {}: {}", r.name, r.detail));
+        let at = e.pos(sd.chosen.parent);
+        let at = at.plus(sd.chosen.pose.position).unwrap();
+        [(at.x - spot.x) / 1_000, (at.z - spot.z) / 1_000]
+    };
+    let ahead = |[x, z]: [i64; 2]| x > 0 && z.abs() <= x;
+    // One 8 m wide across the way it faces, its near face `face` mm off.
+    let before =
+        |face: i64, [half, y0, y1]: [u64; 3]| ([face + half as i64, 0], [half, 4_000, y0, y1]);
+    let (wall, fence) = ([50, 0, 2_500], [20, 0, 1_000]);
+    let (railing, counter) = ([20, 150, 1_000], [300, 0, 900]);
+    for small in [true, false] {
+        for what in [wall, fence, railing, counter] {
+            for face in [300, 400, 500, 600, 700] {
+                let at = goes(small, &[before(face, what)]);
+                assert!(at[0] < face, "{what:?} at {face}, small {small}: {at:?}");
+            }
+            let at = goes(small, &[before(1_200, what)]);
+            assert!(ahead(at) && at[0] < 1_200, "room before {what:?}: {at:?}");
+        }
+        // A wall in two pieces that meet on the very line the body looks along.
+        for face in [300, 400, 500, 600, 700] {
+            let half = |z: i64| ([face + 50, z], [50, 2_000, 0, 2_500]);
+            let at = goes(small, &[half(-2_000), half(2_000)]);
+            assert!(at[0] < face, "joined at {face}, small {small}: {at:?}");
+        }
+        // Fenced in on all four sides: past the one in front.
+        let all = [[320, 0], [-320, 0], [0, 320], [0, -320]].map(|at: [i64; 2]| {
+            let long = |on: bool| if on { 340 } else { 20 };
+            (at, [long(at[0] == 0), long(at[1] == 0), 0, 1_000])
+        });
+        let at = goes(small, &all);
+        assert!(ahead(at) && at[0] > 340, "fenced in, small {small}: {at:?}");
+        let at = goes(small, &[before(300, [300, 0, 10])]);
+        assert!(ahead(at) && at[0] > 900, "past a rug: {at:?}");
+        let at = goes(small, &[before(300, [300, 2_000, 2_100])]);
+        assert!(ahead(at) && at[0] < 900, "under a board: {at:?}");
+    }
+    // On a chair, whose own box holds the body, with a wall close before it.
+    let chair = ([0, 0], [250, 250, 0, 900]);
+    let at = goes(true, &[chair, before(500, wall)]);
+    assert!(at[0] < 500, "on a chair: {at:?}");
+}
+
 /// #8827: a body in a slot its thing lists no point for is where the entry's point puts it; with none there either, its
 /// place is not known and it is told to stand up first, never taken to be at the thing's origin.
 #[test]
@@ -1216,6 +1405,7 @@ fn i8990_who_rides_is_what_a_rise_from_the_seat_waits_for() {
         speed: 1_000_000,
         t0: 0,
         within: 1_000 * S,
+        going: Default::default(),
     };
     let (ground, holder) = (e.ground, e.holder.clone());
     let level = Quat::IDENTITY;
@@ -1297,6 +1487,7 @@ fn i8926_what_rides_on_a_seat_is_found_again_from_the_tree_whoever_asks_first() 
             speed: 1_000_000,
             t0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         c.load().expect("it loads");
         c.to_value()
@@ -1403,6 +1594,7 @@ fn i8849_a_body_on_a_seat_that_runs_is_where_its_run_has_it_and_gets_off_at_the_
             speed: 1_000_000,
             t0: 0,
             within: 1_000 * S,
+            going: Default::default(),
         };
         c.load().expect("it loads");
         c.to_value()
@@ -2028,6 +2220,118 @@ fn a_place_is_not_taken_where_the_thing_would_rest_in_a_box_under_its_footprint(
     assert!(!taken(&low, 0, 0), "under a board lower than it is tall");
 }
 
+mod beside;
+mod choice;
+mod sized;
+mod stated;
+
+/// The Mars campus's facts, with Chiba's projector table where it stood before #8413 when `old`.
+fn campus(old: bool) -> String {
+    use import_eden::json::{Json, parse};
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/mars-two.facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("export the Mars campus's facts first");
+    if !old {
+        return text;
+    }
+    let mut all = parse(&text).expect("the campus's facts");
+    let Json::Obj(top) = &mut all else {
+        panic!("the facts are an object")
+    };
+    let things = top.iter_mut().find(|(k, _)| k == "things").expect("things");
+    let Json::Arr(things) = &mut things.1 else {
+        panic!("the things are a list")
+    };
+    let table = |t: &&mut Json| t.get("id").and_then(Json::str) == Some(PROJECTOR_TABLE);
+    let Some(Json::Obj(table)) = things.iter_mut().find(table) else {
+        panic!("the projector table")
+    };
+    for (_, at) in (table.iter_mut()).filter(|(k, _)| k == "pose" || k == "world") {
+        *at = Json::Arr([-13_445, 373, -18_459, 278_010].map(Json::Int).to_vec());
+    }
+    let mut out = String::new();
+    testworld::write(&all, &mut out);
+    out
+}
+
+const PROJECTOR_TABLE: &str = "e_d79f8ab5";
+
+/// #8497, #8503: what is set on Chiba's projector table rests on what is drawn there, the runner across its middle
+/// (782 mm) or the cloth on both sides of it (766 mm), wholly on the one or the other, and never in the projector or
+/// the laptop that stand on it, nor in what was set there before. The table was one box 975 mm high. Small things are
+/// set on it until it is full, with the table where it stands and where it stood before #8413.
+#[test]
+#[ignore = "needs the Mars campus's exported facts file"]
+fn i8497_things_set_on_the_projector_table_rest_on_its_runner_or_its_cloth() {
+    use replica::kinds::solid::Solid;
+    let mm = |v: i64| v * 1000;
+    let around = |ring: [[i64; 2]; 4], y0: i64, y1: i64| {
+        let s = Solid { ring, y0, y1 };
+        (s, super::ring_bounds(&ring))
+    };
+    // The projector, its lens, the laptop and its display, in the table's frame, mm: x0, z0, x1, z1, y0, y1.
+    let equipment = [
+        [-53, -380, 267, -100, 782, 897],
+        [269, -282, 305, -198, 802, 887],
+        [-238, 185, 12, 505, 766, 783],
+        [-10, 185, 34, 505, 769, 960],
+    ]
+    .map(|[x0, z0, x1, z1, y0, y1]| {
+        let ring = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(|p| p.map(mm));
+        around(ring, mm(y0), mm(y1))
+    });
+    let (cloth, runner, half, touch) = (mm(766), mm(782), mm(175), mm(10));
+    for old in [false, true] {
+        let mut e = eden_of(&campus(old));
+        let table = e.nodes[PROJECTOR_TABLE];
+        let holder = e.beside(table, 900_000);
+        let mut there = equipment.to_vec();
+        let mut levels = BTreeMap::new();
+        let ended = loop {
+            let n = there.len() - equipment.len() + 1;
+            assert!(n < 100, "it fills: {levels:?}");
+            let kind = e.names[4].clone();
+            let row = [0u64, 0, 45, 42, 0, 0, 90].map(Value::Uint).to_vec();
+            let solids = BTreeMap::from([(
+                crate::ground::scene::F_SOLIDS,
+                Value::Array(vec![Value::Array(row)]),
+            )]);
+            let (g, at) = (e.ground, e.pos(holder));
+            let thing = e.create_with(kind, g, Vec3::new(at.x, 0, at.z), g, solids);
+            e.take(holder, thing);
+            let what = What::Held(thing);
+            let (sd, p) = match e.plan(holder, what, Word::On, Some(table), Facing::AsItWas) {
+                Ok(planned) => planned,
+                Err(r) => break r,
+            };
+            let (foot, y) = (sd.outline[0], sd.chosen.pose.position.y);
+            println!("old place {old}, thing {n}: {} mm high, {foot:?}", y / 1000);
+            assert_eq!(sd.chosen.parent, table, "thing {n}: on the table");
+            assert!(y == cloth || y == runner, "thing {n}: at {} mm", y / 1000);
+            for [_, z] in foot {
+                let whole = if y == runner {
+                    z.abs() <= half + touch
+                } else {
+                    z.abs() >= half - touch
+                };
+                assert!(whole, "thing {n}: at {} mm, {foot:?}", y / 1000);
+            }
+            assert!(
+                !super::rests_in(&there, &foot, y, mm(90)),
+                "thing {n}: in what stands there: {foot:?}"
+            );
+            there.push(around(foot, y, y + mm(90)));
+            *levels.entry(y).or_insert(0usize) += 1;
+            e.commit(p);
+        };
+        println!("old place {old}: {levels:?}, then {}", ended.name);
+        assert_eq!(ended.name, "setdown.no-room", "{}", ended.detail);
+        assert_eq!(levels.len(), 2, "both levels hold some: {levels:?}");
+    }
+}
+
 /// The world's reach of a standard body for a put, µm (`worldd`'s `acts::reach_um`).
 const NEAR: i64 = 1_500_000;
 
@@ -2404,6 +2708,8 @@ fn i8798_on_and_here_take_only_places_within_reach() {
     e.reach = true;
     let r = here(&mut e).expect_err("none within reach");
     assert_eq!(r.name, "setdown.no-room", "{}", r.detail);
+    let next = " is in the way; next: walk to where there is room, and set it down there (`here`)";
+    assert!(r.detail.ends_with(next), "{}", r.detail);
 }
 
 /// #8898: a box turned on the plan meets what its own outline meets, not all its bounds square to the axes cover. A
@@ -2419,12 +2725,14 @@ fn i8898_a_turned_box_meets_what_its_outline_meets() {
     let half = [8_000_000, 100_000];
     let (lo, hi) = super::bounds(&wall, half).unwrap();
     let foot = super::Foot {
+        of: Id::new(Scope([7; 16]), 1).unwrap(),
         lo,
         hi,
         y0: 0,
         y1: 3_000_000,
         base: 0,
         ring: super::corners(&wall, half).ok(),
+        sized: false,
     };
     let square = super::Foot { ring: None, ..foot };
     // A thing 0.3 m across at a point of the plan, its bounds.

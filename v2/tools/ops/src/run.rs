@@ -477,7 +477,7 @@ async fn main() {
                 .display()
                 .to_string();
             println!(
-                "\nRehearsal (A5): scratch copy `{scratch}/log`; {} records copied; {} recorded intents fed, {} named ends ({} receipts, refused {:?}); served log `root/worlds/<world>/log`: every record in its first {} bytes there after: {}.",
+                "\nRehearsal (A5): scratch copy `{scratch}/log`, removed since; {} records copied; {} recorded intents fed, {} named ends ({} receipts, refused {:?}); served log `root/worlds/<world>/log`: every record in its first {} bytes there after: {}.",
                 r.copied, r.fed, r.ended, r.receipts, r.refused, r.served_len, r.served_kept
             );
             if !r.served_kept

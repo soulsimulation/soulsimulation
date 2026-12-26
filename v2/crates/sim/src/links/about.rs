@@ -12,7 +12,6 @@
 
 use super::last_way::Place;
 use super::{APRON_MAX, Building, Kind, Link, Loose};
-use crate::ground::MARGIN;
 use crate::ground::scene::{About, Solid, Xform, meets};
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -106,5 +105,5 @@ pub(super) fn landing(b: &Building, l: &Loose, line: &[Vec3]) -> Option<i64> {
         return None;
     }
     let line = on_ground(&b.place, line).ok()?;
-    super::swept::worst(&line, boxes, (l.radius + MARGIN) * 1000)
+    super::swept::no_room(&line, boxes, l.radius)
 }

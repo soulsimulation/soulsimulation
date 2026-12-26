@@ -38,15 +38,18 @@ export function buildingBuffers(job: BuildingJob): BuildingBuffers {
 }
 function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: unknown, paint: string, seed: number, detail: number): Builder {
   const b = new Builder(), r = rng(seed);
-  const mat = L.material in FACADE ? L.material : 'plaster', F = FACADE[mat];
-  const trim = col(p.trim, F.trim === '#f4eee2' ? '#6b4a2b' : F.trim), roofCol = col(p.roofColor, '#8a3b2a');
+  const mat = L.material in FACADE ? L.material : 'plaster', P0 = FACADE[mat];
+  // `wear`: sun, sand and no upkeep. Sand lies on the floor, and paint and woodwork fade; the authored wall colour stays.
+  const wear = Math.max(0, Math.min(1, Number(p.wear) || 0)), worn = (c: string, to = '#b5a996', by = 0.75) => (wear ? mix(c, to, wear * by) : c);
+  const F = { ...P0, quoin: worn(P0.quoin), shutters: P0.shutters.map((c) => worn(c)), hood: worn(P0.hood) };
+  const trim = worn(col(p.trim, F.trim === '#f4eee2' ? '#6b4a2b' : F.trim)), roofCol = col(p.roofColor, '#8a3b2a');
   // Keep the library's original sill palette at its preset trim; an authored trim change dresses
   // sills and lintels too, instead of leaving cream stone on Gothic/Japanese facades.
   const sillTrim = p.trim !== undefined && p.trim !== presetTrim ? trim : F.quoin;
   const glassWalls = mat === 'glass';
   const lighthouse = !!L.args.lantern;
   const extOf = (floor: number) => (lighthouse && floor % 2 === 1 ? trim : paint);
-  const roomPaint = (id: string | null) => { if (!id) return paint; const room = L.rooms.find((x) => x.id === id); return ROOM_PAINT[room?.kind ?? ''] ?? PAINTS[hashStr(id) % PAINTS.length]; };
+  const roomPaint = (id: string | null) => { if (!id) return paint; const room = L.rooms.find((x) => x.id === id); return worn(ROOM_PAINT[room?.kind ?? ''] ?? PAINTS[hashStr(id) % PAINTS.length]); };
   const shutter = F.shutters.length ? F.shutters[Math.floor(r() * F.shutters.length)] : trim;
   const fy = (k: number) => k * L.fh + FLOOR0;
   const at = (k: number) => `level-${k}`;
@@ -59,7 +62,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
     b.group = at(lv.floor);
     for (const q of lv.polys) {
       const kind = L.rooms.find((x) => x.id === q.room)?.kind ?? '';
-      const finish = FLOOR_FINISH[kind] ?? mix('#a77c52', '#c49a63', (hashStr(q.room) % 100) / 200);
+      const finish = worn(FLOOR_FINISH[kind] ?? mix('#a77c52', '#c49a63', (hashStr(q.room) % 100) / 200), '#c6bba9', 0.95);
       if (lv.floor === 0) b.slab(q.poly, FLOOR0 - 0.02, 0.02, finish, 'floor');
       else { b.group = `slab-${lv.floor}`; b.slab(q.poly, lv.y - SLAB, SLAB, finish, 'floor'); b.slab(q.poly, lv.y - SLAB - 0.005, 0.006, '#f4efe6', 'wall'); b.group = at(lv.floor); }
     }
@@ -71,7 +74,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   }
 
   // ---- walls with openings
-  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), { ext: extOf(w.floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, r, detail, mat, F, fy }));
+  L.walls.forEach((w, wi) => drawWall(b, L, w, L.openings.filter((o) => o.wall === wi), { ext: extOf(w.floor), trim, sillTrim, quoin: F.quoin, roomPaint, glassWalls, shutter, plant: (c) => worn(c, '#8f7f62', 1), r, detail, mat, F, fy }));
 
   // ---- facade details: plinth band, string courses, cornice, corners
   if (!L.open) facade(b, L, { trim, quoin: F.quoin, base: F.base, mat, r, detail, ext: paint, lighthouse });
@@ -138,7 +141,7 @@ function drawBuilding(L: BuildingLayout, p: Record<string, Value>, presetTrim: u
   return b;
 }
 
-type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; r: () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
+type WallOpts = { ext: string; trim: string; sillTrim: string; quoin: string; roomPaint: (id: string | null) => string; glassWalls: boolean; shutter: string; plant: (c: string) => string; r: () => number; detail: number; mat: string; F: (typeof FACADE)[string]; fy: (k: number) => number };
 
 /** One wall run: two skins (outside / inside colours, or room paints either side), cut at its openings, then dressed. */
 function drawWall(b: Builder, L: BuildingLayout, w: Wall, ops: Opening[], o: WallOpts) {
@@ -214,7 +217,7 @@ function dressOpening(b: Builder, L: BuildingLayout, w: Wall, op: Opening, o: Wa
     b.optional(L.params.flowerBoxes !== false, () => {
       if (o.detail >= 2 && w.floor === 0 && op.sill > 0.4 && op.sill < 1.4 && r() < 0.5) {
         b.box(cx, sill - 0.3, sOut * (T / 2 + 0.13), op.width + 0.06, 0.18, 0.2, '#6e4a30');
-        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r() * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r() * FLOWERS.length)]); }
+        for (let k = 0; k < 4; k++) { const fx = cx - hw + 0.1 + ((op.width - 0.2) * (k + 0.5)) / 4; b.ball(fx, sill - 0.08 + r() * 0.04, sOut * (T / 2 + 0.13), 0.075, 0.06, 0.07, o.plant(k % 2 ? LEAVES[k % LEAVES.length] : FLOWERS[Math.floor(r() * FLOWERS.length)])); }
       }
     });
     return;

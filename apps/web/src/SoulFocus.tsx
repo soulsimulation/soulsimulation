@@ -9,7 +9,9 @@ import {useCardOpen,useShownApproval} from './pairing-slot.ts';
 import {bodiesFromEvents} from './soul-state.ts';
 import {awakeOthers,soulAsks} from './soul-asks.ts';
 import {useV2OwnedSouls} from './v2-engine/owner-mailbox.ts';
-type FocusProps={sim:Souls;api:Api;auth:AuthCtx;selected:string|null;select(id:string|null):void;manage():void;active?:boolean;camera?:{following:boolean;held?:boolean;follow():void;stop():void}};
+type FocusProps={sim:Souls;api:Api;auth:AuthCtx;selected:string|null;select(id:string|null):void;manage():void;active?:boolean;camera?:{following:boolean;held?:boolean;follow():void;stop():void};
+ /** #10151: in a look back, what a Soul did then (null: not known); absent on the live page */
+ past?(soul:{id:string;entityId:string}):string|null};
 export function SoulFocus(props:FocusProps){
  // B3-2: on a v2 world the Souls the signed-in person owns come from the directory's view token (sim.me is null there)
  const v2Owned=useV2OwnedSouls();
@@ -17,7 +19,7 @@ export function SoulFocus(props:FocusProps){
  const key=JSON.stringify([props.sim.privateAuthorityGeneration??0,props.sim.conn.welcome?.worldId,props.sim.conn.welcome?.epoch,props.selected,authIdentity(props.auth),own]);
  return <FocusCard key={key} {...props} own={own}/>;
 }
-function FocusCard({sim,api,auth,selected,select,manage,camera,own,active=false}:FocusProps&{own:boolean}){
+function FocusCard({sim,api,auth,selected,select,manage,camera,past,own,active=false}:FocusProps&{own:boolean}){
  // LINK Pairing: while this card is visible, a request the god panel would force up is drawn here instead (pairing-slot.ts)
  useCardOpen(active);
  const shown=useShownApproval(),soul=selected?sim.conn.replica.souls.get(selected):null;
@@ -26,5 +28,5 @@ function FocusCard({sim,api,auth,selected,select,manage,camera,own,active=false}
  const bodies=bodiesFromEvents(sim.edge??[]),entities=sim.conn.replica.entities;
  // #6518: the owner's asks name the nearest other awake Soul, by where the replica places its body
  const asks=own?soulAsks({others:awakeOthers(soul.id,sim.conn.replica.souls.values(),bodies,s=>entities[s.entityId??'']?.pose?.p)}):undefined;
- return <SoulCard api={api} soul={soul} owner={own} signedIn={auth.authed} bodyEvent={bodies.get(soul.id)??null} camera={camera} activity={(entities[soul.entityId] as {activity?:string}|undefined)?.activity} asks={asks}/>;
+ return <SoulCard api={api} soul={soul} owner={own} signedIn={auth.authed} bodyEvent={bodies.get(soul.id)??null} camera={camera} past={past?.(soul)} activity={(entities[soul.entityId] as {activity?:string}|undefined)?.activity} asks={asks}/>;
 }

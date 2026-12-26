@@ -1,11 +1,13 @@
 //! Read-only exact-time node timeline over a named public bundle. Native replay owns semantics;
 //! initial nodes are emitted once, then only touched ids are inspected for output.
 use super::{Bundle, seek};
+use crate::edit::replaced_rows;
 use crate::effects::{
     Body, Change, Effect, Header, NodeState, Refusal, State, TransferRec, read_id,
 };
 use crate::encode::Value;
 use crate::ids::Id;
+use crate::stream::public::FIELD_ROWS;
 use crate::world_model::Audience;
 use std::collections::{BTreeMap, BTreeSet};
 type R<T> = Result<T, Refusal>;
@@ -44,12 +46,17 @@ pub struct Stats {
     pub emitted_nodes: usize,
     pub fast_rows: usize,
     pub whole_rows: usize,
+    /// Records older than the one before them, played at that one's time (#10251).
+    pub late: seek::LateRecords,
 }
 #[derive(Debug)]
 pub struct Transition {
     pub at: i64,
     pub nodes: BTreeMap<Id, NodeState>,
     pub removed: Vec<Id>,
+    /// The nodes that changed only in some rows of one field, as that field and those rows, each in place of the row that
+    /// has its first two values: a large ground dug in one tile ([`FIELD_ROWS`]).
+    pub rows: BTreeMap<Id, (u64, Vec<Value>)>,
 }
 #[derive(Debug)]
 /// One validated batch. Memory retains the parsed bundle, replay state and all requested
@@ -182,7 +189,7 @@ impl Timeline {
             stats: Stats::default(),
         };
         if let Some(observation) = &bundle.observation {
-            let (fast, whole) = seek::walk_observation(
+            let (fast, whole, late) = seek::walk_observation(
                 &bundle,
                 &header,
                 observation,
@@ -208,7 +215,21 @@ impl Timeline {
                                 }
                             }
                         }
-                        out.accept(time, nodes, removed);
+                        let mut rows = BTreeMap::new();
+                        if let Some(Value::Array(told)) = delta.get(&FIELD_ROWS) {
+                            for one in told {
+                                let Value::Array(one) = one else {
+                                    return bad("field rows");
+                                };
+                                let [id, Value::Uint(field), Value::Array(these)] = one.as_slice()
+                                else {
+                                    return bad("field rows");
+                                };
+                                out.stats.inspected_nodes += 1;
+                                rows.insert(read_id(id)?, (*field, these.clone()));
+                            }
+                        }
+                        out.accept(time, nodes, removed, rows)?;
                     } else {
                         let Value::Map(projection) = projection else {
                             return bad("projection map");
@@ -229,6 +250,7 @@ impl Timeline {
             )?;
             out.stats.fast_rows = fast;
             out.stats.whole_rows = whole;
+            out.stats.late = late;
         } else {
             let Value::Map(snapshot) = &bundle.snapshot else {
                 return bad("snapshot map");
@@ -242,26 +264,18 @@ impl Timeline {
             out.initial = state.nodes.clone();
             let mut index = Index::new(&state);
             let mut before = BTreeMap::new();
-            let mut last = bundle.start;
+            let mut times = seek::PlayTimes::new(&bundle)?;
+            let mut at = bundle.start;
             seek::walk_legacy(&bundle, &header, i64::MAX, |state, e, carried, after| {
                 if !after {
                     if let Some(context) = carried {
                         public_rows(context.get(&2))?;
                         public_rows(context.get(&3))?;
                     }
-                    if e.envelope.at < last
-                        || e.envelope.at
-                            >= bundle
-                                .start
-                                .checked_add(bundle.length)
-                                .ok_or_else(|| Refusal {
-                                    name: "history-timeline",
-                                    detail: "window overflow".into(),
-                                })?
-                    {
+                    let Some(played) = times.play(e.envelope.at, e.envelope.sequence) else {
                         return bad("record time order/window");
-                    }
-                    last = e.envelope.at;
+                    };
+                    at = played;
                     if e.envelope.audience != Audience::Everyone {
                         return bad("nonpublic effect");
                     }
@@ -289,28 +303,51 @@ impl Timeline {
                             }
                         }
                     }
-                    out.accept(e.envelope.at, nodes, removed);
+                    out.accept(at, nodes, removed, BTreeMap::new())?;
                 }
                 Ok(())
             })?;
+            out.stats.late = times.late;
         }
         out.stats.emitted_nodes = out.initial.len()
             + out
                 .transitions
                 .iter()
-                .map(|t| t.nodes.len() + t.removed.len())
+                .map(|t| t.nodes.len() + t.removed.len() + t.rows.len())
                 .sum::<usize>();
         Ok(out)
     }
-    fn accept(&mut self, at: i64, nodes: BTreeMap<Id, NodeState>, removed: Vec<Id>) {
+    fn accept(
+        &mut self,
+        at: i64,
+        nodes: BTreeMap<Id, NodeState>,
+        removed: Vec<Id>,
+        rows: BTreeMap<Id, (u64, Vec<Value>)>,
+    ) -> R<()> {
         if at <= self.from {
             for id in removed {
                 self.initial.remove(&id);
             }
             self.initial.extend(nodes);
-        } else if at <= self.to && (!nodes.is_empty() || !removed.is_empty()) {
-            self.transitions.push(Transition { at, nodes, removed });
+            for (id, (field, rows)) in rows {
+                let fields = self.initial.get_mut(&id).map(|n| &mut n.fields);
+                let Some(was) = fields.and_then(|f| f.get_mut(&field)) else {
+                    return bad("field rows of no field");
+                };
+                let Some(now) = replaced_rows(Some(was), &rows) else {
+                    return bad("field rows that replace no rows");
+                };
+                *was = now;
+            }
+        } else if at <= self.to && !(nodes.is_empty() && removed.is_empty() && rows.is_empty()) {
+            self.transitions.push(Transition {
+                at,
+                nodes,
+                removed,
+                rows,
+            });
         }
+        Ok(())
     }
     /// Same node record shape as historyAt, ready for the existing client node adapter.
     pub fn node(id: Id, n: &NodeState) -> Value {
@@ -330,7 +367,7 @@ impl Timeline {
         let nodes = |ns: &BTreeMap<Id, NodeState>| {
             Value::Array(ns.iter().map(|(id, n)| Self::node(*id, n)).collect())
         };
-        Value::Map(BTreeMap::from([
+        let mut m = BTreeMap::from([
             (1, int(self.from)),
             (2, nodes(&self.initial)),
             (
@@ -339,7 +376,7 @@ impl Timeline {
                     self.transitions
                         .iter()
                         .map(|t| {
-                            Value::Map(BTreeMap::from([
+                            let mut m = BTreeMap::from([
                                 (1, int(t.at)),
                                 (2, nodes(&t.nodes)),
                                 (
@@ -348,7 +385,18 @@ impl Timeline {
                                         t.removed.iter().map(|id| id.to_value()).collect(),
                                     ),
                                 ),
-                            ]))
+                            ]);
+                            if !t.rows.is_empty() {
+                                let one = |(id, (field, rows)): (&Id, &(u64, Vec<Value>))| {
+                                    Value::Array(vec![
+                                        id.to_value(),
+                                        Value::Uint(*field),
+                                        Value::Array(rows.clone()),
+                                    ])
+                                };
+                                m.insert(4, Value::Array(t.rows.iter().map(one).collect()));
+                            }
+                            Value::Map(m)
                         })
                         .collect(),
                 ),
@@ -364,6 +412,11 @@ impl Timeline {
                     Value::Uint(self.stats.emitted_nodes as u64),
                 ]),
             ),
-        ]))
+        ]);
+        if let Some(first) = self.stats.late.first {
+            let count = Value::Uint(self.stats.late.count as u64);
+            m.insert(8, Value::Array(vec![count, Value::Uint(first)]));
+        }
+        Value::Map(m)
     }
 }

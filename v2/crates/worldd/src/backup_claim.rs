@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use directoryd::backup::{May, Standing};
+use directoryd::backup::{InForce, May, Since, Standing};
 use directoryd::directory::Directory;
 use directoryd::directory::store::{R, Store, refuse};
 use replica::durability::Token;
@@ -50,13 +50,13 @@ const LOOKS: u32 = 100;
 /// This process's own claim, once it holds it (set by the thread that claims).
 #[derive(Default)]
 pub struct Held {
-    token: Mutex<Option<Token>>,
+    token: Mutex<Option<(Token, u64)>>,
     waited: AtomicBool,
 }
 
 impl Held {
-    /// The claim is held: known here from now on, and kept in the world's folder `dir`.
-    pub fn set(&self, token: Token, dir: &Path) {
+    /// The claim of `epoch` is held: known here from now on, and kept in the world's folder `dir`.
+    pub fn set(&self, token: Token, epoch: u64, dir: &Path) {
         let kept = directoryd::durable::replace(
             &dir.join(FILE),
             &dir.join("claim.tmp"),
@@ -65,12 +65,19 @@ impl Held {
         if let Err(e) = kept {
             eprintln!("worldd: backup: the claim is not kept in the world's folder: {e}");
         }
-        *self.token.lock().unwrap_or_else(|e| e.into_inner()) = Some(token);
+        *self.token.lock().unwrap_or_else(|e| e.into_inner()) = Some((token, epoch));
+    }
+
+    /// The epoch of the claim, once it is held.
+    pub fn epoch(&self) -> Option<u64> {
+        let held = *self.token.lock().unwrap_or_else(|e| e.into_inner());
+        held.map(|(_, epoch)| epoch)
     }
 
     fn token(&self) -> Option<Token> {
         for _ in 0..LOOKS {
-            let token = *self.token.lock().unwrap_or_else(|e| e.into_inner());
+            let held = *self.token.lock().unwrap_or_else(|e| e.into_inner());
+            let token = held.map(|(token, _)| token);
             if token.is_some() || self.waited.load(Ordering::Relaxed) {
                 return token;
             }
@@ -135,12 +142,32 @@ pub fn may<S: Store + Clone + Send + 'static>(
     })
 }
 
+/// `backup` in `health.json` until the first pass over the stores has ended (#9769).
+pub const STARTING: &str = "{\"state\":\"starting\"}";
+
+/// From where in the world's log the support it ships now is in force ([`directoryd::backup::Supports`]): under the claim
+/// `held`, from the `records` the log has.
+pub fn since(
+    generation: Option<String>,
+    held: Arc<Held>,
+    records: impl Fn() -> u64 + Send + 'static,
+) -> InForce {
+    Box::new(move || match held.epoch() {
+        Some(epoch) => Ok(Since {
+            generation: generation.clone(),
+            epoch,
+            record: records(),
+        }),
+        None => refuse(UNREAD, "the world has not claimed itself yet"),
+    })
+}
+
 /// `backup` in `health.json`: `state`, and with any store behind how many are and for how long (the longest, in
 /// seconds). `current` is said only of a world whose copies are all in the bucket under its own claim: `claim-taken`,
 /// `claim-unread` and `behind` (the bucket, or a store's own files) are failures, `no-store` a world that ships with no
 /// claim, `off` one with no bucket. No bucket's name, key or path.
 pub fn health(standing: Option<&Standing>, claims: bool) -> String {
-    let Some(Standing(behind)) = standing else {
+    let Some(Standing(behind, _)) = standing else {
         return "{\"state\":\"off\"}".to_owned();
     };
     let has = |name: &str| behind.iter().any(|(n, _)| *n == name);
@@ -168,7 +195,7 @@ mod tests {
     #[test]
     fn each_reason_reads_as_its_own_state_and_none_of_them_as_current() {
         let says = |behind: &[(&'static str, u64)], claims| {
-            health(Some(&Standing(behind.to_vec())), claims)
+            health(Some(&Standing(behind.to_vec(), None)), claims)
         };
         assert_eq!(health(None, true), r#"{"state":"off"}"#);
         assert_eq!(says(&[], true), r#"{"state":"current"}"#);

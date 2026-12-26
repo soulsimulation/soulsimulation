@@ -10,6 +10,9 @@ const {words} = JSON.parse(readFileSync(new URL('../../packages/form-rules/cases
 // A change taken here and not read by the engine, which refuses a new kind that has it. No shipped entry has one. Once
 // the engine learns it, it goes from here to the list.
 const NOT_THE_ENGINES = ['draw'];
+// Taken here and read by the engine, which refuses a new kind that has it all the same: an act that ties its thing to the
+// one it names (#9211). A creator can't undo such a tie yet; the word goes to the list with the change that lets one.
+const NOT_YET = {link: ['from.arg']};
 
 const all = {rule: 'everyone'};
 const entry = (effect) => ({
@@ -19,7 +22,7 @@ const entry = (effect) => ({
     a: {n: 30, type: 'int', unit: 'count', min: 0, max: 9, default: 0, audience: all}, b: {n: 31, type: 'int', unit: 'count', min: 0, max: 9, default: 0, audience: all},
     heat: {n: 32, type: 'timed', unit: 'mC', default: {value: 0, per_s: 0, set_us: 0}, min: 0, max: 9, audience: all},
   },
-  links: {side: {n: 1, from: 'body', most: 4, audience: all}, turn: {n: 2, from: 'body', most: 1, audience: all}},
+  links: {side: {n: 1, from: 'body', most: 4, audience: all}, turn: {n: 2, from: 'body', most: 1, audience: all}, tie: {n: 3, from: 'thing', most: 1, audience: all}},
   roles: {side: {need: 'required', places: {in: 'here'}}},
   slots: {top: {n: 1, at_mm: [0, 0, 0]}},
   forms: {
@@ -39,7 +42,7 @@ const expected = (effect, at) => errors(effect).filter((e) => e.path === `${AT}$
 const RIGHT = {
   set: [{field: 'flag', to: true}, {field: 'a', by: 1}, {field: 'heat', to: null, rate: 1}],
   reparent: [{what: 'this', into: 'actor_hand'}],
-  link: [{link: 'turn', from: 'actor'}],
+  link: [{link: 'turn', from: 'actor'}, {link: 'tie', from: {arg: 'thing'}}],
   unlink: [{link: 'turn', from: 'actor', to: {next: 'side'}}],
   create: [{kind: 'test:cup', into: 'here', set: [{field: 'full', to: true}]}],
   remove: [{what: 'this'}],
@@ -81,7 +84,7 @@ function taken(change) {
 
 test('#9535: the effects this check takes are the engine\'s, change by change and word by word', () => {
   assert.deepEqual(F.CHANGES.filter((c) => !NOT_THE_ENGINES.includes(c)).sort(), Object.keys(words).sort());
-  for (const change of Object.keys(words)) assert.deepEqual([...taken(change)].sort(), [...words[change]].sort(), change);
+  for (const change of Object.keys(words)) assert.deepEqual([...taken(change)].sort(), [...words[change], ...(NOT_YET[change] ?? [])].sort(), change);
 });
 
 test('#9535: a thing is not made at a place the act names, and the refusal says what to write instead', () => {

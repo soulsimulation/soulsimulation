@@ -4,6 +4,7 @@
 // come from the model: solids (footprints), roads/paths/plazas/pitches (surfaces), buildings.
 // Owner: L3.
 import { centreLine, expandKitProgram, kitWhen, orchardPoints, paletteOf, queryOf, scatter2Points, type KitShape, type ScatterPoint } from '@souls/generators';
+import { eachCell, ownReach } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
 import { meshFor, registerMesh, type MeshCtx } from './registry.ts';
@@ -41,6 +42,21 @@ export function blockCellsOf(model: WorldModel, pad = 0.6, region?: readonly [nu
   });
   return st.cells;
 }
+/** All of `blockCellsOf(model, pad)`, a few things a step, for who can wait for it: each step of a town of 10,000 things takes
+ *  well under a millisecond, all of them 15 to 20. When the model changes in between, the last steps see it and the first do
+ *  not: who asks looks at the model's key again. */
+export function* blockCellsSteps(model: WorldModel, pad = 0.6, all = [...model.entities.values()], key = model.safetyCacheKey()): Generator<void, BlockCells> {
+  const had = blockIndex.get(key);
+  if (had?.all && had.pad === pad) return had.cells;
+  const cells: BlockCells = new Map();
+  for (let i = 0; i < all.length; i += BLOCK_STEP) {
+    model.readPass(() => { for (const e of all.slice(i, i + BLOCK_STEP)) addBlocks(model, e, pad, cells); });
+    yield;
+  }
+  if (model.safetyCacheKey() === key) blockIndex.set(key, { pad, cells, done: new Set(all.map((e) => e.id)), all: true });
+  return cells;
+}
+const BLOCK_STEP = 100;
 /** Where each thing is, without a bake: its shape's box, else its root ancestor's stored pose (a point box), and how far
  *  its blocked ground can reach beyond that box. */
 function blockAnchors(model: WorldModel): Anchor[] {
@@ -87,7 +103,10 @@ export function blockedBy(model: WorldModel, self: Entity, pad = 0.6): (x: numbe
 }
 const OUTSIDE_SLOTS = new Set(['front', 'porch', 'balcony']);
 function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells, C = BLOCK_CELL): void {
-  const put = (x0: number, z0: number, x1: number, z1: number, s: BlockShape) => { for (let gz = Math.floor(z0 / C); gz <= Math.floor(z1 / C); gz++) for (let gx = Math.floor(x0 / C); gx <= Math.floor(x1 / C); gx++) { const k = `${gx},${gz}`; const l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); } };
+  // cut to the world, and a thing's own box to 1 km across (packages/ground cells.ts), whatever its state has made of it
+  const world = model.ground().extent;
+  const put = (x0: number, z0: number, x1: number, z1: number, s: BlockShape) => eachCell([x0, z0, x1, z1], C, world, (gx, gz) => { const k = `${gx},${gz}`; const l = cells.get(k); if (l) l.push(s); else cells.set(k, [s]); });
+  const own = (c: readonly number[], h: readonly number[], pad: number, s: BlockShape) => { const r = ownReach(Math.hypot(h[0], h[1]) + pad); put(c[0] - r, c[1] - r, c[0] + r, c[1] + r, s); };
   {
     // t4-phone: a thing in a building's room or floor stands inside its floor plan, which the building blocks whole (below):
     // no slot pose or bake for it (Eden 2026: ~3,200 pieces of furniture; their poses bake every house's layout). The
@@ -110,13 +129,13 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
     if (gen === 'building/1') { const fp = model.footprint(e, d), yaw = model.worldPose(e).yaw, co = Math.cos(yaw), si = Math.sin(yaw); let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity, cx = 0, cz = 0;
       for (const o of fp) { cx += o.c[0] / fp.length; cz += o.c[1] / fp.length; }
       for (const o of fp) { const oc = Math.cos(o.yaw), os = Math.sin(o.yaw); for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = o.c[0] + i * o.half[0] * oc + j * o.half[1] * os - cx, z = o.c[1] - i * o.half[0] * os + j * o.half[1] * oc - cz, a = x * co - z * si, b = x * si + z * co; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); } }
-      if (fp.length) { const ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, c: [number, number] = [cx + ma * co + mb * si, cz - ma * si + mb * co], h: [number, number] = [(a1 - a0) / 2 + pad, (b1 - b0) / 2 + pad], r = Math.hypot(h[0], h[1]); put(c[0] - r, c[1] - r, c[0] + r, c[1] + r, { kind: 'obb', c, h, yaw, id: e.id }); }
+      if (fp.length) { const ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, c: [number, number] = [cx + ma * co + mb * si, cz - ma * si + mb * co], h: [number, number] = [(a1 - a0) / 2 + pad, (b1 - b0) / 2 + pad]; own(c, h, 0, { kind: 'obb', c, h, yaw, id: e.id }); }
     }
-    for (const o of model.footprint(e, d)) { const r = Math.hypot(o.half[0], o.half[1]) + pad; put(o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id }); }
+    for (const o of model.footprint(e, d)) own(o.c, o.half, pad, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id });
     // #8249: a kit thing's floor lying on the ground (a dance floor's tiles, a rug) is too low to be a collider (kit.ts:
     // under 0.3 m), so it has no footprint, but nothing grows through it either: each such shape is blocked, padded as a
     // footprint is (a scattered plant's point is jittered after its test)
-    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) { const r = Math.hypot(o.half[0], o.half[1]) + pad; put(o.c[0] - r, o.c[1] - r, o.c[0] + r, o.c[1] + r, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id }); }
+    if (gen === 'kit/2' && d.make.kind === 'gen') for (const o of groundShapes(model, e, d.make.args)) own(o.c, o.half, pad, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id });
     // #870: a footprinted kit's (or a mesh sidecar's) ground rooms are walkable floor, not colliders, but no meadow either:
     // each floor-0 room polygon is blocked in the thing's world pose (the bake footprint() just made, memoised). Only a
     // def with a footprint has rooms: the rest skip the second bake lookup
@@ -139,19 +158,40 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
  *  and cylinders no taller than a collider, their underside within 5 cm of the ground and at least 0.5 m across, as
  *  world boxes. A taller shape has a footprint already; one up in the air (a plate on a table) covers no ground. */
 function groundShapes(model: WorldModel, e: Entity, args: unknown): { c: [number, number]; half: [number, number]; yaw: number }[] {
-  let shapes: KitShape[];
-  try { shapes = expandKitProgram(args, (e.params ?? {}) as Record<string, unknown>).shapes; } catch { return []; }
+  const shapes = flatShapesOf(args, (e.params ?? {}) as Record<string, unknown>); if (!shapes.length) return [];
   const world = e.in.parent === 'world' && model.resolvedDef(e.def)?.form !== 'point', wp = world ? null : model.worldPose(e);
   const co = wp ? Math.cos(wp.yaw) : 1, si = wp ? Math.sin(wp.yaw) : 0, s = wp?.s ?? 1, out: { c: [number, number]; half: [number, number]; yaw: number }[] = [];
+  for (const { at, half, h, yaw } of shapes) {
+    const x = wp ? wp.x + (at[0] * co + at[2] * si) * s : at[0], z = wp ? wp.z + (-at[0] * si + at[2] * co) * s : at[2];
+    const under = (wp ? wp.y + (at[1] - h / 2) * s : at[1] - h / 2 + model.terrain.sample(x, z)) - model.terrain.sample(x, z);
+    if (Math.abs(under) > 0.05) continue;
+    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + yaw });
+  }
+  return out;
+}
+type FlatShape = { at: readonly number[]; half: readonly [number, number]; h: number; yaw: number };
+/** The upright, low, wide shapes of a kit in its own frame. They follow from its program and the thing's params alone, so
+ *  they are read once for each pair, not for every thing with every change of the world: reading the programs was 0.37 of
+ *  the 0.5 s a world with 200 Souls spent on blocked ground before its card went (#10100). Freed with the def. */
+const flatShapes = new WeakMap<object, Map<string, readonly FlatShape[]>>();
+const FLAT_PARAMS = 512;   // the most params kept for one kit: past them it starts over
+function flatShapesOf(args: unknown, params: Record<string, unknown>): readonly FlatShape[] {
+  if (!args || typeof args !== 'object') return [];   // no program
+  let of = flatShapes.get(args); if (!of) flatShapes.set(args, of = new Map());
+  const key = JSON.stringify(params); let out = of.get(key);
+  if (!out) { out = readFlatShapes(args, params); if (of.size >= FLAT_PARAMS) of.clear(); of.set(key, out); }
+  return out;
+}
+function readFlatShapes(args: object, params: Record<string, unknown>): FlatShape[] {
+  let shapes: KitShape[];
+  try { shapes = expandKitProgram(args, params).shapes; } catch { return []; }
+  const out: FlatShape[] = [];
   for (const sh of shapes) {
-    if (!kitWhen(sh.when, e.params ?? {}) || Math.abs(sh.pitch ?? 0) > 1e-6 || Math.abs(sh.roll ?? 0) > 1e-6) continue;
+    if (!kitWhen(sh.when, params) || Math.abs(sh.pitch ?? 0) > 1e-6 || Math.abs(sh.roll ?? 0) > 1e-6) continue;
     const box = sh.kind === 'box' || sh.kind === 'rbox', h = box ? sh.size?.[1] ?? 1 : sh.kind === 'cyl' ? sh.h ?? 1 : NaN;
     const half: [number, number] = box ? [(sh.size?.[0] ?? 1) / 2, (sh.size?.[2] ?? 1) / 2] : [sh.r ?? 0.5, sh.r ?? 0.5];
     if (!(h < 0.3) || Math.min(half[0], half[1]) < 0.25) continue;
-    const x = wp ? wp.x + (sh.at[0] * co + sh.at[2] * si) * s : sh.at[0], z = wp ? wp.z + (-sh.at[0] * si + sh.at[2] * co) * s : sh.at[2];
-    const under = (wp ? wp.y + (sh.at[1] - h / 2) * s : sh.at[1] - h / 2 + model.terrain.sample(x, z)) - model.terrain.sample(x, z);
-    if (Math.abs(under) > 0.05) continue;
-    out.push({ c: [x, z], half: [half[0] * s, half[1] * s], yaw: (wp?.yaw ?? 0) + (sh.yaw ?? 0) });
+    out.push({ at: sh.at, half, h, yaw: sh.yaw ?? 0 });
   }
   return out;
 }

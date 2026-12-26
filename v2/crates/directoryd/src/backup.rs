@@ -11,7 +11,10 @@
 //!   append-only file (`append`) as it is, the longer copy winning at a restore.
 //! - **A store ships when it changes, at most every `ship_s` seconds**, to the world's bucket beside O3's `part/`
 //!   pieces ([`object_key`]), sealed (AES-256-GCM) under a key derived from the recovery passphrase, which is kept off
-//!   the machine (`BACKUP_RECOVERY_PASSWORD`). The bucket keeps the newest copy of each store.
+//!   the machine (`BACKUP_RECOVERY_PASSWORD`). The bucket keeps the newest copy of each store, and beside it every support
+//!   a world has had ([`Supports`]).
+//! - **A damaged file is never saved over a whole copy** where its owner can tell ([`Mend`]): what is written in its place
+//!   is mended from the copy saved last, or nothing is written and the store is behind.
 //! - **Restoring** writes each copy back to its path and then opens the text store, which finishes every erasure its
 //!   removal list names (K16 rule 6): words erased before the loss stay erased whatever copy of the words came back.
 //!   The restore is the `backup` crate's (`v2/tools/ops/backup`); the list, the seal and the shipper are here, so the
@@ -28,8 +31,9 @@ use std::path::{Path, PathBuf};
 
 use crate::directory::folder::Folder;
 use crate::directory::s3::S3;
-use crate::directory::store::{Object, R, Store, When, refuse};
+use crate::directory::store::{Object, R, Store, Tag, When, refuse};
 use replica::effects::Refusal;
+use replica::encode::{from_hex, to_hex};
 use replica::ids::sha256;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -67,6 +71,8 @@ pub enum Copy {
     /// A world's support (#9580): the path is its `boot`, and the copy is `boot` with every file of [`SUPPORT`]
     /// beside it, read together, so a restore never gets a `boot` from one moment and its entries from another.
     Support,
+    /// The same copy kept under a name of its own each time it has changed ([`Supports`]); never a store to restore.
+    Supports,
     /// The log and its checkpoints: O3 ships them, not this.
     O3,
 }
@@ -74,7 +80,7 @@ pub enum Copy {
 /// What a world's start reads beside its log, its `facts.json` and its `world.json` (which are stores of their own,
 /// #7797): files and folders in the world's folder, written when the world is made (a fork of its template, or a
 /// seed) and by a release's move. [`Copy::Support`] ships those that are there as one copy.
-pub const SUPPORT: [&str; 12] = [
+pub const SUPPORT: [&str; 15] = [
     "boot",
     "header.kinds",
     "world.kinds",
@@ -86,8 +92,22 @@ pub const SUPPORT: [&str; 12] = [
     "stock.json",
     "library",
     "entries",
+    ENTRIES_HELD,
+    ENTRIES_MADE,
+    ENTRIES_SHOWN,
     "hatches",
 ];
+
+/// The list of the kinds a world keeps its own entry of, and why (#7412): `boot` does not name it, and a rollback takes
+/// it away.
+pub const ENTRIES_HELD: &str = "entries.held";
+/// What each kind the world has had keeps from view, as its entry writes it (`worldd::closed::kept`): every start writes
+/// it, so what was hidden stays hidden.
+pub const ENTRIES_SHOWN: &str = "entries.shown";
+
+/// In a world made from a template, once a release has changed an entry it was made with (#10234): that entry as it
+/// was, and the hash of what stands in its place (`worldd::boot`'s, which its start checks by).
+pub const ENTRIES_MADE: &str = "entries.made";
 
 impl Copy {
     fn parse(s: &str) -> Option<Copy> {
@@ -99,6 +119,7 @@ impl Copy {
             "files" => Copy::Files,
             "text-store" => Copy::TextStore,
             "support" => Copy::Support,
+            "supports" => Copy::Supports,
             "o3" => Copy::O3,
             _ => return None,
         })
@@ -552,7 +573,7 @@ pub fn copy(
             }
             Ok(Some(steady(&at, || listing(&at, ""))?))
         }
-        Copy::Support => {
+        Copy::Support | Copy::Supports => {
             // No `boot`, no copy: a folder that is not yet a world's, or a world from before boots.
             if !there(&at)?.is_some_and(|m| m.is_file()) {
                 return Ok(None);
@@ -609,6 +630,11 @@ pub struct Pass {
     pub failed: Vec<(String, Refusal)>,
     /// The stores that had failed and are not there any more, so nothing of them is behind.
     pub gone: Vec<String>,
+    /// The stores whose copy in the bucket is not the one a [`Shipper::lone`] one put there.
+    pub other: Vec<String>,
+    /// Whether a later look has found a copy of each store a [`Shipper::lone`] one put in its place: until then it cannot
+    /// say that nobody else writes there.
+    pub own: bool,
 }
 
 impl Pass {
@@ -634,6 +660,11 @@ struct Look {
     shipped: Option<[u8; 32]>,
     /// How many times in a row it has failed.
     failed: u32,
+    /// The hash of the sealed copy a [`Shipper::lone`] one put last: no other has it, for each is sealed with a nonce of
+    /// its own. Forgotten when a try fails, as `shipped` is, and once another copy was found in its place.
+    put: Option<[u8; 32]>,
+    /// Whether a later look has found the copy put here in its place.
+    seen: bool,
 }
 
 /// Where a store's copy lives: `store/<name>` for the machine's, `store/worlds/<world>/<name>` for a world's (a key is
@@ -646,9 +677,104 @@ pub fn object_key(e: &Entry) -> String {
     }
 }
 
+/// From where in a world's log a support was in force: the store generation the log is in, the epoch of the claim that
+/// writes it, and how many records it had then. No clock: a world restored from an earlier record writes on under a later
+/// epoch, so the supports of the hours that were lost never pass for the newest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Since {
+    pub generation: Option<String>,
+    pub epoch: u64,
+    pub record: u64,
+}
+
+/// Every support a world has had (#9580), beside its newest: `store/worlds/<world>/supports/<epoch>-<record>-<hash>`,
+/// under `supports/g/<label>/` for a world whose log is in a store generation of its own (its epochs and records begin
+/// again there). Each is written once, never over another, and never taken away.
+pub struct Supports(pub String);
+
+/// One of them: where it lies, and what its name says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub key: String,
+    pub epoch: u64,
+    pub record: u64,
+    /// SHA-256 of the copy ([`pack`]).
+    pub hash: [u8; 32],
+}
+
+impl Supports {
+    pub fn of(world: &str, generation: Option<&str>) -> Supports {
+        let under = generation.map_or_else(String::new, |g| format!("g/{g}/"));
+        Supports(format!("{PREFIX}worlds/{world}/supports/{under}"))
+    }
+
+    fn read(&self, key: &str) -> Option<Kept> {
+        let mut parts = key.strip_prefix(&self.0)?.split('-');
+        let kept = Kept {
+            key: key.to_owned(),
+            epoch: parts.next()?.parse().ok()?,
+            record: parts.next()?.parse().ok()?,
+            hash: from_hex(parts.next()?).ok()?.try_into().ok()?,
+        };
+        parts.next().is_none().then_some(kept)
+    }
+
+    /// Those that lie in the bucket, the newest first: by epoch, then by record. No copy is read.
+    pub fn list(&self, bucket: &impl Store) -> R<Vec<Kept>> {
+        let keys = bucket.list(&self.0)?;
+        let mut out: Vec<Kept> = keys.iter().filter_map(|k| self.read(k)).collect();
+        out.sort_by(|a, b| (b.epoch, b.record, &b.key).cmp(&(a.epoch, a.record, &a.key)));
+        Ok(out)
+    }
+
+    /// Keeps the copy `plain`, in force since `since`, unless the newest there is the same one from no later on; what
+    /// was written.
+    pub fn keep(
+        &self,
+        bucket: &impl Store,
+        key: &Key,
+        since: &Since,
+        plain: &[u8],
+    ) -> R<Option<Shipped>> {
+        let hash = sha256(plain);
+        let there = |k: &Kept| k.hash == hash && k.epoch <= since.epoch && k.record <= since.record;
+        if self.list(bucket)?.first().is_some_and(there) {
+            return Ok(None);
+        }
+        let k = format!(
+            "{}{:020}-{:020}-{}",
+            self.0,
+            since.epoch,
+            since.record,
+            to_hex(&hash)
+        );
+        let sealed = key.seal(&k, plain)?;
+        match bucket.put(&k, &sealed, When::Absent) {
+            Ok(_) => {}
+            // The name holds the copy's hash: a try whose answer was lost, or another run at once, has written this one.
+            Err(e) if e.name == "precondition-failed" && bucket.get(&k)?.is_some() => {}
+            Err(e) => return Err(e),
+        }
+        Ok(Some(Shipped {
+            name: "supports".into(),
+            key: k,
+            bytes: sealed.len() as u64,
+        }))
+    }
+}
+
+/// Asked when a support is kept ([`Supports::keep`]): from where in the world's log it is in force.
+pub type InForce = Box<dyn Fn() -> R<Since> + Send>;
+
 /// Asked before a store is written: whether this program is still the one that may. A refusal holds the write back and is
 /// that store's failure, tried again like any other.
 pub type May = Box<dyn Fn() -> R<()> + Send>;
+
+/// Asked for a changed copy before it is written, by a store's owner that can tell a damaged file: the files to write in
+/// its place, or `None` for the copy as it is. The last argument opens the copy the bucket holds, `None` where it holds
+/// none. A refusal is that store's failure, and the bucket keeps what it has.
+pub type Mend =
+    Box<dyn Fn(&Entry, &Files, &dyn Fn() -> R<Option<Files>>) -> R<Option<Files>> + Send>;
 
 /// Told after each pass how the stores stand.
 pub type Told = Box<dyn Fn(&Standing) + Send>;
@@ -662,6 +788,13 @@ pub struct Shipper<S: Store> {
     pub hooks: BTreeMap<String, Hook>,
     /// None: nobody else writes these keys.
     pub may: Option<May>,
+    /// Nobody else should write these keys, and no claim keeps another from it (the directory's, #9853): at each look at
+    /// a store, a copy in the bucket that is not the one put here last is told ([`Pass::other`]). It holds nothing back.
+    pub lone: bool,
+    /// None: no support is kept but the newest (a world with no store has no log to place it in).
+    pub since: Option<InForce>,
+    /// None: every copy is written as it is.
+    pub mend: Option<Mend>,
     /// Taken off the front of each store's path before it is read under `root` (a world's own folder: `worlds/<world>/`,
     /// when `root` is that folder); its key keeps the whole path.
     pub strip: String,
@@ -685,6 +818,9 @@ impl<S: Store> Shipper<S> {
             stores,
             hooks: BTreeMap::new(),
             may: None,
+            lone: false,
+            since: None,
+            mend: None,
             strip: String::new(),
             staging,
             looks: BTreeMap::new(),
@@ -712,7 +848,12 @@ impl<S: Store> Shipper<S> {
             if start < look.next {
                 continue;
             }
-            match self.ship(e, &k, look.shipped) {
+            let mut other = false;
+            let tried = self.ship(e, &k, &mut look, &mut other);
+            if other {
+                pass.other.push(e.name.clone());
+            }
+            match tried {
                 // Not there (yet): looked for again in the next pass.
                 Ok(None) => {
                     if look.failed > 0 {
@@ -725,6 +866,8 @@ impl<S: Store> Shipper<S> {
                         next: start.saturating_add(e.ship_s.saturating_mul(1_000_000)),
                         shipped: Some(hash),
                         failed: 0,
+                        put: look.put,
+                        seen: look.seen,
                     };
                     pass.shipped.extend(shipped);
                 }
@@ -732,24 +875,47 @@ impl<S: Store> Shipper<S> {
                     let wait_s = (1u64 << look.failed.min(6)).min(RETRY_MAX_S);
                     look.next = clock().saturating_add(wait_s * 1_000_000);
                     look.shipped = None;
+                    look.put = None;
                     look.failed = look.failed.saturating_add(1);
                     pass.failed.push((e.name.clone(), why));
                 }
             }
             self.looks.insert(k, look);
         }
+        // One that keeps failing has put nothing that could be found.
+        let tried = |l: &&Look| l.failed > 0 || l.shipped.is_some();
+        let looks = || self.looks.values();
+        pass.own = looks().any(|l| l.seen) && looks().filter(tried).all(|l| l.seen);
         pass.at_us = clock();
         pass
     }
 
+    /// Whether `found`, what lies under a store's key, is not the copy this shipper put there last. Each such copy once,
+    /// and none while it does not know which is its own (nothing put yet, or a write that may have arrived).
+    fn others(&self, look: &mut Look, found: Option<&Object>) -> bool {
+        let Some(put) = look.put else {
+            return false;
+        };
+        let own = found.is_some_and(|o| sha256(&o.bytes) == put);
+        look.seen |= own;
+        look.put = own.then_some(put);
+        !own
+    }
+
     /// One store looked at: `None` where its file is not there, else its copy's hash, and what was written when that
-    /// is not `last`, the hash the bucket holds already.
+    /// is not `look.shipped`, the hash the bucket holds already. `other`: another's copy was found in its place.
     fn ship(
         &self,
         e: &Entry,
         k: &str,
-        last: Option<[u8; 32]>,
+        look: &mut Look,
+        other: &mut bool,
     ) -> R<Option<([u8; 32], Option<Shipped>)>> {
+        let since = match (e.copy, &self.since) {
+            (Copy::Supports, None) => return Ok(None),
+            (Copy::Supports, Some(since)) => Some(since),
+            _ => None,
+        };
         let local = Entry {
             path: e
                 .path
@@ -763,21 +929,47 @@ impl<S: Store> Shipper<S> {
         };
         let plain = pack(&files);
         let hash = sha256(&plain);
-        if last == Some(hash) {
+        if look.shipped == Some(hash) {
+            // A bucket that does not answer now is asked at the next look: nothing waits to be written.
+            if self.lone
+                && let Ok(found) = self.bucket.get(k)
+            {
+                *other = self.others(look, found.as_ref());
+            }
             return Ok(Some((hash, None)));
         }
-        let sealed = self.key.seal(k, &plain)?;
         // Nothing is asked of the bucket for a program that may not write.
         let may = || self.may.as_ref().map_or(Ok(()), |may| may());
         may()?;
+        if let Some(since) = since {
+            let since = since()?;
+            let world = e.path.split('/').nth(1).unwrap_or_default();
+            let supports = Supports::of(world, since.generation.as_deref());
+            let kept = supports.keep(&self.bucket, &self.key, &since, &plain)?;
+            return Ok(Some((hash, kept)));
+        }
         // The order is what keeps another writer's copy safe, however long the write takes: the old copy's tag, then
         // whether this program may still write, then the write, which holds only on that tag (or where nothing lay).
         // Who may write after us writes after our last asking, so after our reading of the tag: a copy it puts before
         // our write ends has another tag, and ours is refused; one it puts later replaces ours.
-        let etag = self.bucket.get(k)?.map(|o| o.etag);
+        let old = self.bucket.get(k)?;
+        *other = self.others(look, old.as_ref());
+        let last = || match &old {
+            Some(o) => unpack(&self.key.open(k, &o.bytes)?).map(Some),
+            None => Ok(None),
+        };
+        let mended = match &self.mend {
+            Some(mend) => mend(e, &files, &last)?,
+            None => None,
+        };
+        let etag = old.map(|o| o.etag);
+        let sealed = self
+            .key
+            .seal(k, &mended.map_or(plain, |files| pack(&files)))?;
         may()?;
         let when = etag.as_deref().map_or(When::Absent, When::Is);
         self.bucket.put(k, &sealed, when)?;
+        look.put = self.lone.then(|| sha256(&sealed));
         Ok(Some((
             hash,
             Some(Shipped {
@@ -801,9 +993,16 @@ struct Behind {
 }
 
 /// What a program says of its passes ([`Shipper::due`]): a store's failure, once and then every [`SAID_AGAIN_S`] with how
-/// long it has been behind, and that it ships again.
+/// long it has been behind, that it ships again, and each copy another one put in its place.
 #[derive(Default)]
-pub struct Said(BTreeMap<String, Behind>);
+pub struct Said {
+    behind: BTreeMap<String, Behind>,
+    /// Whether another's copy was found. Kept until the program ends: nothing seen here shows that the other one has
+    /// stopped, only that it has not written since.
+    other: bool,
+    /// Whether every copy put here was found in its place once.
+    own: bool,
+}
 
 impl Said {
     /// The lines to say after `pass`: `shipping again` only for a store that has shipped.
@@ -812,7 +1011,7 @@ impl Said {
         let now = pass.at_us;
         let behind = |since: u64| now.saturating_sub(since) / 1_000_000;
         for s in &pass.shipped {
-            if let Some(b) = self.0.remove(&s.name) {
+            if let Some(b) = self.behind.remove(&s.name) {
                 out.push(format!(
                     "backup: shipping again: {} ({} s behind)",
                     s.name,
@@ -821,11 +1020,19 @@ impl Said {
             }
         }
         for name in &pass.gone {
-            self.0.remove(name);
+            self.behind.remove(name);
+        }
+        self.own |= pass.own;
+        for name in &pass.other {
+            self.other = true;
+            out.push(format!(
+                "backup: {name}: the copy in the bucket is not the one put here last: another one writes to the same \
+                 bucket, or somebody changed or removed the copy"
+            ));
         }
         for (name, e) in &pass.failed {
             let why = format!("{}: {}", e.name, e.detail);
-            let b = self.0.get(name);
+            let b = self.behind.get(name);
             if b.is_some_and(|b| b.why == why && behind(b.said) < SAID_AGAIN_S) {
                 continue;
             }
@@ -842,22 +1049,25 @@ impl Said {
                 since,
                 said,
             };
-            self.0.insert(name.clone(), behind);
+            self.behind.insert(name.clone(), behind);
         }
         out
     }
 
     /// How the stores stand after a pass that ended at `at_us`.
     pub fn standing(&self, at_us: u64) -> Standing {
-        let behind = |b: &Behind| (b.name, at_us.saturating_sub(b.since) / 1_000_000);
-        Standing(self.0.values().map(behind).collect())
+        let secs = |since: u64| at_us.saturating_sub(since) / 1_000_000;
+        let behind = self.behind.values().map(|b| (b.name, secs(b.since)));
+        let other = (self.other || self.own).then_some(self.other);
+        Standing(behind.collect(), other)
     }
 }
 
-/// The stores that are behind: for each its last refusal's name and for how long, in seconds. No store's name, key or
-/// path, for a program's health figures are read by more than its operator.
+/// The stores that are behind: for each its last refusal's name and for how long, in seconds. And whether another one
+/// writes to the same bucket ([`Shipper::lone`]): `None` while that is not known. No store's name, key or path, for a
+/// program's health figures are read by more than its operator.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Standing(pub Vec<(&'static str, u64)>);
+pub struct Standing(pub Vec<(&'static str, u64)>, pub Option<bool>);
 
 // --- Running in the owning program (O20b, #3523) ------------------------------------------------------------------
 
@@ -895,10 +1105,24 @@ impl Store for Bucket {
         }
     }
 
+    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
+        match self {
+            Bucket::S3(s) => s.listed(prefix),
+            Bucket::Folder(f) => f.listed(prefix),
+        }
+    }
+
     fn delete(&self, key: &str) -> R<()> {
         match self {
             Bucket::S3(s) => s.delete(key),
             Bucket::Folder(f) => f.delete(key),
+        }
+    }
+
+    fn head(&self, key: &str) -> R<Option<(u64, String)>> {
+        match self {
+            Bucket::S3(s) => s.head(key),
+            Bucket::Folder(f) => f.head(key),
         }
     }
 }
@@ -970,7 +1194,7 @@ pub fn owned_by(owner: &str, worlds: &[&str]) -> R<Vec<Entry>> {
 }
 
 #[allow(clippy::disallowed_methods)] // Operations: when a store last shipped is wall time; nothing here is on a tick.
-fn unix_us() -> u64 {
+pub(crate) fn unix_us() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_micros() as u64)
@@ -981,8 +1205,25 @@ fn unix_us() -> u64 {
 pub struct With {
     pub hooks: BTreeMap<String, Hook>,
     pub may: Option<May>,
+    /// [`Shipper::lone`].
+    pub lone: bool,
+    pub since: Option<InForce>,
+    pub mend: Option<Mend>,
     /// Told after each pass how the stores stand.
     pub standing: Option<Told>,
+}
+
+/// `stores` with a drill's or a test's shorter interval `most` (`SOULS_BACKUP_SHIP_S`), never longer than the list's.
+/// They stand by the list's own intervals, so a pass still looks first at the ones that ship most often
+/// ([`Shipper::due`]) where that makes them all the same.
+fn shortened(mut stores: Vec<Entry>, most: Option<u64>) -> Vec<Entry> {
+    stores.sort_by_key(|e| e.ship_s);
+    if let Some(most) = most {
+        for e in &mut stores {
+            e.ship_s = e.ship_s.min(most.max(1));
+        }
+    }
+    stores
 }
 
 /// Starts `program`'s shipper on a thread of its own: once a second it ships each of `shipper.stores` whose time has
@@ -1013,16 +1254,8 @@ pub fn run(
             format!("{URL_ENV} is set but SOULS_BACKUP_KEY_FILE is not"),
         );
     };
-    // A drill's or a test's shorter interval (`SOULS_BACKUP_SHIP_S`): never longer than the list's.
-    let mut stores = stores;
-    if let Some(s) = std::env::var(SHIP_S_ENV)
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-    {
-        for e in &mut stores {
-            e.ship_s = e.ship_s.min(s.max(1));
-        }
-    }
+    let most = std::env::var(SHIP_S_ENV).ok();
+    let stores = shortened(stores, most.and_then(|s| s.parse().ok()));
     let names: Vec<String> = stores.iter().map(|e| e.name.clone()).collect();
     let said = format!(
         "{program}: backup: shipping {} to {}",
@@ -1033,6 +1266,9 @@ pub fn run(
     let mut shipper = Shipper::new(bucket, key?, root, stores, staging);
     shipper.hooks = with.hooks;
     shipper.may = with.may;
+    shipper.lone = with.lone;
+    shipper.since = with.since;
+    shipper.mend = with.mend;
     shipper.strip = strip.to_owned();
     std::thread::Builder::new()
         .name("backup".into())
@@ -1065,6 +1301,33 @@ mod tests {
         std::fs::write(d.join("a"), "a").unwrap();
         std::fs::write(d.join("held/model"), "a model").unwrap();
         d
+    }
+
+    /// #9986: a world's words wait until its removal list has been looked at, so the list comes first in a pass, also
+    /// in a test or a drill, where every store has the same interval.
+    #[test]
+    fn a_shorter_interval_keeps_the_removal_list_first() {
+        let d = scratch("order");
+        let words = d.join("worlds/w/log.text");
+        std::fs::create_dir_all(words.join("uploads")).unwrap();
+        for file in ["text", "removed"] {
+            std::fs::write(words.join(file), "").unwrap();
+        }
+        let stores = shortened(world_stores("w").unwrap(), Some(1));
+        assert!(stores.iter().all(|e| e.ship_s == 1));
+        let bucket = Folder::new(d.join("bucket"));
+        let key = Key::from_passphrase(b"a recovery passphrase for the test").unwrap();
+        let mut shipper = Shipper::new(bucket, key, d.clone(), stores, d.join("staging"));
+        let looked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told = std::sync::Arc::clone(&looked);
+        shipper.mend = Some(Box::new(move |e, _, _| {
+            told.lock().unwrap().push(e.name.clone());
+            Ok(None)
+        }));
+        let pass = shipper.due(&|| 1);
+        assert!(pass.failed.is_empty());
+        assert_eq!(*looked.lock().unwrap(), ["removals", "text"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

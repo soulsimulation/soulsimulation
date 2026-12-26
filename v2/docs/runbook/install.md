@@ -26,7 +26,7 @@ The view tier runs inside each world's process (`worldd`), so it has no unit of 
 `souls` in `souls.slice`, whose `MemoryMax` is 24 GB (14 GB until 24 Nov, 18 GB until 29 Nov, when 17 worlds filled it): eleven worlds at their measured peaks (Eden 1.7 GB, the others
 0.85 GB) with a third to spare, inside what the production host has left beside today's system (its units' comment has
 the numbers), and `MemoryLow` 2 GB for Eden's.
-Inside it a world may use 2 GB (O1) unless `v2/tools/ops/units/world-limits.json` gives it more (Eden 4 GB; the
+Inside it a world may use 2 GB (O1) unless `v2/tools/ops/units/world-limits.json` gives it more (Eden and Bombay Beach 4 GB; the
 install writes its `worldd@<world>.service.d/limits.conf`, [world-restarting](world-restarting.md#how-a-world-runs)),
 a gateway 512 MB, the directory 256 MB, the origin 2 GB for all its processes (6 on 8 cores, `ORIGIN_PROCESSES`;
 [viewer cache](../viewer-cache.md)). The processor and the disk are shared, never capped: the slice's `CPUWeight`
@@ -49,6 +49,15 @@ disk every world's log shares; `--uploads-most-files <n>` and `--uploads-most-by
 change them for one world, and its god lists and removes them (`GET /v2/uploads`, `DELETE /v2/uploads/<hash>`).
 The gateway counts them from the folder (and its `held` folder) at each start, a file sent twice once, and keeps no
 upload in memory (#6583).
+
+An upload that no kind names any more but that the world's recorded past shows is kept: `DELETE` refuses it
+`upload.in-past`, unless its body is `{"anyway": true}`, after which replays draw that thing without its model. A picture
+no kind names may still hang by its address in a frame, a mural or a screen, which is not looked up, so it goes only with
+that body too (`upload.maybe-used`). The world
+writes what its past needs to `<world>/uploads.past`, beside the folder. These files count neither as files nor as bytes
+of the world's 200 and 200 MB, up to 200 MB of their own (`--uploads-most-past-bytes <n>`); what they hold over that
+counts with the others, and nothing is removed for it. A world of a release before this one writes no such file: its
+gateway then answers `upload.unchecked` to a removal without that body, and counts every file as before.
 
 A world placed before 25 Nov 2026 has no `--uploads`, so its creator's uploads are refused `upload.off`. Once a
 release with `assets-check` has moved (it is then at `/usr/local/lib/souls/assets-check`), add it on the host as the
@@ -196,7 +205,8 @@ A slow or stalled store never stops the directory or refuses an approval. Each r
 world's owner record, then uses the owner last read (after a restart, the one in that world's tokens file) and says so
 in the journal (`degraded: world-owner-unavailable <world>`). Only a store out of reach or too slow is covered that
 way: a world the store answers is missing, or whose record differs from the map, is refused by name
-(`world-authority-missing`, `world-authority-mismatch`, `world-authority-invalid`). A tokens file is never written with
+(`world-authority-missing`, `world-authority-mismatch`, `world-authority-invalid`), and so is one whose read the store
+fails (`store-error`; a client waiting for its pairing asks again). A tokens file is never written with
 an owner older than the one it names, so a handoff is never undone by a slow read. A revoke or retire rewrites the
 world's tokens file at once with the owner it already names, reading no owner. A write that fails is tried twice more
 within about 150 ms; if it still fails, the world is retried in the background as below, a revoke is refused

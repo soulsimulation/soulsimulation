@@ -139,8 +139,8 @@ test('a seat takes ownership at its recorded arrival without cancelling the prec
 const B = 100_000_000, S0: [number, number, number] = [-400, 0, 574], Q: [number, number, number] = [-400, 0, 20];
 const ease = (u: number) => u * u * (3 - 2 * u), us = (s: number) => B + Math.round(s * 1e6);
 const lerp = (a: readonly number[], b: readonly number[], u: number) => a.map((x, i) => x + (b[i] - x) * u) as [number, number, number];
-function seatBody({ turn = true, records = true } = {}): Body {
-  const seat = { height: 465, lie: false, heading: Math.PI / 2 };
+function seatBody({ turn = true, records = true, lie = false } = {}): Body {
+  const seat = { height: 465, lie, heading: Math.PI / 2 };
   const samples: Body['samples'] = [{ at: us(0), p: [1100, 0, 574] }, { at: us(0.5), p: [1100, 0, 574] }];
   for (let k = 1; k <= 15; k++) samples.push({ at: us(0.5 + k * 0.1), p: lerp([1100, 0, 574], S0, k / 15) });
   for (let k = 1; k <= 11; k++) samples.push({ at: us(2 + k * 0.05), p: lerp(S0, Q, ease(k / 12)) });
@@ -150,7 +150,7 @@ function seatBody({ turn = true, records = true } = {}): Body {
   for (let k = 1; k <= 13; k++) samples.push({ at: us(7.2 + k * 0.1), p: lerp(S0, [-1700, 0, 574], k / 13) });
   return { entity: 'v2_s_1', soul: 'soul-s-1', name: 'Sol', heading: Math.PI, samples,
     ...(turn ? { turns: [{ at: us(2), from: Math.PI, to: Math.PI / 2 }] } : {}),
-    ...(records ? { seatMoves: [{ kind: 'sit' as const, start: us(2), contact: us(2.6), end: us(3) }, { kind: 'rise' as const, start: us(6), contact: us(6.5), end: us(6.8) }] } : {}) };
+    ...(records ? { seatMoves: [{ kind: lie ? 'lie' as const : 'sit' as const, start: us(2), contact: us(2.6), end: us(3) }, { kind: 'rise' as const, start: us(6), contact: us(6.5), end: us(6.8) }] } : {}) };
 }
 function seatTake(b: Body) {
   const chunks = Array.from({ length: 10 }, (_, i) => chunkOf([b], B / TICK_US + i * TICKS, frame).take as unknown as Take);
@@ -169,8 +169,9 @@ test('P5d D1a: the world gliding a body onto and off its seat is never drawn as 
 });
 
 test('P5d D2/D3: the drawn heading eases into the seat from the sit\'s start, holds through the rise, and turns into the walk', () => {
-  for (const turn of [true, false]) {
-    const at = seatTake(seatBody({ turn }));
+  // #10253: and into a bed from the start of lying down
+  for (const [turn, lie] of [[true, false], [false, false], [false, true]]) {
+    const at = seatTake(seatBody({ turn, lie }));
     for (const s of ticksIn(1.9, 7.65))
       assert.ok(turnBy(at(s + 0.05).yaw, at(s).yaw) <= 1.5 * TURN_RATE * DT + 0.002, `turn ${turn}: ${s} -> ${s + 0.05}: ${at(s).yaw} -> ${at(s + 0.05).yaw}`);
     for (const s of ticksIn(2.6, 7.15)) assert.ok(turnBy(at(s).yaw, Math.PI / 2) < 0.002, `turn ${turn}: facing out of the seat at ${s}: ${at(s).yaw}`);

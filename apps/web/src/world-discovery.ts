@@ -1,5 +1,8 @@
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 export class WorldBootstrapError extends Error {readonly unavailable=true;}
+/** What the page says when a world's settings did not come. A WorldBootstrapError is an answer (a 404, a page in place of
+ * settings, another world's settings), so waiting doesn't help; anything else may pass. */
+export const whyNoWorld=(e:unknown)=>e instanceof WorldBootstrapError?'There is no world at this address, or none that can be opened here.':'The server did not answer. It may be restarting: try again in a minute.';
 /** A served HTML fallback is not an API, and one world's config cannot grant
  * entry/control under another namespace. No identity is inferred from the URL. */
 /** `expectedPath`: this build's world path. Old worlds (root build) leave it at `/w/<key>`, main's rule exactly; a

@@ -12,7 +12,9 @@
 //   --binding  the launcher's binding file: SOULS_CUTOVER_BINDING, else /etc/souls/cutover-binding.json, as the launcher
 //   --slug     the world's public name; --old-world its registry id (default `<slug>-1`, registry.mjs worldIdOf)
 //   --stream   the v2 world's public stream path, `/s/<name>/`, which must reach the v2 origin on the page's origin
-//   --routes   the routes file (`souls/world-routes/1`) whose `canonical` flag is the switch; made if missing
+//   --routes   the routes file (`souls/world-routes/1`) whose `canonical` flag is the switch; made if missing, unless it was lost
+//              (its `.before` is there, or a world is bound: v2-switch.routes-missing). Written under the lock every
+//              writer of it takes; one held for 5 s refuses `world-route-update-busy`
 //   --client   the folder with the replica the page loads (`replica.js`, `replica_bg.wasm`; v2's wasm-load package)
 //   --static   the folder the launcher publishes the old world's static views into (made if missing). On a host the
 //              launcher unit's sandbox (deploy/sim-worlds@.service, ProtectSystem=strict) makes every system folder
@@ -31,12 +33,13 @@
 // Run again with no flags but the binding (and the slug), it switches that world on again; flags given replace its binding's.
 // `--back` only clears the flag: the page stops naming the stream, the published files are removed and the old world
 // answers its reads again. Local and operator use; it never touches a v2 world, the front door or any store.
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { BINDINGS, SITE_FIELDS, bindingsOf, cutoverFence } from './cutover.mjs';
+import { tryLock, unlock } from './world-machines.mjs';
 import { isMain } from '../lib/is-main.mjs';
 
-const writeJson = (file, value) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + '\n'); renameSync(`${file}.tmp`, file); };
+const writeJson = (file, value) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + '\n', { flush: true }); renameSync(`${file}.tmp`, file); };
 const readJson = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null);
 
 const UNIT = new URL('./deploy/sim-worlds@.service', import.meta.url);
@@ -55,6 +58,17 @@ export function staticWritable(dir, stage = 'production', writable = unitWritabl
 export function notUnitData(dir, roots = unitWritable('%i').map((d) => dirname(d))) {
   const d = existsSync(dir) ? realpathSync(dir) : resolve(dir);
   if (roots.some((root) => d === root || d.startsWith(root + sep))) throw Error('v2-switch.static-in-unit-data', { cause: `a launcher that is not the unit publishes outside ${roots.join(' ')}` });
+}
+
+/** The lock of the routes file's writers (v2/tools/ops/proxy/route-config.mjs), waited for as they do. */
+function takeLock(routes) {
+  mkdirSync(dirname(routes), { recursive: true });
+  for (const until = Date.now() + 5000; ;) {
+    const mine = tryLock(`${routes}.lock`);
+    if (mine) return mine;
+    if (Date.now() >= until) throw Error('world-route-update-busy');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
 }
 
 /** The switch (`back` false) or the way back for one world: the binding file and the routes file as they are afterwards.
@@ -86,13 +100,21 @@ export function v2Switch({ binding: file, back = false, slug, oldWorld, stream, 
     if (binding.staticDir) { if (unit) staticWritable(binding.staticDir, stage); else notUnitData(binding.staticDir); mkdirSync(binding.staticDir, { recursive: true }); }
     write = whole;
   }
-  const table = readJson(binding.routesFile) ?? { schema: 'souls/world-routes/1', worlds: {} };
-  if (table.schema !== 'souls/world-routes/1' || !table.worlds || typeof table.worlds !== 'object') throw Error('v2-switch.routes-invalid');
-  const route = { ...(table.worlds[binding.canonicalSlug] ?? {}), ...(stream ? { stream } : {}), canonical: !back };
-  if (!back && !/^\/s\/[A-Za-z0-9._/-]+\/$/.test(route.stream ?? '')) throw Error('v2-switch.stream-missing');
-  if (!back) writeJson(file, write); // the binding first: the flag never names a world the launcher is not bound to
-  writeJson(binding.routesFile, { ...table, worlds: { ...table.worlds, [binding.canonicalSlug]: route } });
-  return { binding, route };
+  const routesAt = binding.routesFile, lock = `${routesAt}.lock`, mine = takeLock(routesAt);
+  try {
+    // a table was here if the one before its last change is, or if any world was bound, this one too: it was lost, and is
+    // mended, never begun anew with this world alone. (A first switch cut off between the binding and the table is refused
+    // as well: remove that binding and switch again.)
+    if (!existsSync(routesAt) && (existsSync(`${routesAt}.before`) || list.length)) throw Error('v2-switch.routes-missing');
+    const table = readJson(routesAt) ?? { schema: 'souls/world-routes/1', worlds: {} };
+    if (table.schema !== 'souls/world-routes/1' || !table.worlds || typeof table.worlds !== 'object') throw Error('v2-switch.routes-invalid');
+    const route = { ...(table.worlds[binding.canonicalSlug] ?? {}), ...(stream ? { stream } : {}), canonical: !back };
+    if (!back && !/^\/s\/[A-Za-z0-9._/-]+\/$/.test(route.stream ?? '')) throw Error('v2-switch.stream-missing');
+    if (!back) writeJson(file, write); // the binding first: the flag never names a world the launcher is not bound to
+    if (existsSync(routesAt)) { copyFileSync(routesAt, `${routesAt}.before.tmp`); renameSync(`${routesAt}.before.tmp`, `${routesAt}.before`); }
+    writeJson(routesAt, { ...table, worlds: { ...table.worlds, [binding.canonicalSlug]: route } });
+    return { binding, route };
+  } finally { unlock(lock, mine); }
 }
 
 /** What the world's page on a launcher at `port` carries now: its inline config's v2 fields (null when it names none):

@@ -74,3 +74,27 @@ test('a future envelope after snapshot reset cannot leak through an old phase on
  const r=base();r.receive(part({carryChanges:[{at:0,node:'crew',grips:sliding()},{at:1000000,node:'crew',grips:sliding(0,'souls:raise','a','point:front',1000000)}]}));r.receive({t:'snapshot',s:{nodes:[node('ground',null),node('crew','ground'),node('load','ground')],removed:[]}});
  r.receive(part({from:1000000,to:2000000,carryChanges:[{at:2000000,node:'crew',grips:sliding(0,'souls:raise','a','point:front',2000000)}]}));assert.deepEqual(r.observations(1999999),[]);assert.equal(r.observations(2000000)[0].grips.holds[0].handsUm[0][2],1900000);
 });
+
+test('#9802: who holds, who let go and stands there, and when: kept between questions, and made anew with each hold that comes, ends or goes',()=>{
+ const hold=(body:string)=>({body,grip:'point:'+body,gripUm:[0,0,0]as[number,number,number],handsUm:[[0,0,0],[100000,0,0]]as[[number,number,number],[number,number,number]]});
+ const g=(crew:string,sinceUs:number,bodies:string[],phase='souls:carry')=>({crew,load:'load',phase,sinceUs,holds:bodies.map(hold)});
+ const r=base(),is=(body:string)=>(b:string)=>b===body,ends=(body:string,time:number)=>{const e=r.releaseBefore(body,time);return e&&[e.crew,e.sinceUs,e.phase,e.holds.map(h=>h.body)];};
+ const asks=(time:number)=>['a','b'].map(b=>[r.holder(time,is(b)),r.facing(time,is(b))]);
+ r.receive(part({nodes:[node('a','ground'),node('b','ground'),node('crew2','ground')],carryChanges:[{at:100000,node:'crew',grips:g('crew',100000,['a','b'])}]}));
+ assert.deepEqual(asks(50000),[[null,null],[null,null]]);assert.deepEqual(asks(600000),[['a','a'],['b','b']]);assert.equal(ends('a',600000),null);
+ // b leaves the hold, which goes on without it; asked at the same moments as before
+ r.receive(part({from:500000,to:1000000,carryChanges:[{at:550000,node:'crew',grips:g('crew',550000,['a'])}]}));
+ assert.deepEqual(asks(500000),[['a','a'],['b','b']]);assert.deepEqual(asks(600000),[['a','a'],[null,'b']]);
+ assert.deepEqual(ends('b',600000),['crew',550000,'souls:released',['b']]);assert.equal(ends('b',549999),null);
+ // the rest let go; then b takes hold with another crew, and lets go of that too
+ r.receive(part({from:1000000,to:1500000,carryChanges:[{at:1200000,node:'crew',grips:g('crew',1200000,['a'],'souls:released')},{at:1300000,node:'crew2',grips:g('crew2',1300000,['b'])}]}));
+ assert.deepEqual(asks(1250000),[[null,'a'],[null,'b']]);assert.deepEqual(asks(1400000),[[null,'a'],['b','b']]);
+ r.receive(part({from:1500000,to:2000000,samples:[tick('b',1500000,0),tick('b',1900000,500000)],carryChanges:[{at:1500000,node:'crew2',grips:g('crew2',1500000,['b'],'souls:released')}]}));
+ assert.deepEqual(ends('b',2000000),['crew2',1500000,'souls:released',['b']]);assert.deepEqual(ends('b',1400000),['crew',550000,'souls:released',['b']]);
+ assert.deepEqual(asks(1510000),[[null,'a'],[null,'b']]);assert.deepEqual(asks(1900000),[[null,'a'],[null,null]],'b has walked off');
+ // where a body stood when it let go is only known better once its samples are in
+ r.receive(part({from:2000000,to:2500000,samples:[tick('a',1200000,0),tick('a',2100000,3000000)]}));
+ assert.equal(r.facing(2100000,is('a')),null);assert.equal(r.facing(1200000,is('a')),'a');
+ r.receive({t:'snapshot',s:{nodes:[node('ground',null),node('a','ground'),node('b','ground')],removed:[]}});
+ assert.deepEqual(asks(1250000),[[null,null],[null,null]],'a new whole copy knows of no hold');assert.equal(ends('b',2000000),null);
+});

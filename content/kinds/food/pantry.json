@@ -7,10 +7,10 @@
     "front": { "role": "stand", "at_mm": [0, 0, 800] }
   },
   "slots": {
-    "place_1": { "admits": "thing", "most": 1, "at_mm": [-330, 1015, -10], "stand": "front", "fits_mm": [200, 280, 300], "row": "shelf", "place": 1, "end": "first" },
-    "place_2": { "admits": "thing", "most": 1, "at_mm": [-110, 1015, -10], "stand": "front", "fits_mm": [200, 280, 300], "row": "shelf", "place": 2 },
-    "place_3": { "admits": "thing", "most": 1, "at_mm": [110, 1015, -10], "stand": "front", "fits_mm": [200, 280, 300], "row": "shelf", "place": 3 },
-    "place_4": { "admits": "thing", "most": 1, "at_mm": [330, 1015, -10], "stand": "front", "fits_mm": [200, 280, 300], "row": "shelf", "place": 4, "end": "last" }
+    "place_1": { "admits": "thing", "most": 1, "at_mm": [-330, 1015, -10], "stand": "front", "fits_mm": [200, 500, 300], "row": "shelf", "place": 1, "end": "first" },
+    "place_2": { "admits": "thing", "most": 1, "at_mm": [-110, 1015, -10], "stand": "front", "fits_mm": [200, 500, 300], "row": "shelf", "place": 2 },
+    "place_3": { "admits": "thing", "most": 1, "at_mm": [110, 1015, -10], "stand": "front", "fits_mm": [200, 500, 300], "row": "shelf", "place": 3 },
+    "place_4": { "admits": "thing", "most": 1, "at_mm": [330, 1015, -10], "stand": "front", "fits_mm": [200, 500, 300], "row": "shelf", "place": 4, "end": "last" }
   },
   "geometry": { "bounds_mm": [1000, 1550, 400] },
   "forms": {

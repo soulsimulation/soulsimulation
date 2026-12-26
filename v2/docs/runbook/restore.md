@@ -39,15 +39,19 @@ enough) and claims nothing:
    kept it: a fork's from the checkpoint's place (its archive numbers by record); any other world's from the part its
    archive's closed objects reach in the store, or the checkpoint's place if that is earlier, so the archive resumes
    with no gap (`archive-gap` would stop it, and the compactor with it); at the start the world brings its public
-   history to that part from the archive's closed objects (#6761). An archive whose next part is past the shipped
-   pieces' last is refused (`restore-archive-ahead`, naming both): the world would number new parts the archive
-   already holds. The operator first checks the generation: rerun with `--generation` set to the label the world
-   last shipped under (the store's newest for this world). If that is the label, the store lost records the archive
-   holds; do not delete or move archive objects to get past it: file an issue with the refusal line and keep the
-   store as it is (#7641). That reads the pieces from record 0, the one read
-   beyond step 1, and it grows with the world's age; every record's place is worked out as the writer made it, and the
-   checkpoint's must come out exactly. The log is read back by its own reader. With no checkpoint shipped, the whole
-   log from record 0. A refused restore takes away what it wrote.
+   history to that part from the archive's closed objects (#6761). A world whose oldest hours were thinned (#10378) and
+   that is set back to before the time its mark names publishes only the first minute of each hour until it has passed
+   that time. Its archive holds everything: to have every minute, remove the mark, `history/kept`
+   among its history in the store, before it starts. An archive whose next part is past the shipped
+   pieces' last, or a fork's whose next record is, is refused (`restore-archive-ahead`, naming both): the world would
+   number new parts, a fork new records, that the archive already holds. If the world still runs, restore again a
+   minute later. Then the operator checks the generation: rerun with `--generation` set to the label the world last
+   shipped under (the store's newest for this world). If that is the label, the archive holds records the shipped log
+   lacks (the last records may not have been shipped, or the store lost some); do not delete or move archive objects
+   to get past it: file an issue with the refusal line and keep the store as it is (#7641). That reads the pieces
+   from record 0, the one read beyond step 1, and it grows with the world's age; every record's place is worked out
+   as the writer made it, and the checkpoint's must come out exactly. The log is read back by its own reader. With no
+   checkpoint shipped, the whole log from record 0. A refused restore takes away what it wrote.
 4. **`header`** from the pieces, and the world's own stores (`log.text/`, `tokens`, `tokens.souls`) by O20's restore
    from `$SOULS_BACKUP_URL`'s bucket (else the world's store), with the key `$SOULS_BACKUP_KEY_FILE` names.
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,
@@ -60,7 +64,18 @@ enough) and claims nothing:
    moves, bodies, stock and `hatches/` as one of its stores (`support`, one copy read together), at its first start
    on a build that does and whenever a file of it has changed. When the bucket holds it, the restore takes the whole
    support from the bucket and nothing from `--from`, so it no longer depends on the template as the catalogue holds
-   it that day (each release makes `empty` and `pond-village` again with its own kinds). A world that has not yet
+   it that day (each release makes `empty` and `pond-village` again with its own kinds). Beside the newest the bucket
+   keeps every support the world has had, each under the claim and the record of its log from which it was in force
+   (`supports/<epoch>-<record>-<hash>`). The restore takes the newest that is not past the end of the log it restores,
+   that opens and that fits. `support: the world's own, from its stores: ...` names the one it took, and a line `...
+   not used: ...` each one it passed over, and why. The copy under `support` is the newest kept one written again. When
+   it is not, it is tried first, and its line says `its newest copy, not the same as <the kept one it goes before>`.
+   Nothing in the bucket tells the two reasons apart. Either something that keeps none wrote it last (0.197 or before, a
+   release for a world that sleeps, an operator): then it is the right one. Or the world was lost between its two
+   writes: then `support` may be older than the kept one named, or from past the end of the log. If the world that comes
+   back has the wrong entries, restore again from a copy of the bucket without that `support` object: the kept ones are
+   then taken in their order. A restore with the program of 0.197 or before knows none of this: it
+   needs `--from` or the wrapper's fork, whatever the bucket holds. A world that has not yet
    started on such a build still gets the template's fork, and `ops world-restore` then checks what the world's
    start checks first (the folder's `boot` names its facts, its header's kinds and its files, each by hash): a
    template that has changed since the world was made is refused (`restore-support-mismatch`) and nothing is left,
@@ -69,9 +84,19 @@ enough) and claims nothing:
    --template <template> --to <folder> --through <creator> --scope <lineage>`), then `world-restore.sh <slug> --to
    <data root> --instance <instance> --support <folder>`. The template is a kept copy of it. Only one the repository
    holds whole (`worlds/templates/<name>/facts.json`: `empty`, `pond-village`) can also be made again at that
-   release's commit, by `worldd seed` of that folder with `content/kinds` as its entries and `publish-template`. A
-   release makes `eden-2026` and `mars-camp` again from what the machine's catalogue holds, so without a kept copy
-   nothing gives those back. If the template its release made does not fit either, the world's facts or header in the
+   release's commit, by `worldd seed` of that folder with `content/kinds` as its entries and `publish-template`. The
+   first `eden-2026`, as the release before #9562 made it, is kept whole on the machine, in
+   `templates/.aside/eden-2026.own`: the template of a world made from it under the release that build is pinned to.
+   Nothing else gives back an older `eden-2026` or a `mars-camp`: a release makes them again from what the machine's
+   catalogue holds.
+   **Which template (#9580):** the world's row in the directory's `world-list` can say two things. `template_hash`,
+   `1220` and the SHA-256 of a `<template>/template` file, finds a kept copy: the one whose file has that hash. It
+   says nothing against a template made again: each making gives a template a lineage of its own, so that file is
+   another one every time, and the right template made again never has the row's hash. There `made_release` counts,
+   the release whose commit and `worldd` to take. While a row has no `made_release`, take the release that was
+   installed at the row's `made` (seconds since 1970), and for a world made close to a release try both. One that does
+   not fit is refused (`restore-support-mismatch`) and nothing is left, so a wrong try costs only its time.
+   If the template its release made does not fit either, the world's facts or header in the
    bucket are what is wrong: keep the bucket as it is and file an issue with the refusal's lines.
    A support given with `--support` is always used as given (`ops world-restore --from <folder> --from-only`).
 
@@ -91,11 +116,11 @@ the machine is gone.
    kind when the library's change would not fit its state (`kept: entries...`).
 3. **Keep the scratch folder until the restored world has run well:** it has run for a day; its Souls came back where
    they were, and act; and it has shipped its own support, whole (in its log since the start no `backup: not shipped`
-   line without a later `backup: shipping again` for the same store). Not the same night. The bucket holds only the
-   newest copy of a world's support (a bucket with versions off, and R2 has none), and the world ships its folder's
-   support over that copy at its first start. The scratch folder is then the only other one: if the support turns out to
+   line without a later `backup: shipping again` for the same store). Not the same night. The world ships its folder's
+   support at its first start, and that one is then the newest in the bucket, the one step 1 takes. The ones before it
+   stay there (`supports/`), but no command here fetches one of them by name. So if the support turns out to
    be wrong, stop the world, move its folder away and do step 2 again, and its next start ships the right one again.
-   **Do not run step 1 again, and never empty or start this folder:** the bucket may already hold the wrong support. A
+   **Do not run step 1 again, and never empty or start this folder:** the bucket's newest may already be the wrong one. A
    refusal `restore-folder-not-empty` means an earlier step 1 wrote here and ended; the folder is good if that run said
    `support: the world's own, from its stores`. If it is needed again, give it another folder. The folder holds the
    world's words and tokens: keep it on the machine, readable by root only, and remove it when the three things above
@@ -175,6 +200,27 @@ The bars, declared before the run: serving within 10 minutes of the loss; at mos
 counted; the shipped checkpoint's state hashes equal to its root record's; a returning A refused by its epoch, all
 three ways. `cargo test -p ops` also checks that the restored state hash equals the lost writer's own at the last
 shipped version.
+
+### The drill for each template (#9580)
+
+`.github/workflows/restore-drill.yml`, once a night and by hand (`gh workflow run restore-drill.yml`), on a hosted
+runner: the same for a placed world, for each template a person can make a world from (`empty`, `pond-village`,
+`mars-camp`, `eden-2026`), a job for each. Folders stand for the store and the bucket, and no machine is touched. The
+worlds are made by releases as they were published, built from their tags: 0.196, which shipped no support, and the
+newest. A Soul walks in each world and the machine is lost:
+
+- **A:** made at the release, moved to main as a release moves a world that sleeps, started. It comes back with no template.
+- **B:** made at main, then given a kind more by a release: lost before its next start, and lost after it.
+- **C:** made at the release and never started on main, so its support is not in the bucket. The restore refuses, says
+  why and leaves nothing. It comes back with the template its release published, and after `ops support-ship`.
+
+Each time its `facts.json`, `world.json` and support are the lost ones byte for byte (for one made again from its
+template, `world.kinds` and `facts.courses` only once it has started: each start writes them), each record of its log
+is the lost one up to past the last walk and gives the same state, it starts, and the Soul walks the same way again. A
+red night means that one of these worlds would not come back today. It is told in the one issue titled
+`the nightly restore drill did not pass`, which a person closes. The steps are in
+`v2/tools/ops/restore-after-release.test.mjs`, under "The drill". It says nothing of a real bucket's speed, nor of a
+world as large and as old as the living Eden.
 
 ## The first measurement (19 Nov 2026, a laptop, the folder store)
 

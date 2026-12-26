@@ -22,6 +22,10 @@ use replica::pose::Vec3;
 use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN, MOVE_ENDED};
 
+/// #8497: a cup carried into Chiba stands on its projector table's real tops (needs the Mars facts).
+#[path = "walk_to_moved_thing/projector_table.rs"]
+mod projector_table;
+
 mod body_steps;
 use body_steps::{flat, in_world, parts, rows};
 mod world_child;
@@ -1284,4 +1288,134 @@ fn i8812_a_walk_to_a_hidden_thing_tells_nobody_else_of_it() {
         Some(&still.to_value())
     );
     assert!(ends(&told, MOVE_ENDED)[0].contains_key(&7));
+}
+
+/// The runs the log has begun (`begun`) or ended for `body`: each one's number, the node its entry is on, and the
+/// entry's place in the log.
+fn runs_of(dir: &Path, body: Id, begun: bool) -> Vec<(u64, Id, u64)> {
+    let event = ["souls:form-ended", "souls:form-started"][usize::from(begun)];
+    let mut out = Vec::new();
+    for e in parts(dir).into_iter().flat_map(|p| p.effects) {
+        for n in e.events.iter().flatten() {
+            if n.name.as_str() == event
+                && n.fields.get(&2).and_then(|v| read_id(v).ok()) == Some(body)
+                && let Some(Value::Uint(run)) = n.fields.get(&1)
+            {
+                out.push((*run, e.envelope.node, e.envelope.sequence));
+            }
+        }
+    }
+    out
+}
+
+/// The first Soul's act `verb` on `target`, and its leave of the world as soon as the act has begun: the run it was in.
+fn leaves_in(r: &mut Run, verb: &str, target: Id, args: BTreeMap<u64, Value>) -> (u64, Id, u64) {
+    let before = runs_of(&r.dir, r.me, true).len();
+    r.a.send(verb, Some(target), args);
+    // Ten seconds of 5 ms waits.
+    let run = (0..2_000)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            runs_of(&r.dir, r.me, true).get(before).copied()
+        })
+        .expect("the act begins");
+    r.a.send(answers::LEAVE, None, BTreeMap::new());
+    let both = [r.a.answer("one of the two"), r.a.answer("the other")];
+    assert_eq!(
+        both.iter().filter(|a| a.is_ok()).count(),
+        1,
+        "the leave is taken, the act is not done: {both:?}"
+    );
+    run
+}
+
+/// Where the log removes `node`.
+fn removed_at(dir: &Path, node: Id) -> u64 {
+    let gone = |c: &replica::effects::ChangeRec| matches!(c.change, Change::Remove { node: n } if n == node);
+    parts(dir)
+        .into_iter()
+        .flat_map(|p| p.effects)
+        .find(|e| matches!(&e.body, Body::Changes(cs) if cs.iter().any(gone)))
+        .expect("it is removed")
+        .envelope
+        .sequence
+}
+
+/// #9846: a Soul waves for a minute, an act on its own body and on no thing, and leaves the world in the middle of it.
+/// The act's end is in the log, on the body, before the body goes.
+#[test]
+fn i9846_a_soul_that_leaves_as_it_waves_ends_its_wave() {
+    let mut r = Run::of("gone-wave", &world(), "0,26");
+    let long = vec![Value::Bytes(b"for".to_vec()), Value::Uint(60)];
+    let args = BTreeMap::from([(1, Value::Array(vec![Value::Array(long)]))]);
+    let me = r.me;
+    let (run, on, _) = leaves_in(&mut r, "eden:wave", me, args);
+    let ended = runs_of(&r.dir, me, false);
+    let gone = removed_at(&r.dir, me);
+    println!("#9846 run {run} on {on:?}, ended {ended:?}, the body removed at {gone}");
+    assert_eq!(on, me, "an act on its own body");
+    assert!(
+        ended
+            .iter()
+            .any(|(n, at, seq)| *n == run && *at == me && *seq < gone),
+        "ended before the body goes: {ended:?}"
+    );
+}
+
+/// #9846: a Soul hidden in a wardrobe leaves the world in the middle of an act on the wardrobe. The act's end is in the
+/// log before the body goes, and what everybody is sent is what the wardrobe's rule lets them have, to the last entry.
+#[test]
+fn i9846_a_soul_in_a_wardrobe_leaves_the_world_in_the_middle_of_an_act() {
+    let mut r = Run::of("gone-inside", &with_wardrobe(), "0,26");
+    let (wardrobe, me) = (r.id("wardrobe"), r.me);
+    r.a.done("eden:open", wardrobe, BTreeMap::new());
+    r.a.done("eden:hide_in", wardrobe, BTreeMap::new());
+    assert_eq!(placed(&r.dir, me).0, wardrobe, "in the wardrobe");
+    let since = parts(&r.dir).iter().map(|p| p.effects.len()).sum::<usize>();
+    let (run, on, _) = leaves_in(&mut r, "eden:step_out", wardrobe, BTreeMap::new());
+    assert_eq!(on, wardrobe);
+    assert_eq!(placed(&r.dir, me).0, wardrobe, "still inside as it left");
+    // The world runs on: whatever it still writes of the leave is written.
+    let ground = r.id("ground");
+    r.b.done("eden:walk", ground, ground_point(2_000, 24_000));
+    let ended = runs_of(&r.dir, me, false);
+    let gone = removed_at(&r.dir, me);
+    println!("#9846 run {run}, ended {ended:?}, the body removed at {gone}");
+    assert!(ended.iter().any(|(n, ..)| *n == run), "ended: {ended:?}");
+
+    let file = "../../../content/kinds/storage/wardrobe.json";
+    let entry = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
+    let kinds = [("eden:wardrobe".to_owned(), json::parse(&entry).unwrap())];
+    let closed = worldd::closed::Closed::of(&kinds);
+    assert!(!closed.is_empty(), "the wardrobe is a closed container");
+    let mut inside = worldd::closed::Inside::new(&closed);
+    inside.seed(&r.im.tree);
+    let id = encode(&me.to_value()).unwrap();
+    let mut told = Vec::new();
+    for e in parts(&r.dir).into_iter().flat_map(|p| p.effects) {
+        let about = inside.apply_about(&e);
+        let all = e.envelope.audience == replica::world_model::Audience::Everyone;
+        if about.is_some() || !all {
+            continue;
+        }
+        let named = inside.named(&e, &[]);
+        told.extend(inside.told(&e, &named, None));
+    }
+    let log = parts(&r.dir).into_iter().flat_map(|p| p.effects);
+    let from = log.skip(since).map(|e| e.envelope.sequence).next().unwrap();
+    let after: Vec<_> = told
+        .iter()
+        .filter(|e| e.envelope.sequence >= from)
+        .collect();
+    println!(
+        "#9846 everybody is sent {} entries from then on",
+        after.len()
+    );
+    assert!(!after.is_empty(), "the other Soul's walk, at least");
+    let holds = |e: &replica::effects::Effect| {
+        let bytes = encode(&e.to_value()).unwrap();
+        bytes.windows(id.len()).any(|w| w == id)
+    };
+    let wrong: Vec<_> = after.iter().filter(|e| holds(e)).collect();
+    assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
 }

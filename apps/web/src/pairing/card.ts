@@ -2,7 +2,7 @@ import { local } from '../browser-storage.ts';
 import { notifyAccountChanged } from '../account-refresh.ts';
 // X2 (0.134): the pairing card's script, copied from v2/web/src/pairing/card.ts; the page is apps/web/pair.html.
 import { browserSession, localTestSignIn, sessionRequest, type BrowserSession } from './signin.ts';
-import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, isChatApp, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, suggestSoulName } from './words.ts';
+import { alreadyLine, answeredLine, askedAgo, askedHere, chatHost, deviceName, doneHref, FAULT_LINE, isChatApp, isFault, oneRefused, pairWords, refusedLine, returnOf, SOUL_IS, stillWaiting, suggestSoulName } from './words.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -64,7 +64,7 @@ async function show() {
     }
     $('said').textContent = answeredLine(body.answered); return;
   }
-  if (status !== 200) { $('said').textContent = `Nothing to approve: ${body.refused}`; return; }
+  if (status !== 200) { $('said').textContent = isFault(body.refused) ? 'This could not be checked just now. Reload this page in a few seconds.' : `Nothing to approve: ${body.refused}`; return; }
   if (request) {
     const r = body.request;
     $('heading').textContent = 'Connect this computer to your account';
@@ -201,13 +201,18 @@ $('one-decline').onclick = async () => {
 $('one-elsewhere').onclick = () => { if (back) location.assign(back.href); };
 $('approve').onclick = async () => {
   if (!session) return;
+  const attempt = generation;
+  // After a fault, or with no room for a Soul (#9902), nothing was decided: the same click can be tried again (#9850),
+  // unless the account changed meanwhile
+  const again = () => { if (attempt === generation) $<HTMLButtonElement>('approve').disabled = false; };
   $<HTMLButtonElement>('approve').disabled = true;
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
     if (status === 200) notifyAccountChanged();
     $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
       : refusedLine(body.refused);
-  } catch (e) { $('said').textContent = (e as Error).message; }
+    if (status !== 200 && stillWaiting(body.refused)) again();
+  } catch (e) { $('said').textContent = (e as Error).message; again(); }
 };
 // First day (28 Nov): a Soul's request is declined here too, and its agent's `start` ends with it at once.
 $('decline').onclick = async () => {
@@ -215,7 +220,7 @@ $('decline').onclick = async () => {
   $<HTMLButtonElement>('decline').disabled = true;
   try {
     const { status, body } = await post('/v1/pair/decline', { code });
-    $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : alreadyLine(body.refused) ?? `Refused: ${body.refused}`;
+    $('said').textContent = status === 200 ? 'Declined. Nothing joined the world.' : alreadyLine(body.refused) ?? (isFault(body.refused) ? FAULT_LINE : `Refused: ${body.refused}`);
     if (status === 200) $('card').hidden = true;
   } catch (e) { $('said').textContent = (e as Error).message; } finally { $<HTMLButtonElement>('decline').disabled = false; }
 };
@@ -223,7 +228,7 @@ $('cancel').onclick = async () => {
   if (!request || !session) return;
   try {
     const { status, body } = await post(`${accountPath}/cancel`, {});
-    $('said').textContent = status === 200 ? 'Request refused.' : `Refused: ${body.refused}`;
+    $('said').textContent = status === 200 ? 'Request refused.' : isFault(body.refused) ? FAULT_LINE : `Refused: ${body.refused}`;
     if (status === 200) $('card').hidden = true;
   } catch (e) { $('said').textContent = (e as Error).message; }
 };

@@ -776,7 +776,7 @@ const here = p => readFileSync(new URL(p, import.meta.url), 'utf8');
 const tapLog = (names = ['works'], skipped = []) => [...names.map((n, i) => `2026-11-09T02:37:10.7160585Z ok ${i + 1} - ${n}`),
   ...skipped.map((n, i) => `2026-11-09T02:37:10.7160585Z ok ${names.length + i + 1} - ${n} # SKIP fixture`),
   `2026-11-09T02:37:10.7Z # tests ${names.length + skipped.length}`, '2026-11-09T02:37:10.7Z # pass 1', `2026-11-09T02:37:10.7Z # skipped ${skipped.length}`, '2026-11-09T02:37:10.7Z # todo 0'].join('\n');
-const allJobs = { 'types-web': 'success', 'client-cli': 'success', 'launcher-0': 'success', 'launcher-1': 'success', 'launcher-2': 'success', 'web-0': 'success', 'web-1': 'success', 'web-2': 'success', packages: 'success' };
+const allJobs = { 'types-web': 'success', 'client-cli': 'success', 'launcher-0': 'success', 'launcher-1': 'success', 'launcher-2': 'success', 'web-0': 'success', 'web-1': 'success', 'web-2': 'success', 'web-3': 'success', packages: 'success' };
 function fakeGithub({ sha, runs, jobs, logs = {} }) {
   const calls = [];
   const ids = {};
@@ -828,7 +828,7 @@ test('CI evidence: only a successful push-to-main or merge_group ci.yml run at t
   const { 'web-0': _web0, ...webTwo } = allJobs;
   assert.match(ciEvidence(sha, fakeGithub({ sha, runs: [ciRun(sha)], jobs: { 7: webTwo } }).args()).notCovered['V4-web'], /web-0=absent/);
   // a path-scoped merge-group run covers what it ran
-  const mg = fakeGithub({ sha, runs: [ciRun(sha, { id: 8, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1' })], jobs: { 8: { 'types-web': 'success', 'web-0': 'success', 'web-1': 'success', 'web-2': 'success' } } });
+  const mg = fakeGithub({ sha, runs: [ciRun(sha, { id: 8, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1' })], jobs: { 8: { 'types-web': 'success', 'web-0': 'success', 'web-1': 'success', 'web-2': 'success', 'web-3': 'success' } } });
   assert.deepEqual(ciEvidence(sha, mg.args()).covered, ['V1-types', 'V2-build-root', 'V4-web']);
   // a push run is preferred over a newer merge-group run
   const both = fakeGithub({ sha, runs: [ciRun(sha), ciRun(sha, { id: 9, event: 'merge_group', head_branch: 'gh-readonly-queue/main/pr-1' })], jobs: { 7: allJobs, 9: {} } });

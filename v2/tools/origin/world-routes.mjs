@@ -24,11 +24,12 @@ import { request } from 'node:http';
 import { posix } from 'node:path';
 
 export const WORLD_ROUTES = '/var/lib/souls/routes/worlds.json';
+const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const WORLD = /^\/(preview\/)?w\/([a-z0-9][a-z0-9-]{0,62})(\/.*)?$/;
 // The machines list and the one check are one copy for every reader, kept beside today's launcher because nothing
 // outside v2/ may import from v2/ (K14): in a checkout it is the launcher's file, installed it is beside this one
 // (install.sh `origin`), as ops.mjs reads the launcher's overview data.
-const { MACHINES, dialOf, gatewayOf, local, machinesOrProblem, readMachines } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
+const { MACHINES, dialOf, gatewayOf, keptRoutes, local, machinesOrProblem, readMachines } = await import(existsSync(new URL('./world-machines.mjs', import.meta.url))
   ? './world-machines.mjs' : '../../../tools/world-launcher/world-machines.mjs');
 export { MACHINES, dialOf, gatewayOf, machinesOrProblem, readMachines };
 /** K3 (0.133): an allowed upload a creator's kind names (gatewayd's `GET /v2/uploads/<hash>`, immutable by hash). */
@@ -43,16 +44,23 @@ const publicPath = (s) => typeof s === 'string' && /^\/s\/[A-Za-z0-9._/-]+\/$/.t
  * `machine` and `elsewhere`, that machine's own viewers' origin, which serves its stream. `refused` is for a program
  * whose list was refused (worldRoutes): a route that names a machine, or whose gateway only a list could allow, is
  * then kept as `{ unconfigured: true, … }` with no gateway, so the worlds on this machine go on being served.
+ * `rowwise` is for a program that serves: a row that does not hold costs its own world only, kept as `{ bad: true }` with
+ * the public paths it names; a name that is no world's is left out. Without it one bad row refuses the file, so a writer
+ * publishes nothing beside it and it is mended, never dropped.
  */
-export function readWorldRoutes(file, machines = readMachines(), { refused = false } = {}) {
+export function readWorldRoutes(file, machines = readMachines(), { refused = false, rowwise = false } = {}) {
   const value = JSON.parse(readFileSync(file, 'utf8'));
-  if (!value || value.schema !== 'souls/world-routes/1' || !value.worlds || Array.isArray(value.worlds)) throw Error('world-routing-unconfigured');
+  if (!value || value.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) throw Error('world-routing-unconfigured');
   const worlds = Object.create(null);
+  const bad = (world, entry) => {
+    if (!rowwise) throw Error('world-routing-unconfigured');
+    if (NAME.test(world)) worlds[world] = { bad: true, elsewhere: entry?.machine !== undefined, paths: [entry?.stream, entry?.history].filter(publicPath) };
+  };
   for (const [world, entry] of Object.entries(value.worlds)) {
-    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(world) || !entry || !publicPath(entry.stream) || (entry.history !== undefined && !publicPath(entry.history)) || (entry.canonical !== undefined && typeof entry.canonical !== 'boolean') || (entry.archived !== undefined && typeof entry.archived !== 'boolean')) throw Error('world-routing-unconfigured');
+    if (!NAME.test(world) || !entry || !publicPath(entry.stream) || (entry.history !== undefined && !publicPath(entry.history)) || (entry.canonical !== undefined && typeof entry.canonical !== 'boolean') || (entry.archived !== undefined && typeof entry.archived !== 'boolean')) { bad(world, entry); continue; }
     const gateway = gatewayOf(entry, machines), rest = { stream: entry.stream, ...(entry.history ? { history: entry.history } : {}), canonical: entry.canonical === true, archived: entry.archived === true };
     if (!gateway && refused) { worlds[world] = { unconfigured: true, ...rest }; continue; }
-    if (!gateway) throw Error('world-routing-unconfigured');
+    if (!gateway) { bad(world, entry); continue; }
     worlds[world] = { gateway: gateway.origin, ...rest,
       ...(entry.machine !== undefined ? { machine: gateway.machine } : {}), ...(gateway.here ? {} : { elsewhere: machines.machines[gateway.machine].origin }) };
   }
@@ -72,7 +80,9 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
   const { machines, problem } = machinesOrProblem(machinesFile);
   if (problem) console.error(`world-routes: machines-unconfigured: the machines list is refused (${problem}): worlds on this machine are served; a world that names a machine answers 503 until the list is fixed and this program restarted`);
   const state = { machines: problem ? 'unconfigured' : machines ? 'listed' : 'none', ...(problem ? { problem } : {}) };
-  const routes = () => readWorldRoutes(file, machines, { refused: Boolean(problem) });
+  // While the file cannot be read the last good table stays (keptRoutes says why that is safe); a bad row in a table that
+  // reads is never filled from an older one: its world answers 503 until the row is mended.
+  const routes = keptRoutes(() => readWorldRoutes(file, machines, { refused: Boolean(problem), rowwise: true }), { file });
   const selected = (req) => {
     const url = new URL(req.url, 'http://origin'), match = WORLD.exec(url.pathname);
     if (!match) return null;
@@ -81,6 +91,7 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
     let entry;
     try { entry = routes()[world]; } catch { return { status: 503, refused: 'world-routing-unconfigured' }; }
     if (!entry) return { status: 404, refused: 'world-not-routed' };
+    if (entry.bad) return { status: 503, refused: 'world-routing-unconfigured' };
     if (entry.unconfigured) return { status: 503, refused: 'machines-unconfigured' };
     if (entry.archived) return { status: 410, refused: 'world-archived' };
     if (!preview && !entry.canonical) return { status: 404, refused: 'world-preview-only' };
@@ -178,10 +189,16 @@ export function worldRoutes(file = process.env.SOULS_WORLD_ROUTES || WORLD_ROUTE
     if (Date.now() - readAt < 1000) return elsewhere;
     readAt = Date.now();
     try {
-      elsewhere = Object.values(routes()).filter(r => r.elsewhere || r.unconfigured)
-        .flatMap(r => [r.stream, r.history].filter(Boolean).map(path => ({ prefix: path.slice(2), origin: r.elsewhere,
-          refuse: r.unconfigured ? [503, 'machines-unconfigured'] : r.archived ? [410, 'world-archived'] : null })));
-    } catch { /* unreadable routes: the last good prefixes stay, as the last good files stay on a disk */ }
+      const was = elsewhere;
+      elsewhere = Object.entries(routes()).filter(([, r]) => r.elsewhere || r.unconfigured || r.bad)
+        .flatMap(([world, r]) => (r.bad
+          // a bad row's world: what it was last served from elsewhere, and what a row naming a machine names, is refused
+          // here, never read from this machine's disk, which may still hold a moved world's old files
+          ? [...new Set([...was.filter(p => p.world === world).map(p => p.prefix), ...(r.elsewhere ? r.paths.map(path => path.slice(2)) : [])])]
+            .map(prefix => ({ world, prefix, refuse: [503, 'world-routing-unconfigured'] }))
+          : [r.stream, r.history].filter(Boolean).map(path => ({ world, prefix: path.slice(2), origin: r.elsewhere,
+            refuse: r.unconfigured ? [503, 'machines-unconfigured'] : r.archived ? [410, 'world-archived'] : null }))));
+    } catch { /* no table yet */ }
     return elsewhere;
   };
   const pass = (req, res, stats = {}) => {

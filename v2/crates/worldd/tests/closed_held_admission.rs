@@ -1577,19 +1577,25 @@ fn holds(w: &Commands) -> Option<sim::activity::carry::grips::Holds> {
 /// #9096: the post standing in its bay, its crew joined by Soul 3 first (a helper, holding nothing of it), then Souls 1
 /// and 2, whose holds name them on the post.
 fn helper_first() -> Commands {
-    use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
     let mut w = Commands::new_with(
         false,
         true,
         &[(3, "test:side"), (0, "test:front"), (1, "test:back")],
     );
     assert_eq!(members(&w), vec![id(7), id(4), id(5)], "the helper first");
+    say_holds(&mut w, [id(4), id(5)]);
+    w
+}
+
+/// The crew's holds on the post said as `bodies`, in that order.
+fn say_holds(w: &mut Commands, bodies: [Id; 2]) {
+    use sim::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
     let said = Holds {
         load: id(3),
         phase: HELD.to_owned(),
         since: 0,
         until: None,
-        holds: [id(4), id(5)]
+        holds: bodies
             .into_iter()
             .map(|body| Hold {
                 body,
@@ -1621,7 +1627,6 @@ fn helper_first() -> Commands {
         events: None,
         rest: Rest::new(),
     }]);
-    w
 }
 
 /// #9096: a kept leave's step is carried by the part's holders as B18 reads them, never by a member holding nothing of
@@ -1696,4 +1701,135 @@ fn r107_a_carrying_crews_ends_are_its_holders_not_a_helper_that_joined_first() {
     );
     w.run(1, Verb::SetDown, w.crew, BTreeMap::new())
         .expect("Soul 2's set-down is taken");
+}
+
+/// How the post is turned: where a metre along its own x points on the ground's plan, mm. Its parents' turns only: the
+/// fixture's crew states no point of its slot.
+fn heading(w: &Commands) -> [i64; 2] {
+    let (mut x, mut at) = (Vec3::new(1_000_000, 0, 0), id(3));
+    while at != id(1) {
+        let n = w.tree.node(w.tree.handle(at).unwrap()).unwrap();
+        x = n.place().unwrap().orientation.rotate(x).unwrap();
+        at = n.parent().unwrap();
+    }
+    [x.x / 1000, x.z / 1000]
+}
+
+/// The post's take written with the walkers' maps at `from`, then `n` ticks a tenth of a second apart, a restart before
+/// tick `again` when one is named: after each, whose the post is and how it is turned.
+fn after_the_take(
+    w: &mut Commands,
+    from: i64,
+    n: i64,
+    again: Option<i64>,
+) -> Vec<(i64, Id, [i64; 2])> {
+    let on = |w: &Commands| {
+        let post = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+        post.parent().unwrap()
+    };
+    let ready = w.assembled();
+    assert_eq!(ready.len(), 1, "SETUP: the take");
+    for r in ready {
+        w.commit(r.effects.clone());
+        w.engine.part_written(&r, true, from, &w.tree);
+        w.flush();
+    }
+    let mut out = vec![(from / 1000, on(w), heading(w))];
+    for k in 1..=n {
+        let at = from + k * 100_000;
+        w.serial = at as u64 / 1000;
+        if again == Some(k) {
+            w.restart();
+        }
+        w.engine
+            .tick(&w.tree, &mut w.controller, &mut w.slots, &w.town, at);
+        w.flush();
+        out.push((at / 1000, on(w), heading(w)));
+    }
+    out
+}
+
+/// #10060: a part two take out of its place keeps its turn in their hands, whichever of them held it first. A take has
+/// its first holder for its front (R107); read as they joined, front and back changed places on the next tick, and the
+/// carry turned the part toward them, 51 degrees in 1.1 s.
+#[test]
+fn i10060_a_part_two_take_out_is_not_turned_by_who_held_it_first() {
+    for first in [[id(4), id(5)], [id(5), id(4)]] {
+        for again in [None, Some(3)] {
+            let mut w = Commands::new_at(false, true);
+            assert_eq!(members(&w), vec![id(4), id(5)], "SETUP: as they joined");
+            say_holds(&mut w, first);
+            let was = heading(&w);
+            let part = BTreeMap::from([(1, id(3).to_value())]);
+            w.run(0, Verb::Unseat, w.crew, part)
+                .expect("the two take it out");
+            let seen = after_the_take(&mut w, 200_000, 20, again);
+            for (at, on, now) in &seen {
+                let off = (now[0] - was[0]).abs() + (now[1] - was[1]).abs();
+                println!(
+                    "held first by {first:?}, again {again:?}: at {at} ms on {on:?}, {off} mm a metre"
+                );
+                assert!(off < 50, "turned from {was:?} to {now:?} at {at} ms");
+                assert!(again.is_some() || *on == w.crew, "held on at {at} ms");
+            }
+            let held = holds(&w).expect("its holds");
+            if again.is_none() {
+                let bodies: Vec<Id> = held.holds.iter().map(|h| h.body).collect();
+                assert_eq!(bodies, first, "each at the end it had");
+            }
+        }
+    }
+}
+
+/// #10060: while a crew carries with its second to join in front, its opener names its goal, as before, and the other does
+/// not. And a take asked while its load goes down, which runs in the tick the load comes to rest, has the ends that crew
+/// is then carried by: read in the old order, the post turned half round in their hands.
+#[test]
+fn i10060_who_opened_it_names_the_goal_and_a_take_during_a_set_down_does_not_turn() {
+    let mut w = Commands::new_at(false, true);
+    say_holds(&mut w, [id(5), id(4)]);
+    let part = || BTreeMap::from([(1, id(3).to_value())]);
+    let crew = w.crew;
+    w.run(0, Verb::Unseat, crew, part())
+        .expect("the two take it out");
+    let seen = after_the_take(&mut w, 200_000, 80, None);
+    assert_eq!(seen.last().unwrap().1, crew, "SETUP: held");
+    let to = BTreeMap::from([(1, id(6).to_value()), (2, Value::Uint(1))]);
+    let got = w.run(1, Verb::Goal, crew, to.clone());
+    assert_eq!(got.expect_err("the other").name, "goal.not-the-opener");
+    w.run(0, Verb::Goal, crew, to)
+        .expect("the opener names the goal");
+
+    let said = w.tree.next();
+    w.run(0, Verb::SetDown, crew, BTreeMap::new())
+        .expect("the set-down");
+    let down = w.tree.next();
+    assert_ne!(down, said, "SETUP: it goes down");
+    w.run(0, Verb::Take, crew, part())
+        .expect("a take that waits for it");
+    assert_eq!(w.tree.next(), down, "SETUP: the take waits");
+    // Each tick as the clock has it: the engine's part, a landing written, then the acts that waited.
+    let mut at = w.serial as i64 * 1000;
+    for _ in 0..200 {
+        at += 50_000;
+        w.tick(at);
+        for a in w.engine.reruns() {
+            println!("at {} ms runs what waited: {:?}", at / 1000, a.params);
+            let (c, slots) = (&mut w.controller, &mut w.slots);
+            let ran = w.engine.act(&w.tree, c, slots, &w.town, &a, at);
+            ran.expect("the take runs");
+        }
+        w.flush();
+        if !w.parts.is_empty() {
+            break;
+        }
+    }
+    let was = heading(&w);
+    println!("it lay turned {was:?} at {} ms", at / 1000);
+    for (at, on, now) in after_the_take(&mut w, at, 20, None) {
+        println!("taken up again: at {at} ms on {on:?}, turned {now:?}");
+        let off = (now[0] - was[0]).abs() + (now[1] - was[1]).abs();
+        assert!(off < 50, "turned from {was:?} to {now:?} at {at} ms");
+        assert_eq!(on, crew, "held on at {at} ms");
+    }
 }

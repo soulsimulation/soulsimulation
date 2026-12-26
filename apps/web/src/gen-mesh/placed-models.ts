@@ -2,10 +2,11 @@
 // levels (rendering/look/detail-levels.ts). A module of its own, so neither imports the other.
 import type * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import type { AssetShape, LevelFile } from '../rendering/look/detail-levels.ts';
 
 /** One copy of a loaded file. `object` is fitted to its thing and holds `model`, the file's own scene, in the file's own
- *  coordinates. */
-export type PlacedModel = { gltf: GLTF; object: THREE.Group; model: THREE.Object3D };
+ *  coordinates. `levels`: whoever placed it names its levels of detail and has measured it. */
+export type PlacedModel = { gltf: GLTF; object: THREE.Group; model: THREE.Object3D; levels?: { files: readonly LevelFile[]; shape: AssetShape } };
 
 /** Weak: a view that closes drops its models without telling each. */
 let refs: WeakRef<PlacedModel>[] = [];

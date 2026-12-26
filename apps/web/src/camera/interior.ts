@@ -49,6 +49,7 @@
 // Which room: the room that holds the subject's centre on the map (space-map.ts `roomAt`, the rooms' own outlines: so
 // imported buildings with room data are covered as generated ones are), and, a little before it is in, the room its
 // forecast enters and stays in.
+import { ownRect } from '@souls/ground/cells';
 import { BLOCKED, CELL, DOOR, inRing, N, TILE, type Rooms, type Tile, type TileUpdate } from './space-map/space-map.ts';
 import { DEG, type Shot, type Space } from './planner/shots.ts';
 import { STEP, type Subject, type Vec3 } from './planner/subject.ts';
@@ -416,7 +417,8 @@ export function planRoom(m: RoomMap, i: number): RoomPlan | null {
   if (floor.length) { cx /= floor.length / 2; cz /= floor.length / 2; } else { cx = (x0 + x1) / 2; cz = (z0 + z1) / 2; }
   // doorways: the map's DOOR cells within a cell of the outline, gathered into doors
   const cells: number[] = [];
-  for (let x = Math.floor((x0 - 1) / CELL) * CELL + CELL / 2; x < x1 + 1; x += CELL) for (let z = Math.floor((z0 - 1) / CELL) * CELL + CELL / 2; z < z1 + 1; z += CELL) {
+  const [u0, v0, u1, v1] = ownRect([x0 - 1, z0 - 1, x1 + 1, z1 + 1]);
+  for (let x = Math.floor(u0 / CELL) * CELL + CELL / 2; x < u1; x += CELL) for (let z = Math.floor(v0 / CELL) * CELL + CELL / 2; z < v1; z += CELL) {
     const tx = Math.floor(x / TILE), tz = Math.floor(z / TILE), t = m.tileAt(tx, tz);
     if (!t) continue;
     const ci = Math.floor((x - tx * TILE) / CELL), cj = Math.floor((z - tz * TILE) / CELL);

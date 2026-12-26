@@ -715,22 +715,19 @@
    },
    "expect": {
     "verdict": "no",
-    "reason": "field_differs",
+    "reason": "not_linked",
     "need": 0,
     "detail": {
-     "field": "phase",
-     "found": "over",
-     "wanted": {
-      "is": "playing"
-     }
+     "link": "turn",
+     "count": 0
     },
     "fix": {
      "form": "deal"
     },
     "read": [
      [
-      "t1/field/29",
-      "over"
+      "t1/link/2",
+      0
      ]
     ],
     "says": "no_round"
@@ -794,22 +791,19 @@
    },
    "expect": {
     "verdict": "no",
-    "reason": "field_differs",
+    "reason": "not_linked",
     "need": 0,
     "detail": {
-     "field": "phase",
-     "found": "over",
-     "wanted": {
-      "is": "playing"
-     }
+     "link": "turn",
+     "count": 0
     },
     "fix": {
      "form": "deal"
     },
     "read": [
      [
-      "t1/field/29",
-      "over"
+      "t1/link/2",
+      0
      ]
     ],
     "says": "no_round"

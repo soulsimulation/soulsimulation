@@ -580,70 +580,106 @@ fn a_made_thing_of_a_creators_kind_has_its_solids() {
     assert!(crate::forms::amounts::made_fields(w.live.tree(), &room).is_empty());
 }
 
-/// #3697 re-review: an undo or a redo that would remove a creator's definition while a thing of its kind is left (one
-/// a Soul's form made since, outside the creator's batches) is refused `kind.in-use`, as an edit's removal is: in the
-/// preview the checker plans on and at the tick. Without a thing left, the same undo goes through.
+/// #3697 re-review: an undo or a redo leaves a creator's definition where it is while a thing of its kind is left (one a
+/// Soul's form made since, outside the creator's batches), and says so: in the preview the checker plans on and at the
+/// tick. Without a thing left, the same undo takes it away.
 #[test]
-fn an_undo_or_redo_that_removes_a_kind_a_thing_still_has_is_refused() {
-    let mut w = W::new();
-    let (def, name) = w.define(1, BIRDBATH).expect("defined");
-    let removal = vec![Op::Remove {
-        node: Ref::Node(def),
-    }];
-    w.edit(removal).expect("removed, nothing uses it");
-    let creator = Actor::Creator(w.world.creator);
-    let next = |w: &mut W| {
-        w.at += 1_000;
-        w.at
+fn an_undo_or_redo_leaves_a_kind_a_thing_still_has() {
+    for gone in [false, true] {
+        let mut w = W::new();
+        let (def, name) = w.define(1, BIRDBATH).expect("defined");
+        let remove = |node: Id| {
+            vec![Op::Remove {
+                node: Ref::Node(node),
+            }]
+        };
+        w.edit(remove(def)).expect("removed, nothing uses it");
+        let creator = Actor::Creator(w.world.creator);
+        let turn = |w: &mut W, redo: bool| {
+            w.at += 1_000;
+            let (live, world, rule) = (&mut w.live, &w.world, &mut |_: &_, _: &_| Ok(()));
+            let r = match redo {
+                true => w.history.redo(live, world, creator, w.at, rule),
+                false => w.history.undo(live, world, creator, w.at, rule),
+            };
+            r.expect("undone or redone")
+        };
+        turn(&mut w, false);
+        assert!(w.live.tree().handle(def).is_some(), "the definition back");
+        // A thing of the kind made outside the history, as a Soul's form makes one.
+        let history = std::mem::take(&mut w.history);
+        let at = Ref::Node(w.room);
+        let made = w.edit(vec![place(1, &full(&name), at, BTreeMap::new())]);
+        let thing = made.expect("a birdbath made")[&1];
+        if gone {
+            w.edit(remove(thing)).expect("the birdbath removed");
+        }
+        w.history = history;
+        let preview = w
+            .history
+            .preview(true, None, &w.live, &w.world, creator, w.at + 1_000)
+            .expect("told");
+        assert_eq!(preview.effects.is_empty(), !gone);
+        let left = |r: &undo::Reversed| -> Vec<_> {
+            let left = r.stays.iter();
+            left.map(|s| (s.thing, s.fact, s.why)).collect()
+        };
+        let stays = [(def, undo::Fact::There, undo::Why::InUse)];
+        let stays = if gone { &stays[..0] } else { &stays[..] };
+        // The removal done again, that taken back, and the definition's own batch.
+        assert_eq!(left(&turn(&mut w, true)), stays);
+        assert_eq!(w.live.tree().handle(def).is_none(), gone);
+        assert_eq!(left(&turn(&mut w, false)), []);
+        assert_eq!(left(&turn(&mut w, false)), stays);
+        assert_eq!(w.live.tree().handle(def).is_none(), gone);
+    }
+}
+
+/// #9876: the first value of a state of a creator's kind is undone to the default of the revision the thing was placed
+/// with, not of the one the world defined since, though both have one plain name.
+#[test]
+fn i9876_a_state_is_undone_to_the_default_of_its_things_own_revision() {
+    let record = |hue: u64| {
+        let state = format!(
+            r#""state":{{"hue":{{"n":28,"type":"int","default":{hue},"min":0,"max":9,"audience":{{"rule":"everyone"}}}}}},"text""#
+        );
+        BIRDBATH.replace(r#""text""#, &state)
     };
-    let at = next(&mut w);
-    w.history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect("the removal undone, the definition back");
-    // A thing of the kind made outside the history, as a Soul's form makes one.
-    let history = std::mem::take(&mut w.history);
-    let room = w.room;
-    let thing = w
-        .edit(vec![place(
-            1,
-            &full(&name),
-            Ref::Node(room),
-            BTreeMap::new(),
-        )])
-        .expect("a birdbath made")[&1];
-    w.history = history;
-    let at = next(&mut w);
-    let preview = w
-        .history
-        .preview(true, &w.live, &w.world, creator, at)
-        .expect_err("refused");
-    println!("redo of the removal while {thing:?} is a birdbath: {preview:?}");
-    assert_eq!(preview.name, "kind.in-use");
-    let redo = w
-        .history
-        .redo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect_err("refused at the tick");
-    assert_eq!(redo.name, "kind.in-use");
-    // Undo, past the redo: the definition's own batch, which would remove it from under the birdbath.
-    let undo = w
-        .history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect_err("refused");
-    println!("undo of the definition while {thing:?} is a birdbath: {undo:?}");
-    assert_eq!(undo.name, "kind.in-use");
-    assert!(w.live.tree().handle(def).is_some(), "the definition stays");
-    // With the thing gone (outside the history again), the undo goes through.
-    let history = std::mem::take(&mut w.history);
-    w.edit(vec![Op::Remove {
-        node: Ref::Node(thing),
-    }])
-    .expect("the birdbath removed");
-    w.history = history;
-    let at = next(&mut w);
-    w.history
-        .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
-        .expect("nothing has the kind now");
-    assert!(w.live.tree().handle(def).is_none(), "the definition undone");
+    let mut w = W::new();
+    w.history = undo::History::of(&replica::rules::json::Value::Obj(Vec::new()));
+    let (_, three) = w.define(1, &record(3)).expect("defined");
+    let at = Ref::Node(w.room);
+    let put = |w: &mut W, kind: &str| {
+        let ops = vec![place(1, &full(kind), at, BTreeMap::new())];
+        w.edit(ops).expect("placed")[&1]
+    };
+    let old = put(&mut w, &three);
+    let (_, seven) = w.define(2, &record(7)).expect("a second revision");
+    assert_eq!(three.split('@').next(), seven.split('@').next());
+    let new = put(&mut w, &seven);
+    let creator = Actor::Creator(w.world.creator);
+    for (node, default) in [(old, 3), (new, 7)] {
+        let (node, field, to) = (Ref::Node(node), 28, Value::Uint(9));
+        w.edit(vec![Op::Set { node, field, to }]).expect("set");
+        w.at += 1_000;
+        let at = w.at;
+        w.history
+            .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
+            .expect("undone");
+        let Ref::Node(id) = node else { unreachable!() };
+        let t = w.live.tree();
+        let n = t.node(t.handle(id).expect("live")).expect("a node");
+        assert_eq!(n.fields().get(&28), Some(&Value::Uint(default)));
+    }
+    // And so are the four edits before them: both kinds and both things.
+    for _ in 0..4 {
+        w.at += 1_000;
+        let at = w.at;
+        w.history
+            .undo(&mut w.live, &w.world, creator, at, &mut |_, _| Ok(()))
+            .expect("undone");
+    }
+    assert!(w.live.tree().handle(old).is_none(), "undone to the start");
 }
 
 /// #3697 round 3: a form's put (and a reparent into a slot, which binds to the same put) of a creator's thing with
@@ -704,6 +740,8 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -721,6 +759,31 @@ fn a_form_cannot_put_a_creators_solid_thing_into_a_slot_with_a_point() {
     println!("put the birdbath into the bay's pointed slot: {no:?}");
     assert_eq!(no.name, "solid-into-slot", "{}", no.detail);
     put(carried, &mut minter).expect("into a slot with no point, it is carried");
+
+    // #9940: the act's start is told the same, before anybody walks, and nothing of the slot that takes it.
+    let entry =
+        replica::rules::json::parse(r#"{"kind":"gene:bay","forms":{"fill":{"who":"anyone"}}}"#)
+            .expect("JSON");
+    let mut forms = crate::forms::Forms::new();
+    let mut ahead = |node: Id| {
+        let effects = [Bound::Put {
+            what: Of::Node(thing),
+            slot: 1,
+            on: None,
+        }];
+        let act = crate::forms::ahead::Asking {
+            body: room,
+            node,
+            actor: Actor::World,
+            form: (&entry, "fill"),
+            steps: &[],
+            effects: &effects,
+        };
+        let controller = crate::controller::Controller::new();
+        forms.refused_ahead(w.live.tree(), &controller, &minter, &act, 0)
+    };
+    assert_eq!(ahead(fixed), Some((0, no)));
+    assert_eq!(ahead(carried), None);
 }
 
 /// #8809: a put judged in the form's own run, with no act before it (a crew's, a timer's or an activity's form never
@@ -770,6 +833,8 @@ fn i8809_a_put_into_a_slot_that_does_not_take_the_thing_is_refused_in_the_run() 
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -1072,6 +1137,8 @@ fn a_form_makes_a_creators_kind_with_its_timed_field_set_at_the_make() {
         stocks: &Default::default(),
         timed: &table,
         within_reach: &|_| None,
+        pushed: &|_, _| None,
+        pushes: &std::collections::BTreeSet::new(),
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
         rules: &crate::forms::amounts::NO_RULES,
@@ -1188,6 +1255,8 @@ fn a_soul_puts_two_things_on_one_line_and_they_hang_apart() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -1326,6 +1395,8 @@ fn a_slot_with_no_places_holds_its_rows_most() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -1442,6 +1513,8 @@ fn a_body_place_of_several_takes_no_thing_before_commit() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -1502,6 +1575,8 @@ fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -1533,4 +1608,28 @@ fn a_thing_made_into_a_slot_of_places_stands_at_a_free_place() {
     out.extend(second);
     let no = make(&written_now(&out), &mut minter).expect_err("every place taken");
     assert_eq!(no.name, "slot-occupied", "{}", no.detail);
+}
+
+/// #10175: a thing of a creator's kind that borrows an entry has the tops its own record states, never the lent ones.
+#[test]
+fn i10175_a_creators_thing_that_borrows_an_entry_keeps_its_own_tops() {
+    use replica::rules::json::parse;
+    use replica::tree::{F_BORROWS, Rules, Sizes};
+    let mut w = W::new();
+    let stand = r#"{"format":"souls-entry/1","kind":"gene:stand","owner":"thing","geometry":
+        {"bounds_mm":[900,700,500],"tops":[{"top_mm":700,"size_mm":[880,480]}]}}"#;
+    let (_, name) = w.define(1, stand).expect("defined");
+    let lent = Value::Text(Name::new("test:lent").expect("a name"));
+    let fields = BTreeMap::from([(F_BORROWS, lent)]);
+    let placed = place(1, &full(&name), Ref::Node(w.room), fields);
+    let thing = w.edit(vec![placed]).expect("placed")[&1];
+    let lent =
+        r#"{"geometry":{"bounds_mm":[400,300,400],"tops":[{"top_mm":300,"size_mm":[380,380]}]}}"#;
+    let mut rules = Rules::default();
+    let sizes = Sizes::of(&parse(lent).expect("json"));
+    rules.sizes.insert("test:lent".to_owned(), sizes);
+    let sizes = rules.sizes_of(w.live.tree(), thing).expect("its sizes");
+    assert_eq!(sizes.thing, Some([400, 300, 400]), "the lent entry's size");
+    let tops: Vec<_> = sizes.tops.iter().map(|t| (t.top, t.size)).collect();
+    assert_eq!(tops, [(700, [880, 480])], "its own tops");
 }

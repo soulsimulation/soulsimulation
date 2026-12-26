@@ -31,7 +31,7 @@ fn askers() -> [(Id, Vec3); 3] {
 
 /// The test world's town with walls 2.4 m high about `at` on its open ground: each a box, its middle's x and z from
 /// `at` and its half sizes, mm.
-fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
+pub(super) fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
     let mut facts = parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let Json::Obj(top) = &mut facts else {
         panic!("facts")
@@ -63,7 +63,7 @@ fn town_walled(at: Vec3, walls: &[[i64; 4]]) -> (Town, Id) {
 }
 
 /// `who` standing on `town`'s ground, those of `staying` by their own orders to stay.
-fn standing(
+pub(super) fn standing(
     (town, ground): (Town, Id),
     who: &[(Id, Vec3)],
     staying: &[Id],
@@ -84,15 +84,17 @@ fn standing(
     Ok(b)
 }
 
+/// The pen's walls about the sofa, its gap at the middle of the last side ([`town_walled`]).
+const PEN: [[i64; 4]; 5] = [
+    [-2_500, 0, 50, 2_550],
+    [0, -2_500, 2_550, 50],
+    [0, 2_500, 2_550, 50],
+    [2_500, -1_485, 50, 1_065],
+    [2_500, 1_485, 50, 1_065],
+];
+
 fn pen() -> Result<Bodies, replica::effects::Refusal> {
-    let walls = [
-        [-2_500, 0, 50, 2_550],
-        [0, -2_500, 2_550, 50],
-        [0, 2_500, 2_550, 50],
-        [2_500, -1_485, 50, 1_065],
-        [2_500, 1_485, 50, 1_065],
-    ];
-    let (town, ground) = town_walled(sofa_at(), &walls);
+    let (town, ground) = town_walled(sofa_at(), &PEN);
     let frame = Frame {
         node: ground,
         slot: None,
@@ -295,14 +297,15 @@ fn i9248_three_walks_blocked_at_one_gap_leave_nobody_inside_anothers_room() {
             arrive(&run, 1, act)
         })
         .collect();
-    run_to(&run, 1_000);
+    // #10315: one whose walk was let end close by walks on to its seat for a minute before it is refused.
+    run_to(&run, 2_400);
     let how: Vec<_> = answers.iter().map(ended).collect();
     println!("#9248 three at the gap: {how:?}");
     // One whose walk was let end close by is refused at the move after it instead (#9251).
     assert_eq!(how[0].1, Err(worldd::acts::BLOCKED.to_owned()));
     assert!(how.iter().all(|(_, how, _)| how.is_err()), "none gets in");
     // 5 s on.
-    run_to(&run, 1_100);
+    run_to(&run, 2_500);
     let mut at: BTreeMap<Id, Vec3> = askers().into_iter().chain(in_gap()).collect();
     at.extend(stood(&run.store));
     run.stop();
@@ -545,5 +548,277 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
         let ahead = |q: Quat| q.rotate(Vec3::new(0, 0, 1_000_000)).unwrap();
         let off = apart(ahead(q), ahead(want));
         assert!(off <= 50_000, "{b:?} faces {off} um off the thing");
+    }
+}
+
+/// One layout of the closed way: who stands where (east of the pen's gap, mm; 0 in it, below 0 inside), how many of
+/// them, the nearest first, are shown to their own Souls alone, whether they stay where they are when the world would step
+/// them aside, whether each is held there in a place of a thing (#10423), and whether a wall closes the gap.
+#[derive(Clone, Copy)]
+struct Layout {
+    says: &'static str,
+    stand: &'static [i64],
+    apart: usize,
+    stay: bool,
+    placed: bool,
+    walled: bool,
+}
+
+const LAYOUTS: [Layout; 11] = {
+    let both = Layout {
+        says: "both in line",
+        stand: &[0, -560],
+        apart: 0,
+        stay: true,
+        placed: false,
+        walled: false,
+    };
+    [
+        both,
+        Layout {
+            says: "one, in its place",
+            stand: &[0],
+            placed: true,
+            ..both
+        },
+        Layout {
+            says: "one, in its place, not shown",
+            stand: &[0],
+            placed: true,
+            apart: 1,
+            ..both
+        },
+        Layout {
+            says: "the nearer gone",
+            stand: &[-560],
+            ..both
+        },
+        Layout {
+            says: "the farther gone",
+            stand: &[0],
+            ..both
+        },
+        Layout {
+            says: "both gone",
+            stand: &[],
+            ..both
+        },
+        Layout {
+            says: "both, the nearer not shown",
+            apart: 1,
+            ..both
+        },
+        Layout {
+            says: "neither shown",
+            apart: 2,
+            ..both
+        },
+        Layout {
+            says: "both, free to be stepped aside",
+            stay: false,
+            ..both
+        },
+        Layout {
+            says: "a wall in the gap, nobody",
+            stand: &[],
+            walled: true,
+            ..both
+        },
+        Layout {
+            says: "a wall in the gap, two before it",
+            stand: &[1_060, 500],
+            walled: true,
+            ..both
+        },
+    ]
+};
+
+/// The layout the next world is made in (a world's bodies are made by a function that takes nothing).
+static LAYOUT: std::sync::Mutex<Layout> = std::sync::Mutex::new(LAYOUTS[0]);
+/// Held by the one test that makes its worlds in layouts at a time.
+static IN_LAYOUTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Who stands in `l`, the nearest to the asker first.
+fn standers(l: &Layout) -> Vec<(Id, Vec3)> {
+    let at = |mm: i64| Vec3::new(sofa_at().x + 2_500_000 + mm * 1000, 0, sofa_at().z);
+    l.stand
+        .iter()
+        .zip([id(60), id(61)])
+        .map(|(mm, who)| (who, at(*mm)))
+        .collect()
+}
+
+fn off_way() -> Vec3 {
+    Vec3::new(at1().x + 6_000_000, 0, at1().z + 6_000_000)
+}
+
+/// The pen in the layout set; the test world's second walker stands far off.
+fn pen_as_set() -> Result<Bodies, replica::effects::Refusal> {
+    let l = *LAYOUT.lock().unwrap();
+    let mut walls = PEN.to_vec();
+    if l.walled {
+        walls.push([2_500, 0, 50, 450]);
+    }
+    let (town, ground) = town_walled(sofa_at(), &walls);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let more: Vec<_> = standers(&l)
+        .into_iter()
+        .map(|(b, p)| town.surfaces[&ground].place(b, frame, p, Quat::IDENTITY))
+        .collect::<Result<_, _>>()?;
+    let mut b = bodies_on(town, ground, [(ground, at1()), (ground, off_way())])?;
+    for mut p in more {
+        if l.placed {
+            p.pose.support = Support::Slot;
+        }
+        b.add_body(humanoid(), p)?;
+    }
+    if l.stay {
+        b.runner
+            .staying
+            .extend(standers(&l).iter().map(|(b, _)| *b));
+    }
+    Ok(b)
+}
+
+fn world_as(l: &Layout) -> Replica {
+    let mut changes = built();
+    let at = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z - 1_000_000);
+    changes.push(create(pen_rack(), RACK, ground(), at));
+    for (k, (who, p)) in standers(l).into_iter().enumerate() {
+        let mut made = create(who, WALKER, ground(), p);
+        if let Change::Create { audience, .. } = &mut made.1
+            && k < l.apart
+        {
+            *audience = Audience::Of(who);
+        }
+        changes.push(made);
+    }
+    world_of(zone_place(), changes)
+}
+
+/// #9344: a Soul whose way into the pen is closed is told the same by every order: two acts that walk to their place (a
+/// seat, and a rack rung by hand) and a walk of its own to a point inside, in every layout above. Who stands on the line
+/// its walk has is named, with how far the nearest is and one next step; one it may not be told of is "somebody", at no
+/// distance. It is never sent to a point past them. Behind a wall nobody is blamed. One held there in a place of a thing
+/// steps aside for nobody: every order says so, and to walk to another point first (#10423).
+#[test]
+fn i9344_an_act_and_a_walk_are_told_the_same_of_a_closed_way() {
+    let _one = IN_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner());
+    let inside = Vec3::new(sofa_at().x + 1_000_000, 0, sofa_at().z + 1_000_000);
+    let show = replica::world_model::show;
+    let mut wrong = Vec::new();
+    for l in LAYOUTS {
+        for (order, verb, target, p) in [
+            ("act: sit", "test:sit_first", sofa(), BTreeMap::new()),
+            (
+                "act: ring",
+                "test:ring_by_hand",
+                pen_rack(),
+                BTreeMap::new(),
+            ),
+            ("walk", "test:walk", ground(), point(inside)),
+        ] {
+            *LAYOUT.lock().unwrap() = l;
+            let run = lockstep_on(world_as(&l), pen_as_set);
+            let rx = arrive(&run, 1, intent_bytes(w1(), 1, verb, Some(target), p));
+            let (again, got) = std::sync::mpsc::channel();
+            let (mut over, mut tick) = (false, 1);
+            while !over && tick < 2_400 {
+                tick += 10;
+                run_to(&run, tick);
+                for f in rx.try_iter() {
+                    over |= answers::progress_of(&f).is_none();
+                    again.send(f).unwrap();
+                }
+            }
+            run.stop();
+            assert!(over, "{}, {order}: answered within 120 s", l.says);
+            let (_, how, words) = ended(&got);
+            let answer = how.as_ref().map_or_else(Clone::clone, |()| "done".into());
+            let row = format!("{}, {order}: {answer}, {} s: {words}", l.says, tick / 20);
+            println!("#9344: {row}");
+            let standers = standers(&l);
+            let says = |k: usize| words.contains(&show(standers[k].0));
+            let fine = if l.walled {
+                how.is_err() && !words.contains("somebody") && (0..standers.len()).all(|k| !says(k))
+            } else if how.is_ok() {
+                // Nobody in the gap, or those there were stepped aside.
+                l.stand.first() != Some(&0) || !l.stay
+            } else if l.placed {
+                let who = if l.apart == 0 {
+                    show(standers[0].0)
+                } else {
+                    "somebody".into()
+                };
+                let next = "next: walk to another point first, then send this again";
+                words.contains(&format!("{who} is in the way, in its place there; {next}"))
+            } else {
+                l.stand.first() == Some(&0)
+                    && words.contains(" in the way")
+                    && words.contains("; next: ")
+                    && !words.contains("stand at")
+                    && (0..l.apart).all(|k| !says(k))
+                    && (l.apart == 0 && says(0) && words.contains(" m away")
+                        || l.apart > 0 && words.contains("somebody") && !words.contains(" m away"))
+            };
+            if !fine {
+                wrong.push(row);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #9344: a walk whose own time limit ends it while it walks freely says what it always said, whoever is within a metre
+/// ahead on its line: one who stands there, or one who walks ahead of it, and shown to it or not. Only a walk that stood
+/// still says who closed its way.
+#[test]
+fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
+    let _one = IN_LAYOUTS.lock().unwrap_or_else(|e| e.into_inner());
+    // Through the pen's gap to a point inside.
+    let inside = Vec3::new(sofa_at().x + 1_900_000, 0, sofa_at().z);
+    for (says, stand, limit, ahead) in [
+        ("one walks ahead", &[1_950][..], 1_200_000, true),
+        ("one stands ahead", &[700][..], 900_000, false),
+    ] {
+        for hidden in [0, 1] {
+            let l = Layout {
+                says,
+                stand,
+                apart: hidden,
+                stay: !ahead,
+                placed: false,
+                walled: false,
+            };
+            *LAYOUT.lock().unwrap() = l;
+            let run = lockstep_on(world_as(&l), pen_as_set);
+            let first = standers(&l)[0].0;
+            let until = 50_000 + limit;
+            let walk = super::crowd_5605::intent_until(w1(), 1, point(inside), until);
+            let rx = arrive(&run, 1, walk);
+            // The one ahead sets off on the same way when the other has nearly come up to it.
+            let on = ahead.then(|| {
+                let walk = intent_bytes(first, 1, "test:walk", Some(ground()), point(inside));
+                arrive(&run, 12, walk)
+            });
+            // Where both are as the walk ends, before the one ahead walks on.
+            run_to(&run, until / 50_000 + 1);
+            let at = stood(&run.store);
+            run_to(&run, until / 50_000 + 3);
+            let (_, how, words) = ended(&rx);
+            run.stop();
+            drop(on);
+            let was = standers(&l)[0].1;
+            let one = at.get(&first).copied().unwrap_or(was);
+            assert_eq!(apart(one, was) > 500_000, ahead, "{says}: it has walked");
+            let far = apart(at[&w1()], one);
+            println!("#9344: {says}, hidden {hidden}: {how:?}, {far} um from it: {words}");
+            assert_eq!(how, Err(answers::TIMED_OUT.to_owned()), "{says}: {words}");
+            assert!(far < 1_000_000, "{says}: within a metre: {far}");
+            assert_eq!(words, answers::TIMED_OUT_NEXT, "{says}, hidden {hidden}");
+        }
     }
 }

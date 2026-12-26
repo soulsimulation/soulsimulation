@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pickQualityTier, PHONE_DETAIL, PHONE_NEAR_M, PHONE_SHADOW_EVERY, PHONE_PIXEL_RATIO, PHONE_BODIES, progressiveNearM, DESKTOP_SHADOW_EVERY, DESKTOP_DETAIL_FAST, DESKTOP_DETAIL, DESKTOP_BODIES } from './quality-tier.ts';
+import { pickQualityTier, PHONE_DETAIL, PHONE_NEAR_M, PHONE_SHADOW_EVERY, PHONE_PIXEL_RATIO, PHONE_BODIES, progressiveNearM, DESKTOP_SHADOW_EVERY, DESKTOP_DETAIL_FAST, DESKTOP_DETAIL, DESKTOP_BODIES, stillMayFreeze } from './quality-tier.ts';
 
 const phone = { search: '', coarsePointer: true, screen: [390, 844] as const };
 test('a touch phone gets the phone tier: capped pixels, small shadow map, shadow every few frames', () => {
@@ -41,4 +41,10 @@ test('progressive first build: a phone draws within PHONE_NEAR_M first; desktop,
     assert.equal(at('?nearM=all', true), null);
     assert.equal(at('?nearM=80', false), 80);
   } finally { Object.assign(g, saved); }
+});
+test('a picture page keeps every thing by itself; with &merged still things freeze and merge as on a visitor\'s page (#9588)', async () => {
+  for (const search of ['', '?quality=full&hour=12:00', '?merged', '?shot=1&merged', '?merged=1&shot=1&look=next']) assert.equal(stillMayFreeze(search), true, search);
+  for (const search of ['?shot', '?shot=1', '?shot=1&look=next']) assert.equal(stillMayFreeze(search), false, search);
+  const { readFileSync } = await import('node:fs'), page = readFileSync(new URL('./LiveWorld.tsx', import.meta.url), 'utf8');
+  assert.match(page, /mayFreeze=stillMayFreeze\(location\.search\)/); assert.match(page, /const still=quality\.freezeStill&&!eyes&&mayFreeze;/, 'the page asks this one question');
 });

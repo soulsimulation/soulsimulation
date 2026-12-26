@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -189,17 +190,22 @@ impl World {
     }
 }
 
-/// The gateway program and the address it listens on.
-struct Gatewayd(Child, String);
+/// The gateway program, the address it listens on and the file its log goes to.
+struct Gatewayd(Child, String, PathBuf);
 
 impl Drop for Gatewayd {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+        // Of a run that failed: what the gateway said, a socket it let go among it.
+        if std::thread::panicking() {
+            let said = std::fs::read_to_string(&self.2).unwrap_or_default();
+            println!("{}:\n{said}", self.2.display());
+        }
     }
 }
 
-fn gatewayd(world: &std::path::Path, tokens: &std::path::Path) -> Gatewayd {
+fn gatewayd(world: &Path, tokens: &Path, log: PathBuf) -> Gatewayd {
     let mut child = Command::new(env!("CARGO_BIN_EXE_gatewayd"))
         .args(["--listen", "127.0.0.1:0", "--world"])
         .arg(world)
@@ -207,7 +213,7 @@ fn gatewayd(world: &std::path::Path, tokens: &std::path::Path) -> Gatewayd {
         .arg(tokens)
         .args(["--build", BUILD])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&log).unwrap())
         .spawn()
         .expect("gatewayd starts");
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -220,7 +226,7 @@ fn gatewayd(world: &std::path::Path, tokens: &std::path::Path) -> Gatewayd {
             break a.to_owned();
         }
     };
-    Gatewayd(child, addr)
+    Gatewayd(child, addr, log)
 }
 
 /// Resident memory of process `pid`, kB.
@@ -314,7 +320,7 @@ async fn arm(name: &str, flood: bool) -> Arm {
     }
     let tokens_path = dir.join("tokens.txt");
     std::fs::write(&tokens_path, lines).unwrap();
-    let gw = gatewayd(&world_path, &tokens_path);
+    let gw = gatewayd(&world_path, &tokens_path, dir.join("gatewayd.log"));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let before = rss_kb(gw.0.id());
     let mut quiet = Vec::new();
@@ -326,9 +332,18 @@ async fn arm(name: &str, flood: bool) -> Arm {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let per_socket = rss_kb(gw.0.id()).saturating_sub(before) as f64 / sockets as f64;
 
-    // The noisy agent's receipts are read as they come, so its socket never fills.
-    let (mut noisy, mut heard) = noisy.split();
-    let hearing = tokio::spawn(async move { while heard.next().await.is_some() {} });
+    // The noisy agent's answers are read as they come, so its socket never fills; `heard` has the sequence of each.
+    let (mut noisy, mut answers) = noisy.split();
+    let (hears, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let hearing = tokio::spawn(async move {
+        while let Some(Ok(m)) = answers.next().await {
+            if let Message::Binary(b) = m
+                && let Some(s) = sequence_of(&decode(&b).unwrap().value)
+            {
+                let _ = hears.send(s);
+            }
+        }
+    });
     let (mut flooded, mut flood_answered) = (0, 0);
     // Each quiet intent not yet answered: its agent's place in `quiet`, and the tick it was sent before.
     let mut open = BTreeMap::new();
@@ -364,6 +379,13 @@ async fn arm(name: &str, flood: bool) -> Arm {
         for (who, s) in world.tick().await {
             if who == 0 {
                 flood_answered += 1;
+                // The ticks have no clock: made faster than the gateway writes, they fill the noisy agent's queue
+                // there, and it is let go (`agent.behind`), as an agent that does not read is.
+                let receipt =
+                    async { while heard.recv().await.expect("the noisy agent's answers") != s {} };
+                tokio::time::timeout(STUCK, receipt)
+                    .await
+                    .expect("the receipt reaches the noisy agent");
                 continue;
             }
             let (k, sent) = open.remove(&(who, s)).expect("answered once");

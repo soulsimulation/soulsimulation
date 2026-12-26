@@ -30,7 +30,9 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::shipping::{Mark, Waits};
 
 /// This machine's steady clock, µs: `CLOCK_MONOTONIC`, one clock for every process on the machine, so the gateway
 /// and the world may subtract each other's stamps. Not `Instant`, which is a process's own and cannot be sent.
@@ -462,16 +464,23 @@ impl Measures {
         }
         clock_json(&mut o);
         crate::stalled::json(&mut o);
+        crate::engine::driven::json(&mut o);
         DISK.json(&mut o);
-        if let Some((kinds, act)) = ENTRIES_MISSING.get() {
+        if let Some((files, act)) = ENTRIES_UNREAD.get() {
+            let _ = write!(
+                o,
+                ",\"entries\":{{\"state\":\"unread\",\"files\":{files},\"do\":\"{}\"}}",
+                quoted(act)
+            );
+        } else if let Some((kinds, act)) = ENTRIES_MISSING.get() {
             let _ = write!(
                 o,
                 ",\"entries\":{{\"state\":\"missing\",\"kinds\":{kinds},\"do\":\"{}\"}}",
                 quoted(act)
             );
         }
-        if let Some((held, pinned)) = ENTRIES_HELD.get() {
-            let _ = write!(o, ",\"entries_held\":{held},\"entries_pinned\":{pinned}");
+        if let Some(held) = ENTRIES_HELD.get() {
+            let _ = write!(o, ",\"entries_held\":{held}");
         }
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
@@ -489,12 +498,14 @@ impl Measures {
             ",\"takes\":{{\"beyond_arm\":{}}}",
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
-        let [n, oldest] = [&LOADS_IN_AIR, &OLDEST_IN_AIR_S].map(|m| m.load(Ordering::Relaxed));
+        let [n, oldest, leaning, new] =
+            [0, 1, 2, 3].map(|i| LOADS_IN_AIR[i].load(Ordering::Relaxed));
         let _ = write!(
             o,
-            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest}}}"
+            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest},\"leaning_needs_crew\":{leaning},\"not_looked_yet\":{new}}}"
         );
         OWED_MAPS.json(&mut o);
+        SHARED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
@@ -524,13 +535,34 @@ impl Measures {
             ",\"stream_files\":{{\"queued\":{queued},\"queued_bytes\":{queued_bytes},\"done\":{done},\"busy_ms\":{}}}",
             busy_ns / 1_000_000
         );
-        BACKUP.json("stream_backup", &mut o);
+        match BACKUP_LATE.field(BACKUP.is("degraded")) {
+            Some(late) => BACKUP.json_with("stream_backup", &late, &mut o),
+            None => BACKUP.json("stream_backup", &mut o),
+        }
         CLEANUP.json(&mut o);
-        SHIPPING.json("shipping", &mut o);
-        WORLD_BACKUP.json("backup", &mut o);
-        ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
+        match log_waits() {
+            Some(fields) => SHIPPING.json_with("shipping", &fields, &mut o),
+            None => SHIPPING.json("shipping", &mut o),
+        }
+        match last_pass(&BACKUP_PASS) {
+            Some(pass) => WORLD_BACKUP.json_with("backup", &pass, &mut o),
+            None => WORLD_BACKUP.json("backup", &mut o),
+        }
+        ARCHIVE.json_with(
+            "archive",
+            &format!(
+                "{},{}{}",
+                archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+                ARCHIVE_OPEN.fields(),
+                ARCHIVE_FAULTS.fields()
+            ),
+            &mut o,
+        );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
+        HISTORY_KEPT.json("history_kept", &mut o);
+        KEPT_WORDS.json("kept_words", &mut o);
+        TILES.json("tiles", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -559,9 +591,13 @@ pub type MemoryReader = fn() -> Option<(u64, u64)>;
 /// operator does (`entries` in `health.json`, set by `worldd serve`); a world with its entries has no such field.
 pub static ENTRIES_MISSING: std::sync::OnceLock<(usize, String)> = std::sync::OnceLock::new();
 
-/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`, and
-/// how many a fork's start pins (`entries_held` and `entries_pinned` in `health.json`); none, neither field.
-pub static ENTRIES_HELD: std::sync::OnceLock<(String, usize)> = std::sync::OnceLock::new();
+/// #10016: how many entry files this start could not read and passed over, and what an operator does (`entries` in
+/// `health.json`, as [`ENTRIES_MISSING`]'s).
+pub static ENTRIES_UNREAD: std::sync::OnceLock<(usize, &str)> = std::sync::OnceLock::new();
+
+/// #7412: the kinds this world runs on its own entry of though the release has another, a JSON list of `{kind, why}`
+/// (`entries_held` in `health.json`); none, no field.
+pub static ENTRIES_HELD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two every half second. Under a second either
@@ -1015,16 +1051,18 @@ pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 /// started, with nothing about the thing or the body; not in the log or the state.
 pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
 
-/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them,
-/// and how many seconds of world time the first of them has (`loads_in_air` in `health.json`, #9493).
-static LOADS_IN_AIR: AtomicU64 = AtomicU64::new(0);
-static OLDEST_IN_AIR_S: AtomicU64 = AtomicU64::new(0);
+/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them;
+/// how many seconds of world time the first of them has; how many of them lean, so that only a crew can set them down;
+/// and for how many of the others no place was looked for yet (`loads_in_air` in `health.json`, #9493).
+static LOADS_IN_AIR: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-/// Written by the clock thread each tick: how many hang, and how long the oldest has, µs.
-pub fn loads_in_air(count: usize, oldest: i64) {
-    LOADS_IN_AIR.store(count as u64, Ordering::Relaxed);
+/// Written by the clock thread each tick: how many hang, how long the oldest has, µs, how many lean, and how many were
+/// not looked at yet.
+pub fn loads_in_air(count: u64, oldest: i64, leaning: u64, new: u64) {
     let s = u64::try_from(oldest / 1_000_000).unwrap_or(0);
-    OLDEST_IN_AIR_S.store(s, Ordering::Relaxed);
+    for (m, n) in LOADS_IN_AIR.iter().zip([count, s, leaning, new]) {
+        m.store(n, Ordering::Relaxed);
+    }
 }
 
 /// The loads let go with no walkers' map and the thread that prepares theirs (`owed_maps` in `health.json`, #9369):
@@ -1083,6 +1121,61 @@ impl OwedMaps {
             n(&self.out),
             n(&self.asked),
             n(&self.installed),
+            n(&self.longest_us)
+        );
+    }
+}
+
+/// The walkers' maps that several set-downs and pick-ups shared (`shared_maps` in `health.json`, #10418).
+pub struct SharedMaps {
+    /// The maps written, the acts written with them, and the most with one.
+    maps: AtomicU64,
+    acts: AtomicU64,
+    most: AtomicU64,
+    /// The maps not written: one of its acts stood no longer, or somebody was in the way of them all.
+    unwritten: AtomicU64,
+    /// The longest preparation, on the checker's thread.
+    longest_us: AtomicU64,
+}
+
+/// This process's shared maps.
+pub static SHARED_MAPS: SharedMaps = SharedMaps {
+    maps: AtomicU64::new(0),
+    acts: AtomicU64::new(0),
+    most: AtomicU64::new(0),
+    unwritten: AtomicU64::new(0),
+    longest_us: AtomicU64::new(0),
+};
+
+impl SharedMaps {
+    /// Clock thread: a map written with `acts` acts.
+    pub fn written(&self, acts: usize) {
+        self.maps.fetch_add(1, Ordering::Relaxed);
+        self.acts.fetch_add(acts as u64, Ordering::Relaxed);
+        self.most.fetch_max(acts as u64, Ordering::Relaxed);
+    }
+
+    /// Clock thread: a map that came back and was not written.
+    pub fn unwritten(&self) {
+        self.unwritten.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: a map prepared, or none.
+    pub fn took(&self, time: std::time::Duration) {
+        let us = u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+        self.longest_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    /// `,"shared_maps":{"maps":n,"acts":n,"most":n,"unwritten":n,"longest_us":n}`
+    pub fn json(&self, o: &mut String) {
+        let n = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let _ = write!(
+            o,
+            ",\"shared_maps\":{{\"maps\":{},\"acts\":{},\"most\":{},\"unwritten\":{},\"longest_us\":{}}}",
+            n(&self.maps),
+            n(&self.acts),
+            n(&self.most),
+            n(&self.unwritten),
             n(&self.longest_us)
         );
     }
@@ -1180,11 +1273,15 @@ impl Audit {
 /// The sync thread's copy (`crate::syncs`, #1960): its seals, the records requests refused `sync-unknown-hash` (a
 /// record replaced longer ago than its window), and how far back each window of replaced records reached at the last
 /// seal, in seals and ms (`replica::sync::Records::windows`), and the parts it could not read back (#5707: the copy
-/// falls behind by each one, so it is counted, not only printed). One per process, written by the sync thread.
+/// falls behind by each one, so it is counted, not only printed), how many askers' redactions it holds (one for each
+/// Soul here or lately here, #10015), and how many fields' records did not read and are left out of them. One per
+/// process, written by the sync thread.
 pub struct Syncs {
     seals: AtomicU64,
     unknown_hash: AtomicU64,
     unread_parts: AtomicU64,
+    redactions: AtomicU64,
+    left_out: AtomicU64,
     small_seals: AtomicU64,
     small_ms: AtomicU64,
     big_seals: AtomicU64,
@@ -1196,6 +1293,8 @@ pub static SYNCS: Syncs = Syncs {
     seals: AtomicU64::new(0),
     unknown_hash: AtomicU64::new(0),
     unread_parts: AtomicU64::new(0),
+    redactions: AtomicU64::new(0),
+    left_out: AtomicU64::new(0),
     small_seals: AtomicU64::new(0),
     small_ms: AtomicU64::new(0),
     big_seals: AtomicU64::new(0),
@@ -1223,15 +1322,23 @@ impl Syncs {
         self.unread_parts.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
+    /// How many askers' redactions are held now, and how many fields' records are left out of them unread.
+    pub fn redactions(&self, held: usize, left_out: usize) {
+        self.redactions.store(held as u64, Ordering::Relaxed);
+        self.left_out.store(left_out as u64, Ordering::Relaxed);
+    }
+
+    /// `{"seals":n,"unknown_hash":n,"unread_parts":n,"redactions":n,"left_out":n,"small_window":{"seals":n,"ms":n},"big_window":{"seals":n,"ms":n}}`.
     pub fn json(&self, o: &mut String) {
         let l = |a: &AtomicU64| a.load(Ordering::Relaxed);
         let _ = write!(
             o,
-            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
+            "{{\"seals\":{},\"unknown_hash\":{},\"unread_parts\":{},\"redactions\":{},\"left_out\":{},\"small_window\":{{\"seals\":{},\"ms\":{}}},\"big_window\":{{\"seals\":{},\"ms\":{}}}}}",
             l(&self.seals),
             l(&self.unknown_hash),
             l(&self.unread_parts),
+            l(&self.redactions),
+            l(&self.left_out),
             l(&self.small_seals),
             l(&self.small_ms),
             l(&self.big_seals),
@@ -1317,8 +1424,78 @@ impl Cleanup {
 /// answer, `current` once it did, `stopped` with the fault if that helper ended on a refusal of another kind. The world
 /// listens and serves meanwhile; its log on the disk is the truth, and shipping catches up from it.
 pub static SHIPPING: Stream = Stream(Mutex::new(String::new()));
+/// #9769: the marks of the log's shipper, set by `worldd serve` with a store, and what the health writer has seen of
+/// them: `waiting` (records not in the store yet) and `behind_s` (how long the oldest known to has waited) of `shipping`.
+static LOG_WAITS: Mutex<Option<(Mark, Waits)>> = Mutex::new(None);
+
+/// The log is shipped under `mark`.
+pub fn ships_log(mark: Mark) {
+    *LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner()) = Some((mark, Waits::default()));
+}
+
+fn log_waits() -> Option<String> {
+    let mut held = LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner());
+    let (mark, waits) = held.as_mut()?;
+    let (n, age) = waits.look(mark.landed(), mark.handed(), Instant::now());
+    Some(format!(
+        "\"waiting\":{n},\"behind_s\":{},{}",
+        age.as_secs(),
+        SHIP_QUEUE.fields()
+    ))
+}
+
+/// #9769: since when the health writer has seen a helper behind its store.
+struct Late(Mutex<Option<Instant>>);
+
+static ARCHIVE_LATE: Late = Late(Mutex::new(None));
+static BACKUP_LATE: Late = Late(Mutex::new(None));
+
+impl Late {
+    /// `"behind_s":n` while it is `behind`: how long this spell has lasted.
+    fn field(&self, behind: bool) -> Option<String> {
+        let mut since = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !behind {
+            *since = None;
+            return None;
+        }
+        let s = since.get_or_insert_with(Instant::now).elapsed().as_secs();
+        Some(format!("\"behind_s\":{s}"))
+    }
+}
+
+/// The archiver's backlog, and `behind_s` while it is behind.
+fn archive_fields(archive: &Stream, queue: &Backlog, late: &Late) -> String {
+    match late.field(archive.is_behind()) {
+        Some(late) => format!("{},{late}", queue.fields()),
+        None => queue.fields(),
+    }
+}
+
+/// #9769: when the backup's thread last ended a pass over the world's own stores, or began its first.
+static BACKUP_PASS: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The backup's thread starts, or a pass of it has ended: `state` is [`WORLD_BACKUP`]'s from now on.
+pub fn backup_passed(state: String) {
+    *BACKUP_PASS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    WORLD_BACKUP.set_json(state);
+}
+
+/// `"last_pass_s":n`: how long ago that was. It is counted by the health writer, so it goes on when the thread hangs or
+/// has panicked, while `state` stays the thread's last word.
+fn last_pass(at: &Mutex<Option<Instant>>) -> Option<String> {
+    let at = (*at.lock().unwrap_or_else(|e| e.into_inner()))?;
+    Some(format!("\"last_pass_s\":{}", at.elapsed().as_secs()))
+}
+
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
+/// #9986: what damage costs the world's words (`kept_words` in `health.json`: how many are lost, how many are held
+/// back until the removal list is mended, and in how many places the files are damaged that no start has filled;
+/// `worldd::words::tell`). No field where nothing was ever damaged.
+pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
+/// #10197: what was asked of a world made before its tiles were kept in blocks, and what came of it (`tiles` in
+/// `health.json`; `supervisor::tiles`). No field where nothing was ever asked.
+pub static TILES: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.
@@ -1377,24 +1554,31 @@ impl ExportFaults {
 /// The public history's copies waiting for their own thread (`history_copies` in `health.json`, #8031): the keys the
 /// archive store holds whose copy into the world's public history directory is not placed yet, and their bytes. A key
 /// written again before its copy is placed waits once, with its newest bytes, so they are at most the public keys
-/// written since, never the writes. No field until the first copy waits.
-pub struct Copies(Mutex<Option<(u64, u64)>>);
+/// written since, never the writes. Past the most bytes kept in memory a key waits without them (`waiting_in_store`,
+/// #9795): above 0, the directory does not keep up. No field until the first copy waits.
+pub struct Copies(Mutex<Option<(u64, u64, u64)>>);
 
 /// This process's public history copies.
 pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
 
+/// What this world's saved history weighs (`history_kept` in `health.json`, #10378): its minutes and the files of large
+/// grounds, `bytes` as its limit counts them, the limit (`most_bytes`) or null, and the world time before which only the
+/// first minute of each hour is kept (`thinned_to_us`) or null. `over`: it weighs more than it may though every hour that
+/// may be thinned is, so nothing more goes. No field until it is weighed first.
+pub static HISTORY_KEPT: Stream = Stream(Mutex::new(String::new()));
+
 impl Copies {
-    /// `keys` copies wait now, `bytes` long in all.
-    pub fn waiting(&self, keys: u64, bytes: u64) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes));
+    /// `keys` copies wait now, with `bytes` in memory; `in_store` of them wait without theirs.
+    pub fn waiting(&self, keys: u64, bytes: u64, in_store: u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes, in_store));
     }
 
-    /// `,"history_copies":{"waiting":n,"waiting_bytes":b}`, or nothing before the first copy waits.
+    /// `,"history_copies":{"waiting":n,"waiting_bytes":b,"waiting_in_store":n}`, or nothing before the first copy waits.
     fn json(&self, o: &mut String) {
-        if let Some((keys, bytes)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+        if let Some((keys, bytes, in_store)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
             let _ = write!(
                 o,
-                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes}}}"
+                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes},\"waiting_in_store\":{in_store}}}"
             );
         }
     }
@@ -1405,8 +1589,63 @@ impl Copies {
 /// the disk for it to read once it has caught up (`worldd serve`'s handover sets them, under its own lock).
 pub struct Backlog(Mutex<(u64, u64, u64)>);
 
+/// What has held the history archiver up since the world's start (#9833; `archive.faults` and `archive.last_fault` in
+/// `health.json`): how many times it ended or the store refused a call of it, a call that is tried again counted once,
+/// and the last one's fault. They stay once the archive is `current` again; no field before the first.
+pub struct Faults(Mutex<(u64, String)>);
+
+/// This process's archiver's faults.
+pub static ARCHIVE_FAULTS: Faults = Faults(Mutex::new((0, String::new())));
+
+impl Faults {
+    /// Held up once more, by `fault`.
+    pub fn count(&self, fault: &str) {
+        let mut f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *f = (f.0 + 1, fault.to_owned());
+    }
+
+    /// `,"faults":n,"last_fault":"..."`; nothing before the first.
+    pub fn fields(&self) -> String {
+        let f = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match f.0 {
+            0 => String::new(),
+            n => format!(",\"faults\":{n},\"last_fault\":\"{}\"", quoted(&f.1)),
+        }
+    }
+}
+
+/// The log's shipper's backlog (#10474; `queued`, `queued_bytes` and `in_log` of `shipping` in `health.json`): the
+/// records waiting in its channel and their bytes (at most its window), and the records past them left in the log for
+/// it to read.
+pub static SHIP_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
+
 /// This process's archiver's backlog.
 pub static ARCHIVE_QUEUE: Backlog = Backlog(Mutex::new((0, 0, 0)));
+
+/// The archive's open object (`archive.open_records` and `archive.open_bytes` in `health.json`, #9795): the records its
+/// packer keeps in memory until they are written, and their bytes. They climb at the log's own rate to the packer's
+/// target (`archive::TARGET`) and fall to 0 when the object closes, so a reader of `memory` can tell that from a leak.
+pub struct OpenObject(Mutex<(u64, u64)>);
+
+/// This process's archiver's open object.
+pub static ARCHIVE_OPEN: OpenObject = OpenObject(Mutex::new((0, 0)));
+
+impl OpenObject {
+    /// The records in it now and their bytes.
+    pub fn set(&self, now: (u64, u64)) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = now;
+    }
+
+    pub fn now(&self) -> (u64, u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `"open_records":n,"open_bytes":n`.
+    fn fields(&self) -> String {
+        let (n, b) = self.now();
+        format!("\"open_records\":{n},\"open_bytes\":{b}")
+    }
+}
 
 /// This process's public stream's backlog (`stream_queue` in `health.json`: `queued`, `queued_bytes` and `in_log`,
 /// #2803): the records waiting in its channel and their bytes (at most its window), and the records past them left in
@@ -1504,12 +1743,19 @@ impl Stream {
         ));
     }
 
+    /// What it says now, for a caller that says something else for a while and then this again ([`Stream::set_json`]).
+    pub fn said(&self) -> String {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// Whether a running helper waits for the store ([`Stream::behind`]).
     pub fn is_behind(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .starts_with("{\"state\":\"behind\"")
+        self.is("behind")
+    }
+
+    fn is(&self, state: &str) -> bool {
+        let said = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        said.starts_with(&format!("{{\"state\":\"{state}\""))
     }
 
     fn set(&self, json: String) {
@@ -1538,7 +1784,7 @@ impl Stream {
     }
 
     /// `,"<name>":{...}`, or nothing while unset.
-    fn json(&self, name: &str, o: &mut String) {
+    pub(crate) fn json(&self, name: &str, o: &mut String) {
         let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if !s.is_empty() {
             o.push_str(&format!(",\"{name}\":"));
@@ -1713,9 +1959,10 @@ mod tests {
             Stream(Mutex::new(String::new())),
             Backlog(Mutex::new((0, 0, 0))),
         );
+        let late = Late(Mutex::new(None));
         let json = || {
             let mut o = String::new();
-            archive.json_with("archive", &queue.fields(), &mut o);
+            archive.json_with("archive", &archive_fields(&archive, &queue, &late), &mut o);
             o
         };
         assert_eq!(json(), "", "unset: no field");
@@ -1723,13 +1970,39 @@ mod tests {
         queue.set(2, 25, 7);
         assert_eq!(
             json(),
-            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
+            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7,\"behind_s\":0}"
         );
+        // The spell goes on from try to try, and a new one is counted from its own start.
+        *late.0.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(70));
+        archive.behind("store-unreachable: k: timeout: receive response", 4, 8000);
+        assert!(json().ends_with(",\"behind_s\":70}"), "{}", json());
         archive.current();
         assert_eq!(
             json(),
             ",\"archive\":{\"state\":\"current\",\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
         );
+        archive.behind("store-unreachable: k: timeout: receive response", 1, 1000);
+        assert!(json().ends_with(",\"behind_s\":0}"), "{}", json());
+    }
+
+    /// #9795: the archive's open object is said beside its state, whatever the state.
+    #[test]
+    fn the_archives_open_object_is_said_beside_its_state() {
+        let open = OpenObject(Mutex::new((0, 0)));
+        assert_eq!(open.fields(), "\"open_records\":0,\"open_bytes\":0");
+        open.set((3, 700));
+        assert_eq!(open.fields(), "\"open_records\":3,\"open_bytes\":700");
+    }
+
+    /// #9769: the age of the backup's last pass goes on whatever its state says, and a pass ends it.
+    #[test]
+    fn a_backup_whose_thread_ends_no_pass_grows_old() {
+        let at = Mutex::new(None);
+        assert_eq!(last_pass(&at), None, "no backup runs: no field");
+        *at.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(901));
+        assert_eq!(last_pass(&at).unwrap(), "\"last_pass_s\":901");
+        *at.lock().unwrap() = Some(Instant::now());
+        assert_eq!(last_pass(&at).unwrap(), "\"last_pass_s\":0");
     }
 
     /// The Souls embodied as the last tick left them are `souls` in `health.json`; never set, no field (26 Nov).

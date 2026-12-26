@@ -22,7 +22,9 @@
 //!    (the body, or the seat it sits in), at that node's position on the surface that supported it. Removing the
 //!    body releases its slot, ends its links and drops its timers (T2 rule 3). Every other link naming that body's
 //!    Soul (a player, a member) ends too (G9). The fork's header lists the kinds of the nodes it carries, so a
-//!    replica or the view tier can apply what the fork makes afterwards.
+//!    replica or the view tier can apply what the fork makes afterwards; but not one a node it carries defines (a
+//!    creator's own, or one a release added), nor the kind such a node is of: every reader takes those from the tree
+//!    ([`defines`]), in the fork as in its parent (#9805).
 //!
 //! Not here: templates and the web flow (G9, W3), travel (X9), merging forks, deleting worlds. Subtrees in flight
 //! at the checkpoint stay in flight (their arrive belongs to the parent's lineage).
@@ -38,6 +40,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter, Scope, Version};
+use replica::kinds::defined::defines;
 use replica::pose::{Frame, Pose};
 use replica::time::{Line, Mapping, Micros, TimeEffect, TimeRefusal};
 use replica::tree::{Handle, Tree};
@@ -98,8 +101,10 @@ fn io(p: &Path, e: std::io::Error) -> replica::effects::Refusal {
     }
 }
 
-/// The fork's header: the build, the schema, the fork's lineage, the zone and its epoch. Its head names no kind.
-fn header(build: &[u8], lineage: Scope, zone: Id, kinds: Vec<Value>) -> R<Header> {
+/// The fork's header: the build, the schema, the fork's lineage, the zone and its epoch. Its head names no kind. The
+/// fork of a world that holds a field of tiles in blocks does so too, its log beginning with the one record of its
+/// head; any other keeps its parent's records as they are, and a build from before blocks goes on with it.
+fn header(build: &[u8], lineage: Scope, zone: Id, kinds: Vec<Value>, in_blocks: bool) -> R<Header> {
     let v = Value::Map(BTreeMap::from([
         (1, Value::Bytes(build.to_vec())),
         (2, Value::Bytes(schema_hash().to_bytes())),
@@ -109,7 +114,11 @@ fn header(build: &[u8], lineage: Scope, zone: Id, kinds: Vec<Value>) -> R<Header
         (6, Value::Array(kinds)),
         (7, Value::Array(Vec::new())),
     ]));
-    Header::read(&encode(&v).or_else(|e| refuse("encoding", e.to_string()))?)
+    let header = Header::read(&encode(&v).or_else(|e| refuse("encoding", e.to_string()))?)?;
+    match in_blocks {
+        true => header.beginning(1),
+        false => Ok(header),
+    }
 }
 
 fn part(header: &Header, effects: &[Effect]) -> R<Part> {
@@ -178,19 +187,25 @@ pub fn fork_with_kinds(parent: &Path, dir: &Path, req: Request, boot_pins: &[Nam
         .node(tree.root())
         .map(|n| n.id())
         .unwrap_or_else(|| unreachable!("a root"));
-    // The kinds the fork's nodes rest on, so its readers (a replica, the view tier) can apply what it makes (G9).
+    // The kinds the fork's nodes rest on, so its readers (a replica, the view tier) can apply what it makes (G9), but
+    // those defined in the world itself, which no header pins (#9805).
     let mut kinds: BTreeSet<_> = tree
         .to_state()
         .nodes
         .into_values()
         .map(|n| n.kind)
         .collect();
+    kinds.retain(|k| !defines(&tree, k));
     kinds.extend(boot_pins.iter().cloned());
     let header = header(
         &req.build,
         req.scope,
         zone,
         kinds.into_iter().map(Value::Text).collect(),
+        tree.cuts_fields()
+            || tree
+                .node(tree.root())
+                .is_some_and(|n| replica::tree::marked(n.fields())),
     )?;
     let version = Version {
         lineage: req.scope,

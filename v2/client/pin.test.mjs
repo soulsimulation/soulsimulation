@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
-import { check, checkProtocol, download, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseVerdict, REPOSITORY, served, SOULS, stale, worldProtocol } from './pin.mjs';
+import { addressOf, check, checkProtocol, download, downloadPublic, fetchFromRelease, fetchRelease, PIN, pinTo, previousRelease, readPin, releaseVerdict, REPOSITORY, served, signedIn, SOULS, stale, worldProtocol } from './pin.mjs';
 import { answer } from './served/serve.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'souls-k36b-pin-'));
@@ -91,17 +91,61 @@ test('check takes the pinned release and each supported one, by hash', async () 
   assert.deepEqual(readdirSync(join(dir, 'scratch')), [], 'the check leaves no unpacked copy');
 });
 
-test('A2: pin <x.y.z> writes the release\'s hash, length and kit, and moves the window: the pin before is supported[0] and minVersion', () => {
+test('A2: pin <x.y.z> writes the release\'s hash, length and kit, and grows the window: the pin before is supported[0], and minVersion stays', () => {
   const f = join(dir, 'pin.json'), was = { version: '0.2.0', sha256: 'a'.repeat(64), bytes: 1 };
   writeFileSync(f, JSON.stringify({ ...was, kit: { version: '2.1', protocol: 2 }, minVersion: '0.1.0', supported: [{ version: '0.1.0', sha256: 'b'.repeat(64), bytes: 2 }], hold: 'waiting on a fix' }));
   const read = (v) => ({ version: v, sha256: 'c'.repeat(64), bytes: 3, clientSha256: 'd'.repeat(64), kit: { version: '2.2', sha256: 'e'.repeat(64), protocol: 2 } });
   const p = pinTo('0.3.0', { file: f, read });
-  assert.deepEqual(p, { version: '0.3.0', sha256: 'c'.repeat(64), bytes: 3, kit: { version: '2.2', protocol: 2 }, minVersion: '0.2.0', supported: [was] });
-  assert.deepEqual(p.supported.map((r) => r.version), ['0.2.0']);
+  assert.deepEqual(p, { version: '0.3.0', sha256: 'c'.repeat(64), bytes: 3, kit: { version: '2.2', protocol: 2 }, minVersion: '0.1.0', supported: [was, { version: '0.1.0', sha256: 'b'.repeat(64), bytes: 2 }] });
   // the same version again keeps the window; a first pin's window is that release alone
   assert.deepEqual(pinTo('0.3.0', { file: f, read }), p);
   const first = join(dir, 'first-pin.json');
   assert.deepEqual([pinTo('0.3.0', { file: first, read }).minVersion, readPin(first).supported], ['0.3.0', []]);
+});
+
+/** A pin of 0.6.36 whose window goes down to 0.6.10, and what soul's releases say of themselves. */
+const windowPin = (name) => {
+  const f = join(dir, name), r = (version) => ({ version, sha256: 'a'.repeat(64), bytes: 1 });
+  writeFileSync(f, JSON.stringify({ ...r('0.6.36'), kit: { version: '2.48', protocol: 2 }, minVersion: '0.6.10', supported: ['0.6.35', '0.6.34', '0.6.10'].map(r) }));
+  return f;
+};
+const readAny = (version) => ({ version, sha256: 'c'.repeat(64), bytes: 3, kit: { version: '2.48', protocol: 2 } });
+
+test('pin keeps the window\'s lower end unless it is asked for by name', () => {
+  const f = windowPin('window-kept.json'), window = (p) => [p.minVersion, p.supported.map((r) => r.version)];
+  assert.deepEqual(window(pinTo('0.6.37', { file: f, read: readAny })), ['0.6.10', ['0.6.36', '0.6.35', '0.6.34', '0.6.10']]);
+  assert.deepEqual(window(pinTo('0.6.38', { file: f, read: readAny, min: '0.6.35' })), ['0.6.35', ['0.6.37', '0.6.36', '0.6.35']]);
+  // back to an earlier release: it's the pin, and no longer one of those beside it
+  assert.deepEqual(window(pinTo('0.6.36', { file: f, read: readAny })), ['0.6.35', ['0.6.38', '0.6.37', '0.6.35']]);
+});
+
+test('a pin that would refuse the client live today, or the one it names, stops with that sentence and writes nothing', () => {
+  const f = windowPin('window-live.json'), before = readFileSync(f, 'utf8');
+  assert.throws(() => pinTo('0.6.37', { file: f, read: readAny, min: '0.6.36', live: '0.6.35' }),
+    { code: 'pin.refuses-live', message: /^this pin would refuse client 0\.6\.35, which is live today: its minVersion would be 0\.6\.36/ });
+  assert.throws(() => pinTo('0.6.9', { file: f, read: readAny }), { code: 'pin.bad', message: /^this pin would refuse client 0\.6\.9, which it names/ });
+  assert.equal(readFileSync(f, 'utf8'), before);
+  assert.equal(pinTo('0.6.37', { file: f, read: readAny, min: '0.6.35', live: '0.6.35' }).minVersion, '0.6.35');
+});
+
+test('a lower end under today\'s is refused with today\'s in the words, and nothing is written', () => {
+  const f = windowPin('window-lower.json'), before = readFileSync(f, 'utf8');
+  assert.throws(() => pinTo('0.6.37', { file: f, read: readAny, min: '0.6.3', live: '0.6.35' }), // as typed for 0.6.30
+    { code: 'pin.lower', message: /^a pin never lowers minVersion: it is 0\.6\.10, and 0\.6\.3 would let in clients that no test here runs\. Nothing was written$/ });
+  assert.equal(readFileSync(f, 'utf8'), before);
+  assert.equal(pinTo('0.6.37', { file: f, read: readAny, min: '0.6.10' }).minVersion, '0.6.10');
+});
+
+test('the command moves the lower end only when told which site\'s client to hold it against, and stops when none can be read', () => {
+  const pin = (...args) => { const r = spawnSync(process.execPath, [join(import.meta.dirname, 'pin.mjs'), 'pin', '0.0.1', ...args], { encoding: 'utf8' }); return [r.status, JSON.parse(r.stdout)]; };
+  const before = readFileSync(PIN, 'utf8');
+  for (const args of [['--min-version', '0.0.1'], ['--min-version'], ['--site'], ['--min-version', '1', '--site', 'http://127.0.0.1:9']]) {
+    const [status, out] = pin(...args);
+    assert.deepEqual([status, out.code], [1, 'pin.usage'], args.join(' '));
+  }
+  const [status, out] = pin('--min-version', '0.0.1', '--site', 'http://127.0.0.1:9');
+  assert.deepEqual([status, out.ok], [1, false]);
+  assert.equal(readFileSync(PIN, 'utf8'), before);
 });
 
 test('a pin\'s hold is a reason; an empty one is refused', () => {
@@ -263,4 +307,41 @@ test('a gh download that fails or times out is tried once more, then refused pin
   download(r, join(dir, 'second.tar'), { run: secondWorks });
   assert.equal(n, 2);
   assert.throws(() => download(r, join(dir, 'limited.tar'), { run: () => ({ status: 1, stderr: 'HTTP 403: API rate limit exceeded\n' }) }), /rate limit exceeded$/);
+});
+
+test('#10183: signed out, or with no gh, the release comes over plain https; signed in, by gh; the hash is held either way', async () => {
+  const r = release('6.0.0'), cache = join(dir, 'cache-public'), asked = [];
+  const site = (body, status = 200) => async (address) => { asked.push(address); return new Response(body, { status }); };
+  const by = (get, signed = false) => (what, to) => fetchFromRelease(what, to, { signed: () => signed, gh: (_, out) => { asked.push('gh'); writeFileSync(out, readFileSync(r.tar)); }, open: (w, out) => downloadPublic(w, out, { get }) });
+  assert.equal(readFileSync(await fetchRelease(r.pin, { cache, fetchFile: by(site(readFileSync(r.tar))) })).equals(readFileSync(r.tar)), true);
+  assert.deepEqual(asked, ['https://github.com/soulsimulation/soul/releases/download/v6.0.0/soul-client-6.0.0.tar']);
+  assert.equal(addressOf(r.pin), asked[0]);
+  // Signed in: gh alone, as before.
+  await fetchRelease(r.pin, { cache: join(dir, 'cache-gh'), fetchFile: by(site(''), true) });
+  assert.deepEqual(asked.slice(1), ['gh']);
+  // Other bytes are refused, from either, and leave no file.
+  const bad = join(dir, 'cache-bad');
+  await assert.rejects(fetchRelease(r.pin, { cache: bad, fetchFile: by(site('not the release')) }), { code: 'pin.hash-mismatch' });
+  await assert.rejects(fetchRelease(r.pin, { cache: bad, fetchFile: (_, to) => fetchFromRelease(r.pin, to, { signed: () => true, gh: (__, out) => writeFileSync(out, 'not the release') }) }), { code: 'pin.hash-mismatch' });
+  assert.deepEqual(readdirSync(bad), []);
+});
+
+test('#10183: a plain download that fails is tried once more, then refused with the address and what to do', async () => {
+  const cache = join(dir, 'cache-down'), r = { version: '6.0.1', sha256: 'ab'.repeat(32), bytes: 1 };
+  let n = 0;
+  const get = async () => { n++; throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); };
+  await assert.rejects(fetchRelease(r, { cache, fetchFile: (w, to) => downloadPublic(w, to, { get }) }), (e) => e.code === 'pin.unreachable'
+    && /could not be downloaded from https:\/\/github\.com\/soulsimulation\/soul\/releases\/download\/v6\.0\.1\/soul-client-6\.0\.1\.tar \(2 tries\): ENOTFOUND\. Check the connection and run it again; .*NODE_USE_ENV_PROXY=1.*SOUL_RELEASE_FROM$/.test(e.message));
+  assert.equal(n, 2);
+  assert.deepEqual(readdirSync(cache), []);
+  await assert.rejects(downloadPublic(r, join(dir, 'gone.tar'), { get: async () => new Response('', { status: 404 }) }), /it answered 404/);
+});
+
+test('#10183: signed in is a token in the environment with gh here, or gh\'s own sign-in, and the token is never read', () => {
+  const calls = [], run = (status, error) => (cmd, args, opts) => { calls.push([cmd, ...args, opts.stdio]); return { status, error }; };
+  assert.equal(signedIn({ run: run(0), env: {} }), true);
+  assert.equal(signedIn({ run: run(1), env: {} }), false);
+  assert.equal(signedIn({ run: run(0), env: { GH_TOKEN: 'made-up' } }), true);
+  assert.equal(signedIn({ run: run(null, new Error('ENOENT')), env: { GH_TOKEN: 'made-up' } }), false);
+  assert.deepEqual(calls, [['gh', 'auth', 'token', 'ignore'], ['gh', 'auth', 'token', 'ignore'], ['gh', '--version', 'ignore'], ['gh', '--version', 'ignore']]);
 });

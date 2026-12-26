@@ -548,6 +548,7 @@ mod tests {
             node: id(1),
             field,
             rows: Vec::new(),
+            len: None,
         };
         let arrive = |carried: Vec<Change>| {
             let mut e = told(vec![], vec![]);

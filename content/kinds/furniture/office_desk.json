@@ -13,7 +13,7 @@
     "grip_left": { "role": "grip", "at_mm": [-700, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] },
     "grip_right": { "role": "grip", "at_mm": [700, 730, 0], "hand_offsets_mm": [[0, 0, -200], [0, 0, 200]] }
   },
-  "geometry": { "bounds_mm": [1400, 1250, 700] },
+  "geometry": { "bounds_mm": [1400, 1250, 700], "tops": [{ "top_mm": 750, "size_mm": [410, 690], "at_mm": [490, 0] }] },
   "forms": {
     "switch_on": {
       "who": "anyone",

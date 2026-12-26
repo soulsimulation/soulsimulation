@@ -2,19 +2,20 @@
 // gateway and worldd. A world made as New world makes one is served as its units serve it (`supervisor launch`, a
 // gateway) and stops answering: its process is held (SIGSTOP), so it takes no request and no polite stop. Root's command
 // says what would happen, refuses while the number of other people's Souls is not the one given, archives it, and
-// `restore` brings it back with the same data. Only systemd, the origin and the change of user stand in here.
-//   cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates --bins && node --test tools/ops/tests/operator-archive.test.mjs
+// `restore` brings it back with the same data; then once more on another build (`--build`, #9704). Only systemd, the origin and the change of user stand in here.
+//   cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates -p ops --bins && node --test tools/ops/tests/operator-archive.test.mjs
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { stopThenRemove } from '../../teardown/stop.mjs';
-import { archiveRequest, operator } from '../archive-world.mjs';
+import { archiveRequest, asks, operator } from '../archive-world.mjs';
+import { different, measure, tool } from '../archive-data.mjs';
 import { ready } from '../place-created-world.mjs';
 import { server, verbs } from '../host-agent/host.mjs';
 
@@ -27,6 +28,9 @@ const hex = (n) => randomBytes(n).toString('hex');
 // Short: a socket's path has a limit. Without a link in it, as the placement asks.
 const dir = realpathSync(mkdtempSync(join(existsSync('/tmp') ? '/tmp' : tmpdir(), 'oa-')));
 const env = { PATH: process.env.PATH, HOME: dir };
+// The builds of this test: the built worldd without its debug information (`strip -S`, GNU's and macOS's alike). The tool
+// reads a program of at most 256 MB; a release's is far below that, a debug build's with its line numbers is not.
+const WORLDD = join(dir, 'worldd');
 const procs = [], units = new Map();
 let config, directory, instance, folder, port, host, origin, stuck = false;
 
@@ -84,7 +88,8 @@ async function systemctl(program, args) {
   if (unit === `worldd@${instance}`) {
     if (!up) units.set(unit, start(join(BIN, 'supervisor'), ['launch', instance], supervised()));
   } else if (unit === `souls-gateway@${instance}`) {
-    await waitFor('the world listens', () => statSync(join(dir, 'w.sock')).isSocket() && /listening/.test(units.get(`worldd@${instance}`).said));
+    const world = units.get(`worldd@${instance}`); // one that has ended is not waited for: its gateway starts and finds no world
+    await waitFor('the world listens', () => world.over !== undefined || (statSync(join(dir, 'w.sock')).isSocket() && /listening/.test(world.said)));
     units.set(unit, start(join(BIN, 'gatewayd'), ['--listen', `127.0.0.1:${port}`, '--world', join(dir, 'w.sock'), '--tokens', join(folder, 'tokens'), '--build', config.build, '--receipts', join(folder, 'receipts')]));
   } else if (unit === 'souls-place.service') {
     for (const request of readdirSync(join(config.placement, 'requests'))) { // place-created-world.mjs drain
@@ -99,6 +104,28 @@ const options = {
   getState: async (_, args) => JSON.parse(sh('supervisor', ['archive-state', ...args], { ...supervised(), SOULS_DIRECTORY: config.directory })),
   mirror: async (_, id) => { mkdirSync(join(config.backup, 'archives'), { recursive: true }); copyFileSync(join(config.placement, 'archives', id), join(config.backup, 'archives', id)); },
 };
+// The real programs answer what `restore --build` asks; only the systemd unit round the rehearsal, with its memory limit,
+// and the change to the souls user stand in here.
+options.ask = { ...asks,
+  rehearse: async (_, id, build) => { const { code, text } = await tool(join(config.library, 'deploy'), [id, build, '--rehearse-only', '--records', '0'], 300_000, supervised()); return code === 0 ? null : text; },
+  unhold: async (_, id) => { sh('supervisor', ['unhold', id], supervised()); } };
+/** The world stopped, its log left as a compaction leaves it (`sim::log::compact`), and served again. A world this still
+ *  writes too little to compact its own: the header, a hole where the first records were, the rest where it was, and
+ *  beside it the cut, `[record, offset, checksum, note]` with its CRC-32C. */
+async function compacted(records = 5) {
+  for (const unit of [`souls-gateway@${instance}`, `worldd@${instance}`]) await systemctl('/usr/bin/systemctl', ['stop', unit]);
+  const path = join(folder, 'log'), log = readFileSync(path), cut = Buffer.alloc(32);
+  let at = 32, crc = 0;
+  for (let k = 0; k < records; k++) { crc = log.readUInt32LE(at + 8); at += 12 + log.readUInt32LE(at); }
+  cut.writeBigUInt64LE(BigInt(records), 0); cut.writeBigUInt64LE(BigInt(at), 8); cut.writeUInt32LE(crc, 16);
+  let c = ~0;
+  for (const b of cut.subarray(0, 28)) { c ^= b; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1; }
+  cut.writeUInt32LE(~c >>> 0, 28);
+  writeFileSync(`${path}.cut`, cut); writeFileSync(path, log.fill(0, 32, at));
+  for (const unit of [`worldd@${instance}`, `souls-gateway@${instance}`]) await systemctl('/usr/bin/systemctl', ['start', unit]);
+  await ready(config, folder, port);
+  return at;
+}
 const said = [];
 const archive = async (...args) => {
   said.length = 0;
@@ -108,9 +135,12 @@ const archive = async (...args) => {
 before(async () => {
   const at = (...p) => join(dir, ...p), worldsRoot = at('worlds');
   for (const p of ['worlds/directory', 'worlds/worlds', 'placement/archived', 'placement/archives', 'placement/requests', 'placement/attempts', 'placement/status', 'backup', 'templates', 'library', 'support']) mkdirSync(at(p), { recursive: true });
-  const worldd = readFileSync(join(BIN, 'worldd')), build = `1220${sha(worldd)}`;
+  const stripped = spawnSync('strip', ['-S', '-o', WORLDD, join(BIN, 'worldd')], { encoding: 'utf8' });
+  assert.equal(stripped.status, 0, `strip: ${stripped.error ?? stripped.stderr}`);
+  const build = `1220${sha(readFileSync(WORLDD))}`;
   mkdirSync(at('worlds/builds', build), { recursive: true });
-  copyFileSync(join(BIN, 'worldd'), at('worlds/builds', build, 'worldd'));
+  copyFileSync(WORLDD, at('worlds/builds', build, 'worldd'));
+  for (const program of ['deploy', 'supervisor']) copyFileSync(join(BIN, program), at('library', program));
   port = await freePort();
   // The origin's place: each world's own files under /w/<instance>/.
   origin = http.createServer((q, r) => {
@@ -227,4 +257,67 @@ test('a world that answers nothing is archived by root, and restored with the sa
   for (const f of ['world.json', 'facts.json', ...Object.keys(data).filter((n) => n.startsWith('entries/'))]) assert.equal(sha(back[f]), sha(data[f]), f);
   assert.equal((await options.getState(config, ['archive', WORLD])).souls, 1, 'Bea\'s Soul still lives there');
   console.log(`the world again: ${/^.*started at tick.*$/m.exec(units.get(`worldd@${instance}`).said)?.[0] ?? '(no start line)'}`);
+});
+
+test('archived again, it is restored on another build only while its data is what was archived, and only on one that can read it (#9704)', async () => {
+  const old = config.build, count = '1', restore = (...args) => operator(config, ['restore', WORLD, ...args], options).catch((e) => ({ refused: e.message, ...e.more }));
+  const receipt = () => JSON.parse(readFileSync(join(config.placement, 'archives', instance), 'utf8'));
+  /** A build of these bytes, pinned as root pins one. */
+  const pin = (bytes) => { const hash = `1220${sha(bytes)}`, at = join(config.worldsRoot, 'builds', hash); mkdirSync(at, { recursive: true }); writeFileSync(join(at, 'worldd'), bytes); chmodSync(join(at, 'worldd'), 0o755); sh('supervisor', ['pin', instance, hash], supervised()); return hash; };
+  const pinned = () => sh('deploy', ['pinned', instance], supervised()).trim();
+  const cut = await compacted();
+  assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
+  const { data } = receipt(), log = join(folder, 'log'), length = statSync(log).size;
+  assert.deepEqual([data.log.from, data.log.end, data.log.whole], [cut, length, true], JSON.stringify(data.log));
+  assert.ok(['world.json', 'facts.json', 'boot', 'entries', 'header', 'log.cut', 'checkpoints'].every((p) => data.parts[p]?.sha256), JSON.stringify(data.parts));
+
+  // The same program with a few bytes more is another build, which reads all the old one wrote.
+  const worldd = readFileSync(WORLDD), now = pin(Buffer.concat([worldd, Buffer.from('\n#9704\n')])), was = hashes(files());
+  assert.equal((await restore()).refused, 'archive-data-mismatch');
+  assert.equal((await restore('--build', old)).refused, 'archive-build-unpinned');
+  const middle = readFileSync(log), changed = Buffer.from(middle); changed[length >> 1] ^= 1; writeFileSync(log, changed);
+  const no = await restore('--build', now);
+  assert.deepEqual([no.refused, no.was, no.now, /not what was archived: log$/.test(no.detail)], ['archive-data-changed', old, now, true], JSON.stringify(no));
+  writeFileSync(log, middle);
+  // A program that is no world server: the rehearsal says so, and the world is not touched.
+  const none = pin(Buffer.from('#!/bin/sh\necho this build reads nothing >&2\nexit 3\n'));
+  const cannot = await restore('--build', none);
+  assert.deepEqual([cannot.refused, cannot.was, cannot.now], ['archive-build-cannot-read', old, none], JSON.stringify(cannot));
+  assert.deepEqual(hashes(files()), was, 'no refusal changed a byte');
+  assert.equal(JSON.parse(sh('supervisor', ['archive-state', 'get', WORLD], { ...supervised(), SOULS_DIRECTORY: config.directory })).state, 'archived');
+
+  // A record that was being written when the world was killed is cut off by a start, so it is no change.
+  sh('supervisor', ['pin', instance, now], supervised());
+  appendFileSync(log, 'torn');
+  assert.deepEqual(await restore('--build', now), { restored: true, world: WORLD, was: old, now });
+  assert.ok(await listed()); assert.equal(pinned(), now);
+  assert.ok(readFileSync(log).subarray(0, length).equals(middle) && statSync(log).size > length, 'its log goes on from the same bytes');
+  const kept = receipt();
+  assert.deepEqual([kept.build, kept.try, kept.accepted], [old, undefined, undefined], 'what it was archived with stays in its receipt');
+
+  // Archived once more, and tried on a build that reads all of it and dies once it serves the world itself: it stays
+  // archived, and with the pin put back it is restored plainly, on the records the other build wrote.
+  assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
+  const good = join(config.worldsRoot, 'builds', now, 'worldd'), before = receipt().data;
+  // Its own process is the world server's, as a build's is, so stopping its unit ends it; killed at its first record.
+  const dies = pin(Buffer.from(`#!/bin/sh
+if [ "$1" = serve ] && [ "$3" = '${folder}' ]; then
+  n=$(wc -c < "$3/log")
+  (while kill -0 $$ && [ "$(wc -c < "$3/log")" -le "$n" ]; do sleep 0.1; done; kill -9 $$) > /dev/null 2>&1 &
+fi
+exec '${good}' "$@"
+`));
+  // `ready` asks a world for 60 s; this one has ended long before.
+  options.probe = async () => { await units.get(`worldd@${instance}`).ended; throw Error('placement-not-ready'); };
+  const failed = await restore('--build', dies);
+  delete options.probe;
+  assert.deepEqual([failed.restored, failed.was, failed.now], [undefined, now, dies], JSON.stringify(failed));
+  assert.equal(await listed(), false);
+  const after = receipt();
+  assert.deepEqual([after.build, after.wrote, after.try], [now, [dies], undefined], failed.refused);
+  assert.ok(after.data.log.end > before.log.end, 'the measure is of what lies there now');
+  assert.equal(different(after.data, await measure(folder, (ms) => asks.logged(config, instance, ms), 60_000)), null, 'a start wrote in no part that is held to be the archive\'s');
+  sh('supervisor', ['pin', instance, now], supervised());
+  assert.deepEqual(await restore(), { restored: true, world: WORLD });
+  assert.ok(await listed()); assert.equal(pinned(), now);
 });

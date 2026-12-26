@@ -3,6 +3,7 @@
 // a wait that grows while reads fail (backoffMs, at most 10 s), and its words are handed on when they come. It is asked for
 // as long as its generation lasts: the reader clears the queue at a new baseline, whose words hold all its state names.
 import { backoffMs } from './backoff.ts';
+import { drop } from './unread.ts';
 
 /** How long to wait between looks while `paused`. */
 const PAUSED_MS = 1000;
@@ -13,7 +14,9 @@ type Late = { url: URL; tries: number };
 export const readWords = async (url: URL, limitMs: number): Promise<Uint8Array | null> => {
   try {
     const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(limitMs) });
-    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+    if (res.ok) return new Uint8Array(await res.arrayBuffer());
+    drop(res);
+    return null;
   } catch { return null; }
 };
 

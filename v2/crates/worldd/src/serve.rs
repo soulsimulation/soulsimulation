@@ -28,7 +28,9 @@
 //! - `entries/`: the Soul Actions entries (`souls-entry/1`), one file each, read into the checkers' rules by kind.
 //!   An entry whose `roles` name two or more roles is also an activity kind (C30, [`activity_kinds`]).
 //!   `moves.json`, when there, is each move's reach (`{<move>: {reach_mm}}`).
-//! - `log`: K4's log. Its first record is the import's part, every node and link the loader committed, so the log
+//! - `entries.shown`: what each kind the world has had keeps from view, so that what was hidden stays hidden
+//!   ([`worldd::closed::kept`]). Written by each start.
+//! - `log`: K4's log. Its first record is the import's part (`seed_parts`: its first few, for a large ground), every node and link the loader committed, so the log
 //!   holds the world from empty and a stream written from it draws the whole world. Once compacted (`compactor`,
 //!   #3837), the bytes before `log.cut` are a hole and the log is read from the cut.
 //! - `checkpoints/`: K5's, taken by K18c's rule; a start resumes from the newest that verifies.
@@ -117,6 +119,8 @@
 // The process reads the wall clock once for the stream's anchor (V1 rule 5); the engine never does.
 #![allow(clippy::disallowed_methods)]
 
+mod past_uploads;
+
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
@@ -130,7 +134,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use archive::{Archiver, Base as ArchiveBase, Shared};
 use directoryd::accounts::principal_text;
 use directoryd::directory::Directory;
-use directoryd::directory::store::{Object, Store, When};
+use directoryd::directory::store::{Object, Store, Tag, When};
 use directoryd::worlds::list::creator_of as directory_creator_of;
 use replica::activity::ActivityKind;
 use replica::apply::Replica;
@@ -392,9 +396,9 @@ const STREAM_RETRY_MS: [u64; 7] = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 6
 /// shipper's refused push while the world runs). The process
 /// ends with it by name (`worldd serve: <refusal>`, exit 1) as a refused start did before; the unit restarts it.
 fn refused_at_start(e: Refusal) -> ! {
-    // R18: start-up errors are written so that a closed stderr cannot panic the thread that says them.
-    let _ = writeln!(std::io::stderr(), "worldd serve: {}", refusal(e));
-    std::process::exit(1)
+    // R18: a closed stderr cannot panic the thread that says it; #6395: after the lines still queued.
+    let line = format!("worldd serve: {}", refusal(e));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
 }
 
 /// R18: the shipping thread (the claim, then the forwarding of records) or the shipper's own thread panicked. Before
@@ -402,13 +406,17 @@ fn refused_at_start(e: Refusal) -> ! {
 /// marks would freeze, the log would grow for ever and acts with stakes would wait for ever. The process ends by name,
 /// `worldd serve: shipping-panicked: <message>`, exit 1, and the unit restarts it.
 fn shipping_panicked(panic: &(dyn std::any::Any + Send)) -> ! {
-    let said = panic
+    let line = format!("worldd serve: shipping-panicked: {}", panic_said(panic));
+    worldd::said::exit(1, vec![(worldd::said::To::Err, line)])
+}
+
+/// What a caught panic said; empty when it said no words.
+fn panic_said(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
         .downcast_ref::<&str>()
         .map(|s| (*s).to_owned())
         .or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_default();
-    let _ = writeln!(std::io::stderr(), "worldd serve: shipping-panicked: {said}");
-    std::process::exit(1)
+        .unwrap_or_default()
 }
 
 /// R17: waits until the world's claim is held (`claimed`, set by the shipping thread), so the archive publishes
@@ -622,6 +630,8 @@ pub(crate) struct Built {
     anew: Vec<String>,
     /// Whether each entry's kind can be carried (#5983), as the import read them: set beside every tree a start builds.
     carried: BTreeMap<String, bool>,
+    /// What its facts say of the points their things list, for the start's geometry (#10458).
+    laid: Arc<import_eden::FactPlaces>,
 }
 
 /// The conversation's kind (E26, #3329), as its fixture writes it.
@@ -988,6 +998,7 @@ fn build_from(
         stock,
         anew: Vec::new(),
         carried,
+        laid: Arc::new(im.laid),
     })
 }
 
@@ -1018,11 +1029,20 @@ pub(crate) fn owners(dir: &Path) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Keeps `built`'s header as the world's own (K16): `header.kinds`, then `header`, each written whole.
-fn keep_header(dir: &Path, built: &Built) -> R<()> {
+/// Keeps `header`, of `built`'s kinds, as the world's own (K16): `header.kinds`, then `header`, each written whole.
+fn keep_header(dir: &Path, built: &Built, header: &Header) -> R<()> {
     view_out::write_whole(&dir.join("header.kinds"), owners_text(built).as_bytes())
         .map_err(refusal)?;
-    view_out::write_whole(&dir.join("header"), built.header.stored()).map_err(refusal)
+    view_out::write_whole(&dir.join("header"), header.stored()).map_err(refusal)
+}
+
+/// This build's header as a seed wrote it for a world whose log began with `records` records ([`worldd::seed_parts`]),
+/// or, for none, as it was before a header said how many.
+fn as_seeded(built: &Built, records: Option<u64>) -> R<Header> {
+    match records {
+        Some(n) => built.header.beginning(n).map_err(refusal),
+        None => Ok(built.header.clone()),
+    }
 }
 
 /// The world's own header (K16, 0.133): the one its log's parts name, kept in `<dir>/header` since the seed wrote it.
@@ -1051,17 +1071,24 @@ fn own_header(
     let header = match std::fs::read(&path) {
         Ok(bytes) => Header::read(&bytes).map_err(refusal)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            if named.as_ref() != Some(&built.header.hash().to_bytes()) {
+            // A header does not say it is lost: whichever this build seeds that the log names. A log begins with few
+            // records, each of its import's largest size (`seed_parts`).
+            let mut seeds = std::iter::once(None).chain((1..=64).map(Some));
+            let Some(header) = seeds.find_map(|n| {
+                as_seeded(built, n)
+                    .ok()
+                    .filter(|h| named.as_ref() == Some(&h.hash().to_bytes()))
+            }) else {
                 return Err(format!(
                     "header-missing: the log names header {}, the world keeps none, and this build's is {}: \
                      reseed the world",
                     named.as_deref().map_or("none".into(), to_hex),
                     to_hex(&built.header.hash().to_bytes())
                 ));
-            }
-            keep_header(dir, built)?;
+            };
+            keep_header(dir, built, &header)?;
             println!("header: kept this build's, the one the log names");
-            built.header.clone()
+            header
         }
         Err(e) => return Err(io(&path)(e)),
     };
@@ -1096,7 +1123,8 @@ pub(crate) fn adopt(
     header: Header,
     owners: &BTreeMap<String, String>,
 ) -> Vec<String> {
-    if header.stored() == built.header.stored() {
+    if as_seeded(built, header.begins_with()).is_ok_and(|h| h.stored() == header.stored()) {
+        built.header = header;
         return Vec::new();
     }
     let unmatched = |of: &Header, by: &Header| -> BTreeMap<String, Vec<String>> {
@@ -1300,6 +1328,23 @@ pub(crate) fn added_kinds(
     out
 }
 
+/// The pins by which this world's forms make things of the kinds the release added to it ([`added_kinds`]): those an
+/// earlier start defined in it (`tree`) and those this start defines at its first tick (`define`). An entry's `create`
+/// names its kind plainly. The header's kinds are pinned where the world starts (`answers::start`), and it holds none
+/// of these, so a make of one would name no revision and be refused (`name-not-pinned`). Each is the revision whose
+/// rules this build has: the world's own, where [`added_kinds`] took one.
+fn added_pins(built: &Built, tree: &replica::tree::Tree, define: &[Name]) -> Vec<Name> {
+    let in_header = |k: &str| (built.header.kinds.iter()).any(|h| plain(h.as_str()) == plain(k));
+    replica::kinds::defined::nodes(tree)
+        .into_iter()
+        // A creator's own definition keeps its record, and is made by its full name.
+        .filter(|(_, _, record)| record.is_empty())
+        .filter_map(|(_, full, _)| Name::new(&full))
+        .chain(define.iter().cloned())
+        .filter(|k| built.rules.kinds.contains_key(k.as_str()) && !in_header(k.as_str()))
+        .collect()
+}
+
 /// Exact release-marker bindings (#7848), from the entries handed to this start's Rules. A marker with no
 /// admitted revision, multiple revisions, or authored bytes never borrows a plain-name entry.
 fn served_kind_bindings(
@@ -1363,7 +1408,8 @@ fn project_resting(built: &Built, live: &mut Replica, entries: &[(String, Json)]
     .with_stated(
         &catalog.entries,
         worldd::engine::Stated::for_tree(&catalog.entries, live.tree()),
-    );
+    )
+    .with_laid(&built.laid);
     let mut geometry = engine.starting_geometry(live.tree(), 0).map_err(refusal)?;
     for (offset, effect) in geometry.iter_mut().enumerate() {
         effect.envelope.sequence = live.version() + offset as u64;
@@ -1442,8 +1488,7 @@ fn entry_files(dir: &Path) -> R<Vec<String>> {
 /// [`KEPT_KINDS`] as the fork wrote it and each start since kept it ([`kept_revisions`]), and read as this build reads
 /// its entry (#9078); then [`fork_support`] refuses by name a pin neither this build makes nor the fork keeps.
 fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
-    let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
-    let taken = kept_revisions(&kept, header, built);
+    let taken = kept_pins(dir, header, built);
     if !taken.is_empty() {
         let shown: Vec<&str> = taken.iter().map(Name::as_str).collect();
         println!(
@@ -1454,6 +1499,19 @@ fn fork_kinds(dir: &Path, header: &Header, built: &mut Built) -> R<()> {
     }
     let makes: Vec<Name> = built.header.kinds.iter().cloned().chain(taken).collect();
     fork_support(dir, header, &makes)
+}
+
+/// The pins of `header` the fork at `dir` keeps in its [`KEPT_KINDS`] and `built` does not make, given `built`'s rules
+/// ([`kept_revisions`]): what its start takes from there, and so what an entries upgrade counts as made too (#10234).
+pub(crate) fn kept_pins(dir: &Path, header: &Header, built: &mut Built) -> Vec<Name> {
+    let kept = std::fs::read_to_string(dir.join(KEPT_KINDS)).unwrap_or_default();
+    kept_revisions(&kept, header, built)
+}
+
+/// The kinds a world of `facts` pins with `entries`, by their full names: what an entry's change does to its kind's
+/// hash (#10234).
+pub(crate) fn pins(facts: &str, entries: &[(String, Json)]) -> R<Vec<Name>> {
+    Ok(build_from(None, facts, entries, None, false)?.header.kinds)
 }
 
 /// A world's kinds text (`world.kinds`): a fork's, written at the fork from its template and at each start, keeps the
@@ -1574,10 +1632,11 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
 }
 
 /// A fork's support as its start reads it (#6802). Its `boot` is written once, at the fork, and never again, and so is
-/// its header; the release's move may add entries beside the ones `boot` names (`entries_upgrade`), never change one.
-/// The start checks:
+/// its header; the release's move may add entries beside the ones `boot` names, and change one of those whose kind
+/// keeps its hash (`entries_upgrade`, #10234). The start checks:
 ///
-/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, and the facts, moves, entry point and
+/// - every entry file `boot` names is in `entries/` with the hash `boot` gives, or one a release wrote there
+///   ([`worldd::boot::Changes`]), and the facts, moves, entry point and
 ///   body catalogue hash as `boot` gives, under the world's own header's kinds (which `boot` pins too);
 /// - each kind the world's header pins is, by its exact pin, among the kinds this build makes (`built`: from its code,
 ///   the facts and `entries/`);
@@ -1585,11 +1644,11 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
 ///   activity (`<kind>_activity`): a kind added since, which this start defines in the world's history
 ///   ([`adopt`] leaves it new, [`added_kinds`] defines it).
 ///
-/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed or gone, the
+/// Anything else is refused `served-fork-support-mismatch`, with what differs: a pinned entry changed otherwise or gone, the
 /// header or `boot` changed, an extra file that is not an added kind's entry.
 fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
     let refused = |why: String| format!("served-fork-support-mismatch: {why}");
-    let named = worldd::boot::fits(dir, header).map_err(refused)?;
+    let named = worldd::boot::fits(dir, &header.kinds).map_err(refused)?;
     if let Some(k) = header.kinds.iter().find(|k| !built.contains(k)) {
         return Err(refused(format!(
             "the world's header pins {}, which this build does not make nor the fork's {KEPT_KINDS} keep",
@@ -1663,6 +1722,47 @@ pub(crate) fn template_pins(dir: &Path) -> R<(Vec<Name>, String)> {
     Ok((parent.kinds, built.kinds_text))
 }
 
+/// The world's kinds by full name, each with its owner, by this build's rules or by `header.kinds`: those its header
+/// pins, and those an earlier start defined in it. A creator's own have their records in the world and are left out.
+fn own_kinds(
+    dir: &Path,
+    built: &Built,
+    tree: &replica::tree::Tree,
+) -> Vec<(String, Option<String>)> {
+    use replica::kinds::defined;
+    let owners = owners(dir);
+    let pins = built.header.kinds.iter().map(|k| k.as_str().to_owned());
+    let earlier = defined::nodes(tree)
+        .into_iter()
+        .filter(|(_, full, bytes)| defined::stored(full, bytes).is_none())
+        .map(|(_, full, _)| full);
+    let owner = |k: &String| match built.rules.kinds.get(k) {
+        Some(rules) => Some(rules.owner.to_string()),
+        None => owners.get(k).cloned(),
+    };
+    pins.chain(earlier)
+        .map(|k| (k.clone(), owner(&k)))
+        .collect()
+}
+
+/// The plain kinds of the floors and rooms of the world, and of what they are in, at any depth.
+fn with_floors(tree: &replica::tree::Tree) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut todo = vec![tree.root()];
+    while let Some(h) = todo.pop() {
+        todo.extend(tree.children(h).unwrap_or_default());
+        let Some(n) = tree.node(h) else { continue };
+        if [import_eden::FLOOR, import_eden::ROOM].contains(&plain(n.kind().as_str())) {
+            let mut at = Some(n);
+            while let Some(n) = at {
+                out.insert(plain(n.kind().as_str()).to_owned());
+                at = n.parent().and_then(|id| tree.node(tree.handle(id)?));
+            }
+        }
+    }
+    out
+}
+
 /// A world creator's principal as `world.json` and `seed --creator` write it, `<32 hex>-<counter>` (its grant is
 /// `creator-<32 hex>-<counter>`, G7b).
 fn creator_of(text: &str) -> R<Id> {
@@ -1684,6 +1784,16 @@ fn instance(root: Id) -> String {
 
 /// Every `souls-entry/1` file under `dir`, by kind.
 pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
+    let mut text = |p: &Path| std::fs::read_to_string(p).map(Some).map_err(io(p));
+    entries_by(dir, out, &mut text)
+}
+
+/// [`entries`], each file's text as `text` reads it: none passes the file over.
+fn entries_by(
+    dir: &Path,
+    out: &mut Vec<(String, Json)>,
+    text: &mut dyn FnMut(&Path) -> R<Option<String>>,
+) -> R<()> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
         .map_err(io(dir))?
         .filter_map(|e| Some(e.ok()?.path()))
@@ -1691,9 +1801,9 @@ pub(crate) fn entries(dir: &Path, out: &mut Vec<(String, Json)>) -> R<()> {
     paths.sort();
     for p in paths {
         if p.is_dir() {
-            entries(&p, out)?;
+            entries_by(&p, out, text)?;
         } else if p.extension().is_some_and(|x| x == "json") {
-            let text = std::fs::read_to_string(&p).map_err(io(&p))?;
+            let Some(text) = text(&p)? else { continue };
             let Ok(v) = json::parse(&text) else { continue };
             if v.get("format").and_then(Json::str) != Some("souls-entry/1") {
                 continue;
@@ -1850,7 +1960,7 @@ fn seed_in(args: &[String]) -> R<String> {
     let stock = arg(args, "--stock")
         .map(|p| worldd::stock::Data::load(Path::new(p)))
         .transpose()?;
-    let built = build_stocked(&text, &found, stock.as_ref(), true)?;
+    let mut built = build_stocked(&text, &found, stock.as_ref(), true)?;
     // The place Souls arrive at (`--arrival`), checked against the facts now: a seed never names one they lack.
     let arrival_field = match arg(args, "--arrival") {
         Some(place) => {
@@ -1928,14 +2038,20 @@ fn seed_in(args: &[String]) -> R<String> {
     std::fs::write(&secret_path, secrets).map_err(io(&secret_path))?;
     std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600))
         .map_err(io(&secret_path))?;
-    // The log, its first record the import's part: the world from empty.
+    // The log, its first record the import's part, and a large ground's other tiles in the next: the world from empty.
     let (mut log, _) =
         Log::open(FileStore::open(&dir.join("log")).map_err(refusal)?, EPOCH).map_err(refusal)?;
-    let n = log.append(built.part.clone()).map_err(refusal)?;
+    let mut n = 0;
+    let (header, parts) =
+        worldd::seed_parts::of(&built.header, &std::mem::take(&mut built.part)).map_err(refusal)?;
+    built.header = header;
+    for part in parts {
+        n = log.append(part).map_err(refusal)?;
+    }
     log.wait_durable(n + 1).map_err(refusal)?;
     drop(log.close());
     // Its header, the one the part names (K16): every start serves the world under it.
-    keep_header(&dir, &built)?;
+    keep_header(&dir, &built, &built.header)?;
     // The world's one creator (G7b), if named: `serve` takes its edits.
     let creator = match arg(args, "--creator") {
         Some(c) => format!(", \"creator\": \"{c}\"", c = creator_of(c).map(|_| c)?),
@@ -2505,6 +2621,32 @@ fn public_history_live(dir: &Path, name: &str, header: &Header, key: &Key) -> R<
 /// How often a running world's open event index is written, at most (R16b): a question sees acts this old.
 const VIEWS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// #10267: how long an older copy of the open minute stays once the day's index names a newer one: a page keeps the
+/// index it has 5 s (`history-keep.ts`), then gives one read of a bundle 30 s at most (`history-worker.ts`).
+const OLDER_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How often some of what is due to go is removed, at most ([`older_go`]): each removal waits for the store, and the parts
+/// that come meanwhile wait for it.
+const OLDER_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How often a world's saved history is weighed, and a step taken where it weighs more than it may ([`thinned`]).
+const WEIGHED_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// #10378: the most the world's saved minutes and the files of large grounds may weigh before the oldest hours keep only
+/// their first minute, `$WORLDD_HISTORY_MOST_BYTES`. No limit unless one is set: then nothing goes. A value that is not a
+/// number of bytes above 0 sets none, and is said once.
+fn history_most() -> Option<u64> {
+    let said = std::env::var("WORLDD_HISTORY_MOST_BYTES").ok()?;
+    let most = said.trim().parse::<u64>().ok().filter(|n| *n > 0);
+    if most.is_none() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: WORLDD_HISTORY_MOST_BYTES is no number of bytes above 0: the public history has no limit"
+        );
+    }
+    most
+}
+
 /// Exact public keys only: private archive/source/checkpoint objects never enter the export tree.
 fn history_public_key(key: &str) -> bool {
     let number = |s: &str| {
@@ -2536,6 +2678,8 @@ fn history_public_key(key: &str) -> bool {
             number(day) && hour.parse::<u8>().is_ok_and(|h| h < 24)
         }
         ["history", "everyone", "counts", "day" | "year", value] => number(value),
+        // A file of a large ground that a bundle names (#10197).
+        ["history", "f", name] => name.strip_prefix("1220").is_some_and(hash),
         _ => false,
     }
 }
@@ -2548,6 +2692,7 @@ fn history_mutable_key(key: &str) -> bool {
                 .rsplit('/')
                 .next()
                 .is_some_and(|n| n.parse::<i64>().is_ok()))
+        && !key.starts_with(archive::GROUNDS)
 }
 /// The first word of [`Pending`]'s first line while the file lists every key whose public copy may differ from the
 /// store's; the line goes on with the starts since the last whole copy and that copy's time (Unix seconds). A file
@@ -2562,6 +2707,10 @@ const PENDING_MOST: u64 = 16 << 10;
 /// and its copy) at a sixteenth of the old cost.
 const PENDING_STARTS: u64 = 16;
 const PENDING_AGE_S: u64 = 7 * 24 * 3600;
+/// #10197: the most files of large grounds whose copy failed that are copied again at one writing of a day's index.
+const GROUNDS_AGAIN: usize = 16;
+/// The refusal of a large ground's file that is not what its name says ([`Again::check`]).
+const GROUND_DIFFERS: &str = "history-ground";
 
 /// Wall time in Unix seconds, for [`Pending`]'s age only (operations: never on a tick).
 #[allow(clippy::disallowed_methods)]
@@ -2599,6 +2748,9 @@ struct PendingState {
     /// The keys whose copy is not placed in this run: from the line written before the store write until the newest
     /// copy is placed, and kept when the store write or copy failed.
     failed: std::collections::BTreeSet<String>,
+    /// #10197: those of `failed` that are files of large grounds and whose copy the directory did not take, the longest
+    /// waiting first, until they are copied again ([`Again::grounds_again`]).
+    grounds: std::collections::VecDeque<String>,
     /// Bytes appended since the file was last written whole.
     appended: u64,
     /// An append or a whole write failed: the file is not a complete list until it is next written whole.
@@ -2644,6 +2796,7 @@ impl Pending {
                 before,
                 restored: false,
                 failed: std::collections::BTreeSet::new(),
+                grounds: std::collections::VecDeque::new(),
                 appended: 0,
                 lost: false,
                 newest: std::collections::BTreeMap::new(),
@@ -2710,6 +2863,25 @@ impl Pending {
     fn failed(&self, key: &str) {
         self.lock().failed.insert(key.to_owned());
     }
+    /// The copy of `key`, a large ground's file, was not taken: it is copied again ([`Again::grounds_again`]).
+    fn ground_failed(&self, key: &str) {
+        let mut s = self.lock();
+        if !s.grounds.iter().any(|k| k == key) {
+            s.grounds.push_back(key.to_owned());
+        }
+    }
+    /// The files of large grounds to be copied again now, at most [`GROUNDS_AGAIN`], each with its newest write.
+    fn grounds_again(&self) -> Vec<(String, u64)> {
+        let mut s = self.lock();
+        let now = s.grounds.len().min(GROUNDS_AGAIN);
+        let keys: Vec<String> = s.grounds.drain(..now).collect();
+        keys.into_iter()
+            .map(|k| {
+                let write = s.newest.get(&k).copied().unwrap_or(0);
+                (k, write)
+            })
+            .collect()
+    }
     /// `key`'s copy of its write `write` is placed: off the list unless a newer write of it has begun. Every other key
     /// between its line and its copy is in `failed`, so the file may be written whole here. A key with no write in
     /// flight is taken off whatever `write` its copy names (#8488): a start's copy hands the write number it read, and
@@ -2766,6 +2938,8 @@ struct Again {
     pending: Arc<Pending>,
     /// The thread that places the copies, once [`Again::copying`]; else each is placed in its write.
     copier: Option<Arc<Copier>>,
+    /// Asks whether this world still holds its claim ([`Again::still_ours`]); none in tests that have no claim.
+    ours: Option<Arc<std::sync::Mutex<directoryd::backup::May>>>,
 }
 impl Again {
     fn new(store: Under<Bucket>, public: PathBuf, header: Vec<u8>) -> Again {
@@ -2778,14 +2952,20 @@ impl Again {
             header,
             pending,
             copier: None,
+            ours: None,
         }
+    }
+    /// One that asks `ours` ([`Again::still_ours`]).
+    fn claimed(mut self, ours: directoryd::backup::May) -> Again {
+        self.ours = Some(Arc::new(std::sync::Mutex::new(ours)));
+        self
     }
     /// #8031: the public copies placed on a thread of their own ([`Copier`]), so the archiver's next store write never
     /// waits for the last one's copy (one concern, one thread: `docs/architecture/scaling.md`). Under a busy disk a
     /// copy's sync took up to 35 s, and the page's event index fell a minute behind the store's. A thread that cannot
     /// be started leaves each copy placed in its write, as before.
     fn copying(mut self) -> Again {
-        let copier = Arc::new(Copier::default());
+        let copier = Arc::new(Copier::new(COPIES_MOST));
         let (placer, c) = (self.clone(), Arc::clone(&copier));
         let started = std::thread::Builder::new()
             .name("history-copies".into())
@@ -2795,27 +2975,52 @@ impl Again {
         }
         self
     }
-    /// The copier's thread: each waiting key's newest bytes placed, oldest key first, for as long as the world runs.
+    /// The copier's thread: each waiting key's newest bytes placed, first in order first, for as long as the world runs.
     fn copies(&self, c: &Copier) {
-        let mut w = c.lock();
         loop {
-            let Some(key) = w.order.pop_front() else {
-                w = c.ready.wait(w).unwrap_or_else(|e| e.into_inner());
-                continue;
-            };
-            let Some((write, bytes)) = w.bytes.remove(&key) else {
-                continue;
-            };
-            w.held -= bytes.as_ref().map_or(0, Vec::len) as u64;
-            measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
-            drop(w);
-            let placed = match &bytes {
-                Some(bytes) => self.place(&key, bytes),
-                None => self.unplace(&key),
-            };
-            w = c.lock();
-            self.settled(&key, write, placed);
+            if !self.place_first(c) {
+                let w = c.lock();
+                if w.order.is_empty() {
+                    drop(c.ready.wait(w).unwrap_or_else(|e| e.into_inner()));
+                }
+            }
         }
+    }
+    /// The first waiting copy placed; false when none waits.
+    fn place_first(&self, c: &Copier) -> bool {
+        let mut w = c.lock();
+        let Some(key) = w.order.pop_front() else {
+            return false;
+        };
+        let Some((write, copy)) = w.take(&key) else {
+            return true;
+        };
+        w.say();
+        drop(w);
+        let placed = match &copy {
+            Waiting::Bytes(bytes) => self.place(&key, bytes),
+            Waiting::InStore => self.place_stored(&key),
+            Waiting::Gone => self.unplace(&key),
+        };
+        let _w = c.lock();
+        self.settled(&key, write, placed);
+        true
+    }
+    /// `key`'s copy placed from the store's bytes, for one whose own were let go ([`COPIES_MOST`], #9795): they are its
+    /// newest, checked as at a start. A store that does not answer is asked again, on this thread alone, until it does;
+    /// a key the store no longer holds has its removal waiting behind this one.
+    fn place_stored(&self, key: &str) -> Result<(), Refusal> {
+        let object = loop {
+            match self.store.get(key) {
+                Err(e) if e.name == "store-unreachable" => std::thread::sleep(COPIES_ASK_AGAIN),
+                answer => break answer?,
+            }
+        };
+        let Some(object) = object else {
+            return Ok(());
+        };
+        self.check(key, &object.bytes)?;
+        self.place(key, &object.bytes)
     }
     /// The public copy of `key`: its bytes checked ([`Again::check`]), then placed ([`Again::place`]), either refusal
     /// returned (the tests' strict form of [`Again::mirrored`]).
@@ -2854,17 +3059,14 @@ impl Again {
                 }
             }
             ["bundles", day, name] => {
-                let body = archive::bundle_body(bytes)?;
+                let body = archive::bundle_body_named(bytes, digest_in(name))?;
                 let bundle = replica::history::Bundle::read(&body)?;
                 if bundle.header != Header::read(&self.header)?.hash().to_bytes()
                     || day.parse::<i64>() != Ok(replica::history::day_of(bundle.start))
                 {
                     return Err(fail("bundle day differs"));
                 }
-                if let Some((_, digest)) = name.rsplit_once('-')
-                    && digest.len() == 64
-                    && to_hex(&bundle.hash()) != digest
-                {
+                if digest_in(name).is_some_and(|digest| to_hex(&bundle.hash()) != digest) {
                     return Err(fail("bundle hash differs"));
                 }
             }
@@ -2873,6 +3075,15 @@ impl Again {
             }
             ["history", "everyone", "counts", ..] => {
                 replica::history::events::Counts::read(bytes)?;
+            }
+            ["history", "f", name] => {
+                let named = replica::encode::from_hex(name).unwrap_or_default();
+                if !replica::stream::far::is_named(&named, bytes) {
+                    return Err(Refusal {
+                        name: GROUND_DIFFERS,
+                        detail: "ground file hash differs".into(),
+                    });
+                }
             }
             _ => return Err(fail("public key refused")),
         }
@@ -2888,6 +3099,54 @@ impl Again {
             path.join(EVENTS_DAY_FILE)
         } else {
             path
+        }
+    }
+    /// #10008: whether `key` is a day's index that names a minute the export directory does not have, in a start that has
+    /// not copied the store's keys yet: the store had the minute, so it was not sent, and in a new folder it is not there.
+    /// Such an index stays pending, and [`Again::restore_public`] places it after its minutes.
+    fn ahead_of_its_minutes(&self, key: &str, bytes: &[u8]) -> bool {
+        if !(key.starts_with("bundles/") && key.ends_with("/index")) {
+            return false;
+        }
+        let waiting = match self.pending.lock() {
+            s if s.restored => return false,
+            s => s.failed.clone(),
+        };
+        replica::history::DayIndex::read(bytes).is_ok_and(|index| {
+            let there = |k: &String| std::fs::symlink_metadata(self.public_path(k)).is_ok();
+            let mut named = index.bundles.iter().map(|(_, k, _)| k);
+            named.any(|k| !waiting.contains(k) && !there(k))
+        })
+    }
+    /// #10267: the bundles that the export directory's own indexes name while a newer index is not placed there (a full
+    /// disk). Its readers go by the older one, so what that names stays, in the store too.
+    fn named_behind(&self) -> std::collections::BTreeSet<String> {
+        self.indexes_behind()
+            .iter()
+            .filter_map(|key| std::fs::read(self.public_path(key)).ok())
+            .filter_map(|bytes| replica::history::DayIndex::read(&bytes).ok())
+            .flat_map(|index| index.bundles.into_iter().map(|(_, key, _)| key))
+            .collect()
+    }
+    /// The days' indexes whose newest copy is not placed.
+    fn indexes_behind(&self) -> Vec<String> {
+        let pending = self.pending.lock();
+        let index = |k: &&String| k.starts_with("bundles/") && k.ends_with("/index");
+        pending.failed.iter().filter(index).cloned().collect()
+    }
+    /// #10378: those indexes copied again, as the store has them. A running world writes the last day's again and again,
+    /// a past day's only as an hour of it is thinned: not taken then (a full disk), it would name that hour's minutes
+    /// until the next start, and they, and every hour after it, would stay. With its bytes, on the thread that writes
+    /// them, so that it goes after the minutes it names ([`Copier::hand`]). A store that refuses is asked the next time.
+    fn indexes_again(&self) {
+        for key in self.indexes_behind() {
+            let waits = |c: &Arc<Copier>| c.lock().copy.contains_key(&key);
+            if !self.copier.as_ref().is_some_and(waits)
+                && let Ok(Some(object)) = self.store.get(&key)
+                && !self.ahead_of_its_minutes(&key, &object.bytes)
+            {
+                let _ = self.mirrored(&key, &object.bytes, self.pending.newest(&key));
+            }
         }
     }
     /// #8939: removes the copy of `key`, deleted from the store, from the export directory: none there is no refusal;
@@ -2928,6 +3187,21 @@ impl Again {
                 detail: "cannot inspect export file".into(),
             }),
         }
+    }
+    /// #10378: the key of each copy of a large ground's file in the export directory, as [`Again::exported_bundles`].
+    fn exported_grounds(&self) -> Vec<String> {
+        let real_dir = |p: &std::path::Path| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        };
+        let under = self.public.join(archive::GROUNDS);
+        if !real_dir(&self.public) || !real_dir(&self.public.join("history")) || !real_dir(&under) {
+            return Vec::new();
+        }
+        let names = std::fs::read_dir(&under).into_iter().flatten().flatten();
+        names
+            .filter_map(|e| e.file_name().into_string().ok())
+            .map(|name| format!("{}{name}", archive::GROUNDS))
+            .collect()
     }
     /// #8939: the key of each bundle copy in the export directory (`bundles/<day>/<name>`, not the day indexes),
     /// following no symlink; none when it cannot be read.
@@ -3033,16 +3307,22 @@ impl Again {
                 self.settled(key, self.pending.newest(key), removed);
             }
         }
-        // With no complete list, any bundle's copy whose key the store no longer holds.
+        // With no complete list, the copy of any bundle, and of any file of a large ground (#10378), whose key the store no
+        // longer holds.
         if before.is_none() {
-            for key in self.exported_bundles() {
+            let copies = self.exported_bundles().into_iter();
+            for key in copies.chain(self.exported_grounds()) {
                 if history_public_key(&key) && listed.binary_search(&key).is_err() {
                     let removed = self.unplace(&key);
                     self.settled(&key, self.pending.newest(&key), removed);
                 }
             }
         }
-        for key in listed {
+        // The files of large grounds first (#10197): a bundle names them.
+        let (grounds, rest): (Vec<_>, Vec<_>) = listed
+            .into_iter()
+            .partition(|k| k.starts_with(archive::GROUNDS));
+        for key in grounds.into_iter().chain(rest) {
             if !history_public_key(&key) {
                 continue;
             }
@@ -3052,10 +3332,29 @@ impl Again {
             {
                 continue;
             }
-            let object = self.store.get(&key)?.ok_or_else(|| Refusal {
-                name: "history-export",
-                detail: "public object disappeared".into(),
-            })?;
+            // Gone since the list: the archiver that held the claim before was removing it (#10378). The index that does
+            // not name it was written before.
+            let Some(mut object) = self.store.get(&key)? else {
+                continue;
+            };
+            // #10197: a ground's file that is damaged in the store is not placed and ends nothing either: a page that
+            // looks for that square finds none until it is written again (#10378).
+            if key.starts_with(archive::GROUNDS)
+                && let Err(e) = self.check(&key, &object.bytes)
+            {
+                object = match self.ground_read_again(&key)? {
+                    Ok(whole) => whole,
+                    Err(now) => {
+                        self.pending.failed(&key);
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "worldd: the public history skips {key}, damaged in the store: {}; {now}",
+                            e.detail
+                        );
+                        continue;
+                    }
+                };
+            }
             match self.mirrored(&key, &object.bytes, self.pending.newest(&key)) {
                 // #8923: a bundle of an older format (a fork's observed bundles of format 2, kept under their hash
                 // keys) is not placed and ends nothing: its copy is skipped, with one line; the archive's remake, not
@@ -3067,11 +3366,39 @@ impl Again {
                         e.detail
                     );
                 }
+                // A minute too large, as an older build stored it: skipped too. The archive's remake leaves it out, and
+                // removes it once it is past that minute.
+                Err(e) if e.name == archive::TOO_LARGE => {
+                    let hashed = digest_in(&key).and_then(|_| key.rsplit_once('-'));
+                    minute_left_out(hashed.map_or(&key, |(minute, _)| minute));
+                }
                 placed => placed?,
             }
         }
         self.pending.restored();
         Ok(())
+    }
+    /// #10378: the store gave the ground's file `key` damaged. It is read once more: whole now, it is the answer (the read
+    /// was at fault). Damaged again, it is deleted from the store, if this world still holds its claim right before that,
+    /// and the remake that follows writes it, as `archive::Shelf::take_files` asks the store what it has at its first
+    /// file. A fork's open has asked, and made its bundles, before this: its next start writes it. A store that answers
+    /// and does not delete it keeps it as it is, and the start goes on. Without a file, the words for what became of it.
+    fn ground_read_again(&self, key: &str) -> Result<Result<Object, String>, Refusal> {
+        if let Some(again) = self.store.get(key)? {
+            if self.check(key, &again.bytes).is_ok() {
+                return Ok(Ok(again));
+            }
+            self.still_ours()?;
+            match self.store.delete(key) {
+                Ok(()) => {}
+                Err(e) if e.name == "store-unreachable" => return Err(e),
+                Err(e) => {
+                    let why = refusal(e);
+                    return Ok(Err(format!("it could not be removed there: {why}")));
+                }
+            }
+        }
+        Ok(Err("it is removed there, to be written again".into()))
     }
     /// [`Again::mirror`], whose placing ends nothing: the store holds the key, a public copy that cannot be placed is
     /// skipped, counted in `health.json` (`history_export`) and logged once per key. A local failure never stops the
@@ -3084,6 +3411,9 @@ impl Again {
             self.pending.failed(key);
             return Err(e);
         }
+        if key.starts_with("bundles/") && key.ends_with("/index") {
+            self.grounds_again(key);
+        }
         if let Some(c) = &self.copier {
             c.hand(key, write, Some(bytes), &self.pending);
             return Ok(());
@@ -3091,6 +3421,26 @@ impl Again {
         let placed = self.place(key, bytes);
         self.settled(key, write, placed);
         Ok(())
+    }
+    /// #10197: the files of large grounds that the export directory did not take (a full disk), copied again before the
+    /// day's index `mirrored` writes next, a few at a time. A bundle or an index is written again and so copied again; a
+    /// ground's file is written once and named for good, and a page that looks back went without it until the next start.
+    /// None while the thread has some of them left, or still the last `index`: they go before it ([`Copies::sorted_by`]),
+    /// and with more each time a slow folder's index would stand still until the last file is there.
+    fn grounds_again(&self, index: &str) {
+        let busy = |w: &Copies| w.in_store > 0 || w.copy.contains_key(index);
+        if self.copier.as_ref().is_some_and(|c| busy(&c.lock())) {
+            return;
+        }
+        for (key, write) in self.pending.grounds_again() {
+            match &self.copier {
+                Some(c) => c.hand_again(&key, write),
+                None => {
+                    let placed = self.place_stored(&key);
+                    self.settled(&key, write, placed);
+                }
+            }
+        }
     }
     /// `key`'s copy placed, or skipped: it stays pending, counted in `health.json` and logged once.
     fn settled(&self, key: &str, write: u64, placed: Result<(), Refusal>) {
@@ -3100,6 +3450,9 @@ impl Again {
             self.pending.failed(key);
         }
         if let Err(e) = placed {
+            if key.starts_with(archive::GROUNDS) && e.name != GROUND_DIFFERS {
+                self.pending.ground_failed(key);
+            }
             let fault = refusal(e);
             if measures::HISTORY_EXPORT.fault(key, &fault) {
                 let _ = writeln!(
@@ -3111,38 +3464,182 @@ impl Again {
     }
 }
 
+/// The SHA-256, in hex, at the end of a bundle's key or name: none where it is stored under its start alone.
+fn digest_in(name: &str) -> Option<&str> {
+    let (_, digest) = name.rsplit_once('-')?;
+    Some(digest).filter(|d| d.len() == 64)
+}
+
+/// The minutes the archive has left out of the public history since the last call, as too large, each said.
+fn say_left_out(a: &mut Archiver<Again>) {
+    for start in a.left_out() {
+        let day = replica::history::day_of(start);
+        minute_left_out(&format!("bundles/{day:08}/{start:020}"));
+    }
+}
+
+/// The public history goes on without `minute` (`bundles/<day>/<start>`), which is too large for it: counted in
+/// `health.json` (`history_export`) and logged once.
+fn minute_left_out(minute: &str) {
+    if measures::HISTORY_EXPORT.fault(minute, archive::TOO_LARGE) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: the public history goes on without {minute}: more was changed in that minute than one may hold"
+        );
+    }
+}
+
+/// The most bytes of public copies that wait in memory for their thread (#9795). An open minute is written under its
+/// content's hash, so each of its publishes, every few seconds, is a new key with a whole bundle: behind a folder that
+/// does not keep up they grew without end. Now one waits for each window once the day's index is written, and past this
+/// many bytes a waiting key keeps its place and not its bytes, which the thread reads from the store at its turn (a
+/// day's index keeps them).
+const COPIES_MOST: u64 = 64 << 20;
+/// How long the copies' thread waits before it asks a store that did not answer again.
+const COPIES_ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// #8031: the public copies waiting for their thread ([`Again::copying`]): each key once, with its newest bytes, in
-/// the order the keys were first handed; `history_copies` in `health.json` says how many and how long.
-#[derive(Default)]
+/// the order the keys were first handed; `history_copies` in `health.json` says how many, their bytes and how many
+/// wait without them.
 struct Copier {
     waiting: std::sync::Mutex<Copies>,
     ready: std::sync::Condvar,
+    /// The most bytes kept in memory ([`COPIES_MOST`]; a test's own).
+    most: u64,
+}
+/// What a waiting key's copy is to be.
+enum Waiting {
+    /// These bytes.
+    Bytes(Vec<u8>),
+    /// The store's bytes, read when its turn comes: these would have passed [`COPIES_MOST`].
+    InStore,
+    /// None: the key was deleted from the store, and its copy goes (#8939).
+    Gone,
 }
 #[derive(Default)]
 struct Copies {
     order: std::collections::VecDeque<String>,
-    /// `None`: the key was deleted from the store, and its copy goes (#8939).
-    bytes: std::collections::BTreeMap<String, (u64, Option<Vec<u8>>)>,
+    copy: std::collections::BTreeMap<String, (u64, Waiting)>,
     held: u64,
+    in_store: u64,
+}
+impl Copies {
+    /// `key`'s waiting copy, its counts with it; its place in the order is the caller's.
+    fn take(&mut self, key: &str) -> Option<(u64, Waiting)> {
+        let taken = self.copy.remove(key);
+        match &taken {
+            Some((_, Waiting::Bytes(bytes))) => self.held -= bytes.len() as u64,
+            Some((_, Waiting::InStore)) => self.in_store -= 1,
+            Some((_, Waiting::Gone)) | None => {}
+        }
+        taken
+    }
+    /// The day's index `key`, waiting itself, sorts its day's waiting bundles (#9795). An open window's bundle is written
+    /// under its content's hash (`bundles/<day>/<start>-<hash>`) at each publish, and the index names only the newest of
+    /// a start: one is dropped, and returned, when the key named for its start waits too and was written no earlier;
+    /// those the index names go before it. So the folder's index never names a bundle whose copy still waits. Any other
+    /// bundle stays: a remake writes its bundles before the index that names them, and an index of the next day with no
+    /// row, or of the same day with the old rows, may come between. The index keeps its place: at the end of a slow
+    /// folder's queue each time, it might never be reached.
+    fn sorted_by(&mut self, key: &str, index: &replica::history::DayIndex) -> Vec<(String, u64)> {
+        let Some(day) = key.strip_suffix("index") else {
+            return Vec::new();
+        };
+        let named: std::collections::BTreeSet<&str> =
+            index.bundles.iter().map(|(_, k, _)| k.as_str()).collect();
+        let newest: std::collections::BTreeMap<i64, &str> = index
+            .bundles
+            .iter()
+            .map(|(start, k, _)| (*start, k.as_str()))
+            .collect();
+        let older = |k: &str, write: u64| {
+            k.strip_prefix(day)
+                .and_then(|name| name.rsplit_once('-'))
+                .and_then(|(start, _)| start.parse::<i64>().ok())
+                .and_then(|start| newest.get(&start))
+                .filter(|named| **named != k)
+                .and_then(|named| self.copy.get(*named))
+                .is_some_and(|(at, copy)| *at >= write && !matches!(copy, Waiting::Gone))
+        };
+        let passed: std::collections::BTreeSet<String> = self
+            .copy
+            .range(day.to_owned()..)
+            .take_while(|(k, _)| k.starts_with(day))
+            .filter(|(k, (write, copy))| !matches!(copy, Waiting::Gone) && older(k, *write))
+            .map(|(k, _)| k.clone())
+            .collect();
+        self.order.retain(|k| !passed.contains(k));
+        if let Some(at) = self.order.iter().position(|k| k == key) {
+            let after = self.order.split_off(at);
+            // The files of large grounds, handed before the bundles that name them, stay before them (#10197).
+            let (first, rest): (Vec<_>, Vec<_>) = after
+                .into_iter()
+                .partition(|k| named.contains(k.as_str()) || k.starts_with(archive::GROUNDS));
+            self.order.extend(first);
+            self.order.extend(rest);
+        }
+        passed
+            .into_iter()
+            .filter_map(|k| self.take(&k).map(|(write, _)| (k, write)))
+            .collect()
+    }
+    fn say(&self) {
+        measures::HISTORY_COPIES.waiting(self.order.len() as u64, self.held, self.in_store);
+    }
 }
 impl Copier {
+    fn new(most: u64) -> Copier {
+        Copier {
+            waiting: std::sync::Mutex::default(),
+            ready: std::sync::Condvar::new(),
+            most,
+        }
+    }
     fn lock(&self) -> std::sync::MutexGuard<'_, Copies> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
     /// `key`'s copy of `bytes`, its write `write` ([`Pending::begin`]), handed to the thread; the key stays pending
-    /// until the copy of its newest write is placed ([`Pending::placed`]).
+    /// until the copy of its newest write is placed ([`Pending::placed`]). The store holds `bytes` already. A day's
+    /// index sorts its day's waiting bundles ([`Copies::sorted_by`]); one it drops the store keeps, and a start copies it
+    /// as any key the directory lacks. An index always waits with its bytes: the store's may be newer, and name a bundle
+    /// not handed yet.
     fn hand(&self, key: &str, write: u64, bytes: Option<&[u8]>, pending: &Pending) {
         let mut w = self.lock();
         pending.failed(key);
-        w.held += bytes.map_or(0, <[u8]>::len) as u64;
-        match w
-            .bytes
-            .insert(key.to_owned(), (write, bytes.map(<[u8]>::to_vec)))
-        {
-            Some((_, old)) => w.held -= old.as_ref().map_or(0, Vec::len) as u64,
-            None => w.order.push_back(key.to_owned()),
+        if w.take(key).is_none() {
+            w.order.push_back(key.to_owned());
         }
-        measures::HISTORY_COPIES.waiting(w.order.len() as u64, w.held);
+        let index = bytes
+            .filter(|_| key.starts_with("bundles/") && key.ends_with("/index"))
+            .and_then(|b| replica::history::DayIndex::read(b).ok());
+        if let Some(index) = &index {
+            for (old, write) in w.sorted_by(key, index) {
+                pending.placed(&old, write);
+            }
+        }
+        let copy = match bytes {
+            None => Waiting::Gone,
+            Some(b) if index.is_none() && w.held + b.len() as u64 > self.most => Waiting::InStore,
+            Some(b) => Waiting::Bytes(b.to_vec()),
+        };
+        match &copy {
+            Waiting::Bytes(b) => w.held += b.len() as u64,
+            Waiting::InStore => w.in_store += 1,
+            Waiting::Gone => {}
+        }
+        w.copy.insert(key.to_owned(), (write, copy));
+        w.say();
+        self.ready.notify_one();
+    }
+    /// `key`, whose copy failed and which waits no more, handed again: its bytes are read from the store at its turn.
+    fn hand_again(&self, key: &str, write: u64) {
+        let mut w = self.lock();
+        if w.take(key).is_none() {
+            w.order.push_back(key.to_owned());
+        }
+        w.in_store += 1;
+        w.copy.insert(key.to_owned(), (write, Waiting::InStore));
+        w.say();
         self.ready.notify_one();
     }
 }
@@ -3160,34 +3657,101 @@ std::thread_local! {
     static PERSIST: std::cell::Cell<Option<&'static [u64]>> = const { std::cell::Cell::new(None) };
 }
 
-/// Runs `f` with this thread's [`Again`] calls tried until the store answers them, after each of `waits` ms (the last
-/// repeats): a running archiver's write is never given up on, so the archiver never stops on a store out of reach,
-/// and the parts that come meanwhile wait in its queue, in order. The archive's open is not run so: it is tried whole
-/// ([`until_answered`]).
+/// Runs `f` with this thread's [`Again`] calls tried until the store takes them, after each of `waits` ms (the last
+/// repeats): a running archiver's write is never given up on, so the archiver never stops on a store that is out of
+/// reach or refuses ([`store_refused`]), and the parts that come meanwhile wait in its queue, in order. The archive's
+/// open is not run so: it is tried whole ([`until_answered`], [`archiving`]).
 fn persistently<T>(waits: &'static [u64], f: impl FnOnce() -> T) -> T {
-    let before = PERSIST.with(|p| p.replace(Some(waits)));
-    let out = f();
-    PERSIST.with(|p| p.set(before));
-    out
+    /// Put back when `f` panics too (#9833): the archiver begins anew on the same thread.
+    struct Back(Option<&'static [u64]>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            PERSIST.with(|p| p.set(self.0));
+        }
+    }
+    let _back = Back(PERSIST.with(|p| p.replace(Some(waits))));
+    f()
+}
+
+/// Whether the store itself refused the call, so that the same call may be taken later (#9833): no answer, or any
+/// answer that says nothing of what the store holds (a 403, a full disk, too many open files).
+fn store_refused(e: &Refusal) -> bool {
+    matches!(e.name, "store-unreachable" | "store-error")
+}
+
+/// What an archiver's panic is called ([`archiving`]).
+const ARCHIVER_PANICKED: &str = "archiver-panicked";
+/// The refusal of a write over a key that is written once and holds other bytes ([`Again::put`]).
+const WRITTEN_OTHERWISE: &str = "archive-written-otherwise";
+
+/// #9833: whether an archiver that ended on `e` begins anew after a pause ([`archiving`]): the store, the disk or a
+/// panic ended it, or a write's condition failed, and none of these says that the history does not fit together. Any
+/// other name, one nobody has thought of here too, says that the same bytes would be refused again (an object missing or
+/// damaged, a hole, another world's archive, a record this build does not read) or that the archive is another
+/// process's now (`claim-taken`): the archiver stays stopped, with that name in `health.json`.
+fn begins_anew(e: &Refusal) -> bool {
+    store_refused(e)
+        || matches!(
+            e.name,
+            // The log on the disk: not opened, not read, or cut further while it was read.
+            "log-read" | "log-io"
+            // The head, a day's manifest or an index is not the one this archiver last wrote. It asks for the world's
+            // claim before it begins anew ([`Again::still_ours`]), so no other process writes them.
+            | "precondition-failed"
+            | ARCHIVER_PANICKED
+        )
 }
 
 impl Again {
-    /// `call`, tried again while it answers `store-unreachable` when this thread runs [`persistently`] (else once):
-    /// `archive` in `health.json` says `behind` with the fault and the next try meanwhile, and `current` once answered.
+    /// #9833: whether this world still holds its claim, asked of the store before an archiver begins anew, before a
+    /// refused call is tried again, and right before each write into the private archive or over a public file that holds
+    /// something else ([`Again::put`]): once another process holds it (`claim-taken`) the archive is that one's to write,
+    /// and this archiver ends for good. A store that does not say is `store-unreachable`, so nothing is written then
+    /// either, and the call is tried again.
+    fn still_ours(&self) -> Result<(), Refusal> {
+        let Some(ours) = &self.ours else {
+            return Ok(());
+        };
+        let ours = ours.lock().unwrap_or_else(|e| e.into_inner());
+        ours().map_err(|e| match e.name {
+            worldd::backup_claim::TAKEN => e,
+            _ => Refusal {
+                name: "store-unreachable",
+                detail: e.detail,
+            },
+        })
+    }
+
+    /// `call`, tried again while the store refuses it ([`store_refused`]) when this thread runs [`persistently`] (else
+    /// once): `archive` in `health.json` says `behind` with the fault and the next try meanwhile, and what it said
+    /// before (`current`) once the store took it.
     fn answered<T>(&self, mut call: impl FnMut() -> Result<T, Refusal>) -> Result<T, Refusal> {
+        #[cfg(test)]
+        staged_panic(&self.public);
         let Some(waits) = PERSIST.with(std::cell::Cell::get) else {
             return call();
         };
         let mut tries = 0u64;
+        let mut before = String::new();
         loop {
-            match call() {
-                Err(e) if e.name == "store-unreachable" && !waits.is_empty() => {
+            // The store may have refused for hours: another process may hold the claim by now.
+            let ours = if tries == 0 {
+                Ok(())
+            } else {
+                self.still_ours()
+            };
+            match ours.and_then(|()| call()) {
+                Err(e) if store_refused(&e) && !waits.is_empty() => {
                     tries += 1;
                     // A rate-limited store's `Retry-After`, when longer, bounded (R18).
                     let after = directoryd::directory::store::retry_after(&e)
                         .map_or(0, |d| d.as_millis() as u64);
                     let wait = waits[(tries as usize - 1).min(waits.len() - 1)].max(after);
                     let fault = refusal(e);
+                    if tries == 1 {
+                        before = measures::ARCHIVE.said();
+                        measures::ARCHIVE_FAULTS.count(&fault);
+                    }
                     measures::ARCHIVE.behind(&fault, tries, wait);
                     let _ = writeln!(
                         std::io::stderr(),
@@ -3196,8 +3760,10 @@ impl Again {
                     std::thread::sleep(std::time::Duration::from_millis(wait));
                 }
                 answer => {
+                    #[cfg(test)]
+                    staged_panic(&self.public);
                     if tries > 0 && answer.is_ok() {
-                        measures::ARCHIVE.current();
+                        measures::ARCHIVE.set_json(std::mem::take(&mut before));
                         let _ = writeln!(
                             std::io::stderr(),
                             "worldd: the archive caught up: the store answered after {tries} unanswered tries"
@@ -3217,6 +3783,9 @@ impl Store for Again {
     fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
         self.answered(|| self.store.list(prefix))
     }
+    fn listed(&self, prefix: &str) -> Result<Vec<(String, Tag)>, Refusal> {
+        self.answered(|| self.store.listed(prefix))
+    }
     fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
         // Listed as pending before the store holds it, until its copy is placed (#5485).
         let write = if history_public_key(key) {
@@ -3224,11 +3793,23 @@ impl Store for Again {
         } else {
             0
         };
+        #[cfg(test)]
+        if key.starts_with("bundles/") && key.ends_with("/index") {
+            let index = replica::history::DayIndex::read(bytes)?;
+            let last = index.bundles.iter().map(|b| b.0).max().unwrap_or(-1);
+            let wrote = (self.public.clone(), key.to_owned(), last);
+            INDEXES.lock().unwrap().push(wrote);
+        }
         // A try the store did not answer may have been done: a later try refused on its condition is then read back,
         // and these bytes there are this write's.
         let mut unanswered = false;
         let result = self
             .answered(|| {
+                // The private archive's keys do not say which process wrote them, and what is closed there stays. Nor does
+                // the mark of how far the history is thinned (#10378).
+                if key.starts_with("archive/") || key == archive::thin::KEPT {
+                    self.still_ours()?;
+                }
                 let tried = match self.store.put(key, bytes, when) {
                     Err(e)
                         if e.name == "precondition-failed"
@@ -3237,14 +3818,19 @@ impl Store for Again {
                         match self.store.get(key)? {
                             Some(old) if old.bytes == bytes => Ok(old.etag),
                             Some(old) if when == When::Absent && history_mutable_key(key) => {
+                                self.still_ours()?;
                                 self.store.put(key, bytes, When::Is(&old.etag))
                             }
+                            Some(_) if when == When::Absent => Err(Refusal {
+                                name: WRITTEN_OTHERWISE,
+                                detail: format!("{key}: written once, and it holds other bytes"),
+                            }),
                             _ => Err(e),
                         }
                     }
                     other => other,
                 };
-                if tried.as_ref().is_err_and(|e| e.name == "store-unreachable") {
+                if tried.as_ref().is_err_and(store_refused) {
                     unanswered = true;
                 }
                 tried
@@ -3261,7 +3847,9 @@ impl Store for Again {
                 detail: "staged kill after the store write (test)".into(),
             });
         }
-        self.mirrored(key, bytes, write)?;
+        if !self.ahead_of_its_minutes(key, bytes) {
+            self.mirrored(key, bytes, write)?;
+        }
         Ok(result)
     }
     /// #8939: a public key deleted from the store (a bundle a remake no longer has) is taken from the export directory
@@ -3294,6 +3882,31 @@ thread_local! {
     static KILLED_AFTER_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Staged panics (#9833), by the export directory of the archiver they are for: how many places are passed before one
+/// panics: one right before each of its store calls and, once it is open, one right after.
+#[cfg(test)]
+static STAGED_PANICS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+fn staged_panic(public: &Path) {
+    let mut staged = STAGED_PANICS.lock().unwrap();
+    match staged.get_mut(public) {
+        Some(0) => {
+            staged.remove(public);
+            drop(staged);
+            panic!("staged at a store call");
+        }
+        Some(left) => *left -= 1,
+        None => {}
+    }
+}
+
+/// Each write of a day's bundle index in the tests, in order: the archiver's export directory, the key and the start of
+/// its last window (#9833).
+#[cfg(test)]
+static INDEXES: std::sync::Mutex<Vec<(PathBuf, String, i64)>> = std::sync::Mutex::new(Vec::new());
+
 /// Where each record on the disk goes off the machine: the shipper, and the archiver (parts only, numbered among
 /// the parts).
 /// The most bytes of parts that wait in the archiver's channel. Past it the parts stay in the log on the disk, which the
@@ -3309,8 +3922,13 @@ const ARCHIVE_WINDOW: u64 = 64 << 20;
 /// soak. Nothing is dropped: the stream is handed every record, in order, from one place or the other.
 const STREAM_WINDOW: u64 = 64 << 20;
 
+/// The most bytes of records that wait in the shipper's channel (#10474). Past it they stay in the log on the disk,
+/// which the compactor keeps from the shipper's mark on, and the shipper reads them from there once it has taken those
+/// queued ([`ShipFeed`]): a store out of reach for hours costs this much memory at most.
+const SHIP_WINDOW: u64 = 64 << 20;
+
 /// What a reader that follows the log is handed in memory and what is left for it in the log, shared by the hander
-/// and the reader: [`Off`] and the archiver, the `synced` thread and the public stream.
+/// and the reader: [`Off`] with the archiver and with the shipper, the `synced` thread and the public stream.
 struct Handover {
     window: u64,
     /// Where its counts are said (`health.json`).
@@ -3414,6 +4032,20 @@ impl Handover {
             .map(|(from, number)| (from, number, h.end))
     }
 
+    /// #9833: the reader begins again at `record`, its number `number`: every record from there is left in the log, those
+    /// in the channel too, which the caller then empties (none is sent while any is left). False when nothing handed yet
+    /// is at or after `record`: then the channel stands as it is. Held for no longer than a hand of one record.
+    fn again_from(&self, record: u64, number: u64) -> bool {
+        let mut h = self.lock();
+        if record >= h.end {
+            return false;
+        }
+        h.left = Some((record, number));
+        (h.queued, h.queued_bytes) = (0, 0);
+        self.gauge(&h);
+        true
+    }
+
     /// The reader read the log up to `reached` (its next number `number`): the rest is left, or, once it reached
     /// the last record taken, records are sent again from the next. A number that is not the one handed to is refused
     /// (`archive-handover`); the public stream's number is its record, so it never is.
@@ -3454,9 +4086,10 @@ struct LogReader {
 /// What takes a record and its number: the public stream's writer.
 type Push<'a> = dyn FnMut(u64, &[u8]) -> Result<(), Refusal> + 'a;
 
-/// One batch of the records left in the log for the public stream ([`Handover`], [`STREAM_WINDOW`]), handed to `push`
-/// in order; whether any were left. The stream calls it when its channel is empty. A batch that reads nothing and
-/// does not move on, with records still left, is refused by name (`log-read`): every record left is on the disk.
+/// One batch of the records left in the log for the public stream ([`Handover`], [`STREAM_WINDOW`]) or the shipper
+/// ([`ShipFeed`]), handed to `push` in order; whether any were left. They call it when their channel is empty. A batch
+/// that reads nothing and does not move on, with records still left, is refused by name (`log-read`): every record left
+/// is on the disk.
 fn stream_from_log(
     handover: &Handover,
     log: &mut LogReader,
@@ -3567,10 +4200,17 @@ pub(crate) fn on_disk(dir: &Path) -> Result<Replica, String> {
             world.apply(&part).map_err(refusal)?;
         }
         if records.is_empty() && log.at == was {
+            worldd::seed_parts::all_there(world.header(), from).map_err(refusal)?;
             return Ok(world);
         }
         from = from.max(reached);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The bytes one batch reads on this thread, so that a test's small log is read in several.
+    static BATCH_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(LogReader::BATCH) };
 }
 
 impl LogReader {
@@ -3611,7 +4251,10 @@ impl LogReader {
                 at.record
             )));
         }
+        #[cfg(not(test))]
         let mut chunk = Self::BATCH;
+        #[cfg(test)]
+        let mut chunk = BATCH_BYTES.get();
         loop {
             file.seek(SeekFrom::Start(at.offset)).map_err(io)?;
             let mut tail = Vec::new();
@@ -3683,8 +4326,97 @@ impl LogReader {
     }
 }
 
+/// The shipper's records (#10474): those in its channel, then those left in the log past [`SHIP_WINDOW`], in order.
+struct ShipFeed {
+    rx: Receiver<Numbered>,
+    handover: Arc<Handover>,
+    log: LogReader,
+    /// Read from the log and not given yet: a batch at most.
+    read: std::collections::VecDeque<Numbered>,
+    /// The first record its claim ships: none left in the log before it is read, as the compactor may drop those.
+    from: u64,
+    /// Set once the world has ended and dropped the channel.
+    over: Arc<std::sync::atomic::AtomicBool>,
+    /// Why the log was not read, said once until it is.
+    fault: Option<String>,
+}
+
+impl ShipFeed {
+    /// Reads on in the log, when records were left there; whether any were.
+    fn read_on(&mut self) -> Result<bool, Refusal> {
+        if let Some((at, _, end)) = self.handover.left()
+            && at < self.from
+        {
+            let to = self.from.min(end);
+            self.handover.read_to(to, to)?;
+        }
+        let read = &mut self.read;
+        stream_from_log(&self.handover, &mut self.log, &mut |record, bytes| {
+            read.push_back((record, bytes.to_vec()));
+            Ok(())
+        })
+    }
+}
+
+impl shipping::Records for ShipFeed {
+    fn next(&mut self, mut wait: std::time::Duration) -> shipping::Next {
+        loop {
+            if let Some((record, bytes)) = self.read.pop_front() {
+                return shipping::Next::Record(shipped(record, bytes));
+            }
+            // The channel first: what was left in the log came after it.
+            let ended = match self.rx.recv_timeout(wait) {
+                Ok((record, bytes)) => {
+                    self.handover.took(bytes.len());
+                    return shipping::Next::Record(shipped(record, bytes));
+                }
+                Err(RecvTimeoutError::Timeout) => false,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.over.store(true, std::sync::atomic::Ordering::SeqCst);
+                    true
+                }
+            };
+            match self.read_on() {
+                Ok(true) => self.fault = None,
+                Ok(false) if ended => return shipping::Next::Ended,
+                Ok(false) => return shipping::Next::Nothing,
+                // Kept and tried again, as an upload is: the records are in the log, and the world goes on.
+                Err(e) => {
+                    let fault = refusal(e);
+                    if self.fault.as_ref() != Some(&fault) {
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "worldd: the shipper could not read the log, tried again: {fault}"
+                        );
+                        self.fault = Some(fault);
+                    }
+                    std::thread::sleep(shipping::POLL);
+                    return shipping::Next::Nothing;
+                }
+            }
+            wait = std::time::Duration::ZERO;
+        }
+    }
+}
+
+/// Record `record` for the shipper, with its acts.
+fn shipped(record: u64, bytes: Vec<u8>) -> Item {
+    let acts = if recorder::is_input(&bytes) {
+        0
+    } else {
+        replica::effects::Part::read(&bytes).map_or(0, |p| p.effects.len() as u64)
+    };
+    Item {
+        record,
+        bytes,
+        acts,
+        stakes: false,
+    }
+}
+
 struct Off {
-    ship: Sender<Item>,
+    ship: Sender<Numbered>,
+    to_ship: Arc<Handover>,
     archive: Option<Sender<(u64, Vec<u8>)>>,
     handover: Arc<Handover>,
     parts: u64,
@@ -3710,18 +4442,8 @@ impl Off {
 
 impl Off {
     fn take(&mut self, record: u64, bytes: &[u8], input: bool) {
-        let acts = if input {
-            0
-        } else {
-            replica::effects::Part::read(bytes).map_or(0, |p| p.effects.len() as u64)
-        };
         self.mark.hand(record);
-        let _ = self.ship.send(Item {
-            record,
-            bytes: bytes.to_vec(),
-            acts,
-            stakes: false,
-        });
+        self.to_ship.hand(&self.ship, record, record, bytes);
         if let Some(a) = &self.archive {
             if self.based {
                 if record >= self.archive_base {
@@ -3734,11 +4456,19 @@ impl Off {
     }
 }
 
-/// Reports a helper thread that stopped; the world goes on.
-fn report<T: Send + 'static>(what: &'static str, h: std::thread::JoinHandle<Result<T, Refusal>>) {
+/// Reports a helper thread that stopped; the world goes on. `broke` is called when it panicked, for `health.json` (#9769),
+/// which would keep its last word else, mostly `current`.
+fn report<T: Send + 'static>(
+    what: &'static str,
+    broke: impl FnOnce() + Send + 'static,
+    h: std::thread::JoinHandle<Result<T, Refusal>>,
+) {
     std::thread::spawn(move || match h.join() {
         Ok(Err(e)) => eprintln!("worldd: {what} stopped, the world goes on: {}", refusal(e)),
-        Err(_) => eprintln!("worldd: {what} panicked, the world goes on"),
+        Err(_) => {
+            eprintln!("worldd: {what} panicked, the world goes on");
+            broke();
+        }
         Ok(Ok(_)) => {}
     });
 }
@@ -3749,14 +4479,21 @@ fn report<T: Send + 'static>(what: &'static str, h: std::thread::JoinHandle<Resu
 /// running world's day (R16b, #3480). `open` runs first, on the same thread: a fork's archive re-derives its public
 /// history from its base, which takes a full-Eden world tens of seconds, and the world serves meanwhile; parts wait
 /// in `feed` in order (#3746): at most [`ARCHIVE_WINDOW`] of them in memory, the rest read from the log ([`Handover`]). An open the store does not answer is tried again until it does (R17, `archive` in
-/// `health.json`); once open, each call the store does not answer is tried again after each of `waits` ms until it
-/// does ([`persistently`]), so a store out of reach never stops the archiver (`archive` says `behind` meanwhile).
+/// `health.json`); once open, each call the store refuses is tried again after each of `waits` ms until it is taken
+/// ([`persistently`]), so a store out of reach never stops the archiver (`archive` says `behind` meanwhile).
+///
+/// #9833: an archiver that ends otherwise, by a panic too, begins anew after each of `pauses` ms (of `waits`, when the
+/// store refused its open) when [`begins_anew`] says so: what it held in memory is let go, `open` runs again as at a
+/// start, and the parts its closed objects do not hold are read from the log ([`Feed::read_again`]). So what it writes
+/// then is what a restart of the world would have it write, and the world never waits for it. The pauses grow until it
+/// has passed the place where it ended.
 fn archiving(
     mut open: impl FnMut() -> Result<Archiver<Again>, Refusal> + Send + 'static,
     mut feed: Feed,
     text: Arc<sim::text::Store>,
     closed: impl Fn(u64) + Send + 'static,
     waits: &'static [u64],
+    pauses: &'static [u64],
 ) -> std::thread::JoinHandle<Result<(), Refusal>> {
     measures::ARCHIVE.recovering();
     // #5731: at a stop (SIGTERM, SIGINT) the archiver is asked first, before the stream's drain, and publishes its open
@@ -3791,21 +4528,114 @@ fn archiving(
         });
     }
     std::thread::spawn(move || {
-        // The open is the world's start too: its reads are patient (#1960), and tried again until answered (R17).
-        // A refused open is named in health.json too: the archiver is stopped, not still starting.
-        let a = until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))
-            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))?;
-        // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
-        // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
-        persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
-            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))
+        loop {
+            let life = std::panic::AssertUnwindSafe(|| {
+                let a = if feed.place.ended == 0 {
+                    // The open is the world's start too: its reads are patient (#1960), and tried again until answered
+                    // (R17).
+                    until_answered("the archive", &measures::ARCHIVE, || patiently(&mut open))?
+                } else {
+                    let a = patiently(&mut open)?;
+                    feed.read_again(&a)?;
+                    a
+                };
+                // Once open, each of its calls is tried until the store takes it, and parts wait in `rx` meanwhile, in
+                // order.
+                persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
+            });
+            // Nothing the panic left half done is used again: the archiver is gone with it, and `feed` is set anew.
+            let ended = std::panic::catch_unwind(life).unwrap_or_else(|panic| {
+                Err(Refusal {
+                    name: ARCHIVER_PANICKED,
+                    detail: panic_said(panic.as_ref()),
+                })
+            });
+            // Its open object went with it, however it ended; the next one counts its own.
+            measures::ARCHIVE_OPEN.set((0, 0));
+            let Err(e) = ended else { return Ok(()) };
+            let fault = refusal(e.clone());
+            measures::ARCHIVE_FAULTS.count(&fault);
+            // An open the store refused is tried again as soon as a call is: it costs little, and the store may answer.
+            let ladder = if store_refused(&e) { waits } else { pauses };
+            // A refused open is named in health.json too: the archiver is stopped, not still starting.
+            let Some(&pause) = ladder
+                .get(feed.place.ended as usize)
+                .or(ladder.last())
+                .filter(|_| begins_anew(&e))
+            else {
+                measures::ARCHIVE.stopped(&fault);
+                return Err(e);
+            };
+            feed.place.ended += 1;
+            let ended = feed.place.ended;
+            measures::ARCHIVE.behind(&fault, ended, pause);
+            let _ = writeln!(
+                std::io::stderr(),
+                "worldd: the archiver ended, the world goes on: {fault}; time {ended} at this place, it begins anew in {pause} ms"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+            measures::ARCHIVE.behind(&fault, ended, 0);
+        }
     })
+}
+
+/// #9833: `open` for [`archiving`], asked each time but the first whether the world still holds its claim
+/// ([`Again::still_ours`]): the first comes right after the claim.
+fn asking<T>(
+    again: Again,
+    mut open: impl FnMut() -> Result<T, Refusal>,
+) -> impl FnMut() -> Result<T, Refusal> {
+    let mut tried = false;
+    move || {
+        if std::mem::replace(&mut tried, true) {
+            again.still_ours()?;
+        }
+        open()
+    }
+}
+
+/// #9833: the pauses before an archiver that ended begins anew ([`archiving`]), ms; the last repeats. Longer than those
+/// between tries of one store call: a world that is no fork makes its public history again from its first part each time.
+const ARCHIVE_ANEW_MS: [u64; 6] = [1_000, 5_000, 15_000, 60_000, 300_000, 900_000];
+
+/// #9833: how far an archiver has come, over every time it began ([`archiving`]).
+#[derive(Default)]
+struct Place {
+    /// How many times in a row it ended without passing the place where it ended first.
+    ended: u64,
+    /// The number after the last part it took since it began, and the furthest it ever took one.
+    at: u64,
+    furthest: u64,
+}
+
+impl Place {
+    /// It takes part `number` now: a part that ends it counts as taken, so the next time has to pass it.
+    fn takes(&mut self, number: u64) {
+        self.at = number + 1;
+        self.furthest = self.furthest.max(self.at);
+    }
+
+    /// The open window is published with every part so far. One that began anew has caught up once that is every part it
+    /// ever took: `health.json` says `current` again, and the next pause is the first one.
+    fn published(&mut self) {
+        if self.ended == 0 || self.at < self.furthest {
+            return;
+        }
+        measures::ARCHIVE.current();
+        let _ = writeln!(
+            std::io::stderr(),
+            "worldd: the archive caught up: the archiver passed the place where it ended {} times",
+            self.ended
+        );
+        self.ended = 0;
+    }
 }
 
 /// #9732: a stop (SIGTERM, SIGINT) ships what waits of the log, up to ten seconds of it otherwise. The shipper is asked
 /// first, before the stream's drain, and ships at each of its polls from then on. After the drain, and before the wait for
 /// the archiver, the stop waits for the records the log had then, in what time the stop has left and never more than
-/// [`LAST_RECORDS_WITHIN`]. The line counts what is not away by then: it is in the world's folder alone until the world
+/// [`LAST_RECORDS_WITHIN`]: until they have landed and the directory's mark names them (#10474), so the next start sends
+/// none of them again. The line counts what is not away by then: it is in the world's folder alone until the world
 /// starts again. The log is written as ever meanwhile, so what the world writes after that wait began may stay behind too.
 fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBool>) {
     {
@@ -3819,7 +4649,7 @@ fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBo
         std::thread::sleep(std::time::Duration::from_millis(20));
         let to = mark.handed();
         let holds = || claimed.load(std::sync::atomic::Ordering::SeqCst);
-        while holds() && mark.landed() < to && std::time::Instant::now() < until {
+        while holds() && mark.recorded() < to && std::time::Instant::now() < until {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let landed = mark.landed();
@@ -3864,7 +4694,9 @@ fn archive_parts(
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
     if !a.is_based() && feed.cut > 0 {
         a.resume_public(feed.cut)?;
-        a.shelf.flush()?;
+        if feed.place.ended == 0 {
+            a.shelf.flush()?;
+        }
         // Written so that a closed stdout cannot panic the archiver's thread (R18).
         let _ = writeln!(
             std::io::stdout(),
@@ -3872,13 +4704,37 @@ fn archive_parts(
             feed.cut
         );
     }
-    // How far its closed objects reach, for the log's compactor (#3837).
-    let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
-    publish(&a);
+    // Said also when none was found: a store whose list gives no MD5 is seen by it (#10008).
+    if a.shelf.found + a.shelf.writes.bundles > 0 {
+        let _ = writeln!(
+            std::io::stdout(),
+            "archive: {} minutes of the public history made again are in the store as made, {} were sent",
+            a.shelf.found,
+            a.shelf.writes.bundles
+        );
+    }
+    // How far its closed objects reach, for the log's compactor (#3837), and no farther than the parts taken since it
+    // began: each of those was found to be the one that is archived ([`Archiver::push`]). And what the open one holds
+    // (#9795).
+    let publish = |a: &Archiver<Again>, place: &Place| {
+        measures::ARCHIVE_OPEN.set(a.packer.open_records());
+        closed(a.durable_cursor().min(place.at))
+    };
+    publish(&a, &feed.place);
     let mut indexed = a.shelf.writes.bundles;
-    let (mut fresh, mut viewed) = (false, std::time::Instant::now());
-    // Whether the last batch read from the log moved on: the next is read at once.
-    let mut reading = false;
+    // One that began anew publishes nothing of the day it is in until it has taken every part it had taken before, so what
+    // viewers have stays as long as it was; then at once, also when no part comes, and has caught up
+    // ([`Place::published`]).
+    let (mut fresh, mut viewed) = (feed.place.ended > 0, std::time::Instant::now());
+    // Whether the last batch read from the log moved on: the next is read at once, and so is the first of one that began
+    // anew.
+    let mut reading = feed.place.ended > 0;
+    // Whether older copies stayed when they were due, and when that was last looked at ([`older_go`]).
+    let (mut kept, mut looked) = (false, None);
+    // The history's limit, when it was last weighed, and whether the last step was refused ([`thinned`]).
+    let (most, mut weighed, mut refused) = (history_most(), None, false);
+    // Which uploads the recorded past needs, for the gateway (`past_uploads`).
+    let mut uploads = past_uploads::Told::beside(&feed.log.path);
     loop {
         // A stop (#5731): what waits in the channel and the log is taken, the open window published as it stands
         // (not closed: a start after the stop goes on in it), and no part is taken after; the process ends by the
@@ -3886,6 +4742,7 @@ fn archive_parts(
         if last.asked.load(std::sync::atomic::Ordering::Acquire) {
             while let Ok((n, bytes)) = feed.rx.try_recv() {
                 feed.handover.took(bytes.len());
+                feed.place.takes(n);
                 if a.is_based() {
                     a.refresh_redactions(text.redactions())?;
                 }
@@ -3897,7 +4754,8 @@ fn archive_parts(
             }
             a.publish_open()?;
             a.shelf.flush()?;
-            publish(&a);
+            say_left_out(&mut a);
+            publish(&a, &feed.place);
             last.done.store(true, std::sync::atomic::Ordering::Release);
             loop {
                 std::thread::park();
@@ -3914,6 +4772,7 @@ fn archive_parts(
         match feed.rx.recv_timeout(wait) {
             Ok((n, bytes)) => {
                 feed.handover.took(bytes.len());
+                feed.place.takes(n);
                 if a.is_based() {
                     a.refresh_redactions(text.redactions())?;
                 }
@@ -3930,17 +4789,103 @@ fn archive_parts(
                 if a.is_based() {
                     a.refresh_redactions(text.redactions())?;
                 }
-                return a.flush();
+                a.flush()?;
+                say_left_out(&mut a);
+                feed.place.published();
+                return Ok(());
             }
         }
-        if a.shelf.writes.bundles != indexed {
+        // A bundle was written, so its day's index names it at once. One made again at a start that the store has is not
+        // written: the index there names it already, or the next one published does (#10008).
+        if feed.place.ended == 0 && a.shelf.writes.bundles != indexed {
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
-        publish(&a);
-        if fresh && viewed.elapsed() >= VIEWS_EVERY {
+        say_left_out(&mut a);
+        publish(&a, &feed.place);
+        let due = match feed.place.ended {
+            0 => viewed.elapsed() >= VIEWS_EVERY,
+            _ => feed.place.at >= feed.place.furthest,
+        };
+        if fresh && due {
             a.publish_open()?;
+            feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
+        }
+        // None while a record waits to be taken, so what is written holds every name the world had until then.
+        if let Some(to) = feed.handover.taken_to()
+            && let (Some(real), Some(names)) = (a.real_at(to), a.past_uploads())
+        {
+            let ahead = measures::CLOCK_AHEAD_MS.load(std::sync::atomic::Ordering::Relaxed);
+            uploads.tell(past_uploads::on_machine(real, ahead), names);
+        }
+        if looked.is_none_or(|at: std::time::Instant| at.elapsed() >= OLDER_EVERY) {
+            older_go(&mut a, std::time::Instant::now(), &mut kept);
+            looked = Some(std::time::Instant::now());
+        }
+        if weighed.is_none_or(|at: std::time::Instant| at.elapsed() >= WEIGHED_EVERY) {
+            thinned(&mut a, most, &mut refused);
+            weighed = Some(std::time::Instant::now());
+        }
+    }
+}
+
+/// The world's saved history weighed, for `health.json`, and one step of its thinning where it weighs more than `most`
+/// ([`archive::Shelf::thin`], #10378). Its writes are tried until the store takes them, as every write of an index is: one
+/// whose answer is lost may have been done. Any other refusal is said once, the step is taken again the next time, and
+/// the saving goes on.
+fn thinned(a: &mut Archiver<Again>, most: Option<u64>, refused: &mut bool) {
+    match a.shelf.thin(most, Again::still_ours) {
+        Ok(is) => {
+            *refused = false;
+            let or_null = |n: Option<String>| n.unwrap_or_else(|| "null".into());
+            measures::HISTORY_KEPT.set_json(format!(
+                "{{\"minutes\":{},\"files\":{},\"bytes\":{},\"most_bytes\":{},\"thinned_to_us\":{},\"over\":{}}}",
+                is.minutes,
+                is.files,
+                is.bytes,
+                or_null(most.map(|n| n.to_string())),
+                or_null(is.thinned.map(|at| at.to_string())),
+                is.over
+            ));
+        }
+        Err(e) => {
+            if !std::mem::replace(refused, true) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "worldd: the public history is not thinned for now, the saving goes on: {}",
+                    refusal(e)
+                );
+            }
+        }
+    }
+}
+
+/// What no reader of the public history needs any more removed, at `now`, while this world still holds its claim: the
+/// older copies of the open minute (#10267), and what is thinned (#10378). Each call is tried once: when the store refuses
+/// one they stay, `kept` and told once, and they are due again a minute later. It runs on the thread that saves, so it
+/// removes a few at a time ([`archive::LET_GO_MOST`]), once in [`OLDER_EVERY`]. What the folder's own index still names
+/// stays ([`Again::named_behind`]), and that index is copied again ([`Again::indexes_again`]).
+fn older_go(a: &mut Archiver<Again>, now: std::time::Instant, kept: &mut bool) {
+    let named = |s: &Again| {
+        let named = s.named_behind();
+        s.indexes_again();
+        named
+    };
+    let gone = persistently(&[], || {
+        a.shelf.let_go(now, OLDER_KEPT, named, Again::still_ours)
+    });
+    match gone {
+        Ok(0) => {}
+        Ok(_) => *kept = false,
+        Err(e) => {
+            if !std::mem::replace(kept, true) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "worldd: what the public history no longer names stays in the store for now, the saving goes on: {}",
+                    refusal(e)
+                );
+            }
         }
     }
 }
@@ -3956,6 +4901,44 @@ struct Feed {
     base: u64,
     /// A placed world's first part in its log: the cut's note, 0 for a log never cut (#6761).
     cut: u64,
+    place: Place,
+}
+
+impl Feed {
+    /// #9833: for an archiver that began anew as `a`: every part it needs is read from the log again, before any the
+    /// world hands on from here. A fork's needs those its closed objects do not hold, and of those they hold the ones
+    /// not compared with them yet since the world's start, the last one taken too: it may be the one that ended it. Any
+    /// other makes its public history again, so it needs every part from the log's cut as that is now, and takes those
+    /// before it from its closed objects ([`Archiver::resume_public`], which refuses a log that starts after they end).
+    /// The channel's parts are let go: each is in the log.
+    fn read_again(&mut self, a: &Archiver<Again>) -> Result<(), Refusal> {
+        let cut =
+            sim::log::compact::read_cut(&self.log.path)?.map_or((0, 0), |c| (c.at.record, c.note));
+        let (record, number) = if self.based {
+            let at = a.source_cursor();
+            if cut.0 > at {
+                return Err(Refusal {
+                    name: "archive-gap",
+                    detail: format!(
+                        "the log starts at record {}; the closed objects reach record {at}",
+                        cut.0
+                    ),
+                });
+            }
+            let compared = self.place.at.saturating_sub(1).max(self.base);
+            let from = at.min(compared).max(cut.0);
+            (from, from)
+        } else {
+            self.cut = cut.1;
+            cut
+        };
+        self.log.at = None;
+        self.place.at = number;
+        if self.handover.again_from(record, number) {
+            while self.rx.try_recv().is_ok() {}
+        }
+        Ok(())
+    }
 }
 
 /// One batch of the parts left in the log, pushed in order; whether the read moved on.
@@ -3975,10 +4958,12 @@ fn from_log(
             if record < feed.base {
                 continue;
             }
+            feed.place.takes(record);
             a.refresh_redactions(text.redactions())?;
             a.push(record, bytes)?;
             next = record + 1;
         } else if !recorder::is_input(&bytes) {
+            feed.place.takes(next);
             a.push(next, bytes)?;
             next += 1;
         }
@@ -4166,7 +5151,7 @@ fn off_machine(
     name: &str,
     dir: &Path,
     source: SourceContext<'_>,
-) -> R<(Off, directoryd::backup::May)> {
+) -> R<(Off, directoryd::backup::With)> {
     let SourceContext {
         log,
         parts_from,
@@ -4205,10 +5190,24 @@ fn off_machine(
     let machine = Name::new(machine).ok_or_else(|| format!("--machine {machine}: not a name"))?;
     let (lineage, zone) = (built.header.lineage.0, built.header.zone);
     // R17: the claim and the shipper's open read the store, so they are made on the shipper's own thread, tried until
-    // the store answers, while the world listens and serves. Records wait in `ship` meanwhile, every one from the
-    // log's first; the shipper passes over those its claim already holds. Until it opens, its marks hold the whole
-    // log from the compactor.
-    let (ship, items) = channel::<Item>();
+    // the store answers, while the world listens and serves. Records wait in `ship` and past its window in the log
+    // meanwhile, every one from the log's first; the shipper passes over those its claim already holds. Until it opens,
+    // its marks hold the whole log from the compactor.
+    let (ship, rx) = channel();
+    let to_ship = Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE);
+    let ending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut records = ShipFeed {
+        rx,
+        handover: Arc::clone(&to_ship),
+        log: LogReader {
+            path: log.path.clone(),
+            at: log.at,
+        },
+        read: std::collections::VecDeque::new(),
+        from: 0,
+        over: Arc::clone(&ending),
+        fault: None,
+    };
     let mark = shipping::Mark::default();
     let shared = mark.clone();
     let (claim_store, header, checkpoints) = (
@@ -4224,33 +5223,49 @@ fn off_machine(
         zone,
         Arc::clone(&own),
     );
-    let claim = move || -> Result<(Shipper<Bucket, Wall>, replica::durability::Token), Refusal> {
-        let mut d = Directory::new(claim_store.clone(), machine.clone());
-        match d.world(&lineage, zone) {
-            Err(e) if e.name == "record-missing" => {
-                // The build pinned on a first claim: the launcher's hash (`$WORLDD_BUILD`), as a SHA-256 multihash.
-                let pin = std::env::var("WORLDD_BUILD").unwrap_or_else(|_| "unpinned".to_owned());
-                let mut build = vec![0x12, 0x20];
-                build.extend_from_slice(&sha256(pin.as_bytes()));
-                d.set_build(&lineage, zone, &build)?;
+    let still_ours = worldd::backup_claim::may(
+        store.clone(),
+        machine.clone(),
+        lineage,
+        zone,
+        Arc::clone(&own),
+    );
+    // The support it starts with is in force from the log's end as it was then; one that changes while it runs, from what
+    // has been shipped by the time it is.
+    let shipped = mark.clone();
+    let since = worldd::backup_claim::since(generation, Arc::clone(&own), move || {
+        end.max(shipped.landed())
+    });
+    let claim =
+        move || -> Result<(Shipper<Bucket, Wall>, replica::durability::Takeover), Refusal> {
+            let mut d = Directory::new(claim_store.clone(), machine.clone());
+            match d.world(&lineage, zone) {
+                Err(e) if e.name == "record-missing" => {
+                    // The build pinned on a first claim: the launcher's hash (`$WORLDD_BUILD`), as a SHA-256 multihash.
+                    let pin =
+                        std::env::var("WORLDD_BUILD").unwrap_or_else(|_| "unpinned".to_owned());
+                    let mut build = vec![0x12, 0x20];
+                    build.extend_from_slice(&sha256(pin.as_bytes()));
+                    d.set_build(&lineage, zone, &build)?;
+                }
+                Err(e) => return Err(e),
+                Ok(_) => {}
             }
-            Err(e) => return Err(e),
-            Ok(_) => {}
-        }
-        let claim = shipping::take_over(&mut d, &lineage, zone, first..end)?;
-        let from = claim.takeover.from;
-        let _ = writeln!(
-            std::io::stdout(),
-            "shipping: epoch {} from record {from} of {end}",
-            claim.takeover.epoch
-        );
-        let token = claim.takeover.token;
-        let shipper = Shipper::open(d, claim, lineage, zone, &header, from, Wall::start())?
-            .checkpoints(&checkpoints, shipping::CHECKPOINT_GAP_US)
-            .sharing(&shared);
-        Ok((shipper, token))
-    };
+            let claim = shipping::take_over(&mut d, &lineage, zone, first..end)?;
+            let from = claim.takeover.from;
+            let _ = writeln!(
+                std::io::stdout(),
+                "shipping: epoch {} from record {from} of {end}",
+                claim.takeover.epoch
+            );
+            let takeover = claim.takeover.clone();
+            let shipper = Shipper::open(d, claim, lineage, zone, &header, from, Wall::start())?
+                .checkpoints(&checkpoints, shipping::CHECKPOINT_GAP_US)
+                .sharing(&shared);
+            Ok((shipper, takeover))
+        };
     measures::SHIPPING.recovering();
+    measures::ships_log(mark.clone());
     // Set once the claim is held; the archive writes nothing before it.
     let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
     last_records(&mark, &claimed);
@@ -4267,21 +5282,19 @@ fn off_machine(
             // Only a store that does not answer is waited for. Any other refusal (`restart-gap`, another machine's
             // claim, a record that does not decode) ends the process by name, as before R17: serving on with no claim
             // would number new records over ones already off the machine.
-            let (shipper, token) =
+            let (shipper, held) =
                 until_answered("shipping", &measures::SHIPPING, || patiently(&claim))
                     .unwrap_or_else(|e| refused_at_start(e));
             // The claim is held: the archive may write, and the backup of the world's stores.
-            own.set(token, &folder);
+            own.set(held.token, held.epoch, &folder);
             claiming.store(true, std::sync::atomic::Ordering::SeqCst);
-            let (to, _, h) = shipper.spawn();
+            records.from = held.from;
             // R18: the shipper stopping while the world runs (a panic, or a refused push such as `ship-gap`) would
             // freeze its marks, so it ends the process by name. Only its last flush, once the records' sender is
             // dropped as the world ends, is said and passed over.
-            let ending = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let ended = Arc::clone(&ending);
-            std::thread::spawn(move || match h.join() {
+            match shipper.run(records).join() {
                 Err(panic) => shipping_panicked(panic.as_ref()),
-                Ok(Err(e)) if !ended.load(std::sync::atomic::Ordering::SeqCst) => {
+                Ok(Err(e)) if !ending.load(std::sync::atomic::Ordering::SeqCst) => {
                     refused_at_start(e)
                 }
                 Ok(Err(e)) => {
@@ -4292,18 +5305,7 @@ fn off_machine(
                     );
                 }
                 Ok(Ok(_)) => {}
-            });
-            let mut lost = false;
-            for item in items {
-                if to.send(item).is_err() {
-                    lost = true;
-                    break;
-                }
             }
-            if !lost {
-                ending.store(true, std::sync::atomic::Ordering::SeqCst);
-            }
-            drop(to);
             Ok(())
         })
         .map_err(|e| e.to_string())?;
@@ -4323,6 +5325,7 @@ fn off_machine(
         dir.join("history"),
         built.header.stored().to_vec(),
     )
+    .claimed(still_ours)
     .copying();
     let mut archive_floor = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
@@ -4336,6 +5339,7 @@ fn off_machine(
         based,
         base,
         cut,
+        place: Place::default(),
     };
     let archive = if let Some(base) = fork_base {
         // The opened archive's base is this one: `fork_archive_base` read the stored head's base, as the open does.
@@ -4343,8 +5347,7 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
-        let open = move || {
-            held(&claimed);
+        let mut opens = asking(again.clone(), move || {
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
                 "",
@@ -4363,6 +5366,10 @@ fn off_machine(
             again.put("header", header.stored(), When::Absent)?;
             again.restore_public()?;
             Ok(a)
+        });
+        let open = move || {
+            held(&claimed);
+            opens()
         };
         let (tx, rx) = channel();
         let closed = Arc::new(std::sync::atomic::AtomicU64::new(archive_base));
@@ -4370,12 +5377,14 @@ fn off_machine(
         let publish = move |n| closed.store(n, std::sync::atomic::Ordering::Relaxed);
         report(
             "the archiver",
+            || measures::ARCHIVE.stopped("panicked"),
             archiving(
                 open,
                 feed(rx, true, archive_base, 0),
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
+                &ARCHIVE_ANEW_MS,
             ),
         );
         Some(tx)
@@ -4388,21 +5397,26 @@ fn off_machine(
     {
         // R17: its open reads the store (the header, the bundle index, the public history), so it runs on the
         // archiver's thread as a fork's does; parts wait in `rx` meanwhile, in order.
-        // It writes nothing before the world's claim is held. As with the claim, only a store that does not answer
-        // is waited for; any other refusal ends the process by name, as before R17.
+        // It writes nothing before the world's claim is held. At the world's start a history that does not fit together
+        // ends the process by name, as before R17; what may pass is tried again ([`begins_anew`]), and once the archive
+        // has been open no refusal of it ends the world (#9833).
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
+        let mut opens = asking(again.clone(), move || {
+            again.put("header", header.stored(), When::Absent)?;
+            let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
+                .keeping_fields(closed_kinds.clone(), kept.clone());
+            again.restore_public()?;
+            Ok(a)
+        });
+        let mut opened = false;
         let open = move || {
             held(&claimed);
-            let opened = (|| -> Result<Archiver<Again>, Refusal> {
-                again.put("header", header.stored(), When::Absent)?;
-                let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
-                    .keeping_fields(closed_kinds.clone(), kept.clone());
-                again.restore_public()?;
-                Ok(a)
-            })();
-            match opened {
-                Err(e) if e.name != "store-unreachable" => refused_at_start(e),
-                opened => opened,
+            match opens() {
+                Err(e) if !opened && !begins_anew(&e) => refused_at_start(e),
+                a => {
+                    opened |= a.is_ok();
+                    a
+                }
             }
         };
         let (tx, rx) = channel();
@@ -4412,12 +5426,14 @@ fn off_machine(
         archive_floor = Some(crate::compactor::Archive::Parts(parts));
         report(
             "the archiver",
+            || measures::ARCHIVE.stopped("panicked"),
             archiving(
                 open,
                 feed(rx, false, 0, parts_from),
                 Arc::clone(&text),
                 publish,
                 &STREAM_RETRY_MS,
+                &ARCHIVE_ANEW_MS,
             ),
         );
         Some(tx)
@@ -4426,6 +5442,7 @@ fn off_machine(
     };
     let mut off = Off {
         ship,
+        to_ship,
         archive,
         handover,
         parts: parts_from,
@@ -4440,7 +5457,12 @@ fn off_machine(
         Ok(true)
     })
     .map_err(refusal)?;
-    Ok((off, may))
+    let with = directoryd::backup::With {
+        may: Some(may),
+        since: Some(since),
+        ..Default::default()
+    };
+    Ok((off, with))
 }
 
 /// The world's time zone as its row in the directory `spec` names it (#8253, `directoryd::worlds::list::time_zone_of`),
@@ -4461,9 +5483,11 @@ fn directory_time_zone(spec: &str, lineage: [u8; 16], zone: Id) -> R<Option<Stri
 /// each [`CREATOR_EVERY`] on a thread of its own: a change replaces it (there is never more than one), and a failed
 /// read keeps the last.
 fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
-    let store = Patient::new(supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?);
+    let bucket = supervisor::bucket::Bucket::from_spec(spec).map_err(refusal)?;
+    let store = Arc::new(Patient::new(bucket));
+    let roles = Arc::clone(&store);
     let (lineage, zone) = (built.header.lineage.0, built.header.zone);
-    let read = Arc::new(move || directory_creator_of(&store, &lineage, zone));
+    let read = Arc::new(move || directory_creator_of(&*store, &lineage, zone));
     let admission = Arc::clone(&read);
     // R17: one try at the start: the list and the name record, two reads of up to the client's 5 s each, so about 10 s
     // at most before listening. A store that does not answer starts the world with no creator known (edits fail
@@ -4483,10 +5507,17 @@ fn creator(spec: &str, built: &Built) -> R<Arc<Creator>> {
         }
         Err(e) => return Err(refusal(e)),
     };
-    let creator = Arc::new(Creator::with_reader(
+    let creator = Creator::with_reader(
         (!waiting).then_some(first),
         Arc::new(move || admission().ok().flatten()),
-    ));
+    )
+    // The site's operators, read from the same store, and only when one edits.
+    .with_operators(Arc::new(move |principal| {
+        directoryd::accounts::operators::operator_of(&*roles, principal)
+            .map(|o| o.is_some())
+            .map_err(|e| e.name)
+    }));
+    let creator = Arc::new(creator);
     let say = |c: Option<Id>| c.map_or_else(|| "none".to_owned(), principal_text);
     println!("creator: {}", say(first));
     let watched = Arc::clone(&creator);
@@ -4570,10 +5601,30 @@ fn serve(args: &[String]) -> R<()> {
     let classes: Vec<_> = catalogue.classes().collect();
     let facts = dir.join("facts.json");
     let mut kinds = Vec::new();
-    let read = crate::missing_entries::put_back(&dir);
-    if dir.join("entries").is_dir() {
-        entries(&dir.join("entries"), &mut kinds)?;
+    let mut read = crate::missing_entries::put_back(&dir);
+    // #10024: before a fork's entries are read and its support is checked, one that was changed is put back by its hash.
+    if meta.get("fork") == Some(&Json::Bool(true)) && crate::entries_mend::at_start(&dir)? {
+        read = supervisor::deploy::entries_digest(&dir.join("entries"));
     }
+    let (mut unread, mut stood) = (Vec::new(), Vec::new());
+    if dir.join("entries").is_dir() {
+        entries_by(&dir.join("entries"), &mut kinds, &mut |p| {
+            Ok(crate::missing_entries::text(p, &mut unread))
+        })?;
+        crate::missing_entries::tell(&unread);
+        if meta.get("fork") == Some(&Json::Bool(true)) {
+            stood = crate::entries_mend::stood(&dir, &mut kinds);
+        }
+    }
+    let lost = {
+        use worldd::closed::kept::Lost;
+        let name = |(p, _): &(PathBuf, String)| Some(p.file_name()?.to_string_lossy().into_owned());
+        match read {
+            _ if !unread.is_empty() => Lost::Files(unread.iter().filter_map(name).collect()),
+            None if kinds.is_empty() && crate::missing_entries::had(&dir) => Lost::Set,
+            _ => Lost::Nothing,
+        }
+    };
     stamp("entries");
     let _ = COURSES_CACHE.set(dir.join("facts.courses"));
     // S5: a world's newest checkpoint is read while its facts are built, once (#5513): the engine takes what is read,
@@ -4635,6 +5686,8 @@ fn serve(args: &[String]) -> R<()> {
     if meta.get("name").and_then(Json::str) != Some(name.as_str()) {
         return Err("world-identity-mismatch".into());
     }
+    // #10197: what its operator asked of the world's tiles: the world is copied as it stands before anything writes it.
+    let tiles = crate::turning::begin(&dir, &name);
     let moves = match std::fs::read_to_string(dir.join("moves.json")) {
         Ok(t) => json::parse(&t)?,
         Err(_) => Json::Obj(Vec::new()),
@@ -4741,6 +5794,9 @@ fn serve(args: &[String]) -> R<()> {
             &earlier
         };
         let (header, owners) = own_header(&dir, &built, named)?;
+        // A checkpoint holds the import, whatever is left of the log.
+        let reached = place.map_or(disk.end, |at| at.record.max(disk.end));
+        worldd::seed_parts::all_there(&header, reached).map_err(refusal)?;
         let unknown = adopt(&mut built, header, &owners);
         crate::missing_entries::say(&dir, read.as_ref(), &unknown);
     }
@@ -4856,6 +5912,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #10197: tried on a copy in memory here, before the world is anyone's; the first tick writes it.
+    let turn = tiles.settle(&built.header, &town.tree);
+    stamp("tiles");
     // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
     // from, not the world's first record, which a compacted log no longer holds.
     let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
@@ -4864,6 +5923,22 @@ fn serve(args: &[String]) -> R<()> {
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
     // rules as they are now, a changed added kind at the world's revision included.
     let mut define = added_kinds(&mut built, &town.tree, &kinds);
+    let added = added_pins(&built, &town.tree, &define);
+    {
+        use worldd::closed::kept::{Lost, Read, start};
+        let places = match lost {
+            Lost::Nothing => Default::default(),
+            _ => with_floors(&town.tree),
+        };
+        let read = Read {
+            entries: &kinds,
+            kinds: &own_kinds(&dir, &built, &town.tree),
+            lost: &lost,
+            stood: &stood,
+            places: &places,
+        };
+        start(&dir, &read);
+    }
     let kind_bindings = served_kind_bindings(
         &built,
         replica::kinds::defined::nodes(&town.tree)
@@ -4922,7 +5997,8 @@ fn serve(args: &[String]) -> R<()> {
     let base_record = resumed.as_ref().map_or(0, |(_, r)| *r);
     // The body classes' grounds were cut with the towns (S12), each once, the planner given a copy.
     stamp("body classes");
-    crate::kept_ways::tell(&dir, &mut town);
+    // Made again after each edit, by the edit checker (#9127).
+    let kept_ways = worldd::kept_ways::tell(&dir, &mut town);
     // The world's entry (C3): `world.json`'s `entry`, else the first place it lists for a Soul. The ground that holds
     // it is the main ground: a stand point or a restart is never put in ground no walk from there reaches.
     let int = |v: &Json| match v {
@@ -5089,7 +6165,7 @@ fn serve(args: &[String]) -> R<()> {
     // The world's one parsed kind library (M13, #5512): the checkers, the forms, the engine and the edit checker each
     // keep this copy, never their own.
     let rules = Rules {
-        kinds: Arc::new(Json::Obj(kinds)),
+        kinds: Arc::new(worldd::acts::pin_made(Json::Obj(kinds), &added)),
         moves,
     };
     // The joined-part rule the world checks every write on (B18, B20 #3356), read from its entries.
@@ -5131,10 +6207,14 @@ fn serve(args: &[String]) -> R<()> {
     )
     .map_err(|e| format!("the text store: {}", refusal(e)))?;
     let text = Arc::new(text);
+    worldd::words::tell(&text, 0);
+    let first = resumed.is_none() && !answers::ticked(&found.records);
+    let mend = worldd::words::mend(&text, first);
     // A removal of a person's words asked while the world runs, taken on a thread of its own (W7, `worldd::removal`).
     worldd::removal::watch(dir.clone(), Arc::clone(&text)).map_err(|e| e.to_string())?;
-    let (mut off, may) = match &bucket {
+    let (mut off, with) = match &bucket {
         Some(spec) => {
+            past_uploads::recording(&dir);
             let machine = arg(args, "--machine")
                 .cloned()
                 .or_else(|| std::env::var("WORLDD_MACHINE").ok())
@@ -5145,7 +6225,7 @@ fn serve(args: &[String]) -> R<()> {
             // R17: no read of the store here ends the world. The claim, the shipper and the archive open on their own
             // threads, tried until the store answers (`shipping` and `archive` in health.json); only a fork's archive
             // base is read before listening, tried the same way.
-            let (off, may) = off_machine(
+            let (off, with) = off_machine(
                 spec,
                 &machine,
                 &built,
@@ -5160,9 +6240,12 @@ fn serve(args: &[String]) -> R<()> {
                     kept: worldd::view_out::keeps_new().then(|| closed_kinds.kept_names()),
                 },
             )?;
-            (Some(off), Some(may))
+            (Some(off), with)
         }
-        None => (None, None),
+        None => {
+            past_uploads::none(&dir);
+            (None, directoryd::backup::With::default())
+        }
     };
     let off_floors = off.as_ref().map(|o| (o.mark.clone(), o.floor.clone()));
     let (tx, synced) = channel();
@@ -5230,6 +6313,7 @@ fn serve(args: &[String]) -> R<()> {
             feed.record(bytes.clone());
         }
     }
+    feed.log_ends();
     // Every record read at the start is applied: they are given back now, never held for the world's life (#2803).
     drop(found);
     cfg.served = Some(feed.clone());
@@ -5241,17 +6325,19 @@ fn serve(args: &[String]) -> R<()> {
     let stores = directoryd::backup::world_stores(&lineage).map_err(refusal)?;
     let strip = format!("worlds/{lineage}/");
     // #9580: with a store, only while this process holds the world's claim there.
-    let claims = may.is_some();
+    let claims = with.may.is_some();
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.trim().is_empty());
     let ships = set(directoryd::backup::URL_ENV);
     let with = directoryd::backup::With {
-        may,
+        mend: Some(mend),
         standing: Some(Box::new(move |s| {
-            measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(Some(s), claims));
+            measures::backup_passed(worldd::backup_claim::health(Some(s), claims));
         })),
-        ..Default::default()
+        ..with
     };
-    if !ships {
+    if ships {
+        measures::backup_passed(worldd::backup_claim::STARTING.to_owned());
+    } else {
         measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(None, claims));
     }
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, with, &strip)
@@ -5279,7 +6365,12 @@ fn serve(args: &[String]) -> R<()> {
     cfg.hatches = hatches(&dir.join("hatches"))?;
     // The engine's own acts (C2) and the activities they run (C30).
     cfg.engine = Some((built.rules.clone(), built.activities.clone()));
+    cfg.laid = Arc::clone(&built.laid);
     cfg.define = define;
+    if let Some((turn, watch)) = turn {
+        cfg.turn = Some(turn);
+        crate::turning::watch(watch);
+    }
     // With a directory, its authoritative creator (including none) is always used; static metadata is only the
     // standalone seeded-world fallback. A lookup refused above ended the start; one the store did not answer (R17)
     // left no creator known until it does, so edits fail closed meanwhile.
@@ -5343,7 +6434,14 @@ fn serve(args: &[String]) -> R<()> {
     cfg.served_activities = Some((served_path, served_from));
     cfg.no_reach = Arc::new(no_reach);
     cfg.place_classes = Some(place_classes);
+    cfg.kept_ways = Some(kept_ways);
 
+    // The world's own paces (#8641), as `worldd pace` left them. Ones it cannot have never keep it from starting: it goes
+    // at those its root says.
+    cfg.paces = worldd::paces::wished(&meta).unwrap_or_else(|e| {
+        eprintln!("worldd: paces-refused: {e}; the world keeps the paces it had");
+        None
+    });
     let ground = built.ground;
     cfg.join = Some(Join {
         entry: (ground, birth),
@@ -5468,6 +6566,8 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(debug_assertions)]
     test_landing_held(&mut cfg);
     #[cfg(debug_assertions)]
+    test_check_fails(&mut cfg);
+    #[cfg(debug_assertions)]
     test_seat_delay(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
@@ -5475,9 +6575,17 @@ fn serve(args: &[String]) -> R<()> {
     // On a served test's clock the first tick runs now, as a world on the machine's clock runs it at once: the public
     // stream's first flush, which "listening" waits for, is its records (#6999).
     if test_clock {
-        let (done, ran) = std::sync::mpsc::channel();
-        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
-        let _ = ran.recv();
+        // After a restart that is the one after the last it stood at: tick 0 is past, and nothing would run.
+        let run = |tick| {
+            let (done, ran) = std::sync::mpsc::channel();
+            let _ = world.events.send(answers::Event::RunTo { tick, done });
+            ran.recv()
+        };
+        if let Ok(stands) = run(0)
+            && world.beat.read().0 < 0
+        {
+            let _ = run(stands.tick + 1);
+        }
     }
     stamp("replay");
     println!(
@@ -5540,10 +6648,12 @@ fn serve(args: &[String]) -> R<()> {
     let stream_history = disk.clone();
     // What a closed container holds stays out of the public stream too (#3948).
     let stream_closed = closed_kinds.clone();
+    let stream_hides = closed_kinds.digest();
     let (stream_tx, stream_rx) = channel::<(u64, Vec<u8>)>();
     // At most [`STREAM_WINDOW`] of records wait in that channel; past it they stay in the log for the stream to read.
     let stream_hand = Handover::gauged(STREAM_WINDOW, &measures::STREAM_QUEUE);
     let stream_handed = Arc::clone(&stream_hand);
+    let archive_handed = off.as_ref().map(|o| Arc::clone(&o.handover));
     let mut stream_log = LogReader {
         path: disk.path.clone(),
         at: disk.tail,
@@ -5581,6 +6691,9 @@ fn serve(args: &[String]) -> R<()> {
                         worldd::stalled::remove(&dir);
                     }
                     stream_handed.handed_to(to);
+                    if let Some(archive) = &archive_handed {
+                        archive.handed_to(to);
+                    }
                 }
             }
         })
@@ -5691,6 +6804,7 @@ fn serve(args: &[String]) -> R<()> {
                                     &stream_header,
                                     &stream_store,
                                     &fault,
+                                    &stream_hides,
                                     answers::now() / 1000,
                                 ) {
                                     Ok(a) => {
@@ -6003,6 +7117,20 @@ fn test_landing_held(cfg: &mut Config) {
         while waits() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    });
+}
+
+/// #10427: a debug build's checks that fail: each job of the edit checker whose name begins with a line of the file
+/// `$WORLDD_TEST_CHECK_FAILS`, while it is there. Unset, nothing is installed; a release build has no such code.
+#[cfg(debug_assertions)]
+fn test_check_fails(cfg: &mut Config) {
+    let Some(file) = std::env::var_os("WORLDD_TEST_CHECK_FAILS").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_check_begins(move |job| {
+        let names = std::fs::read_to_string(&file).unwrap_or_default();
+        let fails = names.lines().any(|n| !n.is_empty() && job.starts_with(n));
+        assert!(!fails, "{job} fails, as the test asks");
     });
 }
 
@@ -7124,6 +8252,7 @@ mod tests {
         let (archive, archived) = channel();
         let mut off = Off {
             ship,
+            to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
             archive: Some(archive),
             handover: Handover::new(ARCHIVE_WINDOW),
             parts: 0,
@@ -7139,9 +8268,7 @@ mod tests {
             (5, &part, false),
         ] {
             off.take(record, bytes, is_input);
-            let actual = shipped.try_recv().unwrap();
-            assert_eq!(actual.record, record);
-            assert_eq!(&actual.bytes, bytes);
+            assert_eq!(shipped.try_recv().unwrap(), (record, bytes.clone()));
         }
         assert_eq!(archived.try_recv().unwrap(), (4, input.clone()));
         assert_eq!(archived.try_recv().unwrap(), (5, part.clone()));
@@ -7151,6 +8278,7 @@ mod tests {
         let (archive, archived) = channel();
         let mut legacy = Off {
             ship,
+            to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
             archive: Some(archive),
             handover: Handover::new(ARCHIVE_WINDOW),
             parts: 0,
@@ -7163,9 +8291,7 @@ mod tests {
             [(10, &input, true), (11, &part, false), (12, &part, false)]
         {
             legacy.take(record, bytes, is_input);
-            let actual = shipped.try_recv().unwrap();
-            assert_eq!(actual.record, record);
-            assert_eq!(&actual.bytes, bytes);
+            assert_eq!(shipped.try_recv().unwrap(), (record, bytes.clone()));
         }
         assert_eq!(archived.try_recv().unwrap(), (0, part.clone()));
         assert_eq!(archived.try_recv().unwrap(), (1, part));
@@ -7183,6 +8309,7 @@ mod tests {
         use archive::script;
         use directoryd::directory::stand_in::{Fail, KEY_ID, StandIn};
         use directoryd::directory::store::Memory;
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("archiver-persists-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -7264,10 +8391,12 @@ mod tests {
             based: false,
             base: 0,
             cut: 0,
+            place: Place::default(),
         };
         let (ship, _shipped) = channel();
         let mut off = Off {
             ship,
+            to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
             archive: Some(tx),
             handover: Arc::clone(&handover),
             parts: 0,
@@ -7278,7 +8407,7 @@ mod tests {
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
-        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40]);
+        let h = archiving(open, feed, text, |_| {}, &[10, 20, 40], &[10]);
         let largest = parts.iter().map(Vec::len).max().unwrap() as u64;
         let (mut most, mut in_log) = (0, 0);
         for (n, p) in parts.iter().enumerate() {
@@ -7327,6 +8456,1365 @@ mod tests {
             assert_eq!(got.map(|o| o.bytes), Some(want), "{key} lands");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The archivers of these tests share their one state in `health.json`, so one runs at a time.
+    static ONE_ARCHIVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// #9833: a small world for its archiver: its parts, its log on the disk and, for a fork, its archive's base.
+    struct Staged {
+        dir: PathBuf,
+        header: Header,
+        root: Id,
+        kind: Name,
+        base: Option<ArchiveBase>,
+        parts: Vec<Vec<u8>>,
+        log: Log<FileStore>,
+    }
+
+    /// Its archiver at work over a store: what hands it the parts, its store, how often it was opened, its thread.
+    struct AtWork {
+        off: Off,
+        again: Again,
+        opens: Arc<std::sync::atomic::AtomicU64>,
+        thread: std::thread::JoinHandle<Result<(), Refusal>>,
+    }
+
+    impl AtWork {
+        fn opens(&self) -> u64 {
+            self.opens.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        /// Waits until `health.json` would say `behind` with a fault that holds `words`.
+        fn behind(&self, words: &str) {
+            until(&format!("the archiver is behind: {words}"), || {
+                let said = measures::ARCHIVE.said();
+                said.starts_with("{\"state\":\"behind\"") && said.contains(words)
+            });
+        }
+
+        /// The world ends: the archiver takes what is left and closes, or has ended on its refusal.
+        fn ends(self) -> (Again, Result<(), Refusal>) {
+            drop(self.off);
+            (
+                self.again,
+                self.thread.join().expect("no panic ends its thread"),
+            )
+        }
+    }
+
+    /// The deadline only stops a hung test.
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !done() {
+            let said = measures::ARCHIVE.said();
+            assert!(std::time::Instant::now() < end, "{what}; it says {said}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    impl Staged {
+        /// Small objects, so that a few minutes of the world close several.
+        const TARGET: usize = 8 << 10;
+        /// What of the parts waits in memory; the rest is left in the log.
+        const WINDOW: u64 = 16 << 10;
+
+        /// Nine minutes of world time, a tick each 3 s, all in its log.
+        fn new(name: &str, fork: bool) -> Staged {
+            Self::logging(name, fork, usize::MAX)
+        }
+
+        /// [`Staged::new`], only its first `most` parts in its log yet.
+        fn logging(name: &str, fork: bool, most: usize) -> Staged {
+            Self::living(name, fork, most, u64::MAX)
+        }
+
+        /// [`Staged::logging`], a life of the same world that goes another way from tick `alike` on.
+        fn living(name: &str, fork: bool, most: usize, alike: u64) -> Staged {
+            Self::paced(name, fork, most, alike, 60)
+        }
+
+        /// [`Staged::living`], `every` ticks of 50 ms between two that are told.
+        fn paced(name: &str, fork: bool, most: usize, alike: u64, every: u64) -> Staged {
+            use archive::script;
+            use sim::checkpoint::{Blobs, Checkpoints};
+            let dir = std::env::temp_dir().join(format!("{name}-{fork}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let made = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Vec<u8>>::new()));
+            let logged = std::rc::Rc::clone(&made);
+            let logger = Box::new(move |b: &[u8]| logged.borrow_mut().push(b.to_vec()));
+            let mut w = script::world(1, 2, Some(logger));
+            let base = fork.then(|| {
+                let folder = dir.join("checkpoint");
+                let mut kept = Checkpoints::open(&folder, 1 << 20, Blobs::default()).unwrap();
+                let version = replica::ids::Version {
+                    lineage: w.header.lineage,
+                    zone: w.header.zone,
+                    epoch: w.header.epoch,
+                    sequence: w.tree.next(),
+                };
+                kept.take(&mut w.tree, version, 0, b"a fork").unwrap();
+                kept.wait().unwrap();
+                made.borrow_mut().clear();
+                let bytes = std::fs::read(folder.join("ckpt-00000000000000000000")).unwrap();
+                ArchiveBase::read(w.header.stored(), &bytes).unwrap()
+            });
+            for t in 0..180u64 {
+                script::tick(&mut w, t * every, if t < alike { 2 } else { 3 }, 30 * 20);
+            }
+            let parts = made.borrow().clone();
+            let most = most.min(parts.len());
+            let (mut log, _) =
+                Log::open(FileStore::open(&dir.join("log")).unwrap(), EPOCH).unwrap();
+            for p in &parts[..most] {
+                log.append(p.clone()).unwrap();
+            }
+            log.wait_durable(most as u64).unwrap();
+            let node = w.tree.node(w.tree.root()).unwrap();
+            Staged {
+                root: node.id(),
+                kind: node.kind().clone(),
+                header: w.header.clone(),
+                dir,
+                base,
+                parts,
+                log,
+            }
+        }
+
+        fn open<S: Store + Clone>(&self, store: S) -> Result<Archiver<S>, Refusal> {
+            Self::opened(&self.base, &self.header, self.root, &self.kind, store)
+        }
+
+        fn opened<S: Store + Clone>(
+            base: &Option<ArchiveBase>,
+            header: &Header,
+            root: Id,
+            kind: &Name,
+            store: S,
+        ) -> Result<Archiver<S>, Refusal> {
+            let mut a = match base {
+                Some(base) => Archiver::open_based(store, "", base)?,
+                None => Archiver::open(store, "", header, root, kind.clone())?,
+            };
+            a.packer.set_target(Self::TARGET);
+            Ok(a)
+        }
+
+        /// Every key, with its bytes, that a store that always answers holds of the first `parts` parts.
+        fn history(&self, parts: usize) -> BTreeMap<String, Vec<u8>> {
+            let memory = directoryd::directory::store::Memory::default();
+            let mut a = self.open(&memory).unwrap();
+            for (n, p) in self.parts[..parts].iter().enumerate() {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.flush().unwrap();
+            let held = |key: String| {
+                let bytes = memory.get(&key).unwrap().unwrap().bytes;
+                (key, bytes)
+            };
+            memory.list("").unwrap().into_iter().map(held).collect()
+        }
+
+        /// The records, and their bytes, in the open object of an archiver that has taken every part.
+        fn open_object(&self) -> (u64, u64) {
+            let memory = directoryd::directory::store::Memory::default();
+            let mut a = self.open(&memory).unwrap();
+            for (n, p) in self.parts.iter().enumerate() {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.packer.open_records()
+        }
+
+        /// The log cut at record `n` as the compactor cuts it: its writer gives the bytes back after its next sync.
+        fn cut(&self, n: u64) {
+            let mut reader = LogReader {
+                path: self.dir.join("log"),
+                at: None,
+            };
+            reader.batch(0, n).unwrap();
+            let at = reader.at.unwrap();
+            assert_eq!(at.record, n);
+            let cut = sim::log::compact::Cut { at, note: n };
+            let durable = self.log.durable_mark();
+            let cut = sim::log::compact::prepare(&self.dir.join("log"), cut, durable.at());
+            durable.compact(cut.unwrap().expect("a cut"));
+        }
+
+        /// The archiver's part of the store `s` under `name`.
+        fn store(s: &directoryd::directory::stand_in::StandIn, name: &str) -> Under<Bucket> {
+            let keys = |k: &str| match k {
+                "AWS_ACCESS_KEY_ID" => directoryd::directory::stand_in::KEY_ID.to_owned(),
+                "AWS_SECRET_ACCESS_KEY" => "stand-in-secret".to_owned(),
+                _ => String::new(),
+            };
+            let bucket =
+                supervisor::bucket::Bucket::parse(&format!("{}/{name}", s.url("souls")), keys)
+                    .unwrap()
+                    .for_world();
+            Under {
+                store: Shared(Arc::new(Patient::new(bucket.into()))),
+                prefix: "h/w/".into(),
+            }
+        }
+
+        /// The archiver at work under `name` in the store `s`, opened as a served world opens it.
+        fn at_work(&self, s: &directoryd::directory::stand_in::StandIn, name: &str) -> AtWork {
+            self.at_work_with(s, name, Box::new(|| Ok(())), |_| {})
+        }
+
+        /// [`Staged::at_work`], asking `ours` for the world's claim and telling `closed` how far its closed objects reach.
+        fn at_work_with(
+            &self,
+            s: &directoryd::directory::stand_in::StandIn,
+            name: &str,
+            ours: directoryd::backup::May,
+            closed: impl Fn(u64) + Send + 'static,
+        ) -> AtWork {
+            let again = Again::new(
+                Self::store(s, name),
+                self.dir.join(name).join("history"),
+                self.header.stored().to_vec(),
+            )
+            .claimed(ours);
+            std::fs::create_dir_all(self.dir.join(name)).unwrap();
+            let opens = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let open = {
+                let (again, opens) = (again.clone(), Arc::clone(&opens));
+                let (base, header) = (self.base.clone(), self.header.clone());
+                let (root, kind) = (self.root, self.kind.clone());
+                let mut open = asking(again.clone(), move || {
+                    let a = Self::opened(&base, &header, root, &kind, again.clone())?;
+                    again.put("header", header.stored(), When::Absent)?;
+                    again.restore_public()?;
+                    Ok(a)
+                });
+                move || {
+                    let anew = opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0;
+                    BATCH_BYTES.set(4 << 10);
+                    // The count is the process's. A world started a second time is another process; here its archiver
+                    // opens beside the first one, whose open object is rightly counted.
+                    match measures::ARCHIVE_OPEN.now() {
+                        left if anew && left != (0, 0) => Err(Refusal {
+                            name: "test-open-object-left",
+                            detail: format!("{left:?} counted between two archivers"),
+                        }),
+                        _ => open(),
+                    }
+                }
+            };
+            let minter = replica::ids::Minter::new(Scope([7; 16]));
+            let words = self.dir.join(name).join("log.text");
+            let text = Arc::new(sim::text::Store::open_dir(&words, minter).unwrap());
+            let (tx, rx) = channel();
+            let handover = Handover::new(Self::WINDOW);
+            let feed = Feed {
+                rx,
+                handover: Arc::clone(&handover),
+                log: LogReader {
+                    path: self.dir.join("log"),
+                    at: None,
+                },
+                based: self.base.is_some(),
+                base: 0,
+                cut: 0,
+                place: Place::default(),
+            };
+            let off = Off {
+                ship: channel().0,
+                to_ship: Handover::gauged(SHIP_WINDOW, &measures::SHIP_QUEUE),
+                archive: Some(tx),
+                handover,
+                parts: 0,
+                based: self.base.is_some(),
+                archive_base: 0,
+                mark: shipping::Mark::default(),
+                floor: None,
+            };
+            AtWork {
+                off,
+                again,
+                opens,
+                thread: archiving(open, feed, text, closed, &[5, 10], &[5, 10]),
+            }
+        }
+
+        /// The store under `again` holds the history of every part, byte for byte, and of the private archive no key
+        /// more.
+        fn is_whole(&self, again: &Again, what: &str) {
+            let expected = self.history(self.parts.len());
+            for (key, bytes) in &expected {
+                let got = again.store.get(key).unwrap().map(|o| o.bytes);
+                assert!(got.as_ref() == Some(bytes), "{what}: {key} differs");
+            }
+            let private = |k: &String| k.starts_with("archive/");
+            let held = again.store.list("").unwrap().into_iter().filter(private);
+            let want = expected.into_keys().filter(private);
+            assert_eq!(
+                held.collect::<Vec<_>>(),
+                want.collect::<Vec<_>>(),
+                "{what}: the archive's keys"
+            );
+        }
+    }
+
+    /// #9833: a store that answers every call with 403 ends no archiver. While its open is refused it opens again after
+    /// a pause; once open, the refused write itself is tried again. The world hands its parts on meanwhile, and what
+    /// waits in memory stays in the window. `health.json` counts the faults and names the last. Once the store takes
+    /// them, it holds what one that always answered holds.
+    #[test]
+    fn i9833_a_store_that_refuses_for_a_while_is_written_whole_once_it_takes_them() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let world = Staged::new("archiver-refused", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            s.refuse_reads(usize::MAX, 403, "");
+            let mut work = world.at_work(&s, "w");
+            until("it opens again", || work.opens() >= 3);
+            work.behind("store-error");
+            let largest = world.parts.iter().map(Vec::len).max().unwrap() as u64;
+            let mut most = 0;
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+                most = most.max(work.off.handover.lock().queued_bytes);
+            }
+            assert!(most <= Staged::WINDOW + largest, "in memory: {most}");
+            // Reads are answered now, and no object of the log is taken.
+            s.refuse_writes(usize::MAX, 403, "/archive/obj");
+            work.behind("/archive/obj");
+            let opens = work.opens();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(
+                work.opens(),
+                opens,
+                "the refused write alone is tried again"
+            );
+            s.refuse_writes(0, 403, "");
+            let (again, ended) = work.ends();
+            ended.expect("no refusal of the store ends it");
+            world.is_whole(&again, "after the refusals");
+            assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
+            let faults = measures::ARCHIVE_FAULTS.fields();
+            assert!(faults.starts_with(",\"faults\":"), "{faults}");
+            assert!(
+                faults.contains("\"last_fault\":\"store-error: "),
+                "{faults}"
+            );
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #10267: the older copies of an open minute leave the store and the folder a minute after the index names a newer
+    /// one. A store that refuses to delete, or a claim that is not answered, keeps them for another minute, and the
+    /// saving goes on; the folder's index names only what is there all the while.
+    #[test]
+    fn i10267_older_copies_go_from_store_and_folder_and_a_refusal_stops_no_saving() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        for fork in [false, true] {
+            let world = Staged::new("archiver-older", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let public = world.dir.join("w").join("history");
+            let silent = Arc::new(AtomicBool::new(false));
+            let ours = {
+                let silent = Arc::clone(&silent);
+                move || match silent.load(SeqCst) {
+                    false => Ok(()),
+                    true => Err(Refusal {
+                        name: "store-error",
+                        detail: "staged: no answer".into(),
+                    }),
+                }
+            };
+            let again = Again::new(
+                Staged::store(&s, "w"),
+                public.clone(),
+                world.header.stored().to_vec(),
+            )
+            .claimed(Box::new(ours));
+            std::fs::create_dir_all(world.dir.join("w")).unwrap();
+            again
+                .put("header", world.header.stored(), When::Absent)
+                .unwrap();
+            let mut a = world.open(again.clone()).unwrap();
+            // The bundles there and those the day's indexes name, the same in the store and in the folder.
+            let there = || {
+                let stored: std::collections::BTreeSet<String> = again
+                    .list("bundles/")
+                    .unwrap()
+                    .into_iter()
+                    .filter(|k| !k.ends_with("/index"))
+                    .collect();
+                assert_eq!(stored, again.exported_bundles().into_iter().collect());
+                let mut named = std::collections::BTreeSet::new();
+                for key in again.list("bundles/").unwrap() {
+                    if key.ends_with("/index") {
+                        let bytes = std::fs::read(public.join(&key)).unwrap();
+                        let index = replica::history::DayIndex::read(&bytes).unwrap();
+                        named.extend(index.bundles.into_iter().map(|(_, k, _)| k));
+                    }
+                }
+                assert!(named.is_subset(&stored), "the index names what is there");
+                (stored, named)
+            };
+            let mut left = world.parts.iter().enumerate();
+            let mut save = |a: &mut Archiver<Again>| {
+                for (n, p) in left.by_ref().take(10) {
+                    a.push(n as u64, p.clone()).unwrap();
+                }
+                a.publish_open().unwrap();
+            };
+            let (began, mut kept) = (std::time::Instant::now(), false);
+            let at = |s: u64| began + std::time::Duration::from_secs(s);
+            (0..4).for_each(|_| save(&mut a));
+            older_go(&mut a, at(0), &mut kept);
+            let (stored, named) = there();
+            let older = stored.len() - named.len();
+            assert!(older >= 2, "fork {fork}: {older} older copies");
+            older_go(&mut a, at(59), &mut kept);
+            assert_eq!(there().0, stored, "a reader may still come for them");
+            // The store refuses, then the claim's holder is not told.
+            s.refuse_deletes(usize::MAX, 403, "/bundles/");
+            older_go(&mut a, at(60), &mut kept);
+            assert!(kept);
+            assert_eq!(there().0, stored);
+            save(&mut a);
+            assert!(there().0.len() > stored.len(), "the saving goes on");
+            s.refuse_deletes(0, 403, "");
+            silent.store(true, SeqCst);
+            older_go(&mut a, at(120), &mut kept);
+            assert!(kept);
+            assert!(there().0.is_superset(&stored));
+            silent.store(false, SeqCst);
+            older_go(&mut a, at(179), &mut kept);
+            assert!(there().0.is_superset(&stored), "a minute later, not before");
+            older_go(&mut a, at(240), &mut kept);
+            assert!(!kept);
+            let (stored, named) = there();
+            assert_eq!(stored, named, "fork {fork}: only what the index names");
+            assert_eq!(again.pending.before(), None, "no start copied here");
+            assert!(again.pending.lock().failed.is_empty(), "nothing is pending");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #10378: three hours of a world, a minute each: over its limit, the oldest hour but its first minute leaves the store
+    /// and the folder a minute after the index named it, a few at a time. Without a limit nothing goes. A store that
+    /// refuses the index, or a claim that is not answered, leaves all as it was, and the saving goes on. A folder that does
+    /// not take the index keeps the hour until it does. A start brings nothing back, and takes a ground's file that the
+    /// store no longer has out of the folder.
+    #[test]
+    fn i10378_an_hour_is_thinned_in_store_and_folder_and_a_start_brings_nothing_back() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        for fork in [false, true] {
+            let world = Staged::paced("archiver-thinned", fork, usize::MAX, u64::MAX, 1200);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let public = world.dir.join("w").join("history");
+            let silent = Arc::new(AtomicBool::new(false));
+            let run = || {
+                let silent = Arc::clone(&silent);
+                let ours = move || match silent.load(SeqCst) {
+                    false => Ok(()),
+                    true => Err(Refusal {
+                        name: "store-error",
+                        detail: "staged: no answer".into(),
+                    }),
+                };
+                let store = Staged::store(&s, "w");
+                Again::new(store, public.clone(), world.header.stored().to_vec())
+                    .claimed(Box::new(ours))
+            };
+            std::fs::create_dir_all(world.dir.join("w")).unwrap();
+            let again = run();
+            again
+                .put("header", world.header.stored(), When::Absent)
+                .unwrap();
+            let start = |again: &Again| {
+                let mut a = world.open(again.clone()).unwrap();
+                for (n, p) in world.parts.iter().enumerate() {
+                    a.push(n as u64, p.clone()).unwrap();
+                }
+                a.publish_open().unwrap();
+                a
+            };
+            let mut a = start(&again);
+            // The bundles there, the same in the store and in the folder, and those the folder's indexes name.
+            let there = || {
+                let mut stored = again.list("bundles/").unwrap();
+                let indexes: Vec<String> =
+                    stored.extract_if(.., |k| k.ends_with("/index")).collect();
+                let stored: std::collections::BTreeSet<String> = stored.into_iter().collect();
+                let mut copies = again.exported_bundles();
+                copies.retain(|k| !k.ends_with("/index.tmp")); // the full folder below
+                assert_eq!(stored, copies.into_iter().collect());
+                let mut named = std::collections::BTreeSet::new();
+                for key in indexes {
+                    let bytes = std::fs::read(public.join(&key)).unwrap();
+                    let index = replica::history::DayIndex::read(&bytes).unwrap();
+                    named.extend(index.bundles.into_iter().map(|(_, k, _)| k));
+                }
+                assert!(named.is_subset(&stored), "the index names what is there");
+                (stored, named)
+            };
+            let says = |what: &str| {
+                let said = measures::HISTORY_KEPT.said();
+                assert!(said.contains(what), "{what} in {said}");
+            };
+            let began = std::time::Instant::now();
+            let at = |s: u64| began + std::time::Duration::from_secs(s);
+            let (mut refused, mut kept) = (false, false);
+            let all = there();
+            assert_eq!(all.0.len(), 180, "fork {fork}: a minute each");
+            thinned(&mut a, None, &mut refused);
+            older_go(&mut a, at(0), &mut kept);
+            assert_eq!(there(), all, "without a limit nothing goes");
+            says("{\"minutes\":180,\"files\":0,\"bytes\":");
+            says("\"most_bytes\":null,\"thinned_to_us\":null,\"over\":false}");
+
+            silent.store(true, SeqCst);
+            thinned(&mut a, Some(1), &mut refused);
+            assert!(refused && again.put(archive::thin::KEPT, b"", When::Absent).is_err());
+            assert!(again.get(archive::thin::KEPT).unwrap().is_none());
+            silent.store(false, SeqCst);
+            s.refuse_writes(usize::MAX, 403, "/bundles/");
+            for _ in 0..2 {
+                refused = false;
+                thinned(&mut a, Some(1), &mut refused);
+                assert!(refused, "the index is not written");
+            }
+            s.refuse_writes(0, 403, "");
+            older_go(&mut a, at(0), &mut kept);
+            older_go(&mut a, at(60), &mut kept);
+            assert_eq!(there(), all, "refused, nothing goes");
+            a.publish_open().unwrap();
+
+            // The folder does not take the index (a full disk), and nothing writes that index again, as with a past
+            // day's: the folder's readers go by the older one, so the hour stays until the newer one is copied again.
+            let block = public.join("bundles/00000000/index.tmp");
+            std::fs::create_dir(&block).unwrap();
+            thinned(&mut a, Some(1), &mut refused);
+            assert!(!refused);
+            older_go(&mut a, at(100), &mut kept);
+            older_go(&mut a, at(160), &mut kept);
+            thinned(&mut a, Some(1), &mut refused);
+            assert_eq!(there(), all, "fork {fork}: what the folder's index names");
+            std::fs::remove_dir(&block).unwrap();
+            older_go(&mut a, at(219), &mut kept);
+            assert_eq!(there(), all, "fork {fork}: asked once a minute");
+            older_go(&mut a, at(220), &mut kept);
+            let (stored, mut named) = there();
+            assert_eq!(stored, all.0, "a reader may still come for them");
+            let hour = all.1.len() - named.len();
+            assert!((55..60).contains(&hour), "fork {fork}: {hour} minutes go");
+            older_go(&mut a, at(279), &mut kept);
+            assert_eq!(there().0, all.0);
+            older_go(&mut a, at(280), &mut kept);
+            assert_eq!(there().0.len(), all.0.len() - archive::LET_GO_MOST);
+            thinned(&mut a, Some(1), &mut refused);
+            assert_eq!(there().1, named, "one hour is in hand at a time");
+            (0..3).for_each(|_| older_go(&mut a, at(281), &mut kept));
+            assert_eq!(there(), (named.clone(), named.clone()), "fork {fork}");
+            thinned(&mut a, Some(1), &mut refused);
+            assert_eq!(there().1, named, "the last whole hour stays");
+            says("\"most_bytes\":1,\"thinned_to_us\":3600000000,\"over\":true}");
+            assert!(!kept && again.pending.lock().failed.is_empty());
+            drop(a);
+
+            // A start: it copies what the store has, and makes no minute that the mark says is gone.
+            let orphan = format!("{}1220{}", archive::GROUNDS, "0a".repeat(32));
+            std::fs::create_dir_all(public.join(archive::GROUNDS)).unwrap();
+            std::fs::write(public.join(&orphan), b"of a minute that is gone").unwrap();
+            let next = run();
+            let a = start(&next);
+            next.restore_public().unwrap();
+            assert_eq!(there(), (named.clone(), named.clone()), "fork {fork}");
+            assert!(!public.join(&orphan).exists(), "the store has it no more");
+            drop(a);
+            // Nor does one in an empty folder, as after a restore: the mark lies in the store.
+            let folder = world.dir.join("restored").join("history");
+            std::fs::create_dir_all(world.dir.join("restored")).unwrap();
+            let restored = Again::new(
+                Staged::store(&s, "w"),
+                folder,
+                world.header.stored().to_vec(),
+            );
+            let a = start(&restored);
+            restored.restore_public().unwrap();
+            assert_eq!(there().0, named, "fork {fork}: restored");
+            let copied: std::collections::BTreeSet<String> =
+                restored.exported_bundles().into_iter().collect();
+            assert_eq!(copied, named, "fork {fork}: restored");
+            drop(a);
+            // One removed between a start's list and its read, by the archiver that held the claim before, ends no start.
+            let last = named.pop_last().unwrap();
+            let folder = world.dir.join("passed").join("history");
+            std::fs::create_dir_all(world.dir.join("passed")).unwrap();
+            let store = Staged::store(&s, "w");
+            let passed = Again::new(
+                Staged::store(&s, "w"),
+                folder.clone(),
+                world.header.stored().to_vec(),
+            );
+            s.stall_reads(1, std::time::Duration::from_secs(1), &last);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    until("its first copy is there", || {
+                        folder.join("bundles").exists()
+                    });
+                    store.delete(&last).unwrap();
+                });
+                passed.restore_public().unwrap();
+            });
+            let copied: std::collections::BTreeSet<String> =
+                passed.exported_bundles().into_iter().collect();
+            assert_eq!(copied, named, "fork {fork}: all but the one that went");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #10008: a fork is started in a new folder, as after a restore, and its store has the minutes it makes again: they
+    /// are not sent, so they come into the folder only as the start copies the store's keys. No index there names a minute
+    /// before that one is there.
+    #[test]
+    fn i10008_an_index_waits_in_a_new_folder_for_the_minutes_it_names() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-new-folder", true);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let folder = |name: &str| {
+            std::fs::create_dir_all(world.dir.join(name)).unwrap();
+            let public = world.dir.join(name).join("history");
+            Again::new(
+                Staged::store(&s, "w"),
+                public,
+                world.header.stored().to_vec(),
+            )
+        };
+        let mut a = world.open(folder("old")).unwrap();
+        for (n, p) in world.parts.iter().enumerate() {
+            a.push(n as u64, p.clone()).unwrap();
+        }
+        a.flush().unwrap();
+        let again = folder("new");
+        // The minutes that the folder's indexes name, each of them there.
+        let named = || {
+            let mut named = 0;
+            for key in again.list("bundles/").unwrap() {
+                let Ok(bytes) = std::fs::read(again.public.join(&key)) else {
+                    continue;
+                };
+                if !key.ends_with("/index") {
+                    continue;
+                }
+                for (_, k, _) in replica::history::DayIndex::read(&bytes).unwrap().bundles {
+                    assert!(again.public.join(&k).exists(), "{key} names {k}");
+                    named += 1;
+                }
+            }
+            named
+        };
+        let a = world.open(again.clone()).unwrap();
+        assert!(a.shelf.found > 0, "the store had them");
+        named();
+        again.restore_public().unwrap();
+        assert!(named() as u64 >= a.shelf.found, "all are there now");
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #10267: a folder that cannot take a day's newer index keeps what its own index names, and the other older copies
+    /// go; once the newer one is placed, so does that one.
+    #[test]
+    fn a_folder_whose_index_is_behind_keeps_what_that_index_names() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-behind", false);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let public = world.dir.join("w").join("history");
+        let again = Again::new(
+            Staged::store(&s, "w"),
+            public.clone(),
+            world.header.stored().to_vec(),
+        );
+        std::fs::create_dir_all(world.dir.join("w")).unwrap();
+        again
+            .put("header", world.header.stored(), When::Absent)
+            .unwrap();
+        let mut a = world.open(again.clone()).unwrap();
+        let indexes = || -> Vec<PathBuf> {
+            let keys = again.list("bundles/").unwrap();
+            let of = |k: &String| k.ends_with("/index").then(|| public.join(k));
+            keys.iter().filter_map(of).collect()
+        };
+        let folder_names = || -> std::collections::BTreeSet<String> {
+            let read =
+                |p: &PathBuf| replica::history::DayIndex::read(&std::fs::read(p).unwrap()).unwrap();
+            let rows = |p| read(p).bundles.into_iter().map(|(_, k, _)| k);
+            indexes().iter().flat_map(rows).collect()
+        };
+        let there = || -> std::collections::BTreeSet<String> {
+            again.exported_bundles().into_iter().collect()
+        };
+        let mut left = world.parts.iter().enumerate();
+        let mut save = |a: &mut Archiver<Again>| {
+            for (n, p) in left.by_ref().take(10) {
+                a.push(n as u64, p.clone()).unwrap();
+            }
+            a.publish_open().unwrap();
+        };
+        let (began, mut kept) = (std::time::Instant::now(), false);
+        let at = |s: u64| began + std::time::Duration::from_secs(s);
+        (0..2).for_each(|_| save(&mut a));
+        let named = folder_names();
+        // No place for a newer index: a directory stands where each is written before it takes its name.
+        let blocks: Vec<PathBuf> = indexes()
+            .iter()
+            .map(|p| p.with_file_name("index.tmp"))
+            .collect();
+        blocks.iter().for_each(|b| std::fs::create_dir(b).unwrap());
+        (0..3).for_each(|_| save(&mut a));
+        assert_eq!(folder_names(), named, "the folder's index is the older one");
+        let before = there();
+        older_go(&mut a, at(0), &mut kept);
+        older_go(&mut a, at(60), &mut kept);
+        assert!(there().len() < before.len(), "the others went");
+        assert!(
+            named.is_subset(&there()),
+            "what the folder's index names is there"
+        );
+        blocks.iter().for_each(|b| std::fs::remove_dir(b).unwrap());
+        save(&mut a);
+        assert_ne!(folder_names(), named);
+        older_go(&mut a, at(61), &mut kept);
+        older_go(&mut a, at(121), &mut kept);
+        assert_eq!(there(), folder_names(), "and only what it names now");
+        assert!(!kept);
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #9833: an archiver that panics begins anew, wherever it was: right before or right after any of its store calls,
+    /// with parts in its channel and others left in the log, and as it closes its history. The store holds what one
+    /// without a panic holds, byte for byte: no part is left out and none is there twice. What viewers read of a day never
+    /// ends sooner than it did, also while the archiver catches up.
+    #[test]
+    fn i9833_a_panic_at_any_store_call_leaves_nothing_out_and_nothing_twice() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let world = Staged::new("archiver-panics", fork);
+            // The fork's last part closes its last object, so there is none left open.
+            let open_object = world.open_object();
+            assert_eq!(open_object.0 > 0, !fork, "open: {open_object:?}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            // The world's parts handed on, half of them while the archiver is at the first ones, with a panic staged at
+            // the `early`th place from its start and at the `late`th once it has taken every part. How often it was
+            // opened, and what was left of each count: none once it panicked there.
+            let run = |name: &str, early: u64, late: u64| {
+                let public = world.dir.join(name).join("history");
+                let stage = |at| STAGED_PANICS.lock().unwrap().insert(public.clone(), at);
+                stage(early);
+                let mut work = world.at_work(&s, name);
+                let half = world.parts.len() / 2;
+                for (n, p) in world.parts.iter().enumerate() {
+                    if n == half {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    work.off.take(n as u64, p, false);
+                }
+                until("it has taken every part", || {
+                    let waits = work.off.handover.lock();
+                    let none = waits.queued == 0 && waits.left.is_none();
+                    none && measures::ARCHIVE.said() == "{\"state\":\"current\"}"
+                });
+                until("it counts its open object anew", || {
+                    measures::ARCHIVE_OPEN.now() == open_object
+                });
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let early = stage(late);
+                let opens = Arc::clone(&work.opens);
+                let (again, ended) = work.ends();
+                ended.expect("no panic ends it");
+                assert_eq!(measures::ARCHIVE_OPEN.now(), (0, 0), "it went with it");
+                world.is_whole(&again, &format!("fork {fork}, {name}"));
+                let mut reached = BTreeMap::new();
+                for (_, day, last) in INDEXES.lock().unwrap().iter().filter(|w| w.0 == public) {
+                    let before = reached.insert(day.clone(), *last).unwrap_or(-1);
+                    assert!(
+                        *last >= before,
+                        "{name}: {day} ends at {last}, after {before}"
+                    );
+                }
+                assert!(reached.values().any(|l| *l >= 420_000_000), "{reached:?}");
+                assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
+                let late = STAGED_PANICS.lock().unwrap().remove(&public);
+                (opens.load(std::sync::atomic::Ordering::SeqCst), early, late)
+            };
+            let (opens, early, late) = run("none", u64::MAX, u64::MAX);
+            assert_eq!(opens, 1);
+            let early = u64::MAX - early.expect("no panic");
+            let late = u64::MAX - late.expect("no panic");
+            println!("fork {fork}: {early} places before it has every part, {late} after");
+            assert!(early > 20 && late > 8, "places: {early}, {late}");
+            // How many parts come in one batch from the log varies, and with it a few of the first count's places: its
+            // last quarter is left out.
+            for k in 0..3 {
+                let at = k * (early * 3 / 4) / 2;
+                let (opens, left, _) = run(&format!("early-{at}"), at, u64::MAX);
+                assert_eq!((opens, left), (2, None), "a panic at {at} of {early}");
+            }
+            for k in 0..2 {
+                let at = k * (late * 3 / 4);
+                let (opens, _, left) = run(&format!("late-{at}"), u64::MAX, at);
+                assert_eq!((opens, left), (2, None), "a panic at {at} of {late}");
+            }
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: a world that starts with its store away and lives on meanwhile loses nothing. The real compactor looks at
+    /// its log every 2 s and cuts what every reader has passed: nothing while the archiver has closed no object. Once the
+    /// store is back it cuts only what closed objects hold, and the archive holds every part.
+    #[test]
+    fn i9833_a_start_with_the_store_away_keeps_the_whole_log_until_it_is_archived() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut world = Staged::logging("archiver-away", false, 0);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        // It takes no write: first it does not answer them (503), then it refuses them.
+        s.refuse_writes(usize::MAX, 503, "");
+        let parts = Arc::new(crate::compactor::Parts::new(0));
+        let reach = Arc::clone(&parts);
+        let closed = move |n| reach.durable.store(n, std::sync::atomic::Ordering::Relaxed);
+        let mut work = world.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+        work.off.floor = Some(crate::compactor::Archive::Parts(Arc::clone(&parts)));
+        let all = world.parts.clone();
+        let checkpoints = world.dir.join("checkpoints");
+        std::fs::create_dir_all(&checkpoints).unwrap();
+        let newest = checkpoints.join(format!("ckpt-{:020}", all.len()));
+        std::fs::write(newest, b"").unwrap();
+        let floors = crate::compactor::Floors {
+            checkpoints,
+            stream: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+            shipped: None,
+            archive: Some(crate::compactor::Archive::Parts(Arc::clone(&parts))),
+        };
+        let log = world.dir.join("log");
+        crate::compactor::spawn(log.clone(), world.log.durable_mark(), floors, 1);
+        let cut = || sim::log::compact::read_cut(&log).unwrap();
+        let mut lives = |n: usize| {
+            world.log.append(all[n].clone()).unwrap();
+            world.log.wait_durable(n as u64 + 1).unwrap();
+            work.off.take(n as u64, &all[n], false);
+        };
+        // A place in the log the compactor may cut at, after each third.
+        let look = crate::compactor::EVERY + std::time::Duration::from_millis(500);
+        let third = all.len() / 3;
+        (0..third).for_each(&mut lives);
+        std::thread::sleep(look);
+        s.refuse_writes(usize::MAX, 403, "");
+        (third..2 * third).for_each(&mut lives);
+        std::thread::sleep(look);
+        assert!(cut().is_none(), "the log is cut, and nothing is archived");
+        assert_eq!(parts.durable.load(std::sync::atomic::Ordering::Relaxed), 0);
+        until("health.json says so", || {
+            let said = measures::ARCHIVE.said();
+            said.starts_with("{\"state\":\"behind\"") && said.contains("store-error: ")
+        });
+        s.refuse_writes(0, 403, "");
+        until("its closed objects hold the first third", || {
+            parts.durable.load(std::sync::atomic::Ordering::Relaxed) > third as u64
+        });
+        // The log's writer finishes a cut after its next sync.
+        for n in 2 * third..all.len() {
+            lives(n);
+            std::thread::sleep(crate::compactor::EVERY / 25);
+        }
+        let at = cut().expect("the log is cut once it is archived");
+        let held = parts.durable.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(at.note >= third as u64 && at.note <= held, "{at:?}: {held}");
+        let (again, ended) = work.ends();
+        ended.expect("the store is back");
+        world.is_whole(&again, "after the store was away");
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #9833: a world that has run for long has a cut log. An archiver that begins anew over one takes what the log no
+    /// longer has from its closed objects, and the store holds the whole history.
+    #[test]
+    fn i9833_an_archiver_begins_anew_over_a_cut_log_and_ends_whole() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let all = Staged::new("archiver-cut", fork).parts;
+            let (half, most) = (all.len() / 2, all.len() * 3 / 4);
+            let mut world = Staged::logging("archiver-cut", fork, most);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let reach = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let durable = Arc::clone(&reach);
+            let closed = move |n| durable.store(n, std::sync::atomic::Ordering::SeqCst);
+            let mut work = world.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+            for (n, p) in all[..most].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            until("its closed objects hold the first half", || {
+                reach.load(std::sync::atomic::Ordering::SeqCst) > half as u64
+            });
+            world.cut(half as u64);
+            let public = world.dir.join("w").join("history");
+            STAGED_PANICS.lock().unwrap().insert(public, 0);
+            for (n, p) in all.iter().enumerate().skip(most) {
+                world.log.append(p.clone()).unwrap();
+                world.log.wait_durable(n as u64 + 1).unwrap();
+                work.off.take(n as u64, p, false);
+            }
+            let given_back = world.log.durable_mark().compacted();
+            assert!(matches!(given_back, Some(Ok(_))), "{given_back:?}");
+            until("it begins anew", || work.opens() == 2);
+            let opens = Arc::clone(&work.opens);
+            let (again, ended) = work.ends();
+            ended.expect("no panic ends it");
+            assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 2);
+            world.is_whole(&again, &format!("fork {fork}, over a cut log"));
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: once another process holds the world's claim, this archiver never writes again: not the call the store
+    /// refused, and not after a pause as it begins anew. It stays stopped and says so.
+    #[test]
+    fn i9833_an_archiver_whose_claim_was_taken_meanwhile_never_writes_again() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        // Refused as it writes an object, once open; refused as it opens.
+        for refused in ["/archive/obj", "/header"] {
+            let world = Staged::new("archiver-claim", false);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            s.refuse_writes(usize::MAX, 403, refused);
+            let taken = Arc::new(AtomicBool::new(false));
+            let asked = Arc::clone(&taken);
+            let ours = move || match asked.load(std::sync::atomic::Ordering::SeqCst) {
+                false => Ok(()),
+                true => Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                }),
+            };
+            let mut work = world.at_work_with(&s, "w", Box::new(ours), |_| {});
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.behind(refused);
+            taken.store(true, std::sync::atomic::Ordering::SeqCst);
+            // It ends as it asks for the claim, before the store takes a write of it again.
+            until(refused, || work.thread.is_finished());
+            let left = s.paths();
+            s.refuse_writes(0, 403, "");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(
+                s.paths(),
+                left,
+                "{refused}: nothing is written after the claim went"
+            );
+            let (_, ended) = work.ends();
+            assert_eq!(ended.expect_err("it ends").name, "claim-taken", "{refused}");
+            let said = measures::ARCHIVE.said();
+            let want = "{\"state\":\"stopped\",\"fault\":\"claim-taken: ";
+            assert!(said.starts_with(want), "{refused}: {said}");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: a world is started a second time while its first process still runs (a move, a restored copy): the second
+    /// holds the claim now. The first ends and would write its last piece; it writes nothing more into the private
+    /// archive, and the second's holds the whole history, whether it opened before the first ended or after.
+    #[test]
+    fn i9833_a_world_started_a_second_time_has_its_archive_to_itself() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for (fork, together) in [(false, true), (true, false)] {
+            let what = format!("fork {fork}, both open at once: {together}");
+            let first = Staged::new("archiver-first", fork);
+            let second = Staged::new("archiver-second", fork);
+            assert!(first.parts == second.parts, "one world");
+            let most = first.parts.len() * 3 / 4;
+            // How far the closed objects reach once the first `most` parts are taken, and what is in the open one.
+            let (closed, open) = {
+                let memory = directoryd::directory::store::Memory::default();
+                let mut a = first.open(&memory).unwrap();
+                for (n, p) in first.parts[..most].iter().enumerate() {
+                    a.push(n as u64, p.clone()).unwrap();
+                }
+                (a.durable_cursor(), a.packer.open_records())
+            };
+            assert!(closed > 0 && closed < most as u64, "{closed} of {most}");
+            assert!(open.0 > 0, "the first has a piece left to write");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let taken = Arc::new(AtomicBool::new(false));
+            let begins = |world: &Staged, ours: directoryd::backup::May| {
+                let reach = Arc::new(AtomicU64::new(0));
+                let told = Arc::clone(&reach);
+                let mut work = world.at_work_with(&s, "w", ours, move |n| told.store(n, SeqCst));
+                for (n, p) in world.parts[..most].iter().enumerate() {
+                    work.off.take(n as u64, p, false);
+                }
+                until("its closed objects reach as far", || {
+                    reach.load(SeqCst) == closed
+                });
+                // Nothing of the first is on its way any more when the claim is taken from it.
+                until("it has taken every part", || {
+                    measures::ARCHIVE_OPEN.now() == open
+                });
+                work
+            };
+            let asked = Arc::clone(&taken);
+            let ours = move || match asked.load(SeqCst) {
+                false => Ok(()),
+                true => Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                }),
+            };
+            let old = begins(&first, Box::new(ours));
+            taken.store(true, SeqCst);
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            let new = together.then(|| begins(&second, Box::new(|| Ok(()))));
+            let (_, ended) = old.ends();
+            assert_eq!(ended.expect_err("it ends").name, "claim-taken", "{what}");
+            assert_eq!(private(), held, "{what}: the first writes nothing more");
+            let mut new = new.unwrap_or_else(|| begins(&second, Box::new(|| Ok(()))));
+            for (n, p) in second.parts.iter().enumerate().skip(most) {
+                new.off.take(n as u64, p, false);
+            }
+            let (again, ended) = new.ends();
+            ended.expect("the second goes on");
+            second.is_whole(&again, &what);
+            let _ = std::fs::remove_dir_all(&first.dir);
+            let _ = std::fs::remove_dir_all(&second.dir);
+        }
+    }
+
+    /// #9833: the archive holds what another life of the world wrote after a start they share. The archiver finds it at
+    /// the first part that differs: it ends for good and `health.json` says so, nothing is added, and the compactor is
+    /// never told that those parts are archived, so the log keeps its own.
+    #[test]
+    fn i9833_an_archive_of_another_life_is_told_and_the_log_keeps_its_own() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let other = Staged::new("archiver-other", fork);
+            let own = Staged::living("archiver-own", fork, usize::MAX, 90);
+            let both = other.parts.iter().zip(&own.parts);
+            let shared = both.take_while(|(a, b)| a == b).count();
+            assert!(shared > 0 && shared < own.parts.len(), "{shared}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, "w");
+            for (n, p) in other.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let mut work = own.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            until("it ends", || work.thread.is_finished());
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!((e.name, e.detail), ("archive-source-mismatch", want));
+            let said = measures::ARCHIVE.said();
+            let want = "{\"state\":\"stopped\",\"fault\":\"archive-source-mismatch: ";
+            assert!(said.starts_with(want), "fork {fork}: {said}");
+            assert_eq!(private(), held, "fork {fork}: nothing is added");
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "fork {fork}: {reach} of {shared}");
+            let _ = std::fs::remove_dir_all(&other.dir);
+            let _ = std::fs::remove_dir_all(&own.dir);
+        }
+    }
+
+    /// #9833: an archiver that begins anew before it has compared all that its closed objects hold goes on comparing where
+    /// it was: another life's archive is told as it is without a fault, wherever the panic came.
+    #[test]
+    fn i9833_an_archiver_that_begins_anew_compares_what_it_had_not_yet() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let other = Staged::new("archiver-other-anew", true);
+        let own = Staged::living("archiver-own-anew", true, usize::MAX, 90);
+        let both = other.parts.iter().zip(&own.parts);
+        let shared = both.take_while(|(a, b)| a == b).count();
+        let archived = shared + 20;
+        assert!(shared > 0 && archived < own.parts.len(), "{shared}");
+        let mut panicked = 0;
+        for k in 0..12 {
+            let name = format!("w{k}");
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let mut work = other.at_work(&s, &name);
+            for (n, p) in other.parts[..archived].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.ends().1.expect("the other life is archived");
+            // It asks for its claim as it begins anew: only once the world has handed on all its parts.
+            let handed = Arc::new(AtomicBool::new(false));
+            let ours = {
+                let handed = Arc::clone(&handed);
+                move || {
+                    until("all is handed on", || handed.load(SeqCst));
+                    Ok(())
+                }
+            };
+            let reach = Arc::new(AtomicU64::new(0));
+            let told = Arc::clone(&reach);
+            let closed = move |n| {
+                told.fetch_max(n, SeqCst);
+            };
+            let public = own.dir.join(&name).join("history");
+            STAGED_PANICS.lock().unwrap().insert(public.clone(), k);
+            let mut work = own.at_work_with(&s, &name, Box::new(ours), closed);
+            for (n, p) in own.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            handed.store(true, SeqCst);
+            until("it ends", || work.thread.is_finished());
+            if STAGED_PANICS.lock().unwrap().remove(&public).is_none() {
+                assert_eq!(work.opens(), 2, "{name}: it began anew");
+                panicked += 1;
+            }
+            let e = work.ends().1.expect_err("it ends");
+            let want = format!("record {shared} is archived with other bytes");
+            assert_eq!(
+                (e.name, e.detail),
+                ("archive-source-mismatch", want),
+                "{name}"
+            );
+            let reach = reach.load(SeqCst);
+            assert!(reach <= shared as u64, "{name}: {reach} of {shared}");
+        }
+        assert!(panicked >= 4, "{panicked} panics before it was told");
+        let _ = std::fs::remove_dir_all(&other.dir);
+        let _ = std::fs::remove_dir_all(&own.dir);
+    }
+
+    /// #9833: a public file that is there with other bytes is written over only by the process that holds the claim.
+    #[test]
+    fn i9833_a_public_file_is_written_over_only_with_the_claim() {
+        let dir = std::env::temp_dir().join(format!("archiver-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let again = |name: &str, ours: directoryd::backup::May| {
+            Again::new(Staged::store(&s, "w"), dir.join(name), Vec::new()).claimed(ours)
+        };
+        let key = "history/everyone/counts/year/56";
+        let [one, two, three] = [1, 2, 3].map(|year| {
+            use replica::history::events::{Counts, Span};
+            Counts::new(Span::Year(year)).to_bytes().unwrap()
+        });
+        let holds = again("holds", Box::new(|| Ok(())));
+        holds.put(key, &one, When::Absent).unwrap();
+        holds.put(key, &two, When::Absent).unwrap();
+        let ours = || {
+            Err(Refusal {
+                name: worldd::backup_claim::TAKEN,
+                detail: "staged".into(),
+            })
+        };
+        let lost = again("lost", Box::new(ours));
+        let refused = lost.put(key, &three, When::Absent).unwrap_err();
+        assert_eq!(refused.name, "claim-taken");
+        let there = holds.get(key).unwrap().unwrap().bytes;
+        assert_eq!(there, two, "only the one that holds the claim");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9833: a store that does not say whose the claim is stops neither the world nor the archiver: nothing is written
+    /// into the private archive meanwhile, the same call is tried again, and once the store says so it holds everything.
+    #[test]
+    fn i9833_an_archiver_that_cannot_ask_for_its_claim_writes_nothing_and_goes_on_later() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let world = Staged::new("archiver-unasked", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let (silent, open) = (
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+            );
+            let (asked, opened) = (Arc::clone(&silent), Arc::clone(&open));
+            let ours = move || match asked.load(SeqCst) {
+                false => Ok(()),
+                true => Err(Refusal {
+                    name: "store-error",
+                    detail: "staged: no answer".into(),
+                }),
+            };
+            let told = move |_| opened.store(true, SeqCst);
+            let mut work = world.at_work_with(&s, "w", Box::new(ours), told);
+            until("it is open", || open.load(SeqCst));
+            silent.store(true, SeqCst);
+            let private = || -> Vec<String> {
+                let keys = s.paths().into_iter();
+                keys.filter(|k| k.contains("/archive/")).collect()
+            };
+            let held = private();
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.behind("staged: no answer");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(private(), held, "fork {fork}: nothing is written unasked");
+            silent.store(false, SeqCst);
+            let opens = Arc::clone(&work.opens);
+            let (again, ended) = work.ends();
+            ended.expect("it goes on");
+            assert_eq!(opens.load(SeqCst), 1, "fork {fork}: the call alone waited");
+            world.is_whole(&again, &format!("fork {fork}, unasked for a while"));
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: a history that does not fit together stays stopped, also when the archiver finds it as it begins anew
+    /// after a fault that passes: a closed object is missing, or the log starts after the closed objects end. It is not
+    /// opened again, `health.json` says why, and nothing is written past the hole.
+    #[test]
+    fn i9833_a_history_with_a_hole_stays_stopped_and_nothing_is_written_past_it() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for (fork, lost, name) in [
+            (false, "an object", "archive-missing"),
+            (true, "an object", "archive-missing"),
+            (false, "parts", "archive-gap"),
+            (true, "parts", "archive-gap"),
+        ] {
+            let what = format!("fork {fork}, {lost}");
+            let world = Staged::new("archiver-hole", fork);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let all = world.parts.len();
+            world.cut(all as u64 / 2);
+            // The archive of a run before this one: every part, or a quarter of them, where the log has the last half.
+            let before = world.history(if lost == "parts" { all / 4 } else { all });
+            s.refuse_reads(1, 403, "/archive/head");
+            let store = {
+                // Only its store, to write what the run before left there.
+                let idle = Staged::store(&s, "w");
+                for (key, bytes) in &before {
+                    idle.put(key, bytes, When::Absent).unwrap();
+                }
+                idle
+            };
+            if lost == "an object" {
+                let first = before.keys().find(|k| k.starts_with("archive/obj/"));
+                store.delete(first.expect("an object")).unwrap();
+            }
+            let held = || -> Vec<String> {
+                let keys = store.list("").unwrap().into_iter();
+                keys.filter(|k| k.starts_with("archive/")).collect()
+            };
+            let left = held();
+            let mut work = world.at_work(&s, "w");
+            work.off.parts = all as u64 / 2;
+            for (n, p) in world.parts.iter().enumerate().skip(all / 2) {
+                work.off.take(n as u64, p, false);
+            }
+            until(&what, || work.thread.is_finished());
+            assert_eq!(work.opens(), 2, "{what}: once refused, once with the hole");
+            let (_, ended) = work.ends();
+            let e = ended.expect_err("it stays stopped");
+            assert_eq!(e.name, name, "{what}: {}", e.detail);
+            let said = measures::ARCHIVE.said();
+            let want = format!("{{\"state\":\"stopped\",\"fault\":\"{name}: ");
+            assert!(said.starts_with(&want), "{what}: {said}");
+            assert_eq!(held(), left, "{what}: nothing is written past the hole");
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: the pauses grow while an archiver ends at the same place, and start again at the first one only once it has
+    /// published with the part that ended it: what it takes again before that place says nothing yet.
+    #[test]
+    fn i9833_the_pauses_start_again_only_past_the_place_where_it_ended() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut place = Place::default();
+        (0..=4).for_each(|part| place.takes(part));
+        // It ended twice as it took part 4, and began anew from part 0.
+        (place.ended, place.at) = (2, 0);
+        measures::ARCHIVE.behind("store-error: staged", 2, 0);
+        place.published();
+        (0..=3).for_each(|part| place.takes(part));
+        place.published();
+        assert_eq!(place.ended, 2, "part 4 is not passed");
+        assert!(measures::ARCHIVE.is_behind());
+        place.takes(4);
+        place.published();
+        assert_eq!(place.ended, 0);
+        assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
+    }
+
+    /// #9833: what begins anew and what stays stopped, by name; a name nobody has put here stays stopped.
+    #[test]
+    fn i9833_only_what_may_pass_begins_anew() {
+        let anew = |name| {
+            begins_anew(&Refusal {
+                name,
+                detail: String::new(),
+            })
+        };
+        for name in [
+            "store-unreachable",
+            "store-error",
+            "log-read",
+            "log-io",
+            "precondition-failed",
+            "archiver-panicked",
+        ] {
+            assert!(anew(name), "{name}");
+        }
+        for name in [
+            "archive-gap",
+            "archive-missing",
+            "archive-hash",
+            "archive-crc",
+            "archive-bad",
+            "archive-base-mismatch",
+            "archive-source-mismatch",
+            "archive-written-otherwise",
+            "archive-handover",
+            "history-export",
+            "log-cut-bad",
+            "claim-taken",
+            "a name nobody has thought of",
+        ] {
+            assert!(!anew(name), "{name}");
+        }
+    }
+
+    /// #9769: a helper that panics is told of, and one that ends as it should, or on a refusal, is not.
+    #[test]
+    fn only_a_helper_that_panics_is_told_as_broken() {
+        let (tx, rx) = channel();
+        let tell = |n: u8| {
+            let tx = tx.clone();
+            move || tx.send(n).unwrap()
+        };
+        report("a helper", tell(1), std::thread::spawn(|| Ok(())));
+        let refused = || -> Result<(), Refusal> {
+            Err(Refusal {
+                name: "planted",
+                detail: String::new(),
+            })
+        };
+        report("a helper", tell(2), std::thread::spawn(refused));
+        let broken = || -> Result<(), Refusal> { panic!("planted") };
+        report("a helper", tell(3), std::thread::spawn(broken));
+        drop(tx);
+        // Ends when each has been reported.
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [3]);
     }
 
     /// The parts left in the log are read from it a batch at a time, from its cut once it is compacted, with the bytes
@@ -7788,6 +10276,113 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #10474: what waits for a shipper that takes nothing stays in its window, the rest in the log. It is then given
+    /// every record from its claim's first on, once and in order, and is told of the end only once the world has ended
+    /// and all is given. What is left in the log before its claim's first is not read: the compactor may have dropped
+    /// it.
+    #[test]
+    fn i10474_a_shipper_behind_reads_from_the_log_what_its_window_did_not_hold() {
+        use worldd::shipping::{Next, Records as _};
+        let records = stream_records(940);
+        let window = 16 << 10;
+        for claimed in [0u64, 400, 899, 900] {
+            let dir =
+                std::env::temp_dir().join(format!("ship-window-{claimed}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("log");
+            let (mut log, _) = Log::open(FileStore::open(&path).unwrap(), EPOCH).unwrap();
+            let to_ship = Handover::gauged(window, &measures::SHIP_QUEUE);
+            let (tx, rx) = channel();
+            for r in &records[..900] {
+                log.append(r.clone()).unwrap();
+            }
+            log.wait_durable(900).unwrap();
+            for (n, r) in records[..900].iter().enumerate() {
+                to_ship.hand(&tx, n as u64, n as u64, r.clone());
+                let waits = to_ship.lock().queued_bytes;
+                assert!(waits <= window, "memory stays in the window: {waits}");
+            }
+            let queued = to_ship.lock().queued;
+            assert!(
+                queued < 30,
+                "{queued} records of 600 bytes or more in the window"
+            );
+            assert_eq!(to_ship.lock().left, Some((queued, queued)));
+            if claimed > 0 {
+                // The compactor drops what its claim already holds, before the shipper reads.
+                let mut to_cut = LogReader {
+                    path: path.clone(),
+                    at: None,
+                };
+                assert_eq!(to_cut.batch(0, claimed).unwrap().1, claimed);
+                let durable = log.durable_mark();
+                let cut = sim::log::compact::Cut {
+                    at: to_cut.at.unwrap(),
+                    note: 0,
+                };
+                let to = sim::log::compact::prepare(&path, cut, durable.at()).unwrap();
+                durable.compact(to.unwrap());
+                log.append(records[900].clone()).unwrap();
+                log.wait_durable(901).unwrap();
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while durable.compacted().is_none() {
+                    assert!(std::time::Instant::now() < end, "the compaction finishes");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            } else {
+                log.append(records[900].clone()).unwrap();
+            }
+            for r in &records[901..] {
+                log.append(r.clone()).unwrap();
+            }
+            log.wait_durable(940).unwrap();
+            let mut feed = ShipFeed {
+                rx,
+                handover: Arc::clone(&to_ship),
+                log: LogReader { path, at: None },
+                read: Default::default(),
+                from: claimed,
+                over: Default::default(),
+                fault: None,
+            };
+            let mut given = Vec::new();
+            let mut take = |feed: &mut ShipFeed| loop {
+                match feed.next(std::time::Duration::ZERO) {
+                    Next::Record(item) => given.push((item.record, item.bytes)),
+                    Next::Nothing => return false,
+                    Next::Ended => return true,
+                }
+            };
+            assert!(!take(&mut feed), "the world goes on");
+            assert_eq!(feed.fault, None);
+            {
+                let h = to_ship.lock();
+                assert_eq!((h.queued, h.queued_bytes, h.left), (0, 0, None));
+            }
+            // It has caught up: it is handed records again. The world then ends with some left in the log.
+            for n in 900..940 {
+                to_ship.hand(&tx, n, n, records[n as usize].clone());
+            }
+            {
+                let h = to_ship.lock();
+                assert!(h.queued > 0 && h.left.is_some(), "some of both");
+            }
+            drop(tx);
+            assert!(take(&mut feed), "the world has ended");
+            let want: Vec<Numbered> = (0..queued)
+                .chain(claimed.max(queued)..940)
+                .map(|n| (n, records[n as usize].clone()))
+                .collect();
+            assert!(
+                given == want,
+                "from record {claimed}: {} given",
+                given.len()
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// A part handed to an archiver that is gone is not counted as waiting.
     #[test]
     fn a_part_the_channel_refuses_is_not_counted_as_queued() {
@@ -8019,6 +10614,682 @@ mod tests {
             std::fs::read(public.join("header")).unwrap(),
             header.stored()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9795: behind a folder that does not keep up, the waiting copies keep at most so many bytes in memory: the rest wait
+    /// by name, and are read from the store at their turn. No key is lost, each copy is its newest bytes, and a key
+    /// deleted meanwhile leaves none.
+    #[test]
+    fn i9795_copies_behind_a_slow_folder_wait_in_bounded_memory() {
+        use replica::history::events::{EventIndex, events_key};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("copies-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = Under {
+            store: bucket,
+            prefix: "w/".into(),
+        };
+        let public = dir.join("history");
+        let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+        again.put("header", header.stored(), When::Absent).unwrap();
+        again.restore_public().unwrap();
+        let index = |day: i64, split: Vec<i64>| {
+            EventIndex {
+                day,
+                hour: None,
+                split,
+                rows: Vec::new(),
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        let days = 20_000..20_040;
+        let most = 3 * index(days.start, vec![1, 2]).len() as u64;
+        // The folder stands still: copies are handed and none is placed.
+        let copier = Arc::new(Copier::new(most));
+        again.copier = Some(Arc::clone(&copier));
+        for split in [vec![1], vec![1, 2]] {
+            for day in days.clone() {
+                let bytes = index(day, split.clone());
+                again
+                    .put(&events_key(day, None), &bytes, When::Absent)
+                    .unwrap();
+                let w = copier.lock();
+                assert!(w.held <= most, "{} bytes of at most {most}", w.held);
+                assert_eq!(w.order.len(), w.copy.len(), "each key once");
+            }
+        }
+        again.delete(&events_key(days.start, None)).unwrap();
+        let last = events_key(days.end - 1, None);
+        again.delete(&last).unwrap();
+        {
+            let w = copier.lock();
+            assert_eq!(w.order.len(), days.clone().count());
+            assert!(w.in_store > 30, "{} wait by name", w.in_store);
+        }
+        // It goes on: every key's copy is its newest bytes.
+        let placer = again.clone();
+        std::thread::spawn(move || placer.copies(&copier));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while again.pending.before() != Some(Default::default()) && std::time::Instant::now() < end
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(again.pending.before(), Some(Default::default()));
+        for day in days.start + 1..days.end - 1 {
+            let copy = std::fs::read(public.join(events_key(day, None))).unwrap();
+            assert_eq!(copy, index(day, vec![1, 2]), "day {day}");
+        }
+        assert!(!public.join(events_key(days.start, None)).exists());
+        assert!(!public.join(last).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: files of a large ground that the folder did not take (a full disk; here a file where their directory goes)
+    /// are copied again as the day's index is written, a few at a time, so a running world's folder has them without a
+    /// start; on the copies' thread and without one.
+    #[test]
+    fn i10197_ground_files_the_folder_did_not_take_are_copied_again() {
+        use replica::history::DayIndex;
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for own_thread in [false, true] {
+            let bucket = Shared(Arc::new(Patient::new(
+                supervisor::bucket::Bucket::parse(
+                    &format!("folder:{}", dir.join("store").display()),
+                    |_| String::new(),
+                )
+                .unwrap()
+                .into(),
+            )));
+            let under = Under {
+                store: bucket,
+                prefix: format!("w{own_thread}/"),
+            };
+            let public = dir.join(format!("history-{own_thread}"));
+            let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            if own_thread {
+                again.copier = Some(Arc::clone(&copier));
+            }
+            // The thread's work, done here as far as it goes.
+            let copies = || while again.place_first(&copier) {};
+            // The day's index as a publish writes it: a new window each time.
+            let mut index = DayIndex::default();
+            let mut publish = || {
+                let start = index.bundles.len() as i64 * 60;
+                let key = format!("bundles/00000000/{start:020}");
+                index.bundles.push((start, key, [0; 32]));
+                let bytes = index.to_bytes().unwrap();
+                again
+                    .put("bundles/00000000/index", &bytes, When::Absent)
+                    .unwrap();
+                assert!(copier.lock().order.len() <= GROUNDS_AGAIN + 1);
+                copies();
+            };
+            std::fs::create_dir_all(public.join("history")).unwrap();
+            std::fs::write(public.join("history/f"), b"in the way").unwrap();
+            let files: Vec<(String, Vec<u8>)> = (0..2 * GROUNDS_AGAIN as u8 + 3)
+                .map(|n| {
+                    let bytes = vec![n; 40];
+                    let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                    (format!("{}{}", archive::GROUNDS, to_hex(&hash)), bytes)
+                })
+                .collect();
+            for (key, bytes) in &files {
+                again.put(key, bytes, When::Absent).unwrap();
+            }
+            copies();
+            let there = || {
+                let right = |(key, bytes): &&(String, Vec<u8>)| {
+                    std::fs::read(public.join(key)).is_ok_and(|b| b == *bytes)
+                };
+                files.iter().filter(right).count()
+            };
+            publish();
+            assert_eq!(there(), 0);
+            assert_eq!(again.pending.before().unwrap().len(), files.len());
+            // The folder takes them again.
+            std::fs::remove_file(public.join("history/f")).unwrap();
+            for n in 1..=3 {
+                publish();
+                assert_eq!(there(), files.len().min(n * GROUNDS_AGAIN));
+            }
+            assert_eq!(again.pending.before(), Some(Default::default()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: the folder never holds a bundle without the ground's files that the bundle names, whenever the copies'
+    /// thread runs, whatever waits, and also at a start that copies all of them. The archiver writes the files first.
+    #[test]
+    fn i10197_the_folder_has_a_grounds_files_before_the_bundle_that_names_them() {
+        use replica::history::{Bundle, DayIndex, WINDOW_LEAST};
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        // How many copies the thread places after a file is written, after its bundle is and after the index is.
+        for (case, (after_file, after_bundle, after_index)) in [
+            (0, 0, 0),
+            (0, 0, 1),
+            (0, 1, 0),
+            (1, 0, 0),
+            (1, 1, 0),
+            (0, 1, 2),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let under = || Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let opened = |copier: &Arc<Copier>| {
+                let mut again = Again::new(under(), public.clone(), header.stored().to_vec());
+                again.copier = Some(Arc::clone(copier));
+                again
+            };
+            // The ground's file of each bundle, by the bundle's key.
+            let mut file_of = std::collections::BTreeMap::new();
+            let steps = |again: &Again,
+                         copier: &Copier,
+                         file_of: &std::collections::BTreeMap<String, String>,
+                         n: usize| {
+                for _ in 0..n {
+                    if !again.place_first(copier) {
+                        break;
+                    }
+                    for key in again.exported_bundles() {
+                        let there = public.join(&file_of[&key]).is_file();
+                        assert!(there, "case {case}: {key} is there, and not its ground");
+                    }
+                }
+            };
+            let copier = Arc::new(Copier::new(1 << 20));
+            let again = opened(&copier);
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let mut index = DayIndex::default();
+            // Six publishes a window, each a new copy of it that names a file of its own.
+            for publish in 0..24i64 {
+                let start = publish / 6 * WINDOW_LEAST * 2;
+                let bytes = format!("a ground's file {publish}").into_bytes();
+                let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                let file = format!("{}{}", archive::GROUNDS, to_hex(&hash));
+                let state =
+                    Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+                let bundle = Bundle::new(
+                    header.hash().to_bytes(),
+                    start,
+                    WINDOW_LEAST + publish,
+                    state,
+                    Value::Map(Default::default()),
+                )
+                .unwrap();
+                let key = format!("bundles/00000000/{start:020}-{}", to_hex(&bundle.hash()));
+                file_of.insert(key.clone(), file.clone());
+                again.put(&file, &bytes, When::Absent).unwrap();
+                steps(&again, &copier, &file_of, after_file);
+                again
+                    .put(&key, &archive::bundle_stored(&bundle), When::Absent)
+                    .unwrap();
+                steps(&again, &copier, &file_of, after_bundle);
+                index.bundles.retain(|(s, _, _)| *s != start);
+                index.bundles.push((start, key, bundle.hash()));
+                let bytes = index.to_bytes().unwrap();
+                again
+                    .put("bundles/00000000/index", &bytes, When::Absent)
+                    .unwrap();
+                steps(&again, &copier, &file_of, after_index);
+            }
+            steps(&again, &copier, &file_of, usize::MAX);
+            assert_eq!(again.pending.before(), Some(Default::default()));
+            drop(again);
+            // A start with an empty folder copies the bundles that the index names, each after its ground.
+            std::fs::remove_dir_all(&public).unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            let start = opened(&copier);
+            start.restore_public().unwrap();
+            steps(&start, &copier, &file_of, usize::MAX);
+            let named: Vec<String> = index.bundles.into_iter().map(|(_, key, _)| key).collect();
+            assert_eq!(named.len(), 4);
+            let mut there = start.exported_bundles();
+            there.sort();
+            assert_eq!(there, named);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: files of a large ground copied again never hold a day's index back for long, behind a folder so slow that it
+    /// takes only half of them between two publishes; and those that the folder never takes keep none of the others out.
+    #[test]
+    fn i10197_ground_files_copied_again_hold_back_neither_the_index_nor_each_other() {
+        use replica::history::DayIndex;
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("grounds-slow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        // As many files that never go in as are copied again at a time, and before the others; or none.
+        for (case, never) in [0, GROUNDS_AGAIN].into_iter().enumerate() {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let mut again = Again::new(under, public.clone(), header.stored().to_vec());
+            again.put("header", header.stored(), When::Absent).unwrap();
+            again.restore_public().unwrap();
+            let copier = Arc::new(Copier::new(1 << 20));
+            again.copier = Some(Arc::clone(&copier));
+            std::fs::create_dir_all(public.join("history")).unwrap();
+            std::fs::write(public.join("history/f"), b"in the way").unwrap();
+            let files: Vec<String> = (0..(never + 4 * GROUNDS_AGAIN) as u8)
+                .map(|n| {
+                    let bytes = [n; 40];
+                    let hash = Hash::of(Purpose::Sheet, &bytes).to_bytes();
+                    let key = format!("{}{}", archive::GROUNDS, to_hex(&hash));
+                    again.put(&key, &bytes, When::Absent).unwrap();
+                    key
+                })
+                .collect();
+            while again.place_first(&copier) {}
+            // The folder takes files again, but for those whose place a directory has.
+            std::fs::remove_file(public.join("history/f")).unwrap();
+            let (stuck, others) = files.split_at(never);
+            for key in stuck {
+                std::fs::create_dir_all(public.join(key)).unwrap();
+            }
+            let index_key = "bundles/00000000/index";
+            let mut index = DayIndex::default();
+            let mut last = 0;
+            for publish in 1..=20 {
+                let start = publish as i64 * 60;
+                let key = format!("bundles/00000000/{start:020}");
+                index.bundles.push((start, key, [0; 32]));
+                let bytes = index.to_bytes().unwrap();
+                again.put(index_key, &bytes, When::Absent).unwrap();
+                for _ in 0..GROUNDS_AGAIN / 2 {
+                    again.place_first(&copier);
+                }
+                if let Ok(there) = std::fs::read(public.join(index_key)) {
+                    last = DayIndex::read(&there).unwrap().bundles.len();
+                }
+                assert!(
+                    publish - last < 3,
+                    "case {case}: after {publish} publishes the folder's index is that of the {last}th"
+                );
+            }
+            assert!(
+                others.iter().all(|k| public.join(k).is_file()),
+                "case {case}"
+            );
+            while again.place_first(&copier) {}
+            let left: Vec<String> = again.pending.before().unwrap().into_iter().collect();
+            let mut never = stuck.to_vec();
+            never.sort();
+            assert_eq!(left, never, "case {case}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10197: a file of a large ground that is damaged in the store does not end a world's start: it is not placed, all
+    /// the others are, and it is not tried again while the world runs.
+    #[test]
+    fn i10197_a_damaged_ground_file_does_not_end_a_start() {
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("ground-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = Under {
+            store: bucket,
+            prefix: "w/".into(),
+        };
+        let named = |bytes: &[u8]| {
+            let hash = Hash::of(Purpose::Sheet, bytes).to_bytes();
+            format!("{}{}", archive::GROUNDS, to_hex(&hash))
+        };
+        let (good, damaged) = (named(b"good"), named(b"as it was"));
+        under.put("header", header.stored(), When::Absent).unwrap();
+        under.put(&good, b"good", When::Absent).unwrap();
+        under.put(&damaged, b"damaged", When::Absent).unwrap();
+        let public = dir.join("history");
+        for _ in 0..2 {
+            let start = Again::new(under.clone(), public.clone(), header.stored().to_vec());
+            start.restore_public().unwrap();
+            assert_eq!(std::fs::read(public.join(&good)).unwrap(), b"good");
+            assert!(!public.join(&damaged).exists());
+            assert!(start.pending.grounds_again().is_empty());
+            assert_eq!(
+                std::fs::read(public.join("header")).unwrap(),
+                header.stored()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #10378: a ground's file that a start finds damaged in the store is written again by the remake that follows it, and
+    /// the folder has it then. One that is whole at the second read stays, a world whose claim another process holds deletes
+    /// nothing, and a store that does not delete it holds back no start.
+    #[test]
+    fn i10378_a_damaged_ground_file_is_written_again() {
+        use replica::ids::{Hash, Purpose};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("ground-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let hash = Hash::of(Purpose::Sheet, b"as it was");
+        let key = format!("{}{}", archive::GROUNDS, to_hex(&hash.to_bytes()));
+        // A store with the damaged file, and a start of the world over it that holds its claim as `ours` says.
+        let world = |name: &str, ours: directoryd::backup::May| {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("{name}/"),
+            };
+            under.put("header", header.stored(), When::Absent).unwrap();
+            under.put(&key, b"damaged", When::Absent).unwrap();
+            let start = Again::new(under.clone(), dir.join(name), header.stored().to_vec());
+            (under, start.claimed(ours))
+        };
+        let kept = |under: &Under<Bucket>| under.get(&key).unwrap().map(|o| o.bytes);
+
+        let (under, start) = world("damaged", Box::new(|| Ok(())));
+        start.restore_public().unwrap();
+        assert_eq!(kept(&under), None, "no damaged file is left");
+        let mut shelf = archive::Shelf::new(start.clone(), "");
+        let files = vec![(hash, b"as it was".to_vec())];
+        shelf
+            .take_files((files, [hash].into_iter().collect()), 0, 1)
+            .unwrap();
+        assert!(shelf.admits(0).unwrap(), "a minute that names it is kept");
+        assert_eq!(kept(&under).as_deref(), Some(&b"as it was"[..]));
+        let placed = || std::fs::read(dir.join("damaged").join(&key)).unwrap();
+        assert_eq!(placed(), b"as it was");
+        assert_eq!(start.pending.before(), Some(Default::default()));
+        Again::new(under, dir.join("damaged"), header.stored().to_vec())
+            .restore_public()
+            .unwrap();
+        assert_eq!(placed(), b"as it was");
+
+        // The first read was at fault: the store has the file whole at the second one, and it is the answer.
+        let (under, start) = world("misread", Box::new(|| panic!("no claim is asked for")));
+        let old = under.get(&key).unwrap().unwrap();
+        under.put(&key, b"as it was", When::Is(&old.etag)).unwrap();
+        let read = start.ground_read_again(&key).unwrap().expect("whole");
+        assert_eq!(read.bytes, b"as it was");
+        assert_eq!(kept(&under).as_deref(), Some(&b"as it was"[..]));
+
+        let (under, start) = world(
+            "taken",
+            Box::new(|| {
+                Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                })
+            }),
+        );
+        assert_eq!(start.restore_public().unwrap_err().name, "claim-taken");
+        assert_eq!(kept(&under).as_deref(), Some(&b"damaged"[..]));
+
+        // A store that answers, and does not delete: the file stays, what is after it is copied, and the line says so.
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let under = Staged::store(&s, "keeps");
+        under.put("header", header.stored(), When::Absent).unwrap();
+        under.put(&key, b"damaged", When::Absent).unwrap();
+        s.refuse_deletes(usize::MAX, 403, archive::GROUNDS);
+        let public = dir.join("keeps");
+        let start = Again::new(under.clone(), public.clone(), header.stored().to_vec());
+        start.restore_public().unwrap();
+        assert_eq!(kept(&under).as_deref(), Some(&b"damaged"[..]));
+        assert_eq!(
+            std::fs::read(public.join("header")).unwrap(),
+            header.stored()
+        );
+        let said = start.ground_read_again(&key).unwrap().unwrap_err();
+        assert!(said.contains("could not be removed"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9795: the folder's day index never names a bundle that is not there, whenever the copies' thread runs and
+    /// wherever the archiver stops for a store that does not answer. An open window's older bundles no longer wait once
+    /// the index names the newest, and at the end the folder holds the newest index and nothing is pending.
+    #[test]
+    fn i9795_the_folders_index_names_only_bundles_that_are_there() {
+        use replica::history::DayIndex;
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("copies-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let index_key = "bundles/00000000/index";
+        // How many copies the thread places after a bundle is handed, and after the index is; and whether it stands still
+        // for ten publishes on the way.
+        for (case, (after_bundle, after_index, still)) in [
+            (0, 0, true),
+            (0, 1, false),
+            (1, 0, false),
+            (1, 1, false),
+            (2, 1, false),
+            (1, 2, false),
+            (1, 1, true),
+            (9, 0, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let under = Under {
+                store: bucket.clone(),
+                prefix: format!("w{case}/"),
+            };
+            let public = dir.join(format!("history-{case}"));
+            let again = Again::new(under, public.clone(), header.stored().to_vec());
+            let copier = Copier::new(1 << 20);
+            let file = || std::fs::read(public.join(index_key)).ok();
+            let steps = |n: usize| {
+                for _ in 0..n {
+                    let placed = again.place_first(&copier);
+                    let bundles =
+                        file().map_or(Vec::new(), |b| DayIndex::read(&b).unwrap().bundles);
+                    for (_, key, _) in bundles {
+                        let there = public.join(&key).is_file();
+                        assert!(there, "case {case}: the index names {key}, not there");
+                    }
+                    if !placed {
+                        break;
+                    }
+                }
+            };
+            let hand = |key: &str, bytes: &[u8]| {
+                copier.hand(key, again.pending.begin(key), Some(bytes), &again.pending);
+            };
+            let mut index = DayIndex::default();
+            for publish in 0..60i64 {
+                // Six publishes a window; the last is its close, under its plain key.
+                let start = publish / 6 * 60;
+                let key = if publish % 6 == 5 {
+                    format!("bundles/00000000/{start:020}")
+                } else {
+                    format!("bundles/00000000/{start:020}-{publish:064x}")
+                };
+                hand(&key, format!("bundle {publish}").as_bytes());
+                index.bundles.retain(|(s, _, _)| *s != start);
+                index.bundles.push((start, key, [0; 32]));
+                let stands = still && (20..30).contains(&publish);
+                if !stands {
+                    steps(after_bundle);
+                }
+                // A store that stops answering here leaves the thread to place all that waits, with no newer index.
+                if publish == 40 {
+                    steps(usize::MAX);
+                }
+                hand(index_key, &index.to_bytes().unwrap());
+                let hashed = {
+                    let w = copier.lock();
+                    assert_eq!(w.order.len(), w.copy.len(), "each key once");
+                    w.order.iter().filter(|k| k.contains('-')).count()
+                };
+                assert!(hashed <= 1, "case {case}: {hashed} open bundles wait");
+                if !stands {
+                    steps(after_index);
+                }
+            }
+            steps(usize::MAX);
+            assert_eq!(file().unwrap(), index.to_bytes().unwrap(), "case {case}");
+            assert!(again.pending.lock().failed.is_empty(), "case {case}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9795: an index drops a waiting bundle only for a newer one of its start that waits too. A remake writes its
+    /// bundles before any index names them, and an empty index of the next day, or one of the same day with its old
+    /// rows, may come between: they still wait, and stand before the index once it names them. A removal is never
+    /// dropped, and an index waits with its bytes however little room.
+    #[test]
+    fn i9795_an_index_drops_a_bundle_only_for_a_newer_one_that_waits() {
+        use replica::history::DayIndex;
+        let dir = std::env::temp_dir().join(format!("copies-ahead-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pending = Pending::open(dir.join("pending"));
+        let copier = Copier::new(0);
+        let hand = |key: &str, bytes: Option<&[u8]>| {
+            copier.hand(key, pending.begin(key), bytes, &pending);
+        };
+        let index = |rows: &[(i64, &str)]| {
+            DayIndex {
+                day: 2,
+                bundles: rows
+                    .iter()
+                    .map(|(start, key)| (*start, (*key).to_owned(), [0; 32]))
+                    .collect(),
+                thinned: None,
+            }
+            .to_bytes()
+            .unwrap()
+        };
+        let order = || copier.lock().order.iter().cloned().collect::<Vec<_>>();
+        hand("bundles/2/200-a", Some(b"made"));
+        hand("bundles/2/200-gone", None);
+        hand(
+            "bundles/2/index",
+            Some(&index(&[(200, "bundles/2/200-old")])),
+        );
+        hand("bundles/2/index", Some(&index(&[])));
+        assert_eq!(
+            order(),
+            ["bundles/2/200-a", "bundles/2/200-gone", "bundles/2/index"]
+        );
+        hand("bundles/2/260-b", Some(b"made"));
+        hand(
+            "bundles/2/index",
+            Some(&index(&[
+                (200, "bundles/2/200-a"),
+                (260, "bundles/2/260-b"),
+            ])),
+        );
+        let waiting = [
+            "bundles/2/200-a",
+            "bundles/2/200-gone",
+            "bundles/2/260-b",
+            "bundles/2/index",
+        ];
+        assert_eq!(order(), waiting);
+        let named = std::collections::BTreeSet::from(waiting.map(str::to_owned));
+        assert_eq!(pending.lock().failed.clone(), named, "all still pending");
+        assert_eq!(copier.lock().in_store, 2, "the index keeps its bytes");
+        // Its start under a newer key: the older bundle goes, the removal stays.
+        hand("bundles/2/200-c", Some(b"made"));
+        hand(
+            "bundles/2/index",
+            Some(&index(&[
+                (200, "bundles/2/200-c"),
+                (260, "bundles/2/260-b"),
+            ])),
+        );
+        assert_eq!(
+            order(),
+            [
+                "bundles/2/200-gone",
+                "bundles/2/260-b",
+                "bundles/2/200-c",
+                "bundles/2/index"
+            ]
+        );
+        // An index with the row from before, while the older one waits as well: the newer stays.
+        hand("bundles/2/200-d", Some(b"made"));
+        hand(
+            "bundles/2/index",
+            Some(&index(&[
+                (200, "bundles/2/200-c"),
+                (260, "bundles/2/260-b"),
+            ])),
+        );
+        assert!(order().contains(&"bundles/2/200-d".to_owned()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -8401,6 +11672,166 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A minute in the store that holds more than one may, as an older build wrote it: a start passes over it, says so
+    /// once and counts it, and copies everything else, in a new folder too. A damaged minute still ends the start, also a
+    /// too large one that is cut or changed.
+    #[test]
+    fn a_start_passes_over_a_minute_too_large_and_not_over_a_damaged_one() {
+        use replica::history::events::{EventIndex, events_key};
+        use replica::history::{Bundle, WINDOW_LEAST};
+        let header =
+            Header::read(&fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("start-too-large-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = || Under {
+            store: store.clone(),
+            prefix: "h/w/".into(),
+        };
+        let start = |folder: &str| {
+            let to = dir.join(folder);
+            Again::new(under(), to, header.stored().to_vec()).restore_public()
+        };
+        let index = EventIndex {
+            day: 20781,
+            hour: None,
+            split: Vec::new(),
+            rows: Vec::new(),
+        };
+        let (last, index) = (events_key(20781, None), index.to_bytes().unwrap());
+        under().put(&last, &index, When::Absent).unwrap();
+        // The keys of a minute from `at` that holds `bytes`, under its start and its hash, and as it is stored.
+        let minute = |at: i64, bytes: usize| {
+            let nothing = Value::Map([(1, Value::Array(vec![])), (2, Value::Array(vec![]))].into());
+            let view = Value::Map([(8, Value::Array(vec![Value::Bytes(vec![7; bytes])]))].into());
+            let made = Bundle::new(header.hash().to_bytes(), at, WINDOW_LEAST, nothing, view);
+            let made = made.unwrap();
+            let plain = format!("bundles/00000000/{at:020}");
+            let hashed = format!("{plain}-{}", to_hex(&made.hash()));
+            (plain, hashed, archive::bundle_stored(&made))
+        };
+        let (plain, large, stored) = minute(59_900_000, 160 << 20);
+        let (_, beside, other) = minute(119_900_000, 100);
+        under().put(&large, &stored, When::Absent).unwrap();
+        under().put(&beside, &other, When::Absent).unwrap();
+        let before = measures::HISTORY_EXPORT.count();
+        for folder in ["history", "history", "a new folder"] {
+            start(folder).unwrap();
+            let public = dir.join(folder);
+            assert!(!public.join(&large).exists());
+            assert_eq!(std::fs::read(public.join(&last)).unwrap(), index);
+            assert_eq!(std::fs::read(public.join(&beside)).unwrap(), other);
+        }
+        assert!(measures::HISTORY_EXPORT.count() >= before + 3);
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&plain, "again"),
+            "one line for the minute"
+        );
+        // Cut, or with a bit changed, past what one may hold and before it; and an ordinary minute cut.
+        let changed = |at: usize| {
+            let mut bad = stored.clone();
+            bad[at] ^= 0x10;
+            bad
+        };
+        let end = stored.len();
+        for bad in [
+            stored[..end - 1].to_vec(),
+            stored[..end / 2].to_vec(),
+            changed(end - end / 20),
+            changed(end / 2),
+        ] {
+            let now = under().get(&large).unwrap().unwrap().etag;
+            under().put(&large, &bad, When::Is(&now)).unwrap();
+            assert_eq!(start("history").unwrap_err().name, "history-inflate");
+        }
+        under().delete(&large).unwrap();
+        let now = under().get(&beside).unwrap().unwrap().etag;
+        let cut = &other[..other.len() - 1];
+        under().put(&beside, cut, When::Is(&now)).unwrap();
+        assert_eq!(start("another folder").unwrap_err().name, "history-inflate");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A running world whose minute grows too large says so and saves on: the archiver takes every part, and the
+    /// minutes after it are there; after a start over again too, which finds nothing it would end at.
+    #[test]
+    fn a_minute_too_large_ends_no_archiver() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut world = Staged::new("archiver-too-large", false);
+        let last = replica::effects::Part::read(world.parts.last().unwrap()).unwrap();
+        let last = last.effects.last().unwrap().envelope;
+        let (minute, began) = (60_000_000, 20 * 60_000_000);
+        assert!(last.at < began);
+        let mut at = vec![began];
+        at.extend((1..=6).map(|s| began + s * 1_000_000));
+        at.extend([began + minute, began + 2 * minute]);
+        for (i, at) in at.into_iter().enumerate() {
+            let bytes = if (1..=6).contains(&i) { 26 << 20 } else { 1 };
+            let mut envelope = last;
+            envelope.sequence += 1 + i as u64;
+            envelope.at = at;
+            envelope.node = world.root;
+            let effect = replica::effects::Effect {
+                envelope,
+                body: replica::effects::Body::Changes(vec![replica::effects::ChangeRec {
+                    change: replica::effects::Change::Set {
+                        node: world.root,
+                        field: 77,
+                        to: Value::Bytes(vec![i as u8; bytes]),
+                        by: None,
+                    },
+                    rest: Default::default(),
+                }]),
+                events: None,
+                rest: Default::default(),
+            };
+            let part = Value::Map(
+                [
+                    (1, Value::Bytes(world.header.hash().to_bytes())),
+                    (2, Value::Array(vec![effect.to_value()])),
+                ]
+                .into(),
+            );
+            let part = encode(&part).unwrap();
+            world.log.append(part.clone()).unwrap();
+            world.parts.push(part);
+        }
+        world.log.wait_durable(world.parts.len() as u64).unwrap();
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let before = measures::HISTORY_EXPORT.count();
+        for run in 1..=2 {
+            let mut work = world.at_work(&s, "w");
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            let (again, ended) = work.ends();
+            ended.expect("no minute ends it");
+            let ix = again.get("bundles/00000000/index").unwrap().unwrap();
+            let ix = replica::history::DayIndex::read(&ix.bytes).unwrap();
+            let rows: Vec<i64> = ix.bundles.iter().map(|(s, _, _)| *s).collect();
+            assert!(!rows.contains(&began), "run {run}: {rows:?}");
+            assert!(rows.ends_with(&[began + minute, began + 2 * minute]));
+            for (_, key, _) in &ix.bundles {
+                assert!(again.public.join(key).exists(), "run {run}: {key}");
+            }
+            assert!(measures::HISTORY_EXPORT.count() >= before + run);
+        }
+        let left_out = format!("bundles/00000000/{began:020}");
+        assert!(
+            !measures::HISTORY_EXPORT.fault(&left_out, "again"),
+            "said, and by its name"
+        );
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
     #[test]
     fn w3c_public_history_mirror_is_strict_immutable_and_symlink_safe() {
         use directoryd::directory::store::Store;
@@ -8465,6 +11896,7 @@ mod tests {
         let index = DayIndex {
             day: 0,
             bundles: vec![(bundle.start, key.clone(), bundle.hash())],
+            thinned: None,
         };
         adapter
             .put(
@@ -10699,6 +14131,8 @@ mod header_tests {
 /// bodies at a job's tick however long the tick takes, so a run fed the same inputs writes the same log.
 #[cfg(test)]
 mod s10c_lockstep {
+    mod paces_tests;
+
     use super::*;
     use replica::edit::wire::{VERB, parameters};
     use replica::edit::{Op, Ref, Spot};
@@ -10979,8 +14413,13 @@ mod s10c_lockstep {
                     sequence: planned,
                 }
                 .to_value(),
-                // Lockstep world time starts at 0: an expiry far ahead, the same in every run.
-                expiry: i64::MAX,
+                // Lockstep world time starts at 0: an expiry far ahead, the same in every run. A standing order has to
+                // end within the hour: ten minutes from now.
+                expiry: if replica::intents::ORDERS.contains(&verb) {
+                    (self.tick + self.ahead) * 50_000 + 600_000_000
+                } else {
+                    i64::MAX
+                },
                 resources: Vec::new(),
                 fallbacks: Vec::new(),
                 replaces: None,

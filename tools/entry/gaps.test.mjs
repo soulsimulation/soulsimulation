@@ -25,7 +25,9 @@ test('a need on the place: a field of the place at the end of a link from "place
   clean(c);
   assert.deepEqual(c.forms.collect.needs[3], {need: 'state', link: 'place', field: 'rain', at_least: 101, says: 'no_rain'});
   assert.deepEqual(c.links.place, {n: 1, from: 'place', most: 1, audience: {rule: 'everyone'}});
-  const thing = collector(); thing.links.place.from = 'thing'; refused(thing, `${NEEDS}.3.link`, 'from "place"');
+  const body = collector(); body.links.place.from = 'body'; refused(body, `${NEEDS}.3.link`, 'from "place" or "thing"');
+  // #9211: or the thing this one is tied to
+  const thing = collector(); thing.links.place.from = 'thing'; clean(thing);
   const many = collector(); many.links.place.most = 2; refused(many, `${NEEDS}.3.link`, 'most 1');
   const none = collector(); none.forms.collect.needs[3].link = 'roof'; refused(none, `${NEEDS}.3.link`, 'link type');
   const float = collector(); float.forms.collect.needs[3].at_least = 100.5; refused(float, `${NEEDS}.3.at_least`, 'whole number');

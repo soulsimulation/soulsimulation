@@ -293,6 +293,7 @@ impl World {
             speed: 1_200_000,
             t0: 0,
             within: 60 * M,
+            going: Default::default(),
         };
         // One solid `[cx, cz, hx, hz, yaw, y0, y1, tag, abs]` mm: the hull.
         let hull = [0, 0, 1750, 600, 0, 0, 400, 0, 0].map(Cbor::Uint).to_vec();

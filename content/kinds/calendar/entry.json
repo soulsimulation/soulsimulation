@@ -51,6 +51,19 @@
         { "change": "unlink", "link": "poster", "from": "actor", "event": "entry_taken_down" },
         { "change": "set", "field": "words", "to": null, "event": "words_cleared" }
       ]
+    },
+    "put_back": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "board": { "type": "thing", "select": { "of": "things", "kind": ["eden:notice_board", "eden:pin_board"], "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [
+        { "need": "state", "field": "words", "is": null, "says": "written_on" },
+        { "need": "unlinked", "link": "place", "says": "stays_here" },
+        { "need": "unlinked", "link": "part_of", "says": "stays_here" },
+        { "need": "held_by_actor" }
+      ],
+      "steps": [{ "step": "walk_to", "point": { "arg": "board" } }, { "step": "wait", "us": 2000000 }],
+      "effects": [{ "change": "remove", "what": "this", "event": "notice_put_back" }]
     }
   },
   "points": { "grip": { "role": "grip", "at_mm": [0, 1104, 0] } },
@@ -86,6 +99,8 @@
     "event": "event",
     "notice": "notice",
     "not_your_notice": "Only whoever posted this notice takes it down.",
+    "written_on": "It has words on it. Whoever posted it takes it down first; blank, it goes back on a board.",
+    "stays_here": "The creator of the world has tied this notice to something: it is not put back.",
     "tied_notice": "This notice is tied to a thing by its creator: its time is theirs to set."
   },
   "card": { "text": "card", "category": "calendar", "synonyms": ["event", "notice"], "name": "notice" }

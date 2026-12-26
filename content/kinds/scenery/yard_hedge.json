@@ -1,0 +1,16 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:yard_hedge",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A shaggy hedge of dusty bushes, as high as a man, along the edge of a yard.",
+    "plant": "plant",
+    "hedge": "hedge",
+    "bushes": "bushes",
+    "shrubs": "shrubs",
+    "hedgerow": "hedgerow"
+  },
+  "card": { "text": "card", "category": "plant", "synonyms": ["hedge", "bushes", "shrubs", "hedgerow"] }
+}

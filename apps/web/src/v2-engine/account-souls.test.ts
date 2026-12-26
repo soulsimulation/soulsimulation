@@ -34,7 +34,7 @@ test('the card retires the person\'s Soul through the directory, by its grant, c
   const call = async (path: string, body: Record<string, unknown>) => { sent.push([path, body]);
     return path === '/v1/account/souls' ? { status: 200, body: { souls: [{ soul: other, world: 'eden' }, { soul: grant, world: 'eden', retire_asked: true }] } } : retired; };
   assert.equal(await retireByDirectory(id(grant), call, id), true);
-  assert.deepEqual(sent, [['/v1/account/souls', {}], ['/v1/account/souls/retire', { soul: grant, confirm: true }]]);
+  assert.deepEqual(sent, [['/v1/account/souls', { pictures: false }], ['/v1/account/souls/retire', { soul: grant, confirm: true }]]);
   // Not on the person's list: nothing is retired.
   sent.length = 0;
   assert.equal(await retireByDirectory('s_nobody', call, id), false);
@@ -69,7 +69,7 @@ test('the card\'s Disconnect and Keep go to the directory too, by its grant (0.1
   assert.equal(await byDirectory('revoke', id(grant), call, id), true);
   // Keep: the agent's ask is cleared, so its `retire wait` hears the owner kept it.
   assert.equal(await byDirectory('keep', id(grant), call, id), true);
-  assert.deepEqual(sent, [['/v1/account/souls', {}], ['/v1/account/souls/revoke', { soul: grant }], ['/v1/account/souls', {}], ['/v1/account/souls/keep', { soul: grant }]]);
+  assert.deepEqual(sent, [['/v1/account/souls', { pictures: false }], ['/v1/account/souls/revoke', { soul: grant }], ['/v1/account/souls', { pictures: false }], ['/v1/account/souls/keep', { soul: grant }]]);
   assert.equal(await byDirectory('keep', 's_nobody', call, id), false, 'not the person\'s: nothing sent');
   assert.equal(sent.at(-1)![0], '/v1/account/souls');
 });

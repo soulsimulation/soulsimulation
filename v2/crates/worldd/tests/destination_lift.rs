@@ -175,6 +175,7 @@ fn tree_rules() -> TreeRules {
         fields: Default::default(),
     };
     let mut rules = TreeRules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (
                 fullname(PLACE),

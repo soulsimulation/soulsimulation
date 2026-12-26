@@ -66,7 +66,7 @@ async function memoryDrill() {
   };
   const log = (name, line) => writeFileSync(join(M.root, 'health', `${name}.log`), `${Date.now()} ${line}\n`, { flag: 'a' });
   const killed = world(M.root, '00c1-01-0', M.alarms), restarts = world(M.root, '00c2-01-0', M.alarms), calm = world(M.root, '00c3-01-0', M.alarms);
-  writeFileSync(join(M.root, 'routes.json'), JSON.stringify({ schema: 'souls/world-routes/1', worlds: { 'drill-eden': { stream: '/s/w/00c1-01-0/views/x/' } } }));
+  writeFileSync(join(M.root, 'routes.json'), JSON.stringify({ schema: 'souls/world-routes/1', worlds: { 'drill-eden': { gateway: 'http://127.0.0.1:1', stream: '/s/w/00c1-01-0/views/x/' } } }));
   const start = (w, name) => { log(name, 'start'); w.start(); log(name, 'ready'); };
   slice(0.5 * cap);
   start(killed, '00c1-01-0'); start(restarts, '00c2-01-0'); start(calm, '00c3-01-0');

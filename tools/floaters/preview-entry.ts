@@ -7,6 +7,8 @@
 //   ?tick=N       sampled tick (bob/tilt/yaw are pure functions of it)
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { FloaterView, KinScenery } from '../../mars/viewer/app/engine-view/floaters.ts';
 import { FLOATER_MODELS } from '../../mars/viewer/engine/bodies/models.ts';
 import type { SampledEntity } from '../../mars/viewer/engine/take/replay.ts';
@@ -34,7 +36,8 @@ scene.add(ground);
 scene.add(new THREE.GridHelper(60, 60, 0x553f2f, 0x6d533f));
 
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 200);
-const opts = { baseUrl: '/worlds/littlemartians/characters/', dracoDecoderPath: '/tools/floaters/node_modules/three/examples/jsm/libs/draco/gltf/' };
+const loader = new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath('/tools/floaters/node_modules/three/examples/jsm/libs/draco/gltf/'));
+const opts = { baseUrl: '/worlds/littlemartians/characters/', loader };
 const view = new FloaterView(scene, opts);
 const frame: Record<string, SampledEntity> = {};
 const chars = FLOATER_MODELS.filter((m) => m.group === 'floater');
@@ -52,9 +55,7 @@ if (mode === 'axes') {
   // six raw views of one model (no facing offset): +X −X +Y(top) −Y(bottom) +Z −Z, labelled in the shot name
   const id = q.get('model') ?? 'verdelis';
   const m = FLOATER_MODELS.find((x) => x.id === id)!;
-  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
-  const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
-  const g = await new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath(opts.dracoDecoderPath)).loadAsync(opts.baseUrl + m.file);
+  const g = await loader.loadAsync(opts.baseUrl + m.file);
   const box = new THREE.Box3().setFromObject(g.scene);
   const c = box.getCenter(new THREE.Vector3());
   const s = 1 / Math.max(...box.getSize(new THREE.Vector3()).toArray());

@@ -2,9 +2,9 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
-import { worldIdOf } from './registry.mjs';
+import { worldIdOf, writeWhole } from './registry.mjs';
 import { scriptJson } from './page-meta.mjs';
-import { dialOf, machinesOrProblem } from './world-machines.mjs';
+import { dialOf, keptRoutes, machinesOrProblem } from './world-machines.mjs';
 
 // #6341: the client files a world serves are the ones its release's soul-client.json lists (`files[].name`), beside one
 // fixed address, /v1/config (a world's /llms.txt is the launcher's own page about the world, #8156). No list of names is kept here; a file's type comes from
@@ -247,12 +247,21 @@ const bodyType = (name) => ({ json: 'application/json', glb: 'model/gltf-binary'
  *  for that world's own binding. Given `binding`, that binding; otherwise the binding file (`SOULS_CUTOVER_BINDING`, else
  *  /etc/souls/cutover-binding.json), read again when it changes (looked at once a second), so the switch command
  *  (v2-switch.mjs) takes effect without a restart. No file: an ordinary old launcher until one is written. An invalid
- *  file refuses startup; written invalid later, the last valid binding stays and `log` says so. */
-export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING || '/etc/souls/cutover-binding.json', log = () => {}, now = () => Date.now(), fetcher = globalThis.fetch, appSet = () => null } = {}) {
+ *  file refuses startup; written invalid later, the last valid binding stays and `log` says so. #9991: `keep` names where
+ *  the launcher keeps a copy of the last valid one, in its own data (it may not write the file itself). With it a damaged
+ *  or lost file is answered from that copy, at the start too, until the file is good again (`kept`). To run with no
+ *  binding again, remove both and restart. */
+export function cutoverFence({ keep = null, binding, file = process.env.SOULS_CUTOVER_BINDING || '/etc/souls/cutover-binding.json', log = () => {}, now = () => Date.now(), fetcher = globalThis.fetch, appSet = () => null } = {}) {
   // #4986: one memory of what the CDN holds, kept across binding reloads; `appSet()` names the web build's files (app-files.mjs)
-  const edge = { seen: edgeLook({ fetcher, now }), appSet };
+  const edge = { seen: edgeLook({ fetcher, now }), appSet, tables: new Map(), log };
   if (binding !== undefined) return fenceOf(binding, edge);
-  let seen, current = null, checked = -Infinity;
+  let seen, current = null, checked = -Infinity, onKept = false;
+  const good = (path) => { const text = readFileSync(path, 'utf8'); return { text, fence: fenceOf(JSON.parse(text), edge) }; };
+  const keepCopy = (text) => {
+    if (!keep) return;
+    try { if (!existsSync(keep) || readFileSync(keep, 'utf8') !== text) writeWhole(keep, text); }
+    catch (e) { log(`cutover: no copy of the binding was kept (${e.code ?? e.message})`); }
+  };
   const load = (first = false) => {
     if (!first && now() - checked < 1000) return current;
     checked = now();
@@ -260,16 +269,25 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
     const key = st ? `${st.ino}:${st.size}:${st.mtimeMs}` : null;
     if (key === seen) return current;
     seen = key;
-    if (!st) return (current = null);
-    try { current = fenceOf(JSON.parse(readFileSync(file, 'utf8')), edge); }
-    catch { if (first) throw Error('cutover.binding-invalid'); log(`cutover: ${file} is not a valid binding; the last valid one stays`); }
+    if (!st && !keep) return (current = null);
+    let read = null; if (st) try { read = good(file); } catch { /* damaged */ }
+    if (read) {
+      if (onKept) log(`cutover: ${file} is a valid binding again`);
+      onKept = false; keepCopy(read.text); return (current = read.fence);
+    }
+    if (first && keep && existsSync(keep)) { try { current = good(keep).fence; } catch { throw Error('cutover.binding-invalid'); } }
+    if (first && st && !current) throw Error('cutover.binding-invalid');
+    if (st || current) log(`cutover: ${file} is ${st ? 'not a valid binding' : 'missing'}; the last valid one stays${keep && current ? ` (its copy is ${keep}: put it back there, or remove both and restart to run with none)` : ''}`);
+    onKept = !!current;
     return current;
   };
   load(true);
   return {
     bound: () => !!load(),
+    kept: () => { load(); return onKept; },
     routeOnly: () => load()?.routeOnly() ?? [],
     archived: () => load()?.archived() ?? [],
+    unread: () => load()?.unread() ?? false,
     agent: (slug, path) => load()?.agent(slug, path) ?? null,
     inspect: (registry) => load()?.inspect(registry),
     v2Stream: (w) => load()?.v2Stream(w) ?? null,
@@ -286,6 +304,19 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
   };
 }
 
+/** The reader of a routes file's rows that every fence of one launcher shares: the last good table while the file cannot be read
+ *  (world-machines.mjs `keptRoutes`), one memory a file, kept across binding reloads. Throws with none yet. Each row is
+ *  judged where it is used, so a bad one costs its own world only. */
+function tableOf(edge, file) {
+  let table = edge.tables.get(file);
+  if (!table) edge.tables.set(file, table = keptRoutes(() => {
+    const value = JSON.parse(readBounded(file, 32 * 1024 * 1024));
+    if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) throw unavailable();
+    return value.worlds;
+  }, { file, log: edge.log }));
+  return table;
+}
+
 export const BINDINGS = 'souls/cutover-binding/2';
 /** The bindings a binding file holds: a list's worlds, or the one world of a single binding. */
 export const bindingsOf = (binding) => (Array.isArray(binding?.worlds) ? binding.worlds : [binding]);
@@ -300,11 +331,9 @@ export const routeOnlyId = (slug) => `v2:${slug}`;
  *  binding's routes file, client and body folders; it has no static folder (no old views: the page draws from the stream). */
 function withRouteOnly(fence, bindings, edge, site) {
   const first = bindings[0], bound = new Set(bindings.map((b) => b.canonicalSlug)), fences = new Map();
-  const table = () => {
-    let value; try { value = JSON.parse(readBounded(first.routesFile, 32 * 1024 * 1024)); } catch { return {}; }
-    if (value?.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)) return {};
-    return value.worlds;
-  };
+  const table = () => { try { return tableOf(edge, first.routesFile)(); } catch { return {}; } };
+  // no table was ever read: the empty lists below then say nothing of what worlds there are
+  const unread = () => { try { tableOf(edge, first.routesFile)(); return false; } catch { return true; } };
   // #6553: a row the table routes to the new engine (canonical, not archived, a public stream), bound or not; `routed`
   // is such a row no binding binds (a world with no old twin)
   const routedAny = (slug, r) => /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
@@ -344,6 +373,7 @@ function withRouteOnly(fence, bindings, edge, site) {
   return {
     routeOnly,
     archived,
+    unread,
     agent,
     inspect: (registry) => ({ ...fence.inspect(registry), routeOnly: routeOnly() }),
     v2Stream: (w) => (of(w) ?? fence).v2Stream(w),
@@ -402,7 +432,7 @@ function fenceOf(binding, edge) {
   }, binding.worlds, edge, site);
 }
 
-function oneFence(binding, edge = { seen: () => false, appSet: () => null }, site = { streamOriginDefault: null }) {
+function oneFence(binding, edge = { seen: () => false, appSet: () => null, tables: new Map(), log: () => {} }, site = { streamOriginDefault: null }) {
   if (!binding || typeof binding.oldWorldId !== 'string' || !binding.oldWorldId.length || binding.oldWorldId.length > 256 || /[\x00-\x1f\x7f]/.test(binding.oldWorldId) || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(binding.canonicalSlug)
       || !isAbsolute(binding.routesFile ?? '') || !isAbsolute(binding.clientDir ?? '') || (binding.staticDir !== undefined && !isAbsolute(binding.staticDir)) || (binding.v2Bodies !== undefined && !sameOriginDir(binding.v2Bodies)) || (binding.bodiesDir !== undefined && !isAbsolute(binding.bodiesDir))
       || (binding.appearance !== undefined && (!isAbsolute(binding.appearance.file ?? '') || !/^[a-f0-9]{64}$/.test(binding.appearance.sha256 ?? '') || binding.appearance.world !== binding.canonicalSlug || !publicStream(binding.appearance.stream)))
@@ -436,11 +466,12 @@ function oneFence(binding, edge = { seen: () => false, appSet: () => null }, sit
   };
   const route = () => {
     try {
-      const value = JSON.parse(readBounded(routesFile, 32 * 1024 * 1024));
-      if (!value || value.schema !== 'souls/world-routes/1' || !value.worlds || typeof value.worlds !== 'object' || Array.isArray(value.worlds)
-          || !Object.hasOwn(value.worlds, canonicalSlug)) throw unavailable();
-      const route = value.worlds[canonicalSlug];
+      const table = tableOf(edge, routesFile), worlds = table();
+      if (!Object.hasOwn(worlds, canonicalSlug)) throw unavailable();
+      const route = worlds[canonicalSlug];
       if (!route || typeof route !== 'object' || Array.isArray(route) || (route.canonical !== undefined && typeof route.canonical !== 'boolean')) throw unavailable();
+      // a kept table only goes on keeping a moved world shut: it never opens the old one, which may have moved since
+      if (table.kept() && route.canonical !== true) throw unavailable();
       return route;
     } catch { throw unavailable(); }
   };

@@ -1,9 +1,9 @@
 // Ground palettes: what the terrain is made of, read by the entity layer's terrain colouring.
-// `state.ground.palette` (patch 03) ∈ grass | desert | dust | sand | snow | rock | garden | playa | meadow. The
+// `state.ground.palette` (patch 03) ∈ grass | desert | dust | sand | snow | rock | garden | playa | meadow | clay. The
 // colour is a pure function of height above base, slope and a little positional noise, so every
 // viewer paints the same ground. Owner: L3.
 import * as THREE from 'three';
-import { col, playaMottle } from './playa-mottle.ts';
+import { col, mottled, playaMottle } from './playa-mottle.ts';
 
 import { GROUND_PALETTES } from '@souls/ground';
 // #8148: the one list (content/ground/palettes.json), which the engine checks a creator's set by; each has a colour
@@ -23,6 +23,8 @@ const PAL: Record<GroundPalette, P> = {
   // Eden: the old world's muted olive turf (#8a9b6e, sandy shore #b6ae89). The viewer adds the Eden realism ground shader
   // (lush/dry fields, blade texture, straw flecks; WorldEdenRealism 'ground') on top — see groundRealismFor.
   meadow: { low: '#b6ae89', base: '#7f9062', high: '#7e8a6e', rock: '#8d8a84', snow: 150, snowC: '#f2f4f6', rockFrom: 0.75, noise: 0.03, shore: '#b6ae89' },
+  // the pale earth of a desert basin above its old shore, grey-beige with a breath of pink: mottled as the playa is, in its own tones
+  clay: { low: '#8d8479', base: '#aaa298', high: '#9c9185', rock: '#8a7764', rockFrom: 0.5, noise: 0, shore: '#a29a90' },
   playa: { low: '#aaa8a2', base: '#b2b2b3', high: '#aaa392', rock: '#978d78', rockFrom: 0.5, noise: 0, shore: '#b4b4b1' },
 };
 /** Palettes whose terrain also takes the Eden realism ground shader (presentation only). */
@@ -34,7 +36,7 @@ export const groundBaseFor = (palette: string | undefined) => (PAL[(palette as G
 export const horizonBaseFor = (palette: string | undefined) => (!palette || palette === 'grass' || !(palette in PAL) ? '#6f8f6a' : PAL[palette as GroundPalette].base);
 function n2(x: number, z: number) { const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return s - Math.floor(s); }
 
-/** The palette's colour before the playa mottling (height, slope, rock, snow); returns whether the playa mottles it. */
+/** The palette's colour before the playa mottling (height, slope, rock, snow); returns whether this height is mottled (where the palette is). */
 function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): boolean {
   const h = y - base;
   c.copy(h < -0.2 ? col(p.shore) : col(p.base));
@@ -43,21 +45,21 @@ function paint(p: P, c: THREE.Color, y: number, slope: number, base: number): bo
   const rocky = Math.min(1, Math.max(0, (slope - p.rockFrom) / 0.9));
   c.lerp(col(p.rock), rocky);
   if (p.snow !== undefined && h > p.snow) c.lerp(col(p.snowC ?? '#f2f4f6'), Math.min(1, (h - p.snow) / 50));
-  return p === PAL.playa && h > -0.2;
+  return h > -0.2;
 }
 /** Terrain vertex colour for a palette (the grass palette reproduces today's colouring plus a little noise). */
 export function terrainColorFor(palette: string | undefined): (c: THREE.Color, y: number, slope: number, base: number, x?: number, z?: number) => void {
   const p = PAL[(palette as GroundPalette) ?? 'grass'] ?? PAL.grass;
   return (c, y, slope, base, x = 0, z = 0) => {
-    if (paint(p, c, y, slope, base)) playaMottle(c, x, z);
+    if (paint(p, c, y, slope, base) && mottled(palette)) playaMottle(c, x, z, palette);
     if (p.noise > 0) { const k = 1 + (n2(Math.floor(x / 4), Math.floor(z / 4)) - 0.5) * 2 * p.noise; c.r = Math.min(1, c.r * k); c.g = Math.min(1, c.g * k); c.b = Math.min(1, c.b * k); }
   };
 }
-/** Phone arrival (lane L3): for the playa palette (no positional noise), the colour before the mottling and whether the
+/** Phone arrival (lane L3): for a mottled palette (no positional noise), the colour before the mottling and whether the
  *  vertex is mottled, so the mottling can run in a worker (playa-mottle.ts mottleColors); null for every other palette.
  *  `paint` then `playaMottle` where it returns true is exactly terrainColorFor. */
 export function terrainColorDeferred(palette: string | undefined): ((c: THREE.Color, y: number, slope: number, base: number) => boolean) | null {
   const p = PAL[(palette as GroundPalette) ?? 'grass'] ?? PAL.grass;
-  if (p !== PAL.playa || p.noise > 0) return null;
+  if (!mottled(palette) || p.noise > 0) return null;
   return (c, y, slope, base) => paint(p, c, y, slope, base);
 }

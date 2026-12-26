@@ -17,6 +17,10 @@ use replica::views::Level;
 use replica::world_model::Audience;
 use std::process::Command;
 
+mod early;
+mod far_ground;
+mod first_cut;
+
 thread_local! {
     /// Replays with the whole-state reference path instead of the tree-reading one (#3667's regression).
     pub(super) static WHOLE_STATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -4502,6 +4506,7 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
                 &h,
                 Some((&i3948_closed(&h), true)),
                 Some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()
@@ -4862,6 +4867,216 @@ fn i4192_run_with(incremental: bool, spooled: bool) -> (Vec<u8>, u64) {
     (all, out.whole_cuts - whole)
 }
 
+/// Each cut of [`ends_run`]: what it is, whether it is whole when cuts by rows are on, and the link it makes with
+/// whether the public state shows it.
+#[allow(clippy::type_complexity)]
+fn ends_log(h: &Header) -> Vec<(&'static str, Vec<Effect>, bool, Option<(Id, bool)>)> {
+    use replica::effects::TransferRec;
+    use replica::world_model::End;
+    let n = |s: u8| Id::new(Scope([s; 16]), 1).unwrap();
+    // A Soul's own id is no node of the world: only its body is.
+    let (soul, body, carrier, box_) = (n(0x40), n(0x41), n(0x42), n(0x43));
+    let (shut, unseen, seen) = (n(0x44), n(0x45), n(0x46));
+    let everyone = Audience::Everyone;
+    let changes = |seq: u64, node: Id, cs: Vec<Change>| {
+        let cs = cs.into_iter().map(|change| ChangeRec {
+            change,
+            rest: Rest::new(),
+        });
+        w3e_effect(seq, node, everyone, Body::Changes(cs.collect()))
+    };
+    let link = |l: Id, ends: [Id; 2], owner: End| Change::Link {
+        link: l,
+        ty: h.kinds[0].clone(),
+        ends,
+        owner,
+        audience: everyone,
+    };
+    let leave = |seq: u64, node: Id, audience: Audience, transfer: Id| {
+        let pose = Pose {
+            frame: Frame {
+                node: carrier,
+                slot: None,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: carrier,
+                height: 0,
+            },
+        };
+        let t = TransferRec::Leave {
+            transfer,
+            node,
+            lineage: h.lineage,
+            zone: h.zone,
+            pose,
+        };
+        w3e_effect(seq, node, audience, Body::Transfer(t))
+    };
+    let l = |i: u8| n(0x50 + i);
+    // Beside a change of its own entry: an entry that links to a thing in a closed container is left out whole.
+    let to = |seq: u64, i: u8, end: Id| {
+        vec![
+            changes(seq, carrier, vec![link(l(i), [carrier, end], End::First)]),
+            changes(seq + 1, carrier, vec![set(carrier, 1, Value::Uint(seq))]),
+        ]
+    };
+    vec![
+        (
+            "the world as built",
+            vec![
+                w3e_create(h, 0, carrier, h.zone, everyone),
+                i3948_create(h, 1, box_, h.zone, 5),
+                i3948_create(h, 2, shut, box_, 3),
+                w3e_create(h, 3, unseen, h.zone, Audience::Of(unseen)),
+                w3e_create(h, 4, seen, h.zone, everyone),
+            ],
+            true,
+            None,
+        ),
+        (
+            "a Soul's body made, with its link to the Soul",
+            vec![
+                w3e_create(h, 5, body, h.zone, everyone),
+                changes(6, body, vec![link(l(1), [body, soul], End::First)]),
+            ],
+            false,
+            Some((l(1), true)),
+        ),
+        (
+            "a container opened by a Soul",
+            vec![changes(
+                7,
+                box_,
+                vec![
+                    set(box_, 1, Value::Uint(7)),
+                    link(l(2), [soul, box_], End::Second),
+                ],
+            )],
+            false,
+            Some((l(2), true)),
+        ),
+        (
+            "and shut again",
+            vec![changes(8, box_, vec![Change::Unlink { link: l(2) }])],
+            false,
+            Some((l(2), false)),
+        ),
+        (
+            "an end nobody may see",
+            to(9, 3, unseen),
+            false,
+            Some((l(3), false)),
+        ),
+        (
+            "an end in a closed container",
+            to(11, 4, shut),
+            false,
+            Some((l(4), false)),
+        ),
+        (
+            "two of them set off",
+            vec![
+                leave(13, unseen, Audience::Of(unseen), n(0x60)),
+                leave(14, seen, everyone, n(0x61)),
+            ],
+            true,
+            None,
+        ),
+        (
+            "an end in flight nobody may see",
+            to(15, 5, unseen),
+            true,
+            Some((l(5), false)),
+        ),
+        (
+            "an end in flight",
+            to(17, 6, seen),
+            true,
+            Some((l(6), true)),
+        ),
+    ]
+}
+
+/// The files of [`ends_log`]'s world and its reader's state, and which cuts were whole.
+fn ends_run(incremental: bool) -> (Vec<u8>, Vec<(&'static str, bool)>) {
+    let h = header();
+    let mut actual = Replica::start(h.stored()).unwrap();
+    let d = scratch(&format!("ends-{incremental}"));
+    let store = directoryd::directory::store::Memory::default();
+    let mut out = PublicWriter::open_hiding(
+        PublicStart {
+            root: &d.join("views"),
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        },
+        &store,
+        i3948_closed(&h),
+    )
+    .unwrap();
+    out.incremental = incremental;
+    let mut whole = Vec::new();
+    for (i, (what, effects, _, made)) in ends_log(&h).into_iter().enumerate() {
+        let before = out.whole_cuts;
+        let bytes = w3e_packet(&h, effects);
+        actual.apply_bytes(&bytes).unwrap();
+        out.push(i as u64, &bytes).unwrap();
+        out.flush().unwrap();
+        whole.push((what, out.whole_cuts > before));
+        let public = object_map(&wire(out.public_player().state().clone()).unwrap()).unwrap();
+        if let Some((link, shown)) = made {
+            let Value::Array(links) = &public[&3] else {
+                unreachable!("links are an array")
+            };
+            let holds = links
+                .iter()
+                .any(|row| matches!(row, Value::Array(r) if r[0] == link.to_value()));
+            assert_eq!(holds, shown, "{what}");
+        }
+        // The reader holds the source's public state after each.
+        let closed = i3948_closed(&h);
+        let truth = shown(
+            &h,
+            Some((&closed, out.unnames)),
+            None,
+            &Default::default(),
+            actual.tree(),
+        )
+        .unwrap();
+        assert_eq!(out.public_player().state(), &truth, "{what}");
+    }
+    let mut all = Vec::new();
+    for (name, bytes) in files(&out.generation_dir()) {
+        all.extend(name.into_bytes());
+        all.extend(bytes);
+    }
+    all.extend(wire(out.public_player().state().clone()).unwrap());
+    (all, whole)
+}
+
+/// #9803: a new link with an end that is no node (a Soul's body made, a container a Soul opens) is published from its
+/// row, not as a whole cut, with the same bytes. An end that is a node nobody may see, in the world, in a closed
+/// container or in flight, is never taken for one: its link is not published; one in flight still makes the cut whole.
+#[test]
+fn a_link_to_an_end_that_is_no_node_is_a_cut_by_rows_with_the_same_bytes_as_a_whole_cut() {
+    let (rows, rows_whole) = ends_run(true);
+    let (whole, whole_whole) = ends_run(false);
+    assert!(rows == whole, "the cuts by rows differ from the whole cuts");
+    assert!(whole_whole.iter().all(|(_, w)| *w), "{whole_whole:?}");
+    let expected: Vec<_> = (ends_log(&header()).into_iter())
+        .map(|(what, _, whole, _)| (what, whole))
+        .collect();
+    assert_eq!(rows_whole, expected);
+}
+
 /// T-late (0.132): a node made (a take that makes the thing it takes, a Soul arriving) is published from its row, not
 /// as a whole cut (679 ms of the writer's time on the A5000 with 100 Souls, which put the take on the page 2.5 s after
 /// its receipt): first, last and between the rows there, one made inside another, one made with a field set, and one
@@ -5079,10 +5294,10 @@ fn goes_on_run(
     kept: bool,
 ) -> (BTreeMap<String, Vec<(String, Vec<u8>)>>, u64, u64) {
     use replica::effects::TimerRec;
-    let d = scratch(&format!(
-        "goes-on-{parts}-{restart:?}-{}-{kept}",
-        START_ANEW.get()
-    ));
+    // A folder of its own each time: tests that run at once ask for the same run.
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = scratch(&format!("goes-on-{run}"));
     let store = directoryd::directory::store::Memory::default();
     let words = Arc::new(
         Store::open_dir(
@@ -6008,6 +6223,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     };
     let head = |s: &Path| s.join(format!("stream-recovery/{}/head", id_of(&h)));
     let why = "stream-recovery: baseline differs from canonical prefix";
+    const HIDES: &str = "ab";
 
     // The world's first stream: two records, each in a part.
     let mut out = open().unwrap();
@@ -6022,7 +6238,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
 
     // Set aside: the spool whole beside itself with the reason and the pointer, the store's head copied, nothing gone.
     let stored = store.list("").unwrap();
-    let a = set_aside(&spool, &pointer, &h, &store, why, 1_000).unwrap();
+    let a = set_aside(&spool, &pointer, &h, &store, why, HIDES, 1_000).unwrap();
     assert_eq!(
         (a.n, a.state.as_str(), a.why.as_str()),
         (1, ANEW_PENDING, why)
@@ -6051,13 +6267,13 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     );
     // Again, as a start killed after any step would: the same record, nothing more moved.
     assert_eq!(
-        set_aside(&spool, &pointer, &h, &store, why, 5_000).unwrap(),
+        set_aside(&spool, &pointer, &h, &store, why, HIDES, 5_000).unwrap(),
         a
     );
     // A build without this rule ran between and left a chain of its own in the spool, refused now: a second set.
     fs::create_dir_all(head(&spool).parent().unwrap()).unwrap();
     fs::write(head(&spool), b"another build's").unwrap();
-    let other = set_aside(&spool, &pointer, &h, &store, why, 6_000).unwrap();
+    let other = set_aside(&spool, &pointer, &h, &store, why, HIDES, 6_000).unwrap();
     assert_eq!((other.n, other.state.as_str()), (2, ANEW_PENDING));
     assert!(head(&other.aside(&spool)).is_file() && head(&aside).is_file() && !spool.exists());
     // (Put back as it was for what follows.)
@@ -6139,7 +6355,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     backed(&mut out);
     drop(out);
     // Refused straight after it was begun, with no start that recovered it between: not set aside again.
-    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
+    let e = set_aside(&spool, &pointer, &h, &store, why, HIDES, 9_000).expect_err("not again");
     assert_eq!(e.name, "stream-anew-again");
     assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
     let again = open().unwrap();
@@ -6157,6 +6373,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
         &h,
         &store,
         "public-stream-format: 9",
+        HIDES,
         10_000,
     )
     .unwrap();
@@ -6186,7 +6403,16 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     drop(out);
     // A day on, a stream begun anew and never recovered may be set aside: a third time, a third set, a third address.
     let stood = (published(), generations());
-    let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
+    let c = set_aside(
+        &spool,
+        &pointer,
+        &h,
+        &store,
+        why,
+        HIDES,
+        10_000 + ANEW_AGAIN_MS,
+    )
+    .unwrap();
     assert_eq!(c.n, 3);
     // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
     // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
@@ -6227,7 +6453,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     for n in 4..=7u64 {
         drop(open().unwrap());
         assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
-        let next = set_aside(&spool, &pointer, &h, &store, why, 20_000 + n as i64).unwrap();
+        let next = set_aside(&spool, &pointer, &h, &store, why, HIDES, 20_000 + n as i64).unwrap();
         assert_eq!((next.n, next.state.as_str()), (n, ANEW_PENDING));
         assert_eq!(
             Anew::kept(&spool),
@@ -6249,7 +6475,26 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     }
     let now = published();
     assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
-    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    let begun = Anew::read(&spool).unwrap();
+    assert_eq!(begun.state, ANEW_BEGUN);
+    // Within the day by a start that hides other things than the one that began it: set aside. By the same, or where
+    // the record does not say, as an earlier build writes it, not.
+    let record = spool.with_file_name(ANEW);
+    let written = fs::read_to_string(&record).unwrap();
+    let by = |hides| set_aside(&spool, &pointer, &h, &store, why, hides, 20_010);
+    assert_eq!(by(HIDES).expect_err("the same").name, "stream-anew-again");
+    fs::write(&record, written.replace("hides ab\n", "")).unwrap();
+    assert_eq!(
+        Anew::read(&spool).unwrap(),
+        Anew {
+            hides: None,
+            ..begun
+        }
+    );
+    assert_eq!(by("cd").expect_err("unsaid").name, "stream-anew-again");
+    fs::write(&record, written).unwrap();
+    let next = by("cd").unwrap();
+    assert_eq!((next.n, next.hides.as_deref()), (8, Some("cd")));
 }
 
 /// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
@@ -8620,6 +8865,7 @@ fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
                 &h,
                 Some((&closed, true)),
                 keeps.then_some(&out.inside),
+                &Default::default(),
                 actual.tree()
             )
             .unwrap()

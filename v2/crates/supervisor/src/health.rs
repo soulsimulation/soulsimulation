@@ -2,9 +2,9 @@
 //!
 //! - **The restart record** (`health/<world>.log`): one line per event, `<ms> start`, `<ms> ready` (the world said it
 //!   serves), `<ms> exit <what>` (a failure), `<ms> asleep` (the world went to sleep, exit 75: its next start is a
-//!   wake) or `<ms> stop` (any other planned stop, no failure). The launcher writes `start`, the unit's
-//!   `ExecStartPost` `ready` and its `ExecStopPost` the end. An operator letting a held world go writes `<ms> unheld`
-//!   (#8105). The last [`KEEP`] lines are kept.
+//!   wake) or `<ms> stop` (any other planned stop, no failure; an operator's stop of a world asleep too, [`stopped`]).
+//!   The launcher writes `start`, the unit's `ExecStartPost` `ready` and its `ExecStopPost` the end. An operator letting
+//!   a held world go writes `<ms> unheld` (#8105). The last [`KEEP`] lines are kept.
 //! - **The health record** (`health/<world>.json`), judged from it at each event by [`judge`]: `running`, `starting`,
 //!   `restarting`, `asleep`, `stopped`, `held` (the launcher refused it for good, #7783: its last exit says why, and
 //!   no restart follows), or `restart-loop` for a world started [`LOOP_STARTS`] times in [`LOOP_WINDOW_MS`] that is
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use crate::sleep::EXIT_ASLEEP;
 use crate::{
-    EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING, RESTART_MAX_MS,
-    RESTART_SEC_MS, RESTART_STEPS,
+    EXIT_ARCHIVE_UNREAD, EXIT_BUILD_MISMATCH, EXIT_BUILD_MISSING, EXIT_HELD, EXIT_PIN_MISSING,
+    RESTART_MAX_MS, RESTART_SEC_MS, RESTART_STEPS,
 };
 
 /// Starts within [`LOOP_WINDOW_MS`] that make a world not serving a `restart-loop`.
@@ -149,6 +149,17 @@ pub fn unhold(root: &Path, world: &str, now: i64) -> std::io::Result<bool> {
     Ok(held)
 }
 
+/// An operator stopped `world` while it slept: it has no process whose end writes a stop, so that is written here, and
+/// the record tells such a world from one that lost its alarm line. Any other world is left as it is: its unit's end
+/// writes how it ended. Whether it was asleep.
+pub fn stopped(root: &Path, world: &str, now: i64) -> std::io::Result<bool> {
+    let asleep = matches!(read(root, world).last(), Some((_, Event::Asleep)));
+    if asleep {
+        record(root, world, now, Event::Stop)?;
+    }
+    Ok(asleep)
+}
+
 /// How a unit's main process ended, from what systemd hands `ExecStopPost`: `$SERVICE_RESULT`, `$EXIT_CODE` and
 /// `$EXIT_STATUS`. `None` is a planned stop, no failure.
 pub fn exit_name(result: &str, code: &str, status: &str) -> Option<String> {
@@ -160,6 +171,7 @@ pub fn exit_name(result: &str, code: &str, status: &str) -> Option<String> {
         ("exited", Some(EXIT_HELD)) => "held",
         ("exited", Some(EXIT_BUILD_MISSING)) => "build.missing",
         ("exited", Some(EXIT_BUILD_MISMATCH)) => "build.mismatch",
+        ("exited", Some(EXIT_ARCHIVE_UNREAD)) => "archive.unread",
         ("exited", Some(86)) => "tick-stalled",
         ("exited", Some(87)) => "disk-failed",
         ("exited", Some(88)) => "clock-panicked",
@@ -372,6 +384,30 @@ mod tests {
             record(&root, "w", 30, Event::Start).unwrap().state,
             "starting"
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A stop of a world asleep has no process whose end writes it: written by the stop itself, once. A world that runs,
+    /// or never ran, is left to its unit.
+    #[test]
+    fn a_stop_of_a_world_asleep_is_written() {
+        let root = std::env::temp_dir().join(format!("supervisor-stopped-{}", std::process::id()));
+        for (t, e) in [(1, Event::Start), (2, Event::Ready)] {
+            record(&root, "w", t, e).unwrap();
+        }
+        assert!(!stopped(&root, "w", 3).unwrap(), "up");
+        assert_eq!(
+            record(&root, "w", 4, Event::Asleep).unwrap().state,
+            "asleep"
+        );
+        assert!(stopped(&root, "w", 5).unwrap());
+        assert_eq!(read(&root, "w").last(), Some(&(5, Event::Stop)));
+        let json = std::fs::read_to_string(record_path(&root, "w")).unwrap();
+        assert!(json.contains("\"state\":\"stopped\""), "{json}");
+        assert!(!stopped(&root, "w", 6).unwrap(), "told twice, written once");
+        assert_eq!(read(&root, "w").len(), 4);
+        assert!(!stopped(&root, "never", 7).unwrap());
+        assert!(!record_path(&root, "never").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

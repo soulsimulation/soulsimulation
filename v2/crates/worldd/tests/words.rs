@@ -435,6 +435,46 @@ fn in_store(dir: &Path, words: &str) -> bool {
         .any(|e| has(&std::fs::read(e.path()).unwrap_or_default(), words))
 }
 
+/// Puts an activity `act` in the world, the first two bodies its members.
+fn circle(built: &mut toggles::World, act: Id) {
+    let (b0, b1, lamp) = (built.pairs[0].0, built.pairs[1].0, built.pairs[0].1);
+    let tree = built.replica.tree();
+    let node = |id| tree.node(tree.handle(id).unwrap()).unwrap();
+    // A node standing for an activity (its kind is not read; the lamp's is in the header), and two members.
+    let (kind, room) = (node(lamp).kind().clone(), node(b0).parent().unwrap());
+    let create = Change::Create {
+        node: act,
+        kind,
+        pose: Pose {
+            frame: Frame {
+                node: room,
+                slot: None,
+            },
+            position: Vec3::new(0, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: room,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let member = |k, body| Change::Link {
+        link: Id::new(Scope([0x5a; 16]), k).unwrap(),
+        ty: n("souls:member"),
+        ends: [body, act],
+        owner: End::Second,
+        audience: Audience::Everyone,
+    };
+    let part = built.part(vec![
+        (room, create),
+        (act, member(2, b0)),
+        (act, member(3, b1)),
+    ]);
+    built.replica.apply(&part).expect("the activity applies");
+}
+
 /// E26a (#3504): a `say` into an activity (its target) is written in an entry of the activity's audience, heard by
 /// its members' bodies and its words kept for its members alone (A1); one by a Soul that is not a member is refused
 /// `not-a-member` and writes nothing, in the log or the store (A3); neither is in the public stream a viewer replays
@@ -442,44 +482,7 @@ fn in_store(dir: &Path, words: &str) -> bool {
 #[test]
 fn e26a_a_turn_into_an_activity_is_its_members_alone() {
     let act = Id::new(Scope([0x5a; 16]), 1).unwrap();
-    let r = run_with("e26a", |built| {
-        let (b0, b1, lamp) = (built.pairs[0].0, built.pairs[1].0, built.pairs[0].1);
-        let tree = built.replica.tree();
-        let node = |id| tree.node(tree.handle(id).unwrap()).unwrap();
-        // A node standing for an activity (its kind is not read; the lamp's is in the header), and two members.
-        let (kind, room) = (node(lamp).kind().clone(), node(b0).parent().unwrap());
-        let create = Change::Create {
-            node: act,
-            kind,
-            pose: Pose {
-                frame: Frame {
-                    node: room,
-                    slot: None,
-                },
-                position: Vec3::new(0, 0, 0),
-                orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: room,
-                    height: 0,
-                },
-            },
-            audience: Audience::Everyone,
-            fields: BTreeMap::new(),
-        };
-        let member = |k, body| Change::Link {
-            link: Id::new(Scope([0x5a; 16]), k).unwrap(),
-            ty: n("souls:member"),
-            ends: [body, act],
-            owner: End::Second,
-            audience: Audience::Everyone,
-        };
-        let part = built.part(vec![
-            (room, create),
-            (act, member(2, b0)),
-            (act, member(3, b1)),
-        ]);
-        built.replica.apply(&part).expect("the activity applies");
-    });
+    let r = run_with("e26a", |built| circle(built, act));
     let (b0, b1, b2) = (r.pairs[0].0, r.pairs[1].0, r.pairs[2].0);
     let (turn, refused, public) = (
         "let us keep this between us",
@@ -668,6 +671,59 @@ fn i8719_a_say_to_a_named_soul_records_its_addressee() {
         [Some(b1), Some(b1), None],
         "say, shout, say to no one"
     );
+}
+
+/// A line with nothing to see in it is not said: aloud, shouted, whispered or into an activity it is refused by name,
+/// writes nothing and keeps no words. One with a character to see is said with its spaces as they were sent, and a body's
+/// name and description may be empty.
+#[test]
+fn a_line_with_nothing_in_it_is_refused_and_nothing_is_kept() {
+    let act = Id::new(Scope([0x5a; 16]), 1).unwrap();
+    let r = run_with("nothing-said", |built| circle(built, act));
+    let (b0, b1) = (r.pairs[0].0, r.pairs[1].0);
+    let ways = [
+        ("eden:say", None),
+        ("eden:shout", None),
+        ("eden:whisper", Some(b1)),
+        ("eden:say", Some(act)),
+    ];
+    let mut sequence = 0;
+    let mut ask = |verb: &str, target, params: &[(u64, Value)]| {
+        sequence += 1;
+        let i = intent(b0, verb, target, sequence, params);
+        kind(&send(&r.world, &i))
+    };
+    // Nothing, spaces, line breaks, spaces that are not the space bar's, and a character no one sees.
+    for nothing in ["", "   ", "\n", "\r\n\t", "\u{a0}\u{3000}", "\u{200b}"] {
+        for (verb, target) in ways {
+            let (k, a) = ask(verb, target, &[(1, words(nothing))]);
+            assert_eq!(k, 2, "{verb} {target:?} {nothing:?} is refused, not {a}");
+            assert!(a.contains("intent.no-words"), "by name: {a}");
+        }
+    }
+    // One dot among spaces, a line longer than a status line may be, and an emoji joined by a hidden character.
+    let long = "a long line ".repeat(20);
+    let joined = "\u{1f469}\u{200d}\u{1f680}";
+    let lines = ["  \n . \n  ", long.as_str(), joined];
+    for line in lines {
+        for (verb, target) in ways {
+            let (k, a) = ask(verb, target, &[(1, words(line))]);
+            assert_eq!(k, 1, "{verb} {target:?} {line:?}: a receipt, not {a}");
+        }
+    }
+    let (k, a) = ask("eden:describe", None, &[(1, words("")), (2, words(" "))]);
+    assert_eq!(k, 1, "an empty name and description: a receipt, not {a}");
+    r.end(|store, said| {
+        let all = lines.len() * ways.len();
+        assert_eq!(said.len(), all, "a refused line wrote nothing");
+        for (i, s) in said.iter().enumerate() {
+            let kept = store.read(s.words, &[b1, act]).unwrap();
+            let line = lines[i / ways.len()];
+            assert_eq!(kept, line.as_bytes(), "kept as it was sent");
+        }
+        let kept = store.written_by(&[b0].into());
+        assert_eq!(kept.len(), all + 2, "and left no words behind");
+    });
 }
 
 /// Every file of a stream's folder but its text files, by name: what a removal never changes.

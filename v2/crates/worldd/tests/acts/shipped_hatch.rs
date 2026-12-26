@@ -1,7 +1,7 @@
 //! #7333: a form's code hatch as the kit ships it, served. The chess table's entry (`content/kinds/games`) and the
 //! module beside it, as `worldd seed --entries` ships them: `begin` sets out its `pieces` list from a literal list,
 //! a legal move is done and the hatch writes the pieces, the en passant square and the castling bits, and an illegal
-//! move is refused `hatch-said-no` with the entry's `why`, changing nothing. Both sides are taken as the world is
+//! move is refused `hatch-said-no` with the words of the entry's `why`, changing nothing. Both sides are taken as the world is
 //! built (links to the two Souls), so no seat is walked to.
 use super::*;
 use replica::world_model::End;
@@ -22,6 +22,13 @@ fn entry() -> Json {
         "../../../../../content/kinds/games/chess_table.json"
     ))
     .unwrap()
+}
+
+/// What the entry says of a move its hatch refuses.
+fn why() -> String {
+    let entry = entry();
+    let words = entry.get("text").and_then(|t| t.get("why_chess")?.str());
+    words.expect("the entry's text").to_owned()
 }
 
 /// The world: the ground, the two walkers, the table in reach of the first (a court borrowing the entry), and each
@@ -88,7 +95,11 @@ fn serve_with(hatches: Vec<Vec<u8>>, entry: Json, tag: &str) -> (Run, Client, Cl
     };
     let store = Mem::with(Vec::new());
     let world = answers::start(built(), rules, store.clone(), cfg).expect("the world starts");
-    let path = std::env::temp_dir().join(format!("c2-hatch-{tag}-{}.sock", std::process::id()));
+    // Each world its own socket: the tests here run beside each other, and one that bound another's would have its second
+    // client in the other's world.
+    static SERVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = SERVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("c2-hatch-{tag}-{}-{n}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).unwrap();
     let door = world.door();
@@ -117,16 +128,15 @@ fn serve_table() -> (Run, Client, Client) {
 
 /// A move's arguments by name: its squares and promotion.
 fn mv(from: u64, to: u64) -> BTreeMap<u64, Value> {
-    let pair =
-        |k: &str, v: u64| Value::Array(vec![Value::Bytes(k.as_bytes().to_vec()), Value::Uint(v)]);
-    BTreeMap::from([(
-        1,
-        Value::Array(vec![
-            pair("from", from),
-            pair("to", to),
-            pair("promotion", 0),
-        ]),
-    )])
+    counts(&[("from", from), ("to", to), ("promotion", 0)])
+}
+
+/// An act's whole-number arguments by name.
+fn counts(given: &[(&str, u64)]) -> BTreeMap<u64, Value> {
+    let pair = |(k, v): &(&str, u64)| {
+        Value::Array(vec![Value::Bytes(k.as_bytes().to_vec()), Value::Uint(*v)])
+    };
+    BTreeMap::from([(1, Value::Array(given.iter().map(pair).collect()))])
 }
 
 fn field(run: &Run, n: u64) -> Option<Value> {
@@ -198,9 +208,92 @@ fn i7333_begin_sets_out_the_pieces_and_the_shipped_hatch_moves_them() {
     let refused = black.act("eden:move_black", Some(table()), mv(52, 28));
     println!("e7e4: {refused:?} {:?}", black.detail());
     assert_eq!(refused, Err("hatch-said-no".into()));
-    assert_eq!(black.detail().as_deref(), Some("why_chess"));
+    assert_eq!(black.detail(), Some(why()), "in the entry's own words");
     assert_eq!(pieces(&run), after, "an illegal move changes no piece");
     assert_eq!(field(&run, TURN), Some(Value::Text(name("eden:black"))));
+    run.stop();
+}
+
+/// #10154: the entry states that `promotion` is 0 when the act leaves it out, so a plain move is played by its two
+/// squares; a square left out states nothing and is asked for, and the promotion is not named with it.
+#[test]
+fn i10154_a_plain_move_is_played_without_its_promotion() {
+    let (run, mut white, mut black) = serve_table();
+    let began = white.act("eden:begin", Some(table()), BTreeMap::new());
+    assert!(began.is_ok(), "{began:?}");
+    let set_out = pieces(&run);
+
+    let to = counts(&[("to", 28)]);
+    let no_from = white.act("eden:move_white", Some(table()), to);
+    let words = white.detail().unwrap_or_default();
+    println!("move_white to=28: {no_from:?} {words}");
+    assert_eq!(no_from, Err("arg-missing".into()));
+    assert!(words.contains("from"), "{words}");
+    assert!(!words.contains("promotion"), "{words}");
+    assert_eq!(pieces(&run), set_out, "nothing moved");
+
+    let plain = counts(&[("from", 12), ("to", 28)]);
+    let moved = white.act("eden:move_white", Some(table()), plain);
+    println!("move_white from=12 to=28: {moved:?} {:?}", white.detail());
+    assert!(!moved.expect("played").is_empty(), "one receipt");
+    let after = pieces(&run);
+    assert!(after.contains(&(28, 1)), "the pawn is on e4: {after:?}");
+    assert!(!after.iter().any(|(s, _)| *s == 12), "and no longer on e2");
+
+    // A value given is the one used: a pawn that only steps forward is no queen.
+    let queen = counts(&[("from", 52), ("to", 36), ("promotion", 5)]);
+    let refused = black.act("eden:move_black", Some(table()), queen);
+    println!("move_black from=52 to=36 promotion=5: {refused:?}");
+    assert_eq!(refused, Err("hatch-said-no".into()));
+    let plain = counts(&[("from", 52), ("to", 36)]);
+    let moved = black.act("eden:move_black", Some(table()), plain);
+    assert!(moved.is_ok(), "{moved:?} {:?}", black.detail());
+    assert!(pieces(&run).contains(&(36, 9)), "black's pawn on e5");
+    run.stop();
+}
+
+/// #10154: a pawn's step onto the last rank with no promotion named is refused in words that name it and its values, and
+/// the pawn stays; the same step with one is played.
+#[test]
+fn i10154_a_pawn_that_reaches_the_last_rank_is_asked_for_its_promotion() {
+    let (run, mut white, mut black) = serve_table();
+    let began = white.act("eden:begin", Some(table()), BTreeMap::new());
+    assert!(began.is_ok(), "{began:?}");
+    // h2h4 g7g5, h4xg5 a7a6, g5g6 a6a5, g6xh7 a5a4: white's pawn is on h7, before the knight on g8.
+    for (w, b) in [
+        ((15, 31), (54, 38)),
+        ((31, 38), (48, 40)),
+        ((38, 46), (40, 32)),
+        ((46, 55), (32, 24)),
+    ] {
+        for (soul, form, (from, to)) in [
+            (&mut white, "eden:move_white", w),
+            (&mut black, "eden:move_black", b),
+        ] {
+            let squares = counts(&[("from", from), ("to", to)]);
+            let moved = soul.act(form, Some(table()), squares);
+            assert!(moved.is_ok(), "{from} to {to}: {moved:?}");
+        }
+    }
+    let before = pieces(&run);
+    assert!(before.contains(&(55, 1)), "a pawn on h7: {before:?}");
+
+    let last = counts(&[("from", 55), ("to", 62)]);
+    let refused = white.act("eden:move_white", Some(table()), last);
+    let words = white.detail().unwrap_or_default();
+    println!("move_white from=55 to=62: {refused:?} {words}");
+    assert_eq!(refused, Err("hatch-said-no".into()));
+    assert_eq!(words, why(), "the entry's words, whole");
+    assert!(words.contains("promotion: 2 knight, 3 bishop, 4 rook or 5 queen"));
+    assert_eq!(pieces(&run), before, "the pawn stays");
+
+    let queen = counts(&[("from", 55), ("to", 62), ("promotion", 5)]);
+    let moved = white.act("eden:move_white", Some(table()), queen);
+    println!("move_white from=55 to=62 promotion=5: {moved:?}");
+    assert!(moved.is_ok(), "{moved:?} {:?}", white.detail());
+    let after = pieces(&run);
+    assert!(after.contains(&(62, 5)), "a queen on g8: {after:?}");
+    assert!(!after.iter().any(|(s, _)| *s == 55), "and no pawn on h7");
     run.stop();
 }
 

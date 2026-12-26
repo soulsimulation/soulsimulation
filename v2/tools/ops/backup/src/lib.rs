@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 
 pub use directoryd::backup::*;
 use directoryd::directory::store::{R, Store, refuse};
+use replica::encode::to_hex;
+use replica::ids::sha256;
 
 // --- Restoring ----------------------------------------------------------------------------------------------------
 
@@ -47,7 +49,10 @@ pub fn restore<S: Store>(
     strip: &str,
 ) -> R<Vec<Restored>> {
     let mut out = Vec::new();
-    for e in stores.iter().filter(|e| e.copy != Copy::O3) {
+    for e in stores
+        .iter()
+        .filter(|e| !matches!(e.copy, Copy::O3 | Copy::Supports))
+    {
         let k = object_key(e);
         let Some(obj) = bucket.get(&k)? else {
             continue;
@@ -152,4 +157,115 @@ pub fn restore_world_store<S: Store>(
         &format!("worlds/{world}/"),
     )?
     .pop())
+}
+
+/// A copy of a world's own support in the bucket (#9580), as a restore tries it.
+pub struct Found {
+    /// Which one, for a person.
+    pub what: String,
+    pub key: String,
+    /// It is in force only from a record past the end of the log that is restored.
+    pub late: bool,
+}
+
+/// The copies of `world`'s own support in the order a restore of its log up to record `end` tries them: the newest that
+/// was in force by then, then the ones before it, and last the ones from after it, the nearest first. The copy under
+/// `support` is the newest kept one again, and stands beside it. Where it is another, something that keeps none wrote it
+/// after them all (an older program, a release for a world that sleeps, an operator who put one back): it goes first,
+/// unless it is known to be from after the end. A world that was lost between the two writes leaves the same picture, so
+/// the copy's name then says which kept one it goes before.
+pub fn supports_for<S: Store>(
+    bucket: &S,
+    key: Option<&Key>,
+    world: &str,
+    generation: Option<&str>,
+    end: u64,
+) -> R<Vec<Found>> {
+    // A key that may read and not list still gives the newest.
+    let (kept, unlisted) = match Supports::of(world, generation).list(bucket) {
+        Err(e) if e.name != "store-unreachable" => {
+            let why = format!(" (the others cannot be listed: {}: {})", e.name, e.detail);
+            (Vec::new(), why)
+        }
+        listed => (listed?, String::new()),
+    };
+    let newest = world_stores(world)?
+        .into_iter()
+        .find(|e| e.copy == Copy::Support)
+        .map(|e| object_key(&e))
+        .unwrap_or_default();
+    let there = bucket.get(&newest)?;
+    let Some(key) = key else {
+        return match there.is_none() && kept.is_empty() {
+            true => Ok(Vec::new()),
+            false => refuse(
+                "backup-key",
+                format!("{newest} is sealed and no key is given"),
+            ),
+        };
+    };
+    let hash = there
+        .as_ref()
+        .and_then(|o| key.open(&newest, &o.bytes).ok())
+        .map(|plain| sha256(&plain));
+    let newest = |late| Found {
+        what: format!("its newest copy{unlisted}"),
+        key: newest.clone(),
+        late,
+    };
+    let (mut out, mut after) = (Vec::new(), Vec::new());
+    let mut placed = there.is_none();
+    for (i, k) in kept.into_iter().enumerate() {
+        let late = k.record > end;
+        let twin = !placed && hash == Some(k.hash) && (i == 0 || late);
+        placed |= twin;
+        let one = Found {
+            what: format!(
+                "the one in force from record {} of claim {}, {}",
+                k.record,
+                k.epoch,
+                &to_hex(&k.hash)[..12]
+            ),
+            key: k.key,
+            late,
+        };
+        match late {
+            // Turned round below.
+            true => after.extend(twin.then(|| newest(true)).into_iter().chain([one])),
+            false => out.extend([one].into_iter().chain(twin.then(|| newest(false)))),
+        }
+    }
+    if !placed {
+        let mut first = newest(false);
+        // The one that would be taken without it; `after` still has the nearest last.
+        if let Some(k) = out.first().or(after.last()) {
+            first.what = format!("{}, not the same as {}", first.what, k.what);
+        }
+        out.insert(0, first);
+    }
+    after.reverse();
+    out.append(&mut after);
+    Ok(out)
+}
+
+/// The files of a copy [`supports_for`] found.
+pub fn found<S: Store>(bucket: &S, key: &Key, f: &Found) -> R<Files> {
+    match bucket.get(&f.key)? {
+        Some(o) => unpack(&key.open(&f.key, &o.bytes)?),
+        None => refuse("backup-sealed", format!("{}: gone", f.key)),
+    }
+}
+
+/// The files of a world's support written beside its `boot` in `dir`; how many bytes.
+pub fn lay_support(files: &Files, dir: &Path) -> R<u64> {
+    let mut bytes = 0;
+    for (name, b) in files {
+        let to = dir.join(name);
+        if let Some(d) = to.parent() {
+            io(d, std::fs::create_dir_all(d))?;
+        }
+        io(&to, std::fs::write(&to, b))?;
+        bytes += b.len() as u64;
+    }
+    Ok(bytes)
 }

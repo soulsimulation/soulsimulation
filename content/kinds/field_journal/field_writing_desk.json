@@ -51,7 +51,33 @@
       1000,
       1070,
       650
+    ],
+    "solids_mm": [
+      [
+        0,
+        0,
+        500,
+        325,
+        0,
+        0,
+        1000
+      ]
     ]
+  },
+  "forms": {
+    "fill_inkwell": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "ink", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "writer" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "ink", "to": 5, "event": "inkwell_filled" }]
+    }
   },
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
@@ -63,7 +89,8 @@
     "card": "A camp writing desk with five ink charges: set a field journal on it to write.",
     "writing": "writing",
     "desk": "desk",
-    "ink": "ink"
+    "ink": "ink",
+    "still_enough": "There is ink left: write with it first."
   },
   "card": {
     "text": "card",

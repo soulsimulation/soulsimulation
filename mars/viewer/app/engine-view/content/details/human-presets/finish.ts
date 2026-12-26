@@ -111,7 +111,7 @@ const LIGHT_BODY=/* glsl */`
 }
 `;
 const BUMP=/* glsl */`if(humanBumpAmt>0.){vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);float det=dot(sx,r1);
- vec3 grad=sign(det)*(dFdx(humanBump)*r1+dFdy(humanBump)*r2);normal=normalize(abs(det)*normal-grad*humanBumpAmt);}`;
+ vec3 grad=sign(det)*(dFdx(humanBump)*r1+dFdy(humanBump)*r2);vec3 bent=abs(det)*normal-grad*humanBumpAmt;if(dot(bent,bent)>0.)normal=normalize(bent);}`;
 
 /** Shared compile hook (identity is part of the preset adapter contract). Role comes from the material. */
 export function humanFinishCompile(this:T.Material,shader:T.WebGLProgramParametersWithUniforms){

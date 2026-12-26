@@ -7,6 +7,9 @@
 //! deploy rollback <world> <to hash> --from <hash> [--leave-asleep] [--kinds <dir>] [--entries-within-s 300]
 //! deploy pinned <world>
 //! deploy archived <world>
+//! deploy logged <world>
+//! deploy reads <world> <build hash> --wrote <hash>[,<hash> ...]
+//! deploy tiles <world> [--into-blocks | --into-one-piece | --remove-copy]
 //! ```
 //!
 //! The release probe has its own unpaired operator identity (O18d #3575). It joins through K10/C3, commits an
@@ -38,9 +41,22 @@
 //! it): `archived <why>` when its start would be refused (its archive fence is set, or its directory row is archiving
 //! or archived), else `active`. A release's move leaves such a world as it is (#7677): the row changes before the
 //! host's archive runs, so a failed archive leaves a world serving with no fence that no restart can bring back.
+//!
+//! `logged` prints what a stopped world's log holds (`logged.rs`), and `reads` whether a build reads every schema the
+//! named builds write and every format they keep this world in (`rollback_check`, the rollback's own rule): `reads`, or
+//! `refused: rollback.schema-unread: ...` or `refused: rollback.kept-unread: ...` and exit 1. An archive's restore asks
+//! both (`archive-world.mjs`, #9704), and gives either refusal under the name `rollback.schema-unread`, the line whole
+//! in its detail. Neither reads the directory.
+//!
+//! `tiles` (#10197, `supervisor::tiles`) says how the world keeps its tiles, and only reads. `--into-blocks` turns one made
+//! before they were kept in blocks: the build it is pinned to does it on a scratch copy, then the world is asked and
+//! restarted once, and watched as a deploy's. It says before and after which builds read the world and what the way back
+//! costs. `--into-one-piece` is that way: it turns the world back, and a rollback to a build from before is allowed again.
+//! `--remove-copy` takes away the copy the first turn left, and says what went.
 // Operations, not the engine: the rollback's timeline is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
+mod logged;
 mod step;
 
 use std::path::PathBuf;
@@ -49,9 +65,13 @@ use std::time::Duration;
 use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
 use replica::encode::from_hex;
-use supervisor::World;
-use supervisor::deploy::{Back, Canary, Deploy, Ended, Probe, Systemd, Timeline};
+use supervisor::deploy::{
+    Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, as_kept, log_path, rollback_check,
+    schemas, state_path,
+};
 use supervisor::folder::Folder;
+use supervisor::tiles::Form;
+use supervisor::{World, build_path};
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("deploy: {msg}");
@@ -70,11 +90,53 @@ fn main() {
     let rollback = a.get(1).map(String::as_str) == Some("rollback");
     let pinned = a.get(1).map(String::as_str) == Some("pinned");
     let archived = a.get(1).map(String::as_str) == Some("archived");
-    let at = if rollback || pinned || archived { 2 } else { 1 };
+    let logged = a.get(1).map(String::as_str) == Some("logged");
+    let reads = a.get(1).map(String::as_str) == Some("reads");
+    let tiles = a.get(1).map(String::as_str) == Some("tiles");
+    let at = match rollback || pinned || archived || logged || reads || tiles {
+        true => 2,
+        false => 1,
+    };
     let world = World::parse(a.get(at).unwrap_or_else(|| fail("no world named")))
         .unwrap_or_else(|e| fail(e));
     let root = std::env::var_os("WORLDS_ROOT")
         .map_or_else(|| PathBuf::from("/var/lib/souls/worlds"), PathBuf::from);
+    if logged {
+        let log = log_path(&state_path(&root, &world));
+        let found = logged::logged(&log).unwrap_or_else(|e| fail(e));
+        println!("{}", found.json());
+        return;
+    }
+    let asked = |n: &str| tiles && a.iter().any(|x| x == n);
+    let remove_copy = asked("--remove-copy");
+    let into = match (asked("--into-blocks"), asked("--into-one-piece")) {
+        (true, false) => Some(Form::Blocks),
+        (false, true) => Some(Form::OnePiece),
+        (true, true) => fail("into blocks or into one piece, not both"),
+        (false, false) => None,
+    };
+    if tiles && into.is_none() && !remove_copy {
+        match supervisor::tiles::tell(&state_path(&root, &world)) {
+            Ok(said) => println!("{}", said.join("\n")),
+            Err(e) => fail(e),
+        }
+        return;
+    }
+    if reads {
+        let hash = |h: &str| from_hex(h).unwrap_or_else(|e| fail(e));
+        let of = |h: &str| schemas(&build_path(&root, &hash(h))).unwrap_or_else(|e| fail(e));
+        let own = of(a.get(at + 1).unwrap_or_else(|| fail("no build named")));
+        let wrote = get("--wrote").unwrap_or_else(|| fail("no --wrote builds"));
+        let state = state_path(&root, &world);
+        for build in wrote.split(',') {
+            if let Err(why) = rollback_check(&own, &as_kept(of(build), &own, &state), true) {
+                println!("refused: {why}");
+                std::process::exit(1)
+            }
+        }
+        println!("reads");
+        return;
+    }
     let s3;
     let folder;
     let store: &dyn Store = match S3::from_env() {
@@ -106,8 +168,17 @@ fn main() {
         }
         return;
     }
-    let build = from_hex(a.get(at + 1).unwrap_or_else(|| fail("no build named")))
-        .unwrap_or_else(|e| fail(e));
+    let build = match tiles {
+        // The one it runs.
+        true => supervisor::pin(store, &root, &world).map_or_else(|e| fail(e), |(b, _)| b),
+        false => from_hex(a.get(at + 1).unwrap_or_else(|| fail("no build named")))
+            .unwrap_or_else(|e| fail(e)),
+    };
+    let limits = std::fs::read_to_string(format!(
+        "/etc/systemd/system/worldd@{}.service.d/limits.conf",
+        world.name()
+    ))
+    .ok();
     let num = |n: &str, d: u64| get(n).map_or(d, |v| v.parse().unwrap_or_else(|_| fail(n)));
     let rehearse_only = a.iter().any(|x| x == "--rehearse-only");
     // Never in the same step as the gateway's upgrade. A rehearsal alone touches neither, so it takes no step.
@@ -134,14 +205,7 @@ fn main() {
             window: Duration::from_secs(num("--window-s", 60)),
             // A real world loads its facts and replays its log (O18b, #3498): the world's own bound from its limits
             // drop-in (world-limits.json, Eden's 600 s), else START_WITHIN, 120 s: a slow store's start (R17).
-            start_within: supervisor::deploy::start_within(
-                std::fs::read_to_string(format!(
-                    "/etc/systemd/system/worldd@{}.service.d/limits.conf",
-                    world.name()
-                ))
-                .ok()
-                .as_deref(),
-            ),
+            start_within: supervisor::deploy::start_within(limits.as_deref()),
             answer_within: Duration::from_secs(2),
             every: Duration::from_millis(500),
         },
@@ -153,8 +217,8 @@ fn main() {
         match d.rehearse(&build, &mut probe) {
             Ok(r) => {
                 println!(
-                    "{:>7} ms  rehearsed on {}: {} records copied, {} recorded intents fed, {} named ends \
-                     ({} receipts, refused {:?}); served log kept: {}",
+                    "{:>7} ms  rehearsed on {} (removed since): {} records copied, {} recorded intents fed, {} named \
+                     ends ({} receipts, refused {:?}); served log kept: {}",
                     t0.elapsed().as_millis(),
                     r.scratch.display(),
                     r.copied,
@@ -178,6 +242,25 @@ fn main() {
         return;
     }
     let mut unit = Systemd::new(world.name());
+    if tiles {
+        let t0 = std::time::Instant::now();
+        let r = if let Some(into) = into {
+            let memory = supervisor::tiles::memory_max(limits.as_deref());
+            // Said as it happens: what is read before the world is asked must be there to read.
+            let mut note = |s: String| println!("{:>7} ms  {s}", t0.elapsed().as_millis());
+            d.turn(into, &build, memory, &mut unit, &mut probe, &mut note)
+        } else {
+            supervisor::tiles::remove_copy(&state_path(&root, &world))
+        };
+        match r {
+            Ok(said) => println!("{said}"),
+            Err(why) => {
+                println!("refused: {why}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     if rollback {
         let from = from_hex(get("--from").unwrap_or_else(|| fail("no --from build")))
             .unwrap_or_else(|e| fail(e));

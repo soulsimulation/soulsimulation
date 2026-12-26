@@ -118,6 +118,9 @@ async fn directory(grant: Grant) -> (String, Arc<Mutex<Held>>) {
                     if path.ends_with("/put") {
                         held.put = Some("m_1".into());
                         r#"{"id":"m_1"}"#.to_owned()
+                    } else if path.ends_with("/close") {
+                        held.put = None;
+                        r#"{"closed":true}"#.to_owned()
                     } else {
                         held.reads.push(Instant::now());
                         match &held.put {
@@ -207,6 +210,147 @@ async fn a7156_a_pages_message_reaches_the_agent_without_waiting_for_the_next_re
     println!(
         "#7156: the agent was given the page's message {waited:?} after the directory took it"
     );
+}
+
+/// #9885: a page puts a message and its connection drops; the agent reads it, notes on it and answers with nobody
+/// there. The page that signs in again is told all of it; before, only whether the agent is connected.
+#[tokio::test]
+async fn a9885_a_page_that_was_away_is_told_the_read_and_the_answer_when_it_signs_in_again() {
+    let mut tokens = Tokens::default();
+    let agent = Token::issue(soul(1)).unwrap();
+    tokens.add(soul(1), agent.hash());
+    let (gw, url) = start(tokens, "9885-away").await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let (addr, held) = directory(soul(1)).await;
+    let _ = gw.mailbox.set(mailbox::Mailbox {
+        addr,
+        key: "k".into(),
+    });
+    tokio::spawn(mailbox::run(gw.clone()));
+    let mut ws = connect(&url, agent.reveal()).await;
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
+    let view = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
+    let mut page = connect(&url, &view).await;
+    page.send(Message::Text(
+        format!("put {}\nwalk to the library", soul(1).to_text()).into(),
+    ))
+    .await
+    .unwrap();
+    let wait = Duration::from_secs(5);
+    first_text(&mut page, wait, |t| t.starts_with(r#"{"sent""#))
+        .await
+        .expect("the put is answered");
+    drop(page);
+    first_text(&mut ws, wait, |t| t.starts_with(r#"{"mail""#))
+        .await
+        .expect("the agent is given the message");
+    let close = r#"{"close":{"id":"m_1","state":"done","outcome":"arrived","reply":"I am here."}}"#;
+    for said in [
+        r#"{"read":{"id":"m_1"}}"#,
+        r#"{"note":{"id":"m_1","reply":"on my way"}}"#,
+    ] {
+        ws.send(Message::Text(said.into())).await.unwrap();
+    }
+    // back once the note was said: read and noted on
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut back = connect(&url, &view).await;
+    let mut heard = Vec::new();
+    while let Some((t, _)) = first_text(&mut back, wait, |_| true).await {
+        heard.push(t);
+        if heard.last().unwrap().starts_with(r#"{"kept""#) {
+            break;
+        }
+    }
+    assert!(
+        heard[1].starts_with(r#"{"mail":{"id":"m_1","state":"read","ago":"#),
+        "{heard:?}"
+    );
+    assert_eq!(heard[2], r#"{"note":{"id":"m_1","reply":"on my way"}}"#);
+    assert_eq!(heard[3], r#"{"kept":["m_1"]}"#);
+    drop(back);
+    // and away again while it is answered
+    ws.send(Message::Text(close.into())).await.unwrap();
+    let until = Instant::now() + wait;
+    while held.lock().unwrap().put.is_some() && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut again = connect(&url, &view).await;
+    let (told, _) = first_text(&mut again, wait, |t| t.starts_with(r#"{"close""#))
+        .await
+        .expect("the answer is told to the page that signs in after it");
+    assert_eq!(told, close);
+}
+
+/// A directory whose disk stalls once: it closes `m_1` at the first close, whose answer comes only after `stall`, and
+/// answers each later one at once that there was nothing left to close.
+async fn stalling_directory(stall: Duration) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((mut s, _)) = listener.accept().await {
+            let closes = std::mem::take(&mut first);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 1 << 16];
+                let _ = s.read(&mut buf).await;
+                if closes {
+                    tokio::time::sleep(stall).await;
+                }
+                let body = format!(r#"{{"closed":{closes}}}"#);
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(answer.as_bytes()).await;
+            });
+        }
+    });
+    addr
+}
+
+/// #10276: the directory took a close, and its answer came after the gateway had given up: the client's repeat finds
+/// nothing left to close. The owner's page is told the close then, and the one reply after it still goes there, once.
+#[tokio::test]
+async fn a10276_a_close_taken_with_its_answer_late_is_told_to_the_page_at_its_repeat() {
+    let mut tokens = Tokens::default();
+    let agent = Token::issue(soul(1)).unwrap();
+    tokens.add(soul(1), agent.hash());
+    let (gw, url) = start(tokens, "10276-stall").await;
+    let _ = gw.view_key.set(ViewKey::new(KEY));
+    let _ = gw.mailbox.set(mailbox::Mailbox {
+        addr: stalling_directory(Duration::from_secs(7)).await,
+        key: "k".into(),
+    });
+    let mut ws = connect(&url, agent.reveal()).await;
+    let body = format!("view.{}.{}", gatewayd::unix_now() + 60, soul(1).to_text());
+    let view = format!("{body}.{}", to_hex(&ViewKey::new(KEY).mac(body.as_bytes())));
+    let mut page = connect(&url, &view).await;
+    let close = |reply: &str| {
+        format!(r#"{{"close":{{"id":"m_1","state":"done","outcome":"arrived"{reply}}}}}"#)
+    };
+    let is_close = |t: &str| t.starts_with(r#"{"close""#);
+
+    ws.send(Message::Text(close("").into())).await.unwrap();
+    first_text(&mut ws, Duration::from_secs(10), |t| {
+        t == r#"{"mailbox":{"refused":"mailbox.busy","of":"close","id":"m_1"}}"#
+    })
+    .await
+    .expect("the agent's client is told to send it again");
+    let early = first_text(&mut page, Duration::from_millis(200), is_close).await;
+    assert!(early.is_none(), "not known to be taken: {early:?}");
+
+    // its repeat, the one reply after it, and one reply too many
+    for (reply, told) in [
+        ("", true),
+        (r#","reply":"I am here.""#, true),
+        (r#","reply":"And more.""#, false),
+    ] {
+        let frame = close(reply);
+        ws.send(Message::Text(frame.clone().into())).await.unwrap();
+        let heard = first_text(&mut page, Duration::from_secs(1), is_close).await;
+        assert_eq!(heard.map(|(t, _)| t), told.then_some(frame));
+    }
 }
 
 /// #8881: the creator's agent that only asks which edits the world keeps for undo is told to the owner as asking, and

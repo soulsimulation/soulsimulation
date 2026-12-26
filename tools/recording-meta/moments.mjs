@@ -34,6 +34,27 @@ const STILL_DAYS = 7;
 /** The base of a world's history as a URL: an http(s) address as given, a folder as a file: URL. */
 export const historyUrl = (h) => (/^https?:\/\//.test(h) ? new URL(h.replace(/\/?$/, '/')) : pathToFileURL(resolve(h) + '/'));
 
+/**
+ * The bundles that a day's `index` names, in its order, as `{sha, stored}`: `get(key)` gives a history object's bytes,
+ * or null.
+ * A running world puts its open minute under a new name every few seconds and lets go of the older ones (#10267), so a
+ * name that is gone is looked up in the index as it is now, once.
+ */
+export async function* bundlesOf(get, day, index) {
+  let rows = decode(index).get(3), again = false;
+  for (let i = 0; i < rows.length; i++) {
+    let stored = await get(text.decode(rows[i][1]));
+    if (!stored && !again) {
+      again = true;
+      const newer = await get(dayIndexKey(day)), now = newer ? decode(newer).get(3) : [];
+      const at = now.findIndex((r) => num(r[0]) === num(rows[i][0]));
+      if (at >= 0) { [rows, i] = [now, at]; stored = await get(text.decode(rows[i][1])); }
+    }
+    if (!stored) throw new Error(`no bundle ${text.decode(rows[i][1])}`);
+    yield { sha: rows[i][2], stored };
+  }
+}
+
 /** feed({world, history, pkg, fromDay, toDay, site}) → {world, from, to, moments, read: {objects, bytes, ms}}. */
 export async function feed({ world, history, pkg = REPLICA_PKG, fromDay = 0, toDay = null, site = '' }) {
   hookOnce(pkg);
@@ -57,10 +78,7 @@ export async function feed({ world, history, pkg = REPLICA_PKG, fromDay = 0, toD
     const ix = await get(dayIndexKey(day));
     if (!ix) { still++; continue; }
     still = 0;
-    for (const r of decode(ix).get(3)) {
-      const [, key, sha] = [num(r[0]), text.decode(r[1]), r[2]];
-      const stored = await get(key);
-      if (!stored) throw new Error(`no bundle ${key}`);
+    for await (const { sha, stored } of bundlesOf(get, day, ix)) {
       const inflated = inflateRawSync(stored), extent = decode(inflated), a = num(extent.get(3)), b = a + num(extent.get(4));
       const out = decode(replica.historyTimeline(header, inflated, sha, BigInt(a), BigInt(b)));
       timelines.push({ from: num(out.get(1)), nodes: out.get(2).map(nodeRec),

@@ -120,9 +120,22 @@ pub trait Reach {
         Vec::new()
     }
 
+    /// Why an act of `body` may not go on (#3915): the first of `named`, what its asker named, that the asker may not
+    /// see as the world and the entries `out` written since leave it. One gone and one kept from it are refused in the
+    /// same words. The world's rules answer it; nothing is kept from anybody where no rules are asked.
+    fn out_of_sight(
+        &self,
+        _out: &[replica::effects::Effect],
+        _body: Id,
+        _named: &std::collections::BTreeSet<Id>,
+    ) -> Option<Refusal> {
+        None
+    }
+
     /// Whether what an act of `body` at `node`, its form and arguments given, needs of the thing's own fields and links
     /// holds as the world and the entries `out` written since leave them (#9214), and of its places that the act does not
-    /// take itself, by slot with who is in each: asked as its effects land, when what they read has changed since they
+    /// take itself, by slot with who is in each, and whether the things it takes from somewhere that were `moved` since are
+    /// still ones it may take: asked as its effects land, when what they read has changed since they
     /// were decided. The world's rules answer it; it holds where no rules are asked.
     fn still_needed(
         &self,
@@ -131,8 +144,19 @@ pub trait Reach {
         _node: Id,
         _asked: (&str, &skills::form_runner::Args),
         _others: &std::collections::BTreeMap<u64, Vec<Id>>,
+        _moved: &std::collections::BTreeSet<Id>,
     ) -> Result<(), Told> {
         Ok(())
+    }
+
+    /// How what is `going` into a hand moves by its kind's entry, when no hand carries it (`pushed_by_one`); `None` for
+    /// one a hand carries, and where the entry does not say or the world does not know.
+    fn pushed(
+        &self,
+        _out: &[replica::effects::Effect],
+        _going: crate::slots::hands::Going<'_>,
+    ) -> Option<String> {
+        None
     }
 
     /// Whether `body` sees thing `thing` (#5063): nothing between them hides it. An aimed move at a thing it sees
@@ -265,7 +289,8 @@ fn measure(
                 Some(NoStand::Riding) => RIDING_NEXT.to_owned(),
                 Some(NoStand::NoPlace) => {
                     code = NO_PLACE_TO_STAND;
-                    "; no place a body may stand is within reach of it".to_owned()
+                    "; no place a body may stand is within reach of it; next: choose another one, or ask a creator to \
+                     move it".to_owned()
                 }
                 Some(NoStand::NotJoined) => {
                     "; the nearest place within reach of it is not joined on foot to where it stands".to_owned()

@@ -3,9 +3,22 @@ fn a2_v1_timber_shade_with_normal_plan_after_four_joins() {
     super::member_bay::build(
         "a2",
         "carpentry/shade_site",
-        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
         5,
         6,
+    );
+}
+
+/// #10038: the same shade is built to its end when the first waits in it five minutes for the others.
+#[test]
+fn i10038_a_shade_is_built_to_its_end_by_others_who_join_five_minutes_later() {
+    super::member_bay::run_build_joined(
+        "k10038-end",
+        "carpentry/shade_site",
+        "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
+        (5, 6),
+        false,
+        std::time::Duration::from_secs(300),
     );
 }
 
@@ -38,10 +51,13 @@ fn i9197_an_idle_member_under_a_cloth_the_build_sets_down_is_walked_off() {
 fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_later() {
     super::member_wait::turned_back(
         "shade-turned-back",
-        "carpentry/shade_site.json",
-        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
-        "timber_rail",
+        (
+            "carpentry/shade_site.json",
+            "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
+        ),
         ["rail_l", "rail_r"],
+        // 310 mm from the side of the rail at -850, which is 100 mm across.
+        (-490, 0),
     );
 }
 
@@ -52,7 +68,7 @@ fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_l
 fn a_shade_waits_for_a_bystander_among_its_loose_parts_and_finishes_when_it_leaves() {
     let shade = (
         "carpentry/shade_site.json",
-        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
     );
     super::member_wait::station_kept("shade-station-goes", shade, "rail_l", true, 0);
     super::member_wait::station_kept("shade-station-stays", shade, "rail_l", false, 4);

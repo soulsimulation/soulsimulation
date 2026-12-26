@@ -28,9 +28,9 @@ test('adjacent exact history carries a predecessor across cuts; real/foreign gap
  const still=take([held(0),held(1900000,2)],40),unknown=reader(still,[foreign,still]);try{assert.equal(unknown.at(.1).heldArmKnown,false);}finally{unknown.dispose();}
 });
 
-test('partner-only contact boundaries invalidate free-arm origins without changing the activity',()=>{
+test('#10451: a body a move is aimed at owns no arm: the thing taken before stays known through it',()=>{
  const t=take([held(0),held(100000,2)]);t.changes.push([4,'person','partner','other'],[6,'person','partner',null]);t.changes.sort((a,b)=>a[0]-b[0]);
- const r=reader(t);try{assert.equal(r.at(.15).heldArmKnown,true);assert.equal(r.at(.25).partner,'other');assert.equal(r.at(.25).heldArmKnown,false);assert.equal(r.at(.325).heldArmKnown,false,'ending an owner is not a fabricated free-arm predecessor');assert.equal(r.at(.325).heldArmOrigin,undefined);}finally{r.dispose();}
+ const r=reader(t);try{assert.equal(r.at(.15).heldArmKnown,true);assert.equal(r.at(.25).partner,'other');assert.equal(r.at(.25).heldArmKnown,true);assert.equal(r.at(.325).heldArmKnown,true,'before, with and after the other body');}finally{r.dispose();}
 });
 
 test('sleep-pose owners invalidate history and known-empty observations suppress stale held props',()=>{
@@ -57,4 +57,22 @@ test('#8116: a past pose read for one window is not read again for the next',()=
     for(const k of [2,3]){p.setTake(windows[k]);p.setWaterHistory(windows.slice(0,k+1));p.show(1,9000);}
     assert.equal(past.get(windows[0])!.size,first,'its moments are the same ones');
   }finally{p.dispose();}
+});
+test('#8116: in the midst of a fade only the poses it starts from are worked out in each frame, however many changes came before',()=>{
+  // a thing taken and laid down again and again, 0.5 s apart: the last fade starts from one pose
+  const often=(n:number)=>Array.from({length:n},(_,i)=>held(i*500000,i%2?2:undefined)),frames=(records:ReturnType<typeof held>[],last:number)=>{
+    const windows=[take(records),take(records,40)],r=reader(windows[1],windows);
+    const inner=r.people as unknown as {heldSample(...a:unknown[]):unknown},was=inner.heldSample.bind(r.people);let samples=0;inner.heldSample=(...a)=>{samples++;return was(...a);};
+    try{r.at(last+.01);samples=0;const out=[];for(let k=2;k<22;k++){const p=r.at(last+k*.01);out.push([p.heldArmKnown,p.heldArmOrigin!.at,p.heldArmOrigin!.hands]);}return {samples,out};}finally{r.dispose();}
+  };
+  const many=frames(often(8),1.5),fresh=reader(take(often(8),40),[take(often(8)),take(often(8),40)]);
+  try{assert.equal(many.samples,20,'one pose a frame');const p=fresh.at(1.71);assert.deepEqual(many.out.at(-1),[p.heldArmKnown,p.heldArmOrigin!.at,p.heldArmOrigin!.hands]);}finally{fresh.dispose();}
+});
+test('#8116: what a change said in one window is not taken for the change at the same place of the next',()=>{
+  // in the first window the thing is taken 0.5 s in, in the second it is laid down there
+  const records=[held(0),held(500000,2),held(2500000),held(4500000,3)],windows=[0,40,80].map(from=>take(records,from)),r=reader(windows[0],windows.slice(0,1));
+  try{for(const [k,window] of windows.entries()){
+    if(k){r.people.setTake(window);r.people.setWaterHistory(windows.slice(0,k+1));}
+    const fresh=reader(window,windows.slice(0,k+1));try{for(const at of [.45,.6,.8,1.2]){const a=r.at(at),b=fresh.at(at);assert.deepEqual(JSON.parse(JSON.stringify(a)),JSON.parse(JSON.stringify(b)),`${k} ${at}`);}}finally{fresh.dispose();}
+  }}finally{r.dispose();}
 });

@@ -37,11 +37,20 @@ class Ws {
   binaryType = ''; readyState = 0; sent: Map<number, unknown>[] = [];
   onopen: (() => void) | null = null; onmessage: ((e: { data: unknown }) => void) | null = null; onclose: (() => void) | null = null; onerror: (() => void) | null = null;
   constructor() { Ws.made.push(this); }
-  send(b: Uint8Array) { this.sent.push(decode(b, { useMaps: true }) as Map<number, unknown>); }
+  /** The commands put, in order: the gateway takes each and answers with its id, m_1 first. */
+  puts: string[] = [];
+  /** The gateway takes a command and its answer never comes. */
+  mute = false;
+  send(b: Uint8Array | string) {
+    if (typeof b !== 'string') return void this.sent.push(decode(b, { useMaps: true }) as Map<number, unknown>);
+    const id = `m_${this.puts.push(b.slice(b.indexOf('\n') + 1))}`;
+    if (!this.mute) queueMicrotask(() => this.tells({ sent: { id } }));
+  }
+  tells(frame: object) { this.onmessage?.({ data: JSON.stringify(frame) }); }
   close() { this.readyState = 3; this.onclose?.(); }
   opens() { this.readyState = 1; this.onopen?.(); this.onmessage?.({ data: encode(new Map([[1, 2]])).buffer }); }
   signsIn() { this.onmessage?.({ data: encode(new Map([[4, 'view.started']])).buffer }); }
-  says(connected: boolean) { this.onmessage?.({ data: JSON.stringify({ agent: { grant: GRANT, connected, listening: connected } }) }); }
+  says(connected: boolean, listening = connected) { this.tells({ agent: { grant: GRANT, connected, listening } }); }
 }
 Object.assign(g, { document: doc, window: g, localStorage, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true, location: new URL('http://localhost:5960/w/eden/'),
   addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page), dispatchEvent: page.dispatchEvent.bind(page), WebSocket: Ws,
@@ -51,8 +60,10 @@ const { createRoot } = await import('react-dom/client');
 const { publishSession } = await import('../auth-session.ts');
 const { keepGodHint } = await import('./god-early.ts');
 const { v2Creator } = await import('./god-api.ts');
-const { godState, watchInbox } = await import('./god-store.ts');
+const { godState, sendCommand, watchInbox } = await import('./god-store.ts');
 const { CHECKING_MOST_MS } = await import('./god-agent-state.ts');
+const { choose, chosen, sendView } = await import('./message-about.ts');
+const { setBuildNodes } = await import('../v2-engine/creator-build.ts');
 const { OwnerGod } = await import('./GodModal.tsx');
 const { AGENT_NOW_MS } = await import('../v2-engine/creator-socket.ts');
 const { BoxSocket } = await import('../v2-engine/owner-mailbox.ts');
@@ -173,4 +184,154 @@ test('#8060: Checking lasts five seconds: then the line, or in words that the wo
     stop = watchInbox(); await settle(); await panel({});
     assert.doesNotMatch(box.textContent, LINE, 'connected after all: the command box');
   } finally { stop(); await act(async () => root.unmount()); o.done(); }
+});
+
+/** #9886: the panel of a creator whose agent is connected, over the real store and the creator's box. */
+async function commanding(account: string, listening = true) {
+  const o = await owner(account, agentIs(true), viewed), stop = watchInbox();
+  await settle();
+  const ws = () => Ws.made.at(-1)!;
+  const signIn = async () => { ws().opens(); await settle(); ws().signsIn(); ws().says(true, listening); await settle(); };
+  await signIn();
+  const box = create('div'), shown = () => <OwnerGod connectUrl="https://soul.example/w/eden/creator.md" grant={GRANT} tools={null} forsake={null} paired ownTools />;
+  let root = createRoot(box as unknown as Element);
+  await act(async () => root.render(shown()));
+  const button = (words: string) => box.buttons().filter((b) => b.textContent === words);
+  return { box, ws, signIn, button,
+    /** The panel closed, and opened again. */
+    again: async () => { await act(async () => root.unmount()); root = createRoot(box as unknown as Element); await act(async () => root.render(shown())); await settle(); },
+    send: async (text: string) => { await act(async () => { await sendCommand(text); }); await settle(); },
+    press: async (b: Node_) => { await act(async () => { (Object.entries(b).find(([k]) => k.startsWith('__reactProps$'))![1] as { onClick(): void }).onClick(); }); await settle(); },
+    done: async () => { stop(); await act(async () => root.unmount()); o.done(); } };
+}
+const times = (text: string, words: string) => text.split(words).length - 1;
+
+test('#9886: every command sent from this page is in the log, newest first, each with what happened to it, and none offers a Withdraw that cannot work', async () => {
+  const g = await commanding('acct_log');
+  try {
+    await g.send('Build a well'); await g.send('Plant a birch'); await g.send('Raise a wall');
+    assert.deepEqual(godState().inbox?.log?.map((t) => t.text), ['Raise a wall', 'Plant a birch', 'Build a well']);
+    await act(async () => { g.ws().tells({ mail: { id: 'm_1', state: 'read' } }); g.ws().tells({ close: { id: 'm_1', state: 'done', outcome: 'done', reply: 'The well stands by the square.' } }); g.ws().tells({ mail: { id: 'm_2', state: 'read' } }); });
+    await pass(12_000);
+    const text = g.box.textContent;
+    for (const words of ['Build a well', 'Plant a birch', 'Raise a wall', 'The well stands by the square.', 'Done', 'In progress', 'Pending', '2 commands in the queue']) assert.ok(text.includes(words), words);
+    assert.equal(g.button('Withdraw').length, 0);
+  } finally { await g.done(); }
+});
+
+test('#9886: a command nobody read lapses after 15 minutes: the panel says so, counts it no more and offers to send it again', async () => {
+  const g = await commanding('acct_lapse', false);
+  try {
+    await g.send('Build a well');
+    await pass(60_000);
+    assert.match(g.box.textContent, /Pending/); assert.match(g.box.textContent, /1 command waiting for your agent/);
+    assert.match(g.box.textContent, /The command waits for it until \d\d:\d\d\./);
+    assert.equal(g.button('Send again').length, 0);
+    await pass(15 * 60_000);
+    assert.match(g.box.textContent, /Lapsed/); assert.match(g.box.textContent, /Your agent did not read this by \d\d:\d\d, so it was dropped\./);
+    assert.doesNotMatch(g.box.textContent, /Pending|1 command|is queued|command waits for it until/);
+    await g.press(g.button('Send again')[0]);
+    assert.deepEqual(g.ws().puts, ['Build a well', 'Build a well']);
+    await pass(12_000);
+    assert.match(g.box.textContent, /Pending/); assert.equal(g.button('Send again').length, 0, 'sent again once');
+    assert.equal(times(g.box.textContent, 'Build a well'), 2);
+  } finally { await g.done(); }
+});
+
+test('#9886: a command the agent read and did not answer in 15 minutes, and one open while the connection broke: neither is offered again as if unread', async () => {
+  const g = await commanding('acct_read');
+  try {
+    await g.send('Build a well');
+    await act(async () => g.ws().tells({ mail: { id: 'm_1', state: 'read' } }));
+    await pass(16 * 60_000);
+    assert.match(g.box.textContent, /Not answered/); assert.match(g.box.textContent, /It may still be at work/);
+    assert.equal(g.button('Send again').length, 0);
+    await g.send('Plant a birch');
+    await act(async () => g.ws().close());
+    await pass(1500); await g.signIn(); await pass(12_000);
+    assert.match(g.box.textContent, /Not known/); assert.match(g.box.textContent, /can't tell whether your agent read it/);
+    assert.doesNotMatch(g.box.textContent, /in the queue/);
+    await pass(16 * 60_000);
+    assert.doesNotMatch(g.box.textContent, /Lapsed|did not read/); assert.equal(g.button('Send again').length, 0);
+  } finally { await g.done(); }
+});
+
+for (const [how, broke] of [['the connection broke', true], ['no answer came', false]] as const) test(`#9886: "Send again" when ${how}: the row says that it may have arrived, never that it was not sent`, async () => {
+  const g = await commanding(`acct_again_${broke}`, false);
+  try {
+    await g.send('Build a well'); await pass(15 * 60_000 + 12_000);
+    const ws = g.ws(); ws.mute = true;
+    await g.press(g.button('Send again')[0]);
+    if (broke) await act(async () => ws.close());
+    await pass(6000);
+    assert.deepEqual(ws.puts, ['Build a well', 'Build a well'], 'it went out once more');
+    assert.match(g.box.textContent, /it may have arrived\. Check before you send it again\./);
+    assert.doesNotMatch(g.box.textContent, /Not sent|Try again/);
+  } finally { await g.done(); }
+});
+
+test('#9886: the exchange\'s first word on an agent that is connected and does not listen says so', async () => {
+  const o = await owner('acct_first', () => Response.json({ token: 't', grant: GRANT, expires_in: 300, agent: { grant: GRANT, connected: true, listening: false } }), () => new Promise<Response>(() => {})), stop = watchInbox();
+  try {
+    await settle();
+    assert.equal(godState().inbox?.connected, true); assert.notEqual(godState().inbox?.presence, 'listening');
+  } finally { stop(); o.done(); }
+});
+
+test('#9886: "Agent listening" only when the agent\'s client says that somebody reads its messages', async () => {
+  const g = await commanding('acct_hears', false);
+  try {
+    assert.match(g.box.textContent, /Agent connected, not listening/); assert.doesNotMatch(g.box.textContent, /Agent listening/);
+    await act(async () => g.ws().says(true, true)); await pass(12_000);
+    assert.match(g.box.textContent, /Agent listening/);
+    await act(async () => g.ws().says(true, false)); await pass(12_000);
+    assert.match(g.box.textContent, /Agent connected, not listening/);
+  } finally { await g.done(); }
+});
+
+test('the view, once left out, stays out when the panel is opened again, until it is put back', async () => {
+  const w = globalThis.window as unknown as { __soulsEntity?: unknown }, was = w.__soulsEntity; w.__soulsEntity = { camera: {} };
+  const g = await commanding('acct_view'), by = (a: string) => g.box.buttons().find((b) => b.getAttribute(a) === 'view')!;
+  try {
+    assert.match(g.box.textContent, /about: your view/);
+    await g.press(by('data-about-drop')); assert.doesNotMatch(g.box.textContent, /about:/);
+    await g.again(); assert.doesNotMatch(g.box.textContent, /about:/, 'opened again');
+    await g.press(by('data-about-add')); assert.match(g.box.textContent, /about: your view/);
+  } finally { sendView(true); w.__soulsEntity = was; await g.done(); }
+});
+
+test('what is selected in Build goes with the command: shown first, each part can be left out, once only, and the log keeps the owner\'s words', async () => {
+  const S = '1a'.repeat(16), g = await commanding('acct_about');
+  setBuildNodes(() => new Map([[`${S}.3`, { id: `${S}.3`, kind: 'eden:park_bench@x', parent: `${S}.2`, texts: { 4: 'green bench' } }], [`${S}.4`, { id: `${S}.4`, kind: 'eden:lamp@x', parent: `${S}.2` }]]) as never);
+  const props = (n: Node_) => Object.entries(n).find(([k]) => k.startsWith('__reactProps$'))![1] as Record<string, (e: unknown) => void>;
+  const all = (n: Node_, name: string): Node_[] => [...(n.nodeName === name ? [n] : []), ...n.childNodes.flatMap((c) => all(c, name))];
+  const write = (words: string) => act(async () => props(all(g.box, 'TEXTAREA')[0]).onChange({ target: { value: words } }));
+  const submit = async (words: string) => { await write(words); await act(async () => props(all(g.box, 'FORM')[0]).onSubmit({ preventDefault() {} })); await settle(); };
+  const line = `about: {"selected":[{"id":"${S}-3"}]}`, spot = 'about: {"point":[1,0,2]}';
+  try {
+    assert.doesNotMatch(g.box.textContent, /about:/, 'nothing chosen and no world drawn: no line');
+    await act(async () => choose({ selected: `${S}.3` })); await settle();
+    assert.match(g.box.textContent, /about: green bench/);
+    await submit('make THAT one red'); await submit('and now the one beside it');
+    assert.deepEqual(g.ws().puts, [`make THAT one red\n${line}`, 'and now the one beside it'], 'a choice belongs to its own message');
+    await act(async () => choose({ selected: `${S}.3`, point: [1, 0, 2] })); await settle();
+    await g.press(g.box.buttons().find((b) => b.getAttribute('data-about-drop') === 'selected')!);
+    assert.doesNotMatch(g.box.textContent, /about: green bench ×/);
+    await submit('put a lamp here');
+    assert.equal(g.ws().puts[2], `put a lamp here\n${spot}`, 'what was left out is not sent');
+    await pass(12_000);
+    assert.deepEqual(godState().inbox?.log?.map((t) => [t.text, t.about]), [['put a lamp here', 'the spot you clicked'], ['and now the one beside it', undefined], ['make THAT one red', 'green bench']]);
+    assert.doesNotMatch(g.box.textContent, /"id"|\{/);
+    // a text with no room beside it: said before it is sent
+    await act(async () => choose({ selected: `${S}.3` })); await settle();
+    const long = 'ж'.repeat(990); await write(long);
+    assert.match(g.box.textContent, /Your text is too long to send green bench with it/); assert.doesNotMatch(g.box.textContent, /about: green bench ×/);
+    await submit(long);
+    assert.equal(g.ws().puts[3], long);
+    // another thing chosen while a command is on its way stays chosen
+    await act(async () => choose({ selected: `${S}.3` })); await settle();
+    await write('and THAT one');
+    await act(async () => { props(all(g.box, 'FORM')[0]).onSubmit({ preventDefault() {} }); choose({ selected: `${S}.4` }); }); await settle();
+    assert.deepEqual([g.ws().puts[4], chosen()], [`and THAT one\n${line}`, { selected: `${S}.4` }]);
+  } finally { setBuildNodes(null); choose(null); await g.done(); }
 });

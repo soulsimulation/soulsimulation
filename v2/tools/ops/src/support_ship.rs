@@ -237,6 +237,9 @@ struct Look {
     /// The hashes of the folder's copies, for the write.
     hashes: BTreeMap<&'static str, [u8; 32]>,
     log: Log,
+    /// How many of its supports the bucket keeps ([`backup::Supports`]), of every store generation, and their bytes; or
+    /// the refusal they could not be counted for. `None` in a release, which does not ask: a count judges nothing.
+    kept: Option<Result<(usize, u64), &'static str>>,
 }
 
 struct Machine {
@@ -377,12 +380,22 @@ fn ship(args: &Args) -> R<i32> {
             },
         }
     }
+    let counts = || looks.iter().flatten().filter_map(|l| l.kept);
+    let (kept, kept_bytes) = counts()
+        .flatten()
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let kept = match (args.in_release, counts().filter(Result::is_err).count()) {
+        (true, _) => "not counted".to_owned(),
+        (false, 0) => format!("{kept}, {kept_bytes} bytes"),
+        (false, n) => format!("{kept}, {kept_bytes} bytes, and those of {n} worlds not counted"),
+    };
     let logs = match args.in_release {
         true => "their logs not looked at".to_owned(),
         false => format!("{logless} without their log"),
     };
     say(&format!(
-        "support-ship: {} worlds: {fit} fit, {missing} missing, {logs}, {unread} unread{}; {} bytes read in {} ms",
+        "support-ship: {} worlds: {fit} fit, {missing} missing, {logs}, {unread} unread{}; supports kept: {kept}; \
+         {} bytes read in {} ms",
         places.len(),
         match passed {
             0 => String::new(),
@@ -692,7 +705,9 @@ fn whole(dir: &Path, name: &str) -> Result<Whole, String> {
     }
     let fork = meta.get("fork") == Some(&Json::Bool(true));
     if !dir.join("boot").exists() {
-        return Err("no boot in it: damaged, or a world from before worlds kept one, which gets it at its next start".into());
+        return Err(
+            "no boot in it: damaged, or a world made without one; no start writes it".into(),
+        );
     }
     let boot = read("boot")?;
     let (facts, kinds, named) = manifest(&boot).ok_or("boot does not read")?;
@@ -724,9 +739,8 @@ fn whole(dir: &Path, name: &str) -> Result<Whole, String> {
     let now = worldd::boot::boot_of(dir, &kinds, &names).map_err(|e| format!("boot names {e}"))?;
     let mut note = String::new();
     if fork {
-        if now != boot {
-            return Err("a file boot names differs".into());
-        }
+        // By the start's own rule: an entry a release changed stands for the one `boot` names (#10234).
+        worldd::boot::fits(dir, &kinds).map_err(|_| "a file boot names differs")?;
         // A copy brought back alone has no header beside it; a world's folder does, and its start asks this first.
         if dir.join("header").exists() {
             worldd::boot::fork_fits(dir)?;
@@ -802,6 +816,9 @@ impl<S: Store> Store for Asked<S> {
     }
     fn put(&self, key: &str, _: &[u8], _: When) -> R<String> {
         refuse("store-error", format!("{key}: only read here"))
+    }
+    fn list(&self, prefix: &str) -> R<Vec<String>> {
+        Self::again(|| self.0.list(prefix))
     }
 }
 
@@ -996,6 +1013,7 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
             there.insert(name, (o, e.ship_s));
         }
     }
+    let kept_all = logs.map(|_| supports(m, p).map_err(|e| e.name));
     // The bucket first, the folder after: a world that ships in between is never taken for one with an older copy
     // without its folder's change being young.
     let (mine, whole) = folder(p)?;
@@ -1033,6 +1051,7 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
             states: states.into(),
             hashes: BTreeMap::new(),
             log,
+            kept: kept_all,
         })
     };
     let whole = match whole {
@@ -1089,7 +1108,20 @@ fn look(m: &Machine, p: &Place, logs: Option<&Bucket>) -> R<Look> {
         states,
         hashes,
         log,
+        kept: kept_all,
     })
+}
+
+/// How many of the world's supports the bucket keeps beside the newest, and their bytes. Nothing takes one away, so this
+/// is where their growth is seen.
+fn supports(m: &Machine, p: &Place) -> R<(usize, u64)> {
+    let bucket = Asked(&m.bucket);
+    let keys = bucket.list(&backup::Supports::of(&to_hex(&p.world.lineage), None).0)?;
+    let mut bytes = 0;
+    for k in &keys {
+        bytes += bucket.head(k)?.map_or(0, |(len, _)| len);
+    }
+    Ok((keys.len(), bytes))
 }
 
 /// Who else holds the world's claim, if this folder's last one (`token`) is not in force: what a world's own shipper
@@ -1123,14 +1155,14 @@ fn unfit(h: &Held, mine: &Files) -> State {
     }
 }
 
-/// The files of the bucket's copy that the folder lacks (one of a single file has no name for it), but for its entries:
-/// `boot` names those, so a whole folder has all it should, and a release may take one away. Of the rest nothing says
-/// whether they were taken away or lost.
+/// The files of the bucket's copy that the folder lacks (one of a single file has no name for it), but for its entries and
+/// the list of those it held: `boot` names the entries, so a whole folder has all it should, and a release may take one
+/// away, and that list with them. Of the rest nothing says whether they were taken away or lost.
 fn lost(there: &Files, mine: &Files) -> Vec<String> {
     let has = |n: &str| mine.iter().any(|(f, _)| f == n);
     let names = there.iter().map(|(n, _)| n);
     names
-        .filter(|n| !n.starts_with("entries/") && !has(n))
+        .filter(|n| !n.starts_with("entries/") && *n != backup::ENTRIES_HELD && !has(n))
         .cloned()
         .collect()
 }
@@ -1350,6 +1382,13 @@ fn about(l: &Look) -> String {
         }
         Log::To(at, Err(why)) => out.push_str(&format!("; its log to record {at}; {why}")),
         Log::Missing(why) if lacks(l).is_some() => out.push_str(&format!("; its log: {why}")),
+        _ => {}
+    }
+    match l.kept {
+        Some(Ok((n @ 1.., bytes))) => {
+            out.push_str(&format!("; its supports kept: {n}, {bytes} bytes"));
+        }
+        Some(Err(why)) => out.push_str(&format!("; its supports kept: not counted ({why})")),
         _ => {}
     }
     out

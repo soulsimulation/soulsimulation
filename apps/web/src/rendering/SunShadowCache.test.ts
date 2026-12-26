@@ -94,12 +94,14 @@ test('a shadow frame bakes still things into the cached map, then draws only the
 });
 
 test('later frames reuse the cache until the statics change; frames without shadows draw nothing', () => {
-  const { calls, frame, state } = rig();
+  const { calls, frame, state, baked } = rig();
   frame(true, 0); calls.length = 0;
   frame(false, 16); frame(true, 33);
   assert.deepEqual(calls, [{ lights: ['sun'], drawn: ['moving'] }]);
   calls.length = 0; state.revision++; frame(true, 300);
   assert.deepEqual(calls.map((c) => c.lights[0]), ['baked', 'sun']);
+  calls.length = 0; baked.userData.stillChanged = 1; frame(true, 600); frame(true, 900);
+  assert.deepEqual(calls.map((c) => c.lights[0]), ['baked', 'sun', 'sun'], 'a still thing stopped throwing its shadow');
 });
 
 test('the sun moving over a degree redraws the cache', () => {

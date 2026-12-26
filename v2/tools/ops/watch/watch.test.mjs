@@ -3,18 +3,18 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
-import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
-import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, publicNames, publicText, reportSince, room, run, scrubAddresses, sinceMarkdown, sink, tickShare, worldList } from './watch.mjs';
+import { DAY_MS, GATEWAY, KEPT_LINES, SERVICES, TOLD_OTHERWISE, daily, look, report, serve, services } from './look.mjs';
+import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, openState, publicNames, publicText, reportSince, room, run, scrubAddresses, sealState, sinceMarkdown, sink, standing, stateKey, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
-/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream})` writes its files as O1 and O4 would. */
+/** A worlds root with fake worlds: `set(world, {state, ticks, written, ageMs, oldestUs, stream, backup, shipping, archive, stream_backup, kept_words})` writes its files as O1 and O4 would. */
 function machine() {
   const root = mkdtempSync(join(tmpdir(), 'o15-'));
   for (const d of ['health', 'worlds', 'cache', 'directory/alarms', 'cgroup']) mkdirSync(join(root, d), { recursive: true });
@@ -30,11 +30,19 @@ function machine() {
       ...(s.memory ? { memory: s.memory } : {}),
       ...(s.stream ? { stream: s.stream } : {}),
       ...(s.parts ? { stream_named: s.parts } : {}),
+      ...(s.backup ? { backup: s.backup } : {}),
+      ...(s.shipping ? { shipping: s.shipping } : {}),
+      ...(s.archive ? { archive: s.archive } : {}),
+      ...(s.stream_backup ? { stream_backup: s.stream_backup } : {}),
+      ...(s.kept_words ? { kept_words: s.kept_words } : {}),
     }));
   };
   return {
     root,
     alarms: join(root, 'directory', 'alarms', 'local'),
+    directoryFile: join(root, 'directory.json'),
+    /** What the directory writes of its own copies (#9853), `ageMs` ago. */
+    directory(backup, ageMs = 0) { writeFileSync(this.directoryFile, JSON.stringify({ at_unix_ms: Date.now() - ageMs, backup })); },
     cgroup: join(root, 'cgroup'),
     routes: join(root, 'routes.json'),
     /** The slice's files as the kernel writes them (M10). */
@@ -96,7 +104,7 @@ function machine() {
 }
 
 async function instance(name, m) {
-  const server = serve({ root: m.root, alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, token: 'look-token', pause: async () => m.beat(), systemctl: (ids) => m.systemctl(ids), statfs: m.statfs });
+  const server = serve({ root: m.root, alarms: m.alarms, directory: m.directoryFile, cgroup: m.cgroup, routes: m.routes, token: 'look-token', pause: async () => m.beat(), systemctl: (ids) => m.systemctl(ids), statfs: m.statfs });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   return { server, port, inst: { name, url: `http://127.0.0.1:${port}/ops/watch`, token_env: 'LOOK_TOKEN' } };
@@ -124,6 +132,40 @@ test('a look: down, stalled, lag, restart-loop; asleep and stopped are healthy; 
   assert.equal(r.worlds.find((w) => w.world === W(7)).state, 'asleep');
   assert.equal(r.worlds.find((w) => w.world === W(8)).state, 'asleep');
   assert.ok(readWorlds(m.root, t).every((row) => row.watcher === t), 'every row shows the last look');
+});
+
+test('a world asked for that does not come up is told after a minute, until it does (#9931)', async () => {
+  const m = machine(), t = Date.now();
+  for (const i of [1, 2, 3, 4]) { m.set(W(i), { state: i === 4 ? 'running' : 'asleep', ...(i === 4 ? {} : { frozen: true, ageMs: 600_000 }) }); if (i !== 4) m.sleep(W(i)); }
+  const troubles = async () => Object.fromEntries((await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() })).worlds.map((w) => [w.world, w.trouble]));
+  const none = { [W(1)]: null, [W(2)]: null, [W(3)]: null, [W(4)]: null };
+  assert.deepEqual(await troubles(), none, 'no such file, as before the daemon that writes it');
+  // Asked for 5 minutes ago; 40 s ago; never; and one that is up, whatever an old file says.
+  writeFileSync(join(m.root, 'not-up.json'), JSON.stringify({ [W(1)]: t - 300_000, [W(2)]: t - 40_000, [W(4)]: t - 300_000 }));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'not-waking' });
+  // Up, though the daemon did not hear it say so: its line and its entry stay, its health record says it serves.
+  m.set(W(1), { state: 'running', frozen: false, ageMs: 0 }); m.sleep(W(1));
+  assert.deepEqual(await troubles(), none, 'a world that serves is never told as not waking');
+  m.set(W(1), { state: 'asleep', frozen: true, ageMs: 600_000 }); m.sleep(W(1));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'not-waking' });
+  writeFileSync(join(m.root, 'not-up.json'), '{}\n');
+  assert.deepEqual(await troubles(), none, 'told as well again');
+  writeFileSync(join(m.root, 'not-up.json'), '{"cut');
+  assert.deepEqual(await troubles(), none, 'an unreadable file says nothing');
+});
+
+test('a world asleep that nothing wakes is told after a minute, a stopped one never', async () => {
+  const m = machine(), t = Date.now();
+  for (const i of [1, 2, 3, 4]) m.set(W(i), { state: i === 3 ? 'stopped' : 'asleep', frozen: true, ageMs: 600_000 });
+  m.sleep(W(4));
+  const troubles = async () => Object.fromEntries((await look(m.root, { alarms: m.alarms, now: () => t, pause: async () => m.beat() })).worlds.map((w) => [w.world, w.trouble]));
+  const none = { [W(1)]: null, [W(2)]: null, [W(3)]: null, [W(4)]: null };
+  assert.deepEqual(await troubles(), none, 'no such file, as before the daemon that writes it');
+  // Seen 5 minutes ago; 40 s ago; stopped since; asleep anew since.
+  writeFileSync(join(m.root, 'no-alarm.json'), JSON.stringify({ [W(1)]: t - 300_000, [W(2)]: t - 40_000, [W(3)]: t - 300_000, [W(4)]: t - 300_000 }));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'no-alarm' });
+  writeFileSync(join(m.root, 'no-alarm.json'), '{"cut');
+  assert.deepEqual(await troubles(), none, 'an unreadable file says nothing');
 });
 
 test('no look wakes a world: no request is made and a sleeping world\'s files are left as they are (A3)', async () => {
@@ -203,6 +245,54 @@ test('#8431 a public stream that stopped, or still recovers 5 min after the star
   A.server.close();
 });
 
+test("#9923 kept words that cannot be read yet: one line with how many Souls' they are, asleep or awake, and one when none is left", async () => {
+  const a = machine();
+  a.set(W(1), { state: 'running' }); a.set(W(2), { state: 'asleep' }); a.set(W(3), { state: 'running' });
+  const inbox = join(a.root, 'worlds', W(2), 'inbox'), file = (n) => join(inbox, `${String(n).repeat(64)}.json`);
+  mkdirSync(inbox, { recursive: true });
+  for (const f of [file(1), `${file(1)}.pending`, join(inbox, 'heard')]) writeFileSync(f, 'said to one Soul');
+  const A = await instance('a', a), key = `words of world ${W(2)} on a`;
+  const aside = async () => Object.fromEntries((await (await fetch(A.inst.url, { headers: { authorization: 'Bearer look-token' } })).json()).worlds.map((w) => [w.world, w.words_aside]));
+  assert.deepEqual(await aside(), { [W(1)]: null, [W(2)]: 0, [W(3)]: null }, 'no folder is not known');
+  const sent = [], send = async (text) => (sent.push(text), true), anyones = [], open = Object.assign(async (text) => (anyones.push(text), true), { public: true });
+  const io = { sleep: async () => {}, env };
+  let state = await run([A.inst], {}, send, io);
+  assert.deepEqual(sent, []);
+  // Two files of one Soul and one of another; the gateway wrote the first Soul's inbox afresh since.
+  for (const f of [`${file(1)}.unread`, `${file(1)}.unread.2`, `${file(2)}.unread`]) writeFileSync(f, 'said to one Soul');
+  assert.equal((await aside())[W(2)], 2);
+  state = await run([A.inst], state, send, io);
+  assert.deepEqual(sent, [`Souls alert: a world or machine is in trouble\n- ${key}: kept words of 2 Souls cannot be read yet`]);
+  await run([A.inst], {}, open, io);
+  assert.equal(anyones.length, 1);
+  assert.match(anyones[0], /cannot be read yet$/);
+  for (const secret of [W(2), '1111', 'json', 'said']) assert.ok(!anyones[0].includes(secret), secret);
+  const now = async () => { state = await run([A.inst], state, send, io); return sent.splice(0); };
+  sent.length = 0;
+  rmSync(`${file(2)}.unread`);
+  assert.deepEqual(await now(), [], 'fewer: not told');
+  for (const n of [2, 3]) writeFileSync(`${file(n)}.unread`, '');
+  assert.deepEqual(await now(), [], 'one more than was told: not told');
+  const trouble = `Souls alert: a world or machine is in trouble\n- ${key}: `;
+  writeFileSync(`${file(4)}.unread`, '');
+  assert.deepEqual(await now(), [`${trouble}kept words of 4 Souls cannot be read yet`], 'twice as many as were told');
+  assert.deepEqual(await now(), []);
+  // A folder that is there and cannot be opened (here it is no folder) is told in its own words, and no folder says nothing.
+  rmSync(inbox, { recursive: true });
+  assert.deepEqual(await now(), [], 'what was told stays');
+  writeFileSync(inbox, '');
+  assert.equal((await aside())[W(2)], 'closed');
+  assert.deepEqual(await now(), [`${trouble}the folder of its kept words cannot be opened`]);
+  assert.deepEqual(await now(), []);
+  rmSync(inbox); mkdirSync(inbox); writeFileSync(`${file(1)}.unread`, '');
+  assert.deepEqual(await now(), [`${trouble}kept words of 1 Soul cannot be read yet`]);
+  rmSync(`${file(1)}.unread`);
+  state = await run([A.inst], state, send, io);
+  assert.match(sent[0], new RegExp(`^Souls recovered:\n- ${key}: no file stands aside any more, each taken back or let go \\(down since`));
+  assert.deepEqual(state.checks, {});
+  A.server.close();
+});
+
 test('#8431 a stream degraded for over 15 min is one alert, timed from the run that first saw it; serving is one recovery', async () => {
   const a = machine();
   a.set(W(1), { state: 'running', stream: { state: 'serving' } });
@@ -236,6 +326,534 @@ test('#8431 a stream degraded for over 15 min is one alert, timed from the run t
   clock += 10 * MIN; state = await run([A.inst], state, send, io);
   assert.equal(sent.length, 2, 'a new spell of 10 min is not yet trouble');
   A.server.close();
+});
+
+// #9769: a world's copies off the machine. `off(n worlds)`: a machine whose worlds all ship well, but for `rows` {n: what
+// its health file says instead}, and runs 5 min apart.
+const WELL = { state: 'running', backup: { state: 'current' }, shipping: { state: 'current', waiting: 0, behind_s: 0 }, archive: { state: 'current', queued: 0 } };
+async function off(t, n, rows = {}) {
+  const a = machine();
+  for (let i = 1; i <= n; i++) a.set(W(i), { ...WELL, ...rows[i] });
+  const A = await instance('a', a), sent = [];
+  t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+  let clock = Date.now(), state = {}, key = stateKey([A.inst], env);
+  // `between`: what happens after each of the run's first two looks.
+  const go = async (min = 5, between = async () => {}) => { clock += min * MIN; state = await run([A.inst], openState(JSON.parse(JSON.stringify(sealState(state, state.last && key))), key), async (text) => (sent.push(text), true), { sleep: between, env, now: () => clock }); return sent.length; };
+  await go(0);
+  return { a, inst: A.inst, sent, go, state: () => state };
+}
+
+test('#9769 one world whose backup or history is behind for 15 min is one alert, and one recovery', async (t) => {
+  const m = await off(t, 5);
+  // An older build gives no age of its history: the time since it was first seen counts.
+  m.a.set(W(1), { archive: { state: 'behind', tries: 4, queued: 2 } });
+  for (const min of [5, 5, 4]) assert.equal(await m.go(min), 0, 'under 15 min since first seen');
+  // This world counts by itself, and is over the bar at the first look.
+  m.a.set(W(2), { shipping: { state: 'current', waiting: 40, behind_s: 901 } });
+  assert.equal(await m.go(0), 1);
+  assert.match(m.sent[0], /^Souls alert: a world or machine is in trouble\n- backup of world 00aa2-01-0 on a: backup: its log is behind, for 15 min$/);
+  assert.equal(await m.go(6), 2, 'and the first one by the time since it was first seen');
+  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its history is behind, for 15 min$/);
+  for (let i = 0; i < 4; i++) assert.equal(await m.go(), 2, 'nothing while it stays so');
+  // It stops while it is behind: nothing says that it is well, so no recovery is told.
+  m.a.set(W(1), { state: 'stopped', frozen: true, ageMs: 600_000 });
+  m.a.set(W(2), WELL);
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /^Souls recovered:\n- backup of world 00aa2-01-0 on a \(down since .*\)$/);
+  assert.equal(await m.go(), 3);
+  m.a.set(W(1), { ...WELL, frozen: false, ageMs: 0 });
+  assert.equal(await m.go(), 4);
+  assert.match(m.sent[3], /^Souls recovered:\n- backup of world 00aa1-01-0 on a /);
+  assert.deepEqual(m.state().checks, {});
+  assert.equal(m.state().behind, undefined, 'and a new spell is timed afresh');
+});
+
+test('#9769 a claim that another process holds is told at once, whatever else is', async (t) => {
+  const m = await off(t, 3);
+  m.a.set(W(1), { backup: { state: 'claim-taken', stores_behind: 1, behind_s: 2 } });
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- claim of world 00aa1-01-0 on a: claim: another process holds the claim of world 00aa1-01-0, so what this one writes is not in its backup$/);
+  assert.equal(await m.go(20), 1);
+  // Only a write that went through shows that it holds the claim: not a silent store, not a start, not a bucket that fails.
+  for (const backup of [{ state: 'claim-unread', stores_behind: 1, behind_s: 9 }, undefined, { state: 'behind', stores_behind: 1, behind_s: 9 }, { state: 'claim-taken', stores_behind: 1, behind_s: 2 }]) {
+    m.a.set(W(1), { backup });
+    assert.equal(await m.go(), 1, `${backup?.state}: neither recovered nor told again`);
+  }
+  m.a.set(W(1), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- claim of world 00aa1-01-0 on a /);
+});
+
+test('#9769 a told backup is over when a look has seen it well, never when a start or a log that catches up says nothing', async (t) => {
+  const m = await off(t, 4);
+  m.a.set(W(1), { backup: { state: 'behind', stores_behind: 1, behind_s: 1000 }, shipping: { state: 'current', waiting: 80, behind_s: 1000 } });
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backup of world 00aa1-01-0 on a: backup: its backup is behind \(1 of its stores\), its log is behind, for 17 min$/);
+  // It starts again: no `backup` yet, then a log that still catches up.
+  m.a.set(W(1), { backup: undefined, shipping: { state: 'recovering' }, archive: { state: 'recovering' } });
+  assert.equal(await m.go(), 1);
+  m.a.set(W(1), { ...WELL, shipping: { state: 'current', waiting: 60, behind_s: 400 } });
+  assert.equal(await m.go(), 1);
+  m.a.set(W(1), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backup of world 00aa1-01-0 on a /);
+  assert.equal(m.state().behind, undefined);
+});
+
+test('#9769 short spells with everything shipped between them never add up, and a run without an answer forgets nothing', async (t) => {
+  const m = await off(t, 5);
+  const short = [{ backup: { state: 'behind', stores_behind: 1, behind_s: 3 } }, { backup: { state: 'claim-unread', stores_behind: 2, behind_s: 3 } },
+    { archive: { state: 'behind', tries: 1, behind_s: 3 } }, { shipping: { state: 'current', waiting: 9, behind_s: 70 } }];
+  // Each run finds a new spell of 3 s: of one kind five times, then of each in turn.
+  for (let i = 0; i < 28; i++) {
+    m.a.set(W(1), { ...WELL, ...short[i < 20 ? Math.floor(i / 5) : i % 4] });
+    assert.equal(await m.go(), 0, `spell ${i}`);
+  }
+  // A start that waits for its store is timed by the watcher: from the first look, and anew once a look has seen it well.
+  const waits = { ...WELL, shipping: { state: 'degraded', tries: 3, behind_s: 2 } };
+  m.a.set(W(1), waits);
+  for (const min of [5, 5]) assert.equal(await m.go(min), 0);
+  let look = 0;
+  assert.equal(await m.go(5, async () => m.a.set(W(1), look++ ? waits : WELL)), 0, 'well on the second look');
+  for (const min of [5, 5]) assert.equal(await m.go(min), 0, 'under 15 min since then');
+  // The machine gives no answer on one run: that is told, and the time goes on.
+  const url = m.inst.url;
+  m.inst.url = Object.assign(new URL(url), { port: 9 }).href;   // nothing answers there
+  assert.equal(await m.go(3), 1);
+  assert.match(m.sent[0], /- instance a: /);
+  m.inst.url = url;
+  assert.equal(await m.go(2), 3);
+  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its store gives no answer, for 15 min$/);
+  assert.match(m.sent[2], /^Souls recovered:\n- instance a /);
+});
+
+test('#9769 a backup whose thread hangs or has ended is told after 15 min, whatever its last word says', async (t) => {
+  const m = await off(t, 4), says = (state, last_pass_s) => m.a.set(W(1), { ...WELL, backup: { state, last_pass_s } });
+  for (const [state, age] of [['current', 1], ['starting', 400], ['current', 899]]) {
+    says(state, age);
+    assert.equal(await m.go(), 0, `${state}, ${age} s`);
+  }
+  says('current', 901);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backup of world 00aa1-01-0 on a: backup: its backup has stopped looking at its stores, for 15 min$/);
+  // Started again: its first look is under way, and until it has ended nothing has been seen well.
+  for (const age of [2, 20, 300]) {
+    says('starting', age);
+    assert.equal(await m.go(), 1, `starting, ${age} s`);
+  }
+  says('current', 0);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backup of world 00aa1-01-0 on a /);
+  says('starting', 1000);
+  assert.equal(await m.go(), 3, 'one whose first look never ends');
+});
+
+test("#9769 a public stream's copy that is behind is told after 15 min, one that another process writes at once", async (t) => {
+  const m = await off(t, 4), says = (stream_backup) => m.a.set(W(1), { ...WELL, stream_backup });
+  says({ state: 'degraded', tries: 4, behind: 90, behind_s: 890 });
+  assert.equal(await m.go(), 0);
+  says({ state: 'degraded', tries: 5, behind: 95, behind_s: 1190 });
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backup of world 00aa1-01-0 on a: backup: its public stream's copy is behind, for 20 min$/);
+  says({ state: 'current' });
+  assert.equal(await m.go(), 2);
+  says({ state: 'fenced', fault: 'stream-fenced' });
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /- claim of world 00aa1-01-0 on a: claim: another process has written the copy of the public stream of world 00aa1-01-0 in the store, so this one no longer writes it$/);
+  // Its claim is held all the while, and a stream that starts again says nothing: neither ends it.
+  for (const s of [undefined, { state: 'degraded', tries: 1, behind: 3, behind_s: 2 }]) {
+    says(s);
+    assert.equal(await m.go(), 3);
+  }
+  says({ state: 'current' });
+  assert.equal(await m.go(), 4);
+  assert.match(m.sent[3], /^Souls recovered:\n- claim of world 00aa1-01-0 on a /);
+});
+
+test('#9986 words held back are told after 15 min, once, and beside a backup that is behind; a word that is lost for good is not', async (t) => {
+  const m = await off(t, 4), says = (kept_words, more = {}) => m.a.set(W(1), { ...WELL, kept_words, ...more });
+  says({ lost: 1, held_back: 0, damaged: 0 });
+  for (let i = 0; i < 5; i++) assert.equal(await m.go(), 0, 'nothing to be done');
+  // A save mends them before it is told.
+  says({ lost: 0, held_back: 7, damaged: 0 });
+  assert.equal(await m.go(), 0);
+  says({ lost: 0, held_back: 0, damaged: 0 });
+  assert.equal(await m.go(), 0);
+  says({ lost: 1, held_back: 7, damaged: 0 });
+  for (let i = 0; i < 3; i++) assert.equal(await m.go(), 0, `${i * 5} min`);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- word store of world 00aa1-01-0 on a: word store: its files are damaged \(7 words held back, 1 lost\), for 15 min$/);
+  says({ lost: 1, held_back: 9, damaged: 0 }, { backup: { state: 'behind', stores_behind: 1, behind_s: 1000 } });
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /- backup of world 00aa1-01-0 on a: backup: its backup is behind/);
+  says({ lost: 1, held_back: 0, damaged: 0 });
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /^Souls recovered:\n/);
+  assert.match(m.sent[2], /- word store of world 00aa1-01-0 on a /);
+  // Damaged under a running world, which costs it nothing yet.
+  says({ lost: 0, held_back: 0, damaged: 2 });
+  for (let i = 0; i < 4; i++) await m.go();
+  assert.match(m.sent[3], /word store: its files are damaged \(0 words held back, 0 lost\), for 15 min$/);
+});
+
+test('#9769 a bucket setting that is lost is told at once, one that was never there is not', async (t) => {
+  const m = await off(t, 4), none = { backup: { state: 'off' } };
+  m.a.set(W(4), none);
+  assert.equal(await m.go(), 1, 'the one that had a bucket');
+  assert.match(m.sent[0], /- backup setting of world 00aa4-01-0 on a: backup: the setting of its bucket is gone, so nothing of world 00aa4-01-0 is copied off the machine any more; it was there until 2\d\d\d-.* UTC$/);
+  m.a.set(W(4), { backup: undefined });
+  assert.equal(await m.go(), 1, 'a start that has not said yet');
+  m.a.set(W(4), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backup setting of world 00aa4-01-0 on a /);
+  // A release that loses it stops every world's.
+  for (let i = 1; i <= 4; i++) m.a.set(W(i), none);
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /in trouble\n- backup settings on a: backup: the setting of the bucket is gone, so nothing of 4 of 4 worlds is copied off the machine any more$/);
+  assert.equal(await m.go(), 3);
+  for (let i = 1; i <= 4; i++) m.a.set(W(i), WELL);
+  assert.equal(await m.go(), 4);
+  assert.deepEqual(m.state().checks, {});
+  // A machine that never had one.
+  const n = await off(t, 3, { 1: none, 2: none, 3: none });
+  for (let i = 0; i < 3; i++) assert.equal(await n.go(), 0);
+});
+
+test('#9769 a store that is silent for every world is one message for the machine, and one recovery', async (t) => {
+  const m = await off(t, 6), silent = (s) => ({ backup: { state: 'claim-unread', stores_behind: 3, behind_s: s }, shipping: { state: 'current', waiting: 9, behind_s: s } });
+  // A world started while the store is silent never had its claim; one has no change of its own yet.
+  for (let i = 1; i <= 4; i++) m.a.set(W(i), silent(60 * i));
+  m.a.set(W(5), { backup: { state: 'current' }, shipping: { state: 'degraded', fault: 'store-unreachable', tries: 9 } });
+  for (const min of [5, 5]) assert.equal(await m.go(min), 0);
+  m.a.set(W(4), silent(16 * 60));
+  assert.equal(await m.go(4), 1);
+  assert.match(m.sent[0], /^Souls alert: a world or machine is in trouble\n- backups on a: backup: 5 of 6 worlds are behind, the longest for 16 min; most of them: its store gives no answer$/);
+  assert.doesNotMatch(m.sent[0], /store-unreachable/, 'states and ages only');
+  for (let i = 0; i < 5; i++) assert.equal(await m.go(), 1, 'nothing more while it lasts, for no world');
+  // The store answers again: all but one ship, and that one is told by itself.
+  for (const i of [1, 2, 3, 5]) m.a.set(W(i), WELL);
+  m.a.set(W(4), { backup: { state: 'behind', stores_behind: 1, behind_s: 45 * 60 }, shipping: WELL.shipping });
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[1], /- backup of world 00aa4-01-0 on a: backup: its backup is behind \(1 of its stores\), for 45 min$/);
+  assert.match(m.sent[2], /^Souls recovered:\n- backups on a \(down since .*\)$/);
+  m.a.set(W(4), WELL);
+  assert.equal(await m.go(), 4);
+  assert.deepEqual(m.state().checks, {});
+});
+
+test('#9769 an archive that ended for good is told at once, one that is behind after 15 min, and one message when it is all of them', async (t) => {
+  const m = await off(t, 5), ended = { archive: { state: 'stopped', fault: 'archive-missing: h/w/bundles/7' } };
+  m.a.set(W(1), ended);
+  assert.equal(await m.go(), 1, 'at once');
+  assert.match(m.sent[0], /- archive of world 00aa1-01-0 on a: archive: the history of world 00aa1-01-0 is no longer written, and its log on the disk is no longer cut\. A restart may not mend it, and the world may not come up again: read archive\.fault in its health\.json first$/);
+  assert.doesNotMatch(m.sent[0], /archive-missing|bundles/, 'the fault stays on the machine');
+  assert.equal(await m.go(20), 1);
+  // Its next start waits for the store first: that is no recovery yet.
+  m.a.set(W(1), { archive: { state: 'recovering' } });
+  assert.equal(await m.go(), 1);
+  m.a.set(W(1), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- archive of world 00aa1-01-0 on a /);
+  // Behind heals by itself: only after 15 min.
+  m.a.set(W(2), { archive: { state: 'behind', tries: 4, queued: 2 } });
+  for (const min of [5, 5, 5]) assert.equal(await m.go(min), 2);
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /- backup of world 00aa2-01-0 on a: backup: its history is behind, for 15 min$/);
+  m.a.set(W(2), WELL);
+  assert.equal(await m.go(), 4);
+  // What ends them all.
+  for (let i = 1; i <= 5; i++) m.a.set(W(i), ended);
+  assert.equal(await m.go(), 5);
+  assert.match(m.sent[4], /in trouble\n- archives on a: archive: the history of 5 of 5 worlds is no longer written, and their logs on the disk are no longer cut\. A restart may not mend it, and a world may not come up again: read archive\.fault in each health\.json first$/);
+  // They all start again, and wait for the store: none has written anything yet, nor when the first has.
+  for (let i = 1; i <= 5; i++) m.a.set(W(i), { archive: { state: 'recovering' } });
+  assert.equal(await m.go(), 5);
+  m.a.set(W(1), WELL);
+  assert.equal(await m.go(), 5);
+  for (let i = 1; i <= 5; i++) m.a.set(W(i), WELL);
+  assert.equal(await m.go(), 6);
+  assert.match(m.sent[5], /^Souls recovered:\n- archives on a \(down since .*\)$/);
+  assert.deepEqual(m.state().checks, {});
+});
+
+test('#9769 worlds that go to sleep while the store is silent are no recovery of the machine', async (t) => {
+  const m = await off(t, 3), silent = { backup: { state: 'claim-unread', stores_behind: 3, behind_s: 1200 } }, asleep = { state: 'stopped', frozen: true, ageMs: 600_000 };
+  for (const i of [1, 2, 3]) m.a.set(W(i), silent);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backups on a: backup: 3 of 3 worlds are behind, the longest for 20 min; /);
+  for (const i of [1, 2, 3]) {
+    m.a.set(W(i), asleep);
+    assert.equal(await m.go(), 1, `${i} asleep`);
+  }
+  m.a.set(W(1), { ...WELL, frozen: false, ageMs: 0 });
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backups on a /);
+});
+
+// #9853: the directory's own copies. Its file says how they stand; `souls-directory` runs on this machine.
+test("#9853 the directory's own backup that is behind, hangs or has ended is told, and its recovery only once it is seen well", async (t) => {
+  const m = await off(t, 1), on = (s) => m.a.directory({ last_pass_s: 1, other_writer: false, ...s }), alert = (text) => `Souls alert: a world or machine is in trouble\n- ${text}`;
+  m.a.unit('souls-directory', {});
+  assert.equal(await m.go(), 0, 'a build that writes nothing');
+  on({ state: 'current' });
+  assert.equal(await m.go(), 0);
+  assert.equal(await m.go(), 0);
+  on({ state: 'behind', stores_behind: 2, behind_s: 14 * 60 });
+  assert.equal(await m.go(), 0);
+  on({ state: 'behind', stores_behind: 2, behind_s: 16 * 60 });
+  assert.equal(await m.go(), 1);
+  assert.equal(m.sent[0], alert("backup of the directory on a: backup: the copies of the directory's own files are behind, for 16 min"));
+  // A start, no file, a directory that does not run: none of them is a recovery, nor another alert.
+  for (const go of [() => on({ state: 'starting' }), () => rmSync(m.a.directoryFile), () => (on({ state: 'current' }), m.a.unit('souls-directory', { active: 'activating' }))]) {
+    go();
+    await m.go();
+    assert.equal(m.sent.filter((s) => s.includes('of the directory')).length, 1);
+  }
+  m.a.unit('souls-directory', { active: 'active' });
+  const n = m.sent.length;
+  await m.go();
+  assert.match(m.sent.slice(n).join('\n'), /- backup of the directory on a \(down since /);
+  // Its thread hangs: its last word is old. The file itself may be the old one.
+  let sent = m.sent.length;
+  on({ state: 'current', last_pass_s: 16 * 60 });
+  assert.equal(await m.go(), sent + 1);
+  assert.equal(m.sent.at(-1), alert("backup of the directory on a: backup: the directory's own files are no longer looked at for a copy, for 16 min"));
+  on({ state: 'current' });
+  assert.equal(await m.go(), sent += 2);
+  m.a.directory({ state: 'current', last_pass_s: 1, other_writer: false }, 16 * 60_000);
+  assert.equal(await m.go(), sent += 1);
+  assert.match(m.sent.at(-1), /no longer looked at for a copy, for 16 min$/);
+  on({ state: 'current' });
+  assert.equal(await m.go(), sent += 1);
+  on({ state: 'stopped' });
+  assert.equal(await m.go(), sent += 1);
+  assert.equal(m.sent.at(-1), alert("backup of the directory on a: backup: the directory's own files are no longer copied off the machine: the thread that does it has ended"));
+  assert.equal(await m.go(), sent, 'told once');
+  // The directory moves to another machine: its unit is not this one's any more.
+  m.a.unit('souls-directory', { file: 'disabled', active: 'inactive' });
+  assert.equal(await m.go(), sent += 1);
+  assert.match(m.sent.at(-1), /^Souls recovered:\n- backup of the directory on a \(no longer on the machine\)$/);
+  assert.deepEqual(m.state().checks, {});
+});
+
+test('#9853 a second directory on the bucket, or a bucket setting that is gone, is told at once', async (t) => {
+  const m = await off(t, 1), on = (s) => m.a.directory({ last_pass_s: 1, other_writer: false, ...s });
+  m.a.unit('souls-directory', {});
+  // One that never had a bucket has chosen so.
+  m.a.directory({ state: 'off' });
+  assert.equal(await m.go(), 0);
+  on({ state: 'current' });
+  assert.equal(await m.go(), 0);
+  on({ state: 'current', other_writer: true });
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /in trouble\n- claim of the directory on a: claim: a copy of the directory's own files in the bucket is not the one it put there: another directory writes to the same bucket, or somebody changed or removed the copy$/);
+  assert.equal(await m.go(), 1);
+  for (const state of ['starting', 'current']) {
+    on({ state, other_writer: null });
+    assert.equal(await m.go(), 1, `started again, ${state}: its copies put, and none looked at since`);
+  }
+  on({ state: 'current' });
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- claim of the directory on a /);
+  m.a.directory({ state: 'off' });
+  assert.equal(await m.go(), 3);
+  assert.match(m.sent[2], /in trouble\n- backup setting of the directory on a: backup: the setting of its bucket is gone, so nothing of the directory's own files is copied off the machine any more; it was there until 2\d\d\d-.* UTC$/);
+  on({ state: 'current' });
+  assert.equal(await m.go(), 4);
+  assert.deepEqual(m.state().checks, {});
+});
+
+test("#9853 the look says how the directory's copies stand only where a token guards it, and only what the watcher needs", async (c) => {
+  const m = machine(), t = Date.now(), at = { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, directory: m.directoryFile, mark: false, now: () => t, pause: async () => {}, statfs: m.statfs };
+  writeFileSync(m.directoryFile, JSON.stringify({ at_unix_ms: t - 30_000, backup: { state: 'behind', stores_behind: 1, behind_s: 60, last_pass_s: 2, other_writer: false, accounts: 7 }, more: 'x' }));
+  const kept = { state: 'behind', stores_behind: 1, behind_s: 90, last_pass_s: 32, other_writer: false };
+  assert.deepEqual((await look(m.root, { ...at, systemctl: null })).directory, kept);
+  const other = await instance('a', m), url = new URL(other.inst.url);   // for its address alone
+  c.after(() => { other.server.close(); other.server.closeAllConnections(); });
+  for (const [token, want] of [['look-token', kept], ['', null]]) {
+    const server = serve({ root: m.root, ...at, systemctl: null, token });
+    c.after(() => { server.close(); server.closeAllConnections(); });
+    await new Promise((r) => server.listen(0, url.hostname, r));
+    url.port = server.address().port;
+    const r = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+    assert.deepEqual((await r.json()).directory, want, token || 'no token');
+  }
+  // Not where `souls-directory` does not run: what its file says is of another time.
+  const units = (ids) => m.systemctl(ids);
+  assert.equal((await look(m.root, { ...at, systemctl: units })).directory, null);
+  m.unit('souls-directory', {});
+  assert.deepEqual((await look(m.root, { ...at, systemctl: units })).directory, kept);
+  for (const bad of ['', '{"backup":{"state":"current"}}', '{"at_unix_ms":1}', 'null']) {
+    writeFileSync(m.directoryFile, bad);
+    assert.equal((await look(m.root, { ...at, systemctl: null })).directory, null, bad);
+  }
+});
+
+test("#9769 a world that slept through the machine's silent store is not told of it in its next start", async (t) => {
+  const m = await off(t, 4), asleep = { state: 'stopped', frozen: true, ageMs: 600_000 };
+  const silent = { backup: { state: 'claim-unread', stores_behind: 3, behind_s: 1200 } }, start = { state: 'running', backup: { state: 'claim-unread' }, shipping: { state: 'degraded' }, frozen: false, ageMs: 0 };
+  m.a.set(W(1), start);
+  for (const i of [2, 3, 4]) m.a.set(W(i), silent);
+  assert.equal(await m.go(), 1);
+  assert.match(m.sent[0], /- backups on a: backup: 4 of 4 worlds are behind, /);
+  m.a.set(W(1), asleep);
+  for (let i = 0; i < 8; i++) assert.equal(await m.go(), 1, 'asleep while the line is told');
+  for (const i of [2, 3, 4]) m.a.set(W(i), WELL);
+  assert.equal(await m.go(), 2);
+  assert.match(m.sent[1], /^Souls recovered:\n- backups on a /);
+  m.a.set(W(1), start);
+  assert.equal(await m.go(), 2, 'the few seconds of a start');
+  m.a.set(W(1), { ...WELL, frozen: false, ageMs: 0 });
+  assert.equal(await m.go(), 2);
+  assert.deepEqual(m.state().checks, {});
+});
+
+// The two channels a run may send to: the owner's own, and the open issue anybody reads. One watcher for each, at one machine.
+test("#9769 the public issue says only that a world's saved copies need a look; the owner's channel says what is wrong", async (t) => {
+  const a = machine(), own = [], open = [], say = (list, more) => Object.assign(async (text) => (list.push(text), true), more);
+  for (let i = 1; i <= 5; i++) a.set(W(i), WELL);
+  writeFileSync(a.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` }, 'quiet-garden': { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(2)}/views/x/` } } }));
+  const A = await instance('a', a);
+  t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+  let clock = Date.parse('2026-12-08T09:00:00Z'), states = [{}, {}];
+  // What each channel was sent by this run.
+  const go = async (min = 5) => {
+    clock += min * MIN;
+    const io = { sleep: async () => {}, env, slugs: new Set(['eden']), now: () => clock }, n = [own.length, open.length];
+    states = [await run([A.inst], states[0], say(own), io), await run([A.inst], states[1], say(open, { public: true }), io)];
+    return [own.slice(n[0]), open.slice(n[1])];
+  };
+  const trouble = 'Souls alert: a world or machine is in trouble\n';
+  assert.deepEqual(await go(0), [[], []]);
+  // Every kind of trouble, each at one world alone: one sentence for all of them.
+  const kinds = { 'another process holds the claim of eden': { backup: { state: 'claim-taken' } }, 'another process has written the copy': { stream_backup: { state: 'fenced' } }, 'the setting of its bucket is gone': { backup: { state: 'off' } },
+    'the history of eden .* is no longer written': { archive: { state: 'stopped' } }, 'its history is behind': { archive: { state: 'behind', behind_s: 1000 } }, 'its log is behind': { shipping: { state: 'current', behind_s: 1000 } },
+    'its backup is behind': { backup: { state: 'behind', stores_behind: 1, behind_s: 1000 } }, 'its store gives no answer': { backup: { state: 'claim-unread', stores_behind: 1, behind_s: 1000 } },
+    'its backup has stopped looking at its stores': { backup: { state: 'current', last_pass_s: 1000 } }, "its public stream's copy is behind": { stream_backup: { state: 'degraded', behind_s: 1000 } } };
+  const well = { ...WELL, backup: { state: 'current', last_pass_s: 1 }, stream_backup: { state: 'current' } };
+  for (const [full, row] of Object.entries(kinds)) {
+    a.set(W(1), row);
+    const [mine, anyones] = await go();
+    assert.equal(mine.length, 1);
+    assert.match(mine[0], new RegExp(full));
+    assert.deepEqual(anyones, [`${trouble}- eden on a: its saved copies need a look, since ${new Date(clock).toISOString().slice(0, 16).replace('T', ' ')} UTC`], full);
+    a.set(W(1), well);
+    assert.deepEqual((await go())[1], ['Souls recovered:\n- eden on a: its saved copies are in order again'], full);
+  }
+  // A second trouble of the same world, and the end of only one, are told to the owner alone.
+  a.set(W(2), { backup: { state: 'claim-taken' } });
+  assert.match((await go())[1][0], /\n- unlisted-1 on a: its saved copies need a look, since /);
+  a.set(W(2), { archive: { state: 'stopped' } });
+  let [mine, anyones] = await go();
+  assert.match(mine[0], /- archive of world /);
+  assert.deepEqual([mine.length, anyones], [1, []]);
+  a.set(W(2), { backup: WELL.backup });
+  [mine, anyones] = await go();
+  assert.match(mine[0], /^Souls recovered:\n- claim of world /);
+  assert.deepEqual([mine.length, anyones], [1, []]);
+  a.set(W(2), WELL);
+  assert.deepEqual((await go())[1], ['Souls recovered:\n- unlisted-1 on a: its saved copies are in order again']);
+  // The whole machine; a world that stands still is told as ever, in the same message.
+  for (let i = 1; i <= 5; i++) a.set(W(i), { backup: { state: 'off' } });
+  a.set(W(3), { stalled: true });
+  [mine, anyones] = await go();
+  assert.match(mine[0], /- backup settings on a: backup: the setting of the bucket is gone, so nothing of 5 of 5 worlds is copied off the machine any more/);
+  assert.match(anyones[0], /\n- unlisted-2 on a: stalled/);
+  assert.match(anyones[0], /\n- half or more of the worlds on a: their saved copies need a look, since 2026-12-08 \d\d:\d\d UTC$/);
+  for (let i = 1; i <= 5; i++) a.set(W(i), { ...WELL, stalled: false });
+  assert.match((await go())[1][0], /\n- half or more of the worlds on a: their saved copies are in order again/);
+  // One told by itself, then the machine with it among them: the end of its own is not the end of all.
+  a.set(W(2), { archive: { state: 'behind', behind_s: 1000 } });
+  assert.match((await go())[1][0], /\n- unlisted-1 on a: its saved copies need a look, since /);
+  for (let i = 1; i <= 4; i++) a.set(W(i), { ...(i === 2 && { archive: { state: 'behind', behind_s: 1000 } }), backup: { state: 'claim-taken' } });
+  assert.match((await go())[1][0], /\n- half or more of the worlds on a: their saved copies need a look, since /);
+  a.set(W(2), { ...WELL, backup: { state: 'claim-taken' } });
+  [mine, anyones] = await go();
+  assert.match(mine[0], /^Souls recovered:\n- backup of world |^Souls recovered:\n- archive of world /);
+  assert.deepEqual([mine.length, anyones], [1, []]);
+  for (let i = 1; i <= 4; i++) a.set(W(i), WELL);
+  assert.deepEqual((await go())[1], ['Souls recovered:\n- half or more of the worlds on a: their saved copies are in order again']);
+  // The directory: not even its machine.
+  a.unit('souls-directory', {});
+  for (const own of [{ state: 'behind', behind_s: 1000 }, { state: 'stopped' }, { state: 'current', last_pass_s: 1000 }, { state: 'current', other_writer: true }, { state: 'off' }]) {
+    a.directory(own);
+    [mine, anyones] = await go();
+    assert.match(mine[0], /- (backup|claim|backup setting) of the directory on a: .*the directory's own files/);
+    assert.deepEqual(anyones.map((x) => x.replace(/\d{4}-.* UTC/, 'then')), [`${trouble}- the directory: its saved copies need a look, since then`]);
+    a.directory({ state: 'current', last_pass_s: 1, other_writer: false });
+    assert.deepEqual((await go())[1], ['Souls recovered:\n- the directory: its saved copies are in order again']);
+  }
+  for (const text of open) assert.doesNotMatch(text, /backup|claim|archive|history|bucket|store|process|behind|setting|quiet-garden|00aa/);
+  assert.deepEqual(states.map((s) => s.checks), [{}, {}]);
+});
+
+test('#9769 the state between runs has no names of the checks of saved copies, and the next run knows them', async (t) => {
+  const m = await off(t, 5), key = stateKey([m.inst], env), names = /backup|claim|archive|history|bucket|behind/;
+  m.a.set(W(1), { backup: { state: 'claim-taken' }, archive: { state: 'behind', behind_s: 600 }, stalled: true });
+  assert.equal(await m.go(), 1);
+  const kept = sealState(m.state(), key), text = JSON.stringify(kept);
+  assert.match(m.sent[0], names);
+  assert.doesNotMatch(text, names);
+  assert.deepEqual(Object.keys(kept.checks), [`world ${W(1)} on a`], 'every other check as ever');
+  assert.deepEqual([kept.last.sent.length, kept.last.sent[0].split('\n').length], [1, 2]);
+  assert.deepEqual(sealState({ ...m.state(), last: { ...m.state().last, sent: ['Souls recovered:\n- backups on a (down)', 'test'] } }, key).last.sent, ['test']);
+  // Its length does not tell either.
+  assert.equal(kept.sealed.length, sealState({ ...m.state(), checks: {}, behind: undefined, buckets: undefined }, key).sealed.length);
+  assert.notEqual(kept.sealed, sealState(m.state(), key).sealed);
+  const back = openState(JSON.parse(text), key);
+  for (const k of ['checks', 'behind', 'buckets', 'kills', 'runs']) assert.deepEqual(back[k], JSON.parse(JSON.stringify(m.state()))[k], k);
+  assert.ok(back.behind && back.buckets);
+  // Another token, or none: what it knew of them is left out, and the rest stands.
+  for (const other of [stateKey([m.inst], { LOOK_TOKEN: 'another' }), null]) {
+    const { checks, behind, buckets, sealed } = openState(JSON.parse(text), other);
+    assert.deepEqual([Object.keys(checks), behind, buckets, sealed], [[`world ${W(1)} on a`], undefined, undefined, undefined]);
+  }
+  // A state from before, and one of a run that has no token.
+  assert.deepEqual(openState(m.state(), key), m.state());
+  assert.equal(stateKey([{ name: 'a', url: 'x' }], env), null);
+  assert.equal(sealState(m.state(), null), m.state());
+});
+
+test('#9769 a command on the machine says in full what is wrong with its copies, and changes nothing', async (t) => {
+  const a = machine(), files = () => readdirSync(a.root, { recursive: true }).sort().map((f) => [f, statSync(join(a.root, f)).mtimeMs]);
+  t.after(() => rmSync(a.root, { recursive: true, force: true }));
+  a.set(W(1), { ...WELL, backup: { state: 'claim-taken' }, archive: { state: 'behind', behind_s: 65 * 60 } });
+  a.set(W(2), { ...WELL, backup: { state: 'off' }, shipping: { state: 'recovering' } });
+  a.set(W(3), WELL);
+  a.set(W(4), { ...WELL, ageMs: 60_000 });
+  a.set(W(5), { ...WELL, state: 'stopped', backup: { state: 'claim-taken' } });
+  writeFileSync(a.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
+  const before = files(), ask = (root) => spawnSync(process.execPath, ['v2/tools/ops/watch/watch.mjs', '--copies', '--root', root, '--routes', a.routes, '--directory-backup', a.directoryFile], { cwd: new URL('../../../..', import.meta.url), encoding: 'utf8' });
+  const said = ask(a.root);
+  assert.equal(said.status, 0, said.stderr);
+  assert.deepEqual(said.stdout.trim().split('\n').map((l) => l.replace(/for \d+ s/, 'for N s')), [
+    `- eden (world ${W(1)}): backup: its history is behind, for 1 h 5 min`,
+    `- eden (world ${W(1)}): claim: another process holds the claim of eden (world ${W(1)}), so what this one writes is not in its backup`,
+    `- world ${W(2)}: backup: its store gives no answer, since when is not known here`,
+    `- world ${W(2)}: backup: no bucket is set, so nothing of it is copied off the machine`,
+    `- world ${W(4)}: no health written for N s, so what it says of its copies is old`,
+    '4 awake worlds asked, 5 troubles', 'the directory says nothing of its own copies here (it runs elsewhere, or is an older build)']);
+  assert.deepEqual(files(), before);
+  const own = () => ask(a.root).stdout.trim().split('\n').slice(5);
+  a.directory({ state: 'behind', stores_behind: 1, behind_s: 300, last_pass_s: 1, other_writer: true });
+  assert.deepEqual(own(), ["- the directory: backup: the copies of the directory's own files are behind, for 5 min",
+    "- the directory: claim: a copy of the directory's own files in the bucket is not the one it put there: another directory writes to the same bucket, or somebody changed or removed the copy",
+    '4 awake worlds and the directory asked, 7 troubles']);
+  a.directory({ state: 'off' });
+  assert.deepEqual(own(), ["- the directory: backup: no bucket is set, so nothing of the directory's own files is copied off the machine", '4 awake worlds and the directory asked, 6 troubles']);
+  a.directory({ state: 'current', last_pass_s: 1, other_writer: false });
+  assert.deepEqual(own(), ['4 awake worlds and the directory asked, 5 troubles']);
+  assert.equal(ask(join(a.root, 'health')).status, 2, 'no worlds there');
+});
+
+test('#9769 a short spell, a world with no store or no bucket, and an older build send nothing', async (t) => {
+  const no = { shipping: undefined, archive: undefined };
+  const m = await off(t, 5, { 2: { backup: { state: 'no-store' }, ...no }, 3: { backup: { state: 'off' }, ...no }, 4: { backup: undefined, ...no }, 5: { backup: { state: 'off' } } });
+  for (let i = 0; i < 6; i++) {
+    m.a.set(W(1), i % 2 ? WELL : { backup: { state: 'behind', stores_behind: 1, behind_s: 200 }, shipping: { state: 'current', waiting: 2, behind_s: 14 } });
+    assert.equal(await m.go(10), 0);
+  }
+  assert.deepEqual(standing({ backup: null, log: { state: 'current' } }).backup.log, { bad: null, ms: null, well: true }, 'a build that gives no age of its log');
 });
 
 test('a deploy\'s restart, a planned stop and a sleeping world send nothing (A2)', async () => {
@@ -290,7 +908,7 @@ test('M10.1 a look reports the slice\'s anonymous memory against its cap and eve
   m.log(W(1), `${t - 20 * 60_000} start`);                         // outside the 15 minutes
   m.log(W(1), `${t - 10 * 60_000} start`); m.log(W(1), `${t - 9 * 60_000} exit oom-kill (killed KILL)`);
   m.log(W(1), `${t - 9 * 60_000} start`); m.log(W(1), `${t - 8 * 60_000} ready`);
-  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const before = readdirSync(m.cgroup, { recursive: true }).map((f) => [f, statSync(join(m.cgroup, f)).mtimeMs]);
   const r = await look(m.root, { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, now: () => t, pause: async () => m.beat() });
   assert.deepEqual(r.memory, { anon_bytes: 20 * GiB, cap_bytes: 24 * GiB, oom_kill: 1403 });
@@ -330,12 +948,31 @@ test('M10.2 memory: one message at 85 % of the cap on all three looks, none belo
   A.server.close();
 });
 
+test('the routes table and its lock: a damaged file, a bad row and an old lock are told once each, and their end; a writer\'s moment is not', async () => {
+  const m = machine();
+  m.set(W(1), { state: 'running' });
+  const good = JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } });
+  writeFileSync(m.routes, good); mkdirSync(`${m.routes}.lock`);
+  const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true);
+  let state = {}; const go = async () => { sent.length = 0; state = await run([A.inst], state, send, { sleep: async () => {}, env }); return sent.join('\n'); };
+  assert.equal(await go(), '', 'a lock just taken');
+  const old = new Date(Date.now() - 4 * 60_000); utimesSync(`${m.routes}.lock`, old, old);
+  assert.match(await go(), /- routes lock on a: routes lock: held for 4 min: no world can be made, archived or restored/);
+  assert.equal(await go(), '', 'once');
+  rmSync(`${m.routes}.lock`, { recursive: true }); writeFileSync(m.routes, good.slice(0, 40));
+  const cut = await go(); assert.match(cut, /- routes on a: routes: the table the worlds are reached by is cut or damaged/); assert.match(cut, /- routes lock on a \(down since/);
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: JSON.parse(good).worlds.eden, secret: 7 } }));
+  await go(); assert.equal(state.checks?.['routes on a'] === undefined, false, 'still down, by its bad row'); assert.doesNotMatch(JSON.stringify(state), /secret/);
+  writeFileSync(m.routes, good); assert.match(await go(), /- routes on a \(down since/);
+  A.server.close();
+});
+
 test('M10.2 killed: said once, with the world\'s name, when a kill counter rose or a new oom exit is recorded', async () => {
   const m = machine();
   m.set(W(1), { state: 'running' }); m.set(W(2), { state: 'running' });
   m.slice({ anon: GiB, max: 24 * GiB, kills: 1390 });
   m.log(W(1), `${Date.now() - 3_600_000} exit oom-kill (killed KILL)`);   // an old kill: the first run only learns it
-  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const A = await instance('a', m);
   const sent = [], send = async (text) => (sent.push(text), true);
   let state = await run([A.inst], {}, send, { sleep: async () => {}, env });
@@ -415,7 +1052,7 @@ test('#5640 a look tells each unplanned start by how the world ended, and no pla
 async function watched(t) {
   const m = machine(), sent = [];
   m.set(W(1), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   const A = await instance('a', m);
   t.after(() => { A.server.close(); A.server.closeAllConnections(); });
   const it = { m, A, state: {}, send: async (text) => (sent.push(text), true),
@@ -502,7 +1139,7 @@ test('#5640 a look or a state from before the change tells no old restart, and a
 test('#5640 --restarts gives each world\'s unplanned starts since a time, with the reasons, and only reads', () => {
   const m = machine(), release = Date.parse('2026-11-30T12:00:00Z'), LOOK = join(import.meta.dirname, 'look.mjs');
   for (const n of [1, 2, 3, 4]) m.set(W(n), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   write(m, W(1), release - 10 * MIN, ['start', 'ready', 'exit tick-stalled (exited 86)', 'start', 'ready']);   // before the release
   write(m, W(1), release, ['stop', 'start', 'ready']);                                                          // the release
   write(m, W(1), release + 10 * MIN, ['exit tick-stalled (exited 86)', 'start', 'exit disk-failed (exited 87)', 'start', 'exit tick-stalled (exited 86)', 'start', 'ready', 'stop', 'start', 'ready']);
@@ -557,7 +1194,7 @@ test('#6582 a world is named by its slug only when the public list has it; an un
   const m = machine(), t = Date.now(), hidden = W(2), listed = W(1);
   m.set(listed, { state: 'running' }); m.set(hidden, { state: 'running' }); m.set(W(3), { state: 'stopped', frozen: true, ageMs: 600_000 });
   m.slice({ anon: 6 * GiB, max: 24 * GiB, kills: 4 });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { stream: `/s/w/${hidden}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { gateway: 'http://127.0.0.1:1', stream: `/s/w/${hidden}/views/x/` } } }));
   write(m, hidden, t - 30 * MIN, ['start', 'ready', 'exit tick-stalled (exited 86)', 'start', 'ready']);
   const body = await look(m.root, { alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, now: () => t, pause: async () => m.beat() });
   const names = publicNames(body, new Set(['eden']));
@@ -629,7 +1266,7 @@ test('#6582 two runs in a row with the same check down, the state saved between 
 
 // #6378: the machine itself. The services that should be up, the disk and the room for one more world.
 const fresh = (m) => ({ alarms: m.alarms, cgroup: m.cgroup, routes: m.routes, mark: false, pause: async () => m.beat(), systemctl: (ids) => m.systemctl(ids), statfs: m.statfs });
-const SERVICES5 = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp'];
+const SERVICES6 = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp', 'souls-host'];
 
 test('#6378 A1 the look has services, disk and tasks: one row per unit that should be up, none for a disabled or unknown one', async () => {
   const m = machine();
@@ -650,7 +1287,7 @@ test('#6378 A1 the look has services, disk and tasks: one row per unit that shou
     { unit: `souls-gateway@${W(2)}`, active: true, state: 'active (running)', restarts: 0 },
   ]);
   assert.equal(m.calls.length, 1, 'one systemctl show for every unit');
-  assert.deepEqual(m.calls[0], [...SERVICES5, `souls-gateway@${W(1)}`, `souls-gateway@${W(2)}`].map((u) => `${u}.service`));
+  assert.deepEqual(m.calls[0], [...SERVICES6, `souls-gateway@${W(1)}`, `souls-gateway@${W(2)}`].map((u) => `${u}.service`));
   assert.equal(r.disk.total_bytes, 400 * GiB);
   assert.equal(Math.round((100 * r.disk.free_bytes) / r.disk.total_bytes), 37);
   assert.deepEqual(r.tasks, { current: 1200, max: 4096 });
@@ -661,10 +1298,58 @@ test('#6378 A1 the look has services, disk and tasks: one row per unit that shou
   assert.equal((await look(join(m.root, 'not-there'), { ...fresh(m), statfs: undefined, systemctl: null })).disk, null, 'no file system to read');
 });
 
+test('every unit of ours that is always started again is asked for, or named as told of otherwise', () => {
+  const units = new URL('../units/', import.meta.url);
+  const always = readdirSync(units).filter((f) => f.endsWith('.service') && /^Restart=always$/m.test(readFileSync(new URL(f, units), 'utf8'))).map((f) => f.slice(0, -'.service'.length));
+  assert.deepEqual(always.sort(), [...SERVICES, GATEWAY(''), ...Object.keys(TOLD_OTHERWISE)].sort());
+});
+
+test('a host agent that ends at every start, waiting for the next: one message that names it, and none that it is back while it waits', async () => {
+  const m = machine();
+  for (const u of SERVICES6) m.unit(u, {});
+  const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
+  let state = await run([A.inst], {}, send, io);
+  m.unit('souls-host', { active: 'activating', sub: 'auto-restart', restarts: 58 });
+  state = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /- service souls-host on a: service down: activating \(auto-restart\)/);
+  assert.equal((await look(m.root, fresh(m))).services.find((s) => s.unit === 'souls-host').active, false);
+  // Its counter goes on rising for as long as it is down: that is not told again at every run.
+  for (const restarts of [116, 174, 232]) {
+    m.unit('souls-host', { active: 'activating', sub: 'auto-restart', restarts });
+    state = await run([A.inst], state, send, io);
+    assert.equal(sent.length, 1, `not told again at ${restarts}`);
+    assert.equal(state.kills.a.services['souls-host'], restarts, 'the counter is learned');
+  }
+  // Up again: only that; and restarts after it are told as ever.
+  m.unit('souls-host', { active: 'active', sub: 'running', restarts: 280 });
+  const back = await run([A.inst], state, send, io);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /^Souls recovered:/);
+  m.unit('souls-host', { restarts: 284 });
+  await run([A.inst], back, send, io);
+  assert.equal(sent.length, 3);
+  assert.match(sent[2], /service restarting: souls-host on a restarted 4 times/);
+  sent.length = 1;
+  // One of the three looks falls on a moment it runs: still down.
+  let asked = 0;
+  const flicker = machine();
+  A.server.close();
+  for (const u of SERVICES6) flicker.unit(u, {});
+  const own = flicker.systemctl.bind(flicker);
+  flicker.systemctl = (ids) => { asked += 1; flicker.unit('souls-host', asked % 3 === 2 ? { active: 'active', sub: 'running', restarts: 290 } : { active: 'activating', sub: 'auto-restart', restarts: 290 }); return own(ids); };
+  const B = await instance('a', flicker);
+  state = await run([{ ...B.inst, name: 'a' }], state, send, io);
+  assert.ok(asked >= 3, `${asked} looks`);
+  assert.equal(sent.length, 1, 'not called back');
+  assert.ok(state.checks['service souls-host on a'], 'kept as down');
+  B.server.close();
+});
+
 test('#6378 A2 a healthy world whose gateway is dead, and the directory inactive: one message naming each unit, one on their return', async () => {
   const m = machine();
   m.set(W(1), { state: 'running' });
-  for (const u of SERVICES5) m.unit(u, {});
+  for (const u of SERVICES6) m.unit(u, {});
   m.unit(`souls-gateway@${W(1)}`, {});
   m.unit('souls-alarms', { file: 'disabled', active: 'inactive', sub: 'dead' });           // disabled and inactive: never told
   const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
@@ -706,7 +1391,7 @@ test('#6378 a world removed while its gateway was down: the check leaves with it
 
 test('#6378 A3 service restarting: the relay\'s restarts rising by 4 between two runs send one message; by 1, none; a fall is learned', async () => {
   const m = machine();
-  for (const u of SERVICES5) m.unit(u, {});
+  for (const u of SERVICES6) m.unit(u, {});
   m.unit('souls-agents', { restarts: 1 });
   const A = await instance('a', m), sent = [], send = async (text) => (sent.push(text), true), io = { sleep: async () => {}, env };
   let state = await run([A.inst], {}, send, io);
@@ -785,7 +1470,7 @@ test('#6540 a full machine while another has room is told so; every machine full
 test('#6378 a look with services null tells no service; facts print the services, disk, tasks and room, a gateway by its public name', async () => {
   const m = machine(), t = Date.now();
   m.set(W(1), { state: 'running' }); m.set(W(2), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   m.unit('souls-directory', {}); m.unit(`souls-gateway@${W(1)}`, { restarts: 3 }); m.unit(`souls-gateway@${W(2)}`, { active: 'failed', sub: 'failed' });
   m.slice({ anon: 6 * GiB, max: 24 * GiB }); m.pids(500, 4096); m.disk(42, 100 * GiB);
   const body = await look(m.root, { ...fresh(m), now: () => t });
@@ -819,7 +1504,7 @@ test('#6526 a running world\'s row carries its unit, its gateway, held and in-us
   m.unitFiles(`souls-gateway@${W(1)}`, { anon: 14 * MiB, current: 20 * MiB, peak: 22 * MiB, tasks: 9, usec: 800_000 });
   m.unitFiles(`worldd@${W(3)}`, { anon: 60 * MiB, current: 80 * MiB, tasks: 30, usec: 1_000_000 });   // no memory.peak here
   m.slice({ anon: 2 * GiB, max: 24 * GiB }); m.pids(80, 4096);
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` }, plain: { stream: `/s/w/${W(3)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` }, plain: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(3)}/views/x/` } } }));
   const body = await look(m.root, { ...fresh(m), now: () => t });
   const row = (w) => body.worlds.find((r) => r.world === w);
   assert.deepEqual(row(W(1)).unit, { anon_bytes: 400 * MiB, current_bytes: 450 * MiB, peak_bytes: 700 * MiB, max_bytes: 2 * GiB, tasks: 31, cpu_usec: 12_000_000 });
@@ -1004,7 +1689,7 @@ test('#6527 --daily prints the day\'s table by public name, ticks on time since 
   const m = machine(), t = Date.now(), MiB = 2 ** 20;
   m.set(W(1), { state: 'running', ticks: 10_000, over: 50, memory: { in_use_bytes: 300 * MiB, held_bytes: 512 * MiB } });
   m.set(W(2), { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${W(1)}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${W(1)}/views/x/` } } }));
   write(m, W(1), t - 30 * H, ['start', 'ready']);
   write(m, W(1), t - 4 * H, ['stop', 'start', 'ready']);
   m.unitFiles(`worldd@${W(1)}`, { anon: 500 * MiB, current: 520 * MiB, max: 2 * GiB, tasks: 30, usec: 1 });
@@ -1214,7 +1899,7 @@ test('#5640 the github-issue sink opens the issue on its first message, then com
 test('#5640 a public sink is sent each world by its public name: no id, no unlisted name, also in the daily message', async (t) => {
   const m = machine(), listed = W(1), hidden = W(2);
   m.set(listed, { state: 'running' }); m.set(hidden, { state: 'running' });
-  writeFileSync(m.routes, JSON.stringify({ worlds: { eden: { stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { stream: `/s/w/${hidden}/views/x/` } } }));
+  writeFileSync(m.routes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { gateway: 'http://127.0.0.1:1', stream: `/s/w/${listed}/views/x/` }, 'quiet-garden': { gateway: 'http://127.0.0.1:1', stream: `/s/w/${hidden}/views/x/` } } }));
   const A = await instance('m1', m);
   t.after(() => A.server.close());
   const sent = [], send = Object.assign(async (text) => (sent.push(text), true), { public: true });

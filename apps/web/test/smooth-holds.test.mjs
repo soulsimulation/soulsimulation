@@ -100,7 +100,9 @@ test('a recorded trace is read as it was written, and a still world\'s lines mov
   const same = recorded(lines(parts));
   assert.deepEqual(same.parts, parts);
   assert.equal(measure(same, { runs: 1 }).heldFrames, measure(TRACES.stall(), { runs: 1 }).heldFrames);
-  // the world still for its second half: the same times, told by the pointer
+  // the world still for its second half: the same times, told by the pointer. Two of the five late arrivals are parts, and
+  // stop the picture as they do above; the other three are words of a still world, and the page goes on past them (#9657)
   const still = measure(recorded(lines(parts.map((p) => (p.n < 300 ? p : { ...p, n: null })))), { runs: 1 });
-  assert.equal(still.heldFrames, measure(TRACES.stall(), { runs: 1 }).heldFrames);
+  assert.ok(still.heldFrames > 0);
+  assert.equal(still.heldFrames, measure(TRACES.stall(), { runs: 1 }).heldFrames * 2 / 5);
 });

@@ -80,6 +80,12 @@ fn on_segment(a: P, b: P, p: P) -> (P, i128) {
     (c, d[0] * d[0] + d[1] * d[1])
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often [`nearest_where`] was asked, which reads every triangle it is given.
+    pub(crate) static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The nearest legal point to `at` (µm, the node's frame) and its piece: `at` itself when a piece holds it, else the
 /// nearest point of any triangle's edge, moved 1 mm into that triangle (towards its centroid) so that it lies inside
 /// whatever the rounding. Ties go to the first piece and triangle. `None` when there is no ground at all.
@@ -93,11 +99,14 @@ where
 
 /// [`nearest`] among the points `ok` keeps: a piece whose nearest point it refuses (ground sealed off from the main
 /// ground, `crate::mover::Floors::sealed`) is passed over and the next nearest piece tried. `None` when none is kept.
+/// Every triangle is read: a surface gives the same from those about ([`crate::mover::Surface::nearest_where`]).
 pub fn nearest_where<'a, P>(pieces: P, at: Vec3, ok: &dyn Fn(Vec3) -> bool) -> Option<(u32, Vec3)>
 where
     P: IntoIterator<Item = &'a Piece> + Copy,
     P::IntoIter: ExactSizeIterator,
 {
+    #[cfg(test)]
+    WHOLE_READS.set(WHOLE_READS.get() + 1);
     let mut skip: Vec<u32> = Vec::new();
     if let Some(q) = piece_of(pieces, at) {
         if ok(at) {
@@ -106,7 +115,7 @@ where
         skip.push(q);
     }
     while skip.len() < pieces.into_iter().len() {
-        let (q, s) = nearest_off(pieces, at, &skip)?;
+        let (_, q, s) = nearest_off((0..).zip(pieces), at, &skip)?;
         if ok(s) {
             return Some((q, s));
         }
@@ -115,28 +124,29 @@ where
     None
 }
 
-/// The nearest point to `at` of any piece not in `skip`, moved 1 mm into its triangle.
-fn nearest_off<'a>(
-    pieces: impl IntoIterator<Item = &'a Piece>,
+/// The nearest point to `at` of any of `pieces` (each with its number, in the numbers' order) not in `skip`, moved 1 mm
+/// into its triangle; with its piece, and first how far it was before that (µm, squared).
+pub(crate) fn nearest_off<'a>(
+    pieces: impl IntoIterator<Item = (u32, &'a Piece)>,
     at: Vec3,
     skip: &[u32],
-) -> Option<(u32, Vec3)> {
+) -> Option<(i128, u32, Vec3)> {
     let p = [i128::from(at.x), i128::from(at.z)];
     let mut best: Option<(i128, u32, P, [P; 3])> = None;
-    for (q, pc) in pieces.into_iter().enumerate() {
-        if skip.contains(&(q as u32)) {
+    for (q, pc) in pieces {
+        if skip.contains(&q) {
             continue;
         }
         for t in tris(pc) {
             for k in 0..3 {
                 let (c, d) = on_segment(t[k], t[(k + 1) % 3], p);
                 if best.is_none_or(|b| d < b.0) {
-                    best = Some((d, q as u32, c, t));
+                    best = Some((d, q, c, t));
                 }
             }
         }
     }
-    let (_, q, c, t) = best?;
+    let (d2, q, c, t) = best?;
     let g = [
         (t[0][0] + t[1][0] + t[2][0]) / 3,
         (t[0][1] + t[1][1] + t[2][1]) / 3,
@@ -149,7 +159,7 @@ fn nearest_off<'a>(
         [c[0] + d[0] * 1000 / l, c[1] + d[1] * 1000 / l]
     };
     let s = if inside(t, s) { s } else { g };
-    Some((q, Vec3::new(s[0] as i64, at.y, s[1] as i64)))
+    Some((d2, q, Vec3::new(s[0] as i64, at.y, s[1] as i64)))
 }
 
 /// The piece `at` lies on, or within `tol` mm of.

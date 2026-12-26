@@ -41,7 +41,7 @@ fn touched(dir: &Path) -> [Option<Files>; 5] {
 
 /// An old build at `at`: this one, which says of every entry whose `from` section is a newer release's what a build
 /// that does not read a section says at its start, and has no `entries unread`. With `serves` false its start never serves.
-fn old_build(at: &Path, serves: bool) -> PathBuf {
+pub(super) fn old_build(at: &Path, serves: bool) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let exe = env!("CARGO_BIN_EXE_worldd").replace('\'', "'\\''");
     let serve = match serves {
@@ -70,7 +70,7 @@ fn old_build(at: &Path, serves: bool) -> PathBuf {
 const OLD: &[u8] = b"the old build";
 const NEW: &[u8] = b"the build being left";
 
-fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
+pub(super) fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_worldd"));
     c.args(["entries", "back", "--dir"])
         .arg(dir)
@@ -83,7 +83,7 @@ fn back(dir: &Path, old: &Path, scratch: &Path) -> Command {
     c
 }
 
-fn done(mut c: Command) -> (i32, String) {
+pub(super) fn done(mut c: Command) -> (i32, String) {
     let out = c.output().expect("worldd entries back runs");
     let said = format!(
         "{}{}",
@@ -395,5 +395,124 @@ fn i9512_a_world_going_back_gets_the_entries_its_old_build_reads() {
         "{said}"
     );
     assert!(!said.contains("unread eden:bench"), "{said}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A kind the old build reads as it is keeps the release's entry while the world uses what only that entry has: here a
+/// form that takes a tile off a mosaic board, which the earlier entry lacks. With no tile on a board it goes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn i9512_a_thing_only_the_release_can_take_out_keeps_its_entry() {
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let d = scratch("eu");
+    let start = d.join("start");
+    std::fs::create_dir_all(&start).unwrap();
+    for f in ["art/mosaic_board.json", "art/mosaic_tile.json"] {
+        let from = content.join(f);
+        std::fs::copy(&from, start.join(from.file_name().unwrap())).unwrap();
+    }
+    let facts = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&start));
+    let (old, room) = (old_build(&d.join("old"), true), d.join("r"));
+    // The set from before the release: the same board, with no way to take a tile off.
+    released(&w.dir, &[], true);
+    let before = w
+        .dir
+        .join("entries.before")
+        .join(file_of(&w.dir, "eden:mosaic_board"));
+    let json::Value::Obj(mut entry) =
+        json::parse(&std::fs::read_to_string(&before).unwrap()).unwrap()
+    else {
+        panic!("an entry")
+    };
+    entry.retain(|(k, _)| k != "howtos");
+    let forms = entry.iter_mut().find(|(k, _)| k == "forms");
+    let Some((_, json::Value::Obj(forms))) = forms else {
+        panic!("forms")
+    };
+    forms.retain(|(k, _)| k != "take_off");
+    std::fs::write(&before, json::Value::Obj(entry).to_json()).unwrap();
+    supervisor::deploy::note_kept(&w.dir, OLD, NEW).unwrap();
+
+    let (code, said) = done(back(&w.dir, &old, &room));
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("entries: w: put back eden:mosaic_board "),
+        "no board, no tile: {said}"
+    );
+    std::fs::remove_dir_all(w.dir.join("entries.back")).unwrap();
+
+    let bucket = d.join("bucket");
+    let (c, creator) = creator(0xd1);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 60);
+    let (_, rules) = served_copy(&w);
+    let pinned = |plain: &str| {
+        let full = |k: &&String| replica::world_model::plain(k) == plain;
+        rules.kinds.keys().find(full).expect("pinned").clone()
+    };
+    let (board, tile) = (pinned("eden:mosaic_board"), pinned("eden:mosaic_tile"));
+    let cell = *rules.kinds[&board].slots.keys().next().expect("its slot");
+    let place = |kind: &str, parent: Id, slot: Option<u64>| Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(parent),
+        at: Spot {
+            slot,
+            position: slot.map_or(Vec3::new(-30 * M, 0, 30 * M), |_| Vec3::ZERO),
+            orientation: Quat::IDENTITY,
+            support: slot.map_or(
+                Support::Surface {
+                    surface: parent,
+                    height: 0,
+                },
+                |_| Support::Slot,
+            ),
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let (url, tokens) = gateway(&socket, &[creator]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let op = place(&board, w.ground, None);
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, op)).await;
+    assert_eq!(got.kind, 1, "a board on the ground: {got:?}");
+    let op = place(&tile, got.names[&1], Some(cell));
+    let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, op)).await;
+    assert_eq!(got.kind, 1, "a tile on it: {got:?}");
+    drop(ws);
+    drop(s);
+
+    let release = files(&w.dir, "entries");
+    let (code, said) = done(back(&w.dir, &old, &room));
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("kept: entries.slot-unopened: w: eden:mosaic_board: "),
+        "{said}"
+    );
+    assert!(said.contains("things are in it: 1"), "{said}");
+    assert!(
+        said.contains("entries: w: nothing put back: 1 kinds"),
+        "{said}"
+    );
+    assert_eq!(files(&w.dir, "entries"), release);
+    assert!(!w.dir.join("entries.back").exists());
+
+    // The same use, of an entry the old build does not read: it goes back, since nothing of the kind could be used
+    // otherwise, and the use is said.
+    released(&w.dir, &["eden:mosaic_board"], false);
+    let (code, said) = done(back(&w.dir, &old, &room));
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("entries: w: put back eden:mosaic_board "),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "unserved: entries.slot-unopened: w: eden:mosaic_board: put back all the same: "
+        ),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }

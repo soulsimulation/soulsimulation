@@ -1,16 +1,8 @@
 // Soul Actions entry 34: a watering can carried by its handle, the hook it hangs on, and a planter whose plants grow.
 // Opt-in revisions: v1 cans keep their own fill/empty actions; v1 planters keep moisture only (entries 16 and 18).
 import type { DefInput } from '../schemas.ts';
-
-/** Litres a full can holds; one pour gives at most POUR_LITRES (three pours empty a full can). */
-export const CAN_LITRES = 10, POUR_LITRES = 4;
-/** The can's handle grip (where the palm closes, the crown of the arched handle) and the rose (where the water leaves).
- *  The def's origin is right under the grip (the drum's centre is 6 cm ahead), so the can hangs the same whatever its yaw. */
-export const CAN_GRIP: [number, number, number] = [0, 0.39, 0], CAN_ROSE: [number, number, number] = [0.465, 0.352, 0];
-/** The filler opening on top of the can (the tap's water goes in here). */
-export const CAN_OPENING: [number, number, number] = [0.115, 0.27, 0];
-/** The hook (local): where the can's handle grip rests on its arm when it hangs, clear of the post. */
-export const HOOK_PEG: [number, number, number] = [0, 1.226, 0.22];
+import { CAN_LITRES, POUR_LITRES, CAN_GRIP, CAN_ROSE, CAN_OPENING, HOOK_PEG } from './watering-can-facts.ts';
+export * from './watering-can-facts.ts';
 
 const canPalette = { metal: '#c3cbce', dark: '#6b7376', water: '#5b8fb8' };
 const wateringCan: DefInput = {
@@ -59,8 +51,6 @@ const canHook: DefInput = {
   size: { box: [0.12, 1.55, 0.14] },
 } as unknown as DefInput;
 
-/** Growth stages of a planter@2 (state `growth`, a whole number); a word each for nearby perception. */
-export const GROWTH_STAGES = ['seed', 'sprout', 'leafy', 'flowering', 'fruiting'] as const;
 const plantPalette = { wood: '#7a5a3c', soil: '#5b4632', fill: '#2a1f15', leaf: '#4f8f3a', bloom: '#f2b8cc', fruit: '#d8452f' };
 const growingPlanter: DefInput = {
   schema: 'def/1', name: 'core-garden-planter', version: 2,

@@ -144,7 +144,7 @@ pub fn defaults_of(entries: &J) -> Defaults {
 
 /// One entry's timed fields: each `"type": "timed"` field with a whole `n` and a `default` of three whole numbers, by
 /// its number.
-fn timed_of(entry: &J) -> BTreeMap<u64, Declared> {
+pub(crate) fn timed_of(entry: &J) -> BTreeMap<u64, Declared> {
     entry
         .get("state")
         .and_then(J::obj)

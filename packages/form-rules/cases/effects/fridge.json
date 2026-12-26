@@ -548,6 +548,375 @@
      }
     }
    }
+  },
+  {
+   "name": "fridge_one_opens_another_shuts_a_third_opens",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     },
+     "consume": {
+      "reach_mm": 600
+     },
+     "pour": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    },
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:fridge"
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "open"
+     },
+     "actor": "b1",
+     "receipt": "rfr1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "open",
+        "n": 28,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b1"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "close"
+     },
+     "actor": "b2",
+     "receipt": "rfr2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "open",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b1"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "open"
+     },
+     "actor": "b3",
+     "receipt": "rfr3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "open",
+        "n": 28,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b3"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "close"
+     },
+     "actor": "b3",
+     "receipt": "rfr4",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "open",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b3"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "open"
+     },
+     "actor": "b2",
+     "receipt": "rfr5",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "open",
+        "n": 28,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b2"
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:fridge",
+     "fields": {
+      "open": 1
+     },
+     "links": {
+      "opener": [
+       "b2"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "fridge_shut_with_an_old_opener_left",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "touch": {
+      "reach_mm": 600
+     },
+     "consume": {
+      "reach_mm": 600
+     },
+     "pour": {
+      "reach_mm": 600
+     },
+     "slide": {
+      "reach_mm": 600
+     }
+    },
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "b2",
+       "b3",
+       "t1"
+      ]
+     },
+     "t1": {
+      "kind": "eden:fridge",
+      "links": {
+       "opener": [
+        "b1"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     },
+     "b3": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       270,
+       1000,
+       560
+      ]
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "open"
+     },
+     "actor": "b3",
+     "receipt": "rfr1",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "open",
+        "n": 28,
+        "to": 1
+       },
+       {
+        "change": "link",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b3"
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "close"
+     },
+     "actor": "b3",
+     "receipt": "rfr2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "set",
+        "node": "t1",
+        "field": "open",
+        "n": 28,
+        "to": 0
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b1"
+       },
+       {
+        "change": "unlink",
+        "node": "t1",
+        "link": "opener",
+        "n": 1,
+        "end": "b3"
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:fridge",
+     "links": {
+      "opener": []
+     },
+     "fields": {
+      "open": 0
+     }
+    }
+   }
   }
  ]
 }

@@ -672,6 +672,8 @@ fn i5275_a_thing_in_another_bodys_hand_is_refused_held_by_another_naming_the_hol
             stocks: &stocks,
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,

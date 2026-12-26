@@ -42,10 +42,11 @@ gives it.
 **Promised.** Two lockstep runs of one build, given the same inputs at the same ticks, write the same effect records.
 A replay of a free-running world's recording writes the same effect records as the world did, up to the first tick at
 which the world's clock went on without a result it had asked another thread for (a check of an act, an edit, an undo,
-a set-down or a look change; maps prepared for a part; a way for a lift), or to the first check (of an act, or by the
-edit checker) that read a copy other than the one a lockstep run pins: for a first check, the copy of the tick before
-its own; for a re-check or an edit checker's job, its tick's own copy — if that is sooner. A free-running clock never
-waits for such a result, nor pins the copy a check reads. A lockstep clock waits for every one, and pins every copy.
+a set-down or a look change; maps prepared for a part; a way for a lift; a place for a load that hangs in the air), or
+to the first check (of an act, or by the edit checker) that read a copy other than the one a lockstep run pins: for a
+first check, the copy of the tick before its own; for a re-check or an edit checker's job, its tick's own copy — if
+that is sooner. A free-running clock never waits for such a result, nor pins the copy a check reads. A lockstep clock
+waits for every one, and pins every copy.
 
 **Recorded.** Everything handed to the clock from outside the world, with the tick that took it: intents, births,
 presence, the mapping to real time; and the two readings of the machine the clock itself makes: which planner
@@ -64,6 +65,13 @@ back after its act was answered is dropped.
 and whether an earlier checkpoint is still waiting for it. That changes where a recording may start, never what the
 world decided: a checkpoint is the state the effect records before it give, and no effect record follows from when
 it was taken.
+
+**What a start forgets.** A thing the world itself moves (`roams`, #10179) goes on after a start by the walk its node
+holds, checked again on the ground as it is; what it chooses follows from its id and the world's time. Since when somebody
+has stood still, who stood about when a walk was chosen, the corners left of a walker's way, and a check or a choice under
+way are in no checkpoint: with somebody near, or a choice under way, a world that starts may choose such a thing's next
+walk some seconds later than the run before it would have, or make way for a walker otherwise, and so write another one
+(the test named `i10179_known_limit_`). With neither it writes nothing.
 
 **When this changes.** Before any tool replays a served world's recording on the real loop, the tick each late
 result was taken at and what it was checked on become recorded inputs, and a lockstep replay holds each result to

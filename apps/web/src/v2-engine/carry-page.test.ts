@@ -35,6 +35,13 @@ test('#9319: the first hold of a crew that stood without one is drawn from the t
  for(const at of[600000,750000,950000,1000000]){const f=carryPageAt(at,byBody,parts)!;assert.deepEqual(f.errors,[],`${at}`);assert.equal(Object.values(f.bodies).filter(b=>!b.preparing&&b.weight===1).length,6,`${at}: all six hold it`);}
 });
 
+test('#6499: a hold of a crew that is gone leaves alone which hand is where in the hold its body is in now',()=>{const{parts,members,byBody,grips,feed}=fixture();
+ // body0 held a frame with a crew that ended with no word of a release; then it takes hold of the load with the others
+ feed({to:500000,nodes:[n('was','ground'),n('frame','ground')],carryChanges:[{at:0,node:'was',members:[members[0]]},{at:0,node:'was',grips:{...grips(0,1,'souls:held'),crew:'was',load:'frame'}}]});
+ feed({from:500000,to:2000000,removed:['was'],carryChanges:[{at:1000000,node:'crew',members},{at:1000000,node:'crew',grips:grips(1000000)}]});
+ for(const at of[1000000,1200000,1600000])assert.equal(carryPageAt(at,byBody,parts)!.bodies['draw-body0']?.assignment.source,'historical-boundary',`${at}: as when it took hold`);
+});
+
 // Native retained Raise brackets, clock and identifiers neutralized; pose is the depicted-clock load pose.
 for(const c of[
  {name:'first retained Raise',at:9236167,a:9200000,b:9250000,ys:[1550805,1550191],x:609500,p:[0,.00074620928,-1.508],q:[.9999516732024082,-.00983113725387216,0,0]},

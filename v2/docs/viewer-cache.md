@@ -34,6 +34,7 @@ price are the owner's (C4 on #2636).
    | Request | Status | `Cache-Control` |
    |---|---|---|
    | A part (`<stream>/<n>`) or a bundle's header (`…/headers/<hash>`) | 200 | `public, max-age=31536000, immutable, no-transform` |
+   | A file of a large world's ground (`…/g/<generation>/f/<hash>`, item 7) | 200 | `public, max-age=31536000, immutable, no-transform` |
    | A part's words (`<stream>/<n>.text`, a generation's `baseline.text`): written again whole when a person's words are removed (W7, `worldd remove-words`) | 200 | `public, max-age=60, no-transform` |
    | Joined parts (`…/g/<generation>/<from>-<to>.parts`, item 6) | 200 | `public, max-age=31536000, immutable, no-transform` |
    | Joined words (`…/g/<generation>/<from>-<to>.words`, item 6) | 200 | `public, max-age=60, no-transform` |
@@ -42,7 +43,8 @@ price are the owner's (C4 on #2636).
    | A sealed bundle (`bundles/<day>/<start>-<sha256>`) or a world's history `header` | 200 | `public, max-age=31536000, immutable, no-transform` |
    | One valid `Range` on an immutable file (a crossing reader asks for a baseline's first 16 bytes) | 206, those bytes of the decoded file, never encoded | `public, max-age=31536000, immutable, no-transform` |
    | A `Range` that starts past the end of an immutable file | 416, `Content-Range: bytes */<size>` | `no-store` |
-   | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404 | `no-store` |
+   | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404, empty | `no-store` |
+   | A part of a generation that is not there (`<stream>/g/<generation>/<n>`), where the stream has a pointer (#9657) | 404, the pointer's bytes; the same in base64 in `x-souls-pointer`, which a page on another name may read | `no-store` |
 
    Every 200 and 206 is `application/octet-stream` with an `ETag`: but for joined objects (item 6), the SHA-256 of its decoded bytes, in hex, strong
    on the bytes as they are. An immutable file of 16 KiB or more that packs well (a generation's `baseline`, 8.97 MB
@@ -65,6 +67,23 @@ price are the owner's (C4 on #2636).
    says quiet for the whole of the next half second, gets none. **Each time a world stops moving
    every viewer asks for a part that is not written: up to five requests each, within about a second, all at the
    origin** (1,000 viewers: up to 5,000).
+   **From the second "not there" for one part the page also reads the pointer** (#9657), beside the asks, at most every
+   250 ms and through the same cache, never past it. A still world says so there every 100 ms, and the asks end with that
+   word. A page that reads the origin itself hears it in time and asks twice, not up to five times. Behind a cache every
+   viewer is answered from its one copy, up to a second old, which costs the origin the usual read a second for each cache;
+   there the word mostly comes too late to end the asks sooner. So the page does not wait for it with its picture: once
+   the world has said that it stands (0.3 s after its last movement, `apps/web/src/v2-engine/still-time.ts`), the page
+   draws on with everything as it last was and rides along their courses, up to 2.5 s past the world's newest word. A
+   world that says nothing for longer stops the picture there, and the notice of a lost stream comes as before. No file and
+   no request is added by it.
+   **The "not there" carries the pointer** (#9657). Every ask for a part that is not there reaches the origin, which reads the
+   stream's pointer afresh and sends it with the answer. So a page behind a cache knows at its first such ask that the world
+   is still, or that the generation has ended, and asks no more: in a replay about 150 such answers in 20 minutes for one
+   viewer, not 525, each with one small file read. The origin looks for the part once more after it has read the pointer, so
+   that a pointer never names a part it comes with the absence of. A page takes from it only what is newer than what it has,
+   and a generation only when it follows its own. A cache or a proxy may put a page of its own in the body's place, so the
+   pointer is in a header as well; with neither, the answer is what it was. Such an answer doesn't count as a pointer served
+   (`watched`, #6531): its page reads the pointer too.
    **At a new generation the page reads the pointer from the site's own origin, past the cache** (#8096). The pointer
    says how many parts the generation before had (`legacyNext`). When the next part's number is that count, the page
    asks the origin for the pointer instead of the part, at a random moment in the 200 ms that end a quarter second
@@ -80,6 +99,10 @@ price are the owner's (C4 on #2636).
    **What a page cannot play it does not ask for over and over** (#8808). A part it refuses: it takes the generation's
    baseline and parts once more, at a random moment in the next 4 s, since every viewer of the world meets that part at once; refused again, it reads the pointer alone, ever less often (up to 10 s apart), until the
    next generation. A baseline in a format it does not know: it takes the first bytes only, reloads, then waits the same way.
+   **A new world's first visitors** read a baseline that holds the world, as everyone after them does: a first cut that makes
+   1,000 things or more begins the next generation and is in no part (`worldd::view_out`, `begins_large`). As a part it held
+   everything twice, and stayed so until 240 parts were written: a fresh Eden sent 3.3 MB of its stream to each visitor, now
+   1.3 MB. A smaller world's first cut is its first part.
 5. **No query strings.** A query string would multiply a cache's keys; the origin answers it with a 404.
 6. **Joined parts and words, for a page that joins (#5239).** A page that has just put a generation's baseline in place
    reads that generation's parts and words in a few joined objects, which the origin makes of the generation's own
@@ -118,6 +141,26 @@ price are the owner's (C4 on #2636).
      with nothing more, or if an object is missing, refused or not what it says, only the parts still missing are read
      on their own. Wrong bytes the player refuses stop the page using joined objects until it is loaded again. An older
      origin's 404 does the same, and an older page asks for none of this.
+7. **A large world's ground in files of its own (#10197).** A generation's baseline holds the world's whole public state,
+   and with it the ground: 86 MB at 4 km a side, more than a page can unpack. A world whose ground lies in more than 49
+   squares of 256 m (above 1.5 to 1.8 km a side, as it lies on them) and which keeps tiles in blocks writes its
+   generations in format 4 (a world that is turned to blocks or back begins the next generation there): the state names the ground's **sheets** in place of its tiles, with the box the ground
+   covers, a sheet names its **squares**,
+   and both are files beside the generation's parts. Every other world's stream is as it was, byte for byte
+   (`replica::stream::far`, `worldd::view_out::grounds`).
+   - **A sheet** is 2,048 m a side: the ground every 32 m, its slopes, and for each of its 64 squares the name, the size
+     and how far the sheet lies from the true ground there. 2.6 KB packed on even ground, 9 KB on hills. A page reads all
+     sheets before its first picture, and waits for them at most a second.
+   - **A square** is the full ground of 256 m: 0.6 KB packed on even ground, 1.9 KB on hills, 270 KB where every sample
+     is noise. A page reads those it wants, nearest first, four at a time (`apps/web/src/v2-engine/source/far-ground.ts`).
+   - **A name is the hash of what the file holds**, so a file never changes and a cache keeps it for good
+     under its address. The address holds the generation, so the next generation's is another: an open page asks for
+     no file it has, by the name alone, and a page that opens later fetches its own. A land edit
+     makes new files for the squares and sheets it touched; the part that carries the edit names the new sheets.
+   - **Who may read them:** whoever may read the parts beside them. The hash is no key: it opens nothing in another
+     generation, world or stream. Only a ground that everybody may see is written so.
+   - **They go when their generation goes.** The next generation takes over the files it still names by a second name on
+     the disk, so an unchanged ground is there once, and an older generation still served keeps every file it names.
 
 `v2/tools/origin/origin.test.mjs` asserts the table (CI's `v2` job, step `origin-headers`).
 

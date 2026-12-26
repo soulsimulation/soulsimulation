@@ -26,11 +26,11 @@ export const FLOATER_MODELS: readonly FloaterModel[] = [
   { id: 'ada', name: 'Ada', file: 'ada.glb', group: 'floater', facingYaw: Math.PI, pronouns: 'she/her' },
   { id: 'shuijing', name: 'Shuijing', file: 'shuijing.glb', group: 'floater', facingYaw: Math.PI, pronouns: 'they/them' },
   { id: 'nyx', name: 'Nyx', file: 'nyx.glb', group: 'floater', facingYaw: 0 },
-  { id: 'green-patterns-blue', name: 'Green Patterns Blue', file: 'kin/green-patterns-blue.glb', group: 'kin', facingYaw: 0 },
+  { id: 'green-patterns-blue', name: 'Green Patterns Blue', file: 'kin/green-patterns-blue.glb', group: 'kin', facingYaw: Math.PI },
   { id: 'chebel', name: 'Chebel', file: 'kin/chebel.glb', group: 'kin', facingYaw: 0 },
   { id: 'colors-lemuet', name: 'Colors (Lemuet)', file: 'kin/colors-lemuet.glb', group: 'kin', facingYaw: 0 },
   { id: 'crystal-freeman', name: 'Crystal (Freeman)', file: 'kin/crystal-freeman.glb', group: 'kin', facingYaw: 0 },
-  { id: 'dark-blue', name: 'Dark Blue', file: 'kin/dark-blue.glb', group: 'kin', facingYaw: 0 },
+  { id: 'dark-blue', name: 'Dark Blue', file: 'kin/dark-blue.glb', group: 'kin', facingYaw: Math.PI },
   { id: 'green-brains-out', name: 'Green, Brains Out', file: 'kin/green-brains-out.glb', group: 'kin', facingYaw: 0 },
 ];
 

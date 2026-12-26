@@ -208,7 +208,7 @@ fn a1_a2_stopped_in_stage_three_each_of_three_ways_keeps_two_stages_holds_nobody
                 // The tick's entries reached the log; the process dies and the world reopens from the log alone.
                 b = Bench::new();
                 b.add(&entry, near, Vec3::ZERO);
-                b.forms = Forms::recover(&log, now);
+                b.forms = Forms::recover(&log, now, &|_| false);
                 b.now = now;
             }
         }

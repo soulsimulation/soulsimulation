@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import type { WorldModel } from '@souls/world-compiler';
 import { CarriedParts } from './take-parts.ts';
 import { CreatorKinds, entityId } from './creator-kinds.ts';
-import { EdgeLog, setKindFields, WorldState } from './world-state.ts';
+import { EdgeLog, setKindFields, WorldState, worldDiff } from './world-state.ts';
 import { wireHands } from './picture-hands.ts';
 import { handStep, setHandStep } from './hand-step.ts';
 import { entryLooks } from './source/stream-scene.ts';
@@ -265,6 +265,78 @@ test('a step in which nothing has changed asks the layer for next to nothing', (
     assert.ok(m.entities.size > 300 && asked < 20, `${asked} of ${m.entities.size} things`);
   } finally { setHandStep(null); }
 });
+test('a step in which one thing has changed looks at that thing and not at every other', () => {
+  const p = page(plain.first, false), from = (plain.parts[0] as Part).from, lamp = plain.first.nodes.find((n) => n.origin && !n.origin.includes('/') && /:lamp_post@/.test(n.kind))!;
+  try {
+    for (let i = 0; i < 6; i++) p.step(from);
+    const m = p.layer.model, resolved = m.resolvedDef.bind(m), was = p.world.things.size;
+    let looked = 0;
+    m.resolvedDef = (ref) => { looked++; return resolved(ref); }; // asked for each thing with a state that is looked at
+    p.world.receive({ t: 'part', p: { nodes: [{ ...lamp, fields: { 28: 0 } }], removed: [], to: from } } as never);
+    for (let i = 0; i < 3; i++) { const d = p.world.next(p.layer as never, 0); assert.equal(!!d, !i); if (d) p.layer.put(d as never, p.layer.seq); }
+    assert.equal(m.entities.get(lamp.origin!)?.state?.on, false);
+    assert.ok(was > 100 && looked < 10, `${looked} of ${was} things with a state`);
+    p.world.receive({ t: 'part', p: { nodes: [], removed: [lamp.id], to: from } } as never);
+    assert.ok(!(inside(p).world.seen as Map<string, unknown>).has(lamp.origin!), 'one that has left is forgotten');
+  } finally { setHandStep(null); }
+});
+test('the frame everything stands in, named as changed again: with nothing other in it no thing is looked at, with another name only itself, turned all of them', () => {
+  const p = page(plain.first, false), from = (plain.parts[0] as Part).from, all = plain.first.nodes.length, world = plain.first.nodes.find((n) => n.id === 'w.0')!;
+  const due = () => inside(p).kinds.due!.size, tell = (n: object) => p.kinds.apply([structuredClone(n)] as never, []);
+  try {
+    for (let i = 0; i < 6; i++) p.step(from);
+    const least = due();
+    tell(world); assert.equal(due(), least, 'the same, value for value');
+    tell({ ...world, name: 'Eden' }); assert.equal(due(), least + 1);
+    p.step(from); assert.equal(due(), least);
+    for (const [what, v] of [['pos', [S, 0, 0]], ['rot', [0, 0, 2 ** 30, 0]], ['slot', 3], ['slots', [[1, 0, 450, 0, 0, 1]]], ['parent', 'w.1'], ['kind', 'souls:body@1'], ['soul', 'soul-1'], ['origin', 'world-1']] as const) {
+      tell({ ...world, [what]: v }); assert.ok(due() > all * 0.8, `${what}: ${due()} of ${all}`);
+      tell(world); p.step(from); assert.ok(due() < all * 0.1, `${what}, back: ${due()}`);
+    }
+  } finally { setHandStep(null); }
+});
+test('one of the world’s own things: its def is made anew under its name, and a removal still in the log takes it out once it is back', () => {
+  const own = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/')), lamp = own.find((n) => /:lamp_post@/.test(n.kind))!, bench = own.find((n) => /:bench_seat@/.test(n.kind))!;
+  const p = page(plain.first, false), m = p.layer.model, draw = () => { const d = p.world.diff(p.layer as never, 0); if (d) p.layer.put(d as never, p.layer.seq); return d; };
+  p.world.receive({ t: 'part', p: { nodes: [{ ...lamp, fields: { 28: 0 } }], removed: [], to: 0 } } as never);
+  for (let i = 0; i < 4 && draw(); i++);
+  assert.equal(draw(), null);
+  const ref = m.entities.get(lamp.origin!)!.def, resolved = m.resolvedDef.bind(m), other = { ...resolved(ref)!, state: { lit: { type: 'bool' } } };
+  m.resolvedDef = ((r: string) => (r === ref ? other : resolved(r))) as never; m.defs.set('test-only', m.defs.values().next().value!);
+  draw();
+  assert.equal(m.entities.get(lamp.origin!)?.state?.lit, false, 'as the new def names it');
+  const who = { id: 'b.x', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null, soul: 'soul-1' }, tell = (nodes: object[]) => p.world.receive({ t: 'part', p: { nodes, removed: [], to: 0 } } as never);
+  p.world.removing = (id) => id === bench.origin;
+  tell([who, { ...bench, parent: 'b.x', slot: 5, pos: [0, 0, 0] }]); draw();
+  assert.ok(!m.entities.has(bench.origin!));
+  tell([bench]); for (let i = 0; i < 4 && draw(); i++);
+  assert.ok(m.entities.has(bench.origin!));
+  m.delete(bench.origin!); draw();
+  assert.ok(m.entities.has(bench.origin!), 'drawn again');
+});
+test('two of the world’s own lamps: one switched off while it was gone and another’s diff waited, one whose old record the layer puts back', () => {
+  const [a, b] = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/') && /:lamp_post@/.test(n.kind)), off = { ...a, fields: { 28: 0 } };
+  const p = page(plain.first, false), m = p.layer.model, lit = (n: typeof a) => m.entities.get(n.origin!)?.state?.on, put = (d: { seq: number } | null) => { if (d) p.layer.put(d as never, d.seq); return d; };
+  const next = () => p.world.next(p.layer as never, 0), tell = (n: object) => p.world.receive({ t: 'part', p: { nodes: [n], removed: [], to: 0 } } as never);
+  tell({ ...a, fields: { 28: 1 } }); tell({ ...b, fields: { 28: 1 } });
+  for (let i = 0; i < 4 && put(next()); i++);
+  assert.equal(next(), null);
+  const first = m.entities.get(a.origin!)!;
+  tell({ ...b, fields: { 28: 0 } });
+  const waits = next();
+  tell(off); p.world.frames([{ ...off, gone: true }] as never);
+  assert.equal(next(), null, 'the diff of the other lamp is not drawn yet');
+  p.world.frames([off] as never); put(waits);
+  for (let i = 0; i < 4 && put(next()); i++);
+  assert.deepEqual([lit(a), lit(b)], [false, false]);
+  m.entities.set(a.origin!, first); put(next());
+  assert.equal(lit(a), false, 'looked at again though the layer held this record once before');
+});
+test('a thing that has left the world and lies tilted in the layer once more is not looked at', () => {
+  const e = { id: 'e1', in: { parent: 'world' }, p: [0, 0, 0], r: [0, 0, 0] }, layer = { seq: 1, model: { entities: new Map([['e1', e]]) } }, tilted = new Set(['e1']);
+  assert.equal(worldDiff(layer as never, new Map(), null, 0, undefined, undefined, tilted, undefined, undefined, undefined, undefined, undefined, undefined, undefined, new Set(['e1'])), null);
+  assert.ok(tilted.has('e1'), 'so it is stood up when it comes back standing');
+});
 test('what is remembered grows with the things there are, not with time', () => {
   const long = stretch(town, SOULS, 90, 7), p = page(long.first, false), from = (long.parts[0] as Part).from, sizes: number[] = [];
   try {
@@ -275,6 +347,7 @@ test('what is remembered grows with the things there are, not with time', () => 
       for (let i = 0; i < 5; i++) p.step(from + Math.max(0, k - 1) * S + i * 0.2 * S);
       const { kinds, world } = inside(p), nodes = p.kinds.seen.size;
       assert.ok((world.changed as Set<string>).size <= nodes, 'nor what has yet to be placed');
+      for (const name of ['again', 'seen']) assert.ok((world[name] as Set<string>).size <= p.world.things.size + p.world.moved.size, name);
       for (const name of ['due', 'settled', 'loose', 'children', 'order', 'unnamed']) assert.ok((kinds[name]?.size ?? 0) <= nodes, `${name}: ${kinds[name]?.size} for ${nodes} nodes`);
       const kids = [...(kinds.children as Map<string, Set<string>>).values()].reduce((n, c) => n + c.size, 0), framed = [...p.kinds.seen.values()].filter((n) => n.parent != null).length;
       sizes.push(kinds.order!.size - nodes, kids - framed);

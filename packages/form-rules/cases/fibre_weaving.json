@@ -14,7 +14,7 @@
       "act": {"this":"l1","form":"weave_stripes"},
       "state": {"actor":"b1","nodes":{"l1":{"kind":"eden:table_loom","fields":{"thread":0}},"b1":{"hands":{"left":null,"right":null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"thread","found":0,"wanted":{"at_least":1}},"fix":null,"says":"no_thread"}
+      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"thread","found":0,"wanted":{"at_least":1}},"fix": {"form": "lay_out_thread"},"says":"no_thread"}
     },
     {
       "name": "loom_weave_stripes_tray_taken",
@@ -42,7 +42,7 @@
       "act": {"this":"l1","form":"weave_checks"},
       "state": {"actor":"b1","nodes":{"l1":{"kind":"eden:table_loom","fields":{"thread":0}},"b1":{"hands":{"left":null,"right":null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"thread","found":0,"wanted":{"at_least":1}},"fix":null,"says":"no_thread"}
+      "expect": {"verdict":"no","reason":"field_differs","need":0,"detail":{"field":"thread","found":0,"wanted":{"at_least":1}},"fix": {"form": "lay_out_thread"},"says":"no_thread"}
     },
     {
       "name": "loom_weave_checks_tray_taken",

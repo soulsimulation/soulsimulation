@@ -2,6 +2,8 @@
 use super::*;
 
 pub const FIELD: &str = "_archive";
+/// The refusal of a world whose accepted handoff is not finished: it has no creator to read.
+pub const HANDOFF_PENDING: &str = "archive-handoff-pending";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Phase {
@@ -45,7 +47,7 @@ pub(super) fn active(row: &Json) -> R<()> {
 fn read<S: Store>(store: &S, row: &Json) -> R<Phase> {
     let owner = handoff::ownership(store, row)?;
     let creator = owner.creator.ok_or_else(|| Refusal {
-        name: "archive-handoff-pending",
+        name: HANDOFF_PENDING,
         detail: "finish the accepted handoff first".into(),
     })?;
     let mut phase = Phase {
@@ -122,14 +124,19 @@ pub fn list<S: Store>(store: &S) -> R<Vec<Phase>> {
         .collect()
 }
 
-/// The supervisor uses this only for the matching instance, never another world's failure.
+/// The supervisor uses this only for the matching instance, never another world's failure. While an accepted handoff
+/// is being finished the world has no creator to read a [`Phase`] for, but its row says all the same whether it is
+/// archived: blocked if so, else refused [`HANDOFF_PENDING`], which so says that the world is active.
 pub fn instance_blocked<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<bool> {
     let (_, rows) = read_rows(store)?;
     for row in rows {
         if row.get("lineage").and_then(Json::as_str) == Some(to_hex(lineage).as_str())
             && row.get("zone").and_then(Json::as_str) == Some(principal_text(zone).as_str())
         {
-            let phase = read(store, &row)?;
+            let phase = match read(store, &row) {
+                Err(e) if e.name == HANDOFF_PENDING && active(&row).is_err() => return Ok(true),
+                phase => phase?,
+            };
             return Ok(matches!(phase.state.as_str(), "archiving" | "archived"));
         }
     }

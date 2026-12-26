@@ -85,7 +85,21 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    out is the lesser harm than leaving the overlap. The ladder asks the bodies there to make way at 5 s and, at its
    END, carries a walker back where it began if that is free, under the same hold. A body staying by its own order
    on a narrow landing (the narrower of the link's two ends) counts against that end's room, so nobody is let in
-   toward it (#6263). **N10 and N9 (T9c #3127).** The world sets on a walker's body field
+   toward it (#6263). **Two links to one place (#10258).** The ends of two links can lie nearer each other than two
+   bodies' room (the steps on the two sides of a short piece of deck). An ordinary crossing waits while somebody being
+   carried over another link lands within 315 mm of where it would land. Whoever stands in the mouth a body is carried
+   toward keeps out of it until that one has landed: straight back. Whoever waits at a step also goes aside along the edge
+   where straight back leads nowhere (the ground ends, or a body stands there), keeps out of the mouth it landed from
+   as well, steps out of the way of a walker let in close by, and makes room for one that has to come out of a mouth;
+   at a stair or a doorway a queue stands as before, for there the same rules walled in whoever came out. A step
+   between two floors is walked over without turns until it has stood still for 2 s while somebody waited: from then
+   until nobody waits for it its walkers go by its turns too (it shows fields 42 and 43), and a turn not used within 2 s
+   passes on to the next; so does a direction in which nobody could land for 2 s, when the other can. Neither starts
+   the ladder's clocks again: at a step only a walker let in does, and at any other link a direction that changes
+   before anybody was let in doesn't, so where somebody stays by each end, those who wait are told. A walk the ladder gave a new route that leads over
+   other links and back to the leg's end it left goes on there with the time it had stood. The ladder's make-way asks
+   whoever stands beyond the link a walker stands at the end of, whether the walker waits for a turn or not.
+   **N10 and N9 (T9c #3127).** The world sets on a walker's body field
    44 (the shoulder turn, no body pushes it: an array of the ids of the still bodies within 1.2 m of it when the turn
    began, staying by their own order or with no walk, which it may squeeze past at one radius and slack while they
    stay still and are more than 3 m from its last goal, E16; every other body and every carried load keeps its whole
@@ -103,7 +117,12 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    anyone waits for it or is inside it: a walker near it that sees three bodies within 1.5 m of its end marks itself
    waiting (field 41), a body carried across it holds it too (#6719: its line is one track whatever its width), and
    the link shows field 42 until none waits and none is inside. Grants are fair, at any link
-   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Giving way (#6775).**
+   taken in turns: a waiter passed over by later ones twice (six times at a narrow link) goes next. **Round a body at
+   rest (#9252).** A walker held by a body standing in its way steps to a point beside it and keeps to that way: on
+   from point to point round that body, and round one beside it that closes the next point, while the shortest way on,
+   which knows no bodies, leads back into the room one of them keeps, as between a body and a wall. A body is gone
+   round once while it stands there; where neither side leads on, the walker is held as before. It keeps to no such way
+   round somebody waiting their turn at a link or held in a seat, nor round a carried load. **Giving way (#6775).**
    Two walkers that met head-on (each came toward the other while in the other's sight) and hold each other where neither has a way round (a passage narrower than two bodies' room) and no third body
    is within two rooms of them: the
    higher id stands and sets field 51 on its own body, the id of the one it gives way to (`[]` when it stops); the one
@@ -112,14 +131,22 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    The world takes the field off when the walk ends, however it ends. A form's walk (a `walk_to` step) reads and
    sets these marks (fields 41, 49 and 51) as a body's own walk does, and reads a link's turns (fields 42 and 43):
    it waits its turn at a narrow place, takes a pass another gives it, and its own marks are on its body for the
-   turns and every other walk (#7273). A walk held near its goal by a body at rest nearer it sets field 49 (1)
+   turns and every other walk (#7273). **Letting something by (#4932).** A walker that wants to go on and is kept where it
+   stands for half a second because a thing on its way (one that is driven, a bus or a train on its line) needs the ground
+   before it shows field 52 on its own body: `{1: that thing, 2: since when, 3: until when at most}`, world time µs. 1 is
+   left out where not everybody may be told of that thing, and 3 where no end is known: the thing stands for something else
+   and does not know for how long, or looks for another way. It is written again only when one of them changes, and is empty
+   once the walker may go on or no longer wants to. While an end is known the walk does not count as making no progress;
+   after it, or with none, it climbs and ends as any other. Whoever has a part in an activity does not show it. A walk held near its goal by a body at rest nearer it sets field 49 (1)
    on its own body and is done short of it (a form's walk before a sit, a move or a hand's contact only within 0.3 m of
    its goal, or 0.465 m when a body at rest stands on the goal, so that step still reaches; farther off it stays held, #7261); the world writes its `souls:move-ended` as
    `done.as-near-as-the-crowd-allows` and takes the field off; so does a walk that reached the place it was granted
    off a point it may stand on and reach clear of every doorway and stair while another body has taken the point
    (#5279 follow-up, #5619): that body's granted place is within both bodies' radii of the point (140 mm more unless
    both are standard), even while it is still walking there (once it has arrived, only where it stands on that node),
-   or it stands at rest that near it, not carried. A body walking past,
+   or it stands at rest that near it, not carried. Where nobody can stand on the point itself (by a wall or a counter,
+   #10036), whoever ends beside that body is done the same way: within 1.5 m of the point, on ground from which its
+   walk reaches where that body stands. A body walking past,
    or holding or standing on a place a ring out, has not taken it, and a walk that ends more than 0.4 m short of a
    point nobody has taken ends `walk.stopped-short`. Such an end carries field 7 (how far short, mm) and field 11,
    the body that has taken the point (for a walk held off by a body at rest nearer it with nobody on the point, the
@@ -182,8 +209,9 @@ hatch (F8) is rule 11. The controller (B1) is summarised under [The controller](
    named reason (K13 builds it). A body is logged where it stands, never mid-crossing: while it is carried across a
    link its row keeps where it last stood. **Every body a restart starts stands at a point it may stand on, and its
    next move is answered from there.** A logged body where it may not stand (an older log, a kill mid-climb out of a
-   seat, an edit since) is resumed by one rule, in order: carried on along a clean way, never through a cut, to a
-   landing or the floor's nearest legal point (`climb-out`, `resume-nearest`), its height kept and no faster up or
+   seat, an edit since) is resumed by one rule, in order: carried on along a clean way, never through a cut, to where
+   the step off or the climb out it was in the middle of was going (#10249), else to the nearest landing or the floor's
+   nearest legal point (`climb-out`, `resume-nearest`), its height kept and no faster up or
    down than a walk climbs (`slots::step_down_track`), so a body logged over its floor but more than 35 mm above it
    (killed during a step down from a raised standing slot, #5695) is carried on down to the floor under it
    (`climb-out`), never set down at once; a body logged over its floor but more than 35 mm below it (its ground
@@ -229,6 +257,13 @@ stands. A driver is a skill, its staged inputs handed on by `sim::host::hand_on`
 the driver holding all the body's locomotion, and one move per resource, set by that resource's driver; anything else
 is `resource-not-held` or `resource-missing`. An unheld resource gets the neutral input (still, hands down, facing
 kept), which never moves a body. An input is logged only when it changes.
+
+**A body stands the way it came.** One that walked stops facing the way of its last step (of a millimetre or more), as
+whoever watched saw it go: the page draws a standing body the way of its last step too, down to the same millimetre. It
+is a facing input as any other, written by the controller itself with the stop: the stop's own record carries it, and
+none is added. A turn made since its last step wins (a hold, a form's stand point), and so do a seat and a glide, which
+have no way; a walk that ends at a thing or another Soul turns to it from there. A restart reads each body's facing back
+and turns nobody.
 
 Gaze and voice (B11 #2742). Where a body looks is part of its input (a node, a point or ahead, record field 8), set
 by the driver holding its gaze and logged when it changes. Its voice carries one utterance at a time: a new one
@@ -393,7 +428,13 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   gateway's bare sit or lie beyond its reach (on a thing whose entry has no walk-then-sit form of its own) first walks,
   under its own intent, to its place's stand point, as a form's sit walks to its seat, and is asked again where that
   walk ends; refused `out-of-reach` then, it is answered so (#7253). That walk is watched as a gateway walk is: its
-  act is due at its route's own deadline, and it is answered in progress once planned. A
+  act is due at its route's own deadline, and it is answered in progress once planned. A form's walk to a place that
+  the crowd ended short of it (field 49), out of the place's reach, ends nothing yet (#10315): the Soul stands a
+  second, its way is planned again from there, and it walks on until it is in its place or leaves, also where that later
+  way stalls. No new way is begun later than 60 s after the first time (`forms::WAY_WAIT`); the last one walks to its
+  end, and the place's own refusal is the answer. What its act needs of the thing is asked again at the end of each way.
+  Meanwhile it keeps its place, and holds off no other act of the thing but one that carries it off or removes it. A run that holds its thing whole does not wait
+  so, and a first way that stalls ends the act `walk.blocked`, as every walk. A
   queue's head is not offered its freed seat while its sit would be refused for its way (the head before it just
   risen onto the stand point): it waits at the head of its line, legs held, logs `souls:order-waits` with that refusal
   (its name as `souls:place-way-taken` or `souls:place-way-crossing`: before #9020 the bare name was refused by the
@@ -404,9 +445,11 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   back from, names its thing in field 3 and in its intent (field 6). Where the thing is such a container, or is in one, the record is
   for the queueing body alone, as an act's words are, and the world's log keeps it whole (#9055). A thing carried into
   such a container while a queue for it is open, where the container's audience leaves out the queueing Soul, is gone
-  for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in goes
-  on. Either way, every entry an order writes once its target may not be named (its waits, make-ways, take and end)
-  is for its body alone, as the record is, so no public entry ties the thing to the container (#9076).
+  for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in
+  follows the same rule as sitting there directly (#3915): to sit or lie there it ends `souls:place-out-of-sight`, and
+  one that only stands in line goes on. Either way, every entry an order writes once its target may not be named (its
+  waits, make-ways, take and end) is for its body alone, as the record is, so no public entry ties the thing to the
+  container (#9076).
 - **Who is sent an order's entries (#9143).** An order's record, its place in a line, its offer and its end
   (`sim::orders::TO_ITS_SOUL`) are written on its body, change nothing and name the order, not a body, in field 1.
   The view tier sends these to that body's own Soul and to no other, however near (`worldd::views::subscription`,
@@ -484,8 +527,10 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   (`slots::ClimbOut`), and the rise's run goes on once the body stands on the floor. With no such floor the rise ends
   `off-surface` at contact. The body is not stuck: it stays seated with its seat held, does what a seated body does,
   leaves the world as one does, and rises once there is floor near again. A restart that finds a body off its floor (killed mid-climb) places it where it was and
-  never refuses it, so one body never stops the others starting (`Slots::resume`). It climbs on by the climb's own
-  rule from where it is, over water or the boxes of the thing it is over (`climb-out`); else to the floor's nearest
+  never refuses it, so one body never stops the others starting (`Slots::resume`). It goes on
+  along the line of the step off or climb out it was on, out of the places of the things it is over, when the rest of
+  that line is a way out with no body standing too near it (`Slots::way_begun`, #10249); else it climbs on by the
+  climb's own rule from where it is, over water or the boxes of the thing it is over (both `climb-out`); else to the floor's nearest
   legal point when that line is as clean (`resume-nearest`); else it is never carried through a cut: it is seated
   again in the seat it was climbing out of, so its next rise climbs out or is refused by name, or, with no such seat
   free (a seat moving with its cabin counts only at its own stop, `Slots::at_own_stop`), placed at the floor's nearest
