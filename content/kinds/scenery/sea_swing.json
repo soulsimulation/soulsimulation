@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:sea_swing",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Two old swings on a frame of grey poles, out in the shallow water.",
+    "play": "play",
+    "swing": "swing",
+    "swings": "swings",
+    "swing_set": "swing set"
+  },
+  "card": { "text": "card", "category": "play", "synonyms": ["swing", "swings", "swing_set"] }
+}

@@ -114,3 +114,49 @@ test('a large empty place in the picture is filled before what is far larger beh
   assert.deepEqual(started, ['trailer', 'shed', 'camp behind', 'roof behind', 'pebble']);
   parent.children.slice().forEach((o) => o.removeFromParent());
 });
+
+/** A queue whose downloads are written down: what is under way or waits (`lies`), and what was asked for and let go of. */
+function withFiles(parallel: number, files: number) {
+  const asked: string[] = [], dropped: string[] = [], lies = new Map<string, (bytes: number) => void>();
+  const queue = new DeferredLoadQueue(parallel, files, (sha, size) => { asked.push(sha); lies.set(sha, size); return () => { if (lies.delete(sha)) dropped.push(sha); }; });
+  const jobs = new Map<string, ReturnType<typeof deferred>>(), started: string[] = [], rank = new Map<string, number | null>(), remove = new Map<string, () => void>();
+  const add = (sha: string, at: number) => { rank.set(sha, at); const job = deferred(); jobs.set(sha, job);
+    remove.set(sha, queue.add(sha, { priority: () => { const r = rank.get(sha)!; return r === null ? null : [0, r]; }, start: () => { started.push(sha); lies.delete(sha); return job.promise; } })); };
+  return { queue, asked, dropped, lies, jobs, started, rank, remove, add, done: async (sha: string) => { jobs.get(sha)!.resolve(); await turn(); } };
+}
+
+test('the files that come next are downloaded before a place is free, a few at a time; the places stay two (#10877)', async () => {
+  const q = withFiles(2, 3); for (let i = 7; i >= 0; i--) q.add(`f${i}`, i);
+  q.queue.pump(); await turn();
+  assert.deepEqual(q.started, ['f0', 'f1']); assert.deepEqual(q.asked, ['f2', 'f3', 'f4']); assert.equal(q.queue.stats().active, 2);
+  q.queue.pump(); await turn(); assert.equal(q.asked.length, 3);   // a frame in which nothing has changed
+  await q.done('f0'); assert.deepEqual(q.started, ['f0', 'f1', 'f2']); assert.deepEqual(q.asked.slice(3), ['f5']);
+  for (const sha of ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']) await q.done(sha);
+  assert.deepEqual(q.started, ['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']); assert.deepEqual(q.queue.stats(), { pending: 0, active: 0 });
+  assert.deepEqual(q.dropped, []); assert.deepEqual(q.queue.held(), { files: 0, bytes: 0 });
+  const phone = withFiles(2, 0); for (let i = 0; i < 5; i++) phone.add(`f${i}`, i); phone.queue.pump(); await turn();
+  assert.deepEqual(phone.started, ['f0', 'f1']); assert.deepEqual(phone.asked, []);
+});
+
+test('a file downloaded ahead that nobody wants any more is let go: thing removed, camera moved on, world left (#10877)', async () => {
+  const q = withFiles(1, 2); for (let i = 0; i < 9; i++) q.add(`f${i}`, i);
+  q.queue.pump(); await turn(); assert.deepEqual([...q.lies.keys()], ['f1', 'f2']);
+  q.remove.get('f2')!(); assert.deepEqual(q.dropped, ['f2']);
+  // two neighbours change places: nothing is thrown away
+  q.rank.set('f1', 3.5); await q.done('f0'); assert.equal(q.started.at(-1), 'f3'); assert.deepEqual([...q.lies.keys()], ['f1', 'f4']); assert.deepEqual(q.dropped, ['f2']);
+  // the camera turns round: what lay in front is far from its turn now, or not wanted at all
+  q.rank.set('f1', 50); q.rank.set('f4', null); await q.done('f3');
+  assert.equal(q.started.at(-1), 'f5'); assert.deepEqual(q.dropped, ['f2', 'f4']); assert.deepEqual([...q.lies.keys()], ['f1', 'f6']);
+  for (let i = 10; i < 14; i++) q.add(`g${i}`, i - 9); await q.done('f5');
+  assert.equal(q.started.at(-1), 'g10'); assert.equal(q.lies.has('f1'), false); assert.equal(q.lies.has('g11'), true);
+  q.queue.reset(); assert.equal(q.lies.size, 0); assert.deepEqual(q.queue.held(), { files: 0, bytes: 0 });
+});
+
+test('only small files are downloaded ahead, by the size the world names or the answer; a larger one waits for its place without its bytes (#10877)', async () => {
+  const q = withFiles(1, 6); q.queue.reset({ f1: 9e6, f2: 128e3, f3: 129e3 }); for (let i = 0; i < 8; i++) q.add(`f${i}`, i);
+  q.queue.pump(); await turn(); assert.deepEqual([...q.lies.keys()], ['f2', 'f4', 'f5', 'f6']);   // of the next six
+  q.lies.get('f4')!(2e6); assert.deepEqual(q.dropped, ['f4']);   // nobody had said how large it is
+  q.lies.get('f5')!(5e3); assert.deepEqual(q.queue.held(), { files: 3, bytes: 133e3 });
+  for (let i = 0; i < 8; i++) await q.done(`f${i}`);
+  assert.deepEqual(q.started, ['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7']); assert.deepEqual(q.asked, ['f2', 'f4', 'f5', 'f6', 'f7']);   // each once
+});

@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:welcome_board",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A wide painted board under a little roof that welcomes people to the town.",
+    "sign": "sign",
+    "welcome_sign": "welcome sign",
+    "town_sign": "town sign",
+    "entrance_sign": "entrance sign"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["welcome_sign", "town_sign", "entrance_sign"] }
+}
