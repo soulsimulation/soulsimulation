@@ -70,16 +70,19 @@ fn main() {
         return tops(&args[1..]);
     }
     let asked = match args.as_slice() {
-        [one] if one == assets::child::WHOLE_MODE => {
-            (Some(Limits::default()), Some(assets::child::MEMORY as usize))
-        }
+        [one] if one == assets::child::WHOLE_MODE => (
+            Some(Limits::default()),
+            Some(assets::child::MEMORY as usize),
+        ),
         _ => (
             args.get(..7).and_then(Limits::from_args),
             args.get(7).and_then(|a| a.parse::<usize>().ok()),
         ),
     };
     let (Some(limits), Some(bound)) = asked else {
-        eprintln!("usage: assets-check <7 limits> <memory bytes> < file, or assets-check whole < file");
+        eprintln!(
+            "usage: assets-check <7 limits> <memory bytes> < file, or assets-check whole < file"
+        );
         std::process::exit(2);
     };
     BOUND.store(bound, Ordering::Relaxed);

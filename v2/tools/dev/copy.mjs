@@ -212,6 +212,6 @@ if (isMain(import.meta.url)) {
     else if (what === 'models') takeModels(own(dir), rest[0]);
     else if (what === 'soul') await soul(dir, ...rest);
     else if (what === 'creator') await creator(dir, ...rest);
-    else throw new Error('usage: copy.mjs clean|end|guard|read|soul|creator <folder> ...');
+    else throw new Error('usage: copy.mjs clean|end|guard|read|models|soul|creator <folder> ...');
   } catch (e) { console.error(`copy: ${e.message}`); process.exitCode = 1; }
 }

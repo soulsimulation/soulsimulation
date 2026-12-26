@@ -213,7 +213,7 @@ export function readExport(dir, from) {
   try { file = JSON.parse(text); } catch (e) { throw new Error(e instanceof RangeError ? 'it is nested too deep to be a world\'s export' : 'it is not JSON: the file is cut off or is something else'); }
   const world = kept(file);
   writeFileSync(join(dir, 'facts.json'), JSON.stringify({ ...JSON.parse(readFileSync(EMPTY, 'utf8')), nodes: world.nodes, names: world.names }));
-  mkdirSync(join(dir, 'uploads'));
+  mkdirSync(join(dir, 'uploads'), { recursive: true });
   for (const [hash, bytes] of world.models) writeFileSync(join(dir, 'uploads', hash), bytes);
   writeFileSync(join(dir, 'at'), (world.at ?? [0, 0]).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join());   // `seed` cuts it to whole mm
   writeFileSync(join(dir, 'left'), `${leftWords(world)}\n`);
