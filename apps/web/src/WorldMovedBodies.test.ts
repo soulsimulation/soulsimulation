@@ -99,9 +99,12 @@ test('#10179: the ground is read only under what is in the picture', () => {
   const { load } = page(), drawn = new WorldMovedBodies(load), s = { ...scenery(), groundAt: () => { read++; return 0; } } as unknown as Scenery;
   const far = body({ id: 'far', look: null, at: (t) => ({ ...at(t), x: 400_000 }) }), behind = body({ id: 'behind', look: null, at: (t) => ({ ...at(t), z: 60_000 }) });
   drawn.update([far, behind], 0, { camera: camera(), scenery: s }, 0);
-  assert.deepEqual([read, drawn.group.children.map((r) => r.visible)], [0, [false, false]]);
-  drawn.update([body({ look: null }), far, behind], 16, { camera: camera(), scenery: s }, 16);
-  assert.equal(read, 1);
+  const frame = (bodies: MovedBody[], t: number) => { read = 0; drawn.update(bodies, t, { camera: camera(), scenery: s }, t); return read; };
+  assert.deepEqual([read, drawn.group.children.map((r) => r.visible)], [1, [false, false]], 'the one behind, not the far one');
+  assert.equal(frame([far, behind], 16), 0);
+  assert.equal(frame([body({ look: null }), far, behind], 32), 2, 'come new: once to know where it is, once to draw it');
+  assert.equal(frame([body({ look: null }), far, behind], 48), 1);
+  assert.equal(frame([far, behind], 2100), 1);
 });
 
 test('#10179: on a floor of its own a body and its feet stand at the floor\'s height, on the open ground at the drawn one', async () => {
@@ -121,6 +124,22 @@ test('#10179: on a floor of its own a body and its feet stand at the floor\'s he
 });
 
 test('#10179: a body mirrors the scene where no space has a picture of its own', () => assert.equal(mirrorAt(0, 0, 0), null));
+
+test('#10178: a walk the world has metres over the drawn ground is in the picture where it is drawn', () => {
+  const drawn = new WorldMovedBodies(page().load), flat = { ...scenery(), groundAt: (x: number) => x < 50 ? -2.2 : 0 } as Scenery, c = camera();
+  const above = (x: number, y: number) => { c.position.set(x, y + 1.5, 5); c.lookAt(x, y - 1.5, 2); c.updateMatrixWorld(); };
+  const seen = (x: number, y: number, t: number, now: number) => {
+    drawn.update([body({ look: null, at: (t) => ({ ...at(t), x: x * 1000, y }) })], t, { camera: c, scenery: flat }, now);
+    return [drawn.group.children[0].visible, drawn.group.children[0].children[0].position.y];
+  };
+  above(1, -2.2); // close, from above: 2.2 m over it is out of the picture
+  assert.deepEqual(seen(1, 15, 0, 0), [true, -2.2]);
+  above(101, 0); // where both agree
+  assert.deepEqual(seen(101, 0, 60_000, 2100), [true, 0]);
+  above(1, -2.2); // the picture's time jumps back: how far off it is drawn is read at once
+  assert.deepEqual(seen(1, 15, 0, 2116), [true, -2.2]);
+  drawn.dispose();
+});
 
 test('#10178: one without a walk stands on the hill it was put into, and stays up on what it was put on', () => {
   const drawn = new WorldMovedBodies(page().load), hill = { ...scenery(), groundAt: () => 40 } as Scenery, here = (y: number, more: Partial<MovedBody>) => body({ look: null, at: (t) => ({ ...at(t), y, speed: 0, doing: 'stands' }), ...more });

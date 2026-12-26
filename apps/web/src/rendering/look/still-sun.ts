@@ -122,12 +122,16 @@ export class StillSun implements StillShadow {
   private stale = true;
   private readonly things = new StillThings();
   private readonly root = new THREE.Object3D();
+  /** The camera of the page's own picture. */
+  private view: THREE.Camera | undefined;
 
   constructor(renderer: THREE.WebGLRenderer, baked: THREE.DirectionalLight) {
     this.renderer = renderer; this.baked = baked;
     baked.userData.stillShadow = this satisfies StillShadow;
   }
   get ready(): boolean { return !!this.shown; }
+  /** The map shown holds what it is meant to hold: no round is under way, and none is due. */
+  get settled(): boolean { return !this.shown || this.at < 0 && !this.stale; }
   private light(): THREE.DirectionalLight {
     const l = new THREE.DirectionalLight(0x000000, 0), { shadow } = l; l.castShadow = true; shadow.mapSize.set(WIDE, HIGH);
     // one byte of colour nobody reads instead of three's four, and 16 bits of depth: a centimetre over the whole depth
@@ -135,8 +139,8 @@ export class StillSun implements StillShadow {
     depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter; depth.name = map.texture.name = 'sun (still things)';
     return l;
   }
-  /** Before each draw, when the page has set the sun and before it hides anything. */
-  aim(box: Box, sun: THREE.DirectionalLight, now: number, atOnce = false) { const from = performance.now(); this.plan(box, sun, now, atOnce); this.stats.aim = Math.max(this.stats.aim, performance.now() - from); }
+  /** Before each draw, when the page has set the sun and before it hides anything. `view` is the camera it draws with; without one every pass counts as the page's. */
+  aim(box: Box, sun: THREE.DirectionalLight, now: number, atOnce = false, view?: THREE.Camera) { const from = performance.now(); this.view = view; this.plan(box, sun, now, atOnce); this.stats.aim = Math.max(this.stats.aim, performance.now() - from); }
   private plan(box: Box, sun: THREE.DirectionalLight, now: number, atOnce: boolean) {
     this.dir.copy(sun.position).sub(sun.target.position).normalize();
     const source = this.baked.userData.shadowSource as { statics(): readonly THREE.Object3D[]; revision(): number } | undefined, key = box.join();
@@ -199,7 +203,10 @@ export class StillSun implements StillShadow {
 
   /** In the page's shadow pass, every frame: the next portion. Returns what this map holds, for the sun's own to leave out. */
   draw(render: THREE.WebGLRenderer['shadowMap']['render'], camera: THREE.Camera): readonly THREE.Object3D[] | undefined {
-    if (this.at >= 0) {
+    // The page's scene is drawn with other cameras too, before its own picture: the ground from above (ground-light.ts), a hall for its
+    // mirror. They hide things and clear in their own way: a portion drawn there would lack what they hide, and a map begun where depth
+    // is cleared to 0 would hold the whole box in shade until the next round
+    if (this.at >= 0 && (!this.view || camera === this.view)) {
       const began = performance.now(), from = this.at; let triangles = 0;
       while (this.at < this.round.length && (this.at === from || triangles + this.round[this.at].triangles <= this.portion)) triangles += this.round[this.at++].triangles;
       this.drawParts(from, this.at, render, camera); this.stats.frames++; this.stats.triangles += triangles;
@@ -246,12 +253,12 @@ export function stillSun(): LookFrame {
   return {
     id: 'still-sun', order: -95, // after the sun's own strength, before whoever reads its maps
     start() { const unask = lookProbe('__stillSun', () => still?.stats); return () => { unask(); stop(); sunAtUniforms.tSunStill.value = null; }; },
-    frame({ renderer, light, daylight, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
+    frame({ renderer, camera, light, daylight, tier, shot, record: { light: { wholeShadows }, subjects: { box } } }: LookFrameContext) {
       tellSunAt(light); tellSunRim(light.sun.shadow);
       if (!wholeShadows || !box || tier !== 'full' || !light.baked || renderer.capabilities.maxTextureSize < WIDE) { if (still) stop(); return; }
       // until the world has a clock the page puts up a sun of its own (../../daylight.ts): a map for that one would hold half a world, and at night nothing would be added to it. A world without a clock keeps the page's own map
       if (daylight === null && !still?.ready) return;
-      (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot);
+      (still ??= new StillSun(renderer, light.baked)).aim(box, light.sun, performance.now(), shot, camera);
     },
   };
 }

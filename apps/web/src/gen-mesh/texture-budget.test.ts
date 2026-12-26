@@ -345,6 +345,7 @@ test('raiseMaps: today’s size, then up to the asked one from the same file, th
   const copy = material.clone(), undoCopy = raiseMaps(copy, { map: 2048, roughnessMap: 1024 })!; assert.equal(copy.map, material.map, 'one larger copy however many wear it');
   undo(); assert.equal(material.map, map); assert.equal(material.roughnessMap, rough); assert.equal(size(copy.map), 2048, 'still worn');
   undoCopy(); assert.equal(copy.map, map); assert.equal(copy.roughnessMap, rough, 'a clone made while raised goes back too');
+  await Promise.resolve(); // at the end of the turn: one taken off and put on again in one go is kept
   assert.equal(open.size, 3, 'the larger pictures are freed: left are the two shrunk ones and the small one');
   const late = raiseMaps(material, { map: 2048 })!; late(); await settle(); assert.equal(material.map, map, 'switched off before it arrived');
   assert.equal(open.size, 3);

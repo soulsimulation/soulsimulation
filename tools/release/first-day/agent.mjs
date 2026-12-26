@@ -22,7 +22,7 @@ const run = (args, onLine) => new Promise((ok) => {
   p.on('close', (code) => ok({ code, out }));
 });
 const paired = await run([join(client.src, 'pair/pair.mjs'), '--directory', directory, '--world', world, '--gateway', gateway,
-  '--device', 'test laptop', '--label', 'claude', '--advert', advert], (j) => { if (j.step === 'approve') say({ step: 'asked', code: j.code }); });
+  '--device', 'test laptop', '--label', 'claude', '--name', process.env.NAME || 'Wren', '--advert', advert], (j) => { if (j.step === 'approve') say({ step: 'asked', code: j.code }); });
 const last = paired.out.trim().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).at(-1);
 if (!last?.ok) { say({ step: 'pair-failed', out: paired.out.slice(-400) }); process.exit(1); }
 say({ step: 'paired', soul: last.soul });
