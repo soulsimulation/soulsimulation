@@ -1097,7 +1097,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /if: github\.event_name == 'merge_group'\n/, 'only in a merge group');
   assert.match(job, /cargo check --workspace --all-targets --locked/);
   assert.match(job, /npx tsc --noEmit -p apps\/web/);
-  assert.match(job, /self-hosted/);
+  assert.match(job, /runs-on: \$\{\{ fromJSON\(vars\.GROUP_CHECK_RUNNER \|\| '"ubuntu-latest"'\) \}\}\n/, 'the runner the variable names, else a hosted one');
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
   assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, memory-flat, release-bundle, group-check\]/, 'ci-ok waits for it');

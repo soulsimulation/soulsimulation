@@ -992,12 +992,12 @@ jobs:
   # B1-8: in a merge group the combined code must still compile. Two PRs green at their own heads can combine into a red
   # main (#4220 + #4291: a struct field one added and the other did not set). Compile only, no tests: `cargo check` of
   # the v2 workspace and `tsc -p apps/web`, each only when the group changed what it builds from (ci-scope.mjs
-  # groupChecks), on the self-hosted pool (GROUP_CHECK_RUNNER, else souls-heavy), with the toolchain and cargo target kept per
-  # runner on its host so a check is incremental.
+  # groupChecks), on the runner GROUP_CHECK_RUNNER names (JSON: a label, or a list of labels), else on a hosted one. The
+  # toolchain and cargo target are kept per runner on its host, so on a self-hosted one a check is incremental.
   # ci-ok waits for it in a merge group; it never runs on a pull request or a push.
   group-check:
     if: github.event_name == 'merge_group'
-    runs-on: ${{ fromJSON(vars.GROUP_CHECK_RUNNER || '["self-hosted","souls-heavy"]') }}
+    runs-on: ${{ fromJSON(vars.GROUP_CHECK_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

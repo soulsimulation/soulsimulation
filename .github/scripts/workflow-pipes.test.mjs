@@ -264,10 +264,11 @@ test('a change from a fork runs on hosted machines in every workflow, whatever t
   assert.equal(found.join('\n'), '', 'jobs that a change from a fork could start elsewhere');
 });
 
-test("a change of the repository's own still goes where the variables say", () => {
+test("a change of the repository's own still goes where the variables say, and with none named to a hosted machine", () => {
   const own = { ...FROM_FORK, 'github.event_name': 'pull_request', 'github.event.pull_request.head.repo.full_name': 'souls/world', 'matrix.heavy': true, 'matrix.light': false };
   const { jobs } = readYaml(readFileSync(WORKFLOWS + 'ci.yml', 'utf8'));
   for (const job of ['scope', 'repo', 'qualify', 'ci-ok']) {
     assert.deepEqual(outcomes(whole(jobs[job]['runs-on']), own).find(Array.isArray), ['self-hosted', 'ours'], job);
   }
+  assert.deepEqual(outcomes(whole(jobs['group-check']['runs-on']), { 'vars.GROUP_CHECK_RUNNER': '' }), ['ubuntu-latest'], 'the merge queue, with no runner named');
 });
