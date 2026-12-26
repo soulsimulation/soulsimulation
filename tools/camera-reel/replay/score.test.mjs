@@ -233,6 +233,7 @@ test('trick: a town view of 6 s every two minutes does not end the camping', () 
 test('the camera in the rule for a winner: no more new views over all, and nowhere more than a tenth more', () => {
   assert.equal(inSix(() => table(.7, .5, { camera: [10, 10] })).better, true); assert.equal(inSix(() => table(.7, .5, { camera: [9.8, 9.8] })).better, false, 'a little more everywhere');
   assert.equal(inSix((k) => table(.7, .5, { camera: [k ? 12 : 9.5] })).better, true, 'a little more once, fewer over all'); assert.equal(inSix((k) => table(.7, .5, { camera: [k ? 12 : 8] })).better, false, 'much more once');
+  const v = inSix(() => table(.7, .5, { camera: [9.8, 9.8] })); assert.deepEqual(v.barred, ['over all recordings together its camera takes more new views a minute'], 'and it says what bars it'); assert.match(inSix(() => table(.51, .5)).barred[0], /not ahead by 3 points/);
   const un = inSix((k) => table(.7, .5, { camera: k ? [12] : [] })); assert.deepEqual([un.better, un.judged], [false, 5], 'not measured is not judged');
 });
 test('a rota among those who are busy is no jumping back; going back out of turn is, and so is going back to nothing', () => {

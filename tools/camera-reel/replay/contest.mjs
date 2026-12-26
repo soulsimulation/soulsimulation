@@ -2,7 +2,7 @@
 //
 //   node tools/camera-reel/replay/contest.mjs --rec <file> --name "<world, day, how many Souls>" --out <folder>
 //        [--directors today,stories] [--seeds 50] [--jobs 2] [--fps 20] [--openings 200] [--no-rates] [--no-openings]
-//        [--code <name>=<checkout>[:<its recording>]]   a director whose page code is in another checkout (it needs this folder too)
+//        [--code <name>=<checkout>[:<its recording>][?<query>]]   a director whose page code is in another checkout (it needs this folder too), switched on by `query`
 //        [--camera 10]                                  so many seeds more for the line `camera`: a new view every … s, measured on the camera
 //        [--again <shots.json>]                         take the lists of a contest held before where they are the same viewings; hold the rest
 //        [--of "<world and evening, or cast>"]          recordings of one of these count as one for a winner
@@ -95,16 +95,19 @@ export function verdict(contests, a, b) {
   const by = (w, q) => { const l = each.filter((e) => e.of === w && e.by[q]); return l.length ? l.reduce((s, e) => s + e.by[q].by, 0) / l.length : null; };
   const often = WINNER.filter((q) => { const v = worlds.map((w) => by(w, q)).filter((x) => x !== null); return q !== 'best' && v.length >= 6 && v.filter((x) => x < -1e-9).length >= v.length * 5 / 6 - 1e-9; });
   // the camera itself: over all recordings together no more new views a minute than the other, and in none more than a tenth more
-  const seen = each.map((e, i) => [e.camera, contests[i].seconds ?? 1]).filter(([c]) => c), rate = (k) => seen.reduce((s, [c, l]) => s + c[k] * l, 0), restless = rate(0) > rate(1) * (1 + 1e-9) || seen.some(([[x, y]]) => x > 1.1 * y + 1e-9);
+  const seen = each.map((e, i) => [e.camera, contests[i].seconds ?? 1]).filter(([c]) => c), rate = (k) => seen.reduce((s, [c, l]) => s + c[k] * l, 0), more = rate(0) > rate(1) * (1 + 1e-9), restless = more || seen.some(([[x, y]]) => x > 1.1 * y + 1e-9);
   const judged = worlds.filter((w) => WINNER.every((q) => by(w, q) !== null) && each.some((e) => e.of === w && e.camera)).length, holds = each.every((e) => e.ahead && !e.behind.length && !e.quick && !e.camps) && !often.length && !restless;
-  return { each, apart: worlds.length, judged, often, restless, better: holds && judged >= 6, holds };
+  return { each, apart: worlds.length, judged, often, restless, better: holds && judged >= 6, holds, barred: [...each.flatMap((e) => bars(e).map((x) => `${e.name}: ${x}`)), ...often.map((q) => `in five of six recordings, however little: ${WORSE[q]}`), ...(more ? ['over all recordings together its camera takes more new views a minute'] : [])] };
 }
-const duelLine = (d) => `${WINNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'not judged'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best` by 3 points'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}${d.quick ? '; its middle view is under 12 s, so it cannot win' : ''}${d.camps ? '; it camps more, so it cannot win' : ''}; ${d.camera ? `new views a minute by the camera ${d.camera[0].toFixed(1)} against ${d.camera[1].toFixed(1)}` : 'the camera not measured'}`;
+/** Which rules bar a director on one recording, in words. To be barred is not to be worse: that is for the other's own line to say. */
+const WORSE = { groups: 'it shows less of what groups do', rhythm: 'its rhythm is worse', stays: 'it leaves developing scenes more often', ends: 'it sees fewer scenes to the end', rules: 'it breaks more hard rules', mineTie: "it opens less often with the viewer's own Souls where two scenes are equal", mineWorse: "it opens more often with the viewer's own Souls where another scene is clearly better" };
+export const bars = (d) => [...(d.ahead ? [] : [`it is not ahead by 3 points in interest shown (${signed(d.by.best)})`]), ...d.behind.map((q) => `${WORSE[q]} (${signed(d.by[q])})`), ...(d.quick ? ['its middle view is under 12 s'] : []), ...(d.camps ? ['it camps more'] : []), ...(d.camera && d.camera[0] > 1.1 * d.camera[1] + 1e-9 ? [`its camera takes over a tenth more new views a minute (${d.camera[0].toFixed(1)} against ${d.camera[1].toFixed(1)})`] : [])];
+const duelLine = (d) => `${WINNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'not judged'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best` by 3 points'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}${d.quick ? '; its middle view is under 12 s, so it cannot win' : ''}${d.camps ? '; it camps more, so it cannot win' : ''}; ${d.camera ? `new views a minute by the camera ${d.camera[0].toFixed(1)} against ${d.camera[1].toFixed(1)}` : 'the camera not measured'}. ${bars(d).length ? `Barred here: ${bars(d).join('; ')}` : 'Nothing bars it here'}`;
 
 async function main() {
   if (process.argv.includes('--verdict')) {
     const files = process.argv.slice(process.argv.indexOf('--verdict') + 1), contests = files.map((x) => JSON.parse(readFileSync(x, 'utf8'))), names = Object.keys(contests[0].table).filter((d) => contests.every((c) => c.table[d]));
-    for (const a of names.filter((d) => !d.startsWith('random'))) for (const b of names) if (a !== b) { const v = verdict(contests, a, b); console.log(`${a} against ${b}: ${v.better ? 'BETTER' : v.holds ? `ahead everywhere, but in ${v.apart} independent recordings, ${v.judged} of them with every question judged, not 6` : 'not better'}${v.often.length ? ` (behind in five of six on ${v.often.join(', ')})` : ''}${v.restless ? ' (its camera has more new views)' : ''}\n${v.each.map((e) => `  ${e.name}: ${duelLine(e)}`).join('\n')}`); }
+    for (const a of names.filter((d) => !d.startsWith('random'))) for (const b of names) if (a !== b) { const v = verdict(contests, a, b); console.log(`${a} against ${b}: ${v.better ? 'BETTER' : v.holds ? `ahead everywhere, but in ${v.apart} independent recordings, ${v.judged} of them with every question judged, not 6` : 'not better, which is not to say worse'}${v.barred.length ? `. What bars it:\n${v.barred.map((x) => `  - ${x}`).join('\n')}` : ''}\n${v.each.map((e) => `  ${e.name}: ${duelLine(e)}`).join('\n')}`); }
     return;
   }
   const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; }, has = (k) => args.includes('--' + k);
@@ -112,7 +115,7 @@ async function main() {
   if (!opt('rec') || !opt('out') || !name) { console.error('usage: contest.mjs --rec <file> --name "<world, day, how many Souls>" --out <folder> [--directors today,stories] [--seeds 50] [--jobs 2] [--code <name>=<checkout>[:<recording>]]'); process.exit(2); }
   const { load } = await import('./recording.mjs'), { Shown, DIRECTORS } = await import('./box.mjs'), { truthFor } = await import('./truth.mjs');
   const shown = new Shown(load(rec)), truth = truthFor(shown), seconds = Math.min(Number(opt('seconds', 1e9)), truth.seconds - 1), seeds = Number(opt('seeds', 50)), fps = Number(opt('fps', 20)), n = Number(opt('jobs', 2));
-  const code = new Map(args.flatMap((a, i) => a === '--code' ? [args[i + 1]] : []).map((s) => { const [d, rest] = s.split('='), [dir, r] = rest.split(':'); return [d, { code: resolve(dir), rec: r ? resolve(r) : rec, search: '' }]; }));
+  const code = new Map(args.flatMap((a, i) => a === '--code' ? [args[i + 1]] : []).map((s) => { const i = s.indexOf('='), [where, query = ''] = s.slice(i + 1).split('?'), [dir, r] = where.split(':'); return [s.slice(0, i), { code: resolve(dir), rec: r ? resolve(r) : rec, search: query }]; }));
   const names = [...opt('directors', 'today,stories').split(',').filter(Boolean), ...code.keys()], of = (d) => code.get(d) ?? { code: here, rec, search: DIRECTORS[d] ?? '' };
   const at = moments(truth), soulOf = new Map([...shown.entityOf].map(([s, e]) => [e, s])), jobs = [], add = (d, what, options) => jobs.push({ ...of(d), d, what, options: { search: of(d).search, fps, ...options } });
   const rateSeeds = has('no-rates') ? 0 : Math.min(10, seeds), openings = has('no-openings') ? 0 : Number(opt('openings', 200));

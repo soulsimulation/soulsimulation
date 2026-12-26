@@ -56,6 +56,7 @@ One process may show one recording many times, but only that one: the page's mod
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
   frame or a found view is not noticed, and the page would leave some shots that the box keeps.
+- **Walls, backs and empty pictures.** No line sees them, so clips of any winner have to be watched.
 - **Words.** A recording has a line's length and not its words; the box gives text of the right length.
 - **Whether a rider or a player does more than hold its place.** Who is held by a drum kit counts as playing until it gets up, who is aboard as riding.
   Leaving either midway counts as leaving in the middle (`ends`), though a ride of minutes has no end worth waiting for.
@@ -65,7 +66,7 @@ One process may show one recording many times, but only that one: the page's mod
   views Broadcast makes itself.
 - **What the shot list does not tell of a view.** It tells the Soul in front, the size (`scale`) and the word `angle`. It does not tell the side itself, nor whether
   the camera truly moved: a director that changes the size a little, or says `angle`, every 12 s has a new view each time. An endless stay on one lone
-  Soul while others do something is stopped by `best`, `groups` and the rule against camping, not by the clock; a lone Soul never shown breaks no rule. Who is hidden, or out of the frame at a close size, is not known either.
+  Soul while others do something is stopped by `best`, `groups` and the rule against camping, not by the clock; a lone Soul never shown breaks no rule. One scene for 118 s and then 121 s away, again and again, still beats today. Who is hidden, or out of the frame at a close size, is not known either.
 
 ## Definitions
 Fixed on 26 December 2026. A change after that is a new line under "Changes", with its reason.
@@ -186,7 +187,7 @@ One director is better than another only if:
 
 Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known.
 
-`contest.mjs --verdict` reads several contests and says which of these hold.
+`contest.mjs --verdict` reads several contests and says which of these hold, and in words which of them bar a director. "Not better" is not "worse".
 
 ### Random directors
 Both keep the hard rules (a single jump back slipped through in 2 of 40 viewings) and draw their shot lengths from those of today's director on the same recording (its shots of 6 to 60 s). They draw a body for
