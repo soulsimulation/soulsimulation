@@ -546,6 +546,8 @@ export class WorldEntityLayer {
   private dropping: ReadonlySet<string> = NONE;
   /** What glides to its place while a diff is drawn (DiffMsg `glides`), with what is in or on it. */
   private gliding: ReadonlySet<string> = NONE;
+  /** What this diff sets down from a hand, with all that is on it: it was seen there until now. */
+  private fromHand: ReadonlySet<string> = NONE;
   private readonly api: (p: string) => string;
   constructor(api: (p: string) => string) {
     for (const pool of [this.instancer, this.scatterPools, this.motionInstancer]) pool.group.addEventListener('childadded', this.onPoolGeometryAdded);
@@ -871,13 +873,14 @@ export class WorldEntityLayer {
       if (d.diff.world) { const before = JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null); this.model.state = { ...this.model.state, ...d.diff.world } as WorldModel['state']; if (JSON.stringify((this.model.state as { ground?: unknown }).ground ?? null) !== before) { this.rebuildTerrain(); this.buildHorizon(); } }   // #8148: a creator's palette, live
       if (d.ground) this.sites.refreshAll(true); else this.sites.refitDiff(d);
       if (planning) planLate(d.diff.upserts.flatMap((e) => { const def = this.model!.resolvedDef(e.def); if (def?.make.kind !== 'mesh') return []; try { const p = this.model!.worldPose(e); return [{ def, at: [p.x, p.y, p.z] as const, scale: p.s }]; } catch { return []; } }), this.opening!.eye, this.opening!.target, innerWidth / Math.max(1, innerHeight));   // #10759: before they are drawn
-      this.dropping = alone; if (d.glides?.length) this.gliding = new Set(d.glides.flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
+      this.dropping = alone; if (handed.size) this.fromHand = new Set([...handed].flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
+      if (d.glides?.length) this.gliding = new Set(d.glides.flatMap((id) => (this.model!.entities.has(id) ? this.model!.subtree(id) : [])));
       const upserted = new Set(d.diff.upserts.map(e => e.id));
       try {
         try { for (const e of d.diff.upserts) this.draw(e, !handed.has(e.id) && !inPlace.has(e.id), false, existingParents.has(e.in.parent)); } finally { this.dropping = NONE; }
         // children ride with a moved parent: refresh their targets without easing
         for (const e of d.diff.upserts) for (const cid of this.model.subtree(e.id).slice(1)) { const c = this.model.entities.get(cid); if (c && !upserted.has(cid)) this.draw(c, this.gliding.has(cid)); }
-      } finally { this.gliding = NONE; }
+      } finally { this.gliding = this.fromHand = NONE; }
       // a deck's rail opens where another thing's stair lands on it (gen-mesh deck/1): redraw decks when such a thing came or went
       const links = (e: Entity) => { const def = this.model!.resolvedDef(e.def); try { return !!def && !!this.model!.bake(def, e.params ?? {}, e.seed ?? 0, e.shape).links?.length; } catch { return false; } };
       if (d.diff.removes.length || d.diff.upserts.some(links)) for (const e of this.model.entities.values()) { const def = this.model.resolvedDef(e.def); if (!upserted.has(e.id) && def?.make.kind === 'gen' && def.make.gen === 'deck/1') this.draw(e, false, true); }
@@ -2128,9 +2131,10 @@ export class WorldEntityLayer {
     // Waiting for animate()'s settled transform left an OFF bulb glowing for 2.5 s.
     if (def.components.light || def.components.lights) syncLightGlow(built,e,def,m,this.now/1000);
     const opening=existing&&def.tags.includes('hand-operated')?beginOpeningMotion(built,existing.obj,this.now):undefined;
+    // before it goes into a pool: new, unless one stood here or it was seen in a hand, or in a picture of the past
+    const seen = !!existing || this.fromHand.has(e.id) || !!this.past.get(e.id)?.made; if (!seen) comesNew(built);
     // Shared builders can hand back the very geometry the old object owns. Register the new owner first, so replacing
     // the sole drawn copy cannot dispose a buffer the replacement or its pool is about to use.
-    if (!existing) comesNew(built);   // before it goes into a pool; one built anew stands in for what was seen
     this.retainGeometry(built, isWorld);   // #10275: also in a small world for what is laid on the ground, which each edit of the ground draws again
     if (builder?.ground) built.userData.builtOn = landOf(m.ground());
     // a field whose plants come from a worker is empty until they are here: the one that stood there stays until then (#10191)
@@ -2141,7 +2145,7 @@ export class WorldEntityLayer {
     const rainbow = isRainbowDef(def); if (rainbow) holdRainbow(built);
     // static things with an instance key share one InstancedMesh per part (a few draws for hundreds of props)
     const instKey = !this.immutable && !isWorld && !rainbow && !hasMotion(def) && typeof built.userData.instanceKey === 'string' && instanceable(built) ? built.userData.instanceKey as string : undefined;
-    if (instKey) { this.instancer.ensure(instKey, built, def); if (existing) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
+    if (instKey) { this.instancer.ensure(instKey, built, def); if (seen) this.instancer.takesPlace(instKey); this.releaseGeometry(built); built = new THREE.Object3D(); }
     if (!isWorld) { built.rotation.set(0, wp.yaw, 0); applyTilt(built, e); }
     const fresh = !existing;
     const from = refinement ? { p: target.clone(), s: wp.s * refinement.scale } : fresh && ease ? { p: target.clone().add(new THREE.Vector3(0, DROP_M, 0)), s: this.dropping.size > 1 ? wp.s : wp.s * DROP_SCALE } : { p: target.clone(), s: wp.s };

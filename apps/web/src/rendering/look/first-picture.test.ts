@@ -402,3 +402,10 @@ void test('what the picture behind the cover had is not new: a second part of it
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), one = frames(first, renderer, scene, camera); scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) comesNew(o); }); seen.ready = true; begin(first, renderer); for (let i = 0; first.waiting; i++) { assert.ok(i < 9); one(); }
   const thing = scene.children.find((o) => (o as THREE.Mesh).isMesh)!, more = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); more.frustumCulled = false; one(); seen.held = 0; seen.ready = false; thing.add(more); one(); assert.equal(seen.held, 1); first.detach();
 });
+void test('a holder that waits for its model is not the thing: the model may come late, whether the holder stood behind the cover, or came one second before it, or four', async (t) => {
+  (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture'); const { frameHook } = await import('../../gen-mesh/gltf-assets.ts');
+  let now = 1000; t.mock.method(performance, 'now', () => now); const model = () => { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); o.frustumCulled = false; return o; }, holder = (scene: THREE.Scene) => { const o = new THREE.Group(); comesNew(o); o.add(frameHook(() => {})); scene.add(o); return o; };
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(), one = frames(first, renderer, scene, camera), stood = holder(scene); seen.ready = true; begin(first, renderer); for (let i = 0; first.waiting; i++) { assert.ok(i < 9); one(); }
+  one(); seen.held = 0; seen.ready = false; stood.add(model()); one(); assert.equal(seen.held, 0); first.detach();
+  for (const ms of [1000, 4000]) { const page = uncovered(), came = holder(page.scene), all = page.frame(); page.seen.held = 0; page.seen.ready = false; now += ms; came.add(model()); assert.equal(page.frame(), all); assert.equal(page.seen.held, 0, `${ms} ms later`); page.first.detach(); }
+});

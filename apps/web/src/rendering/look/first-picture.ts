@@ -84,7 +84,8 @@ export class FirstPicture {
       if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
-      const mine = !!scene && !this.kept && this.page === scene, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && isNew(object, this.frameAt, LEFT_OUT_MS), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
+      // (the empty hook a thing hangs up while its model is on the way is no picture of it: gen-mesh/gltf-assets.ts, frameHook)
+      const mine = !!scene && !this.kept && this.page === scene && geometry.drawRange.count !== 0, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && isNew(object, this.frameAt, LEFT_OUT_MS), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
       if (this.out || (shade ? !this.waiting && !dim : !this.kept && !later && !fresh && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (first) this.comes(object); return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
