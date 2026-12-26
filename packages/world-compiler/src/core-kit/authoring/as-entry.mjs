@@ -29,37 +29,54 @@ const PARTS = {
   'core-string-lights': { file: 'lights/string_lights', at: [2, 3, 4, 5, 6, 7, 8, 9] },
 };
 
+/** Leaner parts where the def would go over its limit of triangles (build.mjs, library.test.ts): thin legs, cords and hoops with
+ *  fewer sides, thin sheets and posts with square edges. A part whose fields are the first object's gets the second's. */
+const LEANER = {
+  'core-bike-rack': [[{ kind: 'torus' }, { segments: 6 }], [{ kind: 'cyl' }, { segments: 4 }]],
+  'core-firewood': [[{ tint: 'post' }, { round: 0 }]],
+  'core-parasol-table': [[{ tint: 'chair', kind: 'cyl' }, { segments: 3 }], [{ tint: 'chair', kind: 'extrude' }, { round: 0 }], [{ r: 0.02 }, { segments: 4 }], [{ r: 0.3 }, { segments: 6 }]],
+  'core-wind-chime': [[{ r: 0.003 }, { segments: 3 }]],
+};
+const leaner = (name, s) => ({ ...s, ...LEANER[name]?.find(([is]) => Object.entries(is).every(([k, v]) => s[k] === v))?.[1] });
+
 const shapeOf = (file) => shapeInMetres(JSON.parse(readFileSync(new URL(`../../../../../content/kinds/${file}.json`, import.meta.url), 'utf8')).looks.shape);
 
 /** What a def blocks comes from its parts (kit.ts `kitPhysics`), and a mended drawing blocks what it blocked, to the millimetre.
  *  A part of the entry takes the place of the def's own (the same kind of part within 15 cm) when both block the same. When
- *  the entry's is longer, the def's stays and the entry's is drawn over it; a part the def lacks is drawn only. */
+ *  the entry's is longer, the def's stays and the entry's is drawn over it; a part the def lacks is drawn only.
+ *  A decor thing blocks nothing (export.ts), so its parts are the entry's as they are. */
 const blocks = (s) => JSON.stringify(kitPhysics({ shapes: [s] }).colliders.map((c) => [...c.c, ...c.half, c.y0, c.y1, c.yaw].map((v) => Math.round(v * 1000) + 0)));
+const ends = (s) => { const c = kitPhysics({ shapes: [s] }).colliders; return [Math.min(...c.map((x) => x.y0)), Math.max(...c.map((x) => x.y1))]; };
 const near = (a, b) => Math.hypot(...a.at.map((v, i) => v - b.at[i]));
 /** The entry holds whole millimetres and thousandths of a degree: a part that is the def's own but for that rounding stays as
  *  the def wrote it, so nothing else that is worked out from it moves either (the windmill's levelled ground). */
 const same = (a, b) => a === b || (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 0.0011
   : Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i])));
 const PLACE = ['kind', 'tint', 'at', 'size', 'r', 'h', 'r2', 'yaw', 'pitch', 'roll', 'scale', 'polygon', 'profile', 'path'];
-function blocksTheSame(parts, was) {
+function blocksTheSame(parts, was, decor) {
   return parts.flatMap((s) => {
     const kept = was.find((o) => PLACE.every((k) => same(o[k], s[k]))); if (kept) return [kept];
-    if (blocks(s) === '[]') return [s];
+    if (decor || blocks(s) === '[]') return [s];
     const own = was.filter((o) => o.kind === s.kind && near(o, s) <= 0.15 && blocks(o) !== '[]').sort((a, b) => near(a, s) - near(b, s))[0];
-    return own && blocks(own) === blocks(s) ? [s] : [...(own ? [own] : []), { ...s, collide: false }];
+    if (own && blocks(own) === blocks(s)) return [s];
+    if (own && ends(s).every((y, i) => Math.abs(y - ends(own)[i]) <= 0.025)) return [own]; // nobody sees 25 mm, and it touches
+    return [...(own ? [own] : []), { ...s, collide: false }];
   });
 }
+
+/** build.mjs measures a def by this estimate too (dsl.mjs `kitDef` writes it the same way). */
+const counted = (def) => Object.defineProperty(def, '__tris', { value: kitPhysics(def.make.args).tris, enumerable: false });
 
 /** `def` with its entry's parts, or as it is. */
 export function asEntry(def) {
   const [file, ...not] = WHOLE[def.name] ?? [], some = PARTS[def.name], args = def.make.args;
   if (some) {
     const from = shapeOf(some.file).shapes, own = args.shapes.map((s, i) => (some.at?.includes(i) ? { ...from[i], tint: s.tint } : s));
-    return { ...def, make: { ...def.make, args: { ...args, shapes: blocksTheSame([...own, ...(some.add ?? []).map((i) => from[i])], args.shapes) } } };
+    return counted({ ...def, make: { ...def.make, args: { ...args, shapes: blocksTheSame([...own, ...(some.add ?? []).map((i) => from[i])], args.shapes, def.layer === 'decor') } } });
   }
   if (!file) return def;
   const { shapes, palette = {} } = shapeOf(file), roles = new Set(args.shapes.map((s) => s.role));
   const parts = shapes.filter((s) => !not.includes(s.tint)).map((s) => { if (!s.role || roles.has(s.role)) return s; const { role: _r, pivot: _p, ...still } = s; return still; });
-  const drawn = blocksTheSame(parts, args.shapes), colours = Object.fromEntries(parts.flatMap((s) => (s.tint && !def.palette[s.tint] ? [[s.tint, palette[s.tint]]] : [])));
-  return { ...def, make: { ...def.make, args: { ...args, shapes: drawn } }, palette: { ...def.palette, ...colours } };
+  const drawn = blocksTheSame(parts, args.shapes, def.layer === 'decor').map((s) => leaner(def.name, s)), colours = Object.fromEntries(parts.flatMap((s) => (s.tint && !def.palette[s.tint] ? [[s.tint, palette[s.tint]]] : [])));
+  return counted({ ...def, make: { ...def.make, args: { ...args, shapes: drawn } }, palette: { ...def.palette, ...colours } });
 }
