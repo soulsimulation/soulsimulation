@@ -6,7 +6,7 @@
 //     middle picture is 16.7 or 33.3 ms and nothing between, however the two are mixed.
 //   - Too slow and quick enough lie apart: under 41 a second it goes down, up only where 46 would hold, a good step at least, and after
 //     twenty steady seconds. Between two changes lie ten seconds. A size that proved too much is not tried again for two minutes,
-//     then four, eight at most.
+//     then four, eight at most. Only the first look may have been wrong, on a machine busy with the opening: from it the way back is short.
 //   - Under one pixel a point it goes only when 30 a second don't hold there, and never to less than half in one step.
 
 const AIM = 1000 / 45, SLOW = 1000 / 41, SPARE = 1000 / 46, HOLDS_30 = 1000 / 30 * 1.1;
@@ -26,6 +26,8 @@ export function pace(times: readonly number[], quicker = false): { ms: number; q
 
 export class LookSharpness {
   private times: number[] = []; private from = 0; private opened = 0; private slow = 0; private good = 0; private looked = false;
+  /** Until then: it went down on the first look alone, and the machine may only have been busy with the opening. */
+  private hastyUntil = 0;
   private fixed = FIXED; private changedAt = -Infinity;
   /** The last change: from which size, what a picture took there, and what it has taken since. */
   private last: { from: number; ms: number; now: number[] } | null = null;
@@ -45,7 +47,7 @@ export class LookSharpness {
     this.opened ||= now; if (now - this.opened < FIRST_MS) return null;
     this.from ||= now; if (took > 0) this.times.push(took);
     const long = now - this.from;
-    if (!this.looked && long >= LOOK_MS) { this.looked = true; const p = this.times.length < 12 ? null : pace(this.times, true); if (p && p.quick > CLEARLY) return this.down(now, p.ms, ratio); }
+    if (!this.looked && long >= LOOK_MS) { this.looked = true; const p = this.times.length < 12 ? null : pace(this.times, true); if (p && p.quick > CLEARLY) { const to = this.down(now, p.ms, ratio); if (to) this.hastyUntil = now + 3 * REST_MS; return to; } }
     if (long < WINDOW_MS || this.times.length < 3 && long < REST_MS) return null;
     const p = pace(this.times); this.times = []; this.from = now; if (!p) return null;
     const { ms } = p, { last } = this;
@@ -59,9 +61,9 @@ export class LookSharpness {
       if (ratio > last.from && this.slow >= 2) { this.noUpUntil = now + this.held; this.held = Math.min(HELD_MOST, this.held * 2); return this.change(now, last.from, ratio, ms, false); }
     }
     if (this.slow >= 2) return now < this.noDownUntil ? null : this.down(now, ms, ratio);
-    const up = Math.min(this.most, ratio * Math.SQRT2, Math.max(this.sizeFor(SPARE, ms, ratio), Math.min(1, this.sizeFor(1000 / 31, ms, ratio)))), worth = up >= Math.min(this.most, ratio * 1.12) && up > ratio * 1.01;
+    const hasty = now < this.hastyUntil, up = Math.min(this.most, ratio * (hasty ? 2 : Math.SQRT2), Math.max(this.sizeFor(SPARE, ms, ratio), Math.min(1, this.sizeFor(1000 / 31, ms, ratio)))), worth = up >= Math.min(this.most, ratio * 1.12) && up > ratio * 1.01;
     if (now < this.noUpUntil || !worth) { this.good = 0; return null; }
-    return ++this.good < STEADY ? null : this.change(now, up, ratio, ms);
+    return ++this.good < (hasty ? 2 : STEADY) ? null : this.change(now, up, ratio, ms);
   }
   private down(now: number, ms: number, ratio: number) {
     let to = this.sizeFor(AIM, ms, ratio);
@@ -75,7 +77,7 @@ export class LookSharpness {
   }
   private change(now: number, to: number, ratio: number, ms: number, watch = true) {
     to = to > this.most * 0.97 ? this.most : Math.round(to * 100) / 100; if (Math.abs(to - ratio) < 0.01) return null;
-    this.last = watch ? { from: ratio, ms, now: [] } : null; this.changedAt = now; this.slow = this.good = 0; this.times = []; this.from = now;
+    this.hastyUntil = 0; this.last = watch ? { from: ratio, ms, now: [] } : null; this.changedAt = now; this.slow = this.good = 0; this.times = []; this.from = now;
     return { ratio: to, ms };
   }
 }

@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { drawOrder } from './draw-order.ts';
 import type { InstanceOrder } from './InstanceOrder.ts';
+import { comesNew } from './rendering/stand-ins.ts';
 
 type Pool = { key: string; mesh: THREE.InstancedMesh; capacity: number; count: number; free: number[]; live: number; dirty: boolean; /** Only while its material asks to be drawn back to front (InstanceOrder.ts). */ order: InstanceOrder | null };
 type Entry = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material; pool: Pool; i: number; shown: boolean; frustum: boolean };
@@ -42,7 +43,7 @@ export class MotionInstancer {
   track(root: THREE.Object3D): number {
     if (this.tracked.has(root)) return this.tracked.get(root)!.entries.length;
     const tracked: Tracked = { root, entries: [], watched: [], dirty: false, changed: () => { tracked.dirty = true; } };
-    this.refresh(tracked);
+    this.refresh(tracked, true);
     this.tracked.set(root, tracked);
     return tracked.entries.length;
   }
@@ -58,22 +59,24 @@ export class MotionInstancer {
 
   /** Fixture stock and other live owners may replace nested children without replacing their root. Revisit only after
    *  a structural event; ordinary frames keep their existing entries and avoid another subtree traversal. */
-  private refresh(t: Tracked) {
+  private refresh(t: Tracked, first = false) {
     for (const o of t.watched) { o.removeEventListener('childadded', t.changed); o.removeEventListener('childremoved', t.changed); }
     for (const e of t.entries) this.release(e);
     t.watched.length = 0; t.entries.length = 0;
     t.root.traverse(o => {
       t.watched.push(o); o.addEventListener('childadded', t.changed); o.addEventListener('childremoved', t.changed);
-      if (motionInstanceable(o)) t.entries.push(this.place(o));
+      if (motionInstanceable(o)) t.entries.push(this.place(o, first));
     });
     t.dirty = false;
   }
 
-  private place(mesh: THREE.Mesh): Entry {
+  /** `first`: its root has only now come, so a pool begun for it holds nothing that was seen before, and the new look may let it wait
+   *  for its program (rendering/look/first-picture.ts). */
+  private place(mesh: THREE.Mesh, first = false): Entry {
     const material = mesh.material as THREE.Material;
     const key = `${mesh.geometry.uuid}|${material.uuid}|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${mesh.layers.mask}`;
     let pool = this.pools.get(key);
-    if (!pool) { pool = { key, mesh: null as unknown as THREE.InstancedMesh, capacity: 0, count: 0, free: [], live: 0, dirty: true, order: null }; this.pools.set(key, pool); this.grow(pool, 8, mesh); }
+    if (!pool) { pool = { key, mesh: null as unknown as THREE.InstancedMesh, capacity: 0, count: 0, free: [], live: 0, dirty: true, order: null }; this.pools.set(key, pool); this.grow(pool, 8, mesh); if (first) comesNew.add(pool.mesh); }
     let i = pool.free.pop(); if (i === undefined) { i = pool.count++; if (i >= pool.capacity) this.grow(pool, pool.capacity * 2); }
     pool.live++; pool.dirty = true; pool.mesh.count = pool.count;
     const frustum = mesh.frustumCulled; mesh.frustumCulled = true; (mesh as Culled).boundingSphere = NEVER_DRAWN;

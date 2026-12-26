@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { standsIn } from './rendering/stand-ins.ts';
 
 /** Own only the visibility changes made while a body is replaced by a loading figure. */
 export class WorldBodyStandIns {
@@ -10,7 +11,8 @@ export class WorldBodyStandIns {
   const needed = !body || readiness.unresolved || (!readiness.customReady && !readiness.uploaded && !readiness.legacyReady);
   let standIn = this.group.getObjectByName(id) as THREE.Mesh | undefined;
   if (!needed) {
-   if (body && this.hidden.has(body)) { body.visible = true; this.hidden.delete(body); }
+   // the figure goes now: the new look must not leave the body out until its program is there
+   if (body && this.hidden.has(body)) { body.visible = true; body.traverse((o) => { standsIn.add(o); }); this.hidden.delete(body); }
    standIn?.removeFromParent();
    return;
   }

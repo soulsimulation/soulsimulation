@@ -12,6 +12,7 @@ import { LookNext } from './runtime.ts';
 import { GroundLight, type GroundLightNow } from './ground-light.ts';
 import { quiet } from './ground/stones.ts';
 import { registerLookFrame } from './registry.ts';
+import { comesNew, standsIn } from '../stand-ins.ts';
 import { arrivalMark } from '../../arrival-marks.ts';
 import './index.ts';
 import { compileSceneAsync } from '../../gen-mesh/texture-budget.ts';
@@ -245,7 +246,7 @@ void test('after the cover a new thing is left out until its program is there, o
 void test('what stands in for something seen is never left out: many drawn as one, a merged batch', () => {
   const { seen, scene, first, frame, put, all } = uncovered(), was = scene.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh; seen.ready = false;
   was.visible = false; put(was.material as THREE.Material, true); assert.equal(frame(), all, 'nothing is missing'); assert.equal(seen.held, 1);
-  const batch = put(new THREE.MeshPhongMaterial()); batch.userData.standsIn = true; assert.equal(frame(), all + 1); assert.equal(seen.held, 2); first.detach();
+  const batch = put(new THREE.MeshPhongMaterial()); standsIn.add(batch); assert.equal(frame(), all + 1); assert.equal(seen.held, 2); first.detach();
 });
 void test('a new thing is left out for three seconds at most; and where no first picture was waited for, nothing is', (t) => {
   let now = 1000; t.mock.method(performance, 'now', () => now); const { seen, first, frame, put, all } = uncovered(); seen.ready = false; put(new THREE.MeshPhongMaterial()); assert.equal(frame(), all); now += 2900; assert.equal(frame(), all); now += 200; assert.equal(frame(), all + 1); assert.equal(seen.held, 1); first.detach();
@@ -366,13 +367,27 @@ void test('what was refused in a frame that was not drawn does not hold the cove
   done = true; first.frame(); assert.equal(first.whole(() => {}, true), true); assert.equal(first.rest(), false); assert.equal(draw(), true, 'all of it is there'); first.detach();
 });
 
-void test('after the cover the shadow of a new thing waits for its program and comes by itself; one that stands in for something seen throws its own at once', () => {
+/** A page whose cover has just gone, with shadows that are drawn when asked for; `shadows` counts those of one map. */
+const shaded = () => {
   const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(); renderer.shadowMap.enabled = true; renderer.shadowMap.autoUpdate = false; seen.ready = true; begin(first, renderer);
-  let asked = 0; const frame = () => { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(() => { asked++; renderer.shadowMap.needsUpdate = true; }); };
-  let n = 0; renderer.shadowMap.needsUpdate = true; while (!frame() && n++ < 60); assert.equal(first.waiting, false); for (let i = 0; i < 4; i++) frame(); asked = 0;
-  const add = (standsIn: boolean) => { // drawn many at once: another program for its shadow too
-    const o = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2); o.castShadow = true; o.userData.standsIn = standsIn; scene.add(o); return o; };
-  seen.ready = false; const { held } = seen; add(false); renderer.shadowMap.needsUpdate = true; for (let i = 0; i < 3; i++) frame();
-  assert.equal(seen.held, held, 'nobody waits'); assert.ok(asked >= 3, 'the map is drawn again until it is whole');
-  seen.ready = true; for (let i = 0; i < 6; i++) frame(); asked = 0; frame(); assert.equal(asked, 0, 'whole');
+  const asks = { n: 0 }, frame = () => { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(() => { asks.n++; renderer.shadowMap.needsUpdate = true; }); };
+  let n = 0; renderer.shadowMap.needsUpdate = true; while (!frame() && n++ < 60); assert.equal(first.waiting, false); for (let i = 0; i < 4; i++) frame(); asks.n = 0;
+  const draws = (map: boolean) => { renderer.shadowMap.needsUpdate = map; seen.drawn = 0; frame(); return seen.drawn; };
+  return { seen, scene, first, asks, frame, draws, shadows: () => draws(true) - draws(false) };
+};
+void test('after the cover the shadow of a new thing waits for its program and comes by itself, and the standing ones stay', () => {
+  const { seen, scene, first, asks, frame, draws, shadows } = shaded(), standing = shadows(); assert.ok(standing >= 3); const all = draws(false);
+  const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial({ alphaTest: 0.5, map: new THREE.Texture() })); o.castShadow = true; scene.add(o); // another program for its shadow
+  seen.ready = false; const { held } = seen; asks.n = 0; for (let i = 0; i < 3; i++) assert.equal(draws(true), all + standing, 'all but the new one');
+  assert.equal(seen.held, held, 'nobody waits'); assert.ok(asks.n >= 3, 'the map is drawn again until it is whole');
+  seen.ready = true; for (let i = 0; i < 6; i++) frame(); asks.n = 0; frame(); assert.equal(asks.n, 0, 'whole'); assert.equal(draws(true), all + standing + 2); first.detach();
+});
+void test('one light more asks for another program for every shadow, and none of them goes', () => {
+  const { seen, scene, draws, shadows, first } = shaded(), standing = shadows(), all = draws(false); scene.add(new THREE.PointLight()); seen.ready = false;
+  for (let i = 0; i < 3; i++) assert.equal(draws(true), all + standing); first.detach();
+});
+void test('a pool of moving things that have just come waits for its program, also in a material that was seen', () => {
+  const { seen, scene, first, frame, put, all } = uncovered(), was = scene.children.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh; seen.ready = false;
+  const pool = put(was.material as THREE.Material, true); comesNew.add(pool); for (let i = 0; i < 3; i++) assert.equal(frame(), all); assert.equal(seen.held, 0);
+  seen.ready = true; for (let i = 0; i < 4; i++) frame(); assert.equal(frame(), all + 1); first.detach();
 });
