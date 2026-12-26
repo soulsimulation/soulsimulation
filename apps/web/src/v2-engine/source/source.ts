@@ -3,7 +3,7 @@
 // (a snapshot) and what changed (parts). V1's stream of numbered files is the first; V9 (history) and V13 add theirs
 // by implementing `Source`. Times are world microseconds; positions micrometres in the node's parent frame (T4).
 
-import type { Told } from './told-record.ts';
+import type { Told, ToldParts } from './told-record.ts';
 import type { CarryChange, CarryGrips, CrewMember } from './carry-record.ts';
 import type { Happened } from './sound-record.ts';
 import type { SkyFields } from './sky-record.ts';
@@ -150,7 +150,9 @@ export function wayRows(v: unknown, key: (id: unknown) => string): WayRow[] | un
 /** Where the world is: its newest part's end, world time against wall time, and the world time up to which a still
  * world wrote nothing (V5b, #3460); the worker gives the latest `quietUntil` it found with every part before it
  * played, and keeps it after (it never steps back). */
-export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null };
+export type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null;
+  /** The world's time by its newest word, played here or not. */
+  worldTo?: number };
 
 /** One motion sample, as the part carried it: node, frame (parent node and slot), world time µs, position µm (V6). */
 export type SampleRec = [string, string, number | null, number, number, number, number, [number, number, number, number]?];
@@ -200,7 +202,11 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */
-export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change };
+export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change;
+  /** What the parts it stands for told beside their nodes, as far as it still holds (passed-parts.ts). */
+  passed?: Pick<PartRec, 'said' | 'happened' | 'moves' | 'runEnds'>;
+  /** #10941: and when things started and ended in them (`PartRec.told`), each part's once. Only the camera reads it. */
+  told?: NonNullable<ReturnType<ToldParts['take']>> };
 
 /** Reconcile a full snapshot against the actual caller's retained state, including a history/live/source restart. */
 export function reconcileSnapshot(previous: Iterable<string>, snapshot: SnapshotRec): SnapshotRec {

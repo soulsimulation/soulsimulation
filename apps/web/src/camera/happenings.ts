@@ -5,7 +5,7 @@
 //
 //   const h = new Happenings(hears); // `hears(speaker, reach mm, to)`: the bodies a line said aloud to `to` (or null) reaches now
 //                                    // (WorldFacts has it); without it, a line reaches the one it names and nobody else
-//   h.snapshot(s);                 // the whole state as the page first has it (or has it again)
+//   h.snapshot(s);                 // the whole state as the page first has it (or has it again), with the events of the parts it stands for
 //   h.part(p);                     // each part, in order: its events (`told`, v2-engine/source/told-record.ts), its nodes, what it removed
 //
 //   h.now(t)                       // what goes on at t
@@ -107,18 +107,26 @@ export class Happenings {
 
   constructor(hears: (speaker: string, reach: number, to: string | null) => Iterable<string> = (_speaker, _reach, to) => to ? [to] : []) { this.hears = hears; }
 
-  /** The whole state. What was told of and is not in it is over; where parts were passed over, so is every walk and gesture. */
-  snapshot(s: { nodes: readonly Node[]; removed: readonly string[] }): void {
-    const t = this.to, crews = new Set<string>(), uses = new Map<string, string>(), here = new Set<string>(), seated = new Set<string>();
+  /** The whole state. What was told of and is not in it is over. `told`: the events of the parts it stands for, up to `to`; unless they are
+   *  `all` since the last part, every walk and gesture from before them is over too. Who hears a line in them is taken by where the bodies
+   *  are in this state. */
+  snapshot(s: { nodes: readonly Node[]; removed: readonly string[]; told?: { rows: readonly Told[]; to: number; all: boolean } }): void {
+    const crews = new Set<string>(), uses = new Map<string, string>(), here = new Set<string>(), seated = new Set<string>();
     for (const n of s.nodes) {
       here.add(n.id);
       if (n.crewMembers && !isTalk(n.kind)) crews.add(n.id);
       if (n.slot !== null && n.slot !== undefined) seated.add(n.id);
       if (n.soul || plain(n.kind) === 'body') for (const [type, other] of n.links ?? []) if (type.split('@')[0] === 'souls:reserves') uses.set(n.id, other);
     }
-    for (const h of this.all.values()) {
+    if (!s.told?.all) for (const h of this.all.values()) {
       const held = h.what === 'activity' ? crews.has(h.id) : h.what === 'act' ? uses.get(h.who[0]) === h.target && h.target !== null : h.what === 'seat' ? seated.has(h.who[0]) : h.what !== 'walk' && h.what !== 'move' && here.has(h.who[0]);
-      if (!held) this.end(h, t ?? 0, 'unseen');
+      if (!held) this.end(h, this.to ?? 0, 'unseen');
+    }
+    if (s.told) {
+      for (const e of s.told.rows) this.tell(e);
+      const to = this.to = Math.max(this.to ?? -Infinity, s.told.to);
+      for (const h of this.all.values()) if (h.what === 'activity' ? !crews.has(h.id) : !here.has(h.who[0]) || (h.what === 'seat' && h.target !== null && !here.has(h.target))) this.end(h, to, 'unseen');
+      this.forget(to - KEEP_US);
     }
     for (const n of s.nodes) if (n.crewMembers) this.crew(n, null);
     for (const [body, thing] of uses) if (!this.lastAct.has(body)) this.lastAct.set(body, this.add({ what: 'act', who: [body], target: thing }));

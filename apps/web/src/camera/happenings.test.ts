@@ -283,6 +283,27 @@ test('the whole picture shown again keeps what it still shows, and ends the walk
   assert.deepEqual(h.now(us(3)).map((x) => [x.what, x.who.length, (x.since! - T0) / S]), [['act', 1, 1], ['activity', 2, .5]], 'an activity no public event made: since the start of its part');
 });
 
+test('the whole picture with the events of the parts it stands for: what they began goes on, what they ended is over when they say', () => {
+  // the page fell behind: what these parts wrote comes with the copy they make (worker.ts `catchUp`)
+  const kinds = new Map<string, string>(), told = (events: Ev[], to: number, all = true) => ({ rows: toldIn(events.map(([at, name, n, f]) => F({ 2: us(at), 6: id(n), 8: [F({ 1: name, 2: F(f) })] })), new ToldRows(), [], (n) => kinds.get(n), us(to)), to: us(to), all });
+  const all = [node(ROOT, 'eden:ground@1'), node(BENCH, 'core/bench@1'), body(ANN), body(BO), body(CY)], before: Ev[] = [started(1, ANN, BO), due(1.05, ANN, 60), started(1, BO, CUP), due(1.05, BO, 60)];
+  const after = [arrived(8.2, ANN), move(9, 8, ANN, 'sit', [9.6, 10], { target: BENCH }), move(12, 9, CY, 'dance', [90])], h = play(before, 3);
+  h.snapshot({ nodes: all, removed: [], told: told(after, 20) });
+  assert.deepEqual([h.to, over(h, 0, 20, 'walk')], [us(20), [[8.2, 'done']]]);
+  assert.deepEqual(h.now(us(20)).map((x) => [x.what, x.who[0], (x.since! - T0) / S]), [['walk', key(BO), 1], ['seat', key(ANN), 9], ['move', key(CY), 12]], 'Bo walks still: no part said that he stopped');
+  // the bench is not in the picture any more
+  h.snapshot({ nodes: all.filter((n) => n.id !== key(BENCH)), removed: [], told: told([], 30) });
+  assert.deepEqual(over(h, 0, 30, 'seat'), [[30, 'unseen']]);
+  // some parts were never read: what went on before them is over, what the read ones began is not
+  const g = play(before, 3);
+  g.snapshot({ nodes: all, removed: [], told: told([started(15, CY, CUP), due(15.05, CY, 60)], 20, false) });
+  assert.deepEqual([over(g, 0, 20, 'walk'), g.now(us(20)).map((x) => [x.what, x.who[0]])], [[[3, 'unseen'], [3, 'unseen']], [['walk', key(CY)]]]);
+  // hours in one copy: what was over long ago is not kept
+  const first = new Happenings();
+  first.snapshot({ nodes: all, removed: [], told: told([started(1, ANN, BO), arrived(5, ANN), said(7, BO, 2, ANN), started(3000, BO, CUP), due(3000.05, BO, 3060)], 3010) });
+  assert.deepEqual([first.over(0, us(3010)).length, first.now(us(3010)).map((x) => x.what)], [0, ['walk']]);
+});
+
 test('an event that cannot be read says nothing, and what ended is let go after a minute', () => {
   const h = play([[1, 'souls:move-started', ROOT, {}], [1, 'souls:said', ANN, { 1: 3 }], [1, 'souls:form-move', ANN, { 1: 5, 2: id(ANN) }], [1, 'souls:effect', ANN, { 1: 5 }]], 2);
   assert.deepEqual(h.now(us(1.5)), []);
