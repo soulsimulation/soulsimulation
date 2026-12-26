@@ -32,11 +32,17 @@ impl Village {
     fn new() -> Village {
         let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
         let read = |f: &str| std::fs::read_to_string(format!("{root}/{f}")).expect(f);
-        let kind = "eden:beach_sign".to_owned();
-        let entry = json::parse(&read("content/kinds/scenery/beach_sign.json")).expect("its entry");
-        let texts = [(kind.clone(), entry.to_json())];
+        let entries = [
+            ("eden:beach_sign", "scenery/beach_sign"),
+            ("eden:mountain", "places/mountain"),
+        ]
+        .map(|(kind, file)| {
+            let entry = json::parse(&read(&format!("content/kinds/{file}.json")));
+            (kind.to_owned(), entry.expect("its entry"))
+        });
+        let texts = entries.clone().map(|(kind, e)| (kind, e.to_json()));
         let facts = read("worlds/templates/empty/facts.json");
-        let facts = worldd::courses::facts(&facts, &[(kind, entry)], |_| {}).expect("its facts");
+        let facts = worldd::courses::facts(&facts, &entries, |_| {}).expect("its facts");
         let im = import_eden::load_with(&facts, &texts).expect("it loads");
         let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
         let next = im.tree.to_state().next;
@@ -250,4 +256,129 @@ fn only_the_worlds_own_creator_says_as_it_stood() {
         "taken",
         "an edit without it is as before"
     );
+}
+
+/// A mountain at the land's middle as a file has it: its walk boxes (field 12), if it says any, and its parameters
+/// (field 19).
+fn mountain(v: &Village, boxes: Option<Vec<Value>>, params: Option<&str>) -> Op {
+    let mut op = v.block(1, [0, 0], 500);
+    let Op::Place { kind, fields, .. } = &mut op else {
+        unreachable!("a place")
+    };
+    let its = (v.world.kinds.keys()).find(|k| plain(k) == "eden:mountain");
+    *kind = Name::new(its.expect("its kind").clone()).expect("a name");
+    fields.clear();
+    fields.extend(boxes.map(|b| (12, Value::Array(b))));
+    fields.extend(params.map(|p| (19, Value::Bytes(p.as_bytes().to_vec()))));
+    op
+}
+
+/// What the world answers `ops` with `who` in it, as the kinds' own bounds judge it: `owner` is what the mountain's
+/// entry says it is.
+fn bounds(v: &Village, ops: Vec<Op>, owner: &str, who: &Who) -> &'static str {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let entry = std::fs::read_to_string(format!("{root}/content/kinds/places/mountain.json"));
+    let entry = entry.expect("its entry");
+    let said = entry.replacen("\"place\"", &format!("\"{owner}\""), 1);
+    assert!(owner == "place" || said != entry, "its owner is read");
+    let entries = json::parse(&format!("{{\"eden:mountain\": {said}}}")).expect("the entries");
+    let plan = sim::edit::plan(v.checked(ops), &v.live, Some(v.ground)).expect("planned");
+    let who = std::slice::from_ref(who);
+    let names = Minter::at(Scope([0x5b; 16]), 1);
+    name_of(worldd::buildsafe::bounds_clear(
+        &v.live, &plan, &entries, who, names,
+    ))
+}
+
+const BURIES: &str = "edit.would-bury";
+const ALPINE: &str = r#"{"height":42,"radius":60,"peak":1.4,"edge":8}"#;
+
+/// #11240: a mountain that comes without boxes is the land's shape: it is judged by the radius it states, not by its
+/// kind's 400 m box, so it comes into a world where somebody stands well beside it. Who stands within it is refused.
+#[test]
+fn a_mountain_without_boxes_is_judged_by_the_radius_it_states() {
+    let v = Village::new();
+    let at = |x, z| {
+        let ops = vec![mountain(&v, Some(vec![]), Some(ALPINE))];
+        bounds(&v, ops, "place", &v.standing([x, z]))
+    };
+    for beside in [[61, 0], [100, 0], [0, -61], [-100, 100]] {
+        assert_eq!(at(beside[0], beside[1]), "taken", "at {beside:?}");
+    }
+    for within in [[0, 0], [59, 0], [0, -59], [-40, 40]] {
+        assert_eq!(at(within[0], within[1]), BURIES, "at {within:?}");
+    }
+}
+
+/// #11240: whatever does not say both, that it has no boxes and a whole radius, is judged by its kind's bounds as
+/// before; so is a thing that is no place, one drawn at another size, and one that gets boxes in the same edit.
+#[test]
+fn a_mountain_that_does_not_state_its_radius_is_judged_by_its_kind() {
+    let v = Village::new();
+    let far = v.standing([100, 0]);
+    let block = || match v.block(1, [0, 0], 500) {
+        Op::Place { mut fields, .. } => match fields.remove(&12) {
+            Some(Value::Array(rows)) => rows,
+            _ => unreachable!("its boxes"),
+        },
+        _ => unreachable!("a place"),
+    };
+    let judged = |op: Op| bounds(&v, vec![op], "place", &far);
+    assert_eq!(judged(mountain(&v, None, Some(ALPINE))), BURIES, "no list");
+    let boxed = mountain(&v, Some(block()), Some(ALPINE));
+    assert_eq!(judged(boxed), BURIES, "a box of its own");
+    for params in [
+        None,
+        Some(""),
+        Some("[]"),
+        Some("{}"),
+        Some(r#"{"radius":0}"#),
+        Some(r#"{"radius":-60}"#),
+        Some(r#"{"radius":60.5}"#),
+        Some(r#"{"radius":"60"}"#),
+        Some(r#"{"radius":300}"#),
+        Some(r#"{"radius":9223372036854775807}"#),
+        Some(r#"{"radius":60"#),
+    ] {
+        let op = mountain(&v, Some(vec![]), params);
+        assert_eq!(judged(op), BURIES, "{params:?}");
+    }
+    let bare = || mountain(&v, Some(vec![]), Some(ALPINE));
+    assert_eq!(bounds(&v, vec![bare()], "thing", &far), BURIES, "a thing");
+    let mut larger = bare();
+    if let Op::Place { fields, .. } = &mut larger {
+        fields.insert(import_eden::F_SCALE, Value::Uint(3_000_000));
+    }
+    assert_eq!(judged(larger), BURIES, "drawn three times as large");
+    let later = Op::Set {
+        node: Ref::New(1),
+        field: 12,
+        to: Value::Array(block()),
+    };
+    let ops = vec![bare(), later];
+    assert_eq!(bounds(&v, ops, "place", &far), BURIES, "boxes in the edit");
+}
+
+/// #11240: a radius that is not true buries nobody. Without boxes nothing of the mountain is solid, so a Soul within its
+/// real size stands as free as before; and a box it has anywhere is judged where it stands, whatever radius it states.
+#[test]
+fn a_radius_that_is_not_true_buries_nobody() {
+    let mut v = Village::new();
+    let who = v.standing([50, 0]);
+    let tiny = r#"{"height":42,"radius":1,"peak":1.4,"edge":8}"#;
+    let ops = vec![mountain(&v, Some(vec![]), Some(tiny))];
+    assert_eq!(bounds(&v, ops.clone(), "place", &who), "taken");
+    let placed = v.edit(ops, None, std::slice::from_ref(&who));
+    let placed = placed.expect("nothing solid stands on anybody")[&1];
+    let tree = v.live.tree();
+    let node = tree.node(tree.handle(placed).expect("it stands")).unwrap();
+    assert_eq!(node.fields().get(&12), Some(&Value::Array(vec![])));
+    // The same with one box, 1 m wide, where the Soul stands.
+    let on_them = [50_000, 0, 500, 500, 0, 0, 2_000].map(Value::Uint);
+    let boxes = vec![Value::Array(on_them.to_vec())];
+    let mut v = Village::new();
+    let ops = vec![mountain(&v, Some(boxes), Some(tiny))];
+    assert_eq!(bounds(&v, ops.clone(), "place", &who), BURIES);
+    let r = v.edit(ops, None, std::slice::from_ref(&who));
+    assert_ne!(name_of(r), "taken", "the ground itself refuses it");
 }
