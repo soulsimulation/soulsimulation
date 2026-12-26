@@ -90,6 +90,26 @@ test('#11010: a bridge that asks before the first picture has come still has it 
     'each watcher every message once, in order; after the picture as from a worker');
 });
 
+test('#11010: a first picture that is long in coming holds nothing back: an error and what is said are handed on at once, the picture when it comes', LIMIT, async (t) => {
+  const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
+  const bridge: string[] = [], world: string[] = [];
+  reader.addEventListener('message', (e) => world.push((e as MessageEvent).data.t));
+  reader.addEventListener('error', (e) => world.push((e as ErrorEvent).message));
+  reader.onmessage = (e) => bridge.push(e.data.t); reader.onerror = (e) => bridge.push(e.message);
+  reader.postMessage({ stream: STREAM }); await turn();
+  worker.say({ t: 'error' }); worker.dispatchEvent(Object.assign(new Event('error'), { message: 'boom' })); worker.say({ t: 'format' });
+  assert.deepEqual(bridge, ['error', 'boom', 'format']);
+  await delivered(reader, t);
+  assert.deepEqual([world, reader.pending], [['error', 'boom', 'format'], 0], 'nothing is kept');
+  await turn();
+  worker.say({ t: 'snapshot' }); worker.say({ t: 'snapshot' });
+  await delivered(reader, t); await turn();
+  worker.say({ t: 'part' });
+  assert.deepEqual([bridge, world], [['error', 'boom', 'format', 'snapshot', 'snapshot', 'part'], ['error', 'boom', 'format', 'snapshot', 'snapshot', 'part']]);
+  reader.postMessage({ stream: STREAM }); reader.terminate(); worker.say({ t: 'part' });
+  assert.equal(reader.pending, 0, 'stopped: nothing more is taken');
+});
+
 test('a worker error held before the start reaches the bridge\'s onerror; a throwing listener stops nothing', LIMIT, async (t) => {
   const worker = new FakeWorker(), reader = new EarlyReader(worker, STREAM, 'r');
   worker.dispatchEvent(Object.assign(new Event('error'), { message: 'boom' }));
