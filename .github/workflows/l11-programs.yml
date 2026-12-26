@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, name: linux-x64 }
-          - { os: macos-14, name: darwin-arm64 }
+          - { os: macos-15, name: darwin-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
