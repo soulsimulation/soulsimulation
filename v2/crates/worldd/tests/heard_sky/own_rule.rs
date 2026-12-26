@@ -118,7 +118,11 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     assert_eq!(ran(first.clone(), set(), 72 * HOURS), log);
     let on_it_goes = ran(log.clone(), asks(&dir, None), 96 * HOURS);
     assert_eq!(weathers(&on_it_goes), evenings(0..4));
-    assert_eq!(written(&on_it_goes), from_ref(&on), "the root's word stands");
+    assert_eq!(
+        written(&on_it_goes),
+        from_ref(&on),
+        "the root's word stands"
+    );
 
     // One given no rule writes the same, byte for byte, whether or not its server runs rules.
     let plain = ran(Vec::new(), None, 72 * HOURS);
