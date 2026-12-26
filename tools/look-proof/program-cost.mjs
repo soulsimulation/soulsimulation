@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // What each of the page's programs costs a graphics card that has never seen it (#10877). Two steps, one headless browser at a time:
-//   node tools/look-proof/program-cost.mjs dump <template.json> <folder> <name>=<built page folder> ...     a local test world, opened once with each
-//        built page; writes <folder>/<name>.json: the text of every program, in the order asked for, and what it was first drawn into
+//   node tools/look-proof/program-cost.mjs dump <template.json> <folder> <name>=<built page folder> ... [--id <world id>]     a local test world, opened once with each
+//        built page (--id: under this world's name, for the look goes by it); writes <folder>/<name>.json: the text of every program, in the order asked for, and what it was first drawn into
 //   node tools/look-proof/program-cost.mjs alone <programs.json> <out.json> [--together] [--cut <cuts.mjs>] [--only <name>,<name>]
 //        an empty page builds them again, their text made new each time: one after the other, alone (time to build, time of the first draw, of the
 //        second), or with --together all asked for at once as the page does. --cut: a module whose `cuts` ({name: (fragment, vertex) => [fragment,
@@ -34,6 +34,9 @@ export const keepPrograms = () => {
   };
   for (const k of ['drawElements', 'drawElementsInstanced', 'drawArrays', 'drawArraysInstanced']) { const d = G[k]; G[k] = function (...a) { const p = cur ? P[of.get(cur)] : null; if (p && !p.drawn) { p.drawn = Math.round(performance.now()); try { p.into = into(this); } catch (e) { p.into = String(e); } } return d.apply(this, a); }; }
 };
+
+/** In the page: the config the server writes into it names this world. */
+const named = (id) => { let config; Object.defineProperty(window, '__simConfig', { configurable: true, enumerable: true, get: () => config, set: (c) => { if (c && typeof c === 'object') c.worldId = id; config = c; } }); };
 
 /** In an empty page: builds these programs again. Never asks the driver anything before it says it is done, or the page would wait inside. */
 export const buildAgain = async ({ programs, nonce, together }) => {
@@ -72,16 +75,16 @@ const playwright = async () => { const m = await of('tools/playtest/lib/platform
 const open = (chromium) => chromium.launch({ headless: true, channel: 'chromium', args: ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])] });
 
 if (mode === 'dump') {
-  const [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/look-proof/serve.mjs'); let b = null, world = null, code = 0;
+  const id = value('--id'), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/look-proof/serve.mjs'); let b = null, world = null, code = 0;
   mkdirSync(join(folder, 'world'), { recursive: true });
   try {
     world = await startOldPage({ template: resolve(template), dir: resolve(folder, 'world'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 580_000, log: () => {} }); say('the test world stands');
     for (const page of pages) {
       const [name, dist] = page.split('='), errors = []; b = await open(chromium); const c = await b.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, serviceWorkers: 'block', colorScheme: 'light', locale: 'en-US' });
-      await serveBuild(c, { world: world.page, dist: resolve(dist) }); await c.addInitScript(keepPrograms); const p = await c.newPage(); p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
+      await serveBuild(c, { world: world.page, dist: resolve(dist) }); await c.addInitScript(keepPrograms); if (id) await c.addInitScript(named, id); const p = await c.newPage(); p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
       await p.goto(world.page, { waitUntil: 'commit' }); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { polling: 100, timeout: 120_000 }); await p.waitForTimeout(4000);
-      const r = await p.evaluate(() => ({ card: Math.round(performance.getEntriesByName('sim:card-done')[0].startTime), programs: window.__programs })); writeFileSync(join(folder, `${name}.json`), JSON.stringify(r));
-      const before = r.programs.filter((x) => x.drawn && x.drawn < r.card); say(name, `card gone after ${(r.card / 1000).toFixed(1)} s, ${r.programs.length} programs, ${before.length} drawn before that, text of those ${Math.round(before.reduce((a, x) => a + x.v.length + x.f.length, 0) / 1000)} thousand characters, errors ${errors.length} ${errors[0] ?? ''}`); await b.close(); b = null;
+      const r = await p.evaluate(() => ({ card: Math.round(performance.getEntriesByName('sim:card-done')[0].startTime), look: window.__programs.some((x) => x.f.includes('uLookShare')), programs: window.__programs })); writeFileSync(join(folder, `${name}.json`), JSON.stringify(r));
+      const before = r.programs.filter((x) => x.drawn && x.drawn < r.card); say(name, `look ${r.look ? 'on' : 'off'}, card gone after ${(r.card / 1000).toFixed(1)} s, ${r.programs.length} programs, ${before.length} drawn before that, text of those ${Math.round(before.reduce((a, x) => a + x.v.length + x.f.length, 0) / 1000)} thousand characters, errors ${errors.length} ${errors[0] ?? ''}`); await b.close(); b = null;
     }
   } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); code = 1; } finally { await b?.close().catch(() => {}); await world?.stop().catch(() => {}); } process.exit(code);
 } else if (mode === 'alone') {
