@@ -16,7 +16,9 @@ type Msg = { t: 'part'; p: { nodes: PartNode[]; removed: string[]; samples: Samp
 type Sample = { at: number; frame: string; slot: number | null; p: [number, number, number] };
 
 const Q = 2 ** 30;
-const plain = (k: string) => k.split('@')[0];
+/** A kind's name without its revision; kept, since it is asked of every record some times a second (#8116) and the kinds are few. */
+const PLAIN = new Map<string, string>();
+const plain = (k: string) => { let p = PLAIN.get(k); if (p === undefined) PLAIN.set(k, p = k.split('@')[0]); return p; };
 const isBody = (n: PartNode) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
 /** Whether an entry is a part's: it names the points it joins by. */
 const isPart = (entry: Uint8Array | undefined) => {
@@ -286,11 +288,15 @@ export class CarriedParts {
     }
     for (const [id, n] of held) if (!this.unheld.has(id)) out.push(n);
     for (const id of this.unheld) { const n = held.get(id) ?? this.nodes.get(id); if (n) out.push({ ...n, origin: undefined }); }
-    for (const n of this.nodes.values()) {
-      const p = n.slots?.length ? undefined : this.points.get(plain(n.kind));
-      if (p) out.push({ ...n, slots: p });
+    // (#8116: one walk over the records, and each frame above them asked for once: thousands stand on the one ground)
+    const moves = new Map<string, boolean>();
+    for (const r of this.nodes.values()) {
+      const p = r.slots?.length ? undefined : this.points.get(plain(r.kind));
+      if (p) out.push({ ...r, slots: p });
+      const on = (held.size ? held.get(r.id) ?? r : r).parent; if (!on) continue;
+      let m = moves.get(on); if (m === undefined) moves.set(on, m = this.recorded.hasSamples(on));
+      if (m) carrying.add(on);
     }
-    for (const r of this.nodes.values()) { const n = held.get(r.id) ?? r; if (n.parent && this.recorded.hasSamples(n.parent)) carrying.add(n.parent); }
     for (const id of carrying) {
       const n=this.nodes.get(id),here=this.recorded.localPose(id,at);if(!n||!here)continue;
       out.push({...n,parent:here.parent,slot:here.slot,pos:here.p.map(x=>Math.round(x*1e6))as[number,number,number],rot:here.q.map(x=>Math.round(x*Q))as[number,number,number,number]});

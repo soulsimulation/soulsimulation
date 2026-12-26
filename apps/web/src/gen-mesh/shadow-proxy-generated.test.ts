@@ -98,6 +98,15 @@ function building(name: string, extra: Record<string, unknown> = {}, canonicalCo
   return meshFor(def)!.build(ctx)!;
 }
 
+test('a building tells the space inside its outer walls, in its own measure, on every copy', () => {
+  for (const [name, extra] of [['cottage', { floors: 2 }], ['cottage', { floors: 2 }], ['cottage', { w: 14, d: 9 }]] as const) {
+    const g = building(name, extra), inner = g.children[0], [x0, y0, z0, x1, y1, z1] = inner.userData.innerBox as number[], walls = new THREE.Box3();
+    inner.getObjectByName('level-0')!.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && /wall$/.test(m.name)) { m.geometry.computeBoundingBox(); walls.union(m.geometry.boundingBox!); } });
+    assert.equal(y0, 0); assert.ok(y1 > 2.4);
+    for (const [box, drawn] of [[x1 - x0, walls.max.x - walls.min.x], [z1 - z0, walls.max.z - walls.min.z]]) assert.ok(drawn - box > -0.01 && drawn - box < 0.5, `${name}: ${box} inside walls of ${drawn}`);
+  }
+});
+
 test('a building casts as one proxy, cut back to its own casters by the interior view', () => {
   const g = building('cottage', { floors: 2 });
   const ps = proxies(g); assert.equal(ps.length, 1, 'one proxy per building');

@@ -397,21 +397,27 @@ fn tris_of(pc: &Piece, q: u32, cells: &mut BTreeMap<(i64, i64), Arc<Vec<u32>>>) 
             }
         }
     }
+    for at in cells_of(&list) {
+        Arc::make_mut(cells.entry(at).or_default()).push(q);
+    }
+    list
+}
+
+/// The cells a piece of these triangles is listed in: all that their box meets.
+fn cells_of(tris: &[Tri]) -> Vec<(i64, i64)> {
     let (mut lo, mut hi) = ([i128::MAX; 2], [i128::MIN; 2]);
-    for (v, ..) in &list {
+    for (v, ..) in tris {
         for p in v {
             lo = [lo[0].min(p[0]), lo[1].min(p[1])];
             hi = [hi[0].max(p[0]), hi[1].max(p[1])];
         }
     }
-    if !list.is_empty() {
-        for i in cell(lo[0])..=cell(hi[0]) {
-            for j in cell(lo[1])..=cell(hi[1]) {
-                Arc::make_mut(cells.entry((i, j)).or_default()).push(q);
-            }
-        }
+    if tris.is_empty() {
+        return Vec::new();
     }
-    list
+    (cell(lo[0])..=cell(hi[0]))
+        .flat_map(|i| (cell(lo[1])..=cell(hi[1])).map(move |j| (i, j)))
+        .collect()
 }
 
 impl Surface {
@@ -555,6 +561,12 @@ impl Surface {
             let Some(pc) = c.pieces.get_mut(q as usize) else {
                 continue;
             };
+            // It leaves the cells it is listed in, not looked for in every cell of the ground (#10541).
+            for at in cells_of(&pc.tris) {
+                if let Some(list) = c.cells.get_mut(&at) {
+                    Arc::make_mut(list).retain(|p| *p != q);
+                }
+            }
             // A piece of its own, empty, so one another surface shares is not copied only to be emptied.
             *pc = Arc::new(PieceCut {
                 piece: Piece {
@@ -566,13 +578,6 @@ impl Surface {
                 tris: Vec::new(),
                 on: Vec::new(),
             });
-        }
-        if !drop.is_empty() {
-            for list in c.cells.values_mut() {
-                if list.iter().any(|q| drop.contains(q)) {
-                    Arc::make_mut(list).retain(|q| !drop.contains(q));
-                }
-            }
         }
         let first = c.pieces.len() as u32;
         let mut on = on.into_iter();

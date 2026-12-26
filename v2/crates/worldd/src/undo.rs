@@ -15,7 +15,7 @@ use crate::measures;
 use aside::Settled;
 use replica::apply::Replica;
 use replica::edit::{Refused, Unsafe};
-use replica::effects::{Actor, Effect, Header, Part};
+use replica::effects::{Actor, Body, Change, ChangeRec, Effect, Header, Part};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
@@ -23,6 +23,7 @@ use replica::rules::json::Value as Json;
 use replica::world_model::Kind;
 use sim::edit::PlannedMap;
 use sim::edit::safety::{self, Guard, Known, Stood, Who};
+use sim::edit::terrain;
 use sim::edit::undo::{Asides, Found, Held, Preview};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -35,6 +36,8 @@ pub struct Checked {
     pub guard: Guard,
     /// The guard for each body size other than the standard one (as an edit's, `sim::edit::plan_classes`).
     pub classes: BTreeMap<Size, Guard>,
+    /// Where it makes the open ground higher or lower: refused while a Soul stands there, as an edit is (#10541).
+    pub land: Option<terrain::Guard>,
     pub souls: Vec<Who>,
     pub maps: Option<PreparedMaps>,
     /// The places of the things it changes, filed as an edit's are.
@@ -155,6 +158,19 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     // A live claim's area is its holder's: the lead's undo may not reach into it (#3727).
     let would = &a.would;
     replica::edit::claims::judge_effects(a.copy, &would.effects)?;
+    // Asked on the world as it stood and looked at on a later copy (#10541): what it takes away can be gone by then.
+    let gone = |c: &ChangeRec| match c.change {
+        Change::Remove { node } => a.copy.tree().handle(node).is_none(),
+        _ => false,
+    };
+    let mut changes = would.effects.iter().flat_map(|e| match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        _ => &[],
+    });
+    if changes.any(gone) {
+        let why = "the world changed since the undo was asked";
+        return Err(refused("edit.stale", why));
+    }
     let souls = buildsafe::judged(buildsafe::souls(a.copy, a.kinds), a.moving);
     let ground = buildsafe::open_ground(a.copy);
     let effects = would.effects.clone();
@@ -162,12 +178,15 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         effects,
         asides,
         held,
+        land,
     } = match ground {
         Some(ground) => {
+            let bodies: Vec<Id> = souls.iter().map(|s| s.body).collect();
             let w = aside::World {
                 copy: a.copy,
                 ground,
                 entries: a.entries,
+                bodies: &bodies,
             };
             let writes = (effects, would.exact.clone());
             let without = |held: &Held| would.without(held, a.copy);
@@ -177,6 +196,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
             effects,
             asides: Asides::new(),
             held: Held::default(),
+            land: None,
         },
     };
     let part = part_on(a.copy, effects.clone())?;
@@ -208,6 +228,9 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
     .map_err(unchecked)?;
     a.stages.end(measures::EDIT_PLAN);
     judge(&guard, &classes, a.sizes, &souls)?;
+    if let Some(land) = &land {
+        land.judge(&souls)?;
+    }
     let mut places = Projection::of_undo(a.copy, &part, a.entries)?;
     a.stages.end(measures::EDIT_PLACES);
     let part = Arc::new(part);
@@ -235,6 +258,7 @@ pub fn check(a: Ask<'_>, town: &mut TownCopy) -> Result<Checked, Refused> {
         effects,
         guard,
         classes,
+        land,
         souls,
         maps,
         places,

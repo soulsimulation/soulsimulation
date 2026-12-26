@@ -5,6 +5,7 @@ use crate::gaits::Ground;
 use crate::ground::{Piece, SQUARE, exits};
 use replica::ids::{Id, Scope};
 use replica::pose::Vec3;
+use std::sync::Arc;
 
 /// Whole numbers from -m to m, the same in every run.
 fn drawn(seed: &mut u64, m: i64) -> i64 {
@@ -211,4 +212,47 @@ fn a_bounded_search_reads_the_pieces_within_its_bound_alone() {
     println!("pieces read: {small:?} of 1,600, {large:?} of 62,500");
     assert_eq!(small, large);
     assert!(large[0] <= 16 && large[1] <= 32, "{large:?}");
+}
+
+/// #10541: pieces cut again leave exactly the cells that looking through every cell of the ground for them finds, and
+/// every other cell keeps its list, in its order: over single squares, wide pieces, slivers and pieces of no triangle,
+/// some dropped twice or never there.
+#[test]
+fn pieces_cut_again_leave_the_cells_that_a_look_through_all_of_them_finds() {
+    let seed = &mut 0x2545_f491_4f6c_dd1d_u64;
+    let mut pieces = ground(16, |i, j| (i, j) == (3, -2));
+    pieces.push(piece(&square(-90_000, -20_000, 150_000), 3_000));
+    pieces.push(piece(&square(7, 9, SQUARE - 20), 0));
+    pieces.push(piece(&[[0, 0], [10, 0]], 0));
+    let some = |seed: &mut u64| {
+        let a = [drawn(seed, 150_000), drawn(seed, 150_000)];
+        let e = [drawn(seed, 90_000), drawn(seed, 90_000)];
+        let far = [a[0] - e[1] + 1, a[1] + e[0] + 1];
+        piece(&[a, [a[0] + e[0], a[1] + e[1]], far], 0)
+    };
+    pieces.extend((0..40).map(|_| some(seed)));
+    let mut surface = surface(pieces);
+    let mut left = 0;
+    for round in 0..200 {
+        let many = surface.pieces().len() as i64;
+        let drop: Vec<u32> = (0..1 + drawn(seed, 6).abs())
+            .map(|_| drawn(seed, many + 3).unsigned_abs() as u32)
+            .collect();
+        let mut wanted = surface.cut.cells.clone();
+        for list in wanted.values_mut() {
+            let was = list.len();
+            Arc::make_mut(list).retain(|q| !drop.contains(q));
+            left += was - list.len();
+        }
+        let add: Vec<Piece> = (0..drawn(seed, 3).abs()).map(|_| some(seed)).collect();
+        for (k, pc) in add.iter().enumerate() {
+            super::tris_of(pc, many as u32 + k as u32, &mut wanted);
+        }
+        assert_eq!(surface.replace(&drop, add, Vec::new()), many as u32);
+        assert!(
+            surface.cut.cells == wanted,
+            "round {round}, {drop:?} dropped"
+        );
+    }
+    assert!(left > 500, "{left} places in cells left");
 }

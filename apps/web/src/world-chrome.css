@@ -220,24 +220,40 @@
  .gp-card summary{display:flex;align-items:center}
 }
 /* Gene (24 Nov): the time panel, opened from the time pill: the one clock of the moment shown and every time control */
-.time-panel{position:fixed;z-index:1000;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;width:min(320px,calc(100vw - 32px));padding:14px 16px;border-radius:16px;border:1px solid color-mix(in srgb,var(--fg) 12%,transparent);background:color-mix(in srgb,var(--panel) 82%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.3);backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 8px 28px rgba(0,0,0,.22);color:var(--fg);font:14px/1.35 system-ui,sans-serif;animation:time-panel-in .16s ease-out}
+.time-panel{position:fixed;z-index:1000;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;width:min(364px,calc(100vw - 32px));padding:14px 16px;border-radius:16px;border:1px solid color-mix(in srgb,var(--fg) 12%,transparent);background:color-mix(in srgb,var(--panel) 82%,transparent);-webkit-backdrop-filter:blur(16px) saturate(1.3);backdrop-filter:blur(16px) saturate(1.3);box-shadow:0 8px 28px rgba(0,0,0,.22);color:var(--fg);font:14px/1.35 system-ui,sans-serif;animation:time-panel-in .16s ease-out}
 @keyframes time-panel-in{from{opacity:0;transform:translateY(-6px) scale(.98)}}
-.time-panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.time-panel-head{display:flex;min-height:30px;align-items:center;justify-content:space-between;gap:12px}
 .time-panel-clock{font-size:24px;font-weight:650;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.time-panel-clock small{margin-left:1px;font-size:13px;font-weight:600;letter-spacing:0;color:var(--dim)}
 .time-panel-tag{padding:2px 9px;border-radius:999px;background:color-mix(in srgb,#2fb36a 18%,transparent);color:#2fb36a;font-size:12px;font-weight:600}
-.time-panel-tag.recorded{background:color-mix(in srgb,#e0a434 20%,transparent);color:#e0a434}
 .time-panel-day{margin-top:-8px;min-height:17px;color:var(--dim);font-size:13px}
-.time-panel-was{margin-top:-4px;font-size:13px}
-.time-panel input[type=range]{width:100%;margin:2px 0;accent-color:var(--fg);cursor:pointer}
+.time-line{position:relative;height:56px;border-bottom:1px solid color-mix(in srgb,var(--fg) 28%,transparent);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.time-line:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:4px}
+.time-line>*{position:absolute;pointer-events:none}
+.time-line-bar{bottom:0;min-width:2px;border-radius:2px 2px 0 0;background:var(--accent);opacity:.75}
+.time-line-at{top:0;bottom:-6px;width:2px;margin-left:-1px;background:var(--fg)}
+.time-line-at::after{content:"";position:absolute;left:-6px;bottom:-1px;width:14px;height:14px;border-radius:50%;background:var(--fg)}
+.time-line-at[data-loading]{animation:time-line-wait .9s ease-in-out infinite alternate}
+@keyframes time-line-wait{to{opacity:.35}}
+.time-line-hover{top:0;bottom:0;width:1px;background:color-mix(in srgb,var(--fg) 45%,transparent)}
+.time-line-hover b{position:absolute;top:-2px;left:5px;padding:1px 6px;border-radius:6px;background:var(--panel);font-size:12px;font-weight:600;white-space:nowrap}
+.time-line-hover[data-side=left] b{left:auto;right:5px}
+.time-line-marks{position:relative;height:15px;margin-top:-2px;color:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+.time-line-marks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.time-line-marks .time-line-now{right:0;transform:none}
+.time-panel.time-panel .time-panel-ranges button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+.time-panel-row svg{flex:none}
+.time-panel-play{flex-wrap:nowrap}
+.time-panel-play button{min-width:0;padding:0 4px}
 .time-panel-row{display:flex;flex-wrap:wrap;gap:6px}
-.time-panel-row button{flex:1 1 auto;height:34px;padding:0 12px;border-radius:999px;border:1px solid color-mix(in srgb,var(--fg) 16%,transparent);background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg);font:600 13px/1 system-ui,sans-serif;white-space:nowrap;cursor:pointer}
+.time-panel-row button{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:1 1 auto;height:34px;padding:0 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--fg) 16%,transparent);background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg);font:600 13px/1 system-ui,sans-serif;white-space:nowrap;cursor:pointer}
 .time-panel-row button:hover:not(:disabled){background:color-mix(in srgb,var(--fg) 12%,transparent)}
 .time-panel-row button:disabled{opacity:.45;cursor:default}
-.time-panel-row button.time-panel-live{border:0;background:var(--fg);color:var(--bg)}
+.time-panel.time-panel button.time-panel-live{min-height:0;height:28px;padding:0 12px;border:0;border-radius:999px;background:var(--fg);color:var(--bg);font:600 12px/1 system-ui,sans-serif;white-space:nowrap;cursor:pointer}
 .time-panel-by-hand{order:1;flex:1 1 100%;display:grid;gap:4px;color:var(--dim);font-size:13px}
 .time-panel-by-hand input{box-sizing:border-box;width:100%;height:34px;padding:0 10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--fg) 16%,transparent);background:color-mix(in srgb,var(--fg) 6%,transparent);color:var(--fg);font:12px ui-monospace,monospace}
 @media(pointer:coarse){.time-panel-row button{height:44px}}
-@media(prefers-reduced-motion:reduce){.time-panel{animation:none}}
+@media(prefers-reduced-motion:reduce){.time-panel,.time-line-at[data-loading]{animation:none}}
 /* Lane P6 (2026-10-19): small screens only (HudMore.tsx sets html.phone-tidy there, never on desktop). Secondary controls
    leave the world view and are offered from the HUD's one "More" button; watch mode keeps only the primary chrome. */
 html.phone-tidy .human-world:not(.has-advanced) [data-god-panel-toggle],html.phone-tidy .human-world:not(.has-advanced) .visitor-controls{display:none!important}

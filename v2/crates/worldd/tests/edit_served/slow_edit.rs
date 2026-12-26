@@ -440,7 +440,7 @@ const LAND_AT: [(i64, i64); 16] = [
 /// What a creator's client sends for a round hill or pond of `r` m and `h` mm at (`cx`, `cz`) m (soul's
 /// `src/creator/terrain`): the landform's place, the open ground's changed tiles, and a move for each thing the
 /// ground is raised or lowered under. → the operations, and how many tiles change.
-fn land_ops(
+pub(super) fn land_ops(
     copy: &replica::apply::Replica,
     ground: Id,
     (cx, cz): (i64, i64),

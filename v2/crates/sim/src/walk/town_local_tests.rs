@@ -4704,3 +4704,141 @@ fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
         assert_eq!(*landed, there.or(near.then_some(q)), "{p:?}");
     }
 }
+
+/// #10541: a long road, a lane that crosses it, a lawn and a path that ends in it, a shade that the road goes under and
+/// six posts of one thing far apart, each removed and placed again: only the squares along the road and the lane are cut
+/// again, and those about each post, not those of the box between their ends, and each time the town equals the whole
+/// in each class. The room under the shade is entered on squares beside the road too. Of a named place's outline, which
+/// only says how far the ground goes, two corners are; and a place that alone holds the ground's edge for the largest
+/// bodies moves it, so their ground is built whole.
+#[test]
+fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_whole() {
+    let thing = |id: &str, at: [i64; 2], more: String| {
+        let [x, z] = at;
+        format!(
+            r#"{{"id": "{id}", "def": "core-path@1", "ref": "core-path@1", "parent": null, "pose": [{x}, 0, {z}, 0],
+             "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}", {more}}}"#
+        )
+    };
+    let floor = |ring: &[[i64; 2]]| {
+        let ring: Vec<[i64; 2]> = ring.iter().map(|p| p.map(|m| m * 1000)).collect();
+        format!(r#""floors": [{{"level": 1, "y": 40, "polygon": {ring:?}}}]"#)
+    };
+    let mut things = vec![
+        thing(
+            "e_road",
+            [0, 0],
+            floor(&[
+                [-150, -140],
+                [-20, -2],
+                [150, 130],
+                [150, 141],
+                [-30, 9],
+                [-150, -129],
+            ]),
+        ),
+        thing(
+            "e_lane",
+            [0, 0],
+            floor(&[[-140, 120], [140, -120], [140, -113], [-140, 127]]),
+        ),
+        thing(
+            "e_lawn",
+            [0, 0],
+            floor(&[[60, -140], [145, -130], [130, -50], [70, -60]]),
+        ),
+        // It ends inside the lawn, just beyond its slanting edge.
+        thing(
+            "e_spur",
+            [0, 0],
+            floor(&[[30, -101], [68, -101], [68, -98], [30, -98]]),
+        ),
+    ];
+    let boxes = [
+        [-100, -90],
+        [-60, 30],
+        [0, 20],
+        [40, 30],
+        [90, -90],
+        [120, 118],
+        [-110, 100],
+        [-10, -100],
+    ];
+    things.extend(boxes.iter().enumerate().map(|(k, at)| {
+        let solid = r#""solids": [[0, 0, 900, 600, 0, 0, 1500, 0, 0]]"#.to_owned();
+        thing(&format!("e_box{k}"), at.map(|m| m * 1000), solid)
+    }));
+    let shade = r#""solids": [[0, 0, 24000, 24000, 0, 2100, 2300, 0, 0]]"#.to_owned();
+    things.push(thing("e_shade", [64_000, 68_000], shade));
+    let posts = [
+        [-130, -100],
+        [-40, 0],
+        [30, 60],
+        [100, 100],
+        [130, -20],
+        [-90, 130],
+    ];
+    let posts = posts.map(|[x, z]| [x * 1000, z * 1000, 300, 300, 0, 0, 3000, 0, 0]);
+    things.push(thing("e_posts", [0, 0], format!(r#""solids": {posts:?}"#)));
+    let tile = |x: i64, z: i64| {
+        format!(
+            r#"{{"tx": {x}, "tz": {z}, "heights": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "classes": "AAAAAA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+  "kinds": [{{"ref": "core-path@1", "hash": "bb", "name": "core:path", "form": "point"}}],
+  "things": [{}], "doors": [],
+  "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-157000, -157000], [157000, -157000], [157000, 157000], [-157000, 157000]]}},
+             {{"id": "p_rim", "name": "rim", "kind": "zone", "of": "area",
+              "polygon": [[-158000, -158000], [158000, -158000], [158000, 158000], [-158000, 158000]]}}],
+  "ground": {{"tileM": 160, "tiles": [{}, {}, {}, {}]}},
+  "bake": {{"things": 14, "doors": 0, "rooms": 0, "floors": 4, "floor surfaces": 4, "solids": 15, "slots": 0,
+           "windows": 0, "doorways": 0}},
+  "byRef": {{"core-path@1": 14}}
+}}"#,
+        things.join(", "),
+        tile(-1, -1),
+        tile(-1, 0),
+        tile(0, -1),
+        tile(0, 0)
+    );
+    let nodes = import_eden::load(&text).unwrap().nodes;
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    // The squares of the box about each: 19 by 18, 18 by 16, 7 by 7, 4 by 2, 2 by 3, 17 by 15 and 20 by 20.
+    for (id, least, most) in [
+        ("e_road", 10, 110),
+        ("e_lane", 10, 100),
+        ("e_lawn", 10, 49),
+        ("e_spur", 3, 15),
+        ("e_shade", 4, 16),
+        ("e_posts", 6, 40),
+        ("p_yard", 2, 8),
+        ("p_rim", 0, usize::MAX),
+    ] {
+        let thing = nodes[id];
+        let again = placed_again(&t, thing);
+        let gone = part_on(&t, thing, vec![Change::Remove { node: thing }]);
+        for p in [Some(gone), None] {
+            let p = p.unwrap_or_else(|| part(&t, again.clone()));
+            let (r, _) = rebuilt(&t, &p);
+            let alone = !r.whole() && r.whole_classes().is_empty();
+            assert_eq!(alone, id != "p_rim", "{id} is cut alone ({:?})", r.why);
+            assert!(
+                (least..=most).contains(&r.squares()),
+                "{id}: {} squares cut again",
+                r.squares()
+            );
+            t.install(r, &p)
+                .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 200);
+            assert!(
+                d.is_empty(),
+                "{id}: the local rebuild equals the whole: {d:?}"
+            );
+        }
+    }
+}

@@ -991,6 +991,32 @@ pub fn wire_edit_asked(
     edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
 }
 
+/// #10541: a creator's undo (or, with `redo`, redo) of the one edit of this `first`, a number from the kept edits
+/// ([`wire_kept`]): the world turns that one or none. A library without this function cannot name one.
+#[wasm_bindgen(js_name = wireTurnOf)]
+pub fn wire_turn_of(
+    scope: &[u8],
+    counter: u64,
+    sequence: u64,
+    basis: &[u8],
+    redo: bool,
+    first: u64,
+) -> Result<Vec<u8>, JsError> {
+    use crate::edit::wire::Asked;
+    let scope = Scope(
+        scope
+            .try_into()
+            .map_err(|_| JsError::new("scope-not-16-bytes"))?,
+    );
+    let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
+    let asked = if redo {
+        Asked::RedoOf(first)
+    } else {
+        Asked::UndoOf(first)
+    };
+    edit_intent(id, true, sequence, basis, &asked, None, false)
+}
+
 /// #8862: the creator's question for the edits the world still keeps for undo: the newest with no `before`, else those
 /// before the edit of that `first` (which may be 0: #8936). A library without this function cannot ask it.
 #[wasm_bindgen(js_name = wireEditsKept)]

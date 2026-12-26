@@ -42,7 +42,7 @@ export type FloaterViewOpts = {
 type Floater = { id: string; body: FloaterBody; holder: THREE.Group; tilt: THREE.Group; orient: THREE.Group; stand: THREE.Mesh<THREE.SphereGeometry, THREE.MeshStandardMaterial> | null; model: THREE.Object3D | null;
   /** The stand-in has been in a picture. */
   seen?: boolean;
-  /** The page waits for this body before it shows the world: no change to watch. */
+  /** The page waits for this body, or for the one it was made anew from, before it shows the world: no change to watch. */
   awaited?: boolean;
   /** The body is taking the stand-in's place: seconds so far and in all, and the body's own size and its size inside the sphere. */
   change?: { at: number; long: number; full: number; from: number };
@@ -146,7 +146,7 @@ export class FloaterView {
     const stand = new THREE.Mesh(new THREE.SphereGeometry(fb.radius, 24, 16), this.spare.pop() ?? this.standIn.clone());
     stand.userData.bodyModel = 'stand-in'; // what is asked of the body's surface is not asked of it
     tilt.add(stand);
-    const f: Floater = { id, body: fb, holder, tilt, orient, stand, model: null, seat: {} };
+    const f: Floater = { id, body: fb, holder, tilt, orient, stand, model: null, awaited: prev && !prev.model ? prev.awaited : undefined, seat: {} };
     stand.onBeforeRender = () => { f.seen = true; };
     this.floaters.set(id, f);
     this.root.add(holder);
@@ -260,11 +260,12 @@ export class FloaterView {
     while (this.pending.size) await Promise.allSettled(this.pending);
   }
 
-  /** Frozen initial IDs only; later bodies never extend this barrier. */
+  /** Frozen initial IDs only; later bodies never extend this barrier. A body that left meanwhile isn't waited for, one made
+   *  anew (another body) is, with its new load, a few times over; one without a model file has its stand-in. */
   async readyInitial(ids:readonly string[]):Promise<void>{
     for(const id of ids){const f=this.floaters.get(id);if(f)f.awaited=true;}
-    const tasks=ids.map(id=>this.byId.get(id));await Promise.all(tasks);
-    for(const id of ids)if(!this.floaters.get(id)?.model)throw Error('Required body '+id+' could not be prepared.');
+    for(let round=0,tasks:unknown[]=[];round<5&&ids.some((id,i)=>this.byId.get(id)!==tasks[i]);round++)await Promise.all(tasks=ids.map(id=>this.byId.get(id)));
+    for(const id of ids){const task=this.byId.get(id);if(task&&!this.pending.has(task)&&!this.floaters.get(id)!.model)throw Error('Required body '+id+' could not be prepared.');}
   }
   retryInitial(ids:readonly string[]){for(const id of ids){const f=this.floaters.get(id);if(!f||f.model||this.pending.has(this.byId.get(id)!))continue;const body=f.body,file=admittedBodyUrl((body as {modelUrl?:string}).modelUrl)??floaterModel(body.model)?.file;if(file)this.templates.delete(file);this.remove(id);this.add(id,body);}}
 

@@ -71,7 +71,7 @@ use crate::routes::{CLIMB, HANDS, Hop, Map, Mask, Route, Scratch, Spot, nearest_
 use crate::spots::{Ask, CLEAR, ClassGround, Granted, Ground, Spots, Target, flat, to_segment};
 use replica::effects::{Actor, Cause, Header, Part, Refusal};
 use replica::encode::{Name, Value, encode};
-use replica::host::{F_GRANTED, F_TURNS, Seen};
+use replica::host::{F_GRANTED, F_TURNS, STEP_TURNS, Seen};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{ControllerInput, Frame, Mode, Quat, Support, Vec3};
@@ -1566,6 +1566,45 @@ impl Town {
             && !in_passage_indexed(buildings, passages, self.ground, node, p, None)
             && self.head_fits(body, node, p))
         .then_some(p)
+    }
+
+    /// The floors a body of `size` walks on to from `floor` in steps alone, `floor` first, and the points where a way that
+    /// can be crossed leads onto one of them from elsewhere (a ladder's end, a flight's), each with its floor, in that
+    /// floor's frame (#9142). Lookups alone, no route search.
+    pub fn ways_onto(&self, size: Size, floor: Id) -> (Vec<Id>, Vec<(Id, Vec3)>) {
+        let mut floors = vec![floor];
+        let Ok((_, _, buildings, _)) = self.geometry(size) else {
+            return (floors, Vec::new());
+        };
+        let open = |l: &&crate::links::Link| l.blocked.is_none();
+        let links = || buildings.iter().flat_map(|b| &b.links).filter(open);
+        let ends = |l: &crate::links::Link| match &l.ends {
+            [Some(a), Some(b)] => Some([(a.floor, a.middle()), (b.floor, b.middle())]),
+            _ => None,
+        };
+        let mut next = 0;
+        while let Some(&at) = floors.get(next) {
+            for l in links().filter(|l| l.kind == Kind::Step) {
+                let on = ends(l).map(|e| e.map(|(f, _)| f));
+                if let Some(on) = on.filter(|on| on.contains(&at) && !on.contains(&self.ground)) {
+                    for f in on {
+                        if !floors.contains(&f) {
+                            floors.push(f);
+                        }
+                    }
+                }
+            }
+            next += 1;
+        }
+        let ways = links().filter_map(ends).filter_map(|[a, b]| {
+            match (floors.contains(&a.0), floors.contains(&b.0)) {
+                (true, false) => Some(a),
+                (false, true) => Some(b),
+                _ => None,
+            }
+        });
+        let ways = ways.collect();
+        (floors, ways)
     }
 
     /// [`View::in_passage_by`] for `body`'s size, asked of the town itself (#9248).
@@ -6670,13 +6709,21 @@ fn link_seen(
     if !narrow(l) && !turns.is_some_and(|t| t.wide_in_turns.contains(&link)) {
         return None;
     }
-    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(1))]);
-    if let Some(who) = turns?.state(l).and_then(|s| s.granted) {
+    let state = turns?.state(l);
+    let kind = match tree.link(link) {
+        Some(t) => t.0.clone(),
+        // A step between two floors is no link of the tree: its turns are read once it has stood still (#10258).
+        None if state.is_some_and(|s| s.stood) => Name::new(l.kind.move_name())?,
+        None => return None,
+    };
+    let turns = if l.kind == Kind::Step { STEP_TURNS } else { 1 };
+    let mut fields = BTreeMap::from([(F_TURNS, Value::Uint(turns))]);
+    if let Some(who) = state.and_then(|s| s.granted) {
         fields.insert(F_GRANTED, who.to_value());
     }
     Some(Seen {
         id: link,
-        kind: tree.link(link)?.0.clone(),
+        kind,
         parent: None,
         position: Vec3::ZERO,
         fields,
@@ -6705,8 +6752,10 @@ impl Links for Town {
         }))
     }
 
+    /// A step that has stood still is none (#10258): its turns are its walkers' alone, and a crossing of it lands as one
+    /// of any other step does.
     fn in_turns(&self, link: Id) -> bool {
-        self.read_link(link).is_some()
+        self.tree.link(link).is_some() && self.read_link(link).is_some()
     }
 
     fn end_room(&self, body: Id, link: Id) -> Option<i64> {

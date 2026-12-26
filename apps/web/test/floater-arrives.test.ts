@@ -8,8 +8,8 @@ const R = 0.35, BODY = { family: 'floater', model: 'verdelis', radius: R } as co
 /** A view whose body arrives when the test says so, on a clock of the test's own. */
 function page(t: { after(fn: () => void): void }, change?: () => number) {
   const parent = new THREE.Group(), own = performance.now; let ms = 1000; performance.now = () => ms;
-  let there: (g: unknown) => void = () => {};
-  const view = new FloaterView(parent, { baseUrl: '/', loader: { loadAsync: () => new Promise((r) => { there = r; }) } as never, change });
+  const waits: ((g: unknown) => void)[] = [], there = (g: unknown) => { for (const r of waits.splice(0)) r(g); };
+  const view = new FloaterView(parent, { baseUrl: '/', loader: { loadAsync: () => new Promise((r) => { waits.push(r); }) } as never, change });
   t.after(() => { view.dispose(); performance.now = own; });
   view.add('m', BODY);
   const meshes = () => { const all: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = []; view.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) all.push(o as never); }); return all; };
@@ -35,6 +35,7 @@ test('a long picture does not swallow the change', async (t) => {
 test('no sphere where nobody saw one, where the page waited for the body, with no change asked for, and without the option', async (t) => {
   const unseen = page(t, () => 0.4); await unseen.arrives(); assert.equal(unseen.ball(), undefined); assert.ok(unseen.body());
   const awaited = page(t, () => 0.4); awaited.picture(); const ready = awaited.view.readyInitial(['m']); await awaited.arrives(); await ready; assert.equal(awaited.ball(), undefined);
+  const anew = page(t, () => 0.4); anew.picture(); const both = anew.view.readyInitial(['m']); anew.view.add('m', { ...BODY, model: 'mycos' }); anew.picture(); await anew.arrives(); await both; assert.equal(anew.ball(), undefined, 'made anew while the page waits');
   for (const change of [() => 0, undefined]) { const p = page(t, change); p.picture(); await p.arrives(); assert.equal(p.ball(), undefined); assert.ok(Math.abs(reach(p) - Math.hypot(1, 2, 1.4) / 2) < 1e-6); }
 });
 

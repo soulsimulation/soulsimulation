@@ -3,7 +3,7 @@
 // (../ceramic/curvature.ts). Never on phones.
 import * as THREE from 'three';
 import { glintsDone, glintsOnGlaze, patchCoat, patchGlaze, patchTrim } from '../ceramic/glaze.ts';
-import { drawCeramicMaps, type CeramicMaps } from '../ceramic/maps.ts';
+import { ceramicMaps, type CeramicMaps } from '../ceramic/maps.ts';
 import { CeramicShapes, type Drawn } from '../ceramic/shapes.ts';
 import { patchSources } from '../ceramic/sources.ts';
 import type { LookRecord } from '../record.ts';
@@ -113,9 +113,9 @@ const uniforms = {
   uCeramicScan: { value: new THREE.Vector4() }, uCeramicOwn: { value: new THREE.Vector4() }, uCeramicReach: { value: new THREE.Vector4() }, uCeramicTrim: { value: 0 }, uCeramicTrimFar: { value: new THREE.Vector2() },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
-registerLookPatch({ id: 'ceramic', order: 40, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
+registerLookPatch({ id: 'ceramic', order: 40, named: true, uniforms, applies: glazed, patch: (shader) => patchGlaze(shader, THREE.ShaderChunk.common) });
 registerLookPatch({
-  id: 'ceramic-trim', order: 40, uniforms: { uCeramicBroad: uniforms.uCeramicBroad, uCeramicDust: uniforms.uCeramicDust, uCeramicTrim: uniforms.uCeramicTrim, uCeramicTrimFar: uniforms.uCeramicTrimFar },
+  id: 'ceramic-trim', order: 40, named: true, uniforms: { uCeramicBroad: uniforms.uCeramicBroad, uCeramicDust: uniforms.uCeramicDust, uCeramicTrim: uniforms.uCeramicTrim, uCeramicTrimFar: uniforms.uCeramicTrimFar },
   applies: (material, object, record, tier) => wanted(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && !!trimOf(material, object, record) && !glazed(material, object, record, tier),
   enter: (material, object, { record }) => {
     const m = material as THREE.MeshStandardMaterial, to = trimOf(m, object, record); if (!to) return;
@@ -126,7 +126,7 @@ registerLookPatch({
   patch: (shader) => patchTrim(shader, THREE.ShaderChunk.common),
 });
 registerLookPatch({
-  id: 'ceramic-scans', order: 40, uniforms: { uCeramicScan: uniforms.uCeramicScan, uCeramicOwn: uniforms.uCeramicOwn, uCeramicMirror: uniforms.uCeramicMirror, uCeramicNight: uniforms.uCeramicNight, uCeramicInside: uniforms.uCeramicInside, ...mirrorPlace },
+  id: 'ceramic-scans', order: 40, named: true, uniforms: { uCeramicScan: uniforms.uCeramicScan, uCeramicOwn: uniforms.uCeramicOwn, uCeramicMirror: uniforms.uCeramicMirror, uCeramicNight: uniforms.uCeramicNight, uCeramicInside: uniforms.uCeramicInside, ...mirrorPlace },
   applies: (material, object, record, tier) => coats(record, tier) && (material as THREE.MeshStandardMaterial).isMeshStandardMaterial === true && namesBody(record.ceramic.scans.of, object),
   patch: (shader) => patchCoat(shader, THREE.ShaderChunk.common),
 });
@@ -147,7 +147,7 @@ registerLookFrame({
   id: 'ceramic',
   start: () => { const unask = lookProbe('__ceramicShapes', () => shapes && { held: shapes.held, busy: shapes.busy, longest: shapes.longest }); return () => { unask(); shapes?.forget(); shapes = null; readFor = ''; maps?.dispose(); maps = null; uniforms.uCeramicFine.value = uniforms.uCeramicBroad.value = uniforms.uCeramicInside.value = null; }; },
   frame(ctx) {
-    const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight, camera } = ctx;
+    const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight, camera, whole } = ctx;
     const own = wanted(record, tier); if (!own && !coats(record, tier)) return;
     // by day (the sun 13 degrees up and more) the sun's highlight stays as it is; at sunset (0.3) the page's pale fill light, its moon, already outshines it here
     uniforms.uCeramicNight.value.set(1 - THREE.MathUtils.smoothstep(daylight ?? 1, 0.3, 1), c.moon, c.lamp, c.moonWide);
@@ -158,7 +158,7 @@ registerLookFrame({
     if (changed) { uniforms.uCeramicScan.value.set(c.scans.share, c.scans.rough, ...c.scans.matt); uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, 0); }
     if (!own) return;
     if (changed) {
-      if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
+      if (!maps || px !== c.px) { maps?.dispose(); maps = ceramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
       const now = JSON.stringify([c.of, c.trim.map((t) => t.of), c.rims, c.hollows, c.drawn, c.beside]);
       if (readFor !== now) {
         readFor = now; shapes?.forget();
@@ -170,6 +170,7 @@ registerLookFrame({
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicTrimFar.value.set(...c.trimFar); uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
+    maps?.draw(whole);
     shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
   },
 });

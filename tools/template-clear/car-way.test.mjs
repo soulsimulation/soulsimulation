@@ -43,6 +43,28 @@ for (const [name, line] of Object.entries(WAYS)) test(`${name}: nothing stands i
   }
   assert.ok(seen > 11000, `${seen} places`);
 });
+// Every paved way of the town and the highway, both ways: a car in the middle of its own half, and beside each edge the room to get out.
+const [[west, north], [east, south]] = L.TOWN_BOX, KERB = 1.6;
+const STREETS = [['highway-111', L.HIGHWAY, L.WIDTH.highway], ['town-entry', L.ENTRY, L.WIDTH.street], ...L.AVENUES.map(([id]) => [`avenue-${id}`, [[L.avenueX(id), north], [L.avenueX(id), south]], L.WIDTH.street]),
+  ...L.STREETS.map(([id]) => [`street-${id}`, [[west, L.streetZ(id)], [east, L.streetZ(id)]], L.WIDTH.street])];
+/** What stands in a strip beside a line, a metre at a time: `off` to its right, `hx` to either side of that. */
+function* met(line, off, hx, hz) {
+  const l = L.right(line, off);
+  for (let i = 1; i < l.length; i++) {
+    const [a, b] = [l[i - 1], l[i]], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let t = 1; t < d - 1; t++) { const at = { x: a[0] + ((b[0] - a[0]) * t) / d, z: a[1] + ((b[1] - a[1]) * t) / d, a: Math.atan2(b[0] - a[0], b[1] - a[1]), hx, hz }; for (const s of solids) if (Math.abs(s.x - at.x) < 30 && Math.abs(s.z - at.z) < 30 && into(at, s) > 0) yield `${s.name} at ${s.x.toFixed(1)}, ${s.z.toFixed(1)}`; }
+  }
+}
+test('on every street, avenue and the highway both halves are free for a car, and so is the ground beside both edges', () => {
+  for (const [name, line, wide] of STREETS) {
+    const t = facts.things.find((q) => q.name === name); assert.ok(t && t.shape.width === wide * 1000, `${name}: ${t?.shape.width} mm`);
+    for (const way of [line, line.toReversed()]) {
+      assert.deepEqual([...new Set(met(way, wide / 4, CAR.wide / 2 + 0.15, CAR.long / 2))], [], `${name}: in the lane`);
+      assert.deepEqual([...new Set(met(way, wide / 2 + KERB / 2, KERB / 2, 0.5))], [], `${name}: beside the edge`);
+    }
+  }
+  assert.ok([...met(STREETS.find(([id]) => id === 'avenue-b')[1], 7, 3, 0.5)].length > 20, 'it sees the fences farther off');
+});
 test('the tyre ring, which has no solid parts, lies clear of it', () => {
   const { at: [cx, cz], rx, rz, yaw } = L.RING, c = Math.cos(yaw), s = Math.sin(yaw);
   const ring = Array.from({ length: 360 }, (_, i) => { const w = (i * Math.PI) / 180, u = rx * Math.cos(w), v = rz * Math.sin(w); return [cx + u * c + v * s, cz - u * s + v * c]; });

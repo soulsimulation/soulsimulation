@@ -196,7 +196,9 @@ const GROW_MS = 4;
 export function grownPlants(): LookFrame {
   let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null;
   const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; };
-  const instancerIn = (scene: THREE.Scene) => scene.getObjectByName('entity-instances')?.userData.instancer as EntityInstancer | undefined;
+  /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
+  let pools: THREE.Object3D | undefined;
+  const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
   const ruleOf = (def: Def | null) => typeof def?.name === 'string' ? wanted!.find((k) => lookMatches([k.of], { name: def.name } as THREE.Material, null)) : undefined;
   /** The kinds the world is about to place: workers begin on them now. */
   let foreseen = false;

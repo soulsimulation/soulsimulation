@@ -20,7 +20,7 @@ import {entityId} from './entity-id.ts';
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
-import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, type LayerLike, type WorldDiff } from './world-state.ts';
+import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
@@ -259,6 +259,8 @@ export function coverFact(v: unknown): CoverFact | undefined {
 }
 
 type Drawn = NonNullable<ReturnType<typeof kindDef>> & { appearance?: {ref:string;hash:string;origins:readonly string[]} };
+/** Whether the layer has a value as it was sent (it keeps the record of the diff it applied). */
+const holds = (has: unknown, sent: unknown): boolean => has === sent || JSON.stringify(has ?? null) === JSON.stringify(sent ?? null);
 const same = (a: Uint8Array | undefined, b: Uint8Array) => a === b || (!!a && a.length === b.length && a.every((x, i) => x === b[i]));
 /** A thing's state as its def's picture reads it, from its node's fields: plain values only (a timed value's is read
  *  where it is drawn, so it is left out here), a permille as a fraction. */
@@ -342,6 +344,9 @@ export class CreatorKinds {
     this.onWords = onWords;
     this.onLaid = onLaid;
   }
+
+  /** The frames the world itself has moved since the look before (WorldState.frames): what is on them glides. */
+  borne: ReadonlySet<string> = new Set();
 
   /** Every node the stream has shown, by id (read only: the panel's Build picks and places from it). */
   get seen(): ReadonlyMap<string, NodeLike> { return this.nodes; }
@@ -615,7 +620,7 @@ export class CreatorKinds {
   next(layer: LayerLike | null | undefined, at: number, after?: number, only?: ReadonlySet<string>): WorldDiff | null {
     const m = layer?.model, seq = layer?.seq;
     if (!m || typeof seq !== 'number') return null;
-    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inPlace: string[] = [], inHandNow = new Set<string>();
+    const defs: StoredDef[] = [], upserts: unknown[] = [], removes: string[] = [], handed: string[] = [], inPlace: string[] = [], glides: string[] = [], inHandNow = new Set<string>();
     const hand = (eid: string) => { handed.push(eid); };
     // a def goes with each diff while the layer does not hold it (a resync takes the world's own defs again)
     const held = (m as { defs?: { has(k: string): boolean } }).defs, need = (d: StoredDef) => !held?.has(d.ref) && !defs.includes(d);
@@ -693,7 +698,8 @@ export class CreatorKinds {
       if (shaped && shape) {
         const ref = old ?? shaped.ref, key = JSON.stringify([ref, shape, tint ?? null]), send = !old && need(shaped);
         live.add(eid);
-        if (this.sent.get(eid) === key && m.entities.has(eid) && !send) return;
+        const e = m.entities.get(eid);
+        if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds(e.state?.tint, tint) && !send) return;
         if (send) defs.push(shaped);
         // #8371: what its kind says it is as ground cover (the content kind's entry), for the page's ground cover
         const fact = KIND_COVER[plain(n.kind)];
@@ -720,8 +726,11 @@ export class CreatorKinds {
       const ref = d ? d.def.ref : old!, mm = (p: readonly number[]) => p.map((v) => Math.round(v * 1000)).join();
       const key = JSON.stringify([ref, mm(to.p), [to.yaw, ...(to.tilt ?? [])].map((v) => Math.round(v * 1000)), shown ?? null, outline ?? null]), e = m.entities.get(eid);
       live.add(eid);
-      // #8874: and the layer draws it there: of two diffs with one sequence it applies the first, which may be an older one
-      if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && !(d && need(d.def))) return;
+      // #8874: and the layer draws it so: of two diffs with one sequence it applies the first, which may be an older one (a
+      // thing painted, turned or switched right after it was placed, with no picture of the page in between)
+      const turn = (v?: number | number[]) => { const [y = 0, x = 0, z = 0] = [v ?? 0].flat(); return mm([y, x, z]); };
+      if (this.sent.get(eid) === key && e?.def === ref && mm(e.p ?? []) === mm(to.p) && turn(e.r) === turn([to.yaw, ...(to.tilt ?? [])])
+        && holds(e.state, shown) && holds(obj((e as Json).params)?.outline, outline) && !(d && need(d.def))) return;
       if (d && need(d.def)) defs.push(d.def);
       if (this.inHands.delete(eid) && !m.entities.has(eid)) hand(eid);
       // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
@@ -733,6 +742,7 @@ export class CreatorKinds {
       // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
       const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
       upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
+      if (this.borne.size && m.entities.has(eid) && within(this.nodes, id, this.borne)) glides.push(eid);
       this.sent.set(eid, key);
     };
     for (const id of this.toLook(m, only)) {
@@ -746,13 +756,14 @@ export class CreatorKinds {
     const asked = only && new Set([...only].map(entityId));
     if (this.loose.size) for (const eid of [...this.sent.keys()]) {
       if (!this.loose.has(eid) || (asked && !asked.has(eid))) continue;
+      // again with each diff until the layer has dropped it: of two removals with one sequence it applies the first
       if (m.entities.has(eid)) { removes.push(eid); if (inHandNow.has(eid)) { hand(eid); this.inHands.add(eid); } }
-      if (!((this.puts.get(eid) ?? 0) > seq)) { this.sent.delete(eid); this.puts.delete(eid); this.loose.delete(eid); }
+      else if (!((this.puts.get(eid) ?? 0) > seq)) { this.sent.delete(eid); this.puts.delete(eid); this.loose.delete(eid); }
     }
     if (!upserts.length && !removes.length) return null;
     const next = Math.max(seq, after ?? seq) + 1;
     if (!only) for (const u of upserts) this.puts.set((u as { id: string }).id, next);
-    return { type: 'edge', kind: 'world-diff', seq: next, at, by: 'engine', ...(handed.length ? { handed } : {}), ...(inPlace.length ? { inPlace } : {}), diff: { upserts, removes, defs, tiles: [] } };
+    return { type: 'edge', kind: 'world-diff', seq: next, at, by: 'engine', ...(handed.length ? { handed } : {}), ...(inPlace.length ? { inPlace } : {}), ...(glides.length ? { glides } : {}), diff: { upserts, removes, defs, tiles: [] } };
   }
 }
 
@@ -760,4 +771,4 @@ export class CreatorKinds {
 let live: CreatorKinds | null = null;
 /** The kinds the page's world draws by (for things-then.ts); null before there is one. */
 export const liveKinds = () => live;
-export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null));
+export const setHeldKinds = (kinds: CreatorKinds | null) => (live = kinds, setHeldKindResolver(kinds ? entry => kinds.held(entry) : null, kinds && (() => kinds.seen)));

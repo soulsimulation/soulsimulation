@@ -604,11 +604,20 @@ pub fn assign(
     let mut out = vec![hold(front, front_grip, None)?, hold(back, back_grip, None)?];
     // E202 (#5424, #7604): the sides hold the grips between the ends in order along the carry (`super::pair_sides`, as
     // the lift checks it), not the k-th to join the k-th grip.
-    // A grip off the load's centre line (a sheet's, on its edge) only to a side on its own side of the carry.
-    let across = |p: Vec3| -> R<i64> { Ok(held.1.rotate(p).map_err(pose_refusal)?.z + held.0.z) };
+    // A grip off the load's centre line (a sheet's, on its edge) only to a side on its own side of the carry. That line is
+    // the load's own long axis as it lies here, not the carriers': one of them a little off its place turns theirs
+    // against it, and a grip far from the middle would count as one at an edge.
+    let axis = (load.lies_along(held.1)?).map(|[u, w]| if u < 0 { [-u, -w] } else { [u, w] });
+    let across = |g: &Grip| -> R<i64> {
+        let d = g.at.minus(load.middle).map_err(pose_refusal)?;
+        let d = held.1.rotate(d).map_err(pose_refusal)?;
+        let [u, w] = axis.unwrap_or([1, 0]);
+        let cross = i128::from(u) * i128::from(d.z) - i128::from(w) * i128::from(d.x);
+        Ok(i64::try_from(cross / i128::from(super::len([u, w]).max(1))).unwrap_or(0))
+    };
     let along: Vec<(i64, i64)> = inner
         .iter()
-        .map(|g| Ok((x(g.at)?, across(g.at)? - across(load.middle)?)))
+        .map(|g| Ok((x(g.at)?, across(g)?)))
         .collect::<R<_>>()?;
     let stood: Vec<(i64, i64)> = sides.iter().map(|(_, p)| (p[0], p[1])).collect();
     for ((body, place), k) in sides.iter().zip(super::pair_sides_across(&along, &stood)) {
@@ -758,6 +767,46 @@ mod tests {
             );
             assert_eq!(no.to[0].abs(), 500_000, "{}", no.words);
         }
+    }
+
+    /// Carriers may stand a little off their places, and the line between the front and the back then lies turned
+    /// against the load. A grip on the load's centre line is still on it, however far it is from the middle, and each
+    /// side holds the grip it stands beside. (A cloth's grip 0.7 m from its middle counted as one at its edge with the
+    /// line turned by 2 degrees, and the side beside it was given another, 0.95 m farther on, out of its reach.)
+    #[test]
+    fn sides_hold_the_grips_they_stand_beside_with_their_line_turned_against_the_load() {
+        let mut held_by_sides = 0;
+        for (family, kind) in LOADS.into_iter().chain([("construction", "plywood_sheet")]) {
+            let e = entry(family, kind);
+            let (load, g) = (Load::of(&e).unwrap(), grips_of(&e).unwrap());
+            for load in [load, load.reversed().unwrap()] {
+                let held = load.held().unwrap();
+                if load.lies_along(held.1).unwrap().is_none() {
+                    continue;
+                }
+                let stood: Vec<(Id, [i64; 2])> = (load.side_places().into_iter())
+                    .enumerate()
+                    .map(|(k, p)| (id(k as u64 + 3), p))
+                    .collect();
+                for n in 1..=stood.len() {
+                    let by = |held| assign(&g, &load, held, id(1), id(2), &stood[..n]).unwrap();
+                    let straight = by(held);
+                    assert_eq!(straight.len(), n + 2, "{kind}: each of {n} sides holds");
+                    held_by_sides += n;
+                    for turned in [-5_000, -2_000, 2_000, 5_000] {
+                        let at = Quat::from_yaw_mdeg(turned).unwrap().then(held.1).unwrap();
+                        let m = at.rotate(load.middle).unwrap();
+                        let turned_by = by((Vec3::new(-m.x, -m.y, -m.z), at));
+                        assert_eq!(
+                            names(&turned_by),
+                            names(&straight),
+                            "{kind}, {n} sides, turned by {turned}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(held_by_sides > 0);
     }
 
     #[test]

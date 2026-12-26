@@ -243,6 +243,9 @@ export class V2Bridge {
   /** #8088: called with `view.takes` each time it is replaced, inside the `receive` that did it, so the page's frame loop
    *  has a chunk when it is made, not at its next 200 ms look. Set before `start`; cleared by `stop`. */
   onTakes: ((takes: V2View['takes']) => void) | null = null;
+  /** Called when a part of the stream has been taken in (look-clock.ts): the page looks at it then, not at its next turn
+   *  by the clock. Cleared by `stop`. */
+  onPart: (() => void) | null = null;
   /** K4: the page's entity id for a thing, given its `origin` and where it was placed (world metres): the layer's thing
    *  of that id, else the one standing there (a world whose page scenery was made apart from its engine world has its
    *  own ids); undefined while the page cannot say. Unset: the origin. */
@@ -292,7 +295,7 @@ export class V2Bridge {
   /** The world's body catalogue (its `bodies` rows), so each body is drawn in the look the v2 world gives it. */
   looks(bodies: readonly CatalogueBody[]): void { this.catalogue = new Map(bodies.map((b) => [b.hash, b])); }
 
-  stop(): void { this.onTakes = null; this.worker?.terminate(); this.worker = null; setSeatTurns(null); setMovedBodies(null); }
+  stop(): void { this.onTakes = null; this.onPart = null; this.worker?.terminate(); this.worker = null; setSeatTurns(null); setMovedBodies(null); }
 
   /** #6359: tells the reader the page has been hidden a while (it reads nothing), or is shown again (it reads at once). */
   hidden(flag: boolean): void { this.worker?.postMessage({ hidden: flag }); }
@@ -412,6 +415,7 @@ export class V2Bridge {
     delete this.view.catching;
     delete this.view.outOfStep;
     this.publish('part');
+    this.onPart?.();
   }
 
   /** `defer`: a body's record that changes its frame or slot ('frame'), or any place ('walk'), is returned, to be
@@ -692,7 +696,7 @@ export class V2Bridge {
     const on = n.parent, under = [...this.above(on)], goes = under.some((u) => u.course), look = movedLook(n.kind, this.kindEntryBytes.get(n.kind) ?? kindEntry(n.kind.split('@')[0]));
     // what it stands on is under way, or was till just now: it goes along
     const ride = goes || under.some((u) => this.places.has(u.id) || u.slot !== null && this.places.has(seatKey(u.parent ?? '', u.slot)));
-    return { frame, look, in: on, floor: goes || onAFloor(on, (p) => this.nodes.get(p)), ...(ride ? { ride: (t: number) => this.world(on, 0, t) } : {}) };
+    return { frame, look, in: on, floor: goes || onAFloor(on, (p) => this.nodes.get(p)), placed: !!n.roam?.stands, ...(ride ? { ride: (t: number) => this.world(on, 0, t) } : {}) };
   }
 
   /** What node `id` is in, itself first. */

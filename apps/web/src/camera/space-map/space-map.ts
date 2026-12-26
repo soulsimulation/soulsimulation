@@ -52,8 +52,8 @@ export const tileKey = (tx: number, tz: number) => ((tx + 8192) * KEY_SPAN + (tz
 /** The tile (tx, tz) of a key. */
 export const tileOf = (k: number): [number, number] => [Math.floor(k / KEY_SPAN) - KEY_SPAN / 2, (k % KEY_SPAN) - KEY_SPAN / 2];
 
-/** An array that is only read. A tile's arrays are never written once it is drawn, as tiles of open water share theirs
- *  (`openWater`): an edit gives a tile that is drawn anew, with arrays of its own. */
+/** An array that is only read. A tile's arrays are never written once it is drawn, as tiles share theirs (`openWater`,
+ *  `Shared`): an edit gives a tile that is drawn anew. */
 type Fixed<A extends Int16Array | Uint16Array | Uint8Array | Float32Array> = Omit<A, 'fill' | 'set' | 'sort' | 'reverse' | 'copyWithin' | number> & { readonly [i: number]: number };
 export type Tile = {
   tx: number; tz: number; base: number;
@@ -62,6 +62,20 @@ export type Tile = {
   /** The rooms that reach this tile (room table indices). */
   rooms: Fixed<Uint16Array>;
 };
+
+/** A tile as the worker tells it: an array that says one thing in every cell (no room, nothing standing, level ground) is
+ *  told as that number, and `apply` gives every such tile the same array. */
+export type ToldTile = Omit<Tile, CellField> & { [K in CellField]: Tile[K] | number };
+type CellField = (typeof CELL_FIELDS)[number];
+const CELL_FIELDS = ['ground', 'bottom', 'top', 'flags', 'room'] as const;
+/** The one value an array holds throughout, or the array. */
+function oneOr<A extends { readonly length: number; readonly [i: number]: number }>(a: A): A | number {
+  const v = a[0];
+  for (let k = 1; k < a.length; k++) if (a[k] !== v) return a;
+  return v;
+}
+/** A drawn tile, as the worker tells it. */
+export const told = (t: Tile): ToldTile => ({ ...t, ground: oneOr(t.ground), bottom: oneOr(t.bottom), top: oneOr(t.top), flags: oneOr(t.flags), room: oneOr(t.room) });
 
 /** Rooms by index (0 unused): floor, ceiling and roof heights, outlines and node ids. */
 export type Rooms = { y0: Float32Array; y1: Float32Array; roof: Float32Array; rings: Float64Array[]; ids: string[] };
@@ -73,13 +87,15 @@ export const TB = 8;
 
 /** What a worker sends: tiles drawn (whole), tiles gone, and the room table when it changed. `water`: the keys of the tiles
  *  that hold nothing but water at `level`, which `apply` makes of one set of arrays (a lake 4 km across has 15,000). */
-export type TileUpdate = { tiles: Tile[]; gone: number[]; water?: { level: number; keys: number[] }[]; rooms?: Rooms; terrain?: Terrain | null };
+export type TileUpdate = { tiles: ToldTile[]; gone: number[]; water?: { level: number; keys: number[] }[]; rooms?: Rooms; terrain?: Terrain | null };
 
 /** Heights as a tile holds them: cm over its `base`. */
 export const cm = (v: number): number => Math.max(-32767, Math.min(32766, Math.round(v * 100)));
 
 /** Levels of open water whose arrays are kept for the next tiles (a level that changes leaves its old ones behind). */
 const OPEN_KEPT = 16;
+/** Values whose arrays are kept for the next tiles, per field (level ground stands at 100 to 200 cm over its tile's base). */
+const VALUES_KEPT = 256;
 /** What a tile of open water at `level` holds, but where it lies: as `drawTile` draws one whose ground is all under it. */
 function openWater(level: number): Omit<Tile, 'tx' | 'tz'> {
   const C = N * N, base = Math.floor(level) - 1, c32 = Math.fround(level);
@@ -140,6 +156,19 @@ export class SpaceMap {
   /** The arrays of open water at each level, which its tiles share (a tile's arrays are only read, `Fixed`). */
   private readonly open = new Map<number, Omit<Tile, 'tx' | 'tz'>>();
 
+  /** For each field, the arrays that hold one value throughout, by that value. */
+  private readonly level = { ground: new Map<number, Int16Array>(), bottom: new Map<number, Int16Array>(), top: new Map<number, Int16Array>(), flags: new Map<number, Uint8Array>(), room: new Map<number, Uint16Array>() };
+  /** The array of `field` that holds `v` in every cell. */
+  private filled(field: CellField, v: number): Int16Array | Uint8Array | Uint16Array {
+    const kept = this.level[field] as Map<number, Int16Array | Uint8Array | Uint16Array>;
+    let a = kept.get(v);
+    if (!a) {
+      if (kept.size >= VALUES_KEPT) kept.clear();
+      kept.set(v, (a = new (field === 'flags' ? Uint8Array : field === 'room' ? Uint16Array : Int16Array)(N * N).fill(v)));
+    }
+    return a;
+  }
+
   /** Takes a worker's update: whole tiles replace their old selves. */
   apply(u: TileUpdate): void {
     this.lastKey = -1; this.last = undefined;
@@ -149,7 +178,10 @@ export class SpaceMap {
     }
     u.water = undefined;
     for (const k of u.gone) this.tiles.delete(k);
-    for (const t of u.tiles) this.tiles.set(tileKey(t.tx, t.tz), t);
+    for (const t of u.tiles) {
+      for (const f of CELL_FIELDS) { const v = t[f]; if (typeof v === 'number') (t as Record<CellField, unknown>)[f] = this.filled(f, v); }
+      this.tiles.set(tileKey(t.tx, t.tz), t as Tile);
+    }
     if (u.rooms) this.rooms = u.rooms;
     if (u.terrain !== undefined) this.terrain = u.terrain;
     for (const w of this.watchers) w(u);
@@ -158,8 +190,11 @@ export class SpaceMap {
   /** Bytes held by the tiles, the room table and the terrain copy. */
   bytes(): number {
     let b = 0;
-    const seen = new Set<Tile['ground']>();
-    for (const t of this.tiles.values()) if (seen.has(t.ground)) b += 64; else { seen.add(t.ground); b += t.ground.byteLength * 3 + t.flags.byteLength + t.room.byteLength + t.c2.byteLength + t.c8.byteLength + t.rooms.byteLength + 64; }
+    const seen = new Set<unknown>();
+    for (const t of this.tiles.values()) {
+      b += 64;
+      for (const a of [t.ground, t.bottom, t.top, t.flags, t.room, t.c2, t.c8, t.rooms]) if (!seen.has(a)) { seen.add(a); b += a.byteLength; }
+    }
     const r = this.rooms;
     b += r.y0.byteLength * 3 + r.rings.reduce((a, x) => a + x.byteLength, 0);
     if (this.terrain) for (const h of this.terrain.tiles.values()) b += h.byteLength;

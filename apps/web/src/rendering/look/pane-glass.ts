@@ -313,24 +313,49 @@ void main() {
 	#endif
 	gl_FragColor = vec4( pow( mix( vec3( 1.0 ), paneShows( left ), shown ), vec3( uPart ) ), 1.0 );
 }`;
+/** Before a mesh has been given its colour. */
+const NONE = new THREE.ShaderMaterial({ name: 'pane colour, none yet', visible: false }); NONE.userData.shared = true;
 type Tint = { far: THREE.Mesh; near: THREE.Mesh; late: THREE.Mesh; order: number; geometry: THREE.BufferGeometry };
 const found = new Set<THREE.Mesh>(), /** those of them that were to be seen in the last frame */ shown = new Set<THREE.Mesh>(), tints = new Map<THREE.Mesh, Tint>();
-function colourMesh(of: THREE.Mesh, which: 'far' | 'near' | 'near, before the lamps'): THREE.Mesh {
+type Which = 'far' | 'near' | 'near, before the lamps';
+/** The colour's materials, one for all panes of one colour that nothing fades: a shell can come in dozens of things, and a
+ *  material of its own for each has the card told all of its numbers again at every draw. */
+const shared = new Map<string, THREE.ShaderMaterial>();
+function colourMaterial(of: Glass, which: Which): THREE.ShaderMaterial {
   const far = which === 'far';
   // the weather's own numbers, by reference, as every fogged material has them (atmosphere/chunks.ts)
   const weather = Object.fromEntries(Object.entries(THREE.ShaderLib.physical.uniforms).filter(([k]) => k.startsWith('uEden')));
-  const material = new THREE.ShaderMaterial({ name: 'pane colour', vertexShader: COLOUR_VERTEX, fragmentShader: COLOUR, side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false, fog: true,
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...paneUniforms, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 }, uPart: { value: 1 } },
+  return new THREE.ShaderMaterial({ name: 'pane colour', vertexShader: COLOUR_VERTEX, fragmentShader: COLOUR, side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false, fog: true,
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...paneUniforms, uColour: { value: of.color.clone() }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 }, uPart: { value: 1 } },
     // alpha is left as it is: glass dims all of the light behind it alike
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
-  const mesh = new THREE.Mesh(of.geometry, material);
+}
+/** A pane went, or took another colour, in this frame. */
+let recoloured = false;
+const isShared = (m: THREE.Material) => m.userData.shared === true;
+/** The one this mesh wears now: that of all panes of its colour, or, while something fades it, one of its own. */
+function wearColour(mesh: THREE.Mesh, of: Glass, which: Which, part: number, seen: number) {
+  const { r, g, b } = of.color, key = `${which} ${r} ${g} ${b}`, had = mesh.material as THREE.ShaderMaterial; let m = seen < 1 ? (isShared(had) ? undefined : had) : shared.get(key);
+  if (!m) { m = colourMaterial(of, which); if (seen === 1) { m.userData.shared = true; shared.set(key, m); } }
+  if (m !== had) { if (!isShared(had)) had.dispose(); mesh.material = m; recoloured = true; }
+  const u = m.uniforms; u.uPart.value = part; u.uShown.value = seen; (u.uColour.value as THREE.Color).copy(of.color);
+}
+function colourMesh(of: THREE.Mesh, which: Which): THREE.Mesh {
+  const mesh = new THREE.Mesh(of.geometry, NONE);
   mesh.name = `look: pane colour, ${which}`; mesh.matrixAutoUpdate = false; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
   return mesh;
 }
 function drop(mesh: THREE.Mesh) {
   const t = tints.get(mesh); if (!t) return;
   tints.delete(mesh); mesh.renderOrder = t.order;
-  for (const m of [t.far, t.near, t.late]) { m.removeFromParent(); (m.material as THREE.Material).dispose(); }
+  for (const m of [t.far, t.near, t.late]) { m.removeFromParent(); if (!isShared(m.material as THREE.Material)) (m.material as THREE.Material).dispose(); }
+  recoloured = true;
+}
+/** Lets go of the colours that no pane wears any more: when a frame is done, for another level of the same pane may have come. */
+function forget() {
+  recoloured = false;
+  const worn = new Set<unknown>([...tints.values()].flatMap((t) => [t.far.material, t.near.material, t.late.material]));
+  for (const [key, m] of shared) if (!worn.has(m)) { m.dispose(); shared.delete(key); }
 }
 function top(o: THREE.Object3D): { root: THREE.Object3D; visible: boolean } { let visible = o.visible; while (o.parent) { o = o.parent; visible &&= o.visible; } return { root: o, visible }; }
 /** The boxes of the bodies these meshes are the panes of, the smallest first. Meshes of one thing are one body. So are meshes
@@ -406,6 +431,7 @@ registerLookFrame({
   id: 'panes', order: 60,
   start: ({ scene, light }) => () => {
     for (const m of [...tints.keys()]) if (top(m).root === scene || tints.get(m)!.far.parent === scene) drop(m);
+    forget();
     // a mesh holds its whole world by its parents: none is kept, also of what was taken out of the scene before
     for (const m of found) { const { root } = top(m); if (root === scene || !(root as THREE.Scene).isScene) found.delete(m); }
     let differs = false;
@@ -448,12 +474,14 @@ registerLookFrame({
       // is only white, and would turn green. So after dark see-through things, and the lamps are such, come after the
       // colour. At dusk the colour is drawn in two parts, one before and one after them: what else is behind keeps all of it
       const before = THREE.MathUtils.smoothstep(night || 0, 0.3, 0.7);
-      for (const [m, part] of [[t.far, 1], [t.late, before], [t.near, 1 - before]] as const) {
+      const seen = Math.min(1, material.opacity * whole.value);
+      for (const [m, part, which] of [[t.far, 1, 'far'], [t.late, before, 'near, before the lamps'], [t.near, 1 - before, 'near']] as const) {
         if (!m.matrix.equals(mesh.matrixWorld)) { m.matrix.copy(mesh.matrixWorld); m.matrixWorldNeedsUpdate = true; }
-        const u = (m.material as THREE.ShaderMaterial).uniforms; u.uPart.value = part; u.uShown.value = Math.min(1, material.opacity * whole.value);
+        wearColour(m, material, which, part, seen);
         m.visible = visible && part > 0; m.layers.mask = mesh.layers.mask;
       }
     }
+    if (recoloured) forget();
     placeBodies(here, record.volume.shell); askSides(); panesNow.meshes = here;
   },
 });

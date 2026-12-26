@@ -169,6 +169,7 @@
     "mars:frame_stand": ["frame_1", "frame_2"],
     "mars:loading_spot": ["bay_1", "bay_2", "bay_3", "bay_4"],
     "mars:rack_bay": ["upright_a", "upright_b", "beam_high_l", "beam_high_r", "beam_low_l", "beam_low_r"],
-    "mars:shade_site": ["bent_a", "bent_b", "rail_l", "rail_r", "cloth"]
+    "mars:shade_site": ["bent_a", "bent_b", "rail_l", "rail_r", "cloth"],
+    "mars:take_apart": ["load"]
   }
 }

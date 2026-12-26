@@ -14,7 +14,7 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
     build(
         "a1",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         13,
         24,
     );
@@ -27,7 +27,7 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     run_build(
         "held-pickup",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         13,
         24,
         true,
@@ -42,7 +42,7 @@ fn a_crew_of_the_bodies_visitors_wear_fills_every_place() {
     run_build_as(
         "visitors",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         (13, 24),
         Some(["usual", "wide-floater", "wide", "wide-floater"]),
         false,
@@ -59,13 +59,13 @@ fn four_bodies_of_the_class_visitors_mostly_wear_fill_every_place() {
         (
             "four-wide",
             "construction/deck_single",
-            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
             (13, 24),
         ),
         (
             "four-wide-shade",
             "carpentry/shade_site",
-            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
             (5, 6),
         ),
     ] {
@@ -146,12 +146,12 @@ fn four_wide_bodies_two_metres_tall_fill_every_place_of_a_shade() {
 type Whole = (&'static str, &'static str, (usize, usize));
 const BAY: Whole = (
     "construction/deck_single",
-    "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     (13, 24),
 );
 const ROOF: Whole = (
     "carpentry/shade_site",
-    "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+    "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
     (5, 6),
 );
 
@@ -1323,7 +1323,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let kinds = root.join("content/kinds");
     let plan = pinned(
         &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_1");
@@ -1869,7 +1869,7 @@ fn eleventh_joist(tag: &str, idle_z: i64, blocked: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let plan = pinned(
         &root.join("content/kinds/construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_5");

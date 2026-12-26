@@ -622,7 +622,7 @@ fn row(v: &Value) -> &[Value] {
 /// Whole millimetres to µm.
 fn um(v: &Value) -> R<i64> {
     int(v)
-        .map(|n| n * 1000)
+        .and_then(|n| n.checked_mul(1000))
         .ok_or_else(|| pose_err("a whole number"))
 }
 

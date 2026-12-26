@@ -688,7 +688,7 @@ fn until_ended(b: &mut Bodies, world: &Tree, ticks: i64) -> Option<(Id, Result<(
 
 /// #8812: the thing a walk goes to is put into a closed container in the middle of the walk. The walk ends
 /// `node-missing`, as a walk to a node that is not there is refused, with no distance told and no turn toward the
-/// container; the same walk with the thing left where it was ends done, with a distance.
+/// container (it faces the way it went); the same walk with the thing left where it was ends done, with a distance.
 #[test]
 fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a_word_of_where() {
     let facing = |b: &Bodies, who: Id| b.runner.controller.body(who).unwrap().pose.orientation;
@@ -715,8 +715,18 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
         // Two seconds on its way, then the thing is put away (or not).
         assert_eq!(until_ended(&mut b, &before, 40), None, "still on its way");
         let world = if hidden { now.tree() } else { &before };
-        let (ended, how) = until_ended(&mut b, world, 2_000).expect("the walk ends");
-        let stood = facing(&b, walker);
+        let at = |b: &Bodies| b.runner.controller.body(walker).unwrap().pose.position;
+        let (mut way, mut last) = (None, None);
+        for _ in 0..2_000 {
+            let was = at(&b);
+            last = until_ended(&mut b, world, 1);
+            let d = [at(&b).x - was.x, at(&b).z - was.z];
+            way = if d == [0, 0] { way } else { Some(d) };
+            if last.is_some() {
+                break;
+            }
+        }
+        let (ended, how) = last.expect("the walk ends");
         println!(
             "hidden {hidden}: {how:?}, told {:?}, {:?}",
             b.away_of.get(&id),
@@ -736,11 +746,13 @@ fn a_thing_put_into_a_closed_container_in_the_middle_of_a_walk_ends_it_without_a
             (said.name, said.detail),
             ("node-missing", replica::world_model::show(moved))
         );
+        // It stops facing the way of its last step, not the container, and nothing turns it after that.
+        let way = sim::activity::carry::yaw_toward(way.expect("it walked")).unwrap();
+        assert_eq!(until_ended(&mut b, world, 2), None);
         for _ in 0..40 {
-            let now = b.runner.now + 50_000;
-            b.step_jointly_in(world, now, &mut sim::controller::Alone);
+            assert_eq!(facing(&b, walker), way);
+            assert_eq!(until_ended(&mut b, world, 1), None);
         }
-        assert_eq!(facing(&b, walker), stood, "no turn after its end");
     }
 }
 
@@ -794,6 +806,96 @@ fn place_at(thing: Id, floor: Id, at: (i64, i64)) -> PlaceAt {
         more: Vec::new(),
         turns: Vec::new(),
         yaw: 0,
+    }
+}
+
+/// #10586: a seat whose only landing is a board with room for one (a boat's at its steps), and another body standing
+/// on it: the rise is answered with who keeps it there and what to do next, a body its Soul may not be told of as
+/// "somebody". Once that one is gone, asked again, it stands on the board.
+#[test]
+fn a_rise_kept_by_another_body_is_answered_with_who_and_what_to_do() {
+    for hidden in [false, true] {
+        // The holder stands 100 mm past the seat's stand point.
+        let (mut b, live, closed) = bench();
+        b.closed = Arc::new(closed);
+        let n = |name: &str| live.nodes[name];
+        let (walker, holder, moved) = (n("walker"), n("holder"), n("moved"));
+        let (boxed, ground) = (n("box"), n("ground"));
+        b.add_place(place_at(moved, ground, (10_000, 19_600)))
+            .expect("its place");
+        let seated = Pose {
+            frame: Frame {
+                node: moved,
+                slot: None,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Slot,
+        };
+        let now = b.runner.now;
+        let seated = Placed::from([(walker, (seated, Some(Stance::Sit)))]);
+        let refused = b.seat_placed(&seated, &HeldFrom::default(), now);
+        assert!(refused.is_empty(), "{refused:?}");
+        // The board: 400 mm square, the holder in the middle of it.
+        let y = b.pose(holder).expect("the holder").1.y / 1_000;
+        let y = i32::try_from(y).expect("a height");
+        let corners = vec![
+            [9_800, y, 19_800],
+            [10_200, y, 19_800],
+            [10_200, y, 20_200],
+            [9_800, y, 20_200],
+        ];
+        let board = sim::ground::Piece {
+            outline: vec![corners.clone()],
+            vertices: corners,
+            triangles: vec![[0, 2, 1], [0, 3, 2]],
+            ground: sim::gaits::Ground::Dry,
+        };
+        let board = sim::mover::Surface::new(ground, vec![board]);
+        b.town.surfaces.insert(ground, board);
+        let world = after(live, |header| match hidden {
+            true => put_into(header, holder, boxed),
+            false => Vec::new(),
+        });
+        // A rise, asked and stepped until it ends: how, and its words.
+        let rise = |b: &mut Bodies, k: u64| {
+            let id = Id::new(Scope([0x88; 16]), k).unwrap();
+            let asked = Asked {
+                body: walker,
+                actor: Actor::Soul(walker),
+                ask: Ask::Rise,
+                fallbacks: Vec::new(),
+            };
+            let mut asked = vec![(id, asked)];
+            for _ in 0..2_000 {
+                let said = b.start_committed_in(world.tree(), std::mem::take(&mut asked));
+                assert!(said.iter().all(|(_, r)| r.is_ok()), "{said:?}");
+                if let Some((ended, how)) = until_ended(b, world.tree(), 1) {
+                    assert_eq!(ended, id);
+                    return (how, b.no_spot.remove(&id));
+                }
+            }
+            panic!("the rise never ended")
+        };
+        let (how, said) = rise(&mut b, 18);
+        let who = match hidden {
+            true => "somebody".to_owned(),
+            false => replica::world_model::show(holder),
+        };
+        println!("hidden {hidden}: {how:?}, {said:?}");
+        assert_eq!(how, Err("off-surface".to_owned()));
+        let said = said.expect("its words");
+        assert_eq!(said.name, "off-surface");
+        let words = format!(
+            "{}: {who} stands where it would rise, and no floor within 3000000 µm of the slot by a way out; next: ask \
+             again once they step aside",
+            replica::world_model::show(moved)
+        );
+        assert_eq!(said.detail, words);
+        assert_eq!(b.slots.held_by(walker), Some(moved), "seated still");
+        assert!(b.runner.controller.remove(holder), "gone");
+        assert_eq!(rise(&mut b, 19), (Ok(()), None));
+        assert_eq!(b.slots.held_by(walker), None, "it stands");
     }
 }
 
@@ -1602,4 +1704,65 @@ fn a_place_too_low_for_a_head_is_tried_again_by_the_clock() {
         assert!(!low.due(59_999_999) && low.due(60 * M), "{height_mm} mm");
         assert!(!wall.due(i64::MAX), "{height_mm} mm");
     }
+}
+
+/// A walk to a point on open ground, with nothing standing near it, ends with the body facing the way it went, and a
+/// restart keeps it so: the world reads each body's row back as it was written, walks nobody again and turns nobody.
+#[test]
+fn a_walk_to_open_ground_ends_facing_the_way_it_went_and_a_restart_turns_nobody() {
+    let at = [(-34_000, 30_000), (10_000, 20_000)];
+    let (mut b, live, closed) = bench_at(&[], at);
+    b.closed = Arc::new(closed);
+    let (walker, ground) = (live.nodes["walker"], live.nodes["ground"]);
+    let goal = Vec3::new(-40 * M, 0, 30 * M);
+    let near = notable_near(&live.tree, ground, goal, &|id| id == walker);
+    assert_eq!(near, None, "nothing there to turn to");
+    let ahead = |b: &Bodies| {
+        let pose = b.runner.controller.body(walker).unwrap().pose;
+        pose.orientation.rotate(Vec3::new(M, 0, 0)).unwrap()
+    };
+    assert_eq!(ahead(&b), Vec3::new(M, 0, 0), "it starts facing east");
+    let id = Id::new(Scope([0x88; 16]), 21).unwrap();
+    let asked = Asked {
+        body: walker,
+        actor: Actor::Soul(walker),
+        ask: Ask::Walk {
+            node: ground,
+            point: Some(goal),
+            gait: None,
+        },
+        fallbacks: Vec::new(),
+    };
+    let started = b.start_committed_in(&live.tree, vec![(id, asked)]);
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+    let ended = until_ended(&mut b, &live.tree, 2_000);
+    assert_eq!(ended, Some((id, Ok(()))));
+    assert_eq!(until_ended(&mut b, &live.tree, 3), None);
+    let west = ahead(&b);
+    assert!(west.x < -999_000, "it walked west: {west:?}");
+
+    // What the log and a checkpoint hold of it, read back into a world that starts from it.
+    let rows: Vec<_> = b
+        .placed()
+        .iter()
+        .map(|(i, (p, s))| row(*i, p, *s))
+        .collect();
+    let back: Placed = rows
+        .iter()
+        .map(|r| read_row(r).expect("reads back"))
+        .map(|(i, p, s)| (i, (p, s)))
+        .collect();
+    let town = bench_at(&[], at).0.town;
+    let bodies: Vec<_> = back
+        .iter()
+        .map(|(i, (p, _))| town.surfaces[&ground].place(*i, p.frame, p.position, p.orientation))
+        .collect();
+    let mut again = Bodies::new(town, 50_000).expect("the bodies");
+    for m in bodies {
+        let m = m.expect("where it stood");
+        again.add_body_at(humanoid(), m, &back).expect("added");
+    }
+    again.begin(b.runner.now);
+    assert_eq!(until_ended(&mut again, &live.tree, 200), None);
+    assert_eq!(again.placed(), b.placed(), "every body as it stood");
 }

@@ -802,7 +802,7 @@ pub(crate) fn says_only(words: &str, ids: impl Iterator<Item = Id> + Clone) -> b
 }
 
 /// Whether `id` is one said by its scope's first bytes and its counter ([`ids_said`]).
-fn is_said(id: &Id, scope: &[u8], n: u64) -> bool {
+pub(crate) fn is_said(id: &Id, scope: &[u8], n: u64) -> bool {
     id.counter() == n && id.scope().0.starts_with(scope)
 }
 

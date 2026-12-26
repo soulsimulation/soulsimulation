@@ -1,6 +1,19 @@
 import type * as THREE from 'three';
+/** What a thing is, told by its material and not by a name, so that a preset need not know a world's names ('is:glass').
+ *  Read once for each material, before the look has changed anything on it. */
+const IS: Record<string, (m: THREE.MeshStandardMaterial, name: string) => boolean> = {
+  /** Clear and polished: panes, bottles, lamp glasses. Water is rougher here, and says what it is. */
+  glass: (m, name) => m.isMeshStandardMaterial === true && m.transparent && m.opacity > 0.02 && m.opacity < 0.7 && m.roughness <= 0.12 && !/water|sea/i.test(name),
+};
+const kinds = new WeakMap<THREE.Material, Map<string, boolean>>();
+function isA(what: string, material: THREE.Material): boolean {
+  let known = kinds.get(material); if (!known) kinds.set(material, known = new Map());
+  let is = known.get(what); if (is === undefined) { const test = IS[what]; if (!test) throw Error(`look: nothing is told as 'is:${what}'`); known.set(what, is = test(material as THREE.MeshStandardMaterial, material.name)); }
+  return is;
+}
 /** What a world's look applies to. Everything is empty by default, so a world that names nothing gets nothing.
- *  A pattern is a whole name, `*` for any text, any letter case ('*:glass', 'lamp-*'); see lookMatches. */
+ *  A pattern is a whole name, `*` for any text, any letter case ('*:glass', 'lamp-*'), or what a thing is ('is:glass'); see
+ *  lookMatches. */
 export const subjects = {
   /** Clear panes and shells. */
   glass: [] as string[],
@@ -26,5 +39,5 @@ export function lookMatches(patterns: readonly string[], material: THREE.Materia
   const known = !object && material ? worn.get(material) : undefined, names = known ?? (material?.name ? [material.name] : []);
   for (let o = object; o; o = o.parent) { if (o.name) names.push(o.name); if (o.userData.part) names.push(String(o.userData.part)); if (o.userData.entity !== undefined) { names.push(String(o.userData.entity)); break; } }
   if (object && material) worn.set(material, names);
-  return patterns.some((p) => { const r = matcher(p); return names.some((n) => r.test(n)); });
+  return patterns.some((p) => { if (p.startsWith('is:')) return !!material && isA(p.slice(3), material); const r = matcher(p); return names.some((n) => r.test(n)); });
 }

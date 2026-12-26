@@ -257,8 +257,7 @@ function terminalIntent(reply, step) {
   return terminal?.outcome === 'receipt' || terminal?.outcome === 'resolved' ? terminal.sequence : undefined;
 }
 
-function nearbyActivity(state, site) {
-  const kind = site.open.params[1];
+function nearbyActivity(state, site, kind = site.open.params[1]) {
   return (state.nodes ?? []).filter(node => clientId(node.parent) === site.planId &&
     (node.kind === kind || node.kind === plainKind(kind)));
 }
@@ -280,10 +279,13 @@ function onePart(plan, place) {
  *  `leave`. `seconds` run from the first of them to the last leave's answer. Every refusal and client error the run met
  *  is counted by code, passed or not. The harness owns all resources it makes. `onError` hears the error itself, which the
  *  report never carries: its words may hold a path. `onBuilt` runs once every part and joint is in, before the first
- *  leave; `onLeft` after the last leave while the world still runs. */
-export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, onReady, onBuilt, onLeft, onError }) {
+ *  leave; `onLeft` after the last leave while the world still runs. With `takeDown` the same five then take it down
+ *  again (#7794): the foreman opens the plan's take-apart, each builder sends `look`, one `join`, waits until every part
+ *  lies where it lay before the build, and one `leave`; `onTakeDown` runs before it is opened, `onDown` once all lie. */
+export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, takeDown = false, onReady, onBuilt, onLeft, onTakeDown, onDown, onError }) {
   let step = 'start', place, placed = new Map(), started, activity;
-  const acts = [], refusals = {}, clientErrors = {};
+  let acts = [], phase = '';
+  const refusals = {}, clientErrors = {}, back = {};
   const count = (into, code) => { into[code] = (into[code] ?? 0) + 1; };
   // A command that is not ok is counted once. One the world refused names its intent, and is counted from the client's
   // feed at the end; the rest are counted here, as the client's own error or as a refusal the client told at once.
@@ -327,50 +329,74 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, o
 
     await onReady?.({ page, site });
     started = Date.now();
-    const deadline = started + buildMs;
+    let deadline = started + buildMs;
     const call = (seat, ...words) => {
       const left = deadline - Date.now();
       if (left <= 0) throw fault(step, 'stalled');
       return seat.run ? seat.run(words, Math.min(PROCESS_MS, left)).then(r => r.answer) : seat.cli(...words);
     };
     const describe = () => god.run ? call(god, 'describe') : god('describe');
-    const auditSeat = async (i, asked = i === 0 ? 'propose' : `join ${i}`) =>
+    const auditSeat = async (i, asked = `${phase}${i === 0 ? 'propose' : `join ${i}`}`) =>
       terminalIntent(await call(seats[i], 'events', '--since', String(cursors[i])), asked);
-    step = 'propose';
-    checked(await call(seats[0], 'act', '--request-json', JSON.stringify(site.open)), step);
-    acts.push(await until(step, deadline, () => auditSeat(0)));
-    activity = await until('activity visibility', deadline, async () => {
-      const nodes = nearbyActivity(checked(await describe(), 'describe'), site);
-      if (nodes.length > 1) throw fault('activity visibility', 'activity-ambiguous');
-      if (nodes.length === 1) {
-        if (!ID.test(nodes[0].id ?? '')) throw fault('activity visibility', 'activity-id');
-        return clientId(nodes[0].id);
+    const auditActs = async () => {
+      for (const [i, sequence] of acts.entries()) {
+        if (await auditSeat(i) !== sequence) throw fault(step, 'missing-controller-intent');
       }
-    });
-    for (let i = 1; i < seats.length; i++) {
-      step = `look ${i}`;
-      checked(await call(seats[i], 'look'), step);
-      step = `join ${i}`;
-      const answer = checked(await call(seats[i], 'join', activity), step);
-      if (!answer.pending && clientId(answer.joined) !== activity) throw fault(step, 'join-target');
-      acts.push(await until(step, deadline, () => auditSeat(i)));
-    }
+    };
+    // The foreman opens an activity on the plan, and each builder looks and joins it once.
+    const openAndJoin = async request => {
+      step = `${phase}propose`;
+      checked(await call(seats[0], 'act', '--request-json', JSON.stringify(request)), step);
+      acts.push(await until(step, deadline, () => auditSeat(0)));
+      activity = await until('activity visibility', deadline, async () => {
+        const nodes = nearbyActivity(checked(await describe(), 'describe'), site, request.params[1]);
+        if (nodes.length > 1) throw fault('activity visibility', 'activity-ambiguous');
+        if (nodes.length === 1) {
+          if (!ID.test(nodes[0].id ?? '')) throw fault('activity visibility', 'activity-id');
+          return clientId(nodes[0].id);
+        }
+      });
+      for (let i = 1; i < seats.length; i++) {
+        step = `${phase}look ${i}`;
+        checked(await call(seats[i], 'look'), step);
+        step = `${phase}join ${i}`;
+        const answer = checked(await call(seats[i], 'join', activity), step);
+        if (!answer.pending && clientId(answer.joined) !== activity) throw fault(step, 'join-target');
+        acts.push(await until(step, deadline, () => auditSeat(i)));
+      }
+    };
+    let left = 0;
+    const leaveAll = async () => {
+      for (let i = 1; i < seats.length; i++) {
+        step = `${phase}leave ${i}`;
+        cursors[i] = eventAnswer(await call(seats[i], 'events', '--since', String(cursors[i])), step);
+        checked(await call(seats[i], 'leave', activity), step);
+        await until(step, deadline, () => auditSeat(i, step));
+        left++;
+      }
+    };
+    // Whether nothing of the site has moved for as long as a run may stand still.
+    const watch = () => {
+      let lastMotion, lastChange = Date.now();
+      return d => {
+        const tracked = new Set([...Object.values(site.stock), ...seats.map(seat => clientId(seat.body))]);
+        const motion = JSON.stringify(d.nodes?.filter(node => tracked.has(clientId(node.id)))
+          .map(({ id, parent, slot, at }) => [id, parent, slot, at]));
+        if (motion !== lastMotion) { lastMotion = motion; lastChange = Date.now(); }
+        return Date.now() - lastChange >= 90_000;
+      };
+    };
+    await openAndJoin(site.open);
 
     step = 'build';
     const slotNames = Object.keys(slots);
     place = slotNames[0];
-    let lastMotion, lastChange = Date.now();
+    let still = watch();
     const joints = await until(step, deadline, async () => {
-      for (const [i, sequence] of acts.entries()) {
-        if (await auditSeat(i) !== sequence) throw fault(step, 'missing-controller-intent');
-      }
+      await auditActs();
       const d = checked(await describe(), 'describe');
-      const tracked = new Set([...Object.values(site.stock), ...seats.map(seat => clientId(seat.body))]);
-      const motion = JSON.stringify(d.nodes?.filter(node => tracked.has(clientId(node.id)))
-        .map(({ id, parent, slot, at }) => [id, parent, slot, at]));
-      if (motion !== lastMotion) { lastMotion = motion; lastChange = Date.now(); }
       placed = occupied(d, site, slots);
-      if (Date.now() - lastChange >= 90_000) throw fault(step, 'stalled');
+      if (still(d)) throw fault(step, 'stalled');
       place = slotNames.find(name => !placed.has(name));
       if (placed.size !== slotNames.length) return;
       step = 'joints';
@@ -388,20 +414,47 @@ export async function rehearse({ plan, list, dir, harness, buildMs = BUILD_MS, o
     });
     place = undefined;
     await onBuilt?.();
-    let left = 0;
-    for (let i = 1; i < seats.length; i++) {
-      step = `leave ${i}`;
-      cursors[i] = eventAnswer(await call(seats[i], 'events', '--since', String(cursors[i])), step);
-      checked(await call(seats[i], 'leave', activity), step);
-      await until(step, deadline, () => auditSeat(i, step));
-      left++;
-    }
+    await leaveAll();
     report = { ok: true, plan, activity, placed: placed.size, joints, acts: acts.length, left, seconds: (Date.now() - started) / 1000 };
     await onLeft?.();
+    if (takeDown) {
+      phase = 'take-down ';
+      step = `${phase}propose`;
+      const pins = Object.keys(checked(await describe(), 'describe').kinds ?? {}).filter(kind => kind.startsWith('mars:take_apart_activity@'));
+      if (pins.length !== 1 || !/^mars:take_apart_activity@1220[0-9a-f]{64}$/.test(pins[0])) throw fault(step, 'activity-kind-pin');
+      for (const [i, seat] of seats.entries()) cursors[i] = eventAnswer(await call(seat, 'events', '--since', String(cursors[i])), step);
+      acts = []; left = 0;
+      await onTakeDown?.({ site });
+      const opened = Date.now();
+      deadline = opened + buildMs;
+      await openAndJoin(openRequest(site.planId, pins[0]));
+      const lay = new Map(before.nodes.map(node => [clientId(node.id), node]));
+      still = watch();
+      step = 'take-down';
+      await until(step, deadline, async () => {
+        await auditActs();
+        const d = checked(await describe(), 'describe');
+        const nodes = new Map(d.nodes?.map(node => [clientId(node.id), node]));
+        for (const [name, id] of Object.entries(site.stock)) {
+          const is = nodes.get(id), was = lay.get(id);
+          const off = Math.hypot(is.at?.[0] - was.at[0], is.at?.[2] - was.at[2]);
+          if (clientId(is.parent) !== clientId(was.parent) || is.slot != null || !(off <= 1)) delete back[name];
+          else back[name] ??= { s: Math.round((Date.now() - opened) / 1000), mm: Math.round(off * 1000) };
+        }
+        if (still(d)) throw fault(step, 'stalled');
+        place = slotNames.find(name => !back[name]);
+        placed = occupied(d, site, slots);
+        return place ? undefined : true;
+      });
+      place = undefined;
+      await onDown?.();
+      await leaveAll();
+      report = { ...report, down: { parts: Object.keys(back).length, acts: acts.length, left, seconds: (Date.now() - opened) / 1000, back } };
+    }
   } catch (error) {
     onError?.(error);
     const failedPlace = error.place ?? place;
-    report = { ok: false, plan, placed: placed.size, acts: acts.length,
+    report = { ok: false, plan, placed: placed.size, acts: acts.length, ...(phase ? { back } : {}),
       ...(started === undefined ? {} : { seconds: (Date.now() - started) / 1000 }),
       failed: { step: error.step ?? step, code: error.step ? error.code : 'rehearsal-failed',
         detail: error.step ? error.detail : undefined, place: failedPlace, onePart: onePart(plan, failedPlace) } };
@@ -479,11 +532,11 @@ async function stopHome(home) {
 
 /** One rehearsal of `plan` on a local world of its own with the released client and fake minds, its scratch under
  *  .local and removed after (kept when something of it could not be stopped). */
-export async function rehearseLocal({ plan, list = setupParts(plan), signal, buildMs, onReady, onBuilt, onLeft, onError }) {
+export async function rehearseLocal({ plan, list = setupParts(plan), signal, ...how }) {
   const dir = await scratchDir();
   let result;
   try {
-    result = await rehearse({ plan, list, dir, buildMs, onReady, onBuilt, onLeft, onError, harness: await simulatedHarness(dir, signal) });
+    result = await rehearse({ plan, list, dir, ...how, harness: await simulatedHarness(dir, signal) });
   } finally {
     if (!result?.cleanup) await rm(dir, { recursive: true, force: true });
   }

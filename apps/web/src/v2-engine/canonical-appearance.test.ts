@@ -103,3 +103,11 @@ test('source authority is indexed on apply and updates/removals/conflicts fail c
  kinds.apply([{id:'ground',kind:'souls:ground',parent:null}],[]);assert.equal(kinds.held(entry),null,'replacement without declarations invalidates prior authority');
  kinds.apply([source('ground')],[]);kinds.apply([],['ground']);assert.equal(kinds.held(entry),null,'removing source removes authority');
 });
+test('#10596: a copy the browser kept is used as it is; a kept copy that is not the file is fetched anew, once',async()=>{
+ const {descriptor,options,bytes}=await loaded(),read=async(...answers:string[])=>{const asked:(string|undefined)[]=[];
+  const get=(async(_url:string,init?:RequestInit)=>{asked.push(init?.cache);return new Response(answers.shift());})as typeof fetch;
+  const value=await loadCanonicalAppearance(descriptor,{...options,get}).catch((e:Error)=>e.message);return{asked,value};};
+ const kept=await read(bytes);assert.deepEqual(kept.asked,['force-cache']);assert.equal((kept.value as {world:string}).world,'meal');
+ const damaged=await read(bytes.slice(1),bytes);assert.deepEqual(damaged.asked,['force-cache','reload']);assert.equal((damaged.value as {world:string}).world,'meal');
+ const wrong=await read('{}','{}');assert.deepEqual(wrong,{asked:['force-cache','reload'],value:'canonical-appearance.invalid'});
+});

@@ -184,6 +184,18 @@ there is room at that moment. Only when that is refused does its leave wait whil
 their hands, and no standing part is on its way down. Until then the build begins only what braces it, and one whose
 hands are free leaves at once. After a minute with nothing in hand between two parts brought in, laying it down is asked
 again; refused for ten seconds, the build goes on once more.
+Where the plan is being taken apart (#7793) the others go on taking out what hangs in that part, and only that
+(`member.leave-unloading`), as long as two of them have their hands free of a standing part. The last of it out, one of
+them takes hold of the standing part as well, for it is their next work, and the member goes. As the last move of its
+join it steps clear of where that part comes down, of where the others take hold of it, of the way to where it lay and
+of where any held part would be laid down by one alone, and its leave's answer says so; with no such ground it is out all
+the same.
+Where nobody can take the part over, for the others are too few or got nowhere for a minute, the member lays it down
+alone beside the assembly once nothing hangs in it any more, and goes. While parts still hang in it and fewer than two
+others have their hands free, the leave waits until somebody joins, and says so. Only for this last lay-down what stands
+and lies around is read by its own outline, not as a square as wide as it is long; no body and no other part may be in
+the way of it. It is one step, from standing to lying, with no motion between. One lay-down of a crew is prepared at a
+time.
 One who is no carrier and holds a load up on its way between two levels waits as well where too few would hold the load
 without it (`member.leave-holding`, #9142): the load goes back with it still holding, and it is out once the crew has
 its load again. Where those who hold it up there are gone another way, or the way back stays blocked, the load comes
@@ -222,6 +234,16 @@ leave), again only when who stands there changes. Its members are told, wherever
 names in the way, crew or not, where everybody may see the load (#10083); one in the way, or a leaver, whom any member
 may not see is said as `souls:somebody` (#8109, #9552). A load on its way down that stops for a body under it says so
 once (`souls:rest-blocked`), with who it is by the same rule (#9563).
+
+**Let down where it can be taken up again (#9142).** A joined build goes on by itself with a load the world has let down,
+so a load that a build's crew holds goes first where both who take it up by its ends have room to stand, no higher over
+their floor than they carry it: straight down if that is so there, else the nearest such places beside, as far out as
+brings the load and the one at its end past what it is over (`carry.no-room-to-take` in `souls:set-down-waiting`, with how
+far aside). Where one alone still holds it, after a restart or with another holder gone, and reaches no such place, it goes
+to one all the same, past every body there. With no such place it goes down as any other. A load handed up between floors
+needs it: it goes in over the build while those below stand still. Whoever holds such a load is said to hold it on its way
+down only if they reach it both where it sets off and where it comes to rest; otherwise all let go as it sets off
+(`souls:released`), and it comes down by itself.
 
 **Never rested where it would cut a Soul off (#7353).** Before a load goes down (a set-down asked, a carrier gone, a
 break-off, led or not, a member's leave), its landing at each place is judged off the clock by its own guard, as a judge-only part: straight
