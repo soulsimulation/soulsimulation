@@ -79,8 +79,10 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  useEffect(()=>{wantAnchors(talking?talking.split('\n'):[]);},[talking]);
  useEffect(()=>()=>wantAnchors([]),[]);
  const markers=talks.flatMap(({s,ids})=>{const points=ids.flatMap(id=>{const a=anchors.get(id);return a?[a]:[];});if(points.length<2)return [];return [{s,x:points.reduce((n,a)=>n+a.x,0)/points.length+offset.x,y:Math.min(...points.map(a=>a.y))+offset.y-34}];}).slice(0,6);
+ // #11107: what can be read in the open card is not a subtitle as well
+ const cardThread=inCard?cardOpen===undefined?cardThreads[0]?.t.id:cardOpen:null,readInCard=cardThread&&lastLineInView(slot!,cardThread)?cardThread:null;
  return <>
-  {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look} build={build}/>}
+  {active&&<Subtitles root={root} screen={screen} state={state} threads={threads} held={held} look={speech.look} build={build} readInCard={readInCard}/>}
   {active&&<Markers list={markers} hidden={t=>speech.look==='subtitles'&&underSubtitles(screen,t.id,shownTick??0)} nameOf={nameOf} open={frameGroup}/>}
   {inCard&&cardThreads.length>0&&createPortal(<CardThreads list={cardThreads} now={now} nameOf={nameOf} open={cardOpen} setOpen={setCardOpen} follow={frameGroup}/>,slot!)}
   {active&&(focus||soulContext)&&!inCard&&<section className="dialogue-dock open contextual" style={{top,maxHeight:`calc(100% - ${top+16}px)`,['--lines-max' as string]:'35dvh'}} aria-label={soulContext?`${nameOf(soulContext)} conversations`:'Live conversation'}>
@@ -93,6 +95,12 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
 /** Over each talking group in the picture; none over the one whose words are the subtitles (#10938). Drawn after them, so it knows. */
 function Markers({list,hidden,nameOf,open}:{list:{s:Shown;x:number;y:number}[];hidden:(t:DialogueThread)=>boolean;nameOf:(id:string)=>string;open:(s:Shown)=>void}){
  return <>{list.filter(m=>!hidden(m.s.t)).map(({s,x,y})=><button key={s.t.id} className="conversation-marker" style={{left:x,top:y,['--thread' as string]:s.t.colour}} aria-label={`Open conversation with ${joinNames(s.names.map(nameOf))}`} title="Open live conversation and frame speakers" onClick={()=>open(s)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" fill="currentColor"/><circle cx="8" cy="11" r="1"/><circle cx="12" cy="11" r="1"/><circle cx="16" cy="11" r="1"/></svg></button>)}</>;
+}
+
+/** Whether the newest line of `thread` can be seen in the card: the card isn't scrolled past it, nor the reader up in the talk. */
+function lastLineInView(slot:HTMLElement,thread:string):boolean{
+ const lines=slot.querySelector<HTMLElement>(`.dlg-thread[data-thread="${CSS.escape(thread)}"] .dlg-lines`),card=lines?.closest('.human-panel')?.getBoundingClientRect(),at=lines?.getBoundingClientRect();
+ return !!lines&&!!card&&!!at&&at.height>0&&at.bottom<=card.bottom+2&&at.bottom>=card.top+20&&lines.scrollTop+lines.clientHeight>=lines.scrollHeight-12;
 }
 
 /** The selected Soul's own threads inside its card: one expanded, the rest one line each. */

@@ -1,6 +1,6 @@
 // #10938: conversation as subtitles, in a real browser: the page's own dialogue dock, camera menu, chip and bubble painter
 // over a still ground (stub world, no server). Three Souls talk in a car, two other pairs talk near. Run from the repository's root:
-// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look; SUBTITLES_PART=build: only with the Build bar)
+// node apps/web/test/subtitles.browser.mjs   (SUBTITLES_BACK=<1280x720 picture> puts it behind, for a look; SUBTITLES_PART=build or card: only with the Build bar, or beside a Soul's card)
 import {createRequire} from 'node:module';
 import {mkdirSync,writeFileSync,existsSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=u
   <DialogueDock root={frame} scope={scope} edge={edge} talk={[]} state={state} active={active} handle={handle} nameOf={id=>names[id]??'someone'}/>
   <ViewerFrame handle={handle} state={state} dt={0.05} navigationOpen={false} onNavigationChange={()=>{}} worldName="Test" slots={{status,camera}} initial={null}/>
   <header className="world-hud slim"><div className="hud-left"><div className="hud-status" ref={setStatus}/><div className="hud-camera-row"><div className="hud-camera-slot" ref={setCamera}/></div></div></header>
-  {card&&<aside className="human-panel"><h1>Kit</h1><p>At the wheel of the camp car.</p></aside>}
+  {card&&<aside className="human-panel"><h1>Kit</h1><p>At the wheel of the camp car.</p>{card==='talk'&&<div className="soul-card-thread" data-soul-thread="kit"/>}</aside>}
   {innerWidth<=700&&state.cameraMode==='broadcast'&&!card&&<SoulChip kind="broadcast" name="Kit" follow={()=>{}}/>}</div>;}
 createRoot(document.getElementById('app')).render(<App/>);`;
 const out=await build({absWorkingDir:root,stdin:{contents:entry,resolveDir:root+'/apps/web/src',loader:'tsx',sourcefile:'subtitles-look.tsx'},bundle:true,format:'esm',platform:'browser',write:false,jsx:'automatic',loader:{'.css':'css','.wasm':'empty'},outdir:run+'/b',define:{'process.env.NODE_ENV':'"development"','import.meta.env':'{}'},logLevel:'error',external:['*.woff2','*.jpg','*.png','*.svg']});
@@ -77,8 +77,28 @@ const overBuild=async([name,size])=>{
  await page.click('[data-build-close]');await page.waitForTimeout(250);const after=await read(page);await page.screenshot({path:`${run}/${name}-build-closed.png`});assert.deepEqual(after.lines.map(l=>l.y),low.lines.map(l=>l.y),'down again');
  summary[name+'Build']=heights;await context.close();
 };
-if(process.env.SUBTITLES_PART==='build'){for(const s of SIZES)await overBuild(s);}
-else await Promise.all([...SIZES.map(overBuild),...SIZES.map(async([name,size])=>{
+// #11107: with a Soul's card open what can be read there is not a subtitle as well; the marks over the heads stay
+const besideCard=async([name,size])=>{
+ const {page,context}=await open(size);await page.evaluate(()=>window.__state({cameraMode:'follow',selection:{soulId:'kit',entityId:null}}));
+ for(const i of [1,3]){await page.evaluate(([w,t])=>window.__say(w,t),LINES[i]);await page.waitForTimeout(500);}await page.evaluate(()=>{window.__still=true;window.__state({});});await page.waitForTimeout(300);
+ const look=async what=>{await page.evaluate(()=>window.__state({}));await page.waitForTimeout(300);await page.evaluate(()=>window.__state({}));await page.waitForTimeout(150);await page.screenshot({path:`${run}/${name}-card-${what}.png`});const s=await read(page);return {lines:s.lines.length,read:s.read.length,marks:s.marks,markers:s.markers,said:await page.evaluate(()=>[...document.querySelectorAll('.human-panel .dlg-lines li')].length)};};
+ const before=await look('closed');assert.equal(before.lines,2);
+ // no chip at the foot here (Follow with neither chip nor card): on a phone the lines stand at the foot, clear of the Soul
+ if(name==='phone'){const low=Math.max(...(await read(page)).lines.map(l=>l.bottom));assert.ok(size.height-low<=20,`${size.height-low} px of nothing under the lines`);}
+ // the plate of a speaker that lies under the speaker's own words goes, whoever else's stays; it is back when they are said
+ const plates=()=>page.evaluate(()=>[...document.querySelectorAll('.world-labels [data-soul-id]')].map(e=>e.dataset.soulId+' '+getComputedStyle(e).visibility));
+ await page.evaluate(()=>{const r=document.querySelector('.subtitles p').getBoundingClientRect(),l=document.createElement('div');l.className='world-labels';for(const [id,y] of [['kit',r.top-10],['oona',r.top-10],['bram',100]]){const e=document.createElement('div');e.dataset.soulId=id;e.textContent=id;e.style.cssText=`position:absolute;left:${r.left+60}px;top:${y}px;visibility:visible`;l.append(e);}document.querySelector('.world-viewport').append(l);window.__state({});});
+ await page.waitForTimeout(200);assert.deepEqual(await plates(),['kit hidden','oona visible','bram visible']);
+ await page.evaluate(()=>window.__card('talk'));const both=await look('talk');assert.deepEqual([both.lines,both.read,both.said],[0,2,2],'once, in the card; a screen reader is still told');assert.deepEqual(both.marks,before.marks,'the marks over the speakers stay');
+ // the talk folded, or out of the card's view: subtitles again
+ await page.click('.human-panel [aria-label="Collapse conversation"]');assert.equal((await look('folded')).lines,2,'folded away');
+ await page.evaluate(()=>window.__card(false));assert.equal((await look('closed-again')).lines,2,'closed');
+ // another talk than the card's stays a subtitle
+ await page.evaluate(()=>{window.__still=false;window.__state({cameraMode:'broadcast',broadcastSoulId:'ada'});});await page.waitForTimeout(6000);assert.deepEqual(await plates(),['kit visible','oona visible','bram visible'],'said: the plate is back');await page.evaluate(()=>window.__card('talk'));await page.evaluate(()=>window.__say('ada','The bread is out of the oven.'));await page.waitForTimeout(700);
+ assert.deepEqual((await read(page)).lines.map(l=>l.text.slice(0,4)),['Ada:'],'what others say stays');await context.close();
+};
+if(process.env.SUBTITLES_PART){const part={build:overBuild,card:besideCard}[process.env.SUBTITLES_PART];for(const s of SIZES)await part(s);}
+else await Promise.all([...SIZES.map(overBuild),...SIZES.map(besideCard),...SIZES.map(async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone';
  await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const one=await read(page);
  assert.equal(one.lines.length,1);await page.screenshot({path:`${run}/${name}-one-speaker.png`});
