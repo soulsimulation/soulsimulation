@@ -12,7 +12,7 @@ import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
 import { carry, carryPoint } from './v2-engine/drawn-frame.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { aimAt, installCapture, resolveSpot, spots, type CaptureNode } from './v2-engine/capture.ts';
-import { momentTick, seekTick } from './v2-engine/moment-link.ts';
+import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
 import {SoulSwipe,swipeStep,soulRing,interestScores} from './touch/soul-swipe.ts';
@@ -493,7 +493,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let soulFlight:SoulFlight|null=null,soulFlightClock=0,soulFlightChip=false;const stopSoulFlight=(e:Event)=>{if(soulFlight&&soulFlightChip&&(e as PointerEvent).pointerType==='touch'&&e.target===renderer.domElement)return;soulFlight=null;};  // #892: a touch's glide is already Follow on the way: a touch on the view (a flick, a ground tap) decides what it does; any control stops it
     const chipFlight=()=>!!soulFlight&&soulFlightChip;
     for(const type of ['pointerdown','keydown','wheel'] as const)window.addEventListener(type,stopSoulFlight,{capture:true,passive:true});
-    // #7925: where Explore's pick and a double-click set the camera down: under a roof or inside a room at eye height,
+    // #7925: where Explore's pick sets the camera down: under a roof or inside a room at eye height,
     // a thing from its front (its entry's stand points), else the view given, turned to a clear line (camera/place-shot.ts)
     const thingFrontOf=(id:string)=>{const nodes=buildNodes() as ReadonlyMap<string,NamedNode>|null;if(!nodes)return null;
       const n=nodes.get(id)??[...nodes.values()].find(x=>x.origin===id||entityId(x.id)===id);const at=n&&placedOf(nodes,n.id),bytes=n&&kindEntry(n.kind.split('@')[0]);
@@ -512,9 +512,11 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const again=()=>{if(abort.signal.aborted||camera.position.distanceTo(set)>.5)return;const next=placeShotFor(listed,thing);
         if(next.how!==view.how||moved(next.p,view.p)||moved(next.target,view.target))placeLocation(listed,thing,left-1);else if(--left>0)placeRetake=setTimeout(again,500);};
       if(left>0)placeRetake=setTimeout(again,500);};
-    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],focusAt:(x,y)=>{const target=hover.pick(x,y);if(target&&(!target.card||records[target.id])){inspectHover(target);const c=target.point.toArray(),shot=target.kind==='soul'?null:placeShotFor({p:camera.position.toArray(),target:c,radius:target.radius},target.kind==='object'?target.id:null);return {center:target.point,radius:target.radius,...(shot&&(shot.how==='under'||shot.how==='front')?{shot}:{})};}return null;},
-      // #7925: a double-click on a roof (or on what stands under one) is a fly under it, at eye height
-      shotAt:point=>{const shot=placeShotFor({p:camera.position.toArray(),target:[point.x,point.y+.05,point.z],radius:3},null);return shot.how==='under'?shot:null;},enabled:()=>!(context.current.cameraMode==='manual'&&context.current.manualNavigation==='free'),
+    const soulBody=(soul?:{entityId:string})=>{const e=soul&&shown.current.entities[soul.entityId];return e?.p?{at:[e.p[0],e.p[1],e.p[2]] as const,face:[Math.cos(e.yaw??0),0,Math.sin(e.yaw??0)] as const}:null;};
+    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],
+      // #10950: a double-click (or a double tap) sets the visitor down before what it hit, at a person's height (camera/landing.ts)
+      focusAt:(x,y)=>{const t=hover.pick(x,y);if(!t)return null;if(!t.card||records[t.id])inspectHover(t);if(t.kind==='soul'){const soul=soulBody(context.current.sim.conn.replica.souls.get(t.id));return soul&&{soul};}return t.kind==='object'?{center:[t.point.x,t.point.y,t.point.z],radius:t.radius,front:thingFrontOf(t.id)}:null;},
+      solids:()=>visualObstructionRoots(),bodies:()=>[...context.current.sim.conn.replica.souls.values()].flatMap(x=>soulBody(x)??[]),reducedMotion:()=>!!reducedMotionQuery?.matches,enabled:()=>!(context.current.cameraMode==='manual'&&context.current.manualNavigation==='free'),
       columnAt:(x,z)=>entityLayer.active?entityLayer.coverCandidates(x,z):[],extent:()=>(entityLayer.active?entityLayer.groundExtent():null)??(expansion?EDEN_TERRAIN_EXTENT:geometry.bounds),home:()=>{context.current.setCameraMode('manual');controlsApi.current?.overview();}});scene.add(rts.marker);  // VF2: your camera (keys, pivot, double-click)
     // #891: on a touch screen in Free, the floating stick walks, one finger looks, pinch glides, two fingers rise, double-tap flies (all through rts)
     const touchFree=new WorldTouchFree(renderer.domElement,host,{camera:rts,free:()=>context.current.cameraMode==='manual'&&context.current.manualNavigation==='orbit'&&!chipFlight(),soulAt:(x,y)=>hover.pick(x,y)?.kind==='soul'});
@@ -782,7 +784,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // #5957: programs linked by the card's end and ten seconds later (one made after the card links alone and can stall a
     // frame); read by tools/speed/profile-arrival.mjs.
     void whenMarked('card-done').then(()=>{if(abort.signal.aborted)return;const out={atCard:renderer.info.programs?.length??0,later:null as number|null,checkShaderErrors:renderer.debug.checkShaderErrors};(window as unknown as {__arrivalPrograms?:typeof out}).__arrivalPrograms=out;setTimeout(()=>{if(!abort.signal.aborted)out.later=renderer.info.programs?.length??0;},10_000);});
-    const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures });
+    const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures, change: () => shotMode || reducedMotionQuery?.matches ? 0 : 0.4 });
     const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
     let capturedPlatforms:readonly PlatformFloor[]|null=null;
     let currentPlatforms:{worldId:string;platforms:PlatformFloor[]}|null=null;
@@ -963,7 +965,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const spot = new THREE.Vector3();
     const drawnHeads = new DrawnHeads();  // #7054: labels hang on the drawn heads
     const gaitContinuity=new RecordedGaitContinuity();
-    let applied: Chunk | null = null, records: Record<string, Entity> = {}, frame = 0, last = performance.now(), labelAt = 0, brokenTake: string | null = null, frameGap = false;
+    let applied: Chunk | null = null, records: Record<string, Entity> = {}, frame = 0, last = performance.now(), labelAt = 0, brokenTake: string | null = null, brokenSince = 0, frameGap = false;
     const liveChunks = () => {
       const t = takesOf(context.current.sim);
       const arr = t?.chunks ?? null, key = `${arr?.length ?? 0}:${(arr?.at(-1) as { toTick?: number } | undefined)?.toTick ?? ''}`;
@@ -1130,7 +1132,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));
           floaters.sync(sampledFloaters);
-          if(initialGate&&!initialSnapshot){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
+          if(initialGate&&!initialSnapshot&&mayListOpening(!!past.current,!!v2History())){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
 
           if(publication&&oldKit)nativeSocialDraw??=new oldKit.WorldNativeSocialDraw();
           if(nativeSocialDraw)nativeSocialDraw.update(people,publication,take,records,sampled,appearanceProfiles.nativeSocial);else people.setFixtureDrawReplacement(null);
@@ -1181,7 +1183,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         } catch (e) {
           entityLayer.clearSupplementalStairs();
           if(people&&!(people instanceof WorldLightPeople))people.setSupplementalStairs([]);
+          if (brokenTake === null) brokenSince = now;
           if (brokenTake !== take.id) { brokenTake = take.id; console.warn('live view: a recorded moment could not be drawn', e); }
+          if (initialGate && openingGivesUp(!!past.current, initialSnapshot && !!shown.current.take, now - brokenSince)) { goLive(); sayLinkNote(LINK_NOTES.noHistory); }
         }
       }
 
@@ -1766,6 +1770,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       hasEntity: id => !!shown.current.entities[id],
       select: (soulId, entityId) => { context.current.onSelect(soulId); context.current.setThing(entityId); },
       seek: (tick, now) => playbackCommands.current?.seek(tick, now) ?? Promise.resolve(),
+      streamNow: () => serverNow(context.current.sim),
       live: () => playbackCommands.current?.live(),
       setPlaying: playing => playbackCommands.current?.setPlaying(playing) ?? false,
     }));
