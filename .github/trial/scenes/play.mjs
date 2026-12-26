@@ -409,16 +409,17 @@ function glbBoat() {
   return Buffer.concat([head, j, mid, bin]);
 }
 async function own() {
-  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), { readFileSync } = await import('node:fs'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
+  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), { readFileSync } = await import('node:fs'), { createHash } = await import('node:crypto'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
   await viewer.until(() => node(NAME), 60_000); const old = node(NAME), berth = old.pos.map((x) => x / 1e6), yaw = 0; say('the berth', { berth, rot: old.rot });
   const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir }); let ground = null;
   for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
-  const lib = JSON.parse(readFileSync('content/kinds/vehicles/rowing_boat.json', 'utf8')), strip = (kind, extra) => { const e = { ...structuredClone(lib), kind, ...extra }; delete e.sounds; return e; };
+  const lib = JSON.parse(readFileSync('content/kinds/vehicles/rowing_boat.json', 'utf8')), strip = (kind, extra) => { const e = { ...structuredClone(lib), kind, ...extra }; for (const k of ['sounds', 'vehicle']) delete e[k]; delete e.forms.steer; delete e.howtos; return e; };
   const skiff = strip('mine:skiff', { looks: { shape: lib.looks.shape } }), box = (at, size, tint) => ({ kind: 'box', at, size, tint });
-  const parts = strip('mine:tub', { geometry: { bounds_mm: [1400, 560, 3000], parts: [box([0, 40, 0], [1300, 80, 2900], 'wood'), box([-660, 280, 0], [80, 560, 3000], 'red'), box([660, 280, 0], [80, 560, 3000], 'red'), box([0, 280, -1460], [1300, 560, 80], 'red'), box([0, 280, 1460], [1300, 560, 80], 'red'), box([0, 370, 100], [1240, 40, 300], 'wood')], palette: { wood: '#b98a55', red: '#a83a2c' } } }); delete parts.looks;
+  const parts = strip('mine:tub', { geometry: { bounds_mm: [1400, 560, 3000], parts: [box([0, 40, 0], [1300, 80, 2900], 'wood'), box([-660, 280, 0], [80, 560, 3000], 'red'), box([660, 280, 0], [80, 560, 3000], 'red'), box([0, 280, -1460], [1300, 560, 80], 'red'), box([0, 280, 1460], [1300, 560, 80], 'red'), box([0, 370, 100], [1240, 40, 300], 'wood')], palette: { wood: '#b98a55', red: '#a83a2c' } }, looks: { shape: { tags: ['boat'] } } });
   for (const e of [skiff, parts]) { const f = join(dir, `${e.kind.slice(5)}.json`); writeFileSync(f, JSON.stringify(e)); say(`defined ${e.kind}`, { answer: brief(await god('define', f)) }); }
-  const model = join(dir, 'hull.glb'); writeFileSync(model, glbBoat()); say('own model', { answer: brief(await god('adopt', model, '--name', 'mine:hull', '--like', 'eden:rowing_boat')) });
-  say('the old one goes', { answer: brief(await god('batch', JSON.stringify([{ op: 'remove', id: clientKey(old.id) }]))) });
+  const model = join(dir, 'hull.glb'); writeFileSync(model, glbBoat()); const up = await god('adopt', model, '--name', 'mine:hull_plain', '--like', 'eden:rowing_boat'); say('own model', { answer: brief(up), keys: Object.keys(up ?? {}) });
+  const sha = createHash('sha256').update(readFileSync(model)).digest('hex'), rec = { ...structuredClone(up.record ?? skiff), kind: 'mine:hull', looks: { model: `upload:1220${sha}`, shape: { tags: ['boat'] } } }, hf = join(dir, 'hull.json'); writeFileSync(hf, JSON.stringify(rec)); say('defined mine:hull', { answer: brief(await god('define', hf)), looks: up.record?.looks ?? null });
+  say('the old one goes', { answer: brief(await god('batch', JSON.stringify([{ op: 'remove', node: clientKey(old.id) }]))) });
   const Y = berth[1], WHERE = { moored: ['mine:skiff', [berth[0], Y, berth[2]]], parts: ['mine:tub', [-140, Y, -10]], model1: ['mine:hull', [-146, Y, -10]], model2: ['mine:hull', [-146, Y, -15]], punt: ['eden:rowing_punt', [-140, Y, -16]], dryShape: ['mine:skiff', [14, 0, 60]], dryModel: ['mine:hull', [18, 0, 60]] };
   let n = 0; for (const [k, [kind, at]] of Object.entries(WHERE)) say(`placed ${k}`, { answer: brief(await god('batch', JSON.stringify([{ op: 'place', name: ++n, kind, in: ground, at, yaw }]))) });
   await god.quit(); await sleep(4000);
@@ -445,11 +446,11 @@ async function own() {
   let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt'); say('Sol gets in', { answer: brief(on) }); await sleep(1500); mark('sits'); await sleep(7000); await still(a.p, '3-moored-rider'); mark('sat');
   await go(a.p, { eye: [-134.5, Y + 2.2, -5.5], at: [-142, Y, -13] }); await sleep(4000); await still(a.p, '4-open-water'); await go(a.p, { eye: [-143.2, Y + 1.5, -7.6], at: [-146, Y + 0.1, -10.5] }); await sleep(1500); await still(a.p, '5-own-model'); await go(a.p, { eye: [-137.2, Y + 1.5, -7.6], at: [-140, Y + 0.1, -10.5] }); await sleep(1500); await still(a.p, '6-own-parts'); await go(a.p, { eye: [-136.8, Y + 1.6, -13], at: [-140, Y + 0.1, -16] }); await sleep(1500); await still(a.p, '7-punt');
   await go(a.p, { eye: [20, 1.9, 65], at: [16, 0.3, 60] }); await sleep(4000); await still(a.p, '8-dry-land');
-  await go(a.p, NEAR); mark('rows'); say('Sol rows', { answer: brief(await sol.cli('act', `carrier:steer:${b}`, 'x=-136', 'z=6')) }); await sleep(3000); await still(a.p, '9-rowed'); await sleep(9000); mark('end');
+  mark('rows'); mark('end');
   const got = await a.p.evaluate(() => { const r = window.__own; r.stop = true; return r; }); writeFileSync(join(OUT, 'own-rows.json'), JSON.stringify({ marks, ...got }));
   const m = (l) => l.length ? [Math.min(...l), l.reduce((p, q) => p + q, 0) / l.length, Math.max(...l)].map((x) => +x.toFixed(3)) : null, before = got.rows.filter((r) => r.at > marks.empty && r.at < marks.rows);
   for (const name of Object.keys(ids)) { const l = before.map((r) => r.boats[name]).filter(Boolean); say(`how ${name} lies`, { ...got.defs[name], pictures: l.length, lid: l.at(-1)?.lid, lowestFromWater: m(l.filter((x) => x.low !== null && x.water !== null).map((x) => x.low - x.water)), y: m(l.map((x) => x.y)), roll: m(l.map((x) => x.roll)), offPlace: m(l.map((x) => x.off)) }); }
-  for (const [k, from, to] of [['moored', marks.sits, marks.rows], ['rowed', marks.rows + 1500, marks.end]]) { const l = got.rows.filter((r) => r.at > from && r.at < to && r.rider); say(`the rider in the boat's own frame, ${k}`, { seated: l.filter((r) => r.seated).length, of: l.length, x: m(l.map((r) => r.rider[0])), y: m(l.map((r) => r.rider[1])), z: m(l.map((r) => r.rider[2])) }); }
+  for (const [k, from, to] of [['moored', marks.sits, marks.rows]]) { const l = got.rows.filter((r) => r.at > from && r.at < to && r.rider); say(`the rider in the boat's own frame, ${k}`, { seated: l.filter((r) => r.seated).length, of: l.length, x: m(l.map((r) => r.rider[0])), y: m(l.map((r) => r.rider[1])), z: m(l.map((r) => r.rider[2])) }); }
   await a.close(); await end();
   await film('own-boards', marks.boards - 1000, marks.sits + 3000, { fixed: { position: NEAR.eye, target: NEAR.at, fov: 50 } }, 24);
   await film('own-open-water', marks.sat, marks.sat + 4000, { fixed: { position: [-134.5, Y + 2.2, -5.5], target: [-142, Y, -13], fov: 50 } }, 12);
