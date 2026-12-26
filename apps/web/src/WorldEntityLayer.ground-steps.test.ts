@@ -17,11 +17,11 @@ type Inner = { model: WorldModel; seq: number; far: FarGround | null; sectors: M
 const M = 1000, ROUGH = ['1,0', '2,0'], FIVE = ['0,0', '1,0', '2,0', '3,0', '4,0'];
 
 /** 3 km of flat sheets; two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
-async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]]) {
+async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [700, 40], [700, 200], [300, 200]], more: number[][][] = []) {
   (globalThis as { location?: unknown }).location = new URL('http://offline.invalid/w/fixture');
   const { WorldEntityLayer, loadFarGround } = await import('./WorldEntityLayer.ts'); await loadFarGround();
   const model = new WorldModel({ constants: { ground: 'land', extent: 3000 }, seed: 'steps' }); model.library = coreLibrary();
-  const r = applyBatch(model, { ops: [{ op: 'place', def: kind, name: 'field', shape: { area } }] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result));
+  const r = applyBatch(model, { ops: [{ op: 'place', def: kind, name: 'field', shape: { area } }, ...more.map((a, i) => ({ op: 'place', def: kind, name: `more${i}`, shape: { area: a } }))] } as never, 'god', 0) as { result: { accepted: boolean } }; assert.equal(r.result.accepted, true, JSON.stringify(r.result));
   const layer = new WorldEntityLayer((p) => p), self = layer as unknown as Inner; self.model = model; layer.active = true; self.seq = 1; layer.streamFrom(new THREE.Vector3(512, 10, 120));
   const sheets = [[-1, -1], [0, -1], [-1, 0], [0, 0]].map(([x, z]): Sheet & { changed: [number, number][] } => {
     const n = 65 * 65, heights = new Int32Array(n), squares = []; for (let j = 0; j < 65; j++) for (let i = 0; i < 65; i++) if (Math.abs(x * 2048 + i * 32) > 1536 || Math.abs(z * 2048 + j * 32) > 1536) heights[j * 65 + i] = NO_GROUND;
@@ -31,7 +31,7 @@ async function world(kind = 'core/lawn@1', rough = ROUGH, area = [[300, 40], [70
   let asked: [number, number][] = []; const groundOf = () => { const g = new SheetGround(); g.ask = (l) => { asked = l; }; g.receive({ t: 'sheets', ground: 'g', sheets, gone: [] }); return g; };
   let ground = groundOf(); const give = (x: number, z: number, mm = 0) => ground.receive({ t: 'square', ground: 'g', x, z, hash: 'h', tiles: Array.from({ length: 16 }, (_, k) => [x * 4 + k % 4, z * 4 + (k >> 2), new Uint8Array(new Int32Array(65 * 65).fill(mm).buffer), new Uint8Array(0)] as Tile) });
   fixTerrain(model.terrain, ground); self.landFrom(ground); self.dropFar(); self.rebuildTerrain();
-  const e = model.get('field')!; self.draw(e, false);
+  const e = model.get('field')!; for (const x of model.entities.values()) self.draw(x, false);
   let now = 1000; const frame = (x = 512) => { now += 16; layer.streamFrom(new THREE.Vector3(x, 10, 120)); layer.update(0.016, now); };
   /** A new connection: another ground object, with the same squares to come. */
   const again = () => { ground = groundOf(); self.groundOver(ground, [...model.ground().extent]); };
@@ -115,4 +115,12 @@ test('along a thing over many squares the waiting does not add up: the first is 
     const n = FIVE.filter((k) => self.sectors.has(k)).length; if (n > seen) { if (!seen) assert.ok(now - made < 2500, `${now - made} ms`); seen = n; come.push(now); }
   } });
   assert.equal(seen, 5); assert.ok(come.length > 1, 'the time was over before all were made'); assert.equal(waits, 1, 'one wait for all'); layer.dispose();
+});
+
+test('when the wait is over, what lies only on the square still under way stays on the ground that is seen there', async () => {
+  const more = Array.from({ length: 30 }, (_, k) => [[540 + k, 20], [740, 20], [740, 235], [540 + k, 235]]), { layer, self, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, more);
+  const only = more.map((_, i) => self.model.get(`more${i}`)!), top = (e: Entity) => { let y = -Infinity; self.drawn.get(e.id)!.obj.traverse((o) => { const at = (o as THREE.Mesh).geometry?.attributes?.position; if (at) for (let i = 0; i < at.count; i += 50) y = Math.max(y, at.getY(i)); }); return y; };
+  frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0);
+  let apart = 0; await slowly(1, () => { for (let n = 0; n < 9000 && !both(self); n++) { frame(); if (self.sectors.has('1,0') && !self.sectors.has('2,0')) { apart++; const high = only.filter((e) => top(e) > 1).length; assert.equal(high, 0, `frame ${n}: ${high} fields stand 2 m over the ground seen there`); } } });
+  assert.ok(apart > 0, 'the time was over before the second was made'); assert.ok(both(self)); for (const e of only) assert.ok(top(e) > 1.5, 'it lies on the real ground at the end'); assert.equal(self.ahead.size, 0); layer.dispose();
 });

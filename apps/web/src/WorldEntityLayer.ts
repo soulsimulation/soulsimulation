@@ -320,7 +320,12 @@ export class WorldEntityLayer {
   }
   /** Real squares that wait for the one beside them (`alsoUnder`). */
   private readonly groundMade = new Map<string, THREE.Mesh>(); private madeSince = 0;
-  private showMade() { for (const [key, mesh] of this.groundMade) { this.placeSector(key, mesh); this.streamStats.sectors++; } this.groundMade.clear(); if (this.ahead.size) { this.settle(null); this.dropAhead(); } }
+  private showMade() {
+    const shown = new Set(this.groundMade.keys()); for (const [key, mesh] of this.groundMade) { this.placeSector(key, mesh); this.streamStats.sectors++; } this.groundMade.clear();
+    // what lies only on the square still under way waits for it
+    const later = [...this.ahead].filter(([, p]) => !this.squaresUnder(p.e, p.builder)?.some((k) => shown.has(k))); for (const [id] of later) this.ahead.delete(id);
+    if (this.ahead.size) { this.settle(null); this.dropAhead(); } for (const [id, p] of later) this.ahead.set(id, p);
+  }
   private dropMade(key: string) { const mesh = this.groundMade.get(key); if (mesh) { disposeSector(mesh); this.groundMade.delete(key); } }
   /** The nearest square whose tiles are here, not made yet, on which something lies that was laid for the squares made. */
   private alsoUnder(wanted: string[]): string | undefined {
