@@ -397,6 +397,22 @@ async function trips() {
     }
     save();
   }
+  // the stream stands still for HOLD seconds as a page sees it: no new part, the pointer as it was; then everything at once
+  for (const hold of (process.env.HOLD ?? '').split(',').filter(Boolean).map(Number)) {
+    const ctx = a.p.context(), views = /\/views\/.*everyone\//; let stale = null, from = null, kept = 0; const was = await a.p.evaluate(() => performance.timeOrigin);
+    const said = async () => a.p.evaluate(() => (document.body.innerText.match(/[^\n]*(not available right now|Catching up|out of step|waiting for the world)[^\n]*/g) ?? []).join(' | '));
+    await ctx.route(views, async (route) => {
+      const url = route.request().url(), file = url.split('?')[0].split('/everyone/')[1] ?? '', no = () => { kept++; return route.fulfill({ status: 404, body: '', headers: stale ? { 'x-souls-pointer': stale.toString('base64') } : {} }); };
+      if (file === 'pointer' || /\/pointer$/.test(file)) { if (!stale) { const q = await route.fetch(); stale = await q.body(); return route.fulfill({ response: q, body: stale }); } return route.fulfill({ status: 200, body: stale }); }
+      const m = /g\/[^/]+\/(?:\d+-)?(\d+)(?:\.\w+)?$/.exec(file); if (!m) return route.continue(); if (from === null) from = Number(m[1]); return Number(m[1]) >= from ? no() : route.continue();
+    });
+    mark('held' + hold); const t = Date.now(), log = []; const goes = (async () => { await sol.cli('act', `ride:${b}`, '--wait'); await sleep(3000); await sol.cli('act', 'walk:-125.5,24.3', '--wait'); })().catch(() => {});
+    let shot = 0; while (Date.now() - t < hold * 1000) { await sleep(1000); log.push([Date.now() - t, await said()]); if (!shot && Date.now() - t > hold * 700) { shot = 1; await still(a.p, `held-${hold}`); } }
+    await ctx.unroute(views); mark('freed' + hold); await goes; const f = Date.now(); let w = null, right = null;
+    for (let k = 0; k < 120; k++) { await sleep(500); log.push([Date.now() - t, await said()]); w = await wrong(); if (w !== null && w <= 0.5 && right === null) right = Date.now() - marks.at(-1)[1]; if (right !== null && k > 20) break; }
+    await still(a.p, `freed-${hold}`); const words = []; for (const [at, x] of log) if (x !== words.at(-1)?.[1]) words.push([at, x]);
+    say('held', { hold, kept, from, rightAfterMs: right, pageOffBy: w, sameDocument: was === await a.p.evaluate(() => performance.timeOrigin), words }); save();
+  }
   walking = false; await take(a); mark('end'); save();
   // when each part of the stream was written, and what the world said meanwhile
   const at = join(dir, 'world/world/world/views'), parts = readdirSync(at, { recursive: true }).filter((f) => /everyone.*\/\d+$/.test(f)).map((f) => [Number(f.split('/').pop()), +(statSync(join(at, f)).mtimeMs / 1000).toFixed(3)]).sort((x, y) => x[1] - y[1]);
