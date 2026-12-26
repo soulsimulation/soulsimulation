@@ -330,7 +330,7 @@ test('#10941: a line reaches whom the world says it reaches: those near on the s
 
 test('#10941: one in a seat hears from that seat, not from the middle of the row', () => {
   // worldd/src/views/interest.rs `on_floor`: a seated body's record is at 0 in its thing's frame, and the thing says where its seats are
-  const f = new WorldFacts(), turned = [Math.round(Math.SQRT1_2 * 2 ** 30), 0, Math.round(Math.SQRT1_2 * 2 ** 30), 0]; // a quarter turn: the row lies along z
+  const f = new WorldFacts(), turned: [number, number, number, number] = [Math.round(Math.SQRT1_2 * 2 ** 30), 0, Math.round(Math.SQRT1_2 * 2 ** 30), 0]; // a quarter turn: the row lies along z
   const sits = (id: string, slot: number) => node(id, 'souls:body@1', 'row', { soul: `soul-${id}`, slot, pos: [0, 0, 0] });
   f.snapshot({ removed: [], nodes: [node('ground', 'eden:ground@1', null), node('row', 'core/bench@1', 'ground', { pos: [20e6, 0, 0], rot: turned, slots: [[1, -6000, 450, 0, 0, 1], [2, 6000, 450, 0, 0, 1], [3, 2000, 450, 0, 0, 1]] }),
     sits('l', 1), sits('r', 2), sits('m', 3), node('s', 'souls:body@1', 'ground', { soul: 'soul-s', pos: [20e6, 0, 9e6] })] });
