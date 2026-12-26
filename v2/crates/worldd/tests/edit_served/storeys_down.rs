@@ -634,3 +634,17 @@ fn i9142_a_long_chest_comes_down_from_over_a_stage() {
 fn i9142_a_long_chest_comes_down_when_all_who_join_are_on_the_stage() {
     chest_comes_down("9142-down-all-up", Some("block"));
 }
+
+/// TRIAL only: the first 29 places of the plan.
+#[test]
+#[ignore = "a trial of one stage of the way down"]
+fn i9142_trial_from_29() {
+    row_comes_down("t29", 29, false);
+}
+
+/// TRIAL only: the first 39 places of the plan.
+#[test]
+#[ignore = "a trial of one stage of the way down"]
+fn i9142_trial_from_39() {
+    row_comes_down("t39", 39, false);
+}
