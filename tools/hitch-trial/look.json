@@ -1,0 +1,229 @@
+{
+ "template": "worlds/templates/mars-bombay-beach.json",
+ "minutes": 30,
+ "walkS": 5,
+ "souls": [
+  {
+   "name": "Anna",
+   "to": "14,-110"
+  },
+  {
+   "name": "Ben",
+   "to": "-22,-180"
+  },
+  {
+   "name": "Cleo",
+   "to": "-237,-185"
+  },
+  {
+   "name": "Dov",
+   "to": "-100,10"
+  },
+  {
+   "name": "Eli"
+  },
+  {
+   "name": "Fay"
+  },
+  {
+   "name": "Gus"
+  },
+  {
+   "name": "Hana"
+  },
+  {
+   "name": "Ivo"
+  },
+  {
+   "name": "Juno"
+  },
+  {
+   "name": "Kit"
+  },
+  {
+   "name": "Lou"
+  }
+ ],
+ "runs": [
+  {
+   "name": "look-desktop",
+   "context": "ld",
+   "seconds": 125,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "look": [
+    [
+     -1408,
+     1408,
+     "slope-roads"
+    ],
+    [
+     -22,
+     -180,
+     "souls"
+    ],
+    [
+     -1152,
+     1408,
+     "slope-soft"
+    ],
+    [
+     -640,
+     1664,
+     "shore"
+    ],
+    [
+     -237,
+     -185,
+     "souls-west"
+    ],
+    [
+     -1664,
+     1408,
+     "slope-five-roads"
+    ]
+   ],
+   "lookMs": 5000,
+   "every": 15,
+   "from": 32
+  },
+  {
+   "name": "look-phone",
+   "phone": true,
+   "cpu": 4,
+   "mbps": 20,
+   "latency": 120,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "seconds": 170,
+   "look": [
+    [
+     -1408,
+     1408,
+     "slope-roads"
+    ],
+    [
+     -22,
+     -180,
+     "souls"
+    ],
+    [
+     -1152,
+     1408,
+     "slope-soft"
+    ],
+    [
+     -640,
+     1664,
+     "shore"
+    ],
+    [
+     -237,
+     -185,
+     "souls-west"
+    ],
+    [
+     -1664,
+     1408,
+     "slope-five-roads"
+    ]
+   ],
+   "lookMs": 8000,
+   "every": 20,
+   "from": 42
+  },
+  {
+   "name": "jumps-desktop",
+   "context": "jd",
+   "seconds": 150,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "jumps": [
+    [
+     -1408,
+     1408
+    ],
+    [
+     -22,
+     -180
+    ],
+    [
+     -1152,
+     1408
+    ],
+    [
+     -237,
+     -185
+    ],
+    [
+     -640,
+     1664
+    ],
+    [
+     -22,
+     -180
+    ],
+    [
+     -1664,
+     1408
+    ],
+    [
+     -237,
+     -185
+    ]
+   ],
+   "every": 14,
+   "from": 32
+  },
+  {
+   "name": "jumps-phone",
+   "phone": true,
+   "cpu": 4,
+   "mbps": 20,
+   "latency": 120,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "seconds": 170,
+   "jumps": [
+    [
+     -1408,
+     1408
+    ],
+    [
+     -22,
+     -180
+    ],
+    [
+     -1152,
+     1408
+    ],
+    [
+     -237,
+     -185
+    ],
+    [
+     -640,
+     1664
+    ],
+    [
+     -22,
+     -180
+    ],
+    [
+     -1664,
+     1408
+    ],
+    [
+     -237,
+     -185
+    ]
+   ],
+   "every": 15,
+   "from": 42
+  }
+ ]
+}
