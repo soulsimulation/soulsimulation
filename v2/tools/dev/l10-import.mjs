@@ -23,10 +23,11 @@ const all = (w, k) => { const f = join(out, `${k}.json`); rmSync(f, { force: tru
 const places = (w) => { const by = new Map(w.nodes.map((n) => [n.id, n])), path = (n) => (n?.parent ? `${path(by.get(n.parent))}/${plain(n.kind)}@${n.pose?.at ?? ''}` : ''); return w.nodes.map((n) => [plain(n.kind), JSON.stringify([path(n), n.pose?.orientation?.map(Number), n.fields[11], n.fields[16]])]); };
 const looks = (w) => (w.nodes.find((n) => plain(n.kind) === 'eden:ground')?.fields?.[102] ?? []).length, kinds = (w) => w.nodes.filter((n) => plain(n.kind) === 'souls:kind').length;
 const must = (what, a, b) => { const good = JSON.stringify(a) === JSON.stringify(b); if (!good) wrong++; console.log(`${good ? 'ok   ' : 'WRONG'} ${what}: ${JSON.stringify(a)}${good ? '' : `, wanted ${JSON.stringify(b)}`}`); };
+const FIND = ['chair', 'house', 'hill', 'habitat', 'table'], found = (w) => FIND.map((q) => { const a = w.god('find', q); return [q, a.ok, (a.kinds ?? a.matches ?? a.found ?? []).map((k) => k.kind ?? k)]; });
 const bare = join(out, 'bare.souls.json'); if (!existsSync(bare)) { const w = await open('empty'); assert.ok(w.god('export', bare).ok); await w.end(); }
 for (const name of names) try {
   const f = join(out, `${name}.souls.json`), from = await open(name); assert.ok(from.god('export', f).ok); await from.end();
-  const file = JSON.parse(readFileSync(f, 'utf8')), w = await open(bare), before = w.god('describe').nodes.length;
+  const file = JSON.parse(readFileSync(f, 'utf8')), w = await open(bare), before = w.god('describe').nodes.length, finds = found(w);
   console.log(`\n== ${name}: ${file.nodes.length} things in the file, ${kinds(file)} kinds, ${looks(file)} looks`);
   const dry = w.god('import', f, '--dry'); console.log('dry ', JSON.stringify({ ok: dry.ok, code: dry.code, say: dry.say }));
   must('a dry run changes nothing', w.god('describe').nodes.length, before);
@@ -35,10 +36,21 @@ for (const name of names) try {
   const now = all(w, `${name}-now`), have = new Map(); for (const [, p] of places(now)) have.set(p, (have.get(p) ?? 0) + 1);
   const lack = {}; for (const [k, p] of places(file)) { const n = have.get(p) ?? 0; if (n) have.set(p, n - 1); else lack[k] = (lack[k] ?? 0) + 1; }
   must('things of the file not at their very place', lack, {}); must('looks', looks(now), looks(file));
+  must('find answers the same', JSON.stringify(found(w)) === JSON.stringify(finds) && finds.every(([, ok, k]) => ok && k.length > 0), true);
   const again = w.god('import', f), twice = all(w, `${name}-twice`);
   must('a second import', { ok: again.ok, placed: again.placed, things: twice.nodes.length }, { ok: true, placed: 0, things: now.nodes.length });
   if (a.undo_all) { const u = w.god(...a.undo_all.split(' ').slice(1)); must('one undo leaves what stood before', { ok: u.ok, things: w.god('describe').nodes.length }, { ok: true, things: before }); } else must('it names its undo', false, true);
   await w.end();
 } catch (e) { wrong++; console.log(`WRONG ${name}:`, e.stack?.slice(0, 2500)); }
+// A house of the creator's own stands where the village's comes: nothing goes through it, and the answer names what stays away.
+try {
+  const f = join(out, 'pond-village.souls.json'), file = JSON.parse(readFileSync(f, 'utf8')), w = await open(bare);
+  const g = file.nodes.find((n) => plain(n.kind) === 'eden:ground').id, theirs = file.nodes.find((n) => n.parent === g && plain(n.kind) === 'eden:cottage'), [x, , z] = theirs.pose.at.map((v) => Number(v) / 1e6);
+  const mine = w.god('place', 'eden:cottage', '--at', `${x + 1},${z + 1}`); console.log(`\n== a cottage of my own at ${x + 1},${z + 1}, then the pond village:`, JSON.stringify(mine).slice(0, 300)); must('my cottage stands', mine.ok, true);
+  const own = (k) => { const ns = all(w, k).nodes; return ns.filter((n) => plain(n.kind) === 'eden:cottage').map((n) => n.pose.at.map((v) => Number(v) / 1e6).join()).sort(); }, was = own('mine-before'), a = w.god('import', f);
+  console.log(JSON.stringify({ ok: a.ok, code: a.code, detail: a.detail, placed: a.placed, no_room: a.no_room, more_no_room: a.more_no_room, say: a.say }).slice(0, 2500));
+  const now = own('mine-after'); must('my cottage is where it was, and theirs did not come', [now.includes(was[0]), now.includes([x, 0, z].join()), now.length], [true, false, 4]);
+  await w.end();
+} catch (e) { wrong++; console.log('WRONG a house in the way:', e.stack?.slice(0, 2500)); }
 console.log(wrong ? `\n${wrong} wrong` : '\nall as it should be');
 process.exit(wrong ? 1 : 0);

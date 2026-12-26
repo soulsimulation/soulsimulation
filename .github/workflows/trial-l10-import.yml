@@ -13,7 +13,7 @@ env:
 jobs:
   import:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -74,12 +74,22 @@ jobs:
       - run: npm ci --prefix v2/web --no-audit --no-fund
       - name: The camps
         run: |
-          for t in mars-two mars-camp littlemartians-garden; do
+          for t in mars-two mars-camp littlemartians-garden littlemartians-two; do
             mkdir -p "worlds/templates/l10-$t"; echo '[0, 0]' > "worlds/templates/l10-$t/entry.json"
             node v2/tools/import-eden/export/export.ts --template "worlds/templates/$t.json" --out "worlds/templates/l10-$t/facts.json"
           done
       - name: Import, the client with its own kit
-        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/pinned/client" 9200 "$RUNNER_TEMP/out-pinned" l10-mars-two l10-mars-camp l10-littlemartians-garden pond-village
+        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/pinned/client" 9200 "$RUNNER_TEMP/out-pinned" l10-mars-two l10-mars-camp l10-littlemartians-garden l10-littlemartians-two pond-village
       - name: Import, the client with this engine's replica
         if: always()
-        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/own/client" 9400 "$RUNNER_TEMP/out-own" l10-mars-two l10-mars-camp l10-littlemartians-garden pond-village
+        run: node v2/tools/dev/l10-import.mjs "$RUNNER_TEMP/own/client" 9400 "$RUNNER_TEMP/out-own" l10-mars-two l10-mars-camp l10-littlemartians-garden l10-littlemartians-two pond-village
+      - name: Chromium
+        if: always()
+        run: pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium
+      - name: The same place in its own world and imported, seen
+        if: always()
+        timeout-minutes: 40
+        run: node v2/tools/dev/l10-look.mjs "$RUNNER_TEMP/own/client" 9600 "$RUNNER_TEMP/out-own" "$RUNNER_TEMP/look" pond-village l10-mars-camp l10-littlemartians-garden l10-littlemartians-two
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: look, path: '${{ runner.temp }}/look', if-no-files-found: warn, retention-days: 7 }
