@@ -4,7 +4,7 @@
  * Broadcast's idle tour: a never-repeating sequence of eased camera moves built from the authored Explore views
  * (town places and the Regions districts): high flyovers, crane rises and descents, dolly passes, orbits around
  * landmarks, low glides along a view's own sightline and close push-ins. Each move lasts 10–25 s. A move that starts
- * near where the camera is glides in from there; one far away is a deliberate cut. Time of day steers the choice:
+ * near where the camera is glides in from there; one far away (`NEAR`) is a deliberate cut. Time of day steers the choice:
  * night prefers lit town streets and close views, dawn/dusk the skylines and panoramas, day everything.
  * A move is checked once against the drawn scenery before it runs (its path stays clear of walls and the view keeps
  * its target in sight); otherwise a safer move on the same view is used. No per-frame cost beyond a pose. */
@@ -82,6 +82,10 @@ const SKYLINE = /panorama|lookout|hillside|cliff|seaside|harbour|vineyard|observ
 /** #6939: a view shown again within this many seconds (the rundown's repeat window) is filmed from another side, its
  *  move beginning at least `AGAIN_APART` round from where it began before; the turns tried, in order (0: its own eye). */
 const AGAIN_S = 180, AGAIN_APART = Math.PI / 3, TURNS = [0, 1, -1, 2, .5, -.5, 1.5, -1.5].map((q) => q * Math.PI / 2);
+/** A move glides in from where the camera is only if it begins within this many metres of it, and (#11193) within this share of
+ *  the new move's own distance to what it looks at: in a small world the other side of a view is a few metres away, and a glide
+ *  there in 3 s swung past the middle at 10 to 20 m/s. */
+const NEAR = 40, NEAR_SHARE = .65;
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** The bearing from a move's target to its camera where it begins. */
 const startBearing = (m: TourMove) => { const p = m.at(0); return Math.atan2(p.position[2] - p.target[2], p.position[0] - p.target[0]); };
@@ -190,7 +194,7 @@ export class WorldTour {
       this.recentTypes = [...this.recentTypes, this.move.type].slice(-4);
       // Continuous when the next move begins near the camera; a deliberate cut otherwise.
       const begin = this.move.at(0);
-      this.from = previous && dist(previous.position, begin.position) < 40 && dist(previous.target, begin.target) < 60 ? previous : null;
+      this.from = previous && dist(previous.position, begin.position) < Math.min(NEAR, dist(begin.position, begin.target) * NEAR_SHARE) && dist(previous.target, begin.target) < 60 ? previous : null;
       cut = !this.from; this.run = cut ? 0 : this.run + 1;
     }
     const k = (now - this.start) / this.move.seconds;
