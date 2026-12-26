@@ -110,6 +110,11 @@ test('thirteen Souls: right, a minute, left comes back, 25 times of 25, unless t
   }
   if (process.env.TOLD) console.log({ back, over, gone });
 });
+test('a scene that had ended is chosen, then the one stayed on ends: told is the end of this one, not the other\'s name', () => {
+  const l = line(['a', 'b', 'c']); l.c.go('b'); l.live.ids = ['a', 'b']; l.hear(); l.c.go('c'); assert.equal(l.c.read().gone, 'scene c');
+  l.live.ids = ['a']; l.hear(); assert.ok(l.c.read().ended !== null); assert.equal(l.c.read().gone, null); assert.equal(l.c.read().on?.name, 'scene b');
+  l.c.go('c'); assert.equal(l.c.read().gone, 'scene c', 'chosen again: told again'); l.hear(); assert.equal(l.c.read().gone, 'scene c');
+});
 test('ten minutes on one scene: its number changes only when one before it has gone', () => {
   const w = town(13, 11); w.play(60); w.c.step(1); let before = w.c.read(), odd = 0;
   w.play(600, () => { const s = w.c.read(); if (!s.on) { w.c.step(1); before = w.c.read(); return; }

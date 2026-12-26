@@ -66,8 +66,8 @@ export function SceneLine({ phone }: { phone: boolean }) {
   // the lit scene is in sight
   useLayoutEffect(() => { if (open) list.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' }); }, [open, s.lit]);
 
-  const ended = s.ended !== null, tell = `${s.presses}|${ended}|${s.nobody}`;
-  useEffect(() => { if (!s.presses && !s.nobody) return; const id = setTimeout(() => setTold(sceneMessage(channels.read())), TOLD_MS); return () => clearTimeout(id); }, [tell]); // eslint-disable-line react-hooks/exhaustive-deps -- once a press, once an end: not at each second of the count
+  const ended = s.ended !== null, tell = `${s.presses}|${ended}|${s.nobody}|${!!s.on}`;
+  useEffect(() => { if (!s.presses && !s.nobody) return; const id = setTimeout(() => setTold(sceneMessage(channels.read())), TOLD_MS); return () => clearTimeout(id); }, [tell]); // eslint-disable-line react-hooks/exhaustive-deps -- once a press, once an end, once back to automatic: not at each second of the count
   const none = s.nobody || !!s.gone, [word, setWord] = useState(false);
   useEffect(() => { if (!none) { setWord(false); return; } setWord(true); const id = setTimeout(() => setWord(false), SHOWN_MS); return () => clearTimeout(id); }, [none, s.presses]);
 
