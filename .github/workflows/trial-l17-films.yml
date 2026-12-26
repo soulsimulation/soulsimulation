@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: look2, ref: 41a22226c67068b05aa6d2f8e06c3f617929571b, worlds: 'hello-hamlet:mends:12' }
+          - { name: look2, ref: 55043b3a888971906f9ba1ddb2bc41a6cc1b8c43, worlds: 'hello-hamlet:mends:12' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -25,6 +25,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - run: brew install --quiet caddy ffmpeg > /dev/null; pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet
+      - name: tests
+        if: always()
+        run: |
+          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/god-ui/*.test.ts* apps/web/src/browser-storage.test.tsx apps/web/src/WorldPreviewGhost.test.ts apps/web/src/v2-engine/creator-kinds.test.ts > tests.txt 2>&1 || echo "::warning::tests failed"; grep -E "^(✖|ℹ (tests|pass|fail))" tests.txt || tail -40 tests.txt
       - name: engine
         run: node v2/tools/dev/engine-build.mjs --env | tee -a "$GITHUB_ENV"
       - name: page

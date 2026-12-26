@@ -80,9 +80,10 @@ export async function mends(c) {
     await page.mouse.move(...p); await page.mouse.down(); await glide(q, 600); say_('while dragging', await line()); await page.mouse.up(); await sleep(1800); say_('refused', await line()); await shot(page, join(out, 'mends-1-refused.png'));
   });
   await part('undo', async () => {
-    // the edit log's Undo of an edit that something later stands in the way of
-    await openGod(); await sleep(800); const n = await page.locator('[data-undo-edit]').count(); say_('edits to undo', n);
-    const said = []; for (let i = 0; i < Math.min(n, 4); i++) { const b = page.locator('[data-undo-edit]').nth(i); if (!await b.isVisible().catch(() => false)) continue; await b.click(); await sleep(1800); said.push(await page.evaluate(() => { const e = document.querySelector('[data-edit-log-note]'); return e ? { text: e.textContent, name: e.dataset.refused ?? null } : null; })); } say_('undo says', said); await shot(page, join(out, 'mends-2-undo.png')); await page.keyboard.press('Escape'); await sleep(500);
+    // the panel's own Undo and Redo, refused: nothing to redo, then undone until nothing is left
+    const says = () => page.evaluate(() => [...document.querySelectorAll('[data-god-modal] [role="status"], [data-god-modal] .gm-note, [data-god-modal] .gm-error')].map((e) => e.textContent.trim()).filter(Boolean).slice(0, 6));
+    await openGod(); await sleep(1500); await page.locator('[data-redo]').first().click(); await sleep(2500); say_('redo refused', await says()); await shot(page, join(out, 'mends-2-redo.png'));
+    const seen = []; for (let i = 0; i < 12; i++) { const b = page.locator('[data-undo]').first(); if (!await b.isEnabled().catch(() => false)) break; await b.click(); await sleep(1500); seen.push((await says()).join(' | ').slice(0, 200)); if (/is left to undo|Refused|did not take/.test(seen.at(-1))) break; } say_('undo until refused', seen); await shot(page, join(out, 'mends-2-undo.png')); await page.keyboard.press('Escape'); await sleep(500);
   });
   await part('own size', async () => {
     await god('select', '--kind', 'eden:bench', '--area', [x - 10, z - 10, x + 10, z + 10].join(','), '--remove');
