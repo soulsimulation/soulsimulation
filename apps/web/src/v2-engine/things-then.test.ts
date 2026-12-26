@@ -221,3 +221,10 @@ test('jumps left early keep no more pictures than a look back does', () => {
   for (let k = 1; k <= 20; k++) { const w = at(k); for (let f = 0; f < 60; f++) { past.at(1, h, w, {}, {}, clock); ms += 10; } }
   assert.ok(peak <= N + 10, `at most the moment being made: ${peak}`); past.at(null, h, null, {}, {}, clock); assert.equal(live, 0, 'back in the present: none');
 });
+
+test('a thing of a creator’s own kind that had a size of its own is, in the past, as its definition makes it and that much larger', () => {
+  const kind = 'mine:lantern@1220ab', entry = bytes({ format: 'souls-entry/1', kind: 'mine:lantern', geometry: { bounds_mm: [600, 1500, 600], parts: [{ kind: 'cyl', at: [0, 750, 0], r: 300, h: 1500, tint: 'stone' }], palette: { stone: '#27ae60' } } });
+  const then = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }), node('l', kind, [3, 0, 0], { origin: 'e_abcd1234', scale: 1_500_000 })), now = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }));
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), p = picturesOf(new Set(['l']), then, now, model as never).get('e_abcd1234')!;
+  assert.match(p.e.def, /^v2-mine-lantern-/); assert.ok(p.defs.some((d) => d.ref === p.e.def)); assert.equal(p.e.s, 1.5);
+});

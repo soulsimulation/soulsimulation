@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useSyncExternalStore,type CSSProperties,type RefObject} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore,type CSSProperties,type RefObject} from 'react';
 import type {WorldViewerState} from './WorldViewer.ts';
 import type {DialogueThread} from './dialogue-threads.ts';
 import {participants} from './dialogue-threads.ts';
@@ -6,7 +6,7 @@ import {coloursFor,soulColours} from './soul-colours.ts';
 import {session,watchSession} from './auth-session.ts';
 import {playSpeed} from './v2-engine/history.ts';
 import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech} from './dialogue-speaking.ts';
-import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
+import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,noRoomOver,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from './v2-engine/tick.ts';
 import './Subtitles.css';
 
@@ -23,13 +23,30 @@ export function ConversationChoice(){
 
 /** Whom the camera follows, or flies to. */
 const followedIn=(state:WorldViewerState|null)=>state?.flyingTo??(state?.cameraMode==='follow'?state.selection.soulId:null);
-/** How speech is shown now, and whose places in the picture the subtitles need. */
-export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean):{look:SpeechLook;wanted:readonly string[]}{
- const choice=useSyncExternalStore(onConversationChoice,conversationChoice,()=>'automatic' as const),look=speechLook(choice,state);
+/** How far God Mode's Build bar reaches up from the picture's bottom edge, px; 0 while it is closed (#11103). The browser tells when
+ *  the bar comes, goes or changes its height, also while the world is paused: nothing asks in between. */
+export function useBuildBar(root:RefObject<HTMLDivElement|null>):number{
+ const [up,setUp]=useState(0),watched=useRef<{home:Element|null;stop:()=>void}>({home:null,stop:()=>{}});
+ useEffect(()=>{
+  const frame=root.current,home=frame?.querySelector('.world-viewer')??null;if(!frame||watched.current.home===home)return;
+  watched.current.stop();let bar:Element|null=null;
+  const measure=()=>setUp(bar?.isConnected?Math.max(0,Math.ceil(frame.getBoundingClientRect().bottom-bar.getBoundingClientRect().top)):0);
+  const size=new ResizeObserver(measure),look=()=>{const now=home?.querySelector(':scope>[data-build-bar]')??null;if(now===bar)return;size.disconnect();bar=now;if(bar)size.observe(bar);measure();};
+  const come=new MutationObserver(look);if(home)come.observe(home,{childList:true});look();
+  watched.current={home,stop:()=>{come.disconnect();size.disconnect();}};
+ });
+ useEffect(()=>()=>{watched.current.stop();watched.current={home:null,stop:()=>{}};},[]);
+ return up;
+}
+/** How speech is shown now, and whose places in the picture the subtitles need. `noRoom`: subtitles have no place, bubbles do. */
+export function useSpeechLook(state:WorldViewerState|null,threads:readonly DialogueThread[],held:boolean,noRoom:boolean):{look:SpeechLook;wanted:readonly string[]}{
+ const choice=useSyncExternalStore(onConversationChoice,conversationChoice,()=>'automatic' as const),wish=speechLook(choice,state),look=noRoom&&wish==='subtitles'?'bubbles':wish;
  const talk=look==='subtitles'&&held?speakersLately(threads,state!.shownTick!*TICK_MS,TICK_MS,state!.presentation==='history').slice(0,24):NOBODY,lead=followedIn(state)??state?.broadcastSoulId;
  // the Soul the camera is on may only listen: what is said near it is said to it
  return {look,wanted:talk.length&&lead&&!talk.includes(lead)?[...talk,lead]:talk};
 }
+
+export const noRoomIn=(frame:HTMLElement|null,build:number)=>!!frame&&noRoomOver(build,frame.clientWidth,frame.clientHeight);
 
 /** How a line is cut on a screen `wide` pixels wide: a part takes one row of text on a wide screen, two on a narrower one, its speaker's
  *  name included. Measured in the very letters it is drawn with (Subtitles.css). */
@@ -55,7 +72,7 @@ export function useScreen(scope:string,threads:()=>Iterable<DialogueThread>):Scr
 }
 
 /** Subtitles at the bottom of the picture: one conversation, at most two speakers, each with its name in its own colour. */
-export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook}){
+export function Subtitles({root,screen:s,state,threads,held,look,build}:{root:RefObject<HTMLDivElement|null>;screen:Screen;state:WorldViewerState|null;threads:readonly DialogueThread[];held:boolean;look:SpeechLook;/** The Build bar's reach (useBuildBar). */build:number}){
  const cuts=useRef<{wide:number;cut:ReturnType<typeof cutter>}|null>(null),box=useRef<HTMLDivElement>(null),rows=useRef(new Map<string,{row:number;top:number}>());
  const past=state?.presentation==='history',on=held&&look==='subtitles'&&!(past&&playSpeed()>=TOO_FAST),tick=state?.shownTick??0,now=tick*TICK_MS;
  const {up,places,colours,speakers}=useMemo(()=>{
@@ -75,12 +92,12 @@ export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObjec
  },[on,s,s.viewer,threads,state]);// eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{showSpeech(look,new Map(up.map(u=>[u.soulId,{colour:colours.get(u.soulId)??'#fff',thread:u.thread}])));setOnAir(up.length?{speakers,speaking:up.map(u=>({soulId:u.soulId,from:u.from/TICK_MS,until:u.until/TICK_MS}))}:null);});
  useEffect(()=>()=>{s.of.hide();showSpeech('bubbles');setOnAir(null);},[s]);
- // clear of an open card: beside it on a wide screen, above it on a phone
+ // clear of an open card: beside it on a wide screen, above it on a phone; and above the Build bar on both
  useLayoutEffect(()=>{
   const el=box.current,frame=root.current;if(!el||!frame||!up.length)return;
   const f=frame.getBoundingClientRect(),panel=frame.querySelector<HTMLElement>('.human-panel:not([hidden])')?.getBoundingClientRect(),dock=frame.querySelector<HTMLElement>('.dialogue-dock.contextual')?.getBoundingClientRect();
   const wide=!media('(max-width: 700px)'),set=(k:string,v:number)=>{const t=v>0?`${Math.ceil(v)}px`:'0px';if(el.style.getPropertyValue(k)!==t)el.style.setProperty(k,t);};
-  set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',!wide&&panel?.height?f.bottom-panel.top:0);
+  set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',Math.max(build,!wide&&panel?.height?f.bottom-panel.top:0));
  });
  // a third speaker moves the line that stays up one row: it glides there, and the new one comes in below it at the same pace, never over it
  useLayoutEffect(()=>{

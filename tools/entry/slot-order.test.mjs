@@ -90,7 +90,7 @@ test('an entry written from a short file keeps the listed order: a role\'s new p
 test('the writer still loads where it is carried without the list (the Soul client), and then writes roles in order', async () => {
   const at = mkdtempSync(join(tmpdir(), 'carried-'));
   try {
-    for (const f of ['tools/entry/activity.mjs', 'tools/entry/format.mjs', 'tools/lib/is-main.mjs', 'packages/form-rules/placements.json']) { mkdirSync(dirname(join(at, f)), {recursive: true}); copyFileSync(new URL(`../../${f}`, import.meta.url), join(at, f)); }
+    for (const f of ['tools/entry/activity.mjs', 'tools/entry/format.mjs', 'tools/entry/own-moves.mjs', 'content/own-moves.json', 'tools/lib/is-main.mjs', 'packages/form-rules/placements.json']) { mkdirSync(dirname(join(at, f)), {recursive: true}); copyFileSync(new URL(`../../${f}`, import.meta.url), join(at, f)); }
     const carried = await import(pathToFileURL(join(at, 'tools/entry/activity.mjs')).href);
     const b = JSON.parse(readFileSync(`${ACTIVITIES_DIR}/band.json`, 'utf8'));
     assert.deepEqual(carried.expand(b), expand(b));

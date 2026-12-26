@@ -1,6 +1,6 @@
 {
  "format": "souls-effect-cases/1",
- "about": "eden:open_bus (core/open-bus@1): four seats; it goes from stop to stop by itself.",
+ "about": "eden:open_bus (core/open-bus@1): three seats and the wheel; it goes from stop to stop while somebody sits there.",
  "cases": [
   {
    "name": "bus_two_board",
