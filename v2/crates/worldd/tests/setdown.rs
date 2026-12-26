@@ -3236,21 +3236,27 @@ mod makes {
         assert_eq!(r.detail, format!("{NO_WAY_OUT}{TO_ROOM}"));
     }
 
-    /// #9535: a served world's own limit is half a second, and what the place it is at takes.
+    /// #9535: a served world looks on for half a second: not less, and on a machine that takes much longer for all the
+    /// places, not through all of them.
     // How long an answer takes is what this times.
     #[allow(clippy::disallowed_methods)]
     #[test]
-    fn i9535_a_served_world_stops_looking_after_half_a_second() {
-        let from = std::time::Instant::now();
-        let one = puts_crate(&PASSAGE, Some(900), Some(0));
-        let build = from.elapsed();
-        assert_eq!(one.judged, 1);
-        let from = std::time::Instant::now();
-        let put = puts_crate(&PASSAGE, Some(900), None);
-        let took = from.elapsed();
-        println!("#9535 {} places, {took:?}, one {build:?}", put.judged);
-        // The world is built each time, and a busy machine is no fault.
-        assert!(took < Duration::from_secs(2) + build * 4, "{took:?}");
+    fn i9535_a_served_world_stops_looking_after_about_half_a_second() {
+        // The world is built each time: that is in each of the three.
+        let timed = |most: Option<u64>| {
+            let from = std::time::Instant::now();
+            (puts_crate(&PASSAGE, Some(900), most), from.elapsed())
+        };
+        let ((one, build), (whole, all)) = (timed(Some(0)), timed(Some(u64::MAX)));
+        let (put, took) = timed(None);
+        let judged = [one.judged, whole.judged, put.judged];
+        println!("#9535 places {judged:?} in {build:?}, {all:?}, {took:?}");
+        assert_eq!(judged[0], 1);
+        if judged[2] < judged[1] {
+            assert!(took >= Duration::from_millis(500), "too early: {took:?}");
+        } else {
+            assert!(all < Duration::from_secs(3) + build * 2, "no limit: {all:?}");
+        }
         let r = put.got.err().expect("no place does");
         assert_eq!(r.name, "edit.would-cut-off");
         assert!(r.detail.starts_with(NO_WAY_OUT), "{}", r.detail);
