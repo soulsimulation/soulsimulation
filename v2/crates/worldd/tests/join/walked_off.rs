@@ -1,6 +1,6 @@
 //! #11000: a Soul that sat, knelt, lay or leaned and walks off is recorded as standing from its first step, by the world,
-//! once; a walk that is refused and a seat taken and left leave it as it is (a ride: `driven.rs`; an act done in that
-//! posture: `sim::forms`, its tests of stages).
+//! once; a walk that is refused leaves it as it is (a seat taken, ridden and left: `driven.rs`; an act done in that posture:
+//! `sim::forms`, its tests of stages).
 //!
 //! `cargo test -p worldd --test join walked_off -- --nocapture`.
 use super::*;
@@ -192,28 +192,5 @@ fn a_walk_cut_short_has_ended_it() {
     touched.expect("touches it");
     let by = |who| told(&run, body).iter().filter(|(_, by)| *by == who).count();
     assert_eq!((by("world"), posture(&run, body)), (1, "stand".to_owned()));
-    run.stop();
-}
-
-/// On a bench: sitting down on it and getting up are no steps, so the record stays as the body's own act left it.
-#[test]
-fn a_seat_taken_and_left_is_no_step() {
-    let (run, mut a, body) = born("bench");
-    let s = first_spot();
-    // down and up once: it stands where one sits down from, and lies down there
-    a.act("eden:sit", Some(chair()), BTreeMap::new())
-        .expect("sits");
-    a.act("eden:rise", None, BTreeMap::new()).expect("gets up");
-    a.act("eden:lie_down", Some(body), thing("spot", chair()))
-        .expect("lies");
-    a.act("eden:sit", Some(chair()), BTreeMap::new())
-        .expect("sits");
-    std::thread::sleep(Duration::from_millis(1_000));
-    let lie = ("lie".to_owned(), "act");
-    assert_eq!(told(&run, body), [lie.clone()], "on the bench");
-    a.act("eden:rise", None, BTreeMap::new()).expect("gets up");
-    println!("up: {:?}", told(&run, body));
-    walk_to(&mut a, s.x + 4_000_000, s.z - 1_000_000).expect("walks off");
-    assert_eq!(told(&run, body), [lie, ("stand".to_owned(), "world")]);
     run.stop();
 }

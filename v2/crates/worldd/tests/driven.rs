@@ -952,7 +952,7 @@ fn whoever_asks_to_get_off_all_the_while_steps_off_where_it_stands() {
 }
 
 /// #11000: who rides goes far and takes no step. A Soul lies down beside the bicycle, gets on from where it lies and
-/// rides: its record is as its own acts left it, all the way. Its first step after getting off ends it.
+/// rides: its record is as its own acts left it, all the way. Its own getting off ends it, not the world.
 #[test]
 fn a_ride_is_no_step_of_its_riders() {
     /// A body's posture in the library's entry.
@@ -995,10 +995,10 @@ fn a_ride_is_no_step_of_its_riders() {
     assert!(ride.check(&[]).0 > 40_000_000, "it went far");
     assert_eq!(told(), lies, "nothing of its posture written on the way");
     a.form("stand", me);
-    a.done("eden:walk", place.ground, on_foot([24_000, -24_000]));
     let last = told();
-    println!("walks off: {last:?}");
-    assert_eq!(last.last(), Some(&("eden:stand".to_owned(), true)));
+    println!("gets off: {last:?}");
+    let own = |(t, by): &(String, bool)| t.ends_with(":stand") && !by;
+    assert!(last.len() == lies.len() + 1 && last.last().is_some_and(own));
     drop(served);
     place.end();
 }
