@@ -34,10 +34,11 @@ export class LookSharpness {
   /** Until then: it went down on the first look alone, and the machine may only have been busy with the opening. */
   private hastyUntil = 0;
   private fixed = FIXED; private changedAt = -Infinity;
-  /** The last change: from which size, what a picture took there, and what it has taken since. */
-  private last: { from: number; ms: number; now: number[] } | null = null;
+  /** The last change: from which size, what a picture took there, and what it has taken since. `first`: the first look made it, by its quicker
+   *  pictures, which no whole window can be compared with. `back`: the size to go back to, where that is not `from`. */
+  private last: { from: number; ms: number; now: number[]; first?: boolean; back?: number } | null = null;
   /** Before a step too small to tell what it saved: the next one is judged from there. */
-  private before: { from: number; ms: number } | null = null;
+  private before: { from: number; ms: number; back?: number } | null = null;
   private raisedAt = -Infinity; private noDownUntil = 0; private noUpUntil = 0; private held = HELD_MS; private kept = HELD_MS;
   private readonly most: number; private readonly least: number;
   constructor(most: number, least: number) { this.most = most; this.least = least; }
@@ -54,7 +55,7 @@ export class LookSharpness {
     this.opened ||= now; if (now - this.opened < FIRST_MS) return null;
     this.from ||= now; if (took > 0) this.times.push(took);
     const long = now - this.from;
-    if (!this.looked && long >= LOOK_MS) { this.looked = true; const p = this.times.length < 12 ? null : pace(this.times, true); if (p && p.quick > CLEARLY) { const to = this.down(now, p.ms, ratio); if (to) this.hastyUntil = now + 3 * REST_MS; return to; } }
+    if (!this.looked && long >= LOOK_MS) { this.looked = true; const p = this.times.length < 12 ? null : pace(this.times, true); if (p && p.quick > CLEARLY) { const to = this.down(now, p.ms, ratio); if (to) { this.hastyUntil = now + 3 * REST_MS; this.last!.first = true; } return to; } }
     if (long < WINDOW_MS || this.times.length < 3 && long < REST_MS) return null;
     const p = pace(this.times); this.times = []; this.from = now; if (!p) return null;
     const { ms } = p, { last } = this;
@@ -63,10 +64,12 @@ export class LookSharpness {
     if (now - this.changedAt < REST_MS) { this.good = 0; return null; }
     if (last) {
       this.last = null; const before = last.ms, after = Math.min(...last.now);
+      // what the first look saved nobody can tell: the next step is judged, and if that does not help either it goes back to where it began
+      if (last.first && ratio < last.from && this.slow >= 2) { const to = this.down(now, ms, ratio); if (to) { this.last!.back = last.from; this.hastyUntil = now + 3 * REST_MS; } return to; }
       // fewer pixels did not help: it is not they that take the time. A small step cannot tell, another view hides what it saved
-      const noHelp = ratio < last.from && after > before * 0.95 && ratio >= 1;
-      if (noHelp && this.at(before, last.from, ratio) >= before * 0.87) this.before = this.slow >= 2 ? { from: last.from, ms: before } : null;
-      else if (noHelp) { this.noDownUntil = now + this.kept; this.kept = Math.min(HELD_MOST, this.kept * 2); return this.change(now, last.from, ratio, ms, false); }
+      const noHelp = !last.first && ratio < last.from && after > before * 0.95 && (ratio >= 1 || last.back !== undefined);
+      if (noHelp && this.at(before, last.from, ratio) >= before * 0.87) this.before = this.slow >= 2 ? { from: last.from, ms: before, back: last.back } : null;
+      else if (noHelp) { this.noDownUntil = now + this.kept; this.kept = Math.min(HELD_MOST, this.kept * 2); return this.change(now, last.back ?? last.from, ratio, ms, false); }
       if (ratio > last.from && this.slow >= 2) { this.waitBelow(now); return this.change(now, last.from, ratio, ms, false); }
     }
     if (this.slow >= 2) {
