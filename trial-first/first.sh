@@ -18,14 +18,14 @@ grep -q 'builds   nothing of the engine' plan; right $? "it would build nothing"
 [ ! -e .local ] ; right $? "--plan wrote nothing"
 echo "--- an old caddy"; mkdir "$W/old"; printf '#!/bin/sh\necho "v2.6.2 h1:made-up"\n' > "$W/old/caddy"; chmod +x "$W/old/caddy"
 PATH="$W/old:$PATH" $R --copy pond-village --plan > old 2>&1; grep caddy old; grep -q 'yours is 2.6.2, too old' old; right $? "an old caddy on the path is named in the plan"
-t=$(now); CADDY="$W/old/caddy" $R --copy pond-village > old 2>&1; rc=$?; cat old; [ $rc != 0 ] && ! grep -qE '^ready|fetches|is here' old; right $? "an old caddy named in CADDY stops it before anything, exit $rc, $(( $(now) - t )) s"
+t=$(now); CADDY="$W/old/caddy" $R --copy pond-village > old 2>&1; rc=$?; cat old; [ $rc != 0 ] && grep -q 'it stops here, before anything is fetched or built' old && [ ! -e .local ]; right $? "an old caddy named in CADDY stops it before anything, exit $rc, $(( $(now) - t )) s"
 up() { # <name>
   local log=$1.log t; t=$(now); $R --copy pond-village > "$log" 2>&1 & copy=$!
   until grep -q '^end ' "$log"; do kill -0 $copy 2> /dev/null && [ $(( $(now) - t )) -lt 900 ] || { cat "$log"; return 1; }; sleep 1; done
   took=$(( $(now) - t )); cat "$log"; soul=$(sed -n 's/^soul  \(.*\) look  .*/\1/p' "$log"); }
 echo "--- the two lines"; up first; right $? "a first world is up in ${took:-?} s"
 "$soul" act life:join --wait > /dev/null; t=$(now); "$soul" act bank-bench --wait > walk; "$soul" look > look
-grep -Eo '"bank-bench \([^,]*, [0-2]\.[0-9]+ m\)"' look; right $? "its Soul walked to the bench in $(( $(now) - t )) s"
+grep -Eo '"bank-bench \([^,]*, [0-2]\.[0-9]+ m( [NSEW]+)?\)"' look; right $? "its Soul walked to the bench in $(( $(now) - t )) s"
 folder=$(dirname "$soul"); kill -TERM $copy; wait $copy; sleep 3; [ ! -e "$folder" ]; right $? "stopped: its folder is gone"
 pgrep -fl "$folder" ; [ -z "$(pgrep -f "$folder")" ]; right $? "stopped: no program of it is left"
 say "in the checkout now: $(du -sh .local v2/target 2>/dev/null | tr '\n' ' ')"
