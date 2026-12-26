@@ -119,10 +119,10 @@ function walkers(world, targets) {
 // ------------------------------------------------------------------ the page
 // Before the app loads: frame timestamps, draws and triangles a frame, long tasks, and when a stream part arrives.
 const INIT = `(() => {
-  const P = window.__pageBench = { frames: [], perFrame: [], long: [], parts: [], on: false, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
+  const P = window.__pageBench = { frames: [], perFrame: [], posed: [], long: [], parts: [], on: false, draws: 0, tris: 0, moved: null, plain: [], followed: null, near: null, group: null, looked: 0 };
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) P.long.push([e.startTime, e.duration]); }).observe({ type: 'longtask', buffered: true }); } catch {}
   const first = new Map();
-  const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([P.draws, P.tris]); } P.draws = 0; P.tris = 0;
+  const tick = (t) => { if (P.on) { P.frames.push(t); if (P.draws) P.perFrame.push([P.draws, P.tris]); const s = window.__soulsEntity?.posing; if (s) P.posed.push([s.posed + (s.late ?? 0), s.shown]); } P.draws = 0; P.tris = 0;
     if (P.moved === null) for (const r of window.__soulsEntity?.residents?.() ?? []) { const a = first.get(r.id); if (!a) first.set(r.id, r.p); else if (Math.hypot(r.p[0] - a[0], r.p[2] - a[2]) > 0.25) { P.moved = t; break; } }
     if (t - P.looked > 200) { P.looked = t; stands(performance.now()); }
     requestAnimationFrame(tick); };
@@ -192,17 +192,17 @@ async function arm(browser, url, tier, { shot, profile }) {
     await page.waitForFunction(() => window.__pageBench.moved !== null, null, { timeout: 60_000, polling: 250 }).catch(() => {});
     await sleep(Number(o['warm-sec']) * 1000);
     measuring = true;
-    await page.evaluate(() => { const P = window.__pageBench; P.frames = []; P.perFrame = []; P.parts = []; P.from = performance.now(); P.on = true; });
+    await page.evaluate(() => { const P = window.__pageBench; P.frames = []; P.perFrame = []; P.posed = []; P.parts = []; P.from = performance.now(); P.on = true; });
     await sleep(Number(o['measure-sec']) * 1000);
     const d = await page.evaluate(() => {
       const P = window.__pageBench, to = performance.now(), w = window.__soulsEntity, s = w?.stats?.() ?? {}, all = w?.residents?.() ?? []; P.on = false;
       const cam = w?.camera, V = cam?.position?.constructor, inView = V ? all.filter((r) => { const v = new V(r.p[0], r.p[1] + 1, r.p[2]).project(cam); return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1; }).length : null;
-      return { frames: P.frames, perFrame: P.perFrame, parts: P.parts, secs: (to - P.from) / 1000, long: P.long.filter(([a]) => a >= P.from && a < to).map(([, x]) => x), moved: P.moved, heapMb: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
+      return { frames: P.frames, perFrame: P.perFrame, posed: P.posed, parts: P.parts, secs: (to - P.from) / 1000, long: P.long.filter(([a]) => a >= P.from && a < to).map(([, x]) => x), moved: P.moved, heapMb: performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
         geometries: s.geometries ?? null, textures: s.textures ?? null, souls: all.length, lastSoul: all.at(-1)?.id ?? null, inView, camera: document.querySelector('canvas[data-camera-mode]')?.dataset.cameraMode ?? null };
     });
     measuring = false;
     const row = { marks: await marks(), arrivedS: +arrivedS.toFixed(1), firstMoveS: d.moved === null ? null : +(d.moved / 1000).toFixed(1), frame: frameStats(d.frames, d.parts), long: { perMinute: d.long.length * 60 / d.secs, msPerS: d.long.reduce((a, b) => a + b, 0) / d.secs, worst: Math.round(Math.max(0, ...d.long)) },
-      draws: { p50: quantile(d.perFrame.map(([n]) => n), 0.5), trisK: (quantile(d.perFrame.map(([, t]) => t), 0.5) ?? 0) / 1000 }, heapMb: d.heapMb, geometries: d.geometries, textures: d.textures, readKbS: read / 1024 / d.secs, soulsInPage: d.souls, lastSoul: d.lastSoul, inView: d.inView, cameraMode: d.camera, errors: errors.slice(0, 5) };
+      draws: { p50: quantile(d.perFrame.map(([n]) => n), 0.5), trisK: (quantile(d.perFrame.map(([, t]) => t), 0.5) ?? 0) / 1000 }, posed: { mean: d.posed.length ? +(d.posed.reduce((a, [n]) => a + n, 0) / d.posed.length).toFixed(1) : null, shown: quantile(d.posed.map(([, n]) => n), 0.5) }, heapMb: d.heapMb, geometries: d.geometries, textures: d.textures, readKbS: read / 1024 / d.secs, soulsInPage: d.souls, lastSoul: d.lastSoul, inView: d.inView, cameraMode: d.camera, errors: errors.slice(0, 5) };
     if (shot) await page.screenshot({ path: shot }).catch(() => {});
     // the plain figures: until the last one is a body, at most two minutes more
     await page.waitForFunction(() => !window.__pageBench.plain.length || window.__pageBench.plain.at(-1)[1] === 0, null, { timeout: 120_000, polling: 250 }).catch(() => {});
