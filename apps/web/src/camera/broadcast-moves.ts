@@ -34,7 +34,7 @@ export const MOVES = {
   /** A pan or pull-out starts only on a cut within this many seconds of its beat's start. */
   late: 1.5,
   /** #11216: the most the drawn lens changes with no cut, degrees (tall) a second, whatever asks it (`SlowLens`). */
-  lens: 6,
+  lens: 8,
   /** A push-in starts at least this long after the last cut, on a cue no older than `cue` seconds. */
   settle: 2, cue: 3,
 };
@@ -225,6 +225,8 @@ export class Moves {
   }
 }
 
+/** The highest a body drawn reaches, its hair too (metres). */
+const TALLEST = 2.05;
 /** #11216: the lens as it is drawn (the last thing done to a planner's frame, WorldBroadcast.ts `sample`). Between two
  *  cuts it goes to the lens asked by at most `MOVES.lens` degrees a second, starting and stopping softly; on a cut, and
  *  after a second not drawn, it is the lens asked, at once (not on a cut to the same picture, from the same place the
@@ -246,11 +248,22 @@ export class SlowLens {
     this.fov = there ? asked : this.fov + step;
     // (the turn to the head is itself spread over about 0.3 s, but on a cut)
     const bearing = (l: Vec3) => { const x = l[0] - eye[0], y = l[1] - eye[1], z = l[2] - eye[2]; return [Math.atan2(z, x), Math.atan2(y, Math.hypot(x, z)), Math.hypot(x, y, z)]; };
-    const a = bearing(look), b = bearing(this.kept(eye, look, asked, aspect, lead)), soft = cut ? 1 : 1 - Math.exp(-dt / 0.1), yaw = b[0] - a[0];
+    const a = bearing(look), b = bearing(this.kept(eye, this.lifted(eye, look, asked, aspect, lead), asked, aspect, lead)), soft = cut ? 1 : 1 - Math.exp(-dt / 0.1), yaw = b[0] - a[0];
     this.turn = [Math.atan2(Math.sin(yaw), Math.cos(yaw)), b[1] - a[1]].map((v, i) => this.turn[i] + (v - this.turn[i]) * soft);
     if (Math.hypot(this.turn[0], this.turn[1]) < 1e-4) return { look, fov: this.fov };
     const to = a[0] + this.turn[0], up = a[1] + this.turn[1], flat = Math.cos(up) * a[2];
     return { look: [eye[0] + Math.cos(to) * flat, eye[1] + Math.sin(up) * a[2], eye[2] + Math.sin(to) * flat], fov: this.fov };
+  }
+  /** `look` lifted by the least that shows the Soul at `lead` as far up as the picture asked does, to `TALLEST` (a head may
+   *  stand higher than 1.75 m; where head and feet don't both fit, the head wins). */
+  private lifted(eye: Vec3, look: Vec3, asked: number, aspect: number, lead?: readonly number[]): Vec3 {
+    if (!lead || this.fov >= asked) return look;
+    const x = look[0] - eye[0], y = look[1] - eye[1], z = look[2] - eye[2], flat = Math.hypot(x, z) || 1e-6, tilt = Math.atan2(y, flat);
+    const far = ((lead[0] - eye[0]) * x + (lead[2] - eye[2]) * z) / flat, aside = Math.abs((lead[0] - eye[0]) * z - (lead[2] - eye[2]) * x) / flat;
+    if (far < 0.3) return look;
+    const top = far * Math.tan(Math.min(1.5, tilt + asked * D / 2)), out = aside / (far * Math.tan(asked * D / 2) * aspect);
+    const up = Math.atan2(Math.min(lead[1] + TALLEST - eye[1], top) - 5 * Math.max(0, out - 0.9), far) - this.fov * D / 2;
+    return up > tilt ? [look[0], eye[1] + Math.tan(up) * flat, look[2]] : look;
   }
   /** `look` turned by the least that keeps the head and chest of the Soul at `lead` in the picture drawn (near an edge in
    *  the picture asked, no further out than there; well out of it there, no turn). */

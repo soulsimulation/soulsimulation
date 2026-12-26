@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WorldBroadcast, openGroundScene } from './WorldBroadcast.ts';
 import * as page from './camera/broadcast-page.ts';
-import { headInView, MOVES, SlowLens } from './camera/broadcast-moves.ts';
+import { headInView, MOVES, onScreen, SlowLens } from './camera/broadcast-moves.ts';
 import { speakNow, speakingNow } from './dialogue-speaking.ts';
 import type { Vec3 } from './camera/planner/subject.ts';
 
@@ -62,4 +62,18 @@ test('#11216: the drawn lens: at once on a cut and after a gap, slowly otherwise
     was = o.fov; speed = v;
   }
   assert.equal(was, 70); assert.deepEqual(draw(41, 70, false, eye, soul).look, look, 'and the look is the one asked again');
+});
+
+test('#11216: a body of 1.95 m, taller than most, that the camera comes to within 1.7 m of keeps its crown in the picture, and its feet', () => {
+  const lens = new SlowLens(), look: Vec3 = [0, 0.95, 0], crown = [0, 1.95, 0], feet = [0, 0, 0]; let turned = 0;
+  for (let i = 0; i <= 4 * 30; i++) {
+    // (5.2 m to 1.7 m in 2 s while the lens asked opens from 46 to 72 degrees in 1.2 s, as measured on a real page; then back)
+    const t = i / 30, z = t < 2 ? 5.2 - 3.5 * (t / 2) : 1.7 + 0.8 * Math.max(0, t - 2.3), asked = 46 + 26 * Math.min(1, t / 1.2), eye: Vec3 = [0, 1.55, z];
+    const o = lens.draw(t, eye, look, asked, i === 0, 16 / 9, feet), says = `${t.toFixed(2)} s, ${z.toFixed(1)} m: lens ${o.fov.toFixed(0)}`;
+    assert.ok(onScreen(eye, look, asked, 16 / 9, crown, 1) && onScreen(eye, look, asked, 16 / 9, feet, 1), `${says}: the lens asked shows all of it`);
+    assert.ok(onScreen(eye, o.look, o.fov, 16 / 9, crown, 1), `${says}: the crown is out`);
+    assert.ok(onScreen(eye, o.look, o.fov, 16 / 9, feet, 1), `${says}: the feet are out`);
+    turned = Math.max(turned, Math.atan2(o.look[1] - eye[1], z) - Math.atan2(look[1] - eye[1], z));
+  }
+  assert.ok(turned > 0.02, 'the look was lifted for it');
 });
