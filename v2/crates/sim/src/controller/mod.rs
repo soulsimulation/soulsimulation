@@ -1885,6 +1885,14 @@ impl Controller {
         Ok(())
     }
 
+    /// The points `body`'s glide goes through before its end ([`Controller::glide_along`]); none while it does not glide.
+    pub fn glide_via(&self, body: Id) -> &[Vec3] {
+        self.bodies
+            .get(&body)
+            .filter(|s| s.glide.is_some())
+            .map_or(&[], |s| &s.glide_via)
+    }
+
     /// Where the world is gliding `body` to ([`Controller::glide`]), while it glides.
     pub fn gliding_to(&self, body: Id) -> Option<Vec3> {
         let s = self.bodies.get(&body).or_else(|| self.rested.get(&body))?;
