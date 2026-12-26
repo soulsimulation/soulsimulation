@@ -24,7 +24,7 @@ export const DESKTOP_MESH_LOD:MeshLodOptions=Object.freeze({...PHONE_MESH_LOD,ma
 /** Vertex colours carry painted ground (tyre tracks, paths, soil patches): a colour step of ~0.03 counts like a 1.5 cm
  * displacement, so painted detail survives simplification. A corner whose light turns by ~3 degrees counts like
  * 2.5 cm: with little weight a copy lost the rounded rim of a thin wall and the wall was lit as the rim, from a few metres on. */
-const COLOUR_WEIGHT=0.5,NORMAL_WEIGHT=0.5;
+const COLOUR_WEIGHT=0.5,NORMAL_WEIGHT=typeof location!=='undefined'&&/[?&]oldweight\b/.test(location.search)?0.05:0.5;
 type Level={geometry:THREE.BufferGeometry;error:number;triangles:number};
 type Entry={mesh:THREE.Mesh;base:THREE.BufferGeometry;centre:THREE.Vector3;radius:number;levels:Level[]|null;pending?:boolean;cancel?:()=>void};
 
