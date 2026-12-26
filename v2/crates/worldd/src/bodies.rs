@@ -1072,7 +1072,7 @@ impl Bodies {
                 name: r.name,
                 detail: r.detail,
             }),
-            (None, Ok(())) => unreachable!("the check's transaction always rolls back"),
+            (None, Ok(_)) => unreachable!("the check's transaction always rolls back"),
         }
     }
 
@@ -1095,7 +1095,7 @@ impl Bodies {
             })?;
         let mut refused = None;
         let town = &mut self.town;
-        let done = self
+        let (done, left) = self
             .runner
             .controller
             .commit_rebinds(&rebinds, || {
@@ -1120,8 +1120,12 @@ impl Bodies {
         let Some(worker) = maps.worker.take() else {
             unreachable!("taken with the live town's")
         };
-        self.planner
-            .install(Arc::clone(&maps.before), worker, Arc::clone(&done.part));
+        self.planner.install(
+            Arc::clone(&maps.before),
+            worker,
+            Arc::clone(&done.part),
+            left,
+        );
         self.runner.prepared_ground(&rebinds, &self.town);
         self.runner.controller.renumber_moving(&maps.rebinds);
         self.form_map = Arc::clone(&maps.after);

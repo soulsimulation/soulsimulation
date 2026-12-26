@@ -203,9 +203,9 @@ pub(crate) fn overlaps_read(
     // The new boxes, each with its node, and each node of a moved subtree with the subtree's root: a changed node
     // under another changed node is of that one's subtree.
     let roots: BTreeSet<Id> = changed.iter().copied().collect();
-    // #8463: a ground the change names only for its tiles moves nothing under it. Under it, only what the change names
-    // (with its subtree after it) and their ancestors can have boxes or a top on legs other than they had: the rest is
-    // still walked, each with its subtree's root, but its boxes are not read again.
+    // #8463: a ground the change names only for its tiles, or as a link's end, moves nothing under it. Under it, only
+    // what the change names (with its subtree after it) and their ancestors can have boxes or a top on legs other than
+    // they had: the rest is still walked, each with its subtree's root, but its boxes are not read again.
     let read = match skip && roots.contains(&ground) {
         true => untouched(before, &after, ground, part),
         false => None,
@@ -402,10 +402,11 @@ pub(crate) fn reads_in_part(before: &Tree, header: &Header, ground: Id, part: &P
     after.apply(header, part).is_ok() && untouched(before, &after, ground, part).is_some()
 }
 
-/// What a change names under an open ground it changes only in its tiles ([`untouched`]): the nodes it makes, moves,
-/// removes or sets a field of (`named`), read with their subtrees after it; and the frames it puts them in or takes
-/// them from, with each named node's and each frame's ancestors up to the ground in the tree before it and after it
-/// (`above`), read themselves: a top on legs is read from its node's children (a floor under it makes it a building's).
+/// What a change names under an open ground it changes only in its tiles, or names only as a link's end
+/// ([`untouched`]): the nodes it makes, moves, removes or sets a field of (`named`), read with their subtrees after it;
+/// and the frames it puts them in or takes them from, with each named node's and each frame's ancestors up to the
+/// ground in the tree before it and after it (`above`), read themselves: a top on legs is read from its node's children
+/// (a floor under it makes it a building's).
 pub(crate) struct Named {
     pub(crate) named: BTreeSet<Id>,
     above: BTreeSet<Id>,
@@ -413,21 +414,24 @@ pub(crate) struct Named {
 
 /// The nodes under `ground` whose boxes or top on legs the change `part` could make other than they were (#8463), when
 /// it changes the ground's own node only in its tiles (a set or rows of [`F_TILES`], no other field, and it does not
-/// make, remove or move it): none of the others, nor what holds them below the ground, changes, so each reads as it
-/// did. None when it changes the ground otherwise, or holds an effect this cannot name the nodes of (a transfer that
-/// settles or returns): then every node is read again. The guard's new boxes are found the same way ([`super::filled`]).
+/// make, remove or move it) or not at all (it is a doorway's end, #10130): none of the others, nor what holds them below
+/// the ground, changes, so each reads as it did. None when it changes the ground otherwise, or holds an effect this
+/// cannot name the nodes of (a transfer that settles or returns): then every node is read again. The guard's new boxes
+/// are found the same way ([`super::filled`]).
 pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) -> Option<Named> {
-    let (mut named, mut frames) = (BTreeSet::new(), BTreeSet::new());
-    let mut tiles = false;
-    let mut change = |c: &Change, named: &mut BTreeSet<Id>, frames: &mut BTreeSet<Id>| -> bool {
+    // What the change names as its own ground reads it too: a link's ends, and a standing place beside a part it moves.
+    let mut named: BTreeSet<Id> = crate::ground::changed(before, part).into_iter().collect();
+    named.remove(&ground);
+    let mut frames = BTreeSet::new();
+    let change = |c: &Change, named: &mut BTreeSet<Id>, frames: &mut BTreeSet<Id>| -> bool {
         let (node, frame) = match c {
             Change::Set { node, field, .. } | Change::Rows { node, field, .. }
                 if *node == ground =>
             {
-                tiles |= *field == F_TILES;
                 return *field == F_TILES;
             }
-            // A link holds no box: its ends' boxes and tops are read from their own fields and places.
+            // A link holds no box: its ends' boxes and tops are read from their own fields and places. The ground as an
+            // end (a doorway's) changes nothing of it, so it is read as one changed only in its tiles (#10130).
             Change::Link { .. } | Change::Unlink { .. } => return true,
             Change::Create { node, pose, .. } => (*node, [Some(pose.frame.node), None]),
             Change::Reparent { node, from, pose } => {
@@ -461,9 +465,6 @@ pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) ->
         if !ok {
             return None;
         }
-    }
-    if !tiles {
-        return None;
     }
     let mut above = BTreeSet::from([ground]);
     for tree in [before, after] {
@@ -1726,7 +1727,8 @@ mod tests {
         );
     }
 
-    /// A part of `changes` by the world, each in an effect of its own node's (the ground's for a node it makes).
+    /// A part of `changes` by the world, each in an effect of its own node's (the ground's for a node it makes, a link's
+    /// first end's for a link).
     fn part_of(copy: &Replica, ground: Id, changes: Vec<Change>) -> Part {
         let next = copy.tree().to_state().next;
         let effects = changes
@@ -1735,6 +1737,7 @@ mod tests {
             .map(|(i, change)| {
                 let node = match &change {
                     Change::Reparent { node, .. } => *node,
+                    Change::Link { ends, .. } => ends[0],
                     _ => ground,
                 };
                 Effect {
@@ -1766,7 +1769,8 @@ mod tests {
 
     /// #8463: a change the open ground takes only in its tiles reads again under it only what the change names, and
     /// finds what reading every thing again finds: a crate moved through the table with the tiles, a thing made
-    /// through it, a thing made far off, and the tiles alone. A ground changed in another field is read whole.
+    /// through it, a thing made far off, and the tiles alone. So of a change that names the ground as the end of a
+    /// doorway, with its tiles or without (#10130). A ground changed in another field is read whole.
     #[test]
     fn a_ground_changed_only_in_its_tiles_finds_what_reading_every_thing_finds() {
         let (copy, ground, table, crate_, kind) = world();
@@ -1800,8 +1804,30 @@ mod tests {
             },
             pose: on_ground(-30 * M + 200_000),
         };
+        let doorway = || Change::Link {
+            link: Id::new(Scope([0xd1; 16]), 9).unwrap(),
+            ty: Name::new("test:doorway").unwrap(),
+            ends: [crate_, ground],
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
         let cases: Vec<(&str, Vec<Change>, usize)> = vec![
-            ("the crate moved through the table", vec![tiles(), moved], 1),
+            (
+                "the crate moved through the table",
+                vec![tiles(), moved.clone()],
+                1,
+            ),
+            (
+                "the crate moved, with a doorway of its own",
+                vec![moved.clone(), doorway()],
+                1,
+            ),
+            (
+                "the crate moved, with a doorway and the tiles",
+                vec![tiles(), moved, doorway()],
+                1,
+            ),
+            ("a doorway alone", vec![doorway()], 0),
             (
                 "a thing made through the table",
                 vec![tiles(), made(1, -30 * M)],
@@ -1831,15 +1857,17 @@ mod tests {
             }
         }
         // A ground changed in another field than its tiles is read whole.
-        let outline = Change::Set {
+        let outline = || Change::Set {
             node: ground,
             field: crate::ground::scene::F_OUTLINE,
             to: Value::Array(Vec::new()),
             by: None,
         };
-        let part = part_of(&copy, ground, vec![tiles(), outline]);
-        let mut after = copy.tree().frozen();
-        after.apply(copy.header(), &part).unwrap();
-        assert!(untouched(copy.tree(), &after, ground, &part).is_none());
+        for changes in [vec![tiles(), outline()], vec![doorway(), outline()]] {
+            let part = part_of(&copy, ground, changes);
+            let mut after = copy.tree().frozen();
+            after.apply(copy.header(), &part).unwrap();
+            assert!(untouched(copy.tree(), &after, ground, &part).is_none());
+        }
     }
 }

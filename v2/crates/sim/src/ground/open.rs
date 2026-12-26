@@ -27,10 +27,10 @@
 use super::Turn;
 use super::scene::{
     Doorway, F_LINE, F_LINE_WIDTH, F_OUTLINE, F_WHILE_JOINED, FLOOR, Scene, Solid, Surface,
-    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges, kind_of, looks_about, may_fill,
+    TREAD_DEPTH, Terrain, Water, Xz, drawn_box, high_edges_by, kind_of, looks_about, may_fill,
     ring_mm, span_of, surfaces_held, um, xform_to,
 };
-use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
+use super::{BODY_HIGH, Meet, OpenGround, Piece, SQUARE, Wet, jambs, prepare_on, read_by};
 use replica::ids::Id;
 use replica::pose::Vec3;
 use replica::tree::{Handle, Tree};
@@ -250,10 +250,23 @@ impl Index {
     }
 
     /// Each child's part of the scene, by child, as text: for tests, which hold an index cut alone against a whole one.
+    /// Without those that give the scene nothing: such a thing placed is no change of the ground, and no index lists it
+    /// before the next whole one.
     #[cfg(test)]
     pub fn parts(&self) -> BTreeMap<Id, String> {
         let text = |p: &Part| format!("{:?} {:?}", p.bb, p.scene);
-        self.parts.iter().map(|(k, p)| (*k, text(p))).collect()
+        let nothing = Part {
+            scene: Arc::new(Scene {
+                open: true,
+                ..Scene::default()
+            }),
+            bb: None,
+            about: None,
+        };
+        let nothing = text(&nothing);
+        (self.parts.iter().map(|(k, p)| (*k, text(p))))
+            .filter(|(_, p)| *p != nothing)
+            .collect()
     }
 
     /// The children whose floors that may depend on what stands about them, as `whole` has them, reach past what is
@@ -340,6 +353,11 @@ impl<'a> Edges<'a> {
     }
 
     fn high(&self, c: &Surface) -> Vec<(Xz, Xz)> {
+        self.high_by(c, &|_| true)
+    }
+
+    /// [`Edges::high`] of the sides alone whose bounds `asked` takes.
+    fn high_by(&self, c: &Surface, asked: &dyn Fn([i64; 4]) -> bool) -> Vec<(Xz, Xz)> {
         let Some(raw) = self.raw else {
             return Vec::new();
         };
@@ -349,7 +367,7 @@ impl<'a> Edges<'a> {
             let waters = scenes().flat_map(|s| s.waters.iter().cloned()).collect();
             (raw.with_tops(&covers), waters)
         });
-        high_edges(raw, lifted, waters, c)
+        high_edges_by(raw, lifted, waters, c, asked)
     }
 }
 
@@ -385,17 +403,20 @@ fn reaches(s: &Scene) -> Vec<[i64; 4]> {
         along(&f.ring, &mut out);
     }
     out.extend(s.doorways.iter().map(door_bb));
-    for w in &s.waters {
-        let mut bb = ring_bounds(&w.ring);
-        ring_bb(&mut bb, &w.line);
-        out.extend(bb.map(|b| grow(b, w.width / 2)));
-    }
+    out.extend(s.waters.iter().filter_map(water_bb));
     // A place's outline says only how far the ground is cut (`OpenGround::squares`), never how: whether that moves is
     // seen at the two corners of its bounds, the least and the most, and no square between them comes out otherwise.
     for b in s.areas.iter().filter_map(|a| ring_bounds(a)) {
         out.extend([[b[0], b[1], b[0], b[1]], [b[2], b[3], b[2], b[3]]]);
     }
     out
+}
+
+/// The box a water lies in (µm).
+fn water_bb(w: &Water) -> Option<[i64; 4]> {
+    let mut bb = ring_bounds(&w.ring);
+    ring_bb(&mut bb, &w.line);
+    bb.map(|b| grow(b, w.width / 2))
 }
 
 /// What a child gives the scene of the squares within `window` (µm): of its boxes those that come into it, in their
@@ -450,6 +471,7 @@ fn roofed(
             };
             // Where the ground lies nowhere far enough under it no body stands under it.
             if s.y1 > c.y
+                && s.y0 - c.y < super::headroom::HIGH
                 && meets(&b, &bb)
                 && own.iter().any(|o| meets(&grow(*o, SQUARE * 1000), &b))
                 && terrain.lowest(b) <= s.y0 - BODY_HIGH * 1000
@@ -942,9 +964,9 @@ impl Index {
                 }
                 _ => None,
             };
-            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below).
-            if beside.only
-                && let (Some(old), Some(new)) = (&old, &new)
+            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below). So of a
+            // house whose room lost a doorway's other end, with the thing taken from beside it (#10130).
+            if let (Some(old), Some(new)) = (&old, &new)
                 && new.reads_as(old)
             {
                 parts.insert(k, new.clone());
@@ -1121,29 +1143,63 @@ impl Index {
                 terrain_at,
             });
         }
-        // Each change, grown, and every doorway near it (a box beside one sets its depth), as the squares it meets
-        // (least i, least j, most i, most j). Changes whose squares meet are cut together, from one scene of the box
-        // about them; changes apart are cut apart. The squares that no change meets are left as they are, between two
-        // changes (#5216) and beside a long one (#10541).
+        // Each change, grown, with each doorway near it that reads otherwise for it (a box beside one sets its depth, one
+        // in its passage its width), as the squares they meet (least i, least j, most i, most j). Changes that share a
+        // square are cut together, from one scene of the box about them; changes apart are cut apart. The squares that
+        // no change meets are left as they are, between two changes (#5216) and beside a long one (#10541).
         let doors = index.doorways(gh, after);
         let sq = SQUARE * 1000;
         type Group = ([i64; 4], BTreeSet<(i64, i64)>);
         let mut groups: Vec<Group> = Vec::new();
+        // Whether each doorway reads otherwise, asked once and only of one near a change (#10130): most doorways of a
+        // street stand near what changed and read as they did, and then no square of theirs is another for it.
+        let mut was: BTreeMap<Id, Vec<&Doorway>> = BTreeMap::new();
+        let old = self.parts.values().flat_map(|p| &p.scene.doorways);
+        for d in old.chain(self.gates.iter()) {
+            was.entry(d.link).or_default().push(d);
+        }
+        let read = |of: &Index, d: &Doorway| {
+            let about = grow(door_bb(d), affect(radius));
+            let near = |b: &Option<[i64; 4]>| b.is_some_and(|b| meets(&b, &about));
+            let parts = of.parts.values().filter(|p| near(&p.bb));
+            let boxes = parts.flat_map(|p| &p.scene.solids);
+            let boxes = boxes.filter(|b| near(&ring_bounds(&b.ring)));
+            jambs(d, of.terrain.as_deref(), boxes, radius).ok()
+        };
+        let otherwise = |d: &Doorway| {
+            let stood = was.get(&d.link).is_some_and(|w| w.contains(&d));
+            let (a, b) = (read(self, d), read(&index, d));
+            !stood || a.is_none() || a != b
+        };
+        let mut asked: Vec<Option<bool>> = vec![None; doors.len()];
         for bb in changed_bbs {
-            let mut affect = grow(bb, affect(radius));
-            for d in &doors {
+            let own = grow(bb, affect(radius));
+            let mut of = vec![own];
+            for (d, asked) in doors.iter().zip(&mut asked) {
                 let b = door_bb(d);
-                if meets(&b, &affect) {
-                    affect = join(Some(affect), b);
+                if meets(&b, &own) && *asked.get_or_insert_with(|| otherwise(d)) {
+                    of.push(b);
                 }
             }
-            let mut group = affect.map(|v| v.div_euclid(sq));
-            // By row, then along it, as they are cut.
-            let [i0, j0, i1, j1] = group;
-            let mut met: BTreeSet<_> = (j0..=j1)
-                .flat_map(|j| (i0..=i1).map(move |i| (j, i)))
-                .collect();
-            while let Some(k) = groups.iter().position(|(g, _)| meets(g, &group)) {
+            let mut met: BTreeSet<(i64, i64)> = BTreeSet::new();
+            for b in of {
+                // By row, then along it, as they are cut.
+                let [i0, j0, i1, j1] = b.map(|v| v.div_euclid(sq));
+                met.extend((j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (j, i))));
+            }
+            let held = |g, &(j, i): &(i64, i64)| Some(join(g, [i, j, i, j]));
+            let Some(mut group) = met.iter().fold(None, held) else {
+                continue;
+            };
+            // Only those that share a square: the scene of two apart would hold all that stands between them (#10130).
+            let shares = |(g, of): &Group, group: &[i64; 4], met: &BTreeSet<_>| {
+                let (few, many) = match of.len() < met.len() {
+                    true => (of, met),
+                    false => (met, of),
+                };
+                meets(g, group) && few.iter().any(|s| many.contains(s))
+            };
+            while let Some(k) = groups.iter().position(|g| shares(g, &group, &met)) {
                 let (g, mut of) = groups.swap_remove(k);
                 group = join(Some(group), g);
                 if of.len() > met.len() {
@@ -1171,6 +1227,9 @@ impl Index {
                 terrain: Terrain::within(after, self.ground, window).map_err(|_| "the terrain")?,
                 ..Scene::default()
             };
+            // Whether a box comes into a square of the group (by a few millimetres more than a cut's window).
+            let boxes: Vec<_> = (squares.iter().map(|s| grow(square_bb(*s), 8_000))).collect();
+            let near = |b: &[i64; 4]| boxes.iter().any(|s| meets(s, b));
             // Each water of this scene's index in the whole scene's waters, which lists every child's in order.
             let (mut all_waters, mut water_at) = (0u32, Vec::new());
             for &c in after.children(gh).ok_or("no ground")? {
@@ -1195,13 +1254,16 @@ impl Index {
                     .cloned(),
             );
             let terrain = scene.terrain.clone();
+            read_by(&mut scene, &near, radius).map_err(|_| "the scene")?;
             let only = squares.iter().copied().collect();
             let mut open = OpenGround(
                 prepare_on(
                     &scene,
                     radius,
                     Turn::NONE,
-                    Some((&only, &|c| edges.high(c))),
+                    Some((&only, &|c| {
+                        edges.high_by(c, &|side| near(&grow(side, affect(radius))))
+                    })),
                 )
                 .map_err(|_| "the scene")?,
                 None,
