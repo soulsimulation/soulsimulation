@@ -22,13 +22,13 @@ export async function seats(c) {
   facts.placed = { boat, bed }; save();
   await Promise.all([boat && act('Mina', [`board:${boat.id}`, `seat=${boat.id}/port`]), boat && act('Otis', [`board:${boat.id}`, `seat=${boat.id}/starboard`])]);
   await Promise.all([bed && act('Juno', [`sleep:${bed.id}`, `side=${bed.id}/left`]), bed && act('Theo', [`sleep:${bed.id}`, `side=${bed.id}/right`])]);
-  await sleep(8000);
+  const base = page.url().replace(/[?#].*/, ''); await page.goto(base + '?hour=12:00'); await waitLive(page, 120); await page.waitForFunction(() => window.__soulsEntity?.layer?.model?.entities?.size, null, { timeout: 90_000 }); await sleep(9000);
   // where each body is by the world's word, and where its hips are drawn
   const where = () => page.evaluate(() => { const v = window.__soulsV2, t = v.takes.chunks.at(-1)?.take, s = window.__soulsEntity, hips = []; s.scene.updateMatrixWorld(true); const V = s.camera.position.constructor;
-    s.scene.traverse((o) => { if (o.isBone && /hips|pelvis/i.test(o.name)) hips.push(new V().setFromMatrixPosition(o.matrixWorld).toArray().map((x) => +x.toFixed(3))); });
+    s.scene.traverse((o) => { if (o.isBone && /hips|pelvis/i.test(o.name)) { let p = o, who = null; while (p && !(who = [...v.souls.values()].find((x) => p.name === x.entityId))) p = p.parent; hips.push([who?.name ?? '?', ...new V().setFromMatrixPosition(o.matrixWorld).toArray().map((x) => +x.toFixed(3))]); } });
     return { souls: [...v.souls.values()].map((x) => { const e = t?.entities?.[x.entityId], r = t?.tracks?.[x.entityId]?.at(-1); return { name: x.name, doing: x.doing, at: r ? [r[1] / 1000, r[2] / 1000, r[3] / 1000] : null, state: e?.human ?? e?.state ?? null }; }), hips }; });
   const views = async (tag, at, low, eyes) => { for (const [k, e] of eyes.entries()) { await aim([at[0] + e[0], e[1], at[1] + e[2]], [at[0], low, at[1]]); await sleep(6000); await shot(page, join(out, `${tag}-${k}.png`)); if (!k) { facts[tag] = await where(); save(); } } };
-  if (boat) await views('boat', boat.at, .9, [[4.2, 2.6, -4.2], [6, 1.8, .2], [-1.5, 3.4, -4.6], [7, 5, -8]]);
-  if (bed) await views('bed', bed.at, .5, [[2.2, 2, 1.9], [0, 3.2, .4], [-2.4, 1.6, -.6]]);
+  if (boat) await views('boat', boat.at, 1.3, [[4.6, 2.1, -1.4], [2.8, 3, -4.6], [-3.8, 2.6, -3], [5.6, 3, 3.2]]);
+  if (bed) await views('bed', bed.at, .5, [[2, 2, 1.7], [0, 3.1, .7], [-2.3, 1.5, -.5]]);
   say('boat', JSON.stringify(facts.boat).slice(0, 1500)); say('where', JSON.stringify(facts.bed).slice(0, 1500));
 }
