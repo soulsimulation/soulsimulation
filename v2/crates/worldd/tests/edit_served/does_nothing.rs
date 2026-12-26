@@ -70,10 +70,7 @@ async fn i11112_an_act_in_stages_does_them_with_its_argument() {
     assert_eq!(field(&r, "press", PRESSED), yes, "the first stage's effect");
     assert_eq!(field(&r, "press", POURED), yes, "the last stage's effect");
     assert!(
-        matches!(
-            field(&r, "press", DONE),
-            None | Some(Value::Uint(0))
-        ),
+        matches!(field(&r, "press", DONE), None | Some(Value::Uint(0))),
         "all its stages are done: {:?}",
         field(&r, "press", DONE)
     );
