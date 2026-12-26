@@ -1,0 +1,26 @@
+# Trial, never merged (#11040): the page's line about a weather rule, and what a copy says of it.
+name: trial l12 rule said
+on: { push: { branches: [trial/l12-rule-said] } }
+permissions: { contents: read }
+concurrency: { group: trial-l12-rule-said, cancel-in-progress: true }
+defaults: { run: { shell: 'bash {0}' } }
+env: { BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0', RUST_BACKTRACE: '0' }
+jobs:
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: set -e; pnpm install --frozen-lockfile > /dev/null; pnpm assets:pull --quiet | tail -2
+      - run: |
+          rc=0
+          for p in . ; do (cd apps/web && npx tsc --noEmit -p .) || rc=1; done; echo "EXIT typecheck=$rc"
+          node --import=./tools/test-harness/web-loader.mjs --test --test-concurrency=4 --test-reporter=tap apps/web/src/v2-engine/*.test.ts apps/web/src/v2-engine/source/*.test.ts apps/web/src/time*.test.ts > /tmp/page.log 2>&1; a=$?; grep -E "^not ok|^    not ok" -A12 /tmp/page.log | head -80; tail -9 /tmp/page.log; echo "EXIT page=$a"
+          node --test v2/tools/dev/copy.test.mjs tools/test-harness/docs-names.test.mjs > /tmp/tools.log 2>&1; b=$?; grep -E "^not ok" -A14 /tmp/tools.log | head -80; tail -9 /tmp/tools.log; echo "EXIT tools=$b"
+          node tools/changelog/compile.mjs --check; c=$?; echo "EXIT changes=$c"
+          [ $rc$a$b$c = 0000 ]
