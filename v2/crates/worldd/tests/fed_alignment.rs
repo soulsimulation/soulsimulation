@@ -127,6 +127,7 @@ fn check_feed(
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| worldd::assembly::Reads {
                 fixed: None,
                 ground: 0,
