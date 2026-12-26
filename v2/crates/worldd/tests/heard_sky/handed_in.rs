@@ -51,7 +51,10 @@ fn each_add_on_does_nothing_while_off_and_only_its_weather_while_on() {
         let home = folder(&format!("handed-in-{name}"));
         let named = kept(&home, &name, &rule.bytes);
         // Whoever handed it in, and with whatever else: a reader reads the source, and a world runs the module.
-        let (of, built) = (dir.file_name().unwrap().to_str().unwrap(), home.join("built"));
+        let (of, built) = (
+            dir.file_name().unwrap().to_str().unwrap(),
+            home.join("built"),
+        );
         let said = build(&dir.join("../build.sh"), of, &built);
         assert!(said.status.success(), "{name}: {said:?}");
         assert!(
@@ -123,7 +126,10 @@ fn a_rule_that_takes_in_more_than_itself_is_not_built() {
         assert_eq!(said.status.success(), built_so, "{more}: {said:?}");
         assert_eq!(built.is_file(), built_so, "{more}: a module is there");
         let why = String::from_utf8_lossy(&said.stderr);
-        assert!(built_so || why.contains("more than itself"), "{more}: {why}");
+        assert!(
+            built_so || why.contains("more than itself"),
+            "{more}: {why}"
+        );
         let _ = std::fs::remove_file(&built);
     }
     let _ = std::fs::remove_dir_all(&home);
