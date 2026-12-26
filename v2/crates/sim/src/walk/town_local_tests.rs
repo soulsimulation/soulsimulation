@@ -2477,11 +2477,7 @@ fn judged_and_put_on(
     let stand = stand_on(t, &r, &who);
     t.install(r, p).expect("the ground is installed");
     let mut anew = whole_of(t);
-    // Where the edit changes land too, who stands on it stands at another height: there only the towns are compared.
-    let land = |c: &ChangeRec| matches!(c.change, Change::Set { field, .. } if field == crate::ground::scene::F_TILES);
-    let land = (p.effects.iter())
-        .any(|e| matches!(&e.body, Changes::Changes(cs) if cs.iter().any(land)));
-    for (b, stays) in stand.iter().filter(|_| !land) {
+    for (b, stays) in &stand {
         let on = b.pose.frame.node;
         if !t.surfaces.contains_key(&on) && refused.contains(&on) {
             continue;
