@@ -208,6 +208,35 @@ fn off(a: Vec3, b: Vec3) -> i128 {
     x * x + z * z
 }
 
+/// The square of how far `p` is from the outline of `load` lying along `axis` with its middle at `at`, on the plan, µm².
+fn beside_load(load: &Load, axis: [i64; 2], p: Vec3, at: Vec3) -> i128 {
+    let axis = axis.map(i128::from);
+    let long = (axis[0].pow(2) + axis[1].pow(2)).isqrt().max(1);
+    let [x, z] = [p.x - at.x, p.z - at.z].map(i128::from);
+    let along = (x * axis[0] + z * axis[1]).abs() / long;
+    let across = (x * axis[1] - z * axis[0]).abs() / long;
+    let past = |far: i128, half: i64| (far - i128::from(half)).max(0).pow(2);
+    past(along, load.half_length) + past(across, load.half_width)
+}
+
+/// Whether two points are on one floor.
+fn level(a: Vec3, b: Vec3) -> bool {
+    (a.y - b.y).abs() < skills::route::LEVEL
+}
+
+/// Where the two on the ground stand who have the part `beside` its place, each its of `ends` along it from its middle.
+fn below(goes: &Goes, ends: [i64; 2], beside: Vec3) -> Option<Stations> {
+    let axis = goes.load.lies_along(goes.at.1).ok()??;
+    let middle = goes.at.0.plus(goes.at.1.rotate(goes.load.middle).ok()?);
+    let middle = middle.ok()?.plus(beside).ok()?;
+    let at = |along: i64| {
+        let [x, z] = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
+        let look = yaw_toward([middle.x - x, middle.z - z]).ok()?;
+        Some((goes.ground, Vec3::new(x, goes.level, z), look))
+    };
+    ends.into_iter().map(at).collect()
+}
+
 /// The farther of `p` from a grip at `hold`, seated and `beside` that, µm² on the plan.
 fn worst(p: Vec3, hold: Vec3, beside: Vec3) -> i128 {
     let there = Vec3::new(hold.x + beside.x, hold.y, hold.z + beside.z);
@@ -1071,7 +1100,7 @@ impl Engine {
         &self,
         (tree, b): (&Tree, &Bodies),
         goes: &Goes,
-        (hands, feet): (&[Id], [Vec3; 2]),
+        (hands, feet, others): (&[Id], [Vec3; 2], &[Vec3]),
         near: impl Fn(Vec3) -> bool,
         serves: impl Fn(&Way) -> Option<T>,
     ) -> Option<(Vec3, T)> {
@@ -1090,26 +1119,47 @@ impl Engine {
         let beside = |d: Vec3, y: i64| (Vec3::new(node.0.x + d.x, y, node.0.z + d.z), node.1);
         // Whether each of them can stand at a point: the places tried lie on one grid, so the same are asked for again.
         let known: RefCell<BTreeMap<(Id, i64, i64), bool>> = RefCell::default();
-        let stands = |d: Vec3, room: i64| {
-            hands.iter().zip(feet).all(|(who, foot)| {
-                let p = Vec3::new(middle.x + d.x + foot.x, goes.level, middle.z + d.z + foot.z);
-                let body = b.runner.controller.body(*who);
-                let at = |p: Vec3| {
-                    *known
-                        .borrow_mut()
-                        .entry((*who, p.x, p.z))
-                        .or_insert_with(|| {
-                            let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
-                            spot.is_some_and(|q| {
-                                off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2)
-                            })
-                        })
-                };
-                let round = [(room, 0), (-room, 0), (0, room), (0, -room)];
-                at(p)
-                    && (room == 0
-                        || (round.iter()).all(|(x, z)| at(Vec3::new(p.x + x, p.y, p.z + z))))
+        // #11082: nor where one of the `others` stands on the ground, or over them. Where no way keeps the part that far
+        // off, one that passes by their shoulder serves (`close`): how the lift goes past them is judged as it goes.
+        let low = Vec3::new(0, goes.level, 0);
+        let others: Vec<Vec3> = others.iter().copied().filter(|o| level(*o, low)).collect();
+        let apart = i128::from(Size::Standard.apart_mm(Size::Standard) * 1000).pow(2);
+        let clear_of = |d: Vec3, close: bool| {
+            let radius = Size::Standard.radius_mm() * 1000;
+            let under = i128::from(if close {
+                radius - SPARE
+            } else {
+                radius + SPARE
             })
+            .pow(2);
+            let at = Vec3::new(middle.x + d.x, 0, middle.z + d.z);
+            let mut feet = feet.iter().map(|f| Vec3::new(at.x + f.x, 0, at.z + f.z));
+            others
+                .iter()
+                .all(|o| beside_load(load, axis, *o, at) >= under)
+                && feet.all(|f| others.iter().all(|o| off(*o, f) >= apart))
+        };
+        let stands = |d: Vec3, room: i64, close: bool| {
+            clear_of(d, close)
+                && hands.iter().zip(feet).all(|(who, foot)| {
+                    let p = Vec3::new(middle.x + d.x + foot.x, goes.level, middle.z + d.z + foot.z);
+                    let body = b.runner.controller.body(*who);
+                    let at = |p: Vec3| {
+                        *known
+                            .borrow_mut()
+                            .entry((*who, p.x, p.z))
+                            .or_insert_with(|| {
+                                let spot = body.and_then(|m| b.town.walk_spot(m, goes.ground, p));
+                                spot.is_some_and(|q| {
+                                    off(p, q) <= i128::from(skills::route::AT_SPOT).pow(2)
+                                })
+                            })
+                    };
+                    let round = [(room, 0), (-room, 0), (0, room), (0, -room)];
+                    at(p)
+                        && (room == 0
+                            || (round.iter()).all(|(x, z)| at(Vec3::new(p.x + x, p.y, p.z + z))))
+                })
         };
         // Where each of them holds it, from its middle.
         let holds = end_contacts(load)?.map(|along| {
@@ -1126,7 +1176,7 @@ impl Engine {
         let over = hands.iter().map(head).max()? - band[0] + hold;
         let steps_in = over <= b.slots.shared_reach(hands);
         // The place farther out than `from` from which they step it in to there.
-        let farther = |from: Vec3, room: i64| {
+        let farther = |from: Vec3, room: i64, close: bool| {
             let out = i64::try_from(off(from, Vec3::ZERO).isqrt()).ok()?;
             let step = |t: i64| Vec3::new(from.x * t / out, 0, from.z * t / out);
             let reached = |t: i64| {
@@ -1141,24 +1191,28 @@ impl Engine {
             let there = (1..=GRIP_REACH / STAND_STEP).map(|k| k * STAND_STEP);
             (there.take_while(|t| reached(*t)))
                 .filter_map(|t| from.plus(step(t)).ok())
-                .find(|d| stands(*d, room))
+                .find(|d| stands(*d, room, close))
         };
         let ways: Vec<Vec3> = tries(axis, load.half_length + 2 * GRIP_REACH)
             .into_iter()
             .filter(|d| near(*d) && Engine::no_floor_over(goes, axis, middle, *d))
             .collect();
         let mut served: Vec<Option<Option<T>>> = vec![None; ways.len()];
-        for (in_steps, room) in [(false, ROOM), (false, 0), (true, ROOM), (true, 0)] {
+        let kinds = [(false, ROOM), (false, 0), (true, ROOM), (true, 0)];
+        let closer = kinds.map(|(in_steps, room)| (in_steps, room, true));
+        let clear = kinds.map(|(in_steps, room)| (in_steps, room, false));
+        let closer = closer.into_iter().filter(|_| !others.is_empty());
+        for (in_steps, room, close) in clear.into_iter().chain(closer) {
             if in_steps && !steps_in {
-                break;
+                continue;
             }
             for (&from, served) in ways.iter().zip(&mut served) {
                 if matches!(served, Some(None)) {
                     continue;
                 }
                 let raised = match in_steps {
-                    false => Some(from).filter(|d| stands(*d, room)),
-                    true => farther(from, room),
+                    false => Some(from).filter(|d| stands(*d, room, close)),
+                    true => farther(from, room, close),
                 };
                 let Some(raised) = raised else { continue };
                 let got = served.get_or_insert_with(|| {
@@ -1247,18 +1301,7 @@ impl Engine {
             (who, members),
             now,
         )?;
-        let below = || -> Option<Stations> {
-            let axis = goes.load.lies_along(goes.at.1).ok()??;
-            let middle = goes.at.0.plus(goes.at.1.rotate(goes.load.middle).ok()?);
-            let middle = middle.ok()?.plus(beside).ok()?;
-            let at = |along: i64| {
-                let [x, z] = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
-                let look = yaw_toward([middle.x - x, middle.z - z]).ok()?;
-                Some((goes.ground, Vec3::new(x, goes.level, z), look))
-            };
-            ends.into_iter().map(at).collect()
-        };
-        let mut places = below().ok_or(None::<Id>)?;
+        let mut places = below(goes, ends, beside).ok_or(None::<Id>)?;
         places.extend(above);
         Ok(places)
     }
@@ -1287,9 +1330,14 @@ impl Engine {
             .filter(|m| m.linear == Vec3::ZERO && !members.iter().any(|k| k.body == m.id))
             .filter(|m| {
                 let on = sim::index::place_of(m).0;
-                goes.decks.iter().any(|d| d.node == on)
+                on == goes.ground || goes.decks.iter().any(|d| d.node == on)
             })
             .filter_map(|m| Some((m.id, stands_on(tree, c, goes.ground, m.id).ok()?)))
+            // #11082: on the ground too, as far off as its crew and the part come to be there.
+            .filter(|(_, at)| {
+                let far = 2 * goes.load.half_length + 3 * GRIP_REACH;
+                off(*at, goes.at.0) <= i128::from(far).pow(2)
+            })
             .collect();
         let near: Vec<Vec3> = others.iter().map(|o| o.1).collect();
         let ways = (crew, ends);
@@ -1310,13 +1358,19 @@ impl Engine {
         };
         let Some((beside, places)) = plan(&near, false) else {
             let places = (!others.is_empty()).then(|| plan(&[], true)).flatten();
-            let places = places.map(|p| p.1);
+            let places = places.map(|(beside, mut above)| {
+                above.extend(below(goes, ends, beside).into_iter().flatten());
+                above
+            });
             let there = |(floor, p, _): &(Id, Vec3, Quat)| {
                 let to = xform_to(tree, tree.handle(*floor)?, tree.handle(goes.ground)?).ok()?;
                 to.point(*p).ok()
             };
             let places: Vec<Vec3> = places.iter().flatten().filter_map(there).collect();
-            let gap = |at: Vec3| places.iter().map(|p| off(*p, at)).min();
+            let gap = |at: Vec3| {
+                let there = places.iter().filter(|p| level(**p, at));
+                there.map(|p| off(*p, at)).min()
+            };
             let in_way = others
                 .iter()
                 .filter_map(|(who, at)| Some((gap(*at)?, *who)));
@@ -1356,7 +1410,7 @@ impl Engine {
             let mut grips = grips.iter().map(there);
             grips.any(|g| open.any_about(g, far))
         };
-        self.ways_in((tree, b), goes, (hands, under), reached, |way| {
+        self.ways_in((tree, b), goes, (hands, under, near), reached, |way| {
             let mut all = stands.iter();
             all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
         })
@@ -1460,7 +1514,7 @@ impl Engine {
             let gap = |g: &Vec3| feet.iter().map(|f| off(*f, there(g))).min();
             (grips.iter().filter_map(gap)).any(|gap| gap <= i128::from(far).pow(2))
         };
-        let (d, ()) = self.ways_in((tree, b), &goes, (&hands, under), near, |way| {
+        let (d, ()) = self.ways_in((tree, b), &goes, (&hands, under, &[]), near, |way| {
             let held = way.held((&grips, &theirs), hands.len(), &feet, far);
             (held == way.rests.len()).then_some(())
         })?;
@@ -1521,7 +1575,7 @@ impl<'a> Stands<'a> {
                     for k in steps(1, z) {
                         let at = Vec3::new(x + i * step, top.y, z + k * step);
                         if stood_on(std::slice::from_ref(top), at, 0)
-                            && others.iter().all(|o| off(*o, at) >= room)
+                            && others.iter().all(|o| !level(*o, at) || off(*o, at) >= room)
                         {
                             places.push(at);
                             on.push(deck);
@@ -1586,18 +1640,14 @@ impl<'a> Stands<'a> {
         if at.y + high * 1000 < goes.at.0.y {
             return Some(false);
         }
-        let axis = goes.load.lies_along(goes.at.1).ok()??.map(i128::from);
-        let long = (axis[0].pow(2) + axis[1].pow(2)).isqrt().max(1);
+        let axis = goes.load.lies_along(goes.at.1).ok()??;
         let middle = goes.at.1.rotate(goes.load.middle).ok()?;
         let middle = goes.at.0.plus(middle).ok()?;
         let room = i128::from(size.radius_mm() * 1000 + SPARE).pow(2);
         Some((0..way.rests.len()).any(|k| {
             let d = way.at(k);
-            let [x, z] = [at.x - middle.x - d.x, at.z - middle.z - d.z].map(i128::from);
-            let along = (x * axis[0] + z * axis[1]).abs() / long;
-            let across = (x * axis[1] - z * axis[0]).abs() / long;
-            let past = |far: i128, half: i64| (far - i128::from(half)).max(0).pow(2);
-            past(along, goes.load.half_length) + past(across, goes.load.half_width) < room
+            let there = Vec3::new(middle.x + d.x, 0, middle.z + d.z);
+            beside_load(goes.load, axis, at, there) < room
         }))
     }
 
