@@ -2452,7 +2452,10 @@ impl<'a> Group<'a> {
         let next = &next;
         self::io::stage(|| {
             std::thread::scope(|s| {
-                let others: Vec<_> = (0..rest.len().min(SYNC_THREADS))
+                // TRIAL: `L6_SYNC=old`: 31, as before.
+                let old = std::env::var("L6_SYNC").is_ok_and(|v| v == "old");
+                let most = if old { 31 } else { SYNC_THREADS };
+                let others: Vec<_> = (0..rest.len().min(most))
                     .map(|_| {
                         beside(s, move || {
                             while let Some(f) = rest.get(next.fetch_add(1, Ordering::Relaxed)) {
