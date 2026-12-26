@@ -48,7 +48,7 @@ registerMesh({
     }
     if (idx.length) {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('waterUv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
-      group.add(waterMesh(geo, waterMaterial({ flow: 0.7, color: '#3f86ad' }), 'river-water'));
+      group.add(waterMesh(geo, waterMaterial({ flow: 0.7, color: '#3f86ad' }), 'river-water', group.name));
     }
     // banks
     const soup = new Soup(), bankCol = rgb(BANKS[banks] ?? BANKS.grass), wet = scale(bankCol, 0.72);
@@ -90,7 +90,7 @@ registerMesh({
     }
     if (fidx.length) {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(fpos, 3)); geo.setAttribute('waterUv', new THREE.Float32BufferAttribute(fuv, 2)); geo.setIndex(fidx); geo.computeVertexNormals();
-      group.add(waterMesh(geo, waterMaterial({ flow: 2.2, color: '#cfe6ef', opacity: 0.82 }), 'river-falls'));
+      group.add(waterMesh(geo, waterMaterial({ flow: 2.2, color: '#cfe6ef', opacity: 0.82 }), 'river-falls', group.name));
     }
     const banksMesh = soupMesh(soup, 'river-banks'); if (banksMesh) group.add(banksMesh);
     const foamMesh = soupMesh(foam, 'river-foam', { shadow: false }); if (foamMesh) group.add(foamMesh);
