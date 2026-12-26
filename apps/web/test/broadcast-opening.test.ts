@@ -17,7 +17,7 @@ async function page(ids: string[], hints: () => Partial<Hints>, activity = 'idle
   b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .1, ...hints() });
   await loaded(); let tick = 0;
   const frame = Object.fromEntries(ids.map((id, i) => [id, soul(i * 50, 5, busy[id] ?? activity)])) as never, records = Object.fromEntries(ids.map(id => [id, human])) as never;
-  return { b, inner, at: (t: number) => b.sample(frame, records, scene, 100 + tick++, .05, 16 / 9, t, .016) };
+  return { b, inner, back: () => { tick = -50; }, at: (t: number) => b.sample(frame, records, scene, 100 + tick++, .05, 16 / 9, t, .016) };
 }
 /** Who is filmed from `from` to `to` s, each once, in order ('' a view, '-' nothing). */
 function filmed(p: Awaited<ReturnType<typeof page>>, from: number, to: number) { const out: string[] = []; for (let t = from; t < to; t += .1) { const s = p.at(t), w = !s?.pose ? '-' : p.inner.choice?.focus ?? ''; if (out.at(-1) !== w) out.push(w); } return out; }
@@ -122,4 +122,12 @@ test('by day, nobody awake: a sleeper at once and now and then; an awake Soul wh
   const busy = async (sleep: (() => ReadonlyMap<string, boolean> | null) | undefined) => filmed(await page(['a', 'c'], () => ({ views: far, daylight: .8, ...(sleep ? { sleep } : {}) }), 'idle', { c: 'dance' }), 0, 60);
   const one = await busy(() => new Map([['a', false]])); assert.ok(one.includes('a') && !one.includes('c'), one.join());
   for (const none of [undefined, () => null, () => new Map()]) assert.equal((await busy(none))[0], 'c');
+});
+
+test('a look back starts without the live list of Souls; a Soul gone from the list is filmed 3 s longer (#11099)', async () => {
+  let list: Map<string, boolean> | null = new Map([['a', false]]); const p = await page(['a', 'c'], () => ({ sleep: () => list }), 'idle', { c: 'dance' });
+  p.at(0); p.at(.1); assert.equal(p.inner.choice?.focus, 'a'); list = null; p.back(); p.at(.2); assert.equal(p.inner.choice?.focus, 'c', 'gone since, there in the past');
+  list = new Map([['a', false], ['c', false]]); const q = await page(['a', 'c'], () => ({ sleep: () => list }), 'idle', { c: 'dance' });
+  assert.deepEqual(filmed(q, 0, 1), ['c']); list = new Map([['a', false]]); const here = () => (q.b as unknown as { people: string[] }).people.join();
+  filmed(q, 1, 3.7); assert.equal(here(), 'a,c'); filmed(q, 3.7, 4.3); assert.equal(here(), 'a'); filmed(q, 4.3, 10); assert.ok(!filmed(q, 10, 40).includes('c'), 'its shot has run out');
 });
