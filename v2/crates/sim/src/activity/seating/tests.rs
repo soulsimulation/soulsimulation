@@ -1557,11 +1557,13 @@ fn i9142_what_would_undo_an_open_activity_is_refused_until_that_is_over() {
     // A world with an assembly at which the crew and the other kind may be opened, and what opens one.
     let set = || {
         let mut w = world();
-        let bay = w.tree.node(w.tree.handle(w.bay).unwrap()).unwrap();
-        let bay = bay.kind().as_str().to_owned();
         let kinds = [CREW_KIND, OTHER].map(|k| plain(k).to_owned());
-        let admits = &mut w.acts.rules.kinds.get_mut(&bay).unwrap().children;
-        admits.extend(kinds.clone());
+        for place in [w.bay, w.ground] {
+            let place = w.tree.node(w.tree.handle(place).unwrap()).unwrap();
+            let place = place.kind().as_str().to_owned();
+            let admits = &mut w.acts.rules.kinds.get_mut(&place).unwrap().children;
+            admits.extend(kinds.clone());
+        }
         let mut other = crew_kind();
         other.name = n(OTHER);
         let rules = w.acts.rules.kinds[CREW_KIND].clone();

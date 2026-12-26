@@ -228,7 +228,8 @@ fn set_up(
             .expect("a floor")
             .id();
         for (k, h) in (0i64..).zip(&mut hands) {
-            h.walk_to(floor, v3(500_000, 0, 1_600_000 - k * 900_000));
+            // The farthest from its steps first: none has to go past another.
+            h.walk_to(floor, v3(500_000, 0, -2_000_000 + k * 900_000));
             let got = socket_end(&mut h.s);
             assert_eq!(got.kind, 1, "Soul {k} goes up: {got:?}");
         }
