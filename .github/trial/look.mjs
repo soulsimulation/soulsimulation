@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 // A creator's usual edits on a template's world, each timed: asked -> answered -> seen on an open page.
 //   node table-m1.mjs <job.json> <out folder> <work folder>     job: { template, rounds, fifty }     SOUL_CLIENT_SRC=<soul checkout>/src
@@ -168,11 +169,12 @@ const fly = (x, y, z, distance) => page.evaluate((aim) => {
 async function pairHome() {
   const grant = `creator-${JSON.parse(readFileSync(join(world.world.dir, 'world/world.json'), 'utf8')).creator}`;
   let approved = false;
-  const paired = await node([join(SRC, 'pair/pair.mjs'), '--directory', world.world.directory, '--world', world.slug, '--gateway', world.world.gateway, '--device', 'table', '--label', 'table', '--creator', grant], { onText: async (o) => {
-    const asked = o.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve');
-    if (!asked || approved) return;
+  // through the world's own page address, as an owner's agent pairs: the home then holds what real homes hold
+  const paired = await node([GOD, 'pair', world.page, '--creator', grant, '--wait'], { onText: async (o) => {
+    const asked = { code: o.match(/\b[A-Z]{4}-[A-Z]{4}\b/)?.[0] };
+    if (!asked.code || approved) return;
     approved = true;
-    const r = await fetch(new URL('/v1/pair/approve', world.world.directory), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
+    const r = await fetch(new URL('/v1/pair/approve', world.base), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
     if (r.status !== 200) say('approval', r.status, (await r.text()).slice(0, 200));
   } });
   if (paired.code !== 0) throw new Error(`pairing: ${paired.out.slice(-400)} ${paired.err.slice(-300)}`);
@@ -335,7 +337,7 @@ async function that(ground, near) {
     const own = ['.', 'apps/web', 'tools', 'v2/web'].map((d) => join(process.cwd(), d)).find((d) => ['playwright', 'playwright-core', '@playwright/test'].some((n) => { try { return !!createRequire(join(d, 'noop.js')).resolve(n); } catch { return false; } }));
     const cam = await page.evaluate(() => { const c = window.__soulsEntity.camera; return { eye: c.position.toArray().map((v) => +v.toFixed(2)), fov: c.fov, w: innerWidth, h: innerHeight }; });
     env.SOULS_PLAYWRIGHT = own ?? '';
-    const r = await god('look', '--message', m.id, '--out', join(out, 'look-message.png'), '--size', `${cam.w}x${cam.h}`, '--page', world.page);
+    const r = await god('look', '--message', m.id, '--out', join(out, 'look-message.png'), '--size', `${cam.w}x${cam.h}`);
     step('look --message', { ms: r.end - r.start, page: cam, answer: r.answer, err: r.answer ? undefined : `${r.out}${r.err}`.slice(-600) });
     const no = await god('look', '--message', 'm_none'); step('look at a message there is not', { answer: no.answer, err: no.answer ? undefined : no.err.slice(-300) });
   }
@@ -421,7 +423,7 @@ async function sight([hx, hz], ground) {
   function one(a) { return a?.names?.['1'] ?? a?.place?.id ?? a?.place; }
   let soul = null, seat = null;
   try {
-    seat = await pairSeat({ world: { directory: world.world.directory, gateway: world.world.gateway, world: world.slug, page: world.page }, dir: join(work, 'seats'), label: 'walker', pkg: PKG });
+    seat = await pairSeat({ world: { directory: world.base, gateway: JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).worlds[world.slug].gateway, world: world.slug, page: world.page }, dir: join(work, 'seats'), label: 'walker', pkg: PKG });
     await seat.join(); await seat.cli('walk', g(-2, 5), '--wait');
     { const ns = (await god('describe')).answer?.nodes ?? [], who = ns.find((n) => n.soul || n.name === 'walker' || /soul/i.test(n.kind ?? '')); soul = who?.id ?? null; step('the Soul', { who, kinds: who ? undefined : [...new Set(ns.map((n) => n.kind))].slice(0, 40) }); }
   } catch (e) { step('no Soul', { e: String(e).slice(0, 300) }); }
@@ -524,6 +526,60 @@ async function second([hx, hz], ground) {
   const twice = await ask('once more', 'undo', '--edit', String(of?.edit)); check('the same number again is refused', twice?.code === 'undo.not-kept', twice?.fix);
   const back = (await ask('what can come back?', 'undo', '--list', '3'))?.undone?.[0]; await ask('no, bring the trees back', 'redo', '--edit', String(back?.edit)); await seen('d-2-wood-again', 0, 2, 32);
   const again = new Map((await held()).map((n) => [n.id, n])); check('every tree stands where it stood', trees.length === N && trees.every((id, i) => again.has(id) && JSON.stringify(at(again.get(id))) === JSON.stringify(T[i])));
+}
+
+/** Why the client's own browser draws no world: the page opened as src/shoot/shoot.mjs opens it, by each browser and each set of flags. */
+async function why() {
+  const W = facts.why = [], pw = (await import(pathToFileURL(join(SRC, 'shoot/shoot.mjs')).href)).findPlaywright(['.', 'apps/web', 'tools', 'v2/web'].map((d) => join(process.cwd(), d))), u = new URL(world.page); u.searchParams.set('shot', '1');
+  if (!pw?.chromium) throw new Error('no driver found'); say('driver found, its own browser', pw.chromium.executablePath());
+  const one = async (name, channel, args) => {
+    const t0 = Date.now(), row = { name, at: [], says: [] }; W.push(row); let ctx = null;
+    try {
+      ctx = await pw.chromium.launchPersistentContext(join(work, `why-${W.length}`), { headless: true, ...(channel ? { channel } : {}), args: [...args, '--mute-audio', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'], viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+      const p = ctx.pages()[0] ?? await ctx.newPage();
+      row.gl = await p.evaluate(() => { const g = document.createElement('canvas').getContext('webgl2'), x = g?.getExtension('WEBGL_debug_renderer_info'); return g ? `${g.getParameter(x?.UNMASKED_RENDERER_WEBGL ?? g.RENDERER)}` : null; }); say(name, 'webgl2:', row.gl, 'version', ctx.browser()?.version());
+      p.on('console', (m) => { if (/error|warning/.test(m.type()) && row.says.length < 40) row.says.push(`${m.type()}: ${m.text().slice(0, 260)}`); }); p.on('pageerror', (e) => row.says.push(`thrown: ${String(e).slice(0, 260)}`)); p.on('crash', () => row.says.push('the page crashed'));
+      await p.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 480000 }); const t1 = Date.now(); let ready = null;
+      while (Date.now() - t1 < 150_000 && ready === null) { await new Promise((r) => setTimeout(r, 5000));
+        const st = await p.evaluate(() => { const g = globalThis, c = g.v2?.capture; return { shotReady: !!g.__shotReady, hook: !!c, ready: !!c?.ready(), t: g.v2?.director?.t ?? null, layer: g.__soulsEntity?.layer?.model?.entities?.size ?? null, canvas: document.querySelectorAll('canvas').length, tab: document.visibilityState, text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 160) }; }).catch((e) => ({ e: String(e).slice(0, 160) }));
+        row.at.push({ s: Math.round((Date.now() - t1) / 1000), ...st }); if (st.ready) ready = Date.now() - t1; if (st.e && /closed|crash/i.test(st.e)) break; }
+      row.readyMs = ready; say(ready === null ? 'WRONG' : 'RIGHT', name, 'ready after', ready, 'ms; last', JSON.stringify(row.at.at(-1))); for (const l of [...new Set(row.says)].slice(0, 12)) say('   ', l);
+      await p.screenshot({ path: join(out, `why-${W.length}.png`), timeout: 480000 }).catch((e) => say('no picture', String(e).slice(0, 200)));
+    } catch (e) { row.e = String(e).slice(0, 400); say('FAILED', name, row.e); }
+    await ctx?.close().catch(() => {}); row.ms = Date.now() - t0; save();
+  };
+  const A = ['--ignore-gpu-blocklist'], B = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  say('the page asked', u.href.replace(/^https?:\/\/[^/]+/, '')); await one('chrome, first flags', 'chrome', A); await one('chrome, second flags', 'chrome', B); await one('chromium, first flags', 'chromium', A); await one('chromium, second flags', 'chromium', B);
+  await page.close(); await one('chrome, first flags, no other page open', 'chrome', A); await one('chrome, second flags, no other page open', 'chrome', B);
+}
+
+/** What a helper changes in quick succession, with the page in view and with its tab in the background: what the page's own record then has. */
+async function between([hx, hz], ground) {
+  const B = facts.between = [], one = (a) => a?.names?.['1'], g = (dx, dz) => `${+(hx + dx).toFixed(2)},${+(hz + dz).toFixed(2)}`, wrong = { all: 0, asked: 0 };
+  const eid = (id) => { const node = String(id).replace(/-(\d+)$/, '.$1'); if (/^[eh]_[a-z0-9]{4,12}$/.test(node)) return node; let h = 2166136261; for (let i = 0; i < node.length; i++) h = Math.imul(h ^ node.charCodeAt(i), 16777619); let k = h ^ 0x9e3779b9; for (let i = node.length - 1; i >= 0; i--) k = Math.imul(k ^ node.charCodeAt(i), 16777619); return `e_v${((h >>> 0).toString(36) + (k >>> 0).toString(36)).slice(0, 11)}`; };
+  const act = async (...w) => { const r = await god(...w); if (!r.answer?.ok) say('refused:', w.join(' '), JSON.stringify(r.answer ?? r.err).slice(0, 300)); return r.answer; };
+  const has = (ids) => page.evaluate((ids) => { const L = window.__soulsEntity.layer; return ids.map((id) => { const e = L.model.entities.get(id); return e ? { tint: e.state?.tint ?? null, r: [e.r ?? 0].flat()[0], drawn: L.drawn.has(id) } : null; }); }, ids.map(eid));
+  const frames = () => page.evaluate(() => new Promise((done) => { let n = 0, on = true; const f = () => { if (on) { n++; requestAnimationFrame(f); } }; requestAnimationFrame(f); setTimeout(() => { on = false; done({ frames: n, tab: document.visibilityState }); }, 3000); }));
+  say('pictures in 3 s', JSON.stringify(await frames()));
+  for (const [round, hidden] of [['in view', false], ['in view again', false], ['tab in the background', true], ['tab in the background again', true]]) {
+    const old = []; for (let i = 0; i < 9; i++) old.push(one(await act('place', 'eden:bench', '--in', ground, '--at', g((i % 3) * 4 - 6, Math.floor(i / 3) * 3 - 4))));
+    await fly(hx, 1, hz, 20); await sleep(5000); const before = await has(old);
+    if (before.some((e) => !e?.drawn)) { say('WRONG the trial itself: the nine benches are not all found on the page before the round', JSON.stringify(before)); throw new Error('the page is not found to have the benches'); } if (hidden) { await page.evaluate(() => window.__hide(true)); say('hidden', JSON.stringify(await frames())); }
+    const t = Date.now(), fresh = [];
+    for (const id of old.slice(0, 3)) await act('remove', id);
+    for (const id of old.slice(3, 6)) await act('recolor', id, '#c0392b');
+    for (const id of old.slice(6)) await act('move', id, '--by', '0,0', '--yaw', '1.5');
+    for (let i = 0; i < 3; i++) { const id = one(await act('place', 'eden:crate', '--in', ground, '--at', g(i * 4 - 6, 6))); fresh.push(id); await act('recolor', id, '#2040ff'); }
+    const took = Date.now() - t; if (hidden) await page.evaluate(() => window.__hide(false));
+    await sleep(8000); const now = await has([...old, ...fresh]), ok = now.map((e, i) => (i < 3 ? e === null : i < 6 ? e?.tint === '#c0392b' : i < 9 ? !!e && !!before[i] && Math.abs(Math.abs(e.r - before[i].r) - 1.5) < 0.02 : e?.tint === '#2040ff'));
+    const count = (a, b) => `${ok.slice(a, b).filter(Boolean).length} of 3`, row = { round, tookMs: took, 'gone': count(0, 3), 'painted': count(3, 6), 'turned': count(6, 9), 'placed and painted': count(9, 12) }; B.push({ ...row, before, now }); save();
+    wrong.all += ok.filter((x) => !x).length; wrong.asked += ok.length; say(ok.every(Boolean) ? 'RIGHT' : 'WRONG', JSON.stringify(row)); await shot(page, join(out, `between-${B.length}.png`));
+    // a page opened now has it all: the world is right
+    if (ok.some((x) => !x)) say('  the page has', JSON.stringify(now));
+    for (const id of [...old.slice(3), ...fresh]) await act('remove', id);
+    await sleep(5000); const left = (await has([...old, ...fresh])).filter(Boolean).length; say(left ? 'WRONG' : 'RIGHT', 'all taken away again, one after the other: still on the page', left); wrong.left = (wrong.left ?? 0) + left;
+  }
+  say('IN ALL', JSON.stringify(wrong)); facts.wrong = wrong; save();
 }
 
 /** Every field number a creator can hand `god set`: what the world answers, and whether the page then draws anything otherwise: at once, in a page
@@ -695,6 +751,10 @@ process.on('exit', end); setTimeout(end, ${job.profileMs ?? 150_000}).unref();
   browser = await launch();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, locale: 'en-US' });
   page = await ctx.newPage(); page.setDefaultTimeout(240_000);
+  // a tab in the background draws no pictures and says it is hidden: held so while __still is on (mode between)
+  if (job.mode === 'between') await page.addInitScript(() => { const real = window.requestAnimationFrame.bind(window), held = []; let still = false; window.requestAnimationFrame = (f) => real((t) => { if (still) held.push(f); else f(t); });
+    for (const [k, v] of [['visibilityState', () => (still ? 'hidden' : 'visible')], ['hidden', () => still]]) Object.defineProperty(document, k, { configurable: true, get: v });
+    window.__hide = (on) => { still = on; document.dispatchEvent(new Event('visibilitychange')); if (!on) for (const f of held.splice(0)) window.requestAnimationFrame(f); }; });
   const con = watchConsole(page), tp = Date.now();
   await page.goto(world.page);
   facts.liveS = await waitLive(page, 960);
@@ -706,7 +766,7 @@ process.on('exit', end); setTimeout(end, ${job.profileMs ?? 150_000}).unref();
   await sleep(4000);
   await shot(page, join(out, 'start.png'));
 
-  if (job.mode === 'many') await sentences(H, ground); else if (job.mode === 'wishes') await wishes(H, ground); else if (job.mode === 'second') await second(H, ground); else if (job.mode === 'sight') await sight(H, ground); else if (job.mode === 'fields') await fieldsTried(H, ground); else if (job.mode === 'views') await openings(ground, A); else if (job.mode === 'about') await that(ground, A); else if (job.mode === 'restart') await restarts(ground, A); else {
+  if (job.mode === 'why') await why(); else if (job.mode === 'between') await between(H, ground); else if (job.mode === 'many') await sentences(H, ground); else if (job.mode === 'wishes') await wishes(H, ground); else if (job.mode === 'second') await second(H, ground); else if (job.mode === 'sight') await sight(H, ground); else if (job.mode === 'fields') await fieldsTried(H, ground); else if (job.mode === 'views') await openings(ground, A); else if (job.mode === 'about') await that(ground, A); else if (job.mode === 'restart') await restarts(ground, A); else {
   const x = A[0], z = A[1] - 4, box = [x - 3, z - 1, x + 3, z + 8].join(',');
   for (let k = 1; k <= (job.rounds ?? 3); k++) {
     say('round', k);

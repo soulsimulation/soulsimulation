@@ -4,7 +4,7 @@ name: n44-look
 on: { push: { branches: ['trial/n44-look'] } }
 permissions: { contents: read }
 concurrency: { group: 'trial/n44-look', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: fa8a668c256f2c7ea964d6a50377b21932c692b3, ENGINE: d63e2232973f5afba31df141e3832cb81e2bf880, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: f9dcf49c845c5c05a4ecf66fb103eacf7259fa02, ENGINE: 84ba79b204b1bec5c9fad29177d7ceb8b2287f18, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
 jobs:
   look:
     name: ${{ matrix.mode }} ${{ matrix.world }}
@@ -48,7 +48,7 @@ jobs:
           git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/client"; cd "$RUNNER_TEMP/client"; git fetch -q origin "$SOUL_SHA"; git checkout -q --detach "$SOUL_SHA"; git log -1 --format='client %H'
           npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch
           # two pages share one software renderer here: a picture may take longer than the 20 s a helper waits
-          sed -i 's/READY_MS = 20_000;/READY_MS = 180_000;/' src/shoot/shoot.mjs; git diff --stat
+          git status --short
       - name: The sentences
         timeout-minutes: 55
         env: { SLOW: '3', LIMIT_MIN: '50' }
