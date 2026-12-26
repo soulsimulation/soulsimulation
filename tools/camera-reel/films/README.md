@@ -93,6 +93,9 @@ of those pairs with `--chosen <name>`, let it answer them like any other, then:
 node tools/camera-reel/films/reader.mjs test --pair known-1 --pair known-2 --pair known-3
 ```
 
+Of films without settings beside them `--chosen` checks only length, size and rate: never use it for a contest somebody
+is to choose from.
+
 It counts with at least three different pairs, all right in both orders, or at least five with one wrong. One who guesses
 passes either way once in 64 (1.6 %). Until there are three such pairs no reader counts, and a verdict is an opinion.
 

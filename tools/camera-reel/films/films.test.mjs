@@ -168,7 +168,8 @@ test('the page says which director it runs, not its address', () => {
   assert.equal(directorOf({ picker: {}, storiesFirst: false }), 'today');
   assert.equal(directorOf({ picker: {}, storiesFirst: true }), 'stories');
   const b = (facts) => ({ picker: { name: 'new', world: () => facts }, storiesFirst: false });
-  assert.deepEqual([directorOf(b({})), directorOf(b(null)), directorOf(b(null), false)], ['new', 'new without facts, so today', 'new']);
+  assert.equal(directorOf(b({ facts: { version: 3 } })), 'new');
+  for (const none of [{ facts: { version: 0 } }, { facts: {} }, {}, null]) assert.deepEqual([directorOf(b(none)), directorOf(b(none), false)], ['new without facts, so today', 'new']);
   assert.equal(directorOf({ storiesFirst: true }), 'unknown');
 });
 

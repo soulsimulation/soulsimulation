@@ -137,11 +137,11 @@ function buildOf(build) {
 /** The director a query asks for. */
 export const askedOf = (query) => new URLSearchParams(query ?? '').get('director') || 'today';
 /** The director a page's Broadcast (WorldBroadcast.ts) runs, whatever its address says: a name the page does not know is
- *  today's without a word. One that has no facts of the world (`world`) leaves the choice to today's too. */
+ *  today's without a word. One that has no facts of the world yet (`world().facts`, at version 0) leaves the choice to today's too. */
 export function directorOf(b, filmed = true) {
   const p = b.picker;
   if (!p || typeof b.storiesFirst !== 'boolean') return 'unknown';
-  if (typeof p.name === 'string') return filmed && typeof p.world === 'function' && !p.world() ? `${p.name} without facts, so today` : p.name;
+  if (typeof p.name === 'string') return filmed && typeof p.world === 'function' && !p.world()?.facts?.version ? `${p.name} without facts, so today` : p.name;
   return b.storiesFirst ? 'stories' : 'today';
 }
 /** The same of every Broadcast the page has. It publishes none, so they are looked for among all its objects, through the
@@ -308,7 +308,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       await wait(1000);
       await page.evaluate(() => { if (window.__soulsRundown) window.__soulsRundown.length = 0; });
     }
-    // the page says itself who directs, before a picture is made and after the last (a new director's code may still be loading)
+    // the page says itself who directs, before the run-in (a new director's code may still be loading), before the first picture and after the last
     const asked = askedOf(query), directs = async (filmed) => { const d = await within(directorIn(context, page, filmed), 60_000, 'asking the page for its director'); if (d !== asked) throw Error(`the page's director is ${d}, not ${asked}`); return d; };
     for (let i = 0; ; i++) { try { await directs(false); break; } catch (e) { if (i === 5) throw e; await wait(1000); } }
     const n = Math.round(seconds * fps), wall = [], t0 = Date.now(), track = [], souls = [];
@@ -320,6 +320,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       await page.clock.fastForward(next - stood); stood = next;
       await tell(); if (!past) await inHand();
       if (i < 0) continue;
+      if (i === 0) await directs(true);
       const f = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return { jpeg: c.toDataURL('image/jpeg', 0.95), at: window.__soulsEntity?.depictedTick ?? null, cam: window.__soulsRundown?.at(-1) }; }).then(({ jpeg, at, cam }) => ({ jpeg, at: [at, ...(cam?.eye1 ?? []), ...(cam?.look1 ?? [])] }));
       await ff.write(Buffer.from(f.jpeg.slice(f.jpeg.indexOf(',') + 1), 'base64'));
       track.push(f.at); if (i % (fps * 5) === 0 || i === n - 1) souls.push([+(i / fps).toFixed(2), await drawnAt()]);
