@@ -14,12 +14,13 @@ import { SoulSwipe } from './touch/soul-swipe.ts';
 export type SceneGroup = { key: string; members: string[]; core: number; lead: string; rank: 0 | 1 | 2; choice: SubjectChoice };
 /** Souls this near one another are together, and a scene reaches so far around its first Soul (a ring round a fire), m; a member of
  *  an activity farther than ACT_REACH from its middle has walked off (as in camera/broadcast-interest.ts). */
-const NEAR = 3.2, REACH = 8, ACT_REACH = 10;
+const NEAR = 3.2, REACH = 8, ACT_REACH = 10, STILL_NEAR = 5;
 const middle = (v: number[]) => { v.sort((a, b) => a - b); const h = v.length >> 1; return v.length % 2 ? v[h]! : (v[h - 1]! + v[h]!) / 2; };
 /** What goes on: each Soul there is in exactly one scene. First what the world or the director knows to be together (`activities`:
  *  the published ones that have begun; a talk, a game, a paired gesture, a ride), then Souls near one another who do something.
- *  Whoever sits or stands with several belongs to them; a scene of their own is for those who stand with nobody. */
-export function groupScenes(candidates: readonly SubjectChoice[], bodies: readonly DirectorBody[], activities: readonly { id: string; members: readonly string[] }[] = []): SceneGroup[] {
+ *  Whoever sits or stands with several belongs to them; a scene of their own is for those who stand with nobody.
+ *  `stayed`: the scene the viewer stays on. Those of it who are still near one another remain one scene, whatever they do now. */
+export function groupScenes(candidates: readonly SubjectChoice[], bodies: readonly DirectorBody[], activities: readonly { id: string; members: readonly string[] }[] = [], stayed: readonly string[] = []): SceneGroup[] {
   const byId = new Map(bodies.map((b) => [b.id, b])), left = new Set(byId.keys()), out: SceneGroup[] = [], alone = new Map<string, SubjectChoice>(), speaks = new Set<string>();
   const scores = new Map<string | undefined, ReturnType<typeof activityScore>>();
   const scored = (id: string) => { const a = byId.get(id)?.activity; let r = scores.get(a); if (!r) scores.set(a, r = activityScore(a)); return r; };
@@ -31,9 +32,21 @@ export function groupScenes(candidates: readonly SubjectChoice[], bodies: readon
     return from;
   };
   let core = new Set<string>();
+  /** The most of `stayed` who are still together, awake. */
+  let together = [] as string[];
+  for (const rest = new Set(stayed.filter((id) => left.has(id) && scored(id).label !== 'sleeping')); rest.size;) {
+    const some = [[...rest][0]!]; rest.delete(some[0]!);
+    for (let i = 0; i < some.length; i++) for (const id of rest) if (apart(some[i]!, id) < STILL_NEAR) { rest.delete(id); some.push(id); }
+    if (some.length > together.length) together = some;
+  }
+  if (together.length < 2) together = [];
   const put = (key: string, own: string[], lead: string, choice: SubjectChoice, company = true) => {
-    own.forEach((id) => left.delete(id)); core = new Set(own);
-    const members = own.length > 1 && company ? grow([...own], lead, still, rests) : own;
+    // (who of the scene stayed on is with these comes along, with all who are still together there)
+    const along = own.some((id) => together.includes(id)) ? together.filter((id) => left.has(id) && !own.includes(id)) : [];
+    if (along.length || own.some((id) => together.includes(id))) together = [];
+    for (const id of [...own, ...along]) left.delete(id);
+    core = new Set([...own, ...along]);
+    const members = core.size > 1 && company ? grow([...core], lead, still, rests) : [...core];
     out.push({ key, members, core: own.length, lead, rank: members.length > 1 ? 0 : 1, choice });
   };
   const choice = (lead: string, members: string[]): SubjectChoice => { const { score, label } = scored(lead); return { ...(alone.get(lead) ?? { kind: 'subjects', key: 'soul:' + lead, label, score, focus: lead, phase: score >= 4 ? 'working' : 'idle', twoShot: false }), members }; };
@@ -49,6 +62,7 @@ export function groupScenes(candidates: readonly SubjectChoice[], bodies: readon
     const own = (rides ? [c.focus, ...bodies.filter((b) => b.id !== c.focus && b.riding && apart(b.id, c.focus) < NEAR).map((b) => b.id)] : c.members).filter((id) => left.has(id));
     if (own.length) put(c.key, own, own.includes(c.focus) ? c.focus : own[0]!, c, !rides);
   }
+  if (together.length) { const lead = [...together].sort((a, b) => scored(b).score - scored(a).score)[0]!, all = together; for (const id of all) left.delete(id); core = new Set(all); const own = does(lead) ? grow([...all], lead, does, does) : all; put('soul:' + lead, own, lead, choice(lead, own)); }
   for (const lead of [...left].filter(does).sort((a, b) => scored(b).score - scored(a).score || (a < b ? -1 : 1))) {
     if (!left.delete(lead)) continue;
     core = new Set(); const own = grow([lead], lead, does, () => true); put('soul:' + lead, own, lead, choice(lead, own));
@@ -61,7 +75,7 @@ export function groupScenes(candidates: readonly SubjectChoice[], bodies: readon
 
 export type Scene = SceneGroup & { id: string; first: string[]; born: number; place: readonly number[];
   /** When it was last there; what it is called, and the facts that were read last (a name changes with what goes on). */
-  seen: number; gone: boolean; facts: SceneFacts; name: SceneName;
+  seen: number; gone: boolean; facts: SceneFacts; name: SceneName; /** When its facts were last read. */ told: number;
   /** Since when somebody has been with one who was alone. */
   withOthers: number | null; other: { sig: string; since: number } | null };
 /** Seconds a scene may be missing before it has ended (people pass, a seat changes), and is remembered after that. */
@@ -91,12 +105,13 @@ export class SceneBook {
     return this.list.find((o) => o !== s && o.seen === now && o.members.length > s.members.length && s.members.every((id) => o.members.includes(id))) ?? null;
   }
   /** How much a group found now is the scene `s` of before: 0 not at all. Its first people count most, then those last there. */
-  private fit(s: Scene, g: SceneGroup, at: (id: string) => readonly number[] | undefined, stay: string | null): number {
+  private fit(s: Scene, g: SceneGroup, at: (id: string) => readonly number[] | undefined, stay: string | null, most: string | null): number {
     const has = (ids: readonly string[]) => ids.filter((id) => g.members.includes(id)).length;
     const first = has(s.first), last = has(s.members), same = named(g.key) && g.key === s.key;
     if (!last && !same) return 0;
     // (the scene the viewer stays on goes with its people into whatever they join, and out of it again)
-    if (s.id === stay && first === s.first.length) return 1000;
+    // (when they part, with the one the camera has shown most)
+    if (s.id === stay && (most && s.members.includes(most) ? g.members.includes(most) : first === s.first.length)) return 1000;
     const several = s.first.length > 1;
     if (several && g.members.length < 2 && !same) {
       // (one is left: the scene goes on while that one still does the same in the same place)
@@ -105,11 +120,11 @@ export class SceneBook {
     } else if (several && last < 2 && !same) return 0;
     return 4 * first + 2 * last + Number(same) + (s.id === stay ? .5 : 0) - Number(s.gone) * .25;
   }
-  update(groups: readonly SceneGroup[], now: number, at: (id: string) => readonly number[] | undefined, read: ((members: readonly string[], g: SceneGroup) => { facts: SceneFacts; name: SceneName }) | null, stay: string | null = null, some = false): Scene[] {
+  update(groups: readonly SceneGroup[], now: number, at: (id: string) => readonly number[] | undefined, read: ((members: readonly string[], g: SceneGroup) => { facts: SceneFacts; name: SceneName }) | null, stay: string | null = null, some = false, most: string | null = null): Scene[] {
     this.turn++;
     // (only groups with somebody of the scene, or under its key, can be it)
     const of = new Map<string, SceneGroup>(), keys = new Map(groups.map((g) => [g.key, g])); for (const g of groups) for (const id of g.members) of.set(id, g);
-    const pairs = this.list.flatMap((s) => [...new Set([...s.first, ...s.members].map((id) => of.get(id)).concat(keys.get(s.key)))].flatMap((g) => (g ? [{ s, g, fit: this.fit(s, g, at, stay) }] : []))).filter((x) => x.fit > 0).sort((a, b) => b.fit - a.fit || a.s.born - b.s.born);
+    const pairs = this.list.flatMap((s) => [...new Set([...s.first, ...s.members].map((id) => of.get(id)).concat(keys.get(s.key)))].flatMap((g) => (g ? [{ s, g, fit: this.fit(s, g, at, stay, most) }] : []))).filter((x) => x.fit > 0).sort((a, b) => b.fit - a.fit || a.s.born - b.s.born);
     const used = new Set<Scene>(), found = new Set<SceneGroup>();
     for (const { s, g } of pairs) {
       if (used.has(s) || found.has(g)) continue;
@@ -121,18 +136,18 @@ export class SceneBook {
       else if (now - (s.withOthers ??= now) >= JOINED_AFTER && s.id !== stay) { s.first = members; s.withOthers = null; }
       Object.assign(s, { ...g, members, seen: now, gone: false, place: at(g.lead) ?? s.place });
       // (`some`: the list is closed; the scene stayed on is read each time, the others in turn, or when their name is wrong)
-      if (read && (!some || s.id === stay || s.name === UNREAD || (Number(s.id) + this.turn) % 8 === 0 || s.name.by.some((id) => !members.includes(id)))) this.tell(s, read(members, g), now);
+      if (read && (!some || s.id === stay || s.name === UNREAD || (Number(s.id) + this.turn) % 3 === 0 || s.name.by.some((id) => !members.includes(id)))) this.tell(s, read(members, g), now);
     }
-    for (const g of groups) if (!found.has(g)) this.list.push({ ...g, id: String(++this.next), first: [...g.members], born: now, place: at(g.lead) ?? [0, 0, 0], seen: now, gone: false, withOthers: null, other: null, ...(read?.(g.members, g) ?? { facts: { people: [] }, name: UNREAD }) });
+    for (const g of groups) if (!found.has(g)) this.list.push({ ...g, id: String(++this.next), first: [...g.members], born: now, place: at(g.lead) ?? [0, 0, 0], seen: now, gone: false, withOthers: null, other: null, told: now, ...(read?.(g.members, g) ?? { facts: { people: [] }, name: UNREAD }) });
     for (const s of this.list) if (!stillOn(s, now)) s.gone = true;
     this.list = this.list.filter((s) => now - s.seen < SCENE_KEPT || s.id === stay);
     return this.on(now);
   }
   /** What a scene is called now: a name changes once the new facts have held for a moment, and at once when it names somebody who
-   *  left, or when nothing was known before. */
+   *  left, when nothing was known before, or when nobody has looked for a while. */
   tell(s: Scene, told: { facts: SceneFacts; name: SceneName }, now: number) {
-    const unknown = s.name === UNREAD || !s.facts.people.some((p) => p.name) && told.facts.people.some((p) => p.name);
-    s.facts = told.facts;
+    const unknown = s.name === UNREAD || now - s.told > NAME_HOLDS ||  !s.facts.people.some((p) => p.name) && told.facts.people.some((p) => p.name);
+    s.facts = told.facts; s.told = now;
     const lost = unknown || s.name.by.some((id) => !s.members.includes(id)), changed = told.name.sig !== s.name.sig;
     s.other = changed ? (s.other?.sig === told.name.sig ? s.other : { sig: told.name.sig, since: now }) : null;
     if (lost || (changed && now - s.other!.since >= NAME_HOLDS)) { s.name = told.name; s.other = null; }
@@ -201,7 +216,8 @@ export class Channels {
    *  rows with their names, asked for only when they are needed. */
   hear(live: readonly SceneRow[], lit: string | null, joined: string | null = null, names: (() => readonly SceneRow[]) | null = null): void {
     this.live = live; this.lit = lit; this.names = names;
-    for (const s of live) { this.known.set(s.id, s); this.last.set(s.id, this.clock()); }
+    // (a scene keeps the name it was last shown by: one that ends while nobody looks is still called something)
+    for (const s of live) { this.known.set(s.id, s.name ? s : { ...s, name: this.known.get(s.id)?.name ?? '', detail: this.known.get(s.id)?.detail ?? '' }); this.last.set(s.id, this.clock()); }
     if (live.length) this.nobody = false;
     if (this.stay && !live.some((s) => s.id === this.stay)) {
       const now = this.clock();
@@ -215,7 +231,7 @@ export class Channels {
     const now = this.clock(), ids = this.swipe.kept(this.live.map((s) => s.id), now, this.stay !== null) ?? this.order();
     const rows = ids.flatMap((id) => { const l = this.live.find((s) => s.id === id);
       if (!l && id !== this.stay && now - (this.last.get(id) ?? -Infinity) > SCENE_KEPT * 1000) return [];
-      const k = l ?? this.known.get(id); return k ? [l ? k : { ...k, ended: true }] : []; });
+      const k = l ?? this.known.get(id); return k && (l || k.name || id === this.stay) ? [l ? k : { ...k, ended: true }] : []; });
     for (const id of this.known.keys()) if (!ids.includes(id)) { this.known.delete(id); this.last.delete(id); }
     const i = rows.findIndex((s) => s.id === this.stay);
     if (i >= 0) this.place = i;

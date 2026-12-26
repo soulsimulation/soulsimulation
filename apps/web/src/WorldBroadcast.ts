@@ -5,6 +5,7 @@ import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
+import { HOLD, SceneHold, type HeldView } from './scene-hold.ts';
 import { WorldDirector, MIN_CUT, MAX_HOLD, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type DirectorInput, type SubjectChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
@@ -104,7 +105,7 @@ const RIDER_DRIFT = .03;
 export const STAGE_WAIT = 3;
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = 8;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2;
 /** #6577: how long a move round a story may be planned (the view on screen held meanwhile) before it is refused (s). */
 export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
@@ -333,8 +334,12 @@ export class WorldBroadcast {
    *  on and since when, until when it is shown plainly (`plain`: nothing the planner offered could be filmed), and from where. */
   private readonly book = new SceneBook();
   private readonly reader = new SceneReader(entityOf);
+  /** #10946: the calm hold of its shots (scene-hold.ts); whose framing it last saw, and whether the picture was its own. */
+  private readonly hold = new SceneHold(); private holdOn = ['', '']; private holdPrepared = -Infinity; private steadied = false;
   private scenesAt = -Infinity;
-  private staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null } | null = null;
+  private staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
+    /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
+    plainAt: number; settled: boolean; seen: Map<string, number> } | null = null;
   /** #7926: when the lead's share of the frame was last measured (wall seconds). */
   private sharedAt = -Infinity;
   /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
@@ -465,7 +470,7 @@ export class WorldBroadcast {
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
     const started = performance.now();
     this.staged = null; this.framing = null;
-    const shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots);
+    let shot = this.direct(frame, records, scene, tick, dt, aspect, wallSeconds, movementDt, renderRoots), steady = false;
     // (`direct` sets the framing; read it back through its declared type, not the null it was cleared to above)
     const framing = this.framing as Framing | null;
     if (framing && this.mine.size && this.choice?.kind === 'subjects' && this.choice.members.some(id => this.mine.has(id))) this.framing = { ...framing, mine: true };
@@ -480,6 +485,9 @@ export class WorldBroadcast {
       this.wasPlanned = planned; this.shownKey = key;
     }
     if (!held) this.shown = shot?.pose ?? null;
+    // (#10946: while the viewer stays on a scene its shots last longer and change calmly; a ride's shot is one long one already)
+    if (!this.staying || framing?.path === 'ride') { if (this.steadied && this.framing && !held) this.framing = { ...this.framing, cut: true }; this.hold.reset(); this.steadied = false; }
+    else if (shot?.pose && !held && this.framing) { const calm = this.calmly(shot.pose, 'planned' in shot ? !!shot.planned?.cut : !!framing?.cut, 'planned' in shot, frame, aspect, wallSeconds, movementDt, renderRoots); if (calm) { shot = { ...shot, pose: calm } as typeof shot; steady = true; } }
     // (#6506 A5: a record is stamped with its frame's time, the clock its cuts are decided on, on the epoch's scale: stamped
     // when the frame's work was done, two cuts MIN_CUT apart read 5.99 s apart on the reel)
     this.epoch ??= Date.now() / 1000 - wallSeconds;
@@ -494,7 +502,7 @@ export class WorldBroadcast {
     // #2202: the camera's own cost per frame (ms), last 600 frames (#6505: 20,000 with ?camera-log=1, for the reel).
     const cost = ((globalThis as unknown as { __soulsBroadcastCost?: number[] }).__soulsBroadcastCost ??= []); cost.push(performance.now() - started); if (cost.length > this.costKeep) cost.shift();
     // (a planner pose is the planner's own composition, and a hold is the pose already shown: no lift)
-    const out = shot?.pose && !('planned' in shot) && !held ? { ...shot, pose: { ...shot.pose, target: liftHorizon(shot.pose.position, shot.pose.target) } } : shot;
+    const out = shot?.pose && !('planned' in shot) && !held && !steady ? { ...shot, pose: { ...shot.pose, target: liftHorizon(shot.pose.position, shot.pose.target) } } : shot;
     this.onScreen = out?.pose ?? null;
     // #7926: the share of the frame's height the shot's first Soul fills, twice a second (`__soulsBroadcastShare`, last 600)
     const lead = this.framing?.souls[0], e = lead ? frame[lead] : undefined;
@@ -631,7 +639,9 @@ export class WorldBroadcast {
       this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
       return { pose: this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots), shot: `${choice.label}:ride-side` }; }
     this.ride = null;
-    if (this.staying && wallSeconds < this.staying.plain) { const plain = this.plainShot(choice, frame, wallSeconds, renderRoots); if (plain) { this.lastTick = tick; return plain; } }
+    // (#10946: a plain view gives way to the planner's own shot in its first moments; after that it is a whole shot)
+    const plainly = () => { if (!this.staying || wallSeconds >= this.staying.plain) return null; const plain = this.plainShot(choice, frame, wallSeconds, renderRoots); if (plain) this.lastTick = tick; return plain; };
+    if (this.staying && wallSeconds - this.staying.plainAt >= PLAIN_TRIES) { const plain = plainly(); if (plain) return plain; }
     if (this.stage) {
       // C21: the planner films the choice (camera/broadcast-page.ts); null holds the view on screen (below)
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
@@ -652,6 +662,7 @@ export class WorldBroadcast {
       if (out === 'reject' && this.staying) { broadcastLog('reject', choice.key); this.elsewhere(wallSeconds); }
       else if (out === 'reject') { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.refused = choice.key; }
       else if (out && !('round' in out)) {
+        if (this.staying && wallSeconds < this.staying.plain) { this.staying.plain = -Infinity; this.staying.settled = true; }
         if (this.round) { this.round = null; this.tracker.reset(); }
         this.lastTick = tick; this.opening = null; this.blank = null; this.staged = out.lead;
         const b = out.beat, last = this.lastBeat;
@@ -670,13 +681,14 @@ export class WorldBroadcast {
         return { pose: { position: [q.eye[0], q.eye[1], q.eye[2]], target: [q.look[0], q.look[1], q.look[2]], fov: q.fov } as CameraPose, shot: `${choice.label}:${b.kind}:${q.shot}${out.move ? '+' + out.move : ''}`, planned: { shot: q.shot, reason: q.reason, high: q.high, cut: q.cut } as PlannedMark };
       }
     }
+    const plain = plainly(); if (plain) return plain;
     this.lastBeat = null; this.lastTick = tick;
     // #5366: nothing films this choice this frame (the planner not loaded yet, failed, or answering null): the view on
     // screen holds; with none, the opening town view. A choice nothing has filmed for STAGE_WAIT s is rejected, as a
     // planner rejection is, and the next is drawn.
     if (this.blank?.key !== choice.key) this.blank = { key: choice.key, since: wallSeconds };
     // (#10946: the line says another scene already: the old picture goes at once, for a plain view of the new one)
-    else if (this.staying) { if (wallSeconds - this.blank.since >= STAY_WAIT) { this.staying.plain = wallSeconds + PLAIN_HOLD; this.blank = null; } }
+    else if (this.staying) { if (wallSeconds - this.blank.since >= STAY_WAIT) { this.staying.plain = wallSeconds + PLAIN_HOLD; this.staying.plainAt = wallSeconds; this.blank = null; } }
     else if (wallSeconds - this.blank.since >= STAGE_WAIT) { broadcastLog('reject', choice.key); this.picker.reject(choice.key, wallSeconds); this.lastPick = -Infinity; this.blank = null; this.refused = choice.key; }
     if (this.onScreen) { this.framing = this.rundownHeld(); return { pose: this.onScreen, shot: `${choice.label}:hold`, held: true as const }; }
     const hints = this.hints?.(), v = this.viewsOf(hints);
@@ -691,16 +703,16 @@ export class WorldBroadcast {
       const started = performance.now(), at = (id: string) => frame[id]?.p, nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null;
       // (the director's own candidates of a moment ago; what Souls do together from the world's published activities)
       const together = nodes && !past ? this.reader.activities(input.bodies.map(b => b.id), nodes, started) : [];
-      const groups = groupScenes(this.picker.offered ?? candidates(input), input.bodies, together);
+      const groups = groupScenes(this.picker.offered ?? candidates(input), input.bodies, together, this.book.get(asked)?.members);
       let said: ReturnType<WorldBroadcast['said']> | null = null;
       const read = (members: readonly string[], g: { core: number }) => {
         const lines = members.flatMap(id => (said ??= this.said()).get(id) ?? []);
-        const facts = this.reader.facts(members, { nodes, at: id => frame[id], mine: id => this.mine.has(id), core: g.core, // (one alone "speaks" while a line of theirs is just heard; several talk as long as the director says so)
+        const facts = this.reader.facts(members, { nodes, at: id => frame[id], mine: id => this.mine.has(id), core: g.core, spoke: id => said!.get(id)?.private === false, // (one alone "speaks" while a line of theirs is just heard; several talk as long as the director says so)
           talk: lines.some(l => !l.private && (members.length > 1 || l.ago < 8)), private: lines.some(l => l.private), past, now: started });
         return { facts, name: sceneName(facts) };
       };
       // (while Broadcast chooses and nobody looks at the list, only the number is shown: the names wait until they are needed)
-      const named = channels.detailed, live = this.book.update(groups, now, at, named ? read : null, asked, !channels.open), on = this.book.get(asked), lead = this.subject;
+      const named = channels.detailed, live = this.book.update(groups, now, at, named ? read : null, asked, !channels.open, this.mostSeen()), on = this.book.get(asked), lead = this.subject;
       const names = () => { for (const s of live) this.book.tell(s, read(s.members, s), now); return this.rows(now, live); };
       channels.hear(named ? this.rows(now, live) : live.map(bare), live.find(s => lead !== null && s.members.includes(lead))?.id ?? null, on && !live.includes(on) ? this.book.joined(on, now)?.id ?? null : null, named ? null : names);
       const cost = ((globalThis as unknown as { __soulsScenesCost?: number[] }).__soulsScenesCost ??= []); cost.push(performance.now() - started); if (cost.length > 600) cost.shift();
@@ -712,7 +724,7 @@ export class WorldBroadcast {
     if (!on) {
       // a press (or the scene its people joined): the picture goes there at once, whatever was cut to a moment ago
       if (came) { this.stage?.leave(); this.cutClock = -Infinity; this.blank = null; this.refused = null; this.round = null; this.tracker.reset(); }
-      on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null };
+      on = this.staying = { id: 'scene:' + id, focus: here.includes(scene.lead) ? scene.lead : here[0] ?? scene.lead, since: now, plain: -Infinity, tried: 0, view: null, plainAt: -Infinity, settled: false, seen: new Map() };
     }
     // (nobody of it is here any more: the last picture stays while the line counts down)
     if (!here.length) return this.choice?.kind === 'subjects' && this.choice.key === on.id ? this.choice : null;
@@ -722,6 +734,31 @@ export class WorldBroadcast {
     const c = scene.choice, members = [on.focus, ...here.filter(m => m !== on.focus)].slice(0, 6);
     return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay' };
   }
+  /** #10946: the picture while the viewer stays: the shot on screen for its time, then what Broadcast shows by then. */
+  private calmly(view: CameraPose, cut: boolean, planned: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number, roots: readonly THREE.Object3D[]): CameraPose | null {
+    const on = this.staying!, choice = this.choice, was = this.rundownHeld(), asked = this.framing!, fresh = this.holdOn[0] !== on.id;
+    if (choice?.kind !== 'subjects' || choice.key !== on.id) return null;
+    if (fresh || on.settled) this.hold.reset();
+    on.settled = false;
+    // (whoever of the shot on screen is still in the scene; nobody: the view is lost)
+    const shown = fresh || !was || was.key !== on.id ? asked : was, there = shown.souls.filter(x => frame[x] && choice.members.includes(x)), first = there[0] ?? choice.focus, e = frame[first];
+    if (!e) return null;
+    if (!there.length) this.hold.lose();
+    on.seen.set(first, (on.seen.get(first) ?? 0) + dt);
+    const tall = e.activity === 'sit' ? 1.35 : 1.75, head: [number, number, number] = [e.p[0], e.p[1] + tall * .92, e.p[2]];
+    const ready = () => { if (now - this.holdPrepared >= 1 || now < this.holdPrepared) { this.rendered.prepare(roots); this.holdPrepared = now; } };
+    const open = (p: readonly [number, number, number]) => this.rendered.reach([...p], head) >= Math.hypot(p[0] - head[0], p[1] - head[1], p[2] - head[2]) - .6;
+    const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
+      at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20),
+      sees: v => { if (!inFrame(v as unknown as CameraPose, aspect, head)) return false; ready(); return this.rendered.evaluate(() => open(v.position)); },
+      way: path => { ready(); return this.rendered.evaluate(() => path.every(p => this.rendered.clear(p, .35) && open(p))); } });
+    this.holdOn = [on.id, asked.id]; this.steadied = out.own;
+    // (the shot on screen goes on in the rundown while it is held; what is moved to is Broadcast's)
+    this.framing = out.own && this.hold.still && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: out.cut };
+    return out.view as unknown as CameraPose;
+  }
+  /** #10946: the Soul the camera has shown most while the viewer stays: when its people part, the scene goes on with that one. */
+  private mostSeen(): string | null { const on = this.staying; return on ? [...on.seen].sort((a, b) => b[1] - a[1])[0]?.[0] ?? on.focus : null; }
   /** Who said something a moment ago (the director's own window for a talk), and whether it was for everyone. */
   private said() {
     const out = new Map<string, { private: boolean; ago: number }>(), hints = this.hints?.(), now = performance.now();
@@ -737,9 +774,9 @@ export class WorldBroadcast {
   private elsewhere(now: number) {
     const on = this.staying, here = this.choice?.kind === 'subjects' ? this.choice.members : [];
     if (!on) return;
-    this.stage?.leave(); this.blank = null; this.lastPick = -Infinity;
+    this.hold.lose(); this.stage?.leave(); this.blank = null; this.lastPick = -Infinity;
     if (now - on.since > 20) on.tried = 0;
-    if (++on.tried >= Math.max(1, here.length)) { on.plain = now + PLAIN_HOLD; on.tried = 0; on.view = null; return; }
+    if (++on.tried >= Math.max(1, here.length)) { on.plain = now + PLAIN_HOLD; on.plainAt = -Infinity; on.tried = 0; on.view = null; return; }
     on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now;
   }
   /** #10946: a scene shown plainly: from the side with the most room, near enough to see faces, never through anything. */

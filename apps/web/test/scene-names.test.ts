@@ -63,6 +63,14 @@ test('a talk within a larger company: the place is what one sees; the two who ta
   assert.deepEqual(name({ people: p, talk: true, place: 'Campfire' }), ['Campfire', 'Talking · Ada, Bo, Cass and 2 others']); assert.deepEqual(name({ people: p.slice(0, 3), talk: true, place: 'Bar' }), ['Ada and Bo talking', 'Bar']);
   assert.deepEqual(name({ people: who('Ada', 'Bo', 'Cass', 'Dov'), place: 'Campfire', doing: 'sitting', idle: true }), ['Campfire', 'Ada, Bo, Cass and Dov']); assert.deepEqual(name({ people: p, talk: true, private: true, place: 'Campfire' }), ['Ada, Bo and 3 others', '']);
 });
+test('a deed names only those who do it, a talk only those who spoke; the others are with them', () => {
+  const p = (does: (string | null)[], spoke: number[] = []) => who('Ada', 'Bo', 'Cy').slice(0, does.length).map((x, i) => ({ ...x, ...(does[i] ? { does: does[i]! } : {}), ...(spoke.includes(i) ? { spoke: true } : {}) }));
+  assert.deepEqual(name({ people: p(['painting', 'reading']), doing: 'painting', idle: false, place: 'Bar' }), ['Ada painting', 'With Bo · Bar']);
+  assert.deepEqual(name({ people: p(['painting', 'painting']), doing: 'painting', idle: false, place: 'Bar' }), ['Ada and Bo painting', 'Bar']);
+  assert.deepEqual(name({ people: p(['painting', 'painting', 'painting'], [0]), doing: 'painting', idle: false, talk: true }), ['Ada speaking', 'With Bo and Cy']);
+  assert.deepEqual(name({ people: p([null, null, null], [0, 2]), talk: true, place: 'Bar' }), ['Ada and Cy talking', 'With Bo · Bar']);
+  assert.deepEqual(name({ people: p(['painting', 'reading']), doing: 'painting', idle: false, thing: 'Supper table' }), ['Supper table', 'Ada and Bo']);
+});
 test('two scenes of one name are told apart by the place, else by somebody in them', () => {
   const s = (place: string | null, ...n: string[]) => { const facts: SceneFacts = { people: who(...n), thing: 'Supper table', place }; return { name: 'Supper table', facts }; };
   assert.deepEqual(distinctNames([s('Library', 'Bo'), s('Kitchen', 'Kit')]), ['Supper table, Library', 'Supper table, Kitchen']);

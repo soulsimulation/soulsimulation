@@ -137,6 +137,28 @@ test('one stays on somebody alone: another paints beside them for a minute, or t
   hold((t) => { l = go(t, sees([me(41, 'sit'), ...table]), id); assert.ok(mine()!.includes('me')); }, 83, 30); assert.equal(mine()!.length, 4);
   hold((t) => { l = go(t, sees([me(80, 'walk'), ...table]), id); assert.deepEqual(mine(), ['me']); }, 114, 10); assert.ok(l.some((s) => s.members.length === 3), 'and the table is a scene again');
 });
+test('those of a scene stayed on who are still near one another remain one scene: painters who stop, walk on side by side; four who rise', () => {
+  const two = (activity: string, x = 0) => [{ id: 'a', p: [x, 0, 0], activity }, { id: 'b', p: [x + 1.5, 0, 0], activity }], { go } = book(); let l = go(0, sees(two('paint'))); const id = l[0]!.id;
+  hold((t) => { l = go(t, groupScenes([], two('idle'), [], l[0]!.members), id); assert.deepEqual(l.map((s) => [s.id, s.members.length]), [[id, 2]]); }, .5, 20);
+  hold((t) => { l = go(t, groupScenes([], two('walk', t), [], l[0]!.members), id); assert.deepEqual(l.map((s) => [s.id, s.members.length]), [[id, 2]]); }, 21, 20);
+  const four = (activity: string) => [0, 1, 2, 3].map((i) => ({ id: 's' + i, p: [i * 1.4, 0, 0], activity })); assert.deepEqual(groupScenes([], four('idle'), [], ['s0', 's1', 's2', 's3']).map((g) => g.members.length), [4]);
+  assert.equal(groupScenes([], four('idle')).length, 4, 'and to nobody who stays they are four who stand about');
+  // (two of the four talk: the four are still one scene; asleep they are not)
+  const talk = groupScenes(candidates({ bodies: four('idle'), speaking: new Map([['s0', { thread: 't', at: 9 }], ['s1', { thread: 't', at: 9 }]]), now: 10, landmarks: [] }), four('idle'), [], ['s0', 's1', 's2', 's3']); assert.deepEqual(talk.map((g) => g.members.length), [4]);
+  assert.equal(groupScenes([], two('sleep'), [], ['a', 'b']).length, 2);
+});
+test('they part: the scene goes with the one the camera has shown most, whoever is with the other', () => {
+  const b = new SceneBook(), at = (x: number, y: number) => [{ id: 'a', p: [x, 0, 0], activity: 'paint' }, { id: 'b', p: [y, 0, 0], activity: 'paint' }, { id: 'c', p: [101, 0, 0], activity: 'paint' }], go = (t: number, g: ReturnType<typeof groupScenes>, stay: string | null = null) => b.update(g, t, () => [0, 0, 0], read, stay, false, 'b');
+  const id = go(0, sees(at(0, 1))).find((s) => s.members.includes('a'))!.id; go(1, sees(at(0, 40)), id); assert.deepEqual(b.get(id)!.members, ['b']); go(2, sees(at(0, 100)), id); assert.deepEqual([...b.get(id)!.members].sort(), ['b', 'c']);
+});
+test('a name read minutes ago is not shown once more; a scene that ended while nobody looked has a name or no row', () => {
+  const b = new SceneBook(), g = sees([{ id: 'a', p: [0, 0, 0], activity: 'paint' }]), as = (n: string) => ({ facts: { people: [{ id: 'a', name: 'Ada' }] }, name: { name: n, detail: '', by: ['a'], sig: n } });
+  const s = b.update(g, 0, () => [0, 0, 0], () => as('Ada painting'))[0]!; for (let t = 1; t < 200; t++) b.update(g, t, () => [0, 0, 0], null); b.tell(s, as('Ada sleeping'), 200); assert.equal(s.name.name, 'Ada sleeping');
+  let now = 0; const c = new Channels(() => now), names = (...ids: string[]) => () => ids.map((id) => row(id)); c.subscribe(() => {}); const bare = (...ids: string[]) => ids.map((id) => row(id, { name: '' }));
+  c.hear(bare('a', 'b', 'x'), 'a', null, names('a', 'b', 'x')); c.hold(); now += 7000; c.hear(bare('a', 'y', 'b'), 'a', null, names('a', 'y', 'b')); now += 1000; c.hear(bare('a', 'b'), 'a', null, names('a', 'b')); c.hold();
+  c.hear(bare('a', 'b'), 'a', null, names('a', 'b')); now += 2000; c.hear(bare('a'), 'a', null, names('a')); assert.ok(c.read().rows.some((r) => r.id === 'b' && r.ended && r.name === 'scene b'));
+  assert.ok(c.read().rows.every((r) => r.name || !r.ended), JSON.stringify(c.read().rows)); assert.ok(c.read().rows.some((r) => r.id === 'x' && r.ended && r.name === 'scene x'));
+});
 test('while Broadcast chooses only the number is told; a press has the names at once', () => {
   let now = 0, asked = 0; const c = new Channels(() => now), bare = ['a', 'b', 'c'].map((id) => row(id, { name: '' })), names = () => { asked++; return ['a', 'b', 'c'].map((id) => row(id)); }; c.subscribe(() => {});
   for (; now < 60_000; now += 1000) c.hear(bare, 'a', null, names);

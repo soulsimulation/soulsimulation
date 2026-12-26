@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { channels } from '../src/scene-channels.ts';
+import { HOLD } from '../src/scene-hold.ts';
 import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
 import { setBuildNodes } from '../src/v2-engine/creator-build.ts';
 import { speakingNow } from '../src/dialogue-speaking.ts';
@@ -67,16 +68,38 @@ test('a third joins: the same scene, and it is filmed too', async () => {
   const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
   const id = channels.on; w.put('fay', 2.5, 'paint'); const rows = w.play(MAX_HOLD * 6); assert.equal(channels.on, id); assert.ok(rows.some((r) => r.souls.includes('fay'))); assert.ok(with_(rows, 'ada', 'bo', 'fay')); w.close();
 });
+test('they part: the scene goes on with the one the camera has shown most', async () => {
+  const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
+  const id = channels.on, most = w.play(8).at(-1)!.souls[0]!, other = most === 'ada' ? 'bo' : 'ada'; w.put(other, 150, 'walk'); w.put(most, -60, 'walk');
+  const rows = w.play(40); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, false); assert.ok(with_(rows.slice(40), most)); w.close();
+});
+test('a shot of a scene stayed on lasts 15 s and more though the planner cuts every 8, indoors; hidden people are left within 2 s; automatic has the planner\'s cuts', async () => {
+  const w = await open(), stage = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean } } }; rendered: { reach(a: number[], b: number[]): number; clear(): boolean } }); stage.rendered.clear = () => false; const shot = stage.stage.shot.bind(stage.stage); let last = 0, side = 1;
+  stage.stage.shot = (...a) => { const s = shot(...a); if (w.now() - last >= 8) { last = w.now(); side = -side; s.pose.cut = true; } s.pose.eye[0] = s.pose.look[0]! + 5 * side; return s; };
+  w.play(5); channels.step(1); w.play(1); const cuts = (rows: Row[]) => rows.filter((r) => r.cut).map((r) => r.t), of = cuts(w.play(120)); assert.ok(of.length >= 2 && of.length <= 8, `${of}`);
+  for (let i = 1; i < of.length; i++) assert.ok(of[i]! - of[i - 1]! >= 14.9, `${of}`);
+  // (a wall between: nothing is seen from where the camera stands)
+  const from = w.now(), reach = stage.rendered.reach.bind(stage.rendered); stage.rendered.reach = (a, b) => (w.now() < from + 3 ? 0 : reach(a, b)); assert.ok(cuts(w.play(2)).length === 1); stage.rendered.reach = reach;
+  channels.automatic(); const auto = cuts(w.play(60)); assert.ok(auto.length >= 5, `${auto}`); w.close();
+});
+test('a plain view gives way to the planner\'s shot in its first two seconds; after that it is a whole shot, never one of 8 s', async () => {
+  const w = await open(), press = () => { w.stage.answer = null; w.stage.calls = 0; channels.step(1); }; w.play(5); press(); assert.equal(w.play(1.2).at(-1)!.path, 'view'); w.stage.answer = 'shot'; assert.equal(w.play(.3).at(-1)!.path, 'planner');
+  press(); const at = w.now(); w.play(5); w.stage.answer = 'shot'; const rows = w.play(60), first = rows.find((r) => r.path === 'planner')!; assert.ok(first.t - at >= HOLD.least, `${first.t - at}`); w.close();
+});
+test('two at work stop and only stand there: the scene stayed on goes on with both', async () => {
+  const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
+  const id = channels.on, count = channels.read().count; w.put('ada', 0, 'idle'); w.put('bo', 1.5, 'idle'); w.play(20); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, false); assert.equal(channels.read().count, count); w.close();
+});
 test('the scene ends: the picture stays with it while the line counts, then Broadcast goes on by itself', async () => {
   const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
-  const id = channels.on; w.play(5); w.put('ada', -60, 'walk'); w.put('bo', 150, 'walk'); w.play(5); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, true); assert.ok(channels.read().ended! > 0);
+  const id = channels.on; w.play(5); delete w.frame.ada; delete w.frame.bo; w.play(5); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, true); assert.ok(channels.read().ended! > 0);
   const after = w.play(12); assert.equal(channels.on, null); assert.ok(after.at(-1)!.key && !after.at(-1)!.key.startsWith('scene:')); w.close();
 });
 test('everybody leaves, and nobody is there: no picture is lost and nothing throws', async () => {
   const w = await open(); w.play(5); channels.step(1); w.play(2); for (const id of Object.keys(w.frame)) delete w.frame[id]; w.play(15);
   assert.equal(channels.on, null); assert.equal(channels.read().count, 0); channels.step(1); assert.equal(channels.read().nobody, true); w.put('ada', 0, 'paint'); w.play(3); assert.equal(channels.read().count, 1); w.close();
 });
-test('a seek or another camera lets the scene go', async () => { const w = await open(); w.play(5); channels.step(1); w.play(1); w.b.reset(); assert.equal(channels.on, null); w.close(); });
+test('a seek or another camera lets the scene go', async () => { const w = await open(); w.play(5); channels.step(1); w.play(1); const seen = (w.b as unknown as { picker: WorldDirector }).picker; assert.ok(seen.offered); w.b.reset(); assert.equal(channels.on, null); assert.equal(seen.offered, null, 'who talked before the jump is not together after it'); w.close(); });
 test('a moment of the past has its scenes as well, without the present\'s names of activities', async () => { const w = await open(undefined, true); w.play(5); assert.equal(channels.read().count, 3); channels.step(1); const id = channels.on; w.play(30); assert.equal(channels.on, id); w.close(); });
 test('private talk: its people\'s names and nothing more', async () => {
   const w = await open(); setBuildNodes(() => new Map(['ada', 'bo'].map((id) => [id, { id, kind: 'souls:body', name: id, soul: id }])) as never);
