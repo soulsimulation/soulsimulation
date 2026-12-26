@@ -41,12 +41,13 @@ test('a kind record is the old page\'s def: kit parts in metres and radians, or 
   assert.ok(baked.colliders.length > 0, 'its kit parts are solid, as a kit def\'s are');
 });
 
-test('#11074: a kind that goes on deep water, or whose own shape says boat, is a boat of the page; one on the ground, or a box, is not', () => {
+test('#11074: a kind whose look says boat is a boat of the page, by its shape, its parts or an uploaded model; its box alone is not', () => {
   const def = (e: object) => kindDef('atelier:hull@1a2b3c4d5e6f7a8b', bytes({ format: 'souls-entry/1', kind: 'atelier:hull', geometry: { bounds_mm: [1000, 500, 3000] }, ...e }))!.def;
-  const shape = (tags?: string[]) => ({ looks: { shape: { ...(tags ? { tags } : {}), shapes: [{ kind: 'box', at: [0, 250, 0], size: [1000, 500, 3000], color: '#995b32' }] } } }), on = (ground: string) => ({ vehicle: { drive: 'helm', ground } });
-  for (const e of [shape(['boat', 'water']), { ...shape(), ...on('deep_water') }, { ...KIT, ...on('deep_water') }, { ...MODEL, ...on('deep_water') }]) assert.ok(isBoat(def(e)), JSON.stringify(e).slice(0, 90));
-  assert.deepEqual(def({ ...shape(['boat']), ...on('deep_water') }).tags, ['boat']);
-  for (const e of [shape(), shape(['water']), { ...shape(), ...on('level') }, { ...shape(), ...on('air') }, on('deep_water')]) { const d = def(e); assert.ok(!isBoat(d) && d.anchor === 'base', JSON.stringify(e).slice(0, 90)); }
+  const shapes = [{ kind: 'box', at: [0, 250, 0], size: [1000, 500, 3000], color: '#995b32' }], tagged = (tags: string[], more = {}) => ({ looks: { ...more, shape: { tags, shapes } } });
+  const drawn = { shape: tagged(['boat', 'water']), parts: { ...KIT, looks: { shape: { tags: ['boat'] } } }, model: { ...MODEL, looks: { ...MODEL.looks, shape: { tags: ['transport', 'boat'] } } } };
+  for (const [name, e] of Object.entries(drawn)) assert.ok(isBoat(def(e)), name);
+  assert.deepEqual([drawn.shape, drawn.parts, drawn.model].map((e) => def(e).tags), [['boat', 'water'], ['boat'], ['boat']]);
+  for (const e of [tagged([]), tagged(['water']), KIT, MODEL, { looks: { shape: { tags: ['boat'] } } }]) { const d = def(e); assert.ok(!isBoat(d) && d.anchor === 'base', JSON.stringify(e).slice(0, 90)); }
 });
 
 test('things of a defined kind become entities at their world pose, once; a removed thing is removed', () => {
