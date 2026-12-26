@@ -206,7 +206,7 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
             &step("salut"),
             ["forms.greet.steps.0.move", "salute"],
         ),
-        (&salute, at_a_point, ["forms.greet.steps.0", "point"]),
+        (&salute, at_a_point, ["forms.greet.steps.0.at", "leave"]),
     ] {
         god.refused(&w, &board("mine:board", moves, steps), words)
             .await;
