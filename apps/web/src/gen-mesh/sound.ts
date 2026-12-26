@@ -33,7 +33,7 @@ import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' 
 import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
-import { Strikes, StrikesThen } from './struck.ts';
+import { Strikes, StrikesThen, toldBy, type Struck } from './struck.ts';
 import { playSpeed, v2History } from '../v2-engine/history.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
@@ -161,10 +161,13 @@ function playTunes(host: Host, x: number, y: number, z: number) {
 // #10095: a sound tied to an event (a wind chime rung) is heard once, when the world time shown reaches it, at its thing.
 // Looking back, it is those of the time shown (#11033), and only at the speed it had.
 const strikes = new Strikes(), strikesThen = new StrikesThen();
+/** The strokes the world tells round the time shown: the past's own while the page looks back, else the live ones. */
+let told: readonly Struck[] = [];
 function playStruck(host: Host, x: number, y: number, z: number) {
-  if (typeof host.worldSeconds !== 'number') return;
+  if (typeof host.worldSeconds !== 'number') { told = []; return; }
   const now = host.worldSeconds * 1e6, past = v2History()?.struck(now) ?? null, then = strikesThen.due(past, now, playSpeed());
-  const due = past ? then : strikes.due(linkEnds()?.struck?.() ?? [], now);
+  told = past ?? linkEnds()?.struck?.() ?? [];
+  const due = past ? then : strikes.due(told, now);
   if (!ctx || !master || settings.muted || !audible()) return;
   for (const s of due) for (const h of s.sounds) {
     const g = falloff(Math.hypot(s.place[0] - x, s.place[1] - y, s.place[2] - z), h.reach_mm / 1000, h.volume_permille / 1000);
@@ -681,7 +684,7 @@ function step(host: Host) {
       if(e.source==='object'){const live=model.entities.get(e.id.replace(/#\d+$/, ''));if(!live)continue;e.state={...e.state,...live.state};}
       const k = (e.spec.when ?? '').replace(/^!/, ''), v = e.state[k], prev = lastValue.get(e.id);
       lastValue.set(e.id, v);
-      if (prev !== undefined && prev !== v && condition(e.spec.when, e.state, night) && ctx) { const g = falloff(d, e.spec.radius, e.spec.volume); if (g > 0.001) oneShot(ctx, e.spec.kind, g); }
+      if (prev !== undefined && prev !== v && condition(e.spec.when, e.state, night) && ctx && !toldBy(told, e.spec.kind, e.pts[0])) { const g = falloff(d, e.spec.radius, e.spec.volume); if (g > 0.001) oneShot(ctx, e.spec.kind, g); }
       continue;
     }
     if (!condition(e.spec.when, e.state, night)) continue;
