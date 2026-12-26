@@ -672,7 +672,7 @@ pub fn check(entry: &Json) -> Result<(), String> {
         }
         if of.get("at").is_some() && !goes {
             return Err(format!(
-                "{at}.at: a movement of a world's own is made where the body stands; leave \"at\" out, or make a common one there (touch, press, stroke)"
+                "{at}.at: a movement of a world's own is made where the body stands; leave \"at\" out, say \"point\" in its keys, or make a common one there (touch, press, stroke)"
             ));
         }
     }

@@ -1675,7 +1675,7 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   is a small letter, then small letters, digits and `_`, at most 40, never a common move's nor `sit`, `lie` or `rise`.
   The kind's own name is at most 80 letters, as every record of the movement holds it.
 - **One body, where it stands.** No `contact`, `round`, `ground` or `hold_us`, and no step makes it `at` a point of a
-  thing: a common move does that. `effector` is `hand` (at most 700 mm) or `aim` (at most 20 m); a role's movement
+  thing unless its keys say `"point"` (below). `effector` is `hand` (at most 700 mm) or `aim` (at most 20 m); a role's movement
   that is not aimed is made at the member itself, not at another. `seated` and `uses_held` are as above.
 - **Drawn by keys or by a clip.** `{"keys", "loop"}`: the keys above, 1 to 64, at least 100 ms apart, and beside their
   values `side_mrad` (a lean to the side, + to the right), `feet_mm` (how far each foot stands from the middle) and
@@ -1686,6 +1686,13 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   place of a hand's three numbers, `"brow"`, `"mouth"`, `"heart"` or `"hip"`, the hand's own side of it. The page finds the
   place on each body, and it goes along when the body leans or bows its head. Between a word and numbers the hand goes from
   the one to the other. Never another body's: that needs the other's own yes.
+- **A hand to a point of the thing** ([#11060](https://github.com/soulsimulation/soulsimulation/issues/11060)): in keys next
+  to each other, for one hand, `"point"` in place of its numbers: `"hands": [null, "point"]`. The step names the point, as
+  for a common move: `{"step": "move", "move": "ring_wide", "at": "rim"}`; one that names none is refused, and so is a role.
+  The first such key is the contact, at the end of `start_up_us`; the hand comes to it from the key before, rests on the
+  point until the last such key and goes on to the key after. `effector` is `hand`, without `loop`. The world measures from
+  the body to the point with `reach_mm` and refuses `out-of-reach`, as for a common move. Only a point of the kind's own
+  thing: another kind cannot use such a movement by its full name.
 - **What it draws, it claims:** `manipulator` for a hand, `gaze` for `look_mrad`, `locomotion` for the lean, the hop, the
   side lean and the feet, all three for a clip. One hand drawn is made with that hand when it holds nothing, else with
   the other; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with

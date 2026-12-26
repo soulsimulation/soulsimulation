@@ -1,7 +1,7 @@
 //! #10933: a movement of a creator's own, as data, on a served world. A god defines a board whose form is done with the
 //! board's own salute, made of keys, and then with a common wave; a Soul does it, and the record that viewers draw from
 //! names the salute in full. A second kind makes the board's salute by that full name. A record past a limit is refused
-//! by the world itself, at whatever path the fault is, and so is a movement made at a point of a thing. A Soul with a
+//! by the world itself, at whatever path the fault is, and so is one made at a point it does not go to. A Soul with a
 //! loaf in one hand salutes with the other, and is refused a movement of both. The same is true after the world is
 //! started again. Two in an activity whose roles name a movement of its own each make it where they stand, metres apart.
 #![allow(clippy::disallowed_methods, dead_code)]
@@ -64,8 +64,8 @@ fn define(w: &Seeded, record: &str) -> Op {
     }
 }
 
-/// The movements of `body` that viewers were told of, in order: each record's name and the hands it holds.
-fn made(w: &Seeded, body: Id) -> Vec<(String, Vec<String>)> {
+/// The movements of `body` that viewers were told of, in order: each record as the log holds it.
+fn told(w: &Seeded, body: Id) -> Vec<Value> {
     all_parts(w)
         .into_iter()
         .flat_map(|p| p.effects)
@@ -73,14 +73,25 @@ fn made(w: &Seeded, body: Id) -> Vec<(String, Vec<String>)> {
         .filter(|v| {
             v.name.as_str() == "souls:form-move" && v.fields.get(&2) == Some(&body.to_value())
         })
+        .filter_map(|v| v.fields.get(&3).cloned())
+        .collect()
+}
+
+fn text(v: &Value) -> String {
+    match v {
+        Value::Text(n) => n.as_str().to_owned(),
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        v => panic!("not text: {v:?}"),
+    }
+}
+
+/// Of the same records, each one's name and the hands it holds.
+fn made(w: &Seeded, body: Id) -> Vec<(String, Vec<String>)> {
+    told(w, body)
+        .into_iter()
         .filter_map(|v| {
-            let Some(Value::Map(r)) = v.fields.get(&3) else {
+            let Value::Map(r) = v else {
                 return None;
-            };
-            let text = |v: &Value| match v {
-                Value::Text(n) => n.as_str().to_owned(),
-                Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
-                v => panic!("not text: {v:?}"),
             };
             let limbs: Vec<String> = match r.get(&4) {
                 Some(Value::Array(l)) => l.iter().map(text).collect(),
@@ -319,6 +330,75 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     let got = does(&mut h, "mine:greet", at);
     assert_eq!(got.kind, 1, "the greeting after a restart: {got:?}");
     assert_eq!(names(&made(&w, body)[before..]), [&*named, "souls:wave"]);
+    drop(process);
+}
+
+/// A movement of the right hand to a point of the thing: out to the side, there from `there` to 650 thousandths of its two
+/// seconds, and down. The world has its contact 0.8 s after it begins.
+fn to_the_point(there: u32) -> String {
+    let down = "[60,20,-600]";
+    format!(
+        r#"{{"claims":["manipulator"],"blocks":["manipulator"],"cancels_on":["claim_taken"],"effector":"hand",
+        "reach_mm":700,"phases":{{"start_up_us":800000,"slide_us":500000,"recovery_us":700000}},
+        "draw":{{"keys":[{{"at_permille":0,"hands":[null,{down}]}},{{"at_permille":200,"hands":[null,[100,450,100]]}},
+        {{"at_permille":{there},"hands":[null,"point"]}},{{"at_permille":650,"hands":[null,"point"]}},
+        {{"at_permille":1000,"hands":[null,{down}]}}]}}}}"#
+    )
+}
+
+/// #11060: a creator's movement whose hand goes to a point of the thing, of two kinds that have nothing in common but the
+/// key: a bell with its rim before the chest and a stone with a mark above the shoulder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_from_too_far_not_at_all() {
+    let (w, socket, process, scope, mut god) = opened("ownpt", 1).await;
+    let table = |there: u32| format!(r#"{{"ring_wide":{}}}"#, to_the_point(there));
+    let at = |p: &str| format!(r#"{{"step":"move","move":"ring_wide","at":"{p}"}}"#);
+    let tall = |kind: &str, point: &str, up: u32, there: u32, step: &str| {
+        board(kind, &table(there), step)
+            .replacen("knob", point, 1)
+            .replacen("[0,900,0]", &format!("[0,{up},0]"), 1)
+            .replacen("[300,900,300]", "[300,1800,300]", 1)
+    };
+    god.refused(
+        &w,
+        &tall("mine:bell", "rim", 1000, 400, &step("ring_wide")),
+        ["forms.greet.steps.0.at", "goes to a point of the thing"],
+    )
+    .await;
+    god.refused(
+        &w,
+        &tall("mine:bell", "rim", 1000, 500, &at("rim")),
+        ["moves.ring_wide.draw.keys.2.at_permille", "at 400, not at 500"],
+    )
+    .await;
+
+    let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
+    let body = body_of(&w, h.soul);
+    for (kind, point, up, x) in [
+        ("mine:bell", "rim", 1000, 6 * M),
+        ("mine:stone", "mark", 1550, 9 * M),
+    ] {
+        let full = god
+            .defines(&w, &tall(kind, point, up, 400, &at(point)))
+            .await;
+        let thing = god.places(&w, &full, x).await;
+        walked(&mut h, &w, x - 2 * M);
+        let before = told(&w, body).len();
+        let got = does(&mut h, "mine:greet", thing);
+        println!("{kind} from two metres: {got:?}");
+        refused_as(&got, "out-of-reach", kind);
+        assert_eq!(told(&w, body).len(), before, "{kind}: nothing moves");
+        walked(&mut h, &w, x - 400_000);
+        let got = does(&mut h, "mine:greet", thing);
+        assert_eq!(got.kind, 1, "{kind}: {got:?}");
+        let now = told(&w, body);
+        println!("{kind}: {:?}", &now[before..]);
+        let [Value::Map(r)] = &now[before..] else {
+            panic!("{kind}: one movement: {:?}", &now[before..]);
+        };
+        assert_eq!(text(&r[&2]), format!("{full}/ring_wide"));
+        assert_eq!(text(&r[&6]), point, "the point its step names");
+    }
     drop(process);
 }
 

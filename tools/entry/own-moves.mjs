@@ -166,7 +166,7 @@ export function ownMovesWrong(entry) {
     if (role) continue;
     if (s.step !== 'move') return `${p}.move: only a move step is made with a movement of a world's own`;
     if (goes && s.at === undefined) return `${p}.at: this movement goes to a point of the thing: name it`;
-    if (s.at !== undefined && !goes) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, or make a common one there (touch, press, stroke)`;
+    if (s.at !== undefined && !goes) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, say "point" in its keys, or make a common one there (touch, press, stroke)`;
   }
   return null;
 }
