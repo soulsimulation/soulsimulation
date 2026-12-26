@@ -43,7 +43,7 @@ export const RULES = {
   early: 2, later: 1.35, settled: 15, long: 30, tired: .7,
   /** One Soul alone in whose doing nothing new has happened is left for whatever else goes on after `one[0]` s, for anything after `one[1]`. */
   one: [30, 60] as const,
-  /** People silent for so long after a talk are left for one who has waited too long (`wait`); else only for what is worth clearly more, as while they speak (s). */
+  /** People silent after a talk are waited with until something begins elsewhere, but for so long only while several others go on (s). */
   silent: 10,
   /** After `most` s another takes over that is worth `tired` of it; after `last` s any that is worth so much of it. */
   last: 110, spent: .2,
@@ -51,8 +51,8 @@ export const RULES = {
    *  begun something and was not seen for `back` s. */
   glance: [30, 15] as const,
   /** Who has done something for so long without being shown comes next when a scene is over, falls silent or has had its time, before a group seen
-   *  already; is shown for `glance[1]` s at least. Who stops for less than `new` s goes on (s). */
-  wait: 240,
+   *  already; is shown for `glance[1]` s at least. A pause of up to `off` s does not end the wait (s). */
+  wait: 240, off: 90,
   /** A line or a movement that ends within this long is waited for, unless what waits is worth `big` times as much (s). */
   mid: 4, big: 2,
   /** The same Souls come back after this long, or when something new began among them (s). */
@@ -218,9 +218,11 @@ export class Newsroom implements Director {
       if (!this.go(next(does), t, input, 'began') && !here!.soon && !this.go(this.pick(soon, RULES.band, input, t), t, input, 'soon') && held >= on.length) this.quiet(rest, here, t, input, scenes);
       return;
     }
-    // a pause belongs to the talk: people who are silent are left for what is worth clearly more, as while they speak, or for one who has waited too long
+    // silent after a talk: they are waited with, until something begins elsewhere or somebody has waited too long (and nobody is left again as soon as the camera has come)
+    const begins = here!.quiet === null || held < RULES.settled ? [] : does.filter((s) => s.quiet === null && s.begun.some((b) => b.at > t - here!.quiet!));
+    const several = here!.quiet !== null && held >= RULES.settled && (begins.length || here!.quiet >= RULES.silent) ? does.filter(goes) : [];
     const late = here!.quiet !== null && here!.quiet >= RULES.silent && held >= RULES.settled ? this.overdue(does, t) : null;
-    if (late) return void this.go(late, t, input, 'began');
+    if (late || several.length || begins.length) return void this.go(late ?? next(several.length ? several : begins), t, input, 'began');
     // one alone, and nothing new
     if (on.who.length === 1 && held >= RULES.one[0] && t - here!.news >= RULES.one[0] && !this.waitsFor(here!, live, held, t)) {
       if (this.go(next(does), t, input, 'long') || this.go(this.pick(live, RULES.band, input, t), t, input, 'long')) return;
@@ -253,7 +255,7 @@ export class Newsroom implements Director {
     const better = live.filter((s) => s.worth >= bar);
     if (!better.length || this.waitsFor(here, better, held, t)) return;
     const to = this.pick(better, R.band, input, t);
-    this.go((held >= R.most ? this.before(to, t) : null) ?? to, t, input, held >= R.most ? 'long' : 'better');
+    this.go(this.before(to, t) ?? to, t, input, held >= R.most ? 'long' : 'better');
   }
   /** Somebody is in the middle of a line or a movement that ends soon: the cut waits for it. */
   private waitsFor(here: Scene, others: Scene[], held: number, t: number): boolean {
@@ -319,7 +321,7 @@ export class Newsroom implements Director {
   private wait(scenes: Scene[], here: Scene | null, t: number): void {
     const does = new Set<string>();
     for (const s of scenes) if (s !== here && s.level >= DOING.way) for (const id of s.core) { does.add(id); const w = this.waits.get(id); if (w) w.last = t; else this.waits.set(id, { from: t, last: t }); }
-    for (const [id, w] of this.waits) if (here?.core.includes(id) || t - w.last > RULES.new) this.waits.delete(id);
+    for (const [id, w] of this.waits) if (here?.core.includes(id) || t - w.last > RULES.off) this.waits.delete(id);
     this.due = scenes.filter((s) => s !== here && s.level >= DOING.does && !this.bans(s) && (s.ends === null || s.ends - t > RULES.over));
   }
   /** Who does something and has waited too long, the longest first. */
