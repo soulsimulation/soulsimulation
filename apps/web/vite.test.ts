@@ -35,6 +35,17 @@ test('#10093: what an entry says of its ride goes with its looks', () => {
   assert.ok(rides.length >= 4 && rides.includes('eden:open_bus'), `the rides: ${rides}`);
 });
 
+test('#10758: from which place a thing is driven goes with its looks', () => {
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { vehicle?: object }>, driven: string[] = [];
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; vehicle?: { drive: string } }; if (!looks[e.kind]) continue;
+    assert.deepEqual(looks[e.kind].vehicle, e.vehicle && { drive: e.vehicle.drive }, e.kind); if (e.vehicle) driven.push(e.kind); }
+  assert.ok(driven.includes('eden:rowing_boat') && driven.includes('eden:open_car'), `the driven things: ${driven}`);
+});
+
 test('physical entries with roles retain their shape, state and declared slot posture; activities stay object-free', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>();
   const context = { addWatchFile() {}, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
