@@ -13,8 +13,9 @@
 @media (max-width:1000px){.subtitles{--row:2}}
 /* touch: above the "Now showing" chip, whether it is there or not */
 @media (min-width:701px) and (pointer:coarse){.subtitles{bottom:max(calc(136px + var(--sa-b)),calc(var(--above,0px) + 8px))}}
-@media (max-width:700px){.subtitles{left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));bottom:max(calc(84px + var(--sa-b)),calc(var(--above,0px) + 8px));font-size:17px;text-align:left}
+@media (max-width:700px){.subtitles{left:calc(8px + var(--sa-l));right:calc(8px + var(--sa-r));bottom:max(calc(16px + var(--sa-b)),calc(var(--foot,0px) + 10px),calc(var(--above,0px) + 8px));font-size:17px;text-align:left}
  .subtitles p{padding:5px 11px}}
+.world-labels .under-its-words{visibility:hidden!important}
 .subtitles-read{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .navbar-popover .conversation-choice{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px;padding:0 10px;font-weight:inherit}
 .navbar-popover .conversation-choice select{font:inherit;font-weight:500;color:inherit;background:color-mix(in srgb,var(--fg) 7%,transparent);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
