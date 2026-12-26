@@ -10,7 +10,7 @@
 //   - Under one pixel a point it goes only when 30 a second don't hold there, and never to less than half in one step.
 
 const AIM = 1000 / 45, SLOW = 1000 / 41, SPARE = 1000 / 46, HOLDS_30 = 1000 / 30 * 1.1;
-const REST_MS = 10_000, STEADY = 10, WINDOW_MS = 2000, HELD_MS = 120_000, HELD_MOST = 480_000;
+const REST_MS = 10_000, STEADY = 10, /** One cheap view in a tour lasts some four seconds. */ STEADY_HASTY = 4, WINDOW_MS = 2000, HELD_MS = 120_000, HELD_MOST = 480_000;
 /** Nothing is judged in the first moment after the opening; then one look at a second of pictures, for a machine that is clearly too slow. By the
  *  quicker ones: in these seconds every other picture may hold the first draw with a new program. */
 const FIRST_MS = 300, LOOK_MS = 1200, CLEARLY = SLOW * 1.15;
@@ -63,7 +63,7 @@ export class LookSharpness {
     if (this.slow >= 2) return now < this.noDownUntil ? null : this.down(now, ms, ratio);
     const hasty = now < this.hastyUntil, up = Math.min(this.most, ratio * (hasty ? 2 : Math.SQRT2), Math.max(this.sizeFor(SPARE, ms, ratio), Math.min(1, this.sizeFor(1000 / 31, ms, ratio)))), worth = up >= Math.min(this.most, ratio * 1.12) && up > ratio * 1.01;
     if (now < this.noUpUntil || !worth) { this.good = 0; return null; }
-    return ++this.good < (hasty ? 2 : STEADY) ? null : this.change(now, up, ratio, ms);
+    return ++this.good < (hasty ? STEADY_HASTY : STEADY) ? null : this.change(now, up, ratio, ms);
   }
   private down(now: number, ms: number, ratio: number) {
     let to = this.sizeFor(AIM, ms, ratio);
