@@ -37,7 +37,7 @@ import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
 import { drawnWays } from '../../../mars/viewer/app/engine-view/way-gone.ts';
-import { animate, glowKind, hasMotion, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
+import { animate, glowKind, hasMotion, isBoat, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
 import { hasFlames } from './fx/flames.ts';
 import {lightDiffAhead} from './light-diff-clock.ts';
 import {wateringDiffAhead} from './watering-diff-clock.ts';
@@ -1248,11 +1248,13 @@ export class WorldEntityLayer {
       // 2nd frame when it moves about (a route, a creature's rig), every 4th otherwise: motion is a function of world time,
       // so it is exactly where it would be when it comes into view. In view, held or ridden: every frame, as before.
       // #6812: a thing someone is in keeps the move its drawing makes from where it rests (v2-engine/drawn-frame.ts)
-      const restYaw = d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
-      const carrying = this.carriers.has(id) && !native;
+      // #11074: a boat the world has at rest, level, lies in the water there as any other (one that is carried is held as it is)
+      const afloat = !!native && !!d.motion && isBoat(d.motion.def) && !d.removing && Math.abs(native.q[1]) + Math.abs(native.q[3]) < 1e-3;
+      const restYaw = afloat ? 2 * Math.atan2(native.q[2], native.q[0]) : d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
+      const carrying = this.carriers.has(id) && (!native || afloat);
       // where it rests: its place before its animation, turned by its yaw alone (the animation keeps none of its own)
       if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
-      if (!native && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: ride ? ride.y : d.to.p.y, yaw: restYaw });
+      if ((!native || afloat) && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: native ? native.p[1] : ride ? ride.y : d.to.p.y, yaw: restYaw });
       if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z;
         const o = this.setOff.get(id); if (o) { o.t ||= nowMs; const u = (nowMs - o.t) / Math.max(2000, 1000 * Math.hypot(o.x, o.z)), k = 1 - u * u * (3 - 2 * u); if (u >= 1) this.setOff.delete(id); else { d.obj.position.x += o.x * k; d.obj.position.z += o.z * k; d.obj.rotation.y = restYaw + o.yaw * k + (d.obj.rotation.y - restYaw) * (1 - k); /* its animation's own swing comes in as the glide goes out */ } } }
       if ((ride || native || inHand) && !d.motion?.def.components.spin) { const r = roll(d.obj, this.rolled.get(id) ?? null); if (r) { this.rolled.set(id, r); drawnWays.set(id, r); } }   // #4932: its wheels turn by the way it goes
