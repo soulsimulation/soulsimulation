@@ -3088,7 +3088,9 @@ mod tests {
         let unknown =
             r#"{"format": "souls-entry/1", "kind": "yard:x", "owner": "thing", "stock": {}}"#;
         assert_eq!(
-            read(unknown.as_bytes(), &|_| false).err().map(|e| e.0),
+            read_given(unknown.as_bytes(), &|_| false)
+                .err()
+                .map(|e| e.0),
             Some("kind.invalid"),
             "a section a creator's kind cannot hold is still refused"
         );
@@ -3152,7 +3154,8 @@ mod tests {
                 "roles.north.turn.when",
             ),
         ] {
-            let why = read(board(turn).as_bytes(), &|_| false)
+            // As somebody brings it: a world that holds one keeps a word it doesn't know (`super::newer`).
+            let why = read_given(board(turn).as_bytes(), &|_| false)
                 .err()
                 .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()));
             assert_eq!(why, Some(("kind.invalid", path.to_owned())), "{turn}");
@@ -3219,8 +3222,9 @@ mod tests {
                 "{floor}"
             );
         }
+        // As somebody brings it: a world that holds one keeps a word it doesn't know (`super::newer`).
         let refused = |text: String| {
-            read(text.as_bytes(), &|_| false)
+            read_given(text.as_bytes(), &|_| false)
                 .err()
                 .map(|(n, why)| (n, why.split(':').next().unwrap_or("").to_owned()))
         };
