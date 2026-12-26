@@ -19,6 +19,7 @@ node tools/camera-reel/films/reader.mjs check --pair pair
 | `sheets.mjs` | A film as pictures: one every 2 s, a sheet a minute. With `--cuts` also the pictures round each cut of the film's list, for whoever works on the director. |
 | `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. Both files have the same size. It refuses two films that differ in anything but the director (another build, another commit of main, any other word in the query), two that do not differ, and a take that is not whole, and says why. `--proof` makes a pair of two identical sides to try the tool; no reader is given one. |
 | `reader.mjs` | A copy of one round for its reader, the brief, the check of the answers, the verdict (JSON and a paragraph), and the reader's own test. |
+| `set.mjs` | Several directors over several spans, for a person to choose among: a folder with nothing but `span-1/A.mp4`, `B.mp4`, `C.mp4` and so on, the letters by a lot for each span, and one key outside it. Every two films of a span must be a pair by `pair.mjs`'s rules, with seed 1. A span in which two directors made the same film is passed over for the next `--reserve`, and the key says so. |
 | `stream.mjs` | The recorded live stream, given out again as it was at any moment. |
 
 A reader gets a copy that `hand` made, never the pair's folder: `key.json` lies in it. Put the copy where the path tells
@@ -44,8 +45,8 @@ A film far into a recording takes no longer than one at its beginning: the page 
 - The page draws exactly 30 times a second, however slow the machine is.
 - So a film is kinder than live: a steady 30 pictures a second, workers waited for, about twice the time to load. It judges
   which scenes are chosen and how they are shown, not smoothness.
-- The page's camera stands still at one place (`--eye`, `--at`) until Broadcast begins, 5 s before the film does. Those 5 s
-  are not in the film: its first choice is not seen being made. On a visitor's page Broadcast begins with the page, and its
+- The page's camera stands still at one place (`--eye`, `--at`) until Broadcast begins, 30 s before the film does. Those
+  30 s are not in the film: it shows Broadcast mid-programme, not its opening. On a visitor's page Broadcast begins with the page, and its
   draws are seeded by that moment.
 - The picture is the world alone, without the page's bar, captions or subtitles, and there is no sound.
 

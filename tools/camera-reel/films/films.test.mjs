@@ -13,6 +13,7 @@ import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, askedOf, builtFr
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
+import { arrange, lot, set } from './set.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
 const T0 = 1_700_000_000_000_000, HALF = 500_000, sha = (b) => createHash('sha256').update(b).digest();
@@ -161,6 +162,32 @@ test('two sides that are one film, one director or one picture all through are n
   assert.equal(twins(side(''), side('director=new', { track: off })), null);
   assert.match(twins({ sha256: 'a' }, { sha256: 'a' }), /one film/);
   assert.equal(twins({ sha256: 'a' }, { sha256: 'b' }), null);
+});
+
+/** A span's films by `names`; `eyes`: where each one's camera stands. */
+const span = (from, names = ['today', 'new', 'plain'], eyes = [0, 1, 2], more = {}) => names.map((name, i) => ({ name, file: `${from}-${name}.mp4`, sha256: `${from}${name}`, probe, ticks, track: ticks.map((t) => [t, eyes[i], 0, 0, 5, 0, 0]),
+  run: { ...run, from, to: from + 30, from_us: from, director: name, query: name === 'today' ? 'x=1' : `x=1&director=${name}`, ...more } }));
+
+test('a set has every two of a span\'s films a pair, and a span with two alike is passed over for the next reserve', () => {
+  const [one, two, alike, spare, spare2] = [span(0), span(100), span(200, undefined, [0, 3, 3]), span(300), span(400)];
+  assert.deepEqual(arrange([one, two]), { spans: [one, two], passed_over: [] });
+  const got = arrange([one, alike, two], [span(500, undefined, [4, 4, 0]), spare, spare2]);
+  assert.deepEqual(got.spans.map((f) => f[0].run.from), [0, 300, 100]);
+  assert.deepEqual(got.passed_over.map((p) => [p.span.from, p.why]), [[200, 'new and plain: they show the same from the same places all through'], [500, 'today and new: they show the same from the same places all through']]);
+  assert.throws(() => arrange([one, alike]), /r 200 to 230 s, new and plain.*film the next reserve/);
+  assert.throws(() => arrange([one, span(100, ['today', 'new'])]), /new, today, and in the first span new, plain, today/);
+  assert.throws(() => arrange([span(0, ['today', 'new', 'new'])]), /a director is there twice/);
+  assert.throws(() => arrange([span(0, undefined, undefined, { seed: 2 })]), /today has seed 2, not 1/);
+  assert.throws(() => arrange([one, span(100, undefined, undefined, { build: { ...run.build, page: 'q' } })]), /not as the first span, page p and q/);
+  assert.throws(() => arrange([one, [...two.slice(0, 2), { ...two[2], run: { ...two[2].run, parts_late: 1 } }]]), /100 to 130 s, today and plain: plain: 1 parts of the stream came late/);
+  assert.throws(() => arrange([one, one]), /a span is there twice/);
+  assert.throws(() => arrange([[{ file: 'x.mp4', run: null }, one[0]]]), /no settings beside it/);
+});
+
+test('the letters are drawn by lot, every order as likely, and the key is never in what is handed out', () => {
+  const orders = new Set(); for (const a of [0, 1, 2]) for (const b of [0, 1]) orders.add(lot(['x', 'y', 'z'], (n) => (n === 3 ? a : b)).join(''));
+  assert.equal(orders.size, 6);
+  for (const key of ['set/key.json', 'set/span-1/key.json']) assert.throws(() => set({ spans: [], out: 'set', key }), /the key lies in the folder/);
 });
 
 test('the page says which director it runs, not its address', () => {

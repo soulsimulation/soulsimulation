@@ -2,7 +2,7 @@
 // camera-reel/films/film.mjs: a recorded span of a world, filmed by the page's own Broadcast (#10944).
 //
 //   node tools/camera-reel/films/film.mjs --recording <folder> --from <s> --to <s> --out <file.mp4>
-//        [--query director=stories] [--seed 1] [--build <built page>] [--lead 85] [--hour 12:00]
+//        [--query director=stories] [--seed 1] [--build <built page>] [--lead 110] [--hour 12:00]
 //        [--size 1280x720] [--fps 30] [--past] [--gpu gl-egl] [--deadline <s>] [--eye <x,y,z>] [--at <x,y,z>] [--hold <s>]
 //
 // --recording  a folder with the world's folder in `world/` and, if there, `cast.json` (`from_us`: where the seconds
@@ -42,16 +42,20 @@ import { gpuArgs } from '../take.mjs';
 import { generationFor, Live, readStream } from './stream.mjs';
 
 export const TICK_US = 50_000;
-const SITE = 'https://recorded.invalid', WORLD = 'recorded', SETTLE_S = 3, RUN_IN_S = 5;
+const SITE = 'https://recorded.invalid', WORLD = 'recorded', SETTLE_S = 3;
+/** So long before the film its Broadcast begins, s: the film shows it mid-programme, a shot or two past its opening. */
+const RUN_IN_S = 30;
 /** So long the page is stepped before its Broadcast begins, ms after the first step: ten a second, and at the film's rate
  *  for the last 5 s. After 15 s its playhead was some millionths of a second off, otherwise each time, and a camera that
  *  decides every 0.3 s, just 9 pictures, then did so after 9 or after 10. After 40 s it goes on alike to the last digit. */
 export const STEADY_S = 40;
 /** So long before the film the page is opened: this, and 37 s to arrive. */
-const LEAD_S = 85;
+const LEAD_S = 110;
 export const steadySteps = (fps) => [...Array.from({ length: (STEADY_S - 5) * 10 }, (_, i) => (i + 1) * 100), ...Array.from({ length: 5 * fps }, (_, i) => (STEADY_S - 5) * 1000 + Math.round((i + 1) * 1000 / fps))];
 /** What a page asks its site and its world's door for (who is here, which worlds there are): a recording has neither. */
 export const NO_SITE = /^\/(?:__sim\/worlds(?:\.json|\/[^/]+)|w\/[^/]+\/v1\/world\/(?:visitors|context|seq))$/;
+/** How every film is encoded. */
+const VIDEO = ['-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p'];
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Every WebGL context keeps its picture until it is read (launch-video/capture.mjs, #5798), and the page's random numbers are the same each time. */
 const PRESERVE = () => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, attrs) { return get.call(this, type, /webgl/.test(String(type)) ? { ...(attrs ?? {}), preserveDrawingBuffer: true } : attrs); }; };
@@ -144,18 +148,19 @@ export function directorOf(b, filmed = true) {
   if (typeof p.name === 'string') return filmed && typeof p.world === 'function' && !p.world()?.facts?.version ? `${p.name} without facts, so today` : p.name;
   return b.storiesFirst ? 'stories' : 'today';
 }
-/** The same of every Broadcast the page has. It publishes none, so they are looked for among all its objects, through the
- *  browser's debugger: nothing of the page is changed, and its clock stands meanwhile. */
-async function directorIn(context, page, filmed) {
-  const cdp = await context.newCDPSession(page);
+/** The page's Broadcasts, to be asked who directs as often as wanted (`{ask, close}`). The page publishes none, so they are
+ *  looked for once among all its objects, through the browser's debugger: nothing of the page is changed, and its clock
+ *  stands meanwhile. One made later would not be among them: `take` ends a film in which the page makes another. */
+async function broadcastsIn(context, page) {
+  const cdp = await context.newCDPSession(page), close = () => cdp.detach().catch(() => { /* the page is gone */ });
+  const on = async (objectId, functionDeclaration, more = {}) => { const { result, exceptionDetails: e } = await cdp.send('Runtime.callFunctionOn', { objectId, functionDeclaration, ...more }); if (e) throw Error(e.exception?.description ?? e.text); return result; };
   try {
     const { result: { objectId: prototypeObjectId } } = await cdp.send('Runtime.evaluate', { expression: 'Object.prototype' });
     const { objects: { objectId } } = await cdp.send('Runtime.queryObjects', { prototypeObjectId });
-    const { result, exceptionDetails } = await cdp.send('Runtime.callFunctionOn', { objectId, returnByValue: true, arguments: [{ value: filmed }],
-      functionDeclaration: `function (filmed) { const of = ${directorOf}, has = Object.prototype.hasOwnProperty, out = new Set(); for (const o of this) { let b = false; try { b = has.call(o, 'picker') && has.call(o, 'storiesFirst'); } catch { /* no plain object */ } if (b) out.add(of(o, filmed)); } return [...out]; }` });
-    if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value.join(' and ') || 'unknown';
-  } finally { await cdp.detach().catch(() => { /* the page is gone */ }); }
+    const found = await on(objectId, 'function () { const has = Object.prototype.hasOwnProperty; return this.filter((o) => { try { return has.call(o, "picker") && has.call(o, "storiesFirst"); } catch { return false; } }); }');
+    await cdp.send('Runtime.releaseObject', { objectId });
+    return { close, ask: async (filmed) => (await on(found.objectId, `function (filmed) { const of = ${directorOf}; return [...new Set(this.map((b) => of(b, filmed)))]; }`, { returnByValue: true, arguments: [{ value: filmed }] })).value.join(' and ') || 'unknown' };
+  } catch (e) { await close(); throw e; }
 }
 
 /** Answers for everything but the stream: the build, the media of this checkout and the recording's own replica. */
@@ -206,7 +211,7 @@ export async function film(o) {
 }
 
 async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = LEAD_S, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, log = () => {} }, open) {
-  if (!past && lead < 55) throw Error('--lead is less than 55 s');
+  if (!past && lead < RUN_IN_S + STEADY_S + 10) throw Error(`--lead is less than ${RUN_IN_S + STEADY_S + 10} s`);
   if (!(to > from)) throw Error('--to is before --from');
   recording = resolve(recording); build = resolve(build);
   const [width, height] = size.split('x').map(Number), worldDir = join(recording, 'world'), gens = readStream(worldDir);
@@ -294,7 +299,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     await tell(); if (!past) await inHand();
 
     const names = await page.evaluate(() => Object.fromEntries([...(window.__soulsV2?.souls?.values() ?? [])].map((s) => [s.entityId, s.name])));
-    const ff = encoder('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-an', '-map_metadata', '-1', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out]);
+    const ff = encoder('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-an', '-map_metadata', '-1', ...VIDEO, '-movflags', '+faststart', out]);
     open.push(ff);
     const s0 = Date.now();
     for (const ms of steady) { const next = mark + ms; await page.clock.fastForward(next - stood); stood = next; await tell(); await inHand(); }
@@ -303,13 +308,17 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     await page.evaluate(() => window.__soulsShot.play());
     // the shot's own Broadcast is made in the next picture. It begins with no shot before it, and with its planner loaded
     const mounts = () => page.evaluate(() => (window.__soulsBroadcastLog ?? []).filter((l) => l.ev === 'mount').at(-1)?.t ?? 0), before = await mounts();
+    let made = before;
     if (!past) {
       for (let i = 0; await mounts() === before; i++) { if (i === 9) throw Error('the page made no Broadcast for the film'); stood += 50; await page.clock.fastForward(50); await tell(); await inHand(); }
+      made = await mounts();
       await wait(1000);
       await page.evaluate(() => { if (window.__soulsRundown) window.__soulsRundown.length = 0; });
     }
     // the page says itself who directs, before the run-in (a new director's code may still be loading), before the first picture and after the last
-    const asked = askedOf(query), directs = async (filmed) => { const d = await within(directorIn(context, page, filmed), 60_000, 'asking the page for its director'); if (d !== asked) throw Error(`the page's director is ${d}, not ${asked}`); return d; };
+    const asked = askedOf(query), found = await within(broadcastsIn(context, page), 60_000, 'looking for the page\'s Broadcast'), directs = async (filmed) => { const d = await within(found.ask(filmed), 60_000, 'asking the page for its director'); if (d !== asked) throw Error(`the page's director is ${d}, not ${asked}`); return d; };
+    /** (the page's log keeps its last 50 entries, so this is asked every 5 s) */
+    const still = async () => { if (await mounts() > made) throw Error('the page made another Broadcast during the film'); };
     for (let i = 0; ; i++) { try { await directs(false); break; } catch (e) { if (i === 5) throw e; await wait(1000); } }
     const n = Math.round(seconds * fps), wall = [], t0 = Date.now(), track = [], souls = [];
     // where the page draws each Soul, every 5 s: a page that caught up wrongly shows one elsewhere (pair.mjs compares two)
@@ -319,11 +328,11 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       // one jump, one picture (`fastForward` runs what is due once: one animation frame)
       await page.clock.fastForward(next - stood); stood = next;
       await tell(); if (!past) await inHand();
-      if (i < 0) continue;
+      if (i < 0) { if (!past && i % (fps * 5) === 0) await still(); continue; }
       if (i === 0) await directs(true);
       const f = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return { jpeg: c.toDataURL('image/jpeg', 0.95), at: window.__soulsEntity?.depictedTick ?? null, cam: window.__soulsRundown?.at(-1) }; }).then(({ jpeg, at, cam }) => ({ jpeg, at: [at, ...(cam?.eye1 ?? []), ...(cam?.look1 ?? [])] }));
       await ff.write(Buffer.from(f.jpeg.slice(f.jpeg.indexOf(',') + 1), 'base64'));
-      track.push(f.at); if (i % (fps * 5) === 0 || i === n - 1) souls.push([+(i / fps).toFixed(2), await drawnAt()]);
+      track.push(f.at); if (i % (fps * 5) === 0 || i === n - 1) { souls.push([+(i / fps).toFixed(2), await drawnAt()]); if (!past) await still(); }
       wall.push(Date.now() - f0);
       if (i % (fps * 10) === 0) log(`${(i / fps).toFixed(0)} of ${seconds} s, ${((Date.now() - t0) / (i + 1)).toFixed(0)} ms a picture`);
     }
@@ -334,7 +343,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     const idle = nothingChosen(choices, { startMs: first, seconds }), left = unexplained(list, idle, seconds);
     if (left > 1) throw Error(`Broadcast did not choose the picture for ${left} of ${seconds} s: its shots are ${list.map((r) => `${r.t0} to ${r.t1} s`).join(', ') || 'none'}`);
     wall.sort((a, b) => a - b);
-    const run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, director, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
+    const run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, director, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, video: VIDEO.join(' '), gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
       ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), parts_late: late, errors, missing: [...missing].slice(0, 40) };
     run.pictures = pictures(out, track, fps); run.souls = souls; run.names = names;
     writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), nothing_chosen: idle, shots: list }, null, 1));

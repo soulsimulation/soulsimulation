@@ -28,7 +28,7 @@ import { minutesOf, probe, sheets } from './sheets.mjs';
 import { brief } from './reader.mjs';
 import { askedOf, TICK_US } from './film.mjs';
 
-const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser,
+const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, video: (r) => r.video, gl: (r) => r.gl, browser: (r) => r.browser,
   page: (r) => r.build?.page, commit: (r) => r.build?.commit, main: (r) => r.build?.main, 'the query besides the director': (r) => JSON.stringify([...new URLSearchParams(r.query ?? '')].filter(([k]) => k !== 'director').sort()) };
 /** So many of a film's pictures must be moments of their own (the first films made: 99.5 % and more). */
 const MOMENTS = 0.98;
@@ -90,6 +90,8 @@ export function elsewhere(a, b) {
   }
   return [];
 }
+/** In which settings two takes differ besides the director, `[]` when in none. `but`: those that may. */
+export const differ = (a, b, but = []) => Object.entries(SAME).filter(([k, of]) => !but.includes(k) && (of(a) ?? null) !== (of(b) ?? null)).map(([k, of]) => `${k} ${of(a)} and ${of(b)}`);
 /** What makes two films no pair: `[]` when they are one. `a`, `b`: `{name, probe, run, ticks}`, `run` null for a film from elsewhere. */
 export function unlike(a, b, { known = false } = {}) {
   const out = [];
@@ -97,20 +99,32 @@ export function unlike(a, b, { known = false } = {}) {
   for (const k of ['width', 'height', 'fps']) if (a.probe[k] !== b.probe[k]) out.push(`${k} ${a.probe[k]} and ${b.probe[k]}`);
   for (const f of [a, b]) if (f.run) out.push(...flaws(f.run).map((x) => `${f.name}: ${x}`)); else if (!known) out.push(`${f.name}: no settings beside it (<film>.run.json), and only a pair chosen earlier may do without`);
   if (!a.run !== !b.run) out.push('only one has its settings beside it');
-  if (a.run && b.run) for (const [k, of] of Object.entries(SAME)) if ((of(a.run) ?? null) !== (of(b.run) ?? null)) out.push(`${k} ${of(a.run)} and ${of(b.run)}`);
+  if (a.run && b.run) out.push(...differ(a.run, b.run));
   if (a.run && b.run) { out.push(...elsewhere(a.run, b.run)); const ms = apart(a.ticks, b.ticks); if (ms === null) out.push('the moments of their pictures are not known (<film>.track.json)'); else if (ms > APART_MS) out.push(`they show other moments of the world, up to ${ms.toFixed(0)} ms apart`); }
   return out;
 }
 /** Which film has which letter in each round. */
 export const rounds = (names, coin = randomInt(2)) => { const [x, y] = coin ? [names[1], names[0]] : names; return [{ A: x, B: y }, { A: y, B: x }]; };
 
+/** A film and what film.mjs left beside it. */
+export function factsOf(name, file) {
+  const f = resolve(file), beside = (what) => (existsSync(`${f}.${what}.json`) ? JSON.parse(readFileSync(`${f}.${what}.json`, 'utf8')) : null), track = beside('track');
+  return { name, file: f, sha256: createHash('sha256').update(readFileSync(f)).digest('hex'), track, probe: probe(f), run: beside('run'), list: beside('list'), ticks: track?.map((t) => t[0]) };
+}
+/** A film's picture alone, as it was encoded, with nothing in the file that says what it is. */
+export function bare(film, to) {
+  const p = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', film, '-map', '0:v:0', '-c', 'copy', '-map_metadata', '-1', '-map_metadata:s:v', '-1', '-fflags', '+bitexact', '-movflags', '+faststart', to], { encoding: 'utf8', timeout: 600_000 });
+  if (p.status !== 0) throw Error(`ffmpeg: ${(p.stderr || String(p.error)).slice(-300)}`);
+}
+/** What a key keeps of a film. */
+export const kept = (f) => ({ sha256: f.sha256, ...(f.run ? { run: f.run } : {}), ...(f.list ? { nothing_chosen: f.list.nothing_chosen ?? [] } : {}) });
+
 export async function pair({ films, out, chosen = null, proof = false }) {
   const names = Object.keys(films);
   if (names.length !== 2) throw Error('a pair is two films with two names');
   if (chosen !== null && !names.includes(chosen)) throw Error(`--chosen ${chosen} is neither ${names.join(' nor ')}`);
   if (proof && chosen !== null) throw Error('a proof pair tests no reader: --proof or --chosen');
-  const beside = (f, what) => existsSync(`${f}.${what}.json`) ? JSON.parse(readFileSync(`${f}.${what}.json`, 'utf8')) : null;
-  const facts = Object.fromEntries(names.map((n) => { const f = resolve(films[n]), track = beside(f, 'track'); return [n, { name: n, file: f, sha256: createHash('sha256').update(readFileSync(f)).digest('hex'), track, probe: probe(f), run: beside(f, 'run'), list: beside(f, 'list'), ticks: track?.map((t) => t[0]) }]; }));
+  const facts = Object.fromEntries(names.map((n) => [n, factsOf(n, films[n])]));
   const bad = unlike(facts[names[0]], facts[names[1]], { known: chosen !== null });
   if (bad.length) throw Error(`no pair: ${bad.join('; ')}`);
   const one = twins(facts[names[0]], facts[names[1]]);
@@ -122,8 +136,7 @@ export async function pair({ films, out, chosen = null, proof = false }) {
   for (const [i, letters] of key.entries()) {
     const dir = join(out, `round-${i + 1}`); mkdirSync(dir, { recursive: true });
     for (const [letter, name] of Object.entries(letters)) {
-      const to = join(dir, `${letter}.mp4`), p = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', facts[name].file, '-map', '0:v:0', '-c', 'copy', '-map_metadata', '-1', '-map_metadata:s:v', '-1', '-fflags', '+bitexact', '-movflags', '+faststart', to], { encoding: 'utf8', timeout: 600_000 });
-      if (p.status !== 0) throw Error(`ffmpeg: ${(p.stderr || String(p.error)).slice(-300)}`);
+      const to = join(dir, `${letter}.mp4`); bare(facts[name].file, to);
       if (made[name]) cpSync(made[name], join(dir, letter), { recursive: true });
       else await sheets({ film: to, out: join(dir, letter) });
       made[name] ??= join(dir, letter);
@@ -131,8 +144,7 @@ export async function pair({ films, out, chosen = null, proof = false }) {
     sameSize(['A', 'B'].map((l) => join(dir, `${l}.mp4`)));
     writeFileSync(join(dir, 'BRIEF.md'), brief({ seconds, minutes: minutesOf(seconds).length }));
   }
-  const of = (n) => ({ sha256: facts[n].sha256, ...(facts[n].run ? { run: facts[n].run } : {}), ...(facts[n].list ? { nothing_chosen: facts[n].list.nothing_chosen ?? [] } : {}) });
-  writeFileSync(join(out, 'key.json'), JSON.stringify({ schema: 'souls-film-pair/1', rounds: key, films: Object.fromEntries(names.map((n) => [n, of(n)])), ...(chosen !== null ? { chosen } : {}), ...(proof ? { proof } : {}), seconds }, null, 1));
+  writeFileSync(join(out, 'key.json'), JSON.stringify({ schema: 'souls-film-pair/1', rounds: key, films: Object.fromEntries(names.map((n) => [n, kept(facts[n])])), ...(chosen !== null ? { chosen } : {}), ...(proof ? { proof } : {}), seconds }, null, 1));
   return { out, rounds: key.length, seconds, ...(proof ? { proof } : {}) };
 }
 
