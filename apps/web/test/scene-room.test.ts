@@ -18,7 +18,8 @@ import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 
-let clock = 0; performance.now = () => clock * 1000; Date.now = () => 1.7e12 + clock * 1000;
+/** The page's clock; `spent`: what the rays of this picture have cost (ms). */
+let clock = 0, spent = 0; performance.now = () => clock * 1000 + spent; Date.now = () => 1.7e12 + clock * 1000;
 await loadScenes(async () => ({ SceneStay, channels, SceneLine: null as never }));
 type V = readonly number[]; type Box = [number, number, number, number, number, number];
 const ground = { bounds: [-200, -200, 200, 200] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
@@ -71,7 +72,7 @@ const cuts = (rows: { t: number; cut: boolean }[]) => rows.filter((r) => r.cut).
 
 /** Whose head is whole in the picture and hidden by nothing. */
 const whole = (w: Awaited<ReturnType<typeof stay>>, id: string) => { const pose = w.play(.05)[0]!.pose as unknown as CameraPose, h = headOf(w.frame[id]!.p); return w.sees(pose.position, id) && [.2, -.2].every((y) => inFrame(pose, 16 / 9, [h[0]!, h[1]! + y, h[2]!])); };
-const places = (w: Awaited<ReturnType<typeof stay>>, list: V[], look: V = [4.1, 1.4, 2.4]) => { (w.inner.stay as unknown as { places: unknown }).places = () => list.map((position) => ({ position, target: look, fov: 60 })); };
+const places = (w: Awaited<ReturnType<typeof stay>>, list: V[], look: V = [4.1, 1.4, 2.4]) => { (w.inner.stay as unknown as { places: unknown }).places = function* () { return list.map((position) => ({ position, target: look, fov: 60 })); }; };
 
 // with the page's map: one place for all of them
 test('in a room the camera takes a place there at once, both heads whole and both faces, and keeps it for minutes, whatever the planner would show; it is not asked', async () => {
@@ -88,10 +89,20 @@ test('an open door big before the lens costs a place its rank, though it hides n
 test('an open door between the camera and one of them: that place is none while another shows both', async () => {
   const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; w.boxes.push([4.5, 0, 3, 5, 2.1, 3.05]); assert.ok(!w.sees(a, 'bo') && w.sees(a, 'ada')); places(w, [a, b]); w.again(); assert.deepEqual(w.at(), b); w.close();
 });
+test('the search is spread over pictures, some 10 ms of each at most, and what was on screen stands till the best is known: when they come in, and when they move', async () => {
+  const w = await stay(TWO, OUTSIDE), r = w.inner.rendered, cheap = r.reach; let most = 0, busy = 0;
+  // (a ray costs 1 ms)
+  r.reach = (a, b) => { spent += 1; return cheap(a, b); }; const each = () => { most = Math.max(most, spent); if (spent > 6) busy++; spent = 0; };
+  const p = w.at(); w.play(12, each); most = busy = 0; const h = w.frame.ada!.p; w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [4.1, 2.4]); const rows = w.play(6, each);
+  assert.equal(cuts(rows).length, 1); assert.equal(new Set(rows.map((x) => `${x.pose.position}`)).size, 2); assert.ok(busy >= 2, `${busy} pictures`); assert.ok(most <= 32, `${most} ms`); assert.ok(whole(w, 'ada') && whole(w, 'bo'));
+  // (they were in no room till now: the picture before stands, then one cut)
+  most = 0; const before = `${w.play(.05)[0]!.pose.position}`; w.inner.stay.staying!.room = null; spent = 0; const came = w.play(2, each); assert.equal(`${came[0]!.pose.position}`, before); assert.equal(cuts(came).length, 1); assert.ok(most <= 32, `${most} ms`); assert.ok(w.inside(w.at()));
+  spent = 0; w.close();
+});
 test('no place shows both whole: one of them, whole: who speaks, else the one the scene is named after; both again where one does', async () => {
   for (const speaks of [null, 'ada', 'bo']) { const w = await stay(TWO, OUTSIDE), inner = w.inner.stay as unknown as { places: unknown; book: { get(id: string | null): { facts: { people: { id: string }[] } } | null } }; if (speaks) w.says(speaks);
     // (a lens that holds one of them only, wherever it is pointed)
-    let wide = false; inner.places = (_: number, ids: string[]) => { const h = ids.map((id) => headOf(w.frame[id]!.p)), x = h.reduce((a, q) => a + q[0]!, 0) / h.length; return [{ position: [x, 1.6, 4.6], target: [x, 1.5, 2.4], fov: wide ? 60 : 24 }]; };
+    let wide = false; inner.places = function* (_: number, ids: string[]) { const h = ids.map((id) => headOf(w.frame[id]!.p)), x = h.reduce((a, q) => a + q[0]!, 0) / h.length; return [{ position: [x, 1.6, 4.6], target: [x, 1.5, 2.4], fov: wide ? 60 : 24 }]; };
     w.again(); const named = inner.book.get(channels.on)!.facts.people[0]!.id, one = speaks ?? named; assert.ok(whole(w, one), `${speaks}`); assert.ok(!whole(w, one === 'ada' ? 'bo' : 'ada')); assert.deepEqual(cuts(w.play(30)), []);
     wide = true; assert.equal(cuts(w.play(12)).length, 1); assert.ok(whole(w, 'ada') && whole(w, 'bo')); w.close(); }
 });
@@ -102,7 +113,7 @@ test('a place from which one of them stands before another is none, while anothe
 });
 test('they stand up, and their heads leave the picture: after 3 to 4 s one cut to a place that shows them whole, and nothing in between', async () => {
   const w = await stay(TWO, OUTSIDE), sit = (activity: string) => { for (const id of ['ada', 'bo']) { w.frame[id]!.activity = activity; w.frame[id]!.p = [w.frame[id]!.p[0]!, activity === 'sit' ? -.3 : 0, 2.4]; } };
-  const near = (y: number) => ({ position: [4.1, 1.2, 4.2] as V, target: [4.1, y, 2.4] as V, fov: 40 }); let up = false; (w.inner.stay as unknown as { places: unknown }).places = () => [near(up ? 1.6 : .9)];
+  const near = (y: number) => ({ position: [4.1, 1.2, 4.2] as V, target: [4.1, y, 2.4] as V, fov: 40 }); let up = false; (w.inner.stay as unknown as { places: unknown }).places = function* () { return [near(up ? 1.6 : .9)]; };
   sit('sit'); w.again(); const p = w.play(20).at(-1)!.pose; up = true; sit('idle'); const t = clock, rows = w.play(20), at = cuts(rows); assert.equal(at.length, 1); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.2, `${at[0]! - t}`);
   assert.equal(new Set(rows.map((r) => `${r.pose.position}|${r.pose.target}`)).size, 2); assert.notDeepEqual(rows.at(-1)!.pose.target, p.target); for (const id of ['ada', 'bo']) assert.ok(whole(w, id), id); w.close();
 });

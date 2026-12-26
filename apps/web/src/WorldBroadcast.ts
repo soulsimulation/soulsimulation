@@ -318,7 +318,7 @@ export class WorldBroadcast {
   private shownKey: string | null = null;
   /** The pose last put on screen, before the horizon lift (the planner starts from it) and as shown (a hold keeps it). */
   private shown: CameraPose | null = null;
-  private onScreen: CameraPose | null = null;
+  onScreen: CameraPose | null = null;
   /** #5366: since when nothing has filmed this choice (the planner not loaded, or answering null), wall seconds. */
   blank: { key: string; since: number } | null = null;
   /** #7069: the choice the stage (or STAGE_WAIT) refused: held on screen, not filmed again, until the director leaves it
