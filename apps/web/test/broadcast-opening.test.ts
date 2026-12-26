@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { WorldDirector } from '../src/WorldDirector.ts';
 import { FIGURE_ALONE, FIGURE_WAIT, FIRST, Waiting } from '../src/camera/broadcast-opening.ts';
+import { arrivalMark } from '../src/arrival-marks.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
 // #10979: a Soul whose figure isn't drawn yet waits while there is something else to film; and while a phone builds the
@@ -87,6 +88,7 @@ test('a figure that loads anew does not take the camera from its Soul', async ()
 });
 
 test('the first picture asks no ray of the scene that is still being built', async () => {
+  arrivalMark('first-live-frame'); // (from there on a tour checks its moves)
   const p = await page(['a'], () => ({ first: { eye: [60, 25, 0], target: [0, 3, 0] }, views: hall })), seen = (p.b as unknown as { rendered: { prepare(): void } }).rendered; let asked = 0; seen.prepare = () => { asked++; };
   filmed(p, 0, 60); assert.equal(asked, 0);
 });
