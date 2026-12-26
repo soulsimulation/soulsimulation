@@ -484,7 +484,11 @@ mod tests {
         for turn in [0, 500, -500] {
             let legs = ways(8 * MM, turn, edge).expect("it goes in");
             let there = legs[legs.len() - 1].0;
-            assert_eq!((there.0.x, there.1), (0, Quat::IDENTITY), "{turn}: {legs:?}");
+            assert_eq!(
+                (there.0.x, there.1),
+                (0, Quat::IDENTITY),
+                "{turn}: {legs:?}"
+            );
             assert_eq!(legs.len(), 3, "up, in and up: {legs:?}");
             let free = ways(8 * MM, turn, i64::MAX).expect("it goes in");
             assert_ne!(free[free.len() - 1].0.0.x, 0, "{turn}: {free:?}");

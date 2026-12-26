@@ -2260,6 +2260,17 @@ fn i9142_a_part_is_laid_the_way_its_crew_comes() {
     }
 }
 
+/// Set down on the way and taken up again, a part is laid as its crew holds it then.
+#[test]
+fn i9142_a_part_taken_up_again_is_not_laid_by_how_it_was_held_before() {
+    let mut tries = crate::engine::LayTries {
+        other_way_round: Some(true),
+        ..Default::default()
+    };
+    tries.took_up_again();
+    assert_eq!((tries.taken_on, tries.other_way_round), (1, None));
+}
+
 /// Whether a part `half` as long comes down between two of `radius` who carry it by its ends, `span` apart (all µm).
 fn comes_down_past(span: i64, half: i64, radius: i64) -> bool {
     span / 2 >= half + radius
@@ -11343,7 +11354,7 @@ impl Engine {
                 let told = match self.act_told(tree, c, &mut b.slots, &b.town, &a, now) {
                     Ok(()) => {
                         if !seated {
-                            self.lay_tries.entry(crew).or_default().taken_on += 1;
+                            self.lay_tries.entry(crew).or_default().took_up_again();
                         }
                         return Ok(None);
                     }

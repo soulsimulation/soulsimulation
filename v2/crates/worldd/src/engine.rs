@@ -958,6 +958,15 @@ pub(crate) struct LayTries {
     pub(crate) unseat_refused: Option<(Micros, Vec<Vec3>, Refusal)>,
 }
 
+impl LayTries {
+    /// The crew took its part up again off the ground, where it had set it down on the way: which way round it lays it
+    /// is settled anew, from how it holds it now (#9142).
+    pub(crate) fn took_up_again(&mut self) {
+        self.taken_on += 1;
+        self.other_way_round = None;
+    }
+}
+
 /// The engine's systems, with their own due list, moves and minter.
 pub struct Engine {
     /// The world's step length, µs, as its bodies are stepped, given at each tick and act: a turn's walks are checked
