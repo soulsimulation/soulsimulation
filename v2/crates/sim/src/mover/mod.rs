@@ -909,9 +909,8 @@ impl Surface {
         triangle_height(v, heights, terrain, p)
     }
 
-    /// Captures a fixed triangle off-clock, retaining only its authoritative terrain handle.
+    /// Captures a fixed triangle, retaining only its authoritative terrain handle: one lookup.
     pub fn rebind_triangle(&self, q: u32, t: u32, piece_offset: u32) -> R<RebindTriangle> {
-        crate::commit::off_clock();
         let Some((v, idx, _)) = self
             .cut
             .pieces

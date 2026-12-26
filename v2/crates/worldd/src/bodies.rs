@@ -921,7 +921,7 @@ impl Bodies {
     /// Confirms the exact authoritative preparation basis before any replica write.
     pub(crate) fn check_map(
         &self,
-        maps: &crate::buildsafe::PreparedMaps,
+        maps: &mut crate::buildsafe::PreparedMaps,
     ) -> Result<(), replica::edit::Refused> {
         match self.check_map_or_walked(maps)? {
             None => Ok(()),
@@ -947,7 +947,35 @@ impl Bodies {
     /// As `check_map`, but when the map holds and only the bodies about the change differ, the current bases of those it
     /// concerns now, for a reprepare off the clock: one walked out of its prepared triangle (B12b), or came onto the
     /// changed ground, went from it, or began or ended something there (#10418).
+    ///
+    /// First they are placed here, as they stand now, on the ground kept with the map ([`PreparedMaps::placed_here`]). A
+    /// tick moves the bodies before it writes, so in a crowd somebody has always walked on since the map was prepared, and
+    /// a map made again for that would meet the same at the next tick. Every guard is asked again after it. One who has no
+    /// place there, as where the thing comes to stand, is left to the reprepare.
+    ///
+    /// [`PreparedMaps::placed_here`]: crate::buildsafe::PreparedMaps::placed_here
     pub(crate) fn check_map_or_walked(
+        &self,
+        maps: &mut crate::buildsafe::PreparedMaps,
+    ) -> Result<Option<Vec<sim::controller::BuildBasis>>, replica::edit::Refused> {
+        let Some(current) = self.walked_on(maps)? else {
+            return Ok(None);
+        };
+        let Some(here) = maps.placed_here(&current) else {
+            return Ok(Some(current));
+        };
+        let was = std::mem::replace(&mut maps.rebinds, here);
+        if matches!(self.walked_on(maps), Ok(None)) {
+            maps.here += 1;
+            return Ok(None);
+        }
+        maps.rebinds = was;
+        Ok(Some(current))
+    }
+
+    /// Whether the map holds with the bodies it was prepared for, or else those it concerns now
+    /// ([`Self::check_map_or_walked`]).
+    fn walked_on(
         &self,
         maps: &crate::buildsafe::PreparedMaps,
     ) -> Result<Option<Vec<sim::controller::BuildBasis>>, replica::edit::Refused> {
@@ -5219,17 +5247,7 @@ mod map_tests {
     use replica::world_model::Audience;
 
     /// A large body at rest on the open ground far from the floor an edit changes, the edit prepared with it (a body of
-    /// a size other than the standard one is checked against every edit), then `then` done before it is confirmed: what
-    /// the check says.
-    fn said_after(then: impl FnOnce(&mut Bodies, Id)) -> replica::edit::Refused {
-        prepared(|bodies, body, maps| {
-            bodies.check_map(maps).expect("nothing has changed yet");
-            then(bodies, body);
-            bodies.check_map(maps).unwrap_err()
-        })
-    }
-
-    /// The far body and the edit's maps prepared with it ([`said_after`]'s world), handed to `then`.
+    /// a size other than the standard one is checked against every edit), and the edit's maps, handed to `then`.
     fn prepared<T>(
         then: impl FnOnce(&mut Bodies, Id, &mut crate::buildsafe::PreparedMaps) -> T,
     ) -> T {
@@ -5330,26 +5348,50 @@ mod map_tests {
             let there = bodies.runner.controller.build_basis(body).unwrap();
             maps.reprepare(&[]).unwrap();
             assert!(maps.rebinds.is_empty(), "nobody was there");
-            let now = bodies.check_map_or_walked(maps).unwrap();
-            let now = now.expect("somebody is there now");
-            assert!(now == [there], "the one body");
             drop(std::mem::take(&mut maps.surfaces));
+            let now = bodies.check_map_or_walked(maps).unwrap();
+            let now = now.expect("somebody is there now, and no ground was kept to place it on");
+            assert!(now == [there], "the one body");
             maps.reprepare(&now).unwrap();
             assert_eq!(maps.rebinds.len(), 1);
             bodies.check_map(maps).expect("bound to who is there");
         });
     }
 
+    fn begins_an_act(bodies: &mut Bodies, body: Id) {
+        let wave = SkillShape {
+            name: Name::new("souls:wave").unwrap(),
+            claims: vec![Want::All(Class::Locomotion)],
+            blocks: Vec::new(),
+            cancelled_by: Vec::new(),
+        };
+        bodies.runner.controller.claim(body, &wave).unwrap();
+    }
+
+    /// #10418: a body that came, or began an act, since a change was prepared is placed as it stands when the change is
+    /// written, on the ground kept with it: the change is not made again for it. Before, a set-down and a pick-up were.
+    #[test]
+    fn i10418_a_body_that_came_or_began_an_act_is_placed_where_it_stands_at_the_write() {
+        prepared(|bodies, body, maps| {
+            maps.reprepare(&[]).unwrap();
+            assert!(maps.rebinds.is_empty(), "nobody was there");
+            bodies.check_map(maps).expect("placed as it stands");
+            assert_eq!(maps.rebinds.len(), 1, "who came");
+            begins_an_act(bodies, body);
+            bodies.check_map(maps).expect("placed as it is now");
+            let now = bodies.runner.controller.build_basis(body).unwrap();
+            assert!(maps.rebinds[0].before == now, "with the act it began");
+        });
+    }
+
     #[test]
     fn i8744_a_far_body_that_begins_an_act_is_not_said_to_be_near() {
-        let e = said_after(|bodies, body| {
-            let wave = SkillShape {
-                name: Name::new("souls:wave").unwrap(),
-                claims: vec![Want::All(Class::Locomotion)],
-                blocks: Vec::new(),
-                cancelled_by: Vec::new(),
-            };
-            bodies.runner.controller.claim(body, &wave).unwrap();
+        let e = prepared(|bodies, body, maps| {
+            bodies.check_map(maps).expect("nothing has changed yet");
+            // No ground kept to place it on: it is refused, and the words are what is asked here.
+            drop(std::mem::take(&mut maps.surfaces));
+            begins_an_act(bodies, body);
+            bodies.check_map(maps).unwrap_err()
         });
         assert_eq!(
             (e.name, e.detail.as_str()),
@@ -5361,16 +5403,15 @@ mod map_tests {
         );
     }
 
+    /// #10418: one that left stands in nobody's way. Before, the change was refused for it, with words of its own (#8744).
     #[test]
-    fn i8744_a_body_that_left_the_world_is_said_to_have_left() {
-        let e = said_after(|bodies, body| assert!(bodies.runner.controller.remove(body)));
-        assert_eq!(
-            (e.name, e.detail.as_str()),
-            (
-                "edit.body-stale",
-                "a body the act was checked against left the world while the act was prepared; next: ask again"
-            )
-        );
+    fn i10418_a_body_that_left_the_world_holds_up_no_change() {
+        prepared(|bodies, body, maps| {
+            bodies.check_map(maps).expect("nothing has changed yet");
+            assert!(bodies.runner.controller.remove(body));
+            bodies.check_map(maps).expect("it is looked at no more");
+            assert!(maps.rebinds.is_empty());
+        });
     }
 
     #[test]
