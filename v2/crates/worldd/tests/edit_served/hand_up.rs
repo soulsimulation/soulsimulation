@@ -28,6 +28,22 @@ const BODY: (i64, i64) = (280_000, 1_750_000);
 /// How high it reaches, µm.
 const REACH: i64 = 2_060_000;
 
+/// Whether a thing at `pose` on `ground`, `half` long and wide each way, bears on what stands under it.
+pub(super) fn bears(
+    t: &replica::tree::Tree,
+    ground: Id,
+    pose: &sim::ground::scene::Xform,
+    half: [i64; 2],
+) -> bool {
+    let ring = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(i, k)| {
+        let q = pose.point(v3(i * half[0], 0, k * half[1])).unwrap();
+        [q.x, q.z]
+    });
+    let fixed = Fixed::of(t, ground).unwrap();
+    let mut under = fixed.quads.iter().zip(&fixed.heights);
+    under.any(|(q, h)| (h[1] - pose.pos.y).abs() <= 1_000 && overlap(&ring, q))
+}
+
 pub(super) struct Deck {
     pub(super) w: Seeded,
     pub(super) server: Served,
@@ -580,24 +596,14 @@ impl Deck {
             if carry.is_empty() {
                 carry = held.iter().map(|h| h.body).collect();
             }
-            if held.len() < 2 {
-                let ring = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(i, k)| {
-                    let q = pose.point(v3(i * half(0), 0, k * half(2))).unwrap();
-                    [q.x, q.z]
-                });
-                let fixed = Fixed::of(t, self.w.ground).unwrap();
-                let bears = fixed
-                    .quads
-                    .iter()
-                    .zip(&fixed.heights)
-                    .any(|(q, h)| (h[1] - pose.pos.y).abs() <= 1_000 && overlap(&ring, q));
-                if held.is_empty() || !bears {
-                    bad.push(format!(
-                        "{} hold it in the air at {:?}",
-                        held.len(),
-                        mm(pose.pos)
-                    ));
-                }
+            if held.is_empty()
+                || held.len() < 2 && !bears(t, self.w.ground, &pose, [half(0), half(2)])
+            {
+                bad.push(format!(
+                    "{} hold it in the air at {:?}",
+                    held.len(),
+                    mm(pose.pos)
+                ));
             }
             for h in held {
                 let at = pose.point(h.middle()).unwrap();
