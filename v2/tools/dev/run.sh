@@ -13,7 +13,8 @@
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
-# survey's page stays open): it prints `restarted worldd`, or `restart-failed <why>` and ends as a program that ends.
+# survey's page stays open): it prints `restarted worldd`, or `restart-failed <why>` and ends as a program that ends. A copy
+# whose programs were replaced while it runs is left running as it is: `restart-refused <why>`.
 #
 #   --port  the page's port (default 7400); the directory, the gateway and the origin take the next three.
 #   --dir   everything the run writes (default <repo>/.local/v2-dev): the world's folder, the accounts, the logs
@@ -103,7 +104,7 @@ while [ $# -gt 0 ]; do
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,65p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,66p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -272,7 +273,7 @@ trap stop EXIT
 trap 'exit 0' INT TERM
 # What a copy does with the time its computer slept or it was stopped (slept.mjs, #10888): said, and after a sleep made
 # good by a restart of the world alone.
-CLOCK= BEHIND=   # BEHIND: it stands behind until a person starts it again, and that is said once
+CLOCK= BEHIND=   # BEHIND: it stands behind for as long as it runs, and that is said once
 clock() {
   local line say= again=
   while IFS= read -r line; do
@@ -280,7 +281,7 @@ clock() {
   done < <(node "$V2/tools/dev/slept.mjs" "$1" "$DIR" "$CLOCK")
   if [ -n "$again" ] && others; then
     BEHIND=1
-    echo "time  The computer slept, and this world stands behind since. It goes through that time when you stop it and start it"
+    echo "time  The computer slept, and this world stands behind since${STAYS:+. It goes through that time at its next start}"
     restart_world
     return 0
   fi
@@ -352,11 +353,9 @@ until_ready() {
 # throwaway copy has it in its name too; one that stays is on another build some day, and its Soul knows it by its name.
 BUILD=1220$(printf '%064d' 0)
 build_of() { echo "1220$( (command -v sha256sum > /dev/null && sha256sum "$1" || shasum -a 256 "$1") | cut -c1-64)"; }
-if [ -n "$STAYS" ]; then
+if [ -n "$COPY" ]; then
   KEPT=$(node "$V2/tools/dev/before.mjs" kept "$BIN" "$PKG")
   BIN=$(sed -n 's/^V2_BIN=//p' <<< "$KEPT") PKG=$(sed -n 's/^V2_REPLICA_PKG=//p' <<< "$KEPT")
-fi
-if [ -n "$COPY" ]; then
   BUILD=$(build_of "$BIN/worldd")
   [ -n "$STAYS" ] && WORLD=$COPY || WORLD=$COPY-copy-${BUILD:4:8}
 fi
@@ -495,13 +494,15 @@ until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit
 # It has opened, and nobody has been in it yet: from here on the folder is this engine's.
 [ -z "$STAYS" ] || node "$V2/tools/dev/before.mjs" well "$DIR" "$BIN" "$PKG" || die "the folder could not note which engine runs it"
 
-# SIGUSR1: worldd stopped, then started again on its folder and socket, its log kept (the header's restart).
-# What a copy began with alone: programs put in their place since are another engine, which gets at its folder only at a
-# start, after a copy of it is set aside (before.mjs).
+# Whether other programs lie now where a copy's were started from: another engine, which gets at a folder that stays only
+# at a start, after a copy of it is set aside (before.mjs). Stopping a throwaway copy deletes it, so nobody is told to.
 others() { [ -n "$COPY" ] && [ "$(build_of "$BIN/worldd" 2> /dev/null)" != "$BUILD" ]; }
+# SIGUSR1: worldd stopped, then started again on its folder and socket, its log kept (the header's restart).
 restart_world() {
   if others; then
-    echo "restart-refused worldd: the programs in $BIN are not those this world was started with. It runs on as it is; to run it with these, stop it and start it"
+    local then="Stop it and start it to run it with these"
+    [ -n "$STAYS" ] || then="Its end deletes it; $DIR/god export <full path of a file> keeps what is built in it"
+    echo "restart-refused worldd: the programs in $BIN are not those this world was started with. It runs on as it is. $then"
     return 0
   fi
   kill "${PIDS[$WORLDD]}" 2> /dev/null || true

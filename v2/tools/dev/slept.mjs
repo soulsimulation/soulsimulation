@@ -44,9 +44,11 @@ export function look(health, before = '', now = Date.now()) {
   return { say: `The world is catching up: ${long(Math.min(was.owed, (count / STEPS) * 1000))} of ${long(was.owed)} gone through`, state: state({ ...again, said: now }) };
 }
 
-/** What a stopped world owes at its next start, and what a person is told of it; nothing under a minute. */
+/** What a stopped world owes at its next start: the time since it last ran, and what it stood behind then. */
+export const owes = (health, now = Date.now()) => now - health?.at_unix_ms - Math.min(0, health?.clock?.ahead_ms ?? 0);
+/** What a person is told of that; nothing under a minute. */
 export function since(health, now = Date.now()) {
-  const owed = now - health?.at_unix_ms - Math.min(0, health?.clock?.ahead_ms ?? 0);
+  const owed = owes(health, now);
   return owed > SLEPT ? { say: `This world was stopped for ${long(owed)}. ${GOES}`, state: state({ since: now, owed, count: -1, at: 0, said: now }) } : { state: '' };
 }
 

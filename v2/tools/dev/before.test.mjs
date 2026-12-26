@@ -190,6 +190,10 @@ test('--back counts from when that world last ran, not from when its copy was ma
   put(join(d, 'world/health.json'), JSON.stringify({ at_unix_ms: Date.now() - 4 * 24 * 3_600_000 }));
   aside(d, own('bbb')); well(d, own('bbb'));
   assert.match(await back(d), /may take it 38 min$/m);
+  const c = join(`${d}.before`, copies(d)[0].name, 'world/health.json'), was = readFileSync(c, 'utf8');
+  writeFileSync(c, JSON.stringify({ at_unix_ms: Date.now() - 5 * 60_000, clock: { ahead_ms: -8 * 3_600_000 } }));
+  assert.match(await back(d), /may take it 3 min$/m, 'and what it stood behind then');
+  writeFileSync(c, was);
   assert.match(await back(d, 1), /as it was 96 h ago\..*\n.* may take 38 min\. A page that is still open shows the other world until you load it again\n/);
 });
 
@@ -208,6 +212,7 @@ test('an engine is known by all its programs, and started from where no later bu
     put(join(shared, 'key-1/key.json'), '{"key":"key-1","kit":"2.50"}');
     const at = { bin: join(shared, 'key-1/bin'), pkg: join(shared, 'key-1/pkg') };
     assert.deepEqual(kept(bin, pkg), at);
+    assert.deepEqual(kept(bin, join(top, 'mine')), { bin: at.bin, pkg: join(top, 'mine') }, 'a package named by hand stays');
     for (const e of [engineOf(bin, pkg), engineOf(at.bin, at.pkg)]) assert.deepEqual([e.name, e.kit, e.bin, e.hash], ['kit 2.50', '2.50', at.bin, alone.hash], 'a kit is one wherever it is started from');
     put(join(shared, 'key-1/key.json'), '{"key":"key-1"}');
     assert.equal(engineOf(bin, pkg).commit, null, 'a build of other sources than this checkout\'s has no commit here');

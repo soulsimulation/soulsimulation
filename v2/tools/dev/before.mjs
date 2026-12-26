@@ -21,7 +21,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { endAll, holder } from './copy.mjs';
 import { engineKey, sharedRoot } from './engine-build.mjs';
-import { long } from './slept.mjs';
+import { long, owes } from './slept.mjs';
 import { asWord, note, noted, real, size, take, weight } from './stays.mjs';
 
 /** What is of one run only, or made again at every start: left out of a copy. */
@@ -41,7 +41,7 @@ export function kept(bin, pkg, checkout = CHECKOUT) {
   [bin, pkg] = [resolve(bin), resolve(pkg)];
   const key = read(join(bin, '../engine-build.key')).trim(), at = key && join(sharedRoot(checkout), key);
   if (!at || !WRITE.every((p) => existsSync(join(at, 'bin', p)) && sum(join(at, 'bin', p)) === sum(join(bin, p)))) return { bin, pkg };
-  return { bin: join(at, 'bin'), pkg: join(at, 'pkg') };
+  return { bin: join(at, 'bin'), pkg: pkg === join(bin, '../wasm-load/pkg') ? join(at, 'pkg') : pkg };   // another one was named by hand
 }
 /** The engine of the programs in `bin`: all that writes in a folder, its Soul's client too. */
 export function engineOf(...of) {
@@ -169,8 +169,8 @@ export function well(dir, engine) {
 
 /** Steps a second a world makes good after a stop (the pond village: 3,000 on a laptop, 7,000 on a CI machine). */
 const STEPS = 3000;
-/** How long ago the world of a copy last ran: it owes that time, however late the copy was made. */
-const ago = (dir, c) => Date.now() - (json(join(beside(dir), c.name, 'world/health.json'))?.at_unix_ms ?? Date.parse(c.at));
+/** How far back the world of a copy stands: it owes that time, however late the copy was made. */
+const ago = (dir, c) => owes(json(join(beside(dir), c.name, 'world/health.json'))) || Date.now() - Date.parse(c.at);
 const takes = (ms) => long(Math.max(1000, (ms * 20) / STEPS));
 /** A person's way back: the list, or with a number the copy in the folder's place. It starts nothing: this checkout's engine
  *  would be another one again. → words */
@@ -183,10 +183,10 @@ export async function back(dir, n) {
   const c = all.find((x) => x.n === Number(n));
   if (!c) throw new Error(`there is no world number ${n}; there are:\n${all.map(line).join('\n')}`);
   return alone(dir, () => {
-    const now = noted(dir), plan = { out: named(dir, now?.engine), into: c.name, engine: now?.engine ?? null, why: 'back' }, went = existsSync(dir), owes = ago(dir, c);
+    const now = noted(dir), plan = { out: named(dir, now?.engine), into: c.name, engine: now?.engine ?? null, why: 'back' }, went = existsSync(dir), stood = ago(dir, c);
     write(join(beside(dir), 'note'), plan);
     swap(dir, plan);
-    return `the world is back as it was ${long(owes)} ago${went ? `. What was built since is not in it: that world is kept, as number ${/^\d+/.exec(plan.out)[0]}, in ${join(beside(dir), plan.out)}` : ''}\n  At its next start it goes through the time since then, which may take ${takes(owes)}. A page that is still open shows the other world until you load it again\n  It was last run by ${called(c.engine)}. To go on with that: ${goOn(dir, c.engine)}`;
+    return `the world is back as it was ${long(stood)} ago${went ? `. What was built since is not in it: that world is kept, as number ${/^\d+/.exec(plan.out)[0]}, in ${join(beside(dir), plan.out)}` : ''}\n  At its next start it goes through the time since then, which may take ${takes(stood)}. A page that is still open shows the other world until you load it again\n  It was last run by ${called(c.engine)}. To go on with that: ${goOn(dir, c.engine)}`;
   });
 }
 
