@@ -153,8 +153,25 @@ const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p;
 /** What hides the view: no body, no label. */
 const hides = (o: THREE.Object3D) => (o as THREE.Mesh).isMesh && !o.userData.soulId && !o.userData.body && [(o as THREE.Mesh).material].flat().some((m) => !!m && m.visible && (!m.transparent || m.opacity >= .5));
 
+/** #10950: of `roots`, the drawn objects within `reach` of the line from `a` to `b`. A landing asks some hundred rays, and each would walk them all. */
+function drawnNear(roots: readonly THREE.Object3D[], a: THREE.Vector3, b: THREE.Vector3, reach: number): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [], line = new THREE.Line3(a, b), sphere = new THREE.Sphere(), on = new THREE.Vector3();
+  const walk = (o: THREE.Object3D) => {
+    if (!o.visible || o.userData.cameraTransparent) return;
+    if (o.raycast !== THREE.Object3D.prototype.raycast) {
+      const stock = o.raycast === THREE.Mesh.prototype.raycast ? (o as THREE.Mesh).geometry : null, ball = stock ? stock.boundingSphere ?? (stock.computeBoundingSphere(), stock.boundingSphere) : null;
+      if (!ball) { out.push(o); return; }  // a ray of its own, or many copies: as it is, with its children
+      sphere.copy(ball).applyMatrix4(o.matrixWorld);
+      if (!(line.closestPointToPoint(sphere.center, true, on).distanceTo(sphere.center) > sphere.radius + reach)) { out.push(o); return; }
+    }
+    for (const child of o.children) walk(child);
+  };
+  for (const root of roots) if (shown(root)) walk(root);
+  return out;
+}
+
 /** #10189: clicks, double clicks and the wheel find what is under them by the page's triangle cells. */
-const RAYS = new WorldVisibilityInstances(), CELLS_MS = 8;
+const RAYS = new WorldVisibilityInstances(), CELLS_MS = 8, CELLS_FRAMES = 6;
 export class WorldRtsCamera {
   readonly marker = new THREE.Group();
   private keys = new Set<string>();
@@ -170,6 +187,8 @@ export class WorldRtsCamera {
   private zoomLog = 0;
   private zoomAt: { x: number; y: number } | null = null;
   private zoomAnchor: THREE.Vector3 | null = null;
+  /** Frames the wheel's steps have waited for triangle cells. */
+  private zoomWaited = 0;
   /** #10949: metres the wheel may go on toward a pivot that is only a stand-in (sky, or land past the far limit) before it looks again
    * for something under the cursor; 0: the pivot is a real point. */
   private standIn = 0;
@@ -343,7 +362,7 @@ export class WorldRtsCamera {
     if(!this.touchable())return;
     this.touchFlewAt=performance.now();this.flyToPointer({clientX:x,clientY:y});
   }
-  private stopZoom(){this.zoomLog=0;this.zoomAnchor=null;this.zoomAt=null;}
+  private stopZoom(){this.zoomLog=0;this.zoomWaited=0;this.zoomAnchor=null;this.zoomAt=null;}
   /** C1: the far zoom limit for this world. */
   farLimit(){return farLimit(this.o.extent?.());}
   private pointerRay(x:number,y:number){
@@ -358,9 +377,11 @@ export class WorldRtsCamera {
       const n=hit.face?hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(m)):null;if(n&&n.dot(ray.ray.direction)>0)n.negate();
       return {point:hit.point.clone(),normal:n&&Number.isFinite(n.x)?n:null};
     }
-    const scene=this.o.scene(),ground=scene?cameraGround.along(scene,ray.ray.origin,ray.ray.direction,far):null;if(ground)return {point:ground,normal:null};
-    const g = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
-    return g && ray.ray.origin.distanceTo(g) < far ? {point:g,normal:null} : null;
+    const land=this.pickLand(x,y);return land&&{point:land,normal:null};
+  }
+  private pickLand(x:number,y:number):THREE.Vector3|null{
+    this.camera.updateMatrixWorld();const {ray}=this.pointerRay(x,y),far=Math.max(600,this.farLimit()*1.5),scene=this.o.scene(),ground=scene?cameraGround.along(scene,ray.origin,ray.direction,far):null;if(ground)return ground;
+    const g=ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),new THREE.Vector3());return g&&ray.origin.distanceTo(g)<far?g:null;
   }
   private pickPoint(x:number,y:number){return this.pick(x,y)?.point??null;}
   /** A plain click or tap (LiveWorld calls this after its own selection). A press has set its pivot already; a tap sets it here.
@@ -376,8 +397,8 @@ export class WorldRtsCamera {
   }
   /** #10949: the first thing under the pointer becomes the pivot; the eye and the view stay. A press ends what is left of an earlier
    * drag's glide. The wheel lets it run out, unless its point is farther off than the last: the same turn would be a leap there. */
-  private pivotAt(x:number,y:number,wheel=false){
-    this.adopt();const eye=this.camera.position,was=eye.distanceTo(this.pivot),point=this.withinReach(this.pickPoint(x,y),x,y);
+  private pivotAt(x:number,y:number,wheel=false,land=false){
+    this.adopt();const eye=this.camera.position,was=eye.distanceTo(this.pivot),point=this.withinReach(land?this.pickLand(x,y):this.pickPoint(x,y),x,y);
     this.choosePivot(point,wheel&&eye.distanceTo(point)<=was*1.25);this.markerAge=0;
   }
   private choosePivot(point:THREE.Vector3,glide=false){
@@ -522,13 +543,13 @@ export class WorldRtsCamera {
     this.o.takeOver();  // #10951 asks here first whether this click means "go inside"
     const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
-    const world=this.landingWorld(),to=landing(click,world);if(!to){this.flyTo(hit.point);return;}
+    const world=this.landingWorld(hit.point),to=landing(click,world);if(!to){this.flyTo(hit.point);return;}
     this.flyToShot(to,hit.point,wayThere(world,eye,to.eye));
   }
   /** The way the picture is turned, by its right hand: looking down, the gaze has none. */
   private heading(){this.camera.updateMatrixWorld();const right=new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld,0);return Math.atan2(right.z,right.x);}
-  private landingWorld():LandingWorld{
-    const roots=this.o.solids?.()??this.o.pickRoots(),scene=this.o.scene(),ray=this.columnCaster;
+  private landingWorld(place:THREE.Vector3):LandingWorld{
+    const roots=drawnNear(this.o.solids?.()??this.o.pickRoots(),this.camera.position,place,45),scene=this.o.scene(),ray=this.columnCaster;
     return {bodies:this.o.bodies?.()??[],ground:(x,z)=>scene?cameraGround.heightAt(scene,x,z):null,solid:(from,dir,far)=>{
       ray.camera=this.camera;ray.near=0;ray.far=far;ray.ray.origin.fromArray(from);ray.ray.direction.fromArray(dir);
       let first=Infinity;RAYS.under(roots,ray,hides,h=>{if(h.distance<first&&shown(h.object))first=h.distance;});return first===Infinity?null:first;}};
@@ -687,11 +708,12 @@ export class WorldRtsCamera {
     this.markerAge=0;return true;
   }
   /** The zoom's fixed point: the first thing under the cursor (withinReach), which becomes the pivot. Null: a large model there has
-   * no triangle cells yet; they are made CELLS_MS a frame, and the wheel's steps wait for them (the resting mouse mostly has: WorldHover). */
+   * no triangle cells yet; they are made CELLS_MS a frame, and the wheel's steps wait for them (the resting mouse mostly has: WorldHover), but
+   * CELLS_FRAMES frames at most: a mesh that changes every frame never has any. Then the ground under the mouse is the point. */
   private zoomAnchorPoint(target:THREE.Vector3):THREE.Vector3|null{
     if(!this.zoomAnchor){
-      const at=this.zoomAt;if(at){this.camera.updateMatrixWorld();if(!RAYS.ready(this.o.pickRoots(),this.pointerRay(at.x,at.y),CELLS_MS))return null;}
-      this.standIn=0;if(at)this.pivotAt(at.x,at.y,true);this.zoomAnchor=target.clone();
+      const at=this.zoomAt;let ready=true;if(at&&this.zoomWaited<CELLS_FRAMES){this.camera.updateMatrixWorld();if(!RAYS.ready(this.o.pickRoots(),this.pointerRay(at.x,at.y),CELLS_MS)){this.zoomWaited++;return null;}this.zoomWaited=0;}else ready=false;
+      this.standIn=0;if(at)this.pivotAt(at.x,at.y,true,!ready);this.zoomAnchor=target.clone();
     }
     return this.zoomAnchor;
   }

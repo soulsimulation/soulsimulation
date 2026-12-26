@@ -288,3 +288,16 @@ test('#10949 every press from a view 5 to 85 degrees down, drags and wheel steps
     const s=sweep(f);assert.equal(s.n,1100);assert.ok(s.turn<=3.66+.1,`${s.turn} degrees in a frame: ${s.where}`);assert.ok(s.off<=1,`${s.off} px from its place`);
   }finally{f.done();}}
 });
+
+test('#10950 a large mesh that changes every frame does not hold the wheel up: after 6 frames the ground is the point',()=>{
+  const f=page({eye:[0,31,70]}),now=performance.now;try{
+    const wave=new THREE.Mesh(new THREE.PlaneGeometry(400,400,120,120).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial());wave.position.y=.02;f.things.add(wave);f.things.updateMatrixWorld(true);
+    let t=0;performance.now=()=>t+=5;  // each look at the clock is 5 ms later: no frame finishes the mesh's cells
+    const on=()=>{wave.geometry.attributes.position.needsUpdate=true;f.frame();};
+    const from=f.camera.position.clone(),at=[900,500] as const;f.send(f.canvas,'wheel',...at,{deltaY:-300});
+    let waited=0;while(waited<60&&f.camera.position.distanceTo(from)<1e-6){on();waited++;}
+    assert.ok(waited<=8,`${waited} frames`);assert.ok(Math.abs(f.rts.pivot.y)<.05,'the ground');for(let i=0;i<60;i++)on();
+    const gone=1-f.camera.position.distanceTo(f.rts.pivot)/from.distanceTo(f.rts.pivot);assert.ok(gone>.25,`the wheel went on: ${gone.toFixed(2)}`);
+    const [x,y]=f.px(f.rts.pivot);assert.ok(Math.hypot(x-at[0],y-at[1])<=1,'under the mouse');
+  }finally{performance.now=now;f.done();}
+});

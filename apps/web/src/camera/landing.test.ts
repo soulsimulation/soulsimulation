@@ -127,6 +127,14 @@ test('a thing: from its front, farther off the larger it is', () => {
 
 test('a wall and a roof: on the ground before the house, facing it, never in it', () => {
   const house: Box = [0, 0, -10, 12, 7, 10];
+  const t = page({ eye: [10, 40, 60], at: [0, 9, 4], boxes: [[0, 0, 0, 12, 12, 8]] }); try {  // high up on a wall: from far enough to see it
+    const high = t.under(800, 450); assert.ok(high && high.y > 7 && high.y < 11.9, `${high?.y}`); t.twice(800, 450); land(t); good(t, 'high on a wall', 0, 6);
+    assert.ok(t.inPicture(high!), 'the pressed place is in the picture');
+  } finally { t.done(); }
+  const mill: Box = [7, 0, 4, 6, 12, 6], g = page({ eye: [2, 40, 40], at: [0, 5, -5], boxes: [house, mill] }); try {
+    g.twice(800, 450); land(g); const v = good(g, 'a mill in the front yard', 0, 4), side = [0.35, 0.6, 0.85].flatMap((k) => [-k, k]).filter((k) => { const a = v.yaw * DEG + Math.atan((k * 0.4142 * 16) / 9); return g.ray(v.p, new THREE.Vector3(Math.sin(a), 0, -Math.cos(a)), 6) !== null; });
+    assert.ok(side.length <= 1, `it fills ${side.length} of 6 looks to the sides`); assert.ok(g.inPicture(new THREE.Vector3(0, 2, -5)));
+  } finally { g.done(); }
   for (const [what, eye, at] of [['its wall', [6, 14, 40], [2, 4, -5]], ['its roof', [0, 60, 20], [0, 7, -10]], ['its roof, straight down', [0, 80, -9.9], [0, 7, -10]]] as const) { const f = page({ eye, at, boxes: [house] }); try {
     f.twice(800, 450); land(f); const v = good(f, what, 0, 4), d = Math.max(Math.abs(v.p.x) - 6, v.p.z + 5, -v.p.z - 15); assert.ok(d >= 4 && d <= 23, `${what}: ${d.toFixed(1)} m before it`); assert.ok(f.inPicture(new THREE.Vector3(0, 2, v.p.z > -5 ? -5 : -10)), `${what}: facing it`);
   } finally { f.done(); } }

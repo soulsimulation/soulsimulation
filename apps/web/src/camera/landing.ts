@@ -123,8 +123,8 @@ function openAhead(w: LandingWorld, eye: V3, yaw: number, far: number): number {
   for (const b of w.bodies) { const x = b.at[0] - eye[0], z = b.at[2] - eye[2], on = x * f[0] + z * f[2]; if (on > 0 && on < open && Math.abs(-x * f[2] + z * f[0]) < 0.4 && Math.abs(b.at[1] - eye[1] + L.eye) < 2) open = on; }
   return open;
 }
-/** How many of six looks to the sides of the picture's middle meet something nearer than `open`: a wall there fills the view as well. */
-const filled = (w: LandingWorld, c: Click, eye: V3, yaw: number) => [-0.85, -0.6, -0.35, 0.35, 0.6, 0.85].filter((k) => w.solid(eye, gaze(yaw + Math.atan(k * c.half * c.aspect), 3 * DEG), L.open) !== null).length;
+/** How many of six looks to the sides of the picture's middle meet something nearer than `near`: a wall there fills the view as well. */
+const filled = (w: LandingWorld, c: Click, eye: V3, yaw: number, near: number) => [-0.85, -0.6, -0.35, 0.35, 0.6, 0.85].filter((k) => w.solid(eye, gaze(yaw + Math.atan(k * c.half * c.aspect), 3 * DEG), near) !== null).length;
 /** A person's eyes at (x, z) over a floor like the place's, or null where nobody could stand. */
 function standAt(w: LandingWorld, x: number, z: number, near: number, step: number): Mut3 | null {
   const y = floorAt(w, x, z, near), g = w.ground(x, z); if (y === null) return null;
@@ -156,7 +156,7 @@ function stand(w: LandingWorld, c: Click, wish: Wish): Landing | null {
     let open = openAhead(w, eye, yaw, 8); const on = ahead(yaw);
     if (w.ground(eye[0] + on[0] * 15, eye[2] + on[2] * 15) === null && w.ground(eye[0], eye[2]) !== null) open = Math.min(open, wish.open - 0.5);  // out over the edge of the land
     const at: Landing = { eye, yaw: wrap(yaw), pitch: pitches[0] ?? L.pitch };
-    const sides = kept && open >= wish.open || wish.settle ? filled(w, c, eye, yaw) : 6;
+    const sides = kept && open >= wish.open || wish.settle ? filled(w, c, eye, yaw, clamp(far * 0.8, 5, 12)) : 6;  // clearly nearer than the place
     if (kept && open >= wish.open && sides <= 1) return at;
     if (!wish.settle) continue;
     const s = Math.min(open, wish.open) + (kept ? 3 : 0) - sides * 0.6; if (s > score + 0.25) { best = at; score = s; }
@@ -191,10 +191,11 @@ export function landing(c: Click, w: LandingWorld): Landing | null {
   if ('out' in s) {
     // before it, on the side that was clicked (a roof, a crown: the visitor's side), as far off as it is large
     const outs = [s.out, [-h[0], 0, -h[2]] as V3, ...TURNS.slice(1).map((t) => { const u = ahead(c.yaw + t); return [-u[0], 0, -u[2]] as V3; })].filter((u): u is V3 => !!u);
-    for (const settle of [false, true]) for (const out of outs) {
+    // first with the very place in the picture, however high, from the side that was clicked; then with the foot of it; then anywhere
+    for (const [settle, high] of [[false, true], [false, false], [true, false]]) for (const out of high ? outs.slice(0, 2) : outs) {
       const f = foot(w, p, out); if (!f) continue;
-      const size = Math.max(p[1] - f[1], thing ? Math.min(thing.radius, 14) : 0), full = clamp(size * 1.8, L.before, 22), m = thing && thing.radius < 14 ? thing.center : p, far = Math.max(reach(full, L.near, f), 3);
-      const at = stand(w, c, { base: f, sight: [f[0], f[1] + 1, f[2]], look: [(m[0] + p[0]) / 2, 0, (m[2] + p[2]) / 2], yaw: Math.atan2(-out[0], out[2]), far: sides.map((k) => far * k), open: Math.min(4, far * 0.6), step: 1.2, turns: settle ? TURNS : TURNS.slice(0, 5), keep: [[p[0], Math.min(p[1], f[1] + 2), p[2]]], settle });
+      const size = Math.max(p[1] - f[1], thing ? Math.min(thing.radius, 14) : 0), full = high ? clamp((p[1] - f[1] - L.eye) / (c.half * 0.9), L.before, 28) : clamp(size * 1.8, L.before, 22), m = thing && thing.radius < 14 ? thing.center : p, far = Math.max(reach(full, L.near, f), 3);
+      const at = stand(w, c, { base: f, sight: [f[0], f[1] + 1, f[2]], look: [(m[0] + p[0]) / 2, 0, (m[2] + p[2]) / 2], yaw: Math.atan2(-out[0], out[2]), far: (high ? [1.15, 1] : sides).map((k) => far * k), open: Math.min(4, far * 0.6), step: 1.2, turns: settle ? TURNS : TURNS.slice(0, 5), keep: [high ? p : [p[0], Math.min(p[1], f[1] + 2), p[2]]], settle });
       if (at) return at;
     }
   }
