@@ -1,7 +1,7 @@
 // Trial, never merged (#10891): models that are refused leave the world as it was, against a real gateway.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 const [client, file, port, template = 'pond-village'] = process.argv.slice(2), sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 async function open(of, port) {
   const p = spawn('bash', ['v2/tools/dev/run.sh', '--copy', of, '--port', String(port), '--client', client], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -18,7 +18,7 @@ const as = (models) => { writeFileSync(`${file}.other.json`, JSON.stringify({ ..
 let a = as(undefined); console.log(a.code, a.detail); assert.equal(a.code, 'import.model'); same('no model in the file');
 a = as([{ hash: chair.hash, base64: junk.toString('base64') }]); console.log(a.code, a.detail); assert.equal(a.code, 'import.model'); same('another model under its hash');
 await sleep(90_000); // the world says once a minute what its past needs; before, nothing is removed
-const ask = async (r) => (r.op === 'upload' ? w.god('upload', r.path) : w.god('uploads', ...(r.remove ? ['remove', r.remove] : [])));
+const ask = async (r) => (r.op === 'upload' ? (copyFileSync(r.path, `${file}.glb`), w.god('upload', `${file}.glb`)) /* the command wants the ending, the daemon's request does not */ : w.god('uploads', ...(r.remove ? ['remove', r.remove] : [])));
 a = await bringModels([chair, { hash: uploadHash(junk), kind: 'garden:junk', base64: junk.toString('base64') }], ask);
 console.log(JSON.stringify(a)); assert.equal(a.ok, false); assert.equal(a.uploads_left, undefined); same('the second refused, the first taken back');
 a = await bringModels([chair], ask); assert.deepEqual([a.ok, a.sent, files()], [true, [chair.hash], start[0] + 1]);

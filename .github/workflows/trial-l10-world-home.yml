@@ -29,7 +29,7 @@ jobs:
       - name: The branch's client
         if: matrix.client == 'branch'
         run: |
-          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet 9c957a911b1f24b31f4d83a446230791fe4ae529
+          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet 44bed4bcc8877b1fed12de544a8f534106de696d
           npm ci --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.99 --out dist
           { echo "L10_CLIENT=$PWD/dist/client"; echo "L10_KEEP=$RUNNER_TEMP/first.souls.json"; } >> "$GITHUB_ENV"
       - run: npm ci --prefix v2/web --no-audit --no-fund
