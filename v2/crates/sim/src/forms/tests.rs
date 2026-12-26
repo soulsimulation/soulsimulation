@@ -6626,3 +6626,56 @@ fn i10423_of_several_kept_the_one_whose_end_frees_what_is_asked_is_told() {
         "{last}"
     );
 }
+
+/// #10933: a movement of a creator's kind may last a minute, and the step that makes it is given its whole length: the act
+/// comes to its end and to what it does. One that never ends by itself still ends, at its deadline, by name.
+#[test]
+fn i10933_a_movement_of_a_creators_kind_is_made_to_its_end_however_long() {
+    let entry = parse(
+        r#"{"format": "souls-entry/1", "kind": "test:post", "owner": "thing",
+        "points": {"grip": {"role": "contact", "at_mm": [0, 1100, 0]}},
+        "forms": {"keep_vigil": {"who": "anyone", "starts": "act", "needs": [],
+            "steps": [{"step": "move", "move": "test:post@1220aa/vigil"}], "effects": []}}}"#,
+    )
+    .expect("JSON");
+    let made = |length: Micros, held: bool| {
+        let mut b = Bench::new();
+        let press = (b.library.iter()).find(|m| m.name.as_str() == "souls:press");
+        let mut vigil = press.expect("the fixture press").clone();
+        vigil.name = Name::new("test:post@1220aa/vigil").expect("a name");
+        (vigil.contact, vigil.reach) = (Name::new("grip").expect("a name"), 700_000);
+        vigil.phases = [(500_000, false), (length - 500_000, held)]
+            .map(|(length, held)| replica::moves::Phase {
+                name: Name::new("part").expect("a name"),
+                length,
+                held,
+            })
+            .to_vec();
+        b.library.push(vigil);
+        let (body, node) = b.add(&entry, Vec3::ZERO, Vec3::new(500_000, 0, 0));
+        b.start(body, node, &entry, "keep_vigil", Limits::default());
+        b.run(120_000_000);
+        let [e] = b.forms.ended.as_slice() else {
+            panic!("{:?}", b.forms.ended)
+        };
+        println!(
+            "{length} µs, held {held}: {} at {} µs",
+            e.how.as_str(),
+            e.at
+        );
+        let end = (e.how.as_str().to_owned(), e.at, e.why.clone());
+        b.clean();
+        end
+    };
+    for length in [2_000_000, 12_000_000, 60_000_000] {
+        let (how, at, why) = made(length, false);
+        assert_eq!(how, "done", "{length} µs: {why:?}");
+        assert!((length..length + 200_000).contains(&at), "{at}");
+    }
+    for (length, most) in [(2_000_000, 10), (12_000_000, 13), (60_000_000, 61)] {
+        let (how, at, why) = made(length, true);
+        assert_eq!((how.as_str(), at), ("deadline-passed", most * 1_000_000));
+        let words = format!("its move was not over within {most} s; next: ask again");
+        assert_eq!(why.as_deref(), Some(&*words));
+    }
+}
