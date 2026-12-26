@@ -28,7 +28,7 @@ export function sameTextIn(parts: Parts): boolean {
   return true;
 }
 let done = false;
-export function sameTextOnPhones(): void { if (!done) { done = true; sameTextIn(THREE.ShaderChunk as unknown as Parts); glassInOnePass(THREE.Material.prototype); } }
+export function sameTextOnPhones(): void { if (!done) { done = true; sameTextIn(THREE.ShaderChunk as unknown as Parts); } }
 
 /** Glass is seen through and has two sides; three draws it twice, its back and then its front, with a program and a text for each. What hides
  *  nothing behind it (it writes no depth) looks the same drawn once, both sides together, but for the order in which two panes of one mesh
