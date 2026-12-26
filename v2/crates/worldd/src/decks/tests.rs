@@ -596,7 +596,7 @@ fn it_follows_the_ground_and_the_water_or_the_edit_is_refused() {
     assert_eq!((no.name, no.op), ("deck.end", None));
     assert!(
         no.detail
-            .starts_with("this changes what lies under the humped "),
+            .starts_with("this changes the ground or the water that the humped "),
         "{}",
         no.detail
     );

@@ -28,7 +28,8 @@ use replica::tree::{Handle, NodeRef, Place, Tree};
 use replica::world_model::plain;
 
 /// The mark of a floor that the world laid along its thing's line, and lays anew as the line or the ground changes; and,
-/// on a thing itself, of the boxes the world gave it along its line (`crate::borders`).
+/// on a thing itself, of the boxes the world gave it along its line (`crate::borders`). There the mark is only ever
+/// written or taken away together with the boxes, in one entry: the ground is read anew for the boxes, not for the mark.
 pub const F_LAID: u64 = 171;
 
 /// The most a plank lies over the one before, mm: a low step, well within what a body steps ([`crate::ground::STEP`]).
