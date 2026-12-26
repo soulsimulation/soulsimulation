@@ -23,7 +23,7 @@ export const PHONE_MESH_LOD:MeshLodOptions=Object.freeze({minTriangles:6000,maxE
 export const DESKTOP_MESH_LOD:MeshLodOptions=Object.freeze({...PHONE_MESH_LOD,maxErrorPx:0.5});
 /** Vertex colours carry painted ground (tyre tracks, paths, soil patches): a colour step of ~0.03 counts like a 1.5 cm
  * displacement, so painted detail survives simplification. Normals keep the shading of folds. */
-const COLOUR_WEIGHT=0.5,NORMAL_WEIGHT=0.05;
+const COLOUR_WEIGHT=0.5,NORMAL_WEIGHT=0.5;
 type Level={geometry:THREE.BufferGeometry;error:number;triangles:number};
 type Entry={mesh:THREE.Mesh;base:THREE.BufferGeometry;centre:THREE.Vector3;radius:number;levels:Level[]|null;pending?:boolean;cancel?:()=>void};
 
