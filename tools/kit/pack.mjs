@@ -45,6 +45,8 @@ export const SHARE = [
   'v2/client/served/serve.mjs',
   'tools/entry/format.mjs',     // the client's define-activity carries these three and checks its copies (#7307)
   'tools/entry/activity.mjs',
+  'tools/entry/own-moves.mjs',             // format.mjs imports it: a kind's own movements (#10933)
+  'content/own-moves.json',                // own-moves.mjs reads its limits from it
   'packages/form-rules/placements.json',   // format.mjs reads it
   'packages/form-rules/cases/changes_over_time.json',   // the client's local check is held to the same answers (#8184)
   'tools/lib/is-main.mjs',                 // format.mjs and activity.mjs import it

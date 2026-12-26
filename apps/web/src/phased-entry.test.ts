@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { ALONE } from './app-cdn.ts';
 import { APP_CDN_HANG_MS, PHASE2_FALLBACK_MS, PHASE2_FILL, PHASE2_GLOBAL, SOCKET_FALLBACK_MS, phasedLoaderScript, rewritePhasedHtml } from './phased-entry.ts';
 import { phasedEntryWanted } from './snapshot-prefetch.ts';
 import { pickQualityTier } from './quality-tier.ts';
@@ -210,9 +211,15 @@ test('#4986 review: a hung CDN, a lazy chunk or style that fails, a worker that 
   assert.deepEqual(origin.replaced, ['/w/eden/?appcdn=0#watch'], 'only the CDN\'s own files count');
   // after the entry: a lazy chunk or style that fails (Vite's event) reloads once, however many fail
   const lazy = runCdn(js, { appCdn: CDN }); early(lazy).fire('load');
-  lazy.window.fire('vite:preloadError'); lazy.window.fire('vite:preloadError');
+  lazy.window.fire('vite:preloadError'); lazy.window.fire('vite:preloadError', { payload: Error('a part') }); lazy.after(0);
   (lazy.added[2].el.failed as () => void)();
   assert.deepEqual(lazy.replaced, ['/w/eden/?appcdn=0#watch'], 'once');
+  // #11049: not for a part loaded alone (quietly.ts), whose error is noted before the timer runs; for another that fails beside it, yes
+  const alone = runCdn(js, { appCdn: CDN }), mine = Error('mine'); early(alone).fire('load'); alone.after(APP_CDN_HANG_MS);
+  alone.window.fire('vite:preloadError', { payload: mine }); alone.window[ALONE] = new WeakSet([mine]); alone.after(0);
+  assert.deepEqual(alone.replaced, []);
+  alone.window.fire('vite:preloadError', { payload: Error('another') }); alone.after(0);
+  assert.deepEqual(alone.replaced, ['/w/eden/?appcdn=0#watch']);
   // a worker from the CDN that does not load reloads once; an error inside a running worker (it has a message) does not
   const wk = runCdn(js, { appCdn: CDN }), W = wk.window.Worker as unknown as new (u: string, o?: unknown) => object;
   new W(`${CDN}worker-C1tn-FgR.js`, { type: 'module' }); new W('/assets/plain.js');
