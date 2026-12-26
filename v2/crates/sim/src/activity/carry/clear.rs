@@ -187,6 +187,18 @@ pub fn meets(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Optio
     Ok(None)
 }
 
+/// How much farther into a carrier's body its load may go than it is as it sets off, µm: about as far as a walk ends off
+/// its mark.
+const TOUCH: i64 = 60_000;
+
+/// Whether `load`, its node going straight from one pose to the other, goes more than [`TOUCH`] farther into the body of
+/// `holder`, who stands still, than it is as it sets off (#9142).
+pub fn enters(load: &Load, way: [(Vec3, Quat); 2], holder: &Stands) -> R<bool> {
+    let began = depth(load, way[0], holder)?;
+    let met = meets(load, &way, std::slice::from_ref(holder))?;
+    Ok(met.is_some_and(|(_, deep)| deep > began + TOUCH))
+}
+
 /// How many times the way from `from` to `to` is read.
 fn reads(load: &Load, from: (Vec3, Quat), to: (Vec3, Quat)) -> R<i64> {
     let mut far = 0;
@@ -284,6 +296,21 @@ mod tests {
             &[close],
         );
         assert!(nearer.unwrap().is_some(), "further in");
+    }
+
+    /// #9142: a carrier's own load may come a touch nearer than it was as it set off, and no farther into its body.
+    #[test]
+    fn a_load_enters_a_carrier_only_past_a_touch() {
+        let load = Load::board();
+        let close = holder(0, 250_000);
+        let goes = |z, y| {
+            let way = [node(0, 500_000, 0), node(0, y, z)];
+            enters(&load, way, &close).unwrap()
+        };
+        assert!(!goes(0, 1_050_000), "straight up");
+        assert!(!goes(50_000, 1_050_000), "a touch nearer");
+        assert!(goes(100_000, 1_050_000), "further in");
+        assert!(!goes(-300_000, 1_050_000), "away from it");
     }
 
     /// The entry of a load that stands on its end, held at two grips up its length (a rack's frame, a timber bent).

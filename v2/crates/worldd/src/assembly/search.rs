@@ -110,7 +110,7 @@ impl Recording {
                 }
             }
             // A refused load leg can name a different pair of poses from the sweep it tried.
-            Unfed::Load(_) => areas.uncertain = true,
+            Unfed::Load(_) | Unfed::Carrier => areas.uncertain = true,
         });
     }
 }

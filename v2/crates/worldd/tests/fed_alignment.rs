@@ -88,6 +88,18 @@ fn check_feed(
     fixed: &Fixed,
     surface: &sim::mover::Surface,
 ) -> Result<worldd::assembly::Fed, replica::effects::Refusal> {
+    check_feed_past(load, carriers, (from, to), fixed, surface, false)
+}
+
+/// The same, where the part would go `into` its carriers' bodies on any way they stand still for.
+fn check_feed_past(
+    load: &Load,
+    carriers: &[Carrier],
+    (from, to): (Pose, Pose),
+    fixed: &Fixed,
+    surface: &sim::mover::Surface,
+    into: bool,
+) -> Result<worldd::assembly::Fed, replica::effects::Refusal> {
     let clear = |_: &(), a, b| node_way(fixed, load, 0, a, b);
     let bears = |_: &(), at| node_bears(fixed, load, 0, at).unwrap();
     let walk = |_: &(), who, a, b| {
@@ -125,6 +137,7 @@ fn check_feed(
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| into,
             reads: &|_| worldd::assembly::Reads {
                 fixed: None,
                 ground: 0,
@@ -156,6 +169,16 @@ fn recorded_feed_aligns_after_the_original_path_meets_the_first_sheet() {
         )
         .expect("both actual hand contacts reach throughout the admitted aligned first leg");
     }
+}
+
+/// #9142: the aligned first leg is not taken through a carrier, who stands still for it, and the refusal says who.
+#[test]
+fn the_aligned_first_leg_is_not_taken_through_a_carrier() {
+    let (load, carriers, from, to, fixed, surface) = recorded();
+    let refused = check_feed_past(&load, &carriers, (from, to), &fixed, &surface, true);
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.name, "part.way-blocked");
+    assert!(refused.detail.contains("who carries it"), "{refused:?}");
 }
 
 #[test]

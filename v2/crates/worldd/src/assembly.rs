@@ -3037,6 +3037,9 @@ pub struct Feed<'a, T> {
     /// #9142: how high the part's node, held at that turn, is at least where the part is over the head of every one of
     /// those carriers, µm in their ground's frame. None: it is carried over no head.
     pub over: &'a dyn Fn(&[Carrier], Quat) -> Option<i64>,
+    /// #9142: whether the part, its node going straight from one pose to another, goes into the body of this carrier, who
+    /// stands still.
+    pub into: &'a dyn Fn(&Carrier, (Vec3, Quat), (Vec3, Quat)) -> bool,
     /// What a search for another place to set the part in from reads of the world (#9186).
     pub reads: &'a dyn Fn(&T) -> Reads,
 }
@@ -3067,6 +3070,7 @@ impl<'a> Feed<'a, Tree> {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| Reads {
                 fixed: None,
                 ground: 0,
@@ -3166,6 +3170,9 @@ enum Unfed {
     Walk(Id, Vec3, Vec3),
     /// The part itself meets fixed geometry on its way from one pose of its crew's node to another (`feed.clear`).
     Load([(Vec3, Quat); 2]),
+    /// #9142: the way that is left would take the part through one of its own carriers (`feed.into`). From where they
+    /// stand it goes in on no way, straight or fed.
+    Carrier,
 }
 
 /// Whether a body with its feet at a point would have the part, seated, too low over its head there, though it is over a
@@ -3295,6 +3302,19 @@ fn fed_up<T>(
             to.1,
         );
         reached(via)?;
+        // #9142: its carriers stand still through this leg, which goes to the side as it rises: into none of them.
+        if let Some(c) = carriers.iter().find(|c| (feed.into)(c, from, via)) {
+            *unfed = Some(Unfed::Carrier);
+            return Err(way_blocked(
+                None,
+                format!(
+                    "would go into the body of {}, who carries it; next: carry it nearer to the line of its place, then \
+                     put it again",
+                    show(c.body)
+                ),
+            )
+            .refusal);
+        }
         for leg in [[from, via], [via, to]] {
             if let Err(blocked) = (feed.clear)(t, leg[0], leg[1]) {
                 *unfed = (blocked.name == WAY_BLOCKED).then_some(Unfed::Load(leg));
@@ -5632,7 +5652,11 @@ impl Assembly {
                         feeding = Some(f);
                         w
                     }
-                    Err(_) if !way_refuses() && unswept.is_some() => {
+                    Err(_)
+                        if !way_refuses()
+                            && unswept.is_some()
+                            && !matches!(unfed, Some(Unfed::Carrier)) =>
+                    {
                         unclear = Some(r);
                         unswept.take().unwrap_or_default()
                     }
@@ -5646,6 +5670,7 @@ impl Assembly {
                                 !walk_clear(fixed, a, b, room)
                             }
                             Unfed::Load([a, b]) => (feed.meets)(fixed, a, b),
+                            Unfed::Carrier => false,
                         };
                         let met = |why| met_among(things(), &|fixed| meets(&why, fixed));
                         // Search along the part, then all round its slot. A free thing in
@@ -9771,6 +9796,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let f = fed(&(), &crew, from, to, &feed).expect("fed");
@@ -10020,6 +10046,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let from = Vec3::new(0, HEIGHT, 3_000_000);
@@ -10206,6 +10233,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let low = fed(&(), &crew, from, to, &feed).expect("fed");
@@ -10626,6 +10654,7 @@ mod tests {
                     apart: &[],
                     grips: &[],
                     over: &|_, _| None,
+                    into: &|_, _, _| false,
                     reads: &|_| UNREAD,
                 };
                 step_asides(
@@ -10741,6 +10770,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let slide = 5_500_000;
@@ -13441,6 +13471,7 @@ mod tests {
             apart: &[],
             grips: &[],
             over: &|_, _| None,
+            into: &|_, _, _| false,
             reads: &|_| UNREAD,
         };
         let admitted = fed(&(), &crew, from, to, &feed);
