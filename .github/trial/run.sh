@@ -1,0 +1,22 @@
+#!/bin/bash
+# TRIAL, never merged.
+set -uo pipefail
+cd v2
+export RUSTFLAGS="${RUSTFLAGS:-}"
+a=0
+t() { echo "::group::$*"; "$@" 2>&1 | tee -a /tmp/said.txt; [ ${PIPESTATUS[0]} = 0 ] || { a=1; echo "RED $*"; }; echo "::endgroup::"; }
+case "$PART" in
+  quick) t cargo fmt --all; git diff | head -3000 | sed 's/^/FMT /'; git diff --quiet || { a=1; echo 'RED format'; }; t cargo clippy -p worldd -p sim --all-targets -- -D warnings ;;
+  driven) t cargo test -p worldd --test driven -- --nocapture ;;
+  one) t cargo test -p worldd --test driven one_place -- --nocapture ;;
+  near) t cargo test -p sim --lib driven::tests::near -- --nocapture ;;
+  sim) t cargo test -p sim --lib courses:: -- --nocapture ;;
+  lib) t cargo test -p worldd --lib ;;
+  lines) t cargo test -p worldd --test edit_served line -- --nocapture ;;
+  client) t cargo build -p worldd -p gatewayd -p testworld -p directoryd --locked; B=$PWD/target/debug; git clone -q https://github.com/soulsimulation/soul.git /tmp/soul && git -C /tmp/soul checkout -q 778d5c522630e461f670c0dcc240c36685b00a3a || a=1
+    cd /tmp/soul && (npm ci --silent || true); export WORLDD=$B/worldd GATEWAYD=$B/gatewayd TESTWORLD=$B/testworld DIRECTORYD=$B/directoryd; t node tools/test.mjs src/drive/two.world.test.mjs ;;
+  leg-*) t env V2_LEG="${PART#leg-}" bash tools/ci.sh "${PART#leg-}" ;;
+  *) echo "no such part"; a=1 ;;
+esac
+grep -a "^not ok\|^✖\|^test .*FAILED\|panicked\|^error\|^test result\|^WRONG" /tmp/said.txt | head -80
+echo "TRIAL $PART result $a"; [ $a = 0 ]
