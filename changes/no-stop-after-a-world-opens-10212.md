@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-New look: just after a world opens the picture no longer stops for half a second when something new comes into view; it appears a moment later instead.
+In worlds with the new look, the picture stops less just after the world opens: something new that comes into view appears a moment later instead.

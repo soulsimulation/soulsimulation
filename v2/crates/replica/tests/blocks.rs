@@ -93,6 +93,8 @@ struct World {
     ground: Id,
     records: Records,
     copy: Copy,
+    /// The parts it was given, a refused one too.
+    log: Vec<Vec<u8>>,
 }
 
 impl World {
@@ -112,6 +114,7 @@ impl World {
             ground: Id::new(root.scope(), 10).unwrap(),
             records: Records::default(),
             copy: Copy::default(),
+            log: Vec::new(),
         };
         w.create(
             root,
@@ -188,6 +191,7 @@ impl World {
             (1, Value::Bytes(self.header_hash.clone())),
             (2, Value::Array(effects.collect())),
         ]));
+        self.log.push(encode(&v).unwrap());
         self.replica.apply_bytes(&encode(&v).unwrap())?;
         self.seq += many;
         Ok(())
@@ -691,7 +695,8 @@ fn a_refused_change_is_not_what_a_later_one_gives() {
 }
 
 /// #10197: two copies of a world take one land edit, and its undo: they hold one ground, and each one's hashes are those
-/// worked out from nothing.
+/// worked out from nothing. So after a small field beside the ground changed, land was laid on and taken off (#10541);
+/// and a world that reads the log again, alone, comes to the same records.
 #[test]
 fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
     let mut w = World::new(Audience::Everyone, true, ground(8, &hills));
@@ -701,8 +706,10 @@ fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
         header_hash: w.header_hash.clone(),
         records: Records::default(),
         copy: Copy::default(),
+        log: Vec::new(),
         ..w
     };
+    let mut again = w.replica.frozen();
     let one = |a: &World, b: &World| {
         let of = |w: &World| {
             let t = w.replica.tree();
@@ -715,13 +722,30 @@ fn copies_that_take_one_change_share_its_ground_and_hash_alike() {
     for n in 0..20 {
         let was: &dyn Fn(i64, i64) -> i64 = if n % 2 == 0 { &flat } else { &hills };
         let to = vec![tile(1, 1, was), tile(2, -3, was)];
-        w.write(to.clone(), None);
-        other.write(to, None);
+        let len = 64 + n % 3;
+        let laid: Vec<Value> = (64..len).map(|k| tile(k as i64, 9, was)).collect();
+        for w in [&mut w, &mut other] {
+            w.write(to.clone(), None);
+            let beside = Change::Set {
+                node: w.ground,
+                field: 31,
+                to: Value::Uint(n),
+                by: None,
+            };
+            w.apply(w.ground, w.audience(), vec![beside]).unwrap();
+            w.write(laid.clone(), Some(len));
+        }
         shared += usize::from(one(&w, &other));
         assert_eq!(w.tiles(), other.tiles());
         assert_eq!(w.seal().hashes(), other.seal().hashes());
     }
     assert!(shared > 0, "no change was made once for both");
+    // The copies are past all but its last changes: it makes the others by itself.
+    for part in &other.log {
+        again.apply_bytes(part).unwrap();
+    }
+    let sealed = again.tree_for_seal().seal().unwrap();
+    assert_eq!(sealed.hashes(), other.seal().hashes());
 }
 
 /// #10197: the copies of a world share one ground, and an edit gives those that take it another. One that reads on, on
