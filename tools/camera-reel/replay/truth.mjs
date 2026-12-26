@@ -3,11 +3,17 @@
 // scene and of an event are defined in README.md, "Definitions".
 import { TALK_QUIET_US, endOf } from '../../../apps/web/src/camera/happenings.ts';
 import { WorldFacts } from '../../../apps/web/src/camera/world-facts.ts';
+import { instrumentOf } from '../../../apps/web/src/v2-engine/take-bodies.ts';
 
 export const GRID = .5;
 /** README.md, "Worth": how much a Soul does. `brief`: anything under BRIEF_S; `alone`: an act, or a line outside a talk; `shared`: in a talk
- *  or a joint activity; `busy`: says a line in a talk, or moves in a joint activity; `way`: walks, or is on its way to do something. */
-export const WORTH = { way: 1, brief: 1, alone: 2, shared: 2, busy: 3 };
+ *  or a joint activity; `busy`: says a line in a talk, or moves in a joint activity; `way`: walks, or is on its way to do something; `play`: an instrument is active, sitting is not; `ride`: is
+ *  carried along by a balloon, a car, a boat, an animal; `idle`: sits or stands awake. */
+export const WORTH = { idle: .5, way: 1, brief: 1, alone: 2, shared: 2, ride: 2, play: 2.5, busy: 3 };
+/** From this worth on a Soul does something. */
+export const DOES = 1;
+/** With hindsight a talk goes on while its people's next line comes within this long (the page itself waits 8 s). */
+export const TALK_S = 20, HEARS_M = 5;
 export const BRIEF_S = 4, HALF_S = 20, LEAST = .7, NEAR_M = 4, GIVE_S = 3;
 
 /** Everything that went on, each once: `{ what, name, who: Set, when, since, begun, end, ended }` in seconds of the recording. `when`:
@@ -21,11 +27,18 @@ export function happened(rec) {
     e.seen = to;
   } };
   see(h.now(rec.fromUs), rec.fromUs, rec.fromUs);
-  for (const p of rec.parts) { facts.part(p); const now = h.now(p.to), here = new Set(now); see([...now, ...h.begun(p.from - 1, p.to).filter((x) => !here.has(x))], p.from, p.to); }
+  // whom a thing holds that carries it along, or that is an instrument (the page's own word for it), half a second at a time
+  const bodies = new Set(), held = new Map(), stays = [], kinds = new Map(), meet = (nodes) => { for (const n of nodes) { kinds.set(n.id, n.kind); if (/(^|:)body(@|$)/.test(n.kind)) bodies.add(n.id); } };
+  const holds = (from, to) => { for (const b of bodies) {
+    const r = facts.of(b)?.ride, what = !r ? null : r.moving ? 'ride' : instrumentOf(r.kind) ? 'play' : null, was = held.get(b);
+    if (was && what && was.target === r.id) was.until = to; else { if (was) was.over = true; held.delete(b); if (what) { const x = { what, target: r.id, b, from, until: to, over: false }; held.set(b, x); stays.push(x); } }
+  } };
+  meet(rec.first.nodes); holds(rec.fromUs, rec.fromUs);
+  for (const p of rec.parts) { facts.part(p); meet(p.nodes); holds(p.from, p.to); const now = h.now(p.to), here = new Set(now); see([...now, ...h.begun(p.from - 1, p.to).filter((x) => !here.has(x))], p.from, p.to); }
   const items = [...all.values()].map(({ x, when, seen }) => {
     const e = endOf(x), over = Number.isFinite(e) && e < rec.toUs;
     // (who is in it at its last part stays to its end)
-    return { what: x.what, name: x.name, who: new Set(when.keys()), when: new Map([...when].map(([b, w]) => [b, w.map(([a, z]) => [s(a), z >= seen ? Infinity : s(z)])])), target: x.target, since: s(x.since) ?? -Infinity, begun: s(x.begun), end: over ? s(e) : last - rec.fromUs / 1e6, ended: over, quiet: x.what === 'talk' && !x.ended };
+    return { what: x.what, name: x.name, who: new Set(when.keys()), when: new Map([...when].map(([b, w]) => [b, w.map(([a, z]) => [s(a), z >= seen ? Infinity : s(z)])])), target: x.target, since: s(x.since) ?? -Infinity, begun: s(x.begun), instrument: x.what === 'act' && !!instrumentOf(kinds.get(x.target)), end: over ? s(e) : last - rec.fromUs / 1e6, ended: over, quiet: x.what === 'talk' && !x.ended };
   });
   // a talk is over with its last line, not when the quiet after it has been long enough to say so
   const lines = items.filter((i) => i.what === 'line');
@@ -34,7 +47,41 @@ export function happened(rec) {
     if (t.quiet && t.ended) t.end = Math.max(t.since, t.end - TALK_QUIET_US / 1e6);
     else if (t.quiet && t.lines.length) { const e = Math.max(...t.lines.map((l) => l.end)); if (e < t.end) { t.end = e; t.ended = true; } }
   }
+  const long = last - rec.fromUs / 1e6, state = (what, b, since, end, target = null) => items.push({ what, name: null, who: new Set([b]), when: new Map([[b, [[-Infinity, Infinity]]]]), target, since, begun: since, end: Math.min(end, long), ended: end < long });
+  for (const x of stays) state(x.what, x.b, x.from <= rec.fromUs ? -Infinity : s(x.from), x.over ? s(x.until) : Infinity, x.target);
+  // asleep: it lies down, or the world says so
+  for (const i of [...items]) if (i.what === 'seat' && /^(lie|sleep)/.test(i.name ?? '')) state('asleep', [...i.who][0], i.begun ?? i.since, i.ended ? i.end : Infinity);
+  const down = new Map(); for (const w of rec.sleeps ?? []) { if (w.asleep) { if (!down.has(w.body)) down.set(w.body, s(w.at)); } else if (down.has(w.body)) { state('asleep', w.body, down.get(w.body), s(w.at)); down.delete(w.body); } }
+  for (const [b, t] of down) state('asleep', b, t, Infinity);
   return items;
+}
+
+/** The talks as they were, with hindsight: talks and single lines become one talk while the next line of the same people comes within TALK_S,
+ *  and a talk ends with its last line. The same people: all of the next are in it already; or one of them is, and those of both stand
+ *  together (each within HEARS_M of another of them). `place(body, t)` → [x, y, z] or null. */
+export function wholeTalks(items, place) {
+  const lines = items.filter((i) => i.what === 'line'), inTalk = new Set(items.flatMap((i) => i.what === 'talk' ? i.lines ?? [] : []));
+  const units = [...items.filter((i) => i.what === 'talk').map((i) => ({ i, who: new Set(i.who), lines: i.lines ?? [], since: i.since, end: i.lines?.length ? Math.max(...i.lines.map((l) => l.end)) : i.end })),
+    ...lines.filter((l) => !inTalk.has(l)).map((l) => ({ i: null, who: new Set(l.who), lines: [l], since: l.since, end: l.end }))].sort((a, b) => a.since - b.since);
+  const apart = (a, b, t) => { const p = place(a, t), q = place(b, t); return p && q && Math.abs(p[1] - q[1]) < 2.5 ? Math.hypot(p[0] - q[0], p[2] - q[2]) : Infinity; };
+  const together = (who, t) => { const all = [...who], got = new Set([all[0]]); for (let more = true; more;) { more = false; for (const b of all) if (!got.has(b) && [...got].some((g) => apart(g, b, t) <= HEARS_M)) { got.add(b); more = true; } } return got.size === all.length; };
+  const chains = [];
+  for (const u of units) {
+    const c = chains.findLast((x) => u.since - x.end <= TALK_S && (() => { const last = x.units.at(-1).who, all = [...u.who], of = (b) => x.who.has(b);
+      if (all.every(of) && (u.i || x.who.size > 1)) return true; // (one alone who speaks on speaks with nobody)
+      // (one who names nobody may answer a single line said to nobody; into a talk of others he does not come that way)
+      return (all.some(of) || (!u.i && x.who.size === 1)) && [...new Set([...last, ...all])].length > 1 && together(new Set([...last, ...all]), u.since); })());
+    if (c) { c.units.push(u); c.end = Math.max(c.end, u.end); for (const b of u.who) c.who.add(b); } else chains.push({ units: [u], who: new Set(u.who), end: u.end });
+  }
+  const out = items.filter((i) => i.what !== 'talk');
+  for (const { units: us, who, end } of chains) {
+    if (who.size < 2) continue;
+    const first = us.find((u) => u.i)?.i, spells = new Map([...who].map((b) => [b, []]));
+    for (const u of us) for (const b of u.who) for (const [a, z] of u.i?.when?.get(b) ?? [[-Infinity, Infinity]]) { const x = Math.max(a, u.since), y = Math.min(z, u.end); if (y > x) spells.get(b).push([x, y]); }
+    for (const l of spells.values()) { l.sort((a, b) => a[0] - b[0]); for (let k = 0; k + 1 < l.length;) if (l[k + 1][0] - l[k][1] <= TALK_S) { l[k][1] = Math.max(l[k][1], l[k + 1][1]); l.splice(k + 1, 1); } else k++; if (l.length && end - l.at(-1)[1] <= TALK_S) l.at(-1)[1] = Infinity; }
+    out.push({ ...(first ?? { what: 'talk', name: null, target: null }), who, when: spells, since: us[0].since, begun: us[0].since, end, ended: true, lines: us.flatMap((u) => u.lines) });
+  }
+  return out;
 }
 
 const TOGETHER = new Set(['talk', 'activity', 'give']);
@@ -46,22 +93,25 @@ const spellsIn = (i, id) => { const end = i.what === 'give' ? i.since + GIVE_S :
 export const takesPart = (i, id, t) => i.souls.includes(id) && spellsIn(i, id).some(([a, b]) => a <= t && t < b);
 
 /** `souls`: the ids of the bodies a Soul has. `place(body, t)` → [x, y, z] or null. */
-export function truthOf({ items, souls, place = () => null, seconds }) {
+export function truthOf({ items, souls, place = () => null, here = () => true, seconds }) {
   const n = Math.floor(seconds / GRID), ids = [...souls], index = new Map(ids.map((id, k) => [id, k]));
   const raw = ids.map(() => new Float32Array(n)), moves = ids.map(() => new Uint8Array(n)), news = ids.map(() => []), marks = [];
   const clamp = (t) => Math.max(0, Math.min(n, Math.ceil(t / GRID - 1e-9))), each = (a, b, f) => { for (let q = clamp(a); q < clamp(b); q++) f(q); };
   for (const i of items) i.souls = [...i.who].filter((b) => index.has(b));
   for (const i of items) if (i.what === 'walk' || (i.what === 'move' && i.end - i.since >= 1)) for (const id of i.souls) each(i.since, i.end, (q) => { moves[index.get(id)][q] = 1; });
+  // idle, wherever it is there and awake
+  ids.forEach((id, k) => { const sleeps = items.filter((i) => i.what === 'asleep' && i.souls.includes(id)); for (let q = 0; q < n; q++) if (here(id, q * GRID) && !sleeps.some((i) => i.since <= q * GRID && q * GRID < i.end)) raw[k][q] = WORTH.idle; });
   const talked = new Set(items.flatMap((i) => i.what === 'talk' && !brief(i) ? i.lines ?? [] : []));
   for (const i of items) for (const id of i.souls) {
     const k = index.get(id), r = raw[k], up = (a, b, v) => each(a, b, (q) => { const w = typeof v === 'number' ? v : v(q); if (w > r[q]) r[q] = w; }), start = startOf(i);
     for (const [a, b] of spellsIn(i, id)) {
       if (i.what === 'walk') up(a, b, WORTH.way);
       else if (i.what === 'line') up(a, b, talked.has(i) ? WORTH.busy : WORTH.alone);
+      else if (i.what === 'ride' || i.what === 'play') up(a, b, WORTH[i.what]);
       else if (i.what === 'give' || i.what === 'talk') up(a, b, brief(i) ? WORTH.brief : WORTH.shared);
       else if (i.what === 'act' || i.what === 'activity' || i.what === 'move') {
         up(a, start === null ? b : Math.min(b, start), WORTH.way);
-        if (start !== null) up(Math.max(a, start), b, brief(i) ? WORTH.brief : i.what === 'activity' ? (q) => moves[k][q] ? WORTH.busy : WORTH.shared : WORTH.alone);
+        if (start !== null) up(Math.max(a, start), b, brief(i) ? WORTH.brief : i.what === 'activity' ? (q) => moves[k][q] ? WORTH.busy : WORTH.shared : i.instrument ? WORTH.play : WORTH.alone);
       }
     }
   }
@@ -69,7 +119,7 @@ export function truthOf({ items, souls, place = () => null, seconds }) {
   for (const i of items) {
     const who = i.souls, start = startOf(i);
     if (i.what === 'walk') { for (const id of who) news[index.get(id)].push(i.since); continue; }
-    if (!['line', 'talk', 'give', 'act', 'move', 'activity'].includes(i.what) || start === null || !who.length || (brief(i) && i.what !== 'line' && !(TOGETHER.has(i.what) && who.length > 1))) continue;
+    if (!['line', 'talk', 'give', 'act', 'move', 'activity', 'ride', 'play'].includes(i.what) || start === null || !who.length || (brief(i) && i.what !== 'line' && !(TOGETHER.has(i.what) && who.length > 1))) continue;
     const mark = (at, begins, of = who) => { if (at >= 0) marks.push({ at, begins, what: i.what, who: of }); for (const id of who) news[index.get(id)].push(at); };
     const those = (t) => i.when ? who.filter((id) => takesPart(i, id, t)) : who;
     mark(start, true, those(start + .01)); if (i.ended) mark(i.end, false, those(i.end - .01));
@@ -88,7 +138,7 @@ export function truthOf({ items, souls, place = () => null, seconds }) {
   for (let q = 0; q < n; q++) {
     const t = q * GRID, up = ids.map((_, k) => k), root = (k) => { while (up[k] !== k) k = up[k] = up[up[k]]; return k; };
     for (const i of joins) if (i.since <= t && t < (i.what === 'give' ? i.since + GIVE_S : i.end)) { const inn = i.when ? i.souls.filter((b) => takesPart(i, b, t)) : i.souls; for (const b of inn) up[root(index.get(b))] = root(index.get(inn[0])); }
-    const p = ids.map((id, k) => raw[k][q] > 0 ? place(id, t) : null);
+    const p = ids.map((id, k) => raw[k][q] >= DOES ? place(id, t) : null);
     for (let a = 0; a < ids.length; a++) if (p[a]) for (let b = a + 1; b < ids.length; b++) if (p[b] && Math.hypot(p[a][0] - p[b][0], p[a][2] - p[b][2]) <= NEAR_M && Math.abs(p[a][1] - p[b][1]) < 2.5) up[root(b)] = root(a);
     const of = ids.map((_, k) => root(k)), all = new Map();
     of.forEach((r, k) => all.set(r, [...all.get(r) ?? [], own[k][q]]));
@@ -96,7 +146,7 @@ export function truthOf({ items, souls, place = () => null, seconds }) {
     of.forEach((r, k) => { worth[k][q] = all.get(r); });
     scene.push(of);
   }
-  const events = items.filter((i) => i.souls.length && startOf(i) !== null && startOf(i) >= 0 && (TOGETHER.has(i.what) || (i.what === 'act' && !brief(i))))
+  const events = items.filter((i) => i.souls.length && startOf(i) !== null && startOf(i) >= 0 && (TOGETHER.has(i.what) || (['act', 'ride', 'play'].includes(i.what) && !brief(i))))
     .map((i) => ({ what: i.what, at: startOf(i), end: i.what === 'give' ? i.since + GIVE_S : i.end, who: i.souls.filter((id) => !i.when || takesPart(i, id, startOf(i) + .01)) }));
   return { ids, index, n, seconds, raw, own, worth, scene, marks, events, items, place };
 }
@@ -105,5 +155,6 @@ export function truthOf({ items, souls, place = () => null, seconds }) {
 export function truthFor(shown, seconds = (shown.last - shown.first) / 20) {
   const items = happened(shown.rec), e = shown.bodyEntity, tick0 = shown.rec.fromUs / 50_000;
   for (const i of items) { i.who = new Set([...i.who].map((b) => e.get(b)).filter(Boolean)); i.when = new Map([...i.when].flatMap(([b, w]) => e.has(b) ? [[e.get(b), w]] : [])); }
-  return truthOf({ items, souls: new Set(e.values()), seconds, place: (id, t) => shown.frame(Math.max(shown.first, Math.min(shown.last - 1, Math.round(tick0 + t * 20)))).entities[id]?.p ?? null });
+  const at = (id, t) => shown.frame(Math.max(shown.first, Math.min(shown.last - 1, Math.round(tick0 + t * 20)))).entities[id], place = (id, t) => at(id, t)?.p ?? null;
+  return truthOf({ items: wholeTalks(items, place), souls: new Set(e.values()), seconds, place, here: (id, t) => { const x = at(id, t); return !!x?.p && x.present !== false && x.state?.present !== false; } });
 }

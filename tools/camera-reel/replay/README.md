@@ -10,7 +10,7 @@ It writes a shot list for each seed and scores it against what truly happened.
 | `box.mjs` | one viewing: the page's WorldBroadcast on the page's clock |
 | `truth.mjs` | what happened, second by second, with the ends known (`Happenings`, apps/web/src/camera/happenings.ts) |
 | `score.mjs` | the questions below, their weights, the reference path, the random directors |
-| `worths.mjs` | prints the table of ten worths below; a test holds this page to it |
+| `worths.mjs` | prints the table of worths below; a test holds this page to it |
 | `contest.mjs` | directors × seeds, a few processes at a time, and the table; `--again` scores a contest's lists anew without holding it again |
 | `page.mjs` | a real page writes down its seed, frames, facts and choices; the box runs on exactly those: the same facts, the same decisions? |
 | `live.mjs` | the same for a world played for it: world, page, recording and comparison in one command |
@@ -56,9 +56,9 @@ One process may show one recording many times, but only that one: the page's mod
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
   frame or a found view is not noticed, and the page would leave some shots that the box keeps.
 - **Words.** A recording has a line's length and not its words; the box gives text of the right length.
-- **What goes on in a seat.** Taking a seat is an act; once seated, a Soul is worth nothing until it speaks or joins something. That also holds
-  for riding along, and for an instrument played from a seat. In a world where many sit, long stretches count as empty.
-- **Slow talks.** A talk is over after 8 s of silence (`Happenings`). People who answer after 9 to 12 s are several talks of one line each.
+- **Whether a rider or a player does more than hold its place.** Who is held by a drum kit counts as playing until it gets up, who is aboard as riding.
+  Leaving either midway counts as leaving in the middle (`ends`), though a ride of minutes has no end worth waiting for.
+- **A swing** counts as a seat. **Who lies down** counts as asleep.
 - **Light, sound, and whether a shot is beautiful.** Pictures decide; these numbers only choose what is worth filming.
 - Landmarks come from `--views <file>` (the page takes them from the drawn world). Without it a world has only the
   views Broadcast makes itself.
@@ -70,9 +70,16 @@ Fixed on 26 December 2026. A change after that is a new line under "Changes", wi
 
 ### Worth
 **What a Soul does, at a moment**: 3 when it says a line in a talk, or moves (walks, or makes a movement of 1 s or more) in a joint activity that has
-begun; 2 when it is in a talk or a joint activity otherwise, does an act by itself, or says a line outside a talk; 1 when it walks, or is on its way to an
-act or activity; 1 for anything **brief**: over within 4 s, alone or together (a glance, a nod, a high five, a thing handed over); else 0. It counts
+begun; 2.5 when it plays an instrument (a drum kit or piano holds it, or its act is on an instrument): an instrument is active, sitting is not;
+2 when it rides along (what holds it is under way or has moving seats: a balloon, a car, a boat, an animal), is in a talk or a joint activity otherwise, does an act by itself, or says a line outside a talk; 1 when it walks, or is on its way to an
+act or activity; 1 for anything **brief**: over within 4 s, alone or together (a glance, a nod, a high five, a thing handed over); 0.5 when it only sits
+or stands awake, so that no second counts for nobody while somebody awake is there; 0 asleep (it lies down, or the world says so). It counts
 from when that Soul joins to when it leaves, not from the thing's start to its end. What is said in private counts nothing.
+
+**Does something**, here and in the questions: worth 1 or more. Who only sits or stands does not.
+
+**A talk**, for this judge alone, goes on while the next line of the same people comes within 20 s, and ends with its last line. The same people: all of
+the next line's are in the talk already; or one of them is, and all stand within 5 m of one another. The page itself waits 8 s, as it cannot know.
 
 Times its **freshness**: 1 at its last news, falling to 0.7, half of the way every 20 s. **News**: something begins or ends that is not brief or is done
 together; a line is said; somebody joins or leaves. For freshness alone also: a walk begins.
@@ -88,10 +95,16 @@ something; and those joined to them. **Worth of a scene**: its Souls' worths, th
 | Two talk, a line every 5 s | 4.0 | 4.0 |
 | Two carry a beam | 4.5 | 3.2 |
 | Two sit at a game together | 3.0 | 2.1 |
+| Two play instruments together | 3.7 | 2.7 |
+| Two ride together | 3.0 | 2.1 |
+| One plays an instrument | 2.5 | 1.8 |
+| One rides | 2.0 | 1.4 |
 | One paints | 2.0 | 1.4 |
 | Two high-five (1 s) | 1.5 | over |
 | One walks | 1.0 | 0.7 |
 | One glances about (1 s) | 0.7 | over |
+| One sits or stands awake | 0.5 | 0.4 |
+| One is asleep | 0.0 | 0.0 |
 
 (Made by `worths.mjs`. A glance is no news, so it does not even begin fresh.)
 
@@ -112,7 +125,7 @@ Each is from 0 to 1, more is better, and has a weight in the whole. **Named by t
 |---|---|---|---|
 | `best` | interest shown, summed, as a share of the most any path of shots of 6 to 60 s, each on another Soul than the last, could show (exact, by dynamic programming; it knows no longest hold) | 4 | what is worth watching is on screen: what a viewer comes for |
 | `air` | of the half seconds in which some Soul does something, the share in which a Soul in the picture does | 2 | never miss live action; half of `best`, because the two overlap |
-| `first15` | of the events, the share with one of those who began them in a picture within 15 s of their start. Events: a talk, a begun activity, a thing handed over, an act that is not brief | 2 | something new is found in time |
+| `first15` | of the events, the share with one of those who began them in a picture within 15 s of their start. Events: a talk, a begun activity, a thing handed over, an act that is not brief, a ride, an instrument taken up | 2 | something new is found in time |
 | `first8` | the same within 8 s | 1 | sooner is better, but it counts the same events again |
 | `stays` | 1 − (departures from a scene still developing, in 10 minutes) / 10, at least 0. A departure: a change of scene away from Souls. Still developing: news in it within the next 5 s, and the next scene is not clearly better | 2 | stay until the play is over |
 | `reason` | of the changes of scene, the share with news in the scene left or the scene taken, from 2 s before to 1.1 s after | 2 | every cut has a reason |
@@ -217,3 +230,9 @@ difference of their means with its 95 % interval. That is the noise of the draws
     times off by 1 ms could miss it. It now compares facts, decisions and a director that lives on starts and ends.
 - 26 December, #10957 at 1d6487ea57 in place of 1095b1702a: a named one out of reach makes no talk, a third one no longer joins by speaking to nobody,
   seated bodies hear from their seats. The rules above are the same. Three recordings had been scored on the older truth; all were scored again.
+- 26 December, decided by the project after the busy recording had been scored once, and before any score with the new rules: an instrument is worth 2.5,
+  riding 2, sitting or standing awake 0.5, asleep 0. Before, all four were 0, and in 135 of 598 s of that recording nobody was worth filming. The order behind it:
+  several Souls first, active doings next, one's own Souls in ties. No other number changed. So that dead air stays dead air, "does something" means worth 1
+  or more.
+- The same day, for the judge alone: with hindsight a talk goes on for 20 s of silence instead of 8, and ends with its last line whoever walks off. What another tool
+  says of the busy recording has two talks, `Happenings` five of a line each; now they are two.

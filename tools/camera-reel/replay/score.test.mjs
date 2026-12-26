@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { happened, takesPart, truthOf } from './truth.mjs';
+import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
 import { against, different, duel, verdict } from './contest.mjs';
 import { worthTable, worths } from './worths.mjs';
@@ -79,7 +79,7 @@ test('who joins later counts from then, and who leaves no more', () => {
   for (let k = 0; k < 240; k++) { const p = { from: k * .5 * S, to: (k + 1) * .5 * S, nodes: [], removed: [], samples: [], told: [] }; if (k === 20) { p.told = [{ t: 'started', activity: 'act1', at: 10.2 * S }]; p.nodes = [node(['a', 'b'])]; } if (k === 100) p.nodes = [node(['a', 'b', 'c'])]; if (k === 200) p.nodes = [node(['b', 'c'])]; parts.push(p); }
   const items = happened({ first: { nodes: [], removed: [] }, parts, fromUs: 0, toUs: 120 * S }), w = truthOf({ items, souls: new Set(['a', 'b', 'c']), seconds: 120 }), dance = items.find((i) => i.what === 'activity'), at = (s) => 'abc'.split('').filter((b) => takesPart(dance, b, s)).join('');
   assert.deepEqual([at(30), at(70), at(110)], ['ab', 'abc', 'bc']);
-  assert.equal(w.raw[2][60], 0); assert.ok(w.raw[2][140] >= 2); assert.equal(w.raw[0][220], 0);
+  assert.equal(w.raw[2][60], WORTH.idle); assert.ok(w.raw[2][140] >= 2); assert.equal(w.raw[0][220], WORTH.idle);
   assert.notEqual(w.scene[60][2], w.scene[60][0]); assert.equal(w.scene[140][2], w.scene[140][0]);
   assert.ok(w.marks.some((m) => m.begins && Math.abs(m.at - 50) <= .5 && m.who.includes('c')), 'joining is news'); assert.ok(w.marks.some((m) => !m.begins && Math.abs(m.at - 100) <= .5 && m.who.includes('a')), 'leaving is news');
 });
@@ -90,6 +90,26 @@ test('worth: more Souls and more movement count more, and nothing brief outweigh
   assert.ok(readFileSync(new URL('README.md', import.meta.url), 'utf8').includes(worthTable()), 'the table in README.md is another one: run worths.mjs');
 });
 
+test('an instrument is active, sitting is not; asleep is nothing; idle is not doing something', () => {
+  const w = truthOf({ items: [item('play', ['a'], 0, 50), item('ride', ['b'], 0, 50), item('asleep', ['c'], 0, 50)], souls: new Set(['a', 'b', 'c', 'd']), seconds: 60, place: (id) => [100 * 'abcd'.indexOf(id), 0, 0] }), at = (k) => w.raw[k][20];
+  assert.deepEqual([0, 1, 2, 3].map(at), [2.5, 2, 0, .5]); assert.equal(w.raw[2][110], .5);
+  const still = truthOf({ items: [], souls: new Set(['a', 'b']), seconds: 60, place: () => [0, 0, 0] }), s = score([shot(0, 60, 'a', 'a')], still);
+  assert.equal(s.best, 1, 'who only sits is not nobody'); assert.equal(s.air, null, 'and yet nothing is done'); assert.notEqual(still.scene[10][0], still.scene[10][1], 'two who only sit side by side are no scene');
+});
+test('who is held by a drum kit plays, by a balloon rides, by a chair sits', () => {
+  const S = 1e6, thing = (id, kind, more = {}) => ({ id, kind: `eden:${kind}@1`, parent: null, slot: null, pos: [0, 0, 0], rot: [0, 0, 0, 0], at: null, ...more }), body = (id, parent = null) => ({ ...thing(id, 'x'), kind: 'souls:body@1', parent, slot: parent ? 1 : null, soul: id });
+  const parts = Array.from({ length: 80 }, (_, k) => ({ from: k * .5 * S, to: (k + 1) * .5 * S, nodes: k === 20 ? [body('a', 'drum'), body('b', 'air'), body('c', 'seat')] : k === 60 ? [body('a'), body('b'), body('c')] : [], removed: [], samples: [], told: [] }));
+  const items = happened({ first: { nodes: [thing('drum', 'drum_kit'), thing('air', 'launch_balloon', { course: { places: [] } }), thing('seat', 'chair'), body('a'), body('b'), body('c')], removed: [] }, parts, fromUs: 0, toUs: 40 * S }).filter((i) => ['play', 'ride'].includes(i.what));
+  assert.deepEqual(items.map((i) => [i.what, [...i.who][0], i.since, i.end]), [['play', 'a', 10, 30], ['ride', 'b', 10, 30]]);
+});
+test('with hindsight a talk goes on while the next line of the same people comes within 20 s, and ends with its last line', () => {
+  const near = () => [0, 0, 0], said = (who, at, to) => { const l = line(who, at, at + 2); return to ? [item('talk', [who, to], at, at + 2, { lines: [l] }), l] : [l]; }, talks = (l, place = near) => wholeTalks(l.flat(), place).filter((i) => i.what === 'talk').map((i) => [i.since, i.end, [...i.who].sort().join('')]);
+  assert.deepEqual(talks([said('a', 0, 'b'), said('b', 20, 'a'), said('a', 41, 'b')]), [[0, 43, 'ab']]);
+  assert.deepEqual(talks([said('a', 0, 'b'), said('b', 23, 'a')]), [[0, 2, 'ab'], [23, 25, 'ab']]);
+  assert.deepEqual(talks([said('a', 0), said('b', 12)]), [[0, 14, 'ab']], 'an answer that names nobody'); assert.deepEqual(talks([said('a', 0), said('a', 12)]), [], 'one who goes on alone');
+  assert.deepEqual(talks([said('a', 0, 'b'), said('c', 12, 'a')]), [[0, 14, 'abc']]); assert.deepEqual(talks([said('a', 0, 'b'), said('c', 12)]), [[0, 2, 'ab']], 'a third one who speaks to nobody');
+  assert.deepEqual(talks([said('a', 0, 'b'), said('a', 12, 'c')], (id) => [id === 'b' ? 50 : 0, 0, 0]), [[0, 2, 'ab'], [12, 14, 'ac']], 'somebody else, somewhere else');
+});
 test('a shot of 3 s is allowed only when the speaker changes inside one talk', () => {
   assert.equal(score([shot(20, 24, 'b', 'b'), shot(24, 40, 'c', 'c')], t).short, 0);
   assert.ok(score([shot(20, 24, 'b', 'b'), shot(24, 40, 'a', 'a')], t).short > 0);

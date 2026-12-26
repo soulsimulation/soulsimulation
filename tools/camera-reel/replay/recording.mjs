@@ -94,7 +94,7 @@ export function thin(c) {
 /** Records of a span, put into the live stream's half-second parts (`from` < a record's time <= `to`). `seeks`: the bundles as the
  *  page's worker reads them, `raw`: the same ones decoded. */
 export function partsOf(seeks, raw, fromUs, toUs) {
-  const links = new Links(), cur = new Map(), parts = new Map(), told = [];
+  const links = new Links(), cur = new Map(), parts = new Map(), told = [], sleeps = [];
   let first = null;
   const part = (at) => { const k = Math.ceil(at / PART_US) - 1; let p = parts.get(k); if (!p) parts.set(k, p = { from: k * PART_US, to: (k + 1) * PART_US, nodes: new Map(), removed: new Set(), samples: [], moves: [], runEnds: [], told: [] }); return p; };
   const linked = (n) => { const l = links.at(n.id), { links: _, ...rest } = n; return l ? { ...rest, links: l } : rest; };
@@ -119,14 +119,14 @@ export function partsOf(seeks, raw, fromUs, toUs) {
       p.samples.push(...t.samples);
     }
     for (const g of s.gestures ?? []) { const p = part(g.at); p.moves.push(...g.moves); p.runEnds.push(...g.runEnds); }
-    for (const e of b.get(6)?.get(8) ?? []) if (isMap(e) && e.has(8)) { const p = part(num(e.get(2))); (p.log ??= []).push(e); }
+    for (const e of b.get(6)?.get(8) ?? []) if (isMap(e) && e.has(8)) { for (const ev of e.get(8)) { const w = /^souls:(asleep|awake|idle|zombie)$/.exec(String(ev.get(1))); if (w) sleeps.push({ at: num(e.get(2)), body: nativeId(e.get(6)), asleep: w[1] === 'asleep' }); } const p = part(num(e.get(2))); (p.log ??= []).push(e); }
     if (s.courses && Object.keys(s.courses).length) for (const [id, flat] of Object.entries(s.courses)) for (let k = 0; k < flat.length; k += 4) { const c = part(flat[k]).courses ??= {}; (c[id] ??= []).push(...flat.slice(k, k + 4)); }
   });
   // what the world tells of starts and ends, part by part, as the page's worker passes it on (told-record.ts `ToldRows`)
   const rows = new ToldRows(), kinds = new Map(first.nodes.map((n) => [n.id, n.kind]));
   for (const p of [...parts.values()].sort((a, b) => a.from - b.from)) { p.told = toldIn(p.log, rows, [...p.nodes.values()], (id) => kinds.get(id), p.to); delete p.log; told.push(...p.told); for (const n of p.nodes.values()) kinds.set(n.id, n.kind); }
   const list = [...parts.values()].sort((a, b) => a.from - b.from).filter((p) => p.from < toUs).map((p, k) => ({ number: k + 1, hash: null, ...p, nodes: [...p.nodes.values()], removed: [...p.removed] }));
-  return { first, parts: list, told: told.filter((r) => r.at >= fromUs && r.at < toUs) };
+  return { first, parts: list, sleeps: sleeps.sort((a, b) => a.at - b.at), told: told.filter((r) => r.at >= fromUs && r.at < toUs) };
 }
 
 export async function readRecording({ history, fromUs, toUs, pkg = REPLICA_PKG, bodies = null, name = '' }) {
