@@ -749,8 +749,8 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
       // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
       // thing in a hand takes them from it, until that is over
-      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null;
-      const nextSteers = steers ? { at: steers, since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
+      const steers = posture === 'sit' && seat?.holds && !(move && (move.kind !== 'sit' || t < move.land)) && !g && !nextProp && !nextHeldSet?.entries.length ? seat.holds : null, rounds = steers && seat!.rounds;
+      const nextSteers = steers ? { at: steers, ...(rounds ? { rounds } : {}), since: (b.gestures ?? []).reduce((s, x) => x.end <= t ? Math.max(s, x.end) : s, move?.land ?? 0) } : null, steersNow = JSON.stringify(nextSteers);
       if (k < ticks && steersNow !== (steersKey ?? 'null')) { changes.push([k, b.entity, 'steersBy', nextSteers]); steersKey = steersNow; }
       // #10414: and its feet on the pedals, whatever its hands do: from when it sits there until it begins to get up
       const pedalled = pedalledBy(b, t), pedalsNow = JSON.stringify(pedalled);
@@ -857,13 +857,13 @@ function pedalledBy(b: Pick<Body, 'samples' | 'seatMoves'>, t: number): (NonNull
 /** #11068: the levers of a body that sits where its thing is driven from by two, from when the thing sets out (levers.ts). A
  *  move of its own with a hand (a wave), but for the one it steers its thing by, takes the hands off them until it is over, as
  *  a stop does; `until`: they go off because it gets up. Pure. */
-function leveredBy(b: Pick<Body, 'samples' | 'seatMoves' | 'gestures'>, t: number): { at: Levers['at']; seat: Levers['seat']; pulls: Pulls; until?: number } | null {
+function leveredBy(b: Pick<Body, 'samples' | 'seatMoves' | 'gestures'>, t: number): { at: Levers['at']; seat: Levers['seat']; pulls: Pulls; until?: number; r?: number } | null {
   const seat = seatAt(b.samples, t), own = seat?.levers && !seat.ride && !seat.lie ? seat.levers : null, goes = own?.pulls(t); if (!own || !goes) return null;
   const pulls = { ...goes };
   for (const g of b.gestures ?? []) if (g.start <= t && g.target !== own.thing && g.start < (pulls.to ?? Infinity)) { if (g.end <= t) pulls.from = Math.max(pulls.from, g.end); else pulls.to = g.start; }
   if (pulls.to !== undefined && pulls.to <= pulls.from) return null;
   const m = seatMoveRec(b.seatMoves, t);
-  return { at: own.at, seat: own.seat, pulls, ...(m?.kind === 'rise' && m.cut === undefined && t < m.land ? { until: m.start } : {}) };
+  return { at: own.at, seat: own.seat, ...(own.r ? { r: own.r } : {}), pulls, ...(m?.kind === 'rise' && m.cut === undefined && t < m.land ? { until: m.start } : {}) };
 }
 
 /** P5d: the newest seat move begun by t as the take records it (world µs): `land` is where its clip ends, the rise's

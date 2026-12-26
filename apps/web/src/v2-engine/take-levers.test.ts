@@ -15,6 +15,7 @@ import { roll } from '../gen-mesh/rolling.ts';
 import transport from '../../../../packages/world-compiler/src/core-kit/transport.json' with { type: 'json' };
 import { V2Bridge, type CourseAt } from './bridge.ts';
 import { coursePlaces, goesAt } from './course-samples.ts';
+import { steeringHands } from '../../../../mars/viewer/app/engine-view/recorded-games.ts';
 import { bodySlotsOf, defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { DT, TICK_US } from './takes.ts';
 
@@ -38,7 +39,7 @@ function rowed(entry: { kind: string }, slot = 1, { rows = null as number[][] | 
   return (s: number) => {
     const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
     swungLevers.clear();
-    return { who: f[E], thing: f.e_thing, hands: leverHands(f[E].state, tick * TICK_US, f[E].p, f[E].yaw) };
+    return { steers: steeringHands(f[E].state, tick * TICK_US, f[E].p, f[E].yaw), who: f[E], thing: f.e_thing, hands: leverHands(f[E].state, tick * TICK_US, f[E].p, f[E].yaw) };
   };
 }
 const lib = new MaterialLib();
@@ -60,9 +61,25 @@ test('a driver\'s hands are on both levers, where these are drawn, while the thi
       const f = at(s); assert.equal(f.hands!.carryWeight, 1, `${entry.kind} goes at ${s} s`);
       for (const h of [f.hands!.hands.left, f.hands!.hands.right]) assert.ok((h[0] - f.who.p[0]) * Math.cos(f.who.yaw) + (h[2] - f.who.p[2]) * Math.sin(f.who.yaw) > .12, 'before the driver, not behind');
       obj.position.set(...f.thing.p); roll(obj, null); obj.updateMatrixWorld(true);
-      for (const { o, local } of own) { const g = o.localToWorld(local.clone()); most = Math.max(most, Math.min(...[f.hands!.hands.left, f.hands!.hands.right].map((h) => g.distanceTo(new THREE.Vector3(...h))))); assert.ok(o.quaternion.angleTo(new THREE.Quaternion()) > .05, 'it is swung'); }
+      for (const { o, local } of own) { const g = o.localToWorld(local.clone()); most = Math.max(most, Math.min(...[f.hands!.hands.left, f.hands!.hands.right].map((h) => g.distanceTo(new THREE.Vector3(...h))))); assert.ok(o.quaternion.angleTo(new THREE.Quaternion()) > .05, 'it is swung');
+        // #11076: and the hand is told which way the lever runs there, as it is drawn, and how thick it is
+        const round = [f.hands!.rounds!.left, f.hands!.rounds!.right].sort((a, b2) => g.distanceTo(new THREE.Vector3(...a.at)) - g.distanceTo(new THREE.Vector3(...b2.at)))[0], arm = g.clone().sub(o.getWorldPosition(new THREE.Vector3())).normalize();
+        assert.ok(Math.abs(arm.dot(new THREE.Vector3(...round.along))) > .9999, `${entry.kind}: the lever runs ${arm.toArray()}, not ${round.along}`); assert.equal(round.r, entry === boat ? .025 : .02); }
     }
     assert.ok(most < 0.003, `${entry.kind}: a hand ${most} m from its lever`);
+  }
+});
+
+test('#11076: a driver\'s hands are on the rim of the wheel its entry draws, and are told which way it runs; the thing may go or stand', () => {
+  const entry = JSON.parse(readFileSync(new URL('../../../../content/kinds/vehicles/open_car.json', import.meta.url), 'utf8')), at = rowed(entry, Object.keys(entry.slots).indexOf(entry.vehicle.drive) + 1);
+  const rim = entry.looks.shape.shapes.find((x: { kind: string; at: number[] }) => x.kind === 'torus' && x.at.join() === entry.points.wheel.at_mm.join()), tilt = rim.pitch / 180_000 * Math.PI;
+  for (const s of [1, 4, 9]) {
+    const f = at(s), hands = f.steers!; assert.ok(hands?.rounds, `at ${s} s`); assert.equal(f.hands, null);
+    for (const side of ['left', 'right'] as const) {
+      const r: { at: number[]; along: number[]; r: number } = hands.rounds![side]!, to = side === 'left' ? 1 : -1, want = [f.thing.p[0] + (rim.at[0] + to * rim.r) / 1000, rim.at[1] / 1000, f.thing.p[2] + rim.at[2] / 1000];
+      assert.deepEqual(hands.hands[side], r.at); assert.ok(Math.hypot(...want.map((x, i) => x - r.at[i])) < .003, `${side} at ${s} s: ${r.at}, not ${want}`);
+      assert.ok(Math.abs(r.along[1] * Math.cos(tilt) + r.along[2] * Math.sin(tilt)) > .999, `it runs ${r.along}`); assert.equal(r.r, .018);
+    }
   }
 });
 
