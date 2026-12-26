@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { channels, type SceneList, type SceneRow } from './scene-channels.ts';
 import { onSceneKeys, onSceneSwipe } from './scene-press.ts';
 import './scene-line.css';
+import { local } from './browser-storage.ts';
 import { buildTakesClicks } from './v2-engine/creator-build.ts';
 
 /** The list is shown this long after the last press; a press is told to a screen reader once it has settled. */
@@ -72,10 +73,10 @@ export function SceneLine({ phone }: { phone: boolean }) {
   const shown = !!s.on || s.count > 1;
   useEffect(() => {
     if (!shown || s.on) return;
-    let seen = true; try { seen = !!localStorage.getItem(HINT_KEY); } catch { /* no storage: no hint, rather than one at each visit */ }
+    const store = local(), seen = !store || !!store.getItem(HINT_KEY); // (no storage: no hint, rather than one at each visit)
     if (seen) return;
     // (one thing is said at a time in this place)
-    const id = setInterval(() => { if (document.querySelector('.viewer-follow-hint')) return; clearInterval(id); setHint(true); try { localStorage.setItem(HINT_KEY, '1'); } catch { /* as above */ } }, HINT_AFTER_MS);
+    const id = setInterval(() => { if (document.querySelector('.viewer-follow-hint')) return; clearInterval(id); setHint(true); try { store?.setItem(HINT_KEY, '1'); } catch { /* a full store: the hint comes once more */ } }, HINT_AFTER_MS);
     return () => clearInterval(id);
   }, [shown, !!s.on]);
   useEffect(() => { if (!hint) return; const id = setTimeout(() => setHint(false), HINT_MS); return () => clearTimeout(id); }, [hint]);

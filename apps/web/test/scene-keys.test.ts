@@ -31,6 +31,8 @@ test('a scene key never reaches the cameras; held down it is one press; up does 
   const send = (code: string, repeat = false) => { const e = Object.assign(new Event('keydown', { cancelable: true }), { code, repeat, composedPath: () => [BODY] }); Object.defineProperty(e, 'target', { value: BODY }); win.dispatchEvent(e); return e.defaultPrevented; };
   assert.equal(send('ArrowRight'), true); send('ArrowRight', true); send('ArrowRight', true); send('ArrowUp'); assert.deepEqual(steps, [1]); assert.deepEqual(camera, ['ArrowUp']);
   off(); send('ArrowRight'); assert.deepEqual(steps, [1]); assert.deepEqual(camera, ['ArrowUp', 'ArrowRight'], 'without the line it is the camera\'s again');
+  // (the line comes while a key is held already: its repeats are no press of the line's, till it is pressed anew)
+  const late: number[] = [], stop = onSceneKeys((d) => late.push(d), () => false, win); send('ArrowRight', true); send('ArrowRight', true); assert.deepEqual(late, []); send('ArrowRight'); assert.deepEqual(late, [1]); stop();
 });
 const finger = (moves: [number, number, number][], { type = 'touch', target = 'CANVAS', second = false, from = 200 } = {}) => {
   const win = windowWith(null), steps: number[] = [], camera: number[] = []; onSceneSwipe((d) => steps.push(d), win); win.addEventListener('pointermove', () => camera.push(1));

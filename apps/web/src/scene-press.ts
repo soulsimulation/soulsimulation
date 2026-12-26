@@ -10,10 +10,11 @@ export function sceneKey(e:KeyboardEvent,doc:Pick<Document,'activeElement'|'quer
   if(a&&a!==doc.body&&!own&&(a.closest('[role=dialog],[role=radiogroup],[role=listbox],[role=menu],[role=slider],[role=tablist]')||!/^(CANVAS|BUTTON)$/.test(a.tagName)))return 0;
   return e.code==='ArrowRight'?1:-1;
 }
-/** Hears those keys before the cameras do (LiveWorld.tsx's hear them on the window too); held down, a key is one press. */
+/** Hears those keys before the cameras do (LiveWorld.tsx's hear them on the window too); held down, a key is one press,
+ *  and none when it was down before the line came (that press was the camera's). */
 export function onSceneKeys(step:(dir:1|-1)=>void,building:()=>boolean,win:Window=window):()=>void {
   const key=(e:KeyboardEvent)=>{const dir=sceneKey(e,win.document,building());if(!dir)return;e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)step(dir);};
-  win.addEventListener('keydown',key,true);return()=>win.removeEventListener('keydown',key,true);
+  win.addEventListener('keydown',key,{capture:true});return()=>win.removeEventListener('keydown',key,{capture:true});
 }
 
 /** #10946: this near the left and the right edge a swipe is the phone's own (back, forward), px. */
@@ -40,6 +41,6 @@ export function onSceneSwipe(step: (dir: 1 | -1) => void, win: Window = window):
     from = null; held = false; if (dir) step(dir);
   };
   const on: [string, (e: PointerEvent) => void][] = [['pointerdown', down], ['pointermove', move], ['pointerup', up], ['pointercancel', up]];
-  for (const [name, f] of on) win.addEventListener(name, f as EventListener, true);
-  return () => { for (const [name, f] of on) win.removeEventListener(name, f as EventListener, true); };
+  for (const [name, f] of on) win.addEventListener(name, f as EventListener, { capture: true });
+  return () => { for (const [name, f] of on) win.removeEventListener(name, f as EventListener, { capture: true }); };
 }
