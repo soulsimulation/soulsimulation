@@ -539,7 +539,11 @@
         {"kind":"cyl","at":[240,84,0],"r":48,"h":18,"segments":14,"tint":"water","when":"@reservoir>=300"},
         {"kind":"cyl","at":[240,102,0],"r":48,"h":18,"segments":14,"tint":"water","when":"@reservoir>=400"},
         {"kind":"cyl","at":[240,120,0],"r":48,"h":18,"segments":14,"tint":"water","when":"@reservoir>=500"},
-        {"kind":"cyl","at":[240,138,0],"r":48,"h":18,"segments":14,"tint":"water","when":"@reservoir>=600"}
+        {"kind":"cyl","at":[240,138,0],"r":48,"h":18,"segments":14,"tint":"water","when":"@reservoir>=600"},
+        {"kind":"lathe","at":[-120,98,30],"profile":[[44,0],[48,92]],"segments":16,"material":"glass","tint":"glass"},
+        {"kind":"lathe","at":[0,98,30],"profile":[[44,0],[48,92]],"segments":16,"material":"glass","tint":"glass"},
+        {"kind":"lathe","at":[120,98,30],"profile":[[44,0],[48,92]],"segments":16,"material":"glass","tint":"glass"},
+        {"kind":"lathe","at":[240,36,0],"profile":[[55,0],[55,114]],"segments":16,"material":"glass","tint":"jug"}
       ],
       "palette": {
         "wood": "#6e4b2e",

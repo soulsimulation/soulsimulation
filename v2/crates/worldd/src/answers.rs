@@ -10607,8 +10607,9 @@ impl Clock {
         };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
-        let wind = std::mem::take(&mut b.wind_log);
+        let mut wind = std::mem::take(&mut b.wind_log);
         let sit_waits = std::mem::take(&mut b.sit_waits);
+        let stepped = b.stepped();
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
         for (id, walk) in &mut self.walks {
@@ -10643,7 +10644,17 @@ impl Clock {
             self.write_orders(orders, "standing orders");
         }
         if !wind.is_empty() {
+            skills::wind_down::say(&mut wind, self.replica.tree());
             self.write_own(wind, "the wind-down");
+        }
+        // #11000: whoever walks sits, kneels or lies no more, before this tick's acts are decided and land.
+        let tree = self.replica.tree();
+        let stood = self.forms.forms.stood_by_step(tree, &stepped, now);
+        if !stood.is_empty() && self.try_own(stood.clone()).is_err() {
+            // One the world refuses takes no other's with it.
+            for one in stood {
+                self.write_own(vec![one], "a posture ended by a step");
+            }
         }
         // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
         // due a tick after its wait's bound.
@@ -16140,6 +16151,9 @@ pub fn start<S: Storage + 'static>(
                             wind_since,
                             &births,
                         );
+                        // #10989: written with the first tick's records.
+                        let missing = b.wind.missing(c.replica.tree(), at);
+                        b.wind_log.extend(missing);
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }
@@ -17540,6 +17554,10 @@ fn edit_checker(
                                     Ok(checked)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
+                                .and_then(|c| {
+                                    crate::made_things::checked(&c.edit, &entries, copy.tree())
+                                        .map(|()| c)
+                                })
                                 .map(|c| (basis, update, physical, brought, c))
                         }
                         Ok(None) => Err(Refused {
