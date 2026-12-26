@@ -16,8 +16,8 @@ export const pathOf = (file, world) => `${file.replace(/\.json$/, '')}.${String(
 /** A name that no other run has. */
 export const runName = () => randomBytes(4).toString('hex');
 /** A record not yet written to: `had`, the world's things and its ground before, `old`, what is changed of them. */
-export const begun = ({ world, extension, ground, core, looks, had, old, now = Date.now() }) =>
-  ({ format: FORMAT, world, extension, run: runName(), begun: new Date(now).toISOString(), whole: false, taken_back: null, ground, core, looks, had, old, edits: [] });
+export const begun = ({ world, extension, ground, core, looks, had, over = {}, old, now = Date.now() }) =>
+  ({ format: FORMAT, world, extension, run: runName(), begun: new Date(now).toISOString(), whole: false, taken_back: null, ground, core, looks, had, over, old, edits: [] });
 
 /** The records of an extension's file on disk: `read(world)` (null when there is none) and `write(record)`, which leaves the one before or the new one, never half. */
 export function onDisk(file) {

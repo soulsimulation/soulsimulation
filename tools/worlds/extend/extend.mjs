@@ -32,7 +32,7 @@ import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, anyOf, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, heldIn, inTheWay, kindsFor, kindsToGo, laidBy, landed, landEdits, landOf, landToGo, looksFor, looksToGo, nameOf, onNewLand, ownSeen, placedBy, plain, rowName, rowsOut, sealsOf, sealsSent, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
+import { F, THINGS_MOST, anyOf, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, heldIn, inTheWay, kindsFor, kindsToGo, laidBy, landed, landEdits, landOf, landToGo, looksFor, looksToGo, nameOf, onNewLand, overTheEdge, ownSeen, placedBy, plain, rowName, rowsOut, sealsOf, sealsSent, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
 import { begun, inMemory, onDisk, runName } from './record.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
@@ -171,7 +171,7 @@ export async function send(ext, { call, importOf, yes = null, library = libraryK
   if (plan.inTheWay.length && !anyway) return not('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
   const blind = anyway ? null : await cantSayWhichLook(call, waitMs); if (blind === NO_LOOK) return not(...NO_LOOK);
   if (!anyway && (blind || !await undoesByName(call, waitMs))) return not('extend.no-way-back', 'this creator\'s client or world can\'t name the edit an undo means, or which look at the world an edit was made of, so taking this back could take what is somebody\'s own: both need a later release, or --anyway');
-  const had = { world: live.world, extension: ext.name, ground: plan.ground, core: plan.land.was, looks: (groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref)), had: live.nodes.map((n) => n.id), old: plan.changes.map(({ id, kind, field, from, to }) => ({ id, kind, field, from, to })) };
+  const had = { world: live.world, extension: ext.name, ground: plan.ground, core: plan.land.was, looks: (groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref)), had: live.nodes.map((n) => n.id), over: overTheEdge(live, plan.land.was, library), old: plan.changes.map(({ id, kind, field, from, to }) => ({ id, kind, field, from, to })) };
   const rec = was ? { ...was, run: runName(), whole: false, taken_back: null, old: [...was.old, ...had.old.filter((c) => !was.old.some((o) => o.id === c.id && o.field === c.field))], copies: [...new Set([...(was.copies ?? []), ...(live.copies ?? [])])] } : begun(had);
   const seen = async () => ownSeen(ext, await exported(call), rec);
   const lists = { ground: plan.ground, tiles: new Set(tilesOf(groundOf(live)).at.keys()), looks: groundOf(live).fields[F.LOOKS] === undefined ? null : new Set(had.looks), changes: plan.changes, made: new Set(plan.there.map((n) => n.id)) };
@@ -306,7 +306,7 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
   const mine = new Map(rec.edits.map((e) => [e.step, e])), read = async () => (await keptBy(call, waitMs)).filter((e) => e.build === ext.name && mine.has(e.step));
   let kept = await read(); const todo = kept.filter((e) => e.state !== 'undone'), known = new Set(kept.map((e) => e.step)), unkept = rec.edits.filter((e) => e.state !== 'undone' && !known.has(e.step));
   const there = broughtBy(ext, live), had = new Set(rec.had), own = (w) => { const ids = new Set(broughtBy(ext, w).map((n) => n.id)); return (n) => ids.has(n.id); }, mineNow = own(live);
-  const since = { stays_since_somebody_changed_it: heldIn(ext, live, rec.seals).stays, others_on_the_new_land: onNewLand(live, rec.core, library, had).filter((n) => !mineNow(n)).map(({ tiles, ...n }) => n) };
+  const since = { stays_since_somebody_changed_it: heldIn(ext, live, rec.seals).stays, others_on_the_new_land: onNewLand(live, rec.core, library, had, rec.over).filter((n) => !mineNow(n)).map(({ tiles, ...n }) => n) };
   if (!todo.length) return there.length ? not('undo.before-start', `the world has started again since ${ext.name} came, or keeps none of its edits any more: back takes it out`) : not('extend.not-there', `nothing of ${ext.name} is left to take back in this world`);
   const blind = await cantSayWhichLook(call, waitMs); if (blind) return not(...blind);
   const other = meant(live, yes); if (other) return { ...other, extension: ext.name, takes_back: { edits: todo.length, things: there.length, and_its: 'land, looks, kinds and backdrop' }, ...since, ...(unkept.length ? { from_before_the_world_started_again: unkept.length } : {}) };
@@ -343,7 +343,7 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
     const way = waysBack(ext, { call, seen, after, stop, waitMs, lateMs, k: edits }), bad = await takeAway(way, (w) => heldIn(ext, w, rec.seals).free.filter((n) => said.get(n.id) !== 'changed')); edits += way.edits; if (bad) refused.push(bad);
   }
   // the land, the last that was laid first: down to the first piece that something stands on, which stays with all within it
-  let now = await seen(), left = broughtBy(ext, now); const on = onNewLand(now, rec.core, library, had), held = new Set(on.flatMap((n) => n.tiles)), pieces = of('land'), first = pieces.findIndex((e) => mine.get(e.step).tiles.some((t) => held.has(t)));
+  let now = await seen(), left = broughtBy(ext, now); const on = onNewLand(now, rec.core, library, had, rec.over), held = new Set(on.flatMap((n) => n.tiles)), pieces = of('land'), first = pieces.findIndex((e) => mine.get(e.step).tiles.some((t) => held.has(t)));
   let bare = !over && !refused.length;
   for (const e of bare ? pieces.slice(0, first < 0 ? pieces.length : first) : []) { const a = await turn(e, TRIES); if (a && !a.ok) refused.push(a); if (!a?.ok || a.stays?.some((s) => s.thing === rec.ground)) { bare = false; break; } }
   bare &&= first < 0 && !unkept.some((e) => e.step.startsWith('land-'));

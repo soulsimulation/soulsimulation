@@ -451,12 +451,17 @@ export function landed(ops, live) {
 }
 const rowKey = (field, r) => (field === F.TILES ? r.slice(0, 2).map(Number) : textOf(r[0]));
 
+/** How a thing lies, as one mark: its place and turn, its line, its outline. */
+const lies = (n) => createHash('sha256').update(JSON.stringify([n.pose?.at, n.pose?.orientation, n.fields[F.LINE], n.fields[F.OUTLINE]].map((v) => v ?? null), (_, v) => (typeof v === 'bigint' ? String(v) : v))).digest('hex');
+/** The things of `live` that reach past the edge of its ground before any land comes, such as an area drawn wider than the ground, each with how it lies. */
+export const overTheEdge = (live, core, library) => { const by = new Map(live.nodes.map((n) => [n.id, n])); return Object.fromEntries(onNewLand(live, core, library, new Set(by.keys())).map(({ id }) => [id, lies(by.get(id))])); };
 /** The things on the ground of `live` that stand on land it has beyond `core`: `[{ id, kind, name, tiles }]`, `tiles` those beyond it that they stand on. One of
- *  `had`, that was there before the land came, may reach over the old edge as it did; it counts when its own place is beyond it. */
-export function onNewLand(live, core, library, had = new Set()) {
+ *  `had`, that was there before the land came, may reach over the old edge as it did; it counts when its own place is beyond it. One of `over` ([`overTheEdge`])
+ *  lay beyond it already: it counts only once somebody has moved or reshaped it. */
+export function onNewLand(live, core, library, had = new Set(), over = {}) {
   const ground = groundOf(live), side = Number(ground.fields[F.TILE_SIZE]) / 1000, out = [];
   for (const n of live.nodes) {
-    if (n.parent !== ground.id || (n.pose === undefined && !n.fields[F.LINE] && !n.fields[F.OUTLINE])) continue;
+    if (n.parent !== ground.id || (n.pose === undefined && !n.fields[F.LINE] && !n.fields[F.OUTLINE]) || (Object.hasOwn(over, n.id) && over[n.id] === lies(n))) continue;
     const tiles = new Set(), on = (x, z) => { const [a, b] = [x, z].map((v) => Math.floor(v / side)); if (a < core[0] || a >= core[2] || b < core[1] || b >= core[3]) tiles.add(`${a},${b}`); };
     const line = n.fields[F.LINE], outline = n.fields[F.OUTLINE], reaches = !had.has(n.id);
     for (const p of Array.isArray(line) ? line : []) on(Number(p[0]) / 1000, Number(p[1]) / 1000);
@@ -622,7 +627,7 @@ export function landToGo(live, rec, library) {
   const ground = groundOf(live), at = new Map(ground.fields[F.TILES].map((r) => [rowName(F.TILES, r), r])), [x0, z0, x1, z1] = rec.core;
   const laid = rec.edits.filter((e) => e.tiles?.length && e.state !== 'undone').toReversed().map((e) => ({ ...e, tiles: e.tiles.filter((t) => at.has(t)) })).filter((e) => e.tiles.length), mine = new Set(laid.flatMap((e) => e.tiles));
   const theirs = new Set([...at.keys()].filter((t) => { const [x, z] = t.split(',').map(Number); return !mine.has(t) && (x < x0 || x >= x1 || z < z0 || z >= z1); }));
-  const under = onNewLand(live, rec.core, library, new Set(rec.had)), held = new Set(under.flatMap((n) => n.tiles)), shaped = (e, t) => rowHash(at.get(t)) !== e.laid?.[t];
+  const under = onNewLand(live, rec.core, library, new Set(rec.had), rec.over), held = new Set(under.flatMap((n) => n.tiles)), shaped = (e, t) => rowHash(at.get(t)) !== e.laid?.[t];
   const beside = (t) => { const [x, z] = t.split(',').map(Number); return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => theirs.has(`${x + a},${z + b}`)); };
   const k = laid.findIndex((e) => e.tiles.some((t) => held.has(t) || shaped(e, t) || beside(t))), stay = k < 0 ? [] : laid.slice(k), tiles = stay.flatMap((e) => e.tiles), some = new Set(tiles);
   return {

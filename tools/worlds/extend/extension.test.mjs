@@ -516,6 +516,21 @@ test('an old area that ends at the old edge does not hold the new land; one that
   assert.deepEqual(on.map((n) => [n.id, n.tiles]), [['past', ['-2,-1', '-2,0']]]);
 });
 
+/** The town in a world whose own area is drawn wider than its ground was, as Mars College 2027's scrub is. */
+const wideIn = async () => {
+  const e = ext(), from = small(), g = groundOf(from), c = client(from), wide = c.by.put({ kind: 'eden:place@1', parent: g.id, fields: { [F.OUTLINE]: [[-70_000, -60_000], [70_000, -60_000], [70_000, 60_000], [-70_000, 60_000]] } });
+  const before = structuredClone(c.world), said = await send(e, go(c, { landBytes: 300 })); assert.equal(said.ok, true, JSON.stringify(said)); return { c, e, before, wide };
+};
+test('an old area that is wider than the old ground was keeps no land: all of it goes, by undo and by back', async () => {
+  for (const [out, restart] of [[(c, e) => undo(e, go(c)), false], [(c, e) => back(e, go(c, { send: true })), true]]) {
+    const { c, e, before } = await wideIn(); if (restart) c.restart(); const said = await out(c, e); assert.deepEqual([said.ok, said.things_left ?? 0, said.land_stays], [true, 0, undefined], JSON.stringify(said)); asBefore(c, before);
+  }
+});
+test('once somebody has reshaped that area, it holds the land that it lies on, and is named', async () => {
+  const { c, e, wide } = await wideIn(); c.by.edit([{ op: 'set', node: wide, field: F.OUTLINE, value: [[-120_000, -60_000], [70_000, -60_000], [70_000, 60_000], [-120_000, 60_000]] }]);
+  c.restart(); const said = await back(e, go(c, { send: true })); assert.deepEqual(said.land_stays?.under.map((n) => n.id), [wide], JSON.stringify(said));
+});
+
 // ---- whose a thing is: by the edits, not by the origin that a copy has too
 /** The creator's own copy of the town's hut, set down in the old camp: `clone` keeps where the original came from. */
 const copied = (c) => { const { id: _, ...n } = structuredClone(c.find('bigtown:hut')); return c.by.put({ ...n, pose: chairAt(c, 5, 5).pose }); };
