@@ -1,4 +1,4 @@
 ---
 type: perf
 ---
-A world with water stands still for less time when it is first shown, most of all on a phone: its water is prepared once instead of up to four times.
+When a world with water is first shown, its water is prepared once instead of up to four times, so the page stands still for less time.
