@@ -123,3 +123,17 @@ test('#10758: a boat that had drifted past half a turn comes back the short way 
   for (let f = 0; f < 200; f++) { layer.poseOverride('e1', [-20 + f * 0.024, 0, -9], -3.1); frame(); most = Math.max(most, off()); }
   assert.ok(most < 0.09, `never further than it had drifted: ${most.toFixed(2)} rad`); assert.ok(off() < 0.001, 'then as the world has it');
 });
+
+test('#10758: a jump in time to a boat\'s casting off draws it there at once, however far off it lay before', async () => {
+  const rowed = async () => { const l = await layerWithBalloon('boat'), inner = l.layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { to: { p: THREE.Vector3 } }> };
+    inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } }); isDriven('e1'); return { ...l, berth: inner.drawn.get('e1')!.to.p }; };
+  // looking back: it was under way by the far shore, and the next moment shown is the start of a crossing
+  const back = await rowed();
+  for (let f = 0; f < 3; f++) { back.layer.poseOverride('e1', [20, 0, -9], 0); back.frame(); }
+  back.layer.poseOverride('e1', null); back.layer.poseOverride('e1', [-19.9, 0, -9], 0); back.frame();
+  assert.deepEqual([+back.obj.position.x.toFixed(3), back.obj.position.z], [-19.9, -9], 'the skip while looking back');
+  // back to now: it lay at the far shore then, and casts off from this one now
+  const now = await rowed(); now.berth.set(20, 0, -9); now.obj.position.set(20.5, 0, -8.6);
+  now.berth.set(-20, 0, -9); now.layer.poseOverride('e1', [-19.9, 0, -9], 0); now.frame();
+  assert.deepEqual([+now.obj.position.x.toFixed(3), now.obj.position.z], [-19.9, -9], 'the return to now');
+});
