@@ -34,6 +34,8 @@ const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, fr
 const MOMENTS = 0.98;
 /** So many of its steps from picture to picture may be uneven: seen as jerks, not as the camera (the first ones made: none, or one in 2,700). */
 const UNEVEN = 0.002;
+/** In so many of its pictures the page must have looked whether something is in its camera's way, as a visitor's page does. */
+const PACED = 0.95;
 /** So far apart may the world's moments be in the same picture of both films, ms: the page's own arithmetic is up to 0.005 apart. */
 const APART_MS = 1;
 /** And a Soul's place in them, m. */
@@ -75,6 +77,7 @@ export function flaws(run) {
   if (p.file !== want) out.push(`${p.file} pictures for ${want}`);
   if (!(p.moments >= MOMENTS * want)) out.push(`only ${p.moments} of ${want} pictures are a moment of their own`);
   if (!(p.uneven <= UNEVEN * want)) out.push(`the world goes on unevenly ${p.uneven ?? 'an unknown number of'} times (${p.step_ms?.join(' to ') ?? '?'} ms from picture to picture)`);
+  if (!(run.paced >= PACED)) out.push(`its page looked for what is in the camera's way in ${Number.isFinite(run.paced) ? `${+(run.paced * 100).toFixed(1)} %` : 'an unknown share'} of the pictures only`);
   if (p.black !== 0) out.push(`${p.black ?? 'unknown'} pictures are black`);
   return out;
 }

@@ -15,7 +15,7 @@ node tools/camera-reel/films/reader.mjs check --pair pair
 
 | File | What it does |
 |---|---|
-| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, the cuts, and when Broadcast chose nothing), `.track.json` (the moment and the camera of every picture) and `.run.json` (the recording, the build, the commit it was built from and main's newest in that, the query, the director the page itself says it runs, the seed, the span and lead, where the camera stood before, light, weather, size, rate, graphics and browser, and what went wrong). It gives up at a deadline and leaves nothing half done, and films nothing when the page's director is not the one asked for: a page takes a name it does not know for today's without a word. |
+| `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 32.3 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, the cuts, and when Broadcast chose nothing), `.track.json` (the moment and the camera of every picture) and `.run.json` (the recording, the build, the commit it was built from and main's newest in that, the query, the director the page itself says it runs, the seed, the span and lead, where the camera stood before, light, weather, size, rate, graphics and browser, in what share of the pictures the page looked for something in the camera's way, and what went wrong). It gives up at a deadline and leaves nothing half done, and films nothing when the page's director is not the one asked for: a page takes a name it does not know for today's without a word. |
 | `sheets.mjs` | A film as pictures: one every 2 s, a sheet a minute. With `--cuts` also the pictures round each cut of the film's list, for whoever works on the director. |
 | `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. Both files have the same size. It refuses two films that differ in anything but the director (another build, another commit of main, any other word in the query), two that do not differ, and a take that is not whole, and says why. `--proof` makes a pair of two identical sides to try the tool; no reader is given one. |
 | `reader.mjs` | A copy of one round for its reader, the brief, the check of the answers, the verdict (JSON and a paragraph), and the reader's own test. |
@@ -42,8 +42,10 @@ A film far into a recording takes no longer than one at its beginning: the page 
 - Every part of the stream comes a quarter of a second after its time (a world gives it out after about a tenth), never late and never lost, and a still world's word
   every half second. A visitor's connection has delays, and Broadcast then learns of things later than here. The picture stays
   a fixed time behind the stream, where a visitor's page falls further back on a poor connection.
-- The page draws exactly 30 times a second, however slow the machine is.
-- So a film is kinder than live: a steady 30 pictures a second, workers waited for, about twice the time to load. It judges
+- The page draws a picture exactly every 31 ms, however slow the machine is. Broadcast looks whether something stands before
+  its camera only while nearly all pictures come within 33 ms. It does so for most visitors, and at 30 a second (33.3 ms) it
+  never would: a take whose page looked in under 95 % of its pictures is not whole.
+- So a film is kinder than live: a steady 32.3 pictures a second, workers waited for, about twice the time to load. It judges
   which scenes are chosen and how they are shown, not smoothness.
 - The page's camera stands still at one place (`--eye`, `--at`) until Broadcast begins, 30 s before the film does. Those
   30 s are not in the film: it shows Broadcast mid-programme, not its opening. On a visitor's page Broadcast begins with the page, and its

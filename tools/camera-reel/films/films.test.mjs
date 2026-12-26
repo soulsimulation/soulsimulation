@@ -10,7 +10,8 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEP_MS, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { FramePace } from '../../../apps/web/src/broadcast-empty.ts';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { factsOf, flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
@@ -121,7 +122,7 @@ test('only what a recording cannot answer is let pass as missing', () => {
 });
 
 const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
-const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p', commit: 'c', main: 'm A thing (#1)' }, query: 'x=1', director: 'today', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p', commit: 'c', main: 'm A thing (#1)' }, query: 'x=1', director: 'today', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, paced: 1, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
 const ticks = Array.from({ length: 900 }, (_, i) => 100 + i * 2 / 3);
 const both = (b, more, other = ticks) => unlike({ name: 'x', probe, run, ticks }, { name: 'y', probe, run: b === null ? null : { ...run, ...b }, ticks: other }, more).join('; ');
 
@@ -147,7 +148,7 @@ test('a pair differs in its director only, and the second round has the letters 
 
 test('a take that is not whole makes no pair, and the reason is said', () => {
   assert.deepEqual(flaws(run), []);
-  for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ past: true }, /replay/],
+  for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ paced: .94 }, /y: its page looked for what is in the camera's way in 94 % of the pictures only/], [{ paced: undefined }, /in an unknown share of the pictures only/], [{ past: true }, /replay/],
     [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ hour: null }, /y: its light is not set/], [{ build: { page: 'p', commit: null, main: null } }, /which commit its page was built from is not known.*no commit of main/],
     [{ query: 'x=1&director=storys' }, /its page ran today, and was asked for storys/], [{ director: undefined }, /a director it did not name/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
   assert.match(both(null), /only one has its settings/);
@@ -330,8 +331,16 @@ test('a time in which Broadcast chose nothing is told from one in which somethin
 });
 
 test('how evenly the world goes on from picture to picture is measured', () => {
-  assert.deepEqual(momentsOf([0, 2 / 3, 4 / 3, 2]).step_ms, [33.3, 33.3]);
+  assert.deepEqual([momentsOf([0, .62, 1.24, 1.86]).step_ms, momentsOf([0, .62, 1.24, 1.86]).uneven], [[31, 31], 0]);
   assert.deepEqual([momentsOf([0, 1, 1, 3]).step_ms, momentsOf([0, 1, 1, 3]).moments, momentsOf([0, 1, 1, 3]).uneven], [[0, 100], 3, 3]);
+});
+
+test('the page\'s Broadcast looks for what is in its camera\'s way at every step of a film, however long its page has been open', () => {
+  for (const start of [80_000.1, 3_600_000, 1.79e12]) {
+    const looks = (ms) => { const p = new FramePace(); return Array.from({ length: 3750 }, (_, i) => p.frame((start + ms(i)) / 1000)).filter((v) => !v).length; };
+    assert.equal(looks((i) => i * STEP_MS), 0);
+    assert.ok(looks((i) => Math.round(i * 1000 / 30)) > 3700, 'at 30 a second it does not');
+  }
 });
 
 test('every part is given out as long after its half second, unless it tells of something later', () => {
@@ -345,9 +354,9 @@ test('however late the page loaded, its playhead goes on by the same steps from 
   const start = 35_965_652_456, runs = [-1, -.4, 0, .01, .7, 3, 5, 12].map((late) => {
     const c = new LiveClock(), steps = []; c.tick = start - late * 20;
     let at = 0; const step = (ms) => { const was = c.tick; c.step((ms - at) / 1000, start + ms / 50, 20, null, null); at = ms; return c.tick - was; };
-    steadySteps(30).forEach(step);
-    for (let i = 1; i <= 90 * 30; i++) steps.push(step(STEADY_S * 1000 + Math.round(i * 1000 / 30)));
-    return { off: Math.abs(c.tick - start - (STEADY_S + 90) * 20), steps: steps.join() };
+    steadySteps().forEach(step); const stepped = at;
+    for (let i = 1; i <= 90_000 / STEP_MS; i++) steps.push(step(stepped + i * STEP_MS));
+    return { off: Math.abs(c.tick - start - at / 50), steps: steps.join() };
   });
   assert.equal(new Set(runs.map((r) => r.steps)).size, 1);
   assert.ok(Math.max(...runs.map((r) => r.off)) < 2e-5, 'a thousandth of a millisecond');
