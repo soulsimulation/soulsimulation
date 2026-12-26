@@ -63,7 +63,7 @@ let pages = 0;
 async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => boolean, answer: (n: number) => Promise<Response | void> | Response | undefined = () => undefined, for_ = 4000, text: (n: number) => Promise<void> | Response | undefined = () => undefined) {
   const baseline = encode(new Map<number, unknown>([[3, new Map([[1, 100]])], [9, ROWS], [99, ++pages]])), generation = createHash('sha256').update(baseline).digest('hex'), dir = `/a/b/c/d/g/${generation}/`;
   const pointer = () => JSON.stringify({ newest: parts.length - 1, newestTo: parts.at(-1)!.to, period: PERIOD_US, anchorWorld: NOW, anchorWallMs: Date.now(), quietUntil: NOW, header: 'h', baseline: generation, generation });
-  const bridge = new V2Bridge({ rulesVersion: 'test/1' } as never), polls: (() => Promise<void>)[] = [], posts: string[] = [];
+  const bridge = new V2Bridge({ rulesVersion: 'test/1' } as never), polls: (() => Promise<void>)[] = [], posts: string[] = [], given: string[] = [];
   let first: number | null = null, take: number | null = null;
   const g = globalThis as { fetch: unknown; setInterval: unknown; self?: unknown }, before = { fetch: g.fetch, setInterval: g.setInterval, self: g.self };
   try {
@@ -78,12 +78,12 @@ async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => b
       return (await answer(Number(file))) ?? new Response(fileOf(Number(file), parts[Number(file)]!) as BodyInit);
     };
     g.setInterval = (fn: () => Promise<void>) => (polls.push(fn), 1);
-    g.self = { onmessage: null, postMessage: (m: { t: string }) => { posts.push(m.t); bridge.receive(structuredClone(m) as never); if (take === null && bridge.view.takes.chunks.length) take = performance.now() - first!; } };
+    g.self = { onmessage: null, postMessage: (m: { t: string; p?: { said?: { words: string }[] }; s?: { passed?: { said?: { words: string }[] } } }) => { posts.push(m.t); given.push(...(m.p?.said ?? m.s?.passed?.said ?? []).map((x) => x.words)); bridge.receive(structuredClone(m) as never); if (take === null && bridge.view.takes.chunks.length) take = performance.now() - first!; } };
     await import(new URL(`./worker.ts?held-${pages}`, import.meta.url).href);
     (g.self as { onmessage: (e: unknown) => void }).onmessage({ data: { stream: 'https://stream.example.invalid/a/b/c/d/' } });
     for (const until = Date.now() + for_; !done(bridge) && Date.now() < until;) { await new Promise((r) => setTimeout(r, 20)); void polls[0]?.(); }
   } finally { Object.assign(g, before); }
-  return { bridge, posts, take: take as number | null, took: performance.now() - (first ?? 0), /* until `done` */ souls: Object.fromEntries([...bridge.view.souls.values()].map((s) => [s.name.replace('Soul ', ''), [s.doing, s.state]])) };
+  return { bridge, posts, given, take: take as number | null, took: performance.now() - (first ?? 0), /* until `done` */ souls: Object.fromEntries([...bridge.view.souls.values()].map((s) => [s.name.replace('Soul ', ''), [s.doing, s.state]])) };
 }
 const told = (posts: string[]) => posts.filter((t) => t === 'snapshot' || t === 'part');
 const drawn = (b: InstanceType<typeof V2Bridge>) => b.view.takes.chunks.length > 0, toNow = (b: InstanceType<typeof V2Bridge>) => b.view.newestTo === NOW;
@@ -161,6 +161,27 @@ test('and where words come after the last copy, the part after them being refuse
   let k6 = 0, k2 = 0;
   assert.deepEqual(lines((await open(spoken(10), listed, (k) => (k === 6 && ++k6 === 1 ? refused(6) : undefined), 7000, (k) => (k === 5 ? late() : undefined))).bridge), all(10), 'after the copy: with the next part');
   assert.deepEqual(lines((await open(spoken(10), listed, undefined, 5000, (k) => (k === 2 && ++k2 <= 2 ? new Response(null, { status: 503 }) : undefined))).bridge), all(10), 'refused twice');
+});
+
+test('#10996: and where the page has to take its whole copy anew before the late words are here: each line is given once', async () => {
+  const listed = (b: InstanceType<typeof V2Bridge>) => toNow(b) && lines(b).length >= 10, random = Math.random;
+  Math.random = () => 0; // the wait before a copy is taken anew
+  try {
+    for (const [say, lateOnes, bad] of [['one part\'s words late', [7], [8]], ['two parts\'', [6, 7], [8]], ['the copy taken anew twice', [6, 7], [8, 9]]] as const) {
+      const once = new Set<number>(bad), r = await open(spoken(10), listed, (k) => (once.delete(k) ? refused(k) : undefined), 14000, (k) => ((lateOnes as readonly number[]).includes(k) ? late() : undefined));
+      assert.deepEqual([r.given, lines(r.bridge), once.size], [all(10), all(10), 0], say);
+      assert.equal(r.posts.filter((t) => t === 'out-of-step').length, bad.length, say);
+    }
+  } finally { Math.random = random; }
+});
+
+test('#10996: what was said and not given yet when the next generation begins is given with its first parts, and those are counted anew', async () => {
+  const { PassedParts } = await import('./passed-parts.ts'), p = new PassedParts(), line = (words: string) => [{ speaker: 's', at: 1, length: 1, reach: 0, ref: words, words }], got = (x: ReturnType<typeof p.take>) => (x.said ?? []).map((l) => l.words);
+  p.lines(4, line('a')); assert.deepEqual(got(p.take()), ['a']);
+  p.lines(5, line('b')); p.add({ happened: [{ node: 's', name: 'souls:slept', at: 1 }] } as never); p.next(); p.lines(0, line('c'));
+  assert.deepEqual([got(p.take(1)), p.take()], [['b', 'c'], {}]);
+  p.lines(1, line('d')); assert.deepEqual(p.take(), {}, 'given with part 1');
+  p.lines(2, line('e')); p.drop(); p.lines(2, line('e')); assert.deepEqual(got(p.take()), ['e'], 'played again from the first');
 });
 
 test('a late part, and one after it refused once: what the parts between them changed is in the picture', async () => {
