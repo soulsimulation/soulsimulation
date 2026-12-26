@@ -1,0 +1,70 @@
+// #10979: the settlements of a world, and the one place a picture of the world shows (places.ts, broadcast-views.ts).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { coreLibrary } from '@souls/world-compiler';
+import { placeBox, placesOf, bareAt, PLACE_LEAST, type Box, type Spot } from './places.ts';
+import { viewsFor, worldOrbit, builtPlaces, clusters, aerial, astray, AREA_MIN, type ViewsIn } from './broadcast-views.ts';
+
+type Op = { op: string; def: string & { name: string }; p?: number[]; in?: unknown };
+/** What stands in a template (placed on the ground, 1.5 m or higher, as `standing` reads the page's world), and the box round all of it. */
+function world(name: string): { spots: Spot[]; all: Box } {
+  const { batches } = JSON.parse(readFileSync(new URL(`../../../../worlds/templates/${name}.json`, import.meta.url), 'utf8')) as { batches: { ops: Op[] }[] };
+  type Def = { name: string; size?: { box?: number[] } }; const lib = coreLibrary(), own = new Map<string, Def>(), spots: Spot[] = [], all: Box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { ops } of batches) for (const o of ops) {
+    if (o.op === 'define') own.set((o.def as unknown as Def).name, o.def as unknown as Def);
+    if (o.op !== 'place' || !o.p || o.in) continue;
+    const [x, z] = [o.p[0], o.p.at(-1)!], def = (lib.get(o.def) ?? own.get(o.def.split('/').pop()!.split('@')[0])) as Def | undefined;
+    all[0] = Math.min(all[0], x - 10); all[1] = Math.min(all[1], z - 10); all[2] = Math.max(all[2], x + 10); all[3] = Math.max(all[3], z + 10);
+    if ((def?.size?.box?.[1] ?? 0) >= 1.5) spots.push({ x, z });
+  }
+  return { spots, all };
+}
+const middle = (b: readonly number[]) => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] as const;
+const things = (spots: readonly Spot[]) => spots.map(s => ({ p: [s.x, 0, s.z], top: 4 }));
+const at = (x: number, z: number) => ({ p: [x, 0, z] });
+const look = (w: { spots: Spot[]; all: Box }, more: Partial<ViewsIn> = {}): ViewsIn => ({ named: [], bodies: [], bounds: w.all, built: w.spots.length, things: things(w.spots), daylight: .1, sun: null, ...more });
+
+test('a camp and a town some hundred metres apart are two places, and the picture is of one of them', () => {
+  const w = world('mars-bombay-beach');
+  assert.ok(bareAt(w.spots, ...middle(w.all), 100), 'the middle of everything is bare ground (what was framed before)');
+  const places = placesOf(w.spots); assert.equal(places.length, 2);
+  const box = placeBox(w.all, w.spots); assert.ok(!bareAt(w.spots, ...middle(box), 25)); assert.ok(Math.max(box[2] - box[0], box[3] - box[1]) < 120);
+});
+
+test('a world with one settlement keeps the box it was framed by', () => {
+  for (const name of ['eden-2026', 'littlemartians-two', 'littlemartians-garden', 'hello-hamlet', 'mars-two']) { const w = world(name); assert.ok(w.spots.length >= PLACE_LEAST, name); assert.deepEqual(placeBox(w.all, w.spots), w.all, name); }
+});
+
+test('two settlements: an overview of each, never of the ground between; the one with more Souls, then more light, first', () => {
+  const w = world('mars-bombay-beach'), [a, b] = placesOf(w.spots).map(p => middle(p.box));
+  const overviews = (more: Partial<ViewsIn>) => viewsFor(look(w, more)).filter(v => v.label === 'Overview');
+  for (const v of viewsFor(look(w))) assert.ok(!bareAt(w.spots, v.target[0], v.target[2], 25), v.id);
+  assert.equal(overviews({}).length, 2); assert.equal(new Set(overviews({}).map(v => v.id)).size, 2);
+  const first = (more: Partial<ViewsIn>) => { const t = overviews(more)[0].target; return Math.hypot(t[0] - a[0], t[2] - a[1]) < Math.hypot(t[0] - b[0], t[2] - b[1]) ? 'a' : 'b'; };
+  assert.equal(first({ bodies: [at(...a), at(...a), at(...b)] }), 'a'); assert.equal(first({ bodies: [at(...a), at(...b), at(...b)] }), 'b');
+  for (const [lit, name] of [[a, 'a'], [b, 'b']] as const) { const near = w.spots.filter(s => Math.hypot(s.x - lit[0], s.z - lit[1]) < 20).map(s => [s.x, 2, s.z]);
+    assert.equal(first({ lights: near }), name); assert.equal(first({ lights: near, bodies: [at(...(name === 'a' ? b : a))] }), name === 'a' ? 'b' : 'a', 'Souls before light'); assert.equal(overviews({ lights: near })[0].rank, 0, 'lit: among the first by night'); }
+});
+
+test('one settlement: the views are those of before, to the last digit', () => {
+  const sun = [.5, .7, .5];
+  for (const name of ['eden-2026', 'littlemartians-two']) for (const light of [null, sun]) {
+    const w = world(name), c = w.spots[40], d = w.spots[90], bodies = [0, 4, 9].flatMap(k => [at(c.x + k, c.z + 3), at(d.x - k, d.z + 6)]);
+    const before = [worldOrbit(w.all, w.spots.length, () => null, light), ...builtPlaces(things(w.spots), light), ...clusters(bodies).flatMap(cl => aerial(cl, .1, light) ?? [])];
+    assert.ok(before.length >= 5); assert.deepEqual(viewsFor(look(w, { bodies, sun: light })), before, name);
+  }
+});
+
+test('Souls who stand apart on open ground are no view; those of them who are together are', () => {
+  const apart = [at(0, 0), at(45, 20), at(0, 55)], sand = { bounds: null, built: 0, things: [] };
+  assert.equal(clusters(apart).length, 1, 'one cluster of the grid'); assert.ok(astray(apart));
+  const areas = (bodies: { p: number[] }[], more: Partial<ViewsIn> = {}) => viewsFor({ ...look({ spots: [], all: [0, 0, 1, 1] }), ...sand, bodies, ...more }).filter(v => v.kind === 'area');
+  assert.deepEqual(areas(apart), []);
+  const together = [at(100, 0), at(104, 3), at(98, 6)], chain = [...together, at(62, 0), at(35, 0), at(5, 0), at(-25, 0)];
+  assert.equal(clusters(chain).length, 1); const [v, ...rest] = areas(chain); assert.equal(rest.length, 0); assert.equal(v.label, `Where ${AREA_MIN} Souls are`);
+  assert.ok(Math.hypot(v.target[0] - 100.7, v.target[2] - 3) < 1, 'the three who are together');
+  // (with something built in their middle the view is that of before)
+  const c = clusters(apart)[0]; assert.deepEqual(areas(apart, { things: [{ p: [c.c[0] + 5, 0, c.c[2]], top: 4 }] }), [aerial(c, .1, null)]);
+  assert.ok(!astray(together));
+});
