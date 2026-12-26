@@ -49,6 +49,15 @@ A lift that has begun and that a body then holds says whose body it is after 5 s
 it can return it safely to the pickup point (#9419). While someone stands where it would come down, the build
 names them when visible. A request to leave waits for the same return. After a safe return the build can work
 elsewhere. An ordinary carry says whom its lift waits for and keeps its part.
+Somebody outside the build who stands where it needs the ground is asked aside, once where they stand, after 5 s, by the
+walkers' `souls:make-way` with where to step (#11082). They answer that they stay by declining the build. One who is idle and
+still there 5 s later is led off by the world, 1.5 m at most, and `souls:step-aside` says why; anybody who holds
+something, sits, moves or is at other work is never moved. 10 s after the asking, or as soon as they say that they stay,
+the build does without that ground: it takes another part first, sets the part in hand down where its crew stands, and
+says on its own node what it goes without. Nobody is led off a floor: whoever is up on what is taken down is asked to come
+down, and where to. While they stay up there, what they stand on stays, and so do what they come down by, which is what the
+world refuses to take from them (`edit.would-cut-off`), and whatever bears one of these; `part.stood-on` names them. Once
+nobody is in the way, the build goes on by itself.
 The exact policy boundary, affected files and estimate must amend the task before implementation; this contract
 prescribes no new policy field or API.
 
