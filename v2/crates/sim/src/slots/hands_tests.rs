@@ -19,7 +19,7 @@ use replica::tree::{Rules, Tree};
 use replica::world_model::Audience;
 use replica::world_model::{parse_kinds, parse_world};
 
-use super::hands::{free_for_grip, on_load};
+use super::hands::{empty_for, free_for_grip, on_load};
 use super::{Cx, Holding, Log, Slots, hands, in_slot};
 use crate::controller::Controller;
 use crate::ground::Piece;
@@ -460,6 +460,22 @@ fn a_handless_body_asking_to_take_is_refused_by_name() {
         w.c.claims(id(3)).expect("a body").running().is_empty(),
         "no claim"
     );
+}
+
+/// #10933: a movement of a creator's kind asks for empty hands of a body that has hands. One with none is refused by its
+/// claim, and never told to put down what it holds.
+#[test]
+fn a_creators_movement_tells_a_handless_body_that_it_has_no_hand() {
+    let w = world();
+    let (tree, rules) = load_world(WORLD);
+    let mut mv = read_move(TAKE);
+    mv.name = Name::new("mine:board@12ab/salute").expect("a name");
+    let empty = |body| empty_for(&tree, &rules, &w.c, body, &mv);
+    assert_eq!(empty(id(2)).expect("two empty hands").len(), 2);
+    assert!(empty(id(3)).expect("nothing to empty").is_empty());
+    let claims = w.c.claims(id(3)).expect("a body");
+    let refused = claims.plan(1, &mv.shape()).expect_err("refused");
+    assert_eq!(refused.name, "resource-missing");
 }
 
 #[test]
