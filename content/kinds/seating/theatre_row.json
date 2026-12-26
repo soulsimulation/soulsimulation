@@ -71,7 +71,21 @@
     "model": "look:theatre_row",
     "shape": {
       "shapes": [
-        { "kind": "box", "at": [0, 60, 0], "size": [2200, 60, 400], "round": 0, "tint": "iron" },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            65,
+            0
+          ],
+          "size": [
+            2200,
+            130,
+            400
+          ],
+          "round": 0,
+          "tint": "iron"
+        },
         { "kind": "box", "at": [-1100, 450, -20], "size": [60, 650, 500], "round": 0, "tint": "arm" },
         { "kind": "box", "at": [-550, 450, -20], "size": [60, 650, 500], "round": 0, "tint": "arm" },
         { "kind": "box", "at": [0, 450, -20], "size": [60, 650, 500], "round": 0, "tint": "arm" },
