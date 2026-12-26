@@ -1324,9 +1324,13 @@ impl Lines {
     }
 
     /// Whether the thing that `body` sits in, where that is driven from, stands at a stop for want of a driver by now: that
-    /// place can be given to somebody else there. None for a body that has no such place.
+    /// place can be given to somebody else there. None for a body that has no such place. Before the lines are read, as a
+    /// world starts, that is not known of anybody who sits in a thing: not yet, so that they are asked about again.
     pub(crate) fn wheel_idle(&self, slots: &Slots, body: Id) -> Option<bool> {
         let thing = slots.held_by(body)?;
+        if !self.read {
+            return Some(false);
+        }
         let kept = self.kept.get(&thing)?;
         let place = kept.found.as_ref()?.section.driver?;
         let (who, _) = slots.in_place(thing, place)?;
