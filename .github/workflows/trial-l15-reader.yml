@@ -1,0 +1,68 @@
+# Trial, never merged (#11010): the long frames of a large local world with a town, before and after, by turns on one hosted Mac.
+name: trial l15 reader
+on: { push: { branches: [trial/l15-reader] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  hitch:
+    runs-on: macos-15
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: after }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: before, ref: e8191b1331ed974e7342ccb6e3b8a97e0b2a9880 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm', package_json_file: after/package.json }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysData | head -20; rustup target add wasm32-unknown-unknown; brew install caddy > /dev/null; caddy version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: '${{ runner.temp }}/engine', key: trial-l15-engine }
+      - name: Engine, once
+        run: |
+          unset CI; export SOULS_ENGINE_BUILDS=$RUNNER_TEMP/engine
+          for a in before after; do (cd $a; node v2/tools/dev/engine-build.mjs --env > $RUNNER_TEMP/$a.env 2> $RUNNER_TEMP/engine.log || { tail -40 $RUNNER_TEMP/engine.log; exit 1; }); done; cat $RUNNER_TEMP/*.env
+      - name: Both pages
+        run: |
+          unset CI; export SIM_ASSETS_CACHE=$RUNNER_TEMP/assets
+          for a in before after; do (cd $a; export $(cat $RUNNER_TEMP/$a.env)
+            pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet | tail -2
+            pnpm build > $RUNNER_TEMP/page.log 2>&1 || { tail -40 $RUNNER_TEMP/page.log; exit 1; }
+            (cd apps/web; env -u V2_REPLICA_PKG npx vite build --sourcemap > /dev/null 2>&1)   # the replica is the front door's, as on a real page, not a copy of the trial's own
+            W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
+            cd $W; V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn; node ../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG); done
+          cd after; pnpm --filter @souls/web exec playwright install chromium | tail -1
+      - name: By turns
+        run: |
+          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SIM_ASSETS_CACHE=$RUNNER_TEMP/assets T=$PWD/after/tools/hitch-trial; export CADDY=$(which caddy) M1_LINE=$T/line.mjs
+          PV=$(node -p 'JSON.parse(require("fs").readFileSync("before/v2/client/release.json","utf8")).version'); curl -fsSL --retry 2 -o /tmp/client.tar "https://github.com/soulsimulation/soul/releases/download/v$PV/soul-client-$PV.tar"; export SOUL_RELEASE_FROM=/tmp/client.tar
+          bad=0; for n in 1 2 3 4; do [ $((n % 2)) = 1 ] && o="before after" || o="after before"; for a in $o; do (cd $a; export $(cat $RUNNER_TEMP/$a.env); mkdir -p tools/hitch-run; cp $T/run.mjs $T/inpage.js tools/hitch-run/
+            echo "== $a $n"; node --max-old-space-size=3500 tools/hitch-run/run.mjs $T/$([ $n -le 2 ] && echo both || echo phone).json $GITHUB_WORKSPACE/out/$a-$n /tmp/w-$a-$n) || bad=1; done; done 2>&1 | tee out.log; exit $bad
+      - if: always()
+        run: grep -E "^==|longest after|  start|FAILED" out.log | cut -c1-700 | tee -a $GITHUB_STEP_SUMMARY; rm -f out/*/*/page.cpuprofile
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: hitch, path: out, retention-days: 14, if-no-files-found: warn }
+  order:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: after }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: before, ref: e8191b1331ed974e7342ccb6e3b8a97e0b2a9880 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm', package_json_file: after/package.json }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Types and tests
+        run: |
+          cd after; pnpm install --frozen-lockfile > /dev/null; (node_modules/.bin/tsc --noEmit -p apps/web | head -20) || true
+          node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=spec apps/web/src/early-start.test.ts apps/web/src/v2-engine/early-stream.test.ts apps/web/src/phased-entry.test.ts apps/web/src/inline-config.test.ts tools/test-harness/*web*.test.mjs 2>&1 | grep -E "^✖|^ℹ (pass|fail)|Assert|Error|FAIL" | sort -u | cut -c1-300 || true
+      - name: Built pages, main and the mend
+        run: |
+          unset CI; (cd after; pnpm --filter @souls/web exec playwright install --with-deps chromium | tail -1)
+          for a in before after; do (cd $a; pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet | tail -2; pnpm build > /tmp/page.log 2>&1 || { tail -40 /tmp/page.log; exit 1; }); done
+          for a in before after; do echo "== $a"; (cd after; node apps/web/test/reader-first.browser.mjs --dist ../$a/apps/web/dist) || true; done
