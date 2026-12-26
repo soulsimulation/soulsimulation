@@ -1272,9 +1272,15 @@ impl Engine {
     }
 
     /// Whether the world stays awake for the things that go from stop to stop: one of them could come to a body
-    /// that stands on its way, or is on something there.
-    pub(crate) fn lines_awake(&self, live: &Tree, c: &Controller, ground: Id) -> bool {
-        self.lines.awake(&|now| {
+    /// that stands on its way, or is on something there; or one of them stops or sets off for who drives it.
+    pub(crate) fn lines_awake(
+        &self,
+        live: &Tree,
+        (c, slots): (&Controller, &Slots),
+        ground: Id,
+        gone: &dyn Fn(Id, Micros) -> bool,
+    ) -> bool {
+        self.lines.awake(slots, gone, &|now| {
             let on = c.bodies().filter_map(|b| {
                 let (node, at) = sim::index::place_of(b);
                 (node == ground).then(|| (b.id, stands_on(c, b, at)))
@@ -1289,6 +1295,11 @@ impl Engine {
             })
             .collect()
         })
+    }
+
+    /// The place `thing`, which goes from stop to stop, is driven from, where nobody drives it ([`crate::lines`]).
+    pub(crate) fn alone(&self, thing: Id) -> Option<u64> {
+        self.lines.alone(thing)
     }
 
     fn drive_step(&self, live: &Tree, c: &Controller, id: Id, d: &mut Drive, at: Micros) {

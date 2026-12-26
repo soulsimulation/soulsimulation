@@ -222,6 +222,11 @@ impl Away {
         self.since.get(&soul).copied()
     }
 
+    /// Whether `soul`'s client has been away [`GONE_AFTER`] at `now`, as far as the world knows.
+    pub fn is_gone(&self, soul: Id, now: Micros) -> bool {
+        self.known && self.since(soul).is_some_and(|at| now - at >= self.after)
+    }
+
     /// The Souls away [`GONE_AFTER`] or more by `now` not yet given to the engine (or due again), with since when;
     /// each is taken off the due list. Nothing before the first whole word.
     pub fn gone(&mut self, now: Micros) -> Vec<(Id, Micros)> {
@@ -335,6 +340,27 @@ mod tests {
         );
         assert_eq!(read_frame(&f), Some((vec![(a, true), (b, false)], true)));
         assert_eq!(read_frame(&encode(&Value::Uint(3)).unwrap()), None);
+    }
+
+    #[test]
+    fn i10926_a_soul_is_gone_from_two_minutes_on_until_it_is_back() {
+        let s = id(1);
+        let mut a = Away::default();
+        let ends = |a: &Away, at: Micros| a.is_gone(s, at);
+        assert!(!ends(&a, 10 * GONE_AFTER), "unknown until told");
+        let word = |a: &mut Away, here: bool, whole: bool, now: Micros| {
+            let told = a.told(1, vec![(s, here)], whole).expect("the gateway's");
+            a.apply(&told, now);
+        };
+        word(&mut a, true, true, 0);
+        assert!(!ends(&a, GONE_AFTER), "here");
+        word(&mut a, false, false, 5);
+        assert!(!ends(&a, 4 + GONE_AFTER) && ends(&a, 5 + GONE_AFTER));
+        // Given to the engine once, it is gone still.
+        a.gone(5 + GONE_AFTER);
+        assert!(ends(&a, 5 + 2 * GONE_AFTER));
+        word(&mut a, true, false, 6 + 2 * GONE_AFTER);
+        assert!(!ends(&a, 5 + 4 * GONE_AFTER), "back");
     }
 
     #[test]

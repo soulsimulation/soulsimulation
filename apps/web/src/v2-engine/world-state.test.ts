@@ -2,7 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
+import { coreLibrary } from '@souls/world-compiler';
+import { kitWhen } from '@souls/generators';
+import { readFileSync } from 'node:fs';
 import { CHUNK, V2Bridge } from './bridge.ts';
+import { KIND_SLOTS } from './source/kind-bounds.ts';
+import { bodySlotsOf } from './take-bodies.ts';
 import { TICK_US } from './takes.ts';
 import { appendEdge, thingState, weatherOf, WorldState, type LayerLike, type WorldDiff } from './world-state.ts';
 
@@ -68,6 +73,28 @@ test('what its creator has just changed is drawn at once, over a part from befor
   assert.equal(ws.diff(l, 0), null);
   ws.receive(part([lamp(0)]));
   apply(ws.diff(l, 0)); assert.equal(l.model.entities.get('e_lamp')!.state!.on, false, 'and the part that holds it wins');
+});
+
+test('#10926: a bus is drawn as driven, its headlamps lit, while somebody sits at its wheel and at no other place', () => {
+  const entry = JSON.parse(readFileSync(new URL('../../../../content/kinds/vehicles/open_bus.json', import.meta.url), 'utf8')), slots = Object.keys(entry.slots);
+  const def = coreLibrary().get('core-open-bus@1')!, lit = (state: Record<string, unknown>) => (def.make as unknown as { args: { shapes: { tint?: string; glow?: number; when?: string }[] } }).args.shapes.filter((s) => s.tint === 'lamp' && kitWhen(s.when, {}, state)).map((s) => !!s.glow);
+  const { l, apply } = layer([{ id: 'e_bus', def: def.ref } as never]);
+  Object.assign(l.model, { resolvedDef: () => def });
+  const ws = new WorldState(), bus = node('a.1', 'eden:open_bus@12', 'e_bus', {}), body = (slot: number | null) => ({ id: 'b.1', kind: 'eden:humanoid@1', parent: slot ? 'a.1' : 'w.1', slot, soul: 'Ada' });
+  const driven = () => { apply(ws.diff(l, 0)); return l.model.entities.get('e_bus')!.state?.driven; };
+  KIND_SLOTS['eden:open_bus'] = bodySlotsOf(entry); // as the build has it (vite.config.ts `kindBounds`)
+  try {
+    ws.receive(part([body(4), bus]));
+    assert.equal(driven(), true, 'at the wheel before the page opened');
+    assert.deepEqual(lit(l.model.entities.get('e_bus')!.state!), [true, true]);
+    ws.receive(part([body(null)]));
+    assert.equal(driven(), false);
+    assert.deepEqual(lit(l.model.entities.get('e_bus')!.state!), [false, false]);
+    assert.deepEqual(lit({}), [false, false], 'as it is drawn before anything is said of it');
+    for (const [k] of slots.entries()) { ws.receive(part([body(k + 1)])); assert.equal(driven(), k === 3, slots[k]); }
+    ws.receive(part([], ['b.1']));
+    assert.equal(driven(), false, 'gone from the world');
+  } finally { delete KIND_SLOTS['eden:open_bus']; }
 });
 
 test('a thing the layer does not hold, or a layer with no model yet, makes no diff', () => {

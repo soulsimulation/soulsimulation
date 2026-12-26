@@ -2127,6 +2127,49 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// #10926: the bus that went by itself, and the shipped one that is driven from one of its places: its line names that
+    /// place, which the world chooses for nobody, one act takes it, and its points and what is drawn of it are others. Its
+    /// slots are the same in number and in what they take, so a release brings the entry to a world as it is, and to a
+    /// fork as well: nothing is held.
+    #[test]
+    fn a_line_that_is_driven_now_comes_to_a_world_and_to_a_fork() {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let shipped = std::fs::read_to_string(content.join("vehicles/open_bus.json")).unwrap();
+        let mut was = json::parse(&shipped).unwrap();
+        let took_away = |at: &[&str], key: &str, was: &mut Json| {
+            let mut v = was;
+            for k in at {
+                let Json::Obj(all) = v else { panic!("{k}") };
+                v = &mut all.iter_mut().find(|(n, _)| n == k).expect(k).1;
+            }
+            let Json::Obj(all) = v else { panic!("{key}") };
+            let had = all.len();
+            all.retain(|(n, _)| n != key);
+            assert_eq!(all.len() + 1, had, "SETUP: {at:?} says {key}");
+        };
+        took_away(&["ride", "line"], "driver", &mut was);
+        took_away(&["slots", "seat_4"], "by_name", &mut was);
+        took_away(&["forms"], "take_the_wheel", &mut was);
+        took_away(&["howtos"], "drive", &mut was);
+        took_away(&["points"], "floor_driver", &mut was);
+        let d = scratch("driven");
+        let file = |at: &str, text: String| library(&d.join(at), &[("open_bus.json", text)]);
+        let (old, new) = (file("old", was.to_json()), file("release", shipped));
+        let w = fork_with(&d, &old);
+        let (at, fork) = (w.join("world.json"), ", \"fork\": true");
+        let marked = std::fs::read_to_string(&at).unwrap();
+        assert!(marked.contains(fork), "SETUP: marked as a fork");
+        for meta in [marked.replace(fork, ""), marked] {
+            std::fs::write(&at, meta).unwrap();
+            let p = plan(&w, &new, By::Release).unwrap();
+            assert!(p.refused.is_empty(), "{:?}", p.refused);
+            let changes: Vec<&str> = p.changes.iter().map(|c| c.kind.as_str()).collect();
+            assert_eq!((changes, p.held), (vec!["eden:open_bus"], vec![]));
+        }
+        given("stage", &w, &new);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// #10234: a kill at any step of what a stage writes for a fork leaves its entries as they were, right by its
     /// start's check; the stage run again finishes, and the check takes what it puts in. A kill at any step of the swap
     /// leaves the old entries or the new ones, whole, and the check takes either.
