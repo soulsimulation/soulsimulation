@@ -40,11 +40,11 @@ const turned = (s: SampledEntity, p: V3) => { const dx = p[0] - s.p[0], dz = p[2
 const holds = (p: V3, to: V3, heads: readonly V3[], aspect: number) => {
   const way = Math.atan2(to[2] - p[2], to[0] - p[0]), tilt = Math.atan2(to[1] - p[1], Math.hypot(to[0] - p[0], to[2] - p[2]));
   return 2 * 180 / Math.PI * Math.max(...heads.map(h => { const d = Math.max(.3, Math.hypot(h[0] - p[0], h[2] - p[2])), a = Math.atan2(h[2] - p[2], h[0] - p[0]) - way, round = Math.min(1.4, Math.abs(Math.atan2(Math.sin(a), Math.cos(a))));
-    return Math.max(Math.atan((Math.tan(round) + .35 / d) / aspect), Math.abs(Math.atan2(h[1] - p[1], d) - tilt) + Math.atan(.35 / d)); }));
+    return Math.max(Math.atan((Math.tan(round) + .4 / d) / aspect), Math.abs(Math.atan2(h[1] - p[1], d) - tilt) + Math.atan(.35 / d)); }));
 };
 /** The camera's place in a room: since when, whom it was chosen for, whether it lacked one of them and what it was worth then; when it was last judged, since when it is worse. */
 type Place = { room: number; pose: CameraPose; since: number; who: string; lacks: boolean; worth: number; judged: number; listed: number; badAt: number | null };
-type Judged = { seen: number; worth: number };
+type Judged = { seen: number; worth: number; clear: number };
 /** The indoor camera's choice (camera/interior.ts); `bodyView`: the one for several people at once, where the page has it. */
 type Rooms = Pick<RoomPlans, 'map' | 'look' | 'corner' | 'insideView' | 'nearView' | 'of'> & { most?: number;
   bodyView?(room: number, bodies: readonly V3[], entry: null, front: number | null, avoid: readonly never[], others: readonly number[], out: { best: Vantage | null }, from: null, clear: null, aspect: number): Iterable<unknown> };
@@ -238,22 +238,23 @@ export class SceneStay {
   /** The rooms and the indoor camera's places in them, once the page has them. */
   private get rooms(): Rooms | null { return (this.b.stage as unknown as { follow?: { interior?: { plans?: Rooms } } } | null)?.follow?.interior?.plans ?? null; }
   /** What a viewer sees from a place: whose head is whole in the picture and hidden by nothing and nobody, faces before backs; less
-   *  what stands big before the lens (an open door). `rays`: false: as good as it can be, asked of nothing. */
-  private judge(v: CameraPose, ids: readonly string[], aspect: number, rays = true): Judged {
+   *  what stands big before the lens (an open door) for the share `clear`, asked where a place is chosen. `rays`: false: as good as it can be,
+   *  asked of nothing. */
+  private judge(v: CameraPose, ids: readonly string[], aspect: number, rays = true, choosing = false): Judged {
     const p = v.position as V3, f = this.frame, to = v.target as V3, flat = Math.max(.01, Math.hypot(to[0] - p[0], to[2] - p[2])), side: V3 = [-(to[2] - p[2]) / flat, 0, (to[0] - p[0]) / flat];
     let seen = 0, worth = 0, near = Infinity;
     for (const id of ids) {
       const h = headOf(f[id]), by = (x: number, y: number): V3 => [h[0] + side[0] * x, h[1] + y, h[2] + side[2] * x], d = off(p, h); near = Math.min(near, d);
-      if (d < 1 || ![by(0, .2), by(0, -.2), by(.16, 0), by(-.16, 0)].every(q => this.of.inFrame(v, aspect, q))) continue;
+      if (d < 1.3 || ![by(0, .25), by(0, -.2), by(.25, 0), by(-.25, 0)].every(q => this.of.inFrame(v, aspect, q))) continue;
       if (this.coveredFrom(p, id) || rays && ![-.1, .1].every(x => this.b.rendered.reach(p, by(x, 0)) >= off(p, by(x, 0)) - .3)) continue;
       const t = turned(f[id], p); seen++; worth += t > .2 ? 2 : t > -.35 ? 1.3 : 1;
     }
-    if (!rays || !seen) return { seen, worth };
+    if (!choosing || !seen) return { seen, worth, clear: 1 };
     // (eight looks over the picture, half as far as the nearest of them; the lowest part is floor and table)
     const tall = Math.tan(v.fov * Math.PI / 360), up = (to[1] - p[1]) / off(p, to), level = Math.sqrt(1 - up * up), ahead: V3 = [(to[0] - p[0]) / flat * level, up, (to[2] - p[2]) / flat * level], above: V3 = [-(to[0] - p[0]) / flat * up, level, -(to[2] - p[2]) / flat * up];
     let clear = 0;
     for (const x of [-.8, -.3, .3, .8]) for (const y of [.5, -.1]) { const q = [0, 1, 2].map(i => p[i] + (ahead[i] + side[i] * x * tall * aspect + above[i] * y * tall) * near / 2) as [number, number, number]; if (this.b.rendered.reach(p, q) >= off(p, q) - .05) clear++; }
-    return { seen, worth: worth * clear / 8 };
+    return { seen, worth, clear: clear / 8 };
   }
   /** The places for these people in their room: the indoor camera's (camera/interior.ts: it knows the walls and the things in it),
    *  those round them, and at last the ones that show the room. */
@@ -279,7 +280,7 @@ export class SceneStay {
     if (!was || now - was.judged >= wait) {
       let room = was?.room ?? roomOf(here[0]), ids = here.filter(id => roomOf(id) === room);
       const list = () => { if (was && now - was.listed < 5) return; r.prepare(roots); if (was) was.listed = now; }, who = () => [...ids].sort().join();
-      let is: Judged = { seen: 0, worth: 0 }, search = !was;
+      let is: Judged = { seen: 0, worth: 0, clear: 1 }, search = !was;
       if (was) {
         list(); was.judged = now; is = r.drawn(() => this.judge(was.pose, ids, aspect));
         if (who() !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
@@ -293,7 +294,7 @@ export class SceneStay {
         const best = r.evaluate(() => {
           // (the likeliest first: once none can be better than the best, nothing more is asked)
           const all = this.places(room, ids, aspect).map(pose => ({ pose, most: this.judge(pose, ids, aspect, false).worth + more(pose) })).sort((a, b) => b.most - a.most); let top: { pose: CameraPose; seen: number; worth: number; rank: number } | null = null;
-          for (const { pose, most } of all) { if (top && most <= top.rank) break; if (!r.clear(pose.position, .25)) continue; const j = this.judge(pose, ids, aspect); if (!top || j.worth + (j.seen ? more(pose) : 0) > top.rank) top = { pose, ...j, rank: j.worth + (j.seen ? more(pose) : 0) }; }
+          for (const { pose, most } of all) { if (top && most <= top.rank) break; if (!r.clear(pose.position, .25)) continue; const j = this.judge(pose, ids, aspect, true, true), rank = j.worth * j.clear + (j.seen ? more(pose) : 0); if (!top || rank > top.rank) top = { pose, seen: j.seen, worth: j.worth, rank }; }
           return top;
         });
         if (!best) { on.room = null; on.roomless = now + 5; return null; }
