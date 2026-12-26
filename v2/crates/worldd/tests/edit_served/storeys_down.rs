@@ -632,6 +632,7 @@ impl Down {
                 } else if lain.insert(*k, at).is_none() {
                     progress = now;
                     println!("tick {at} LIES {} of {n}: {label}", lain.len());
+                    println!("LIESAT {label} {:?}", t.handle(*id).and_then(|h| t.node(h)).and_then(|n| n.place()).map(|p| p.position));
                 }
             }
             let up = |b: &Id| {
@@ -787,7 +788,7 @@ impl Down {
                     let off = ((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt();
                     *far = off.max(*far);
                     if off > FAR + self.beside {
-                        bad.push(format!("{label}: held from {off} µm away"));
+                        { println!("FAR {label}: {off} µm, at {} high, by {:?} at {f:?}, hold {at:?}, phase {}", pose.pos.y, self.bodies.iter().position(|b| *b == h.body), on.phase); bad.push(format!("{label}: held from {off} µm away")); }
                     }
                 }
             }
