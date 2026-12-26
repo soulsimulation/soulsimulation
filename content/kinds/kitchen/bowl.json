@@ -58,7 +58,8 @@
         {
           "need": "state",
           "field": "food",
-          "at_least": 1
+          "at_least": 1,
+          "says": "empty"
         }
       ],
       "steps": [
@@ -104,7 +105,8 @@
     "shape": {"round":15,"shapes":[{"kind":"lathe","at":[0,0,0],"profile":[[0,0],[60,0],[110,50],[125,100],[115,100],[100,60],[0,20]],"segments":12,"tint":"glaze"},{"kind":"cyl","at":[0,70,0],"r":100,"h":20,"segments":12,"tint":"food","role":"fill"}],"palette":{"glaze":"#d9c7a8","food":"#c8873a"},"tags":["kitchen","bowl","object"]}
   },
   "text": {
-    "card": "A ceramic bowl of food: pick it up and eat, four spoonfuls to a bowl.",
+    "card": "A ceramic bowl: food is served into it; pick it up and eat, four spoonfuls.",
+    "empty": "This bowl is empty: have a pot of food served into it.",
     "dish": "dish",
     "soup_bowl": "soup bowl",
     "kitchen": "kitchen"

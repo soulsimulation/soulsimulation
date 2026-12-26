@@ -118,7 +118,7 @@
     "shape": {"round":15,"shapes":[{"kind":"lathe","at":[0,0,0],"profile":[[0,0],[160,0],[170,180],[170,200]],"segments":10,"tint":"metal"},{"kind":"lathe","at":[0,200,0],"profile":[[175,0],[120,40],[20,50]],"segments":10,"tint":"lid","role":"lid"},{"kind":"sphere","at":[0,260,0],"r":25,"segments":4,"tint":"knob"},{"kind":"torus","at":[190,150,0],"r":35,"r2":10,"segments":6,"tint":"metal"},{"kind":"torus","at":[-190,150,0],"r":35,"r2":10,"segments":6,"tint":"metal"}],"palette":{"metal":"#5a5f66","lid":"#6a7078","knob":"#2b2b2b"},"tags":["kitchen","pot","object"]}
   },
   "text": {
-    "card": "A cooking pot with two handles and a lid: serve a bowlful from it into a bowl.",
+    "card": "A cooking pot: cook in it on a lit stove, then hold it and serve three bowlfuls.",
     "saucepan": "saucepan",
     "cooking_pot": "cooking pot",
     "stew_pot": "stew pot",

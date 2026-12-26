@@ -9,6 +9,7 @@ import { pedallingFeet, steeringHands } from '../../../../mars/viewer/app/engine
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { V2Bridge, type CourseAt } from './bridge.ts';
 import { drivenThings } from './driven-things.ts';
+import { entityId } from './entity-id.ts';
 import { setKindEntries } from './kind-entries.ts';
 import { DT, TICK_US, TICKS } from './takes.ts';
 import type { HistoryTransition, Seeked } from './history-worker.ts';
@@ -21,7 +22,7 @@ const world = { id: 'w.0', kind: 'souls:place@1', parent: null, slot: null, pos:
 // A balloon at (10, 0, 0) m with a rider's slot 0.3 m forward, 0.1 m up; its course (a stand-in for the replica's) rises
 // 1 m a second from T0 and drifts +z 2 m a second.
 const balloon = { id: 'w.9', kind: 'eden:balloon@1', parent: 'w.0', slot: null, pos: [10_000_000, 0, 0] as [number, number, number], rot, at: null,
-  origin: 'festival-balloon-id', slots: [[1, 300, 100, 0, 0, 1]], course: new Uint8Array([1]) };
+  origin: 'e_festival', slots: [[1, 300, 100, 0, 0, 1]], course: new Uint8Array([1]) };
 const courseAt: CourseAt = (_f, t) => { const s = Math.max(0, Number(t) - T0) / 1e6; return [10_000_000n, BigInt(Math.round(s * 1e6)), BigInt(Math.round(s * 2e6)), 0n, 1_000_000n, 2_000_000n]; };
 const body = { id: 'b.7', kind: 'souls:body@1', parent: 'w.9', slot: 1, pos: [0, 0, 0] as [number, number, number], rot, at: T0, soul: 'soul-abc-7', name: 'Ada' };
 const part = (n: number) => ({ t: 'part' as const, p: { number: n, from: T0 + n * 500_000, to: T0 + (n + 1) * 500_000, nodes: [], removed: [], samples: [] } });
@@ -43,10 +44,10 @@ test('a balloon on its course is a followable thing in the takes, under its old 
   const { at, asked } = ride();
   assert.equal(asked(), 1, 'the course reader is asked for once, when the first node with a course comes');
   for (const s of [1, 2.5, 4]) {
-    const { c, f } = at(s), e = f.entities['festival-balloon-id'];
+    const { c, f } = at(s), e = f.entities['e_festival'];
     assert.ok(recordedTakeChunkSchema.safeParse(c).success);
     assert.deepEqual(e.p.map((x) => +x.toFixed(3)), [10, s, 2 * s], `at ${s} s`);
-    const rec = (c.take as { finalState: { entities: Record<string, { kind: string; carrier?: unknown }> } }).finalState.entities['festival-balloon-id'];
+    const rec = (c.take as { finalState: { entities: Record<string, { kind: string; carrier?: unknown }> } }).finalState.entities['e_festival'];
     assert.equal(rec.kind, 'vehicle', 'never a stand-in box: the page\'s layers draw it');
     assert.ok(rec.carrier, 'a ride: the page frames its riders with it');
   }
@@ -67,7 +68,7 @@ test('before the course reader is in, the balloon and its rider stand where they
   b.receive({ t: 'snapshot', s: { nodes: [world, balloon, body], removed: [] } });
   for (let n = 0; n < 6; n++) b.receive(part(n));
   const c = b.view.takes.chunks[0], f = sampleTake(c.take as unknown as Take, 0);
-  assert.deepEqual(f.entities['festival-balloon-id'].p, [10, 0, 0]);
+  assert.deepEqual(f.entities['e_festival'].p, [10, 0, 0]);
   assert.deepEqual(f.entities[E].p.map((x) => +x.toFixed(3)), [10.3, 0.1, 0]);
 });
 
@@ -82,7 +83,7 @@ test('the reader\'s worker posts a course\'s places with each part, and the page
   for (const s of [1, 2.5, 4]) {
     const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
     const f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT);
-    assert.deepEqual(f.entities['festival-balloon-id'].p.map((x) => +x.toFixed(3)), [10, s, 2 * s], `the balloon at ${s} s`);
+    assert.deepEqual(f.entities['e_festival'].p.map((x) => +x.toFixed(3)), [10, s, 2 * s], `the balloon at ${s} s`);
     assert.deepEqual(f.entities[E].p.map((x) => +x.toFixed(3)), [10.3, s + 0.1, 2 * s], `its rider at ${s} s`);
   }
 });
@@ -102,7 +103,7 @@ test('a rowing punt on its course is a `rowing-punt` fixture in the takes, which
 // N14: a cable car at (20, 0, 0) m whose cabin seat (slot 1, declared 0.45 m up) moves with its cabin: its course (a
 // stand-in for the replica's) runs +z 1 m a second from T0, 0.45 m up, in the thing's frame.
 const cableCar = { id: 'w.6', kind: 'eden:cable_car@1', parent: 'w.0', slot: null, pos: [20_000_000, 0, 0] as [number, number, number], rot, at: null,
-  origin: 'alpine-cable-car', slots: [[1, 0, 450, 0, 0, 1]], seats: { 1: new Uint8Array([2]) } };
+  origin: 'e_cablecar', slots: [[1, 0, 450, 0, 0, 1]], seats: { 1: new Uint8Array([2]) } };
 const seatAt: CourseAt = (_f, t) => { const s = Math.max(0, Number(t) - T0) / 1e6; return [0n, 450_000n, BigInt(Math.round(s * 1e6)), 0n, 0n, 1_000_000n]; };
 const rider = { ...body, parent: 'w.6', slot: 1 };
 
@@ -118,11 +119,11 @@ test('N14: a Soul in a seat that moves with its cabin is carried by the seat, an
   for (const s of [1, 2.5, 4]) {
     const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
     const f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT);
-    const cabin = f.entities['alpine-cable-car#cabin-1'], seated = f.entities[E];
+    const cabin = f.entities['e_cablecar#cabin-1'], seated = f.entities[E];
     assert.deepEqual([cabin.p[0], cabin.p[2]].map((x) => +x.toFixed(3)), [20, s], `the cabin at ${s} s`);
     assert.ok(cabin.p[1] < 0.45, 'its floor under the seat');
     assert.deepEqual([seated.p[0], seated.p[2]].map((x) => +x.toFixed(3)), [20, s], `its rider with it at ${s} s`);
-    const rec = (c.take as { finalState: { entities: Record<string, { def: string; carrier?: unknown }> } }).finalState.entities['alpine-cable-car#cabin-1'];
+    const rec = (c.take as { finalState: { entities: Record<string, { def: string; carrier?: unknown }> } }).finalState.entities['e_cablecar#cabin-1'];
     assert.equal(rec.def, 'ride-cabin', 'drawn as a cabin (WorldRideCars)');
     assert.ok(rec.carrier, 'a ride: the page frames its rider with it');
   }
@@ -183,7 +184,7 @@ test('N14: in a still world (no part, only its pointer) the cabin and its rider 
   const s = 4, tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!;
   assert.ok(c, 'the quiet time makes its chunks');
   const f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT);
-  assert.deepEqual([f.entities['alpine-cable-car#cabin-1'].p[2], f.entities[E].p[2]].map((x) => +x.toFixed(3)), [s, s], 'cabin and rider 4 m on, not held at 1 m');
+  assert.deepEqual([f.entities['e_cablecar#cabin-1'].p[2], f.entities[E].p[2]].map((x) => +x.toFixed(3)), [s, s], 'cabin and rider 4 m on, not held at 1 m');
 });
 
 // #6812: a ring of three seats that move with their cabins (a ride at (40, 0, 0) m, its seats 13 m round a centre 14.5 m
@@ -192,7 +193,7 @@ test('N14: in a still world (no part, only its pointer) the cabin and its rider 
 const R = 13_000, H = 14_500, at3 = (a: number): [number, number] => [Math.round(R * Math.cos(a)), Math.round(H + R * Math.sin(a))];
 const rests = [-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6].map(at3);
 const ringRide = { id: 'w.8', kind: 'eden:round_ride@1', parent: 'w.0', slot: null, pos: [40_000_000, 0, 0] as [number, number, number], rot, at: null,
-  origin: 'round-ride', slots: rests.map(([x, y], i) => [i + 1, x, y, 0, 0, 1]), seats: { 1: new Uint8Array([11]), 2: new Uint8Array([12]), 3: new Uint8Array([13]) } };
+  origin: 'e_roundride', slots: rests.map(([x, y], i) => [i + 1, x, y, 0, 0, 1]), seats: { 1: new Uint8Array([11]), 2: new Uint8Array([12]), 3: new Uint8Array([13]) } };
 const turned: CourseAt = (f) => { const [x, y] = at3([-Math.PI / 2, Math.PI / 6, (5 * Math.PI) / 6][f[0] - 11] + (2 * Math.PI) / 3); return [BigInt(x * 1000), BigInt(y * 1000), 0n, 0n, 0n, 1_000_000n]; };
 
 test('#6812: a rider in a seat carried round its ring sits over its cabin floor wherever the seat is, never under the ground; the ring turns where the world has its seats', async () => {
@@ -206,7 +207,7 @@ test('#6812: a rider in a seat carried round its ring sits over its cabin floor 
   // The seat is higher than the seated pose reaches from that floor, so the rider sits on the seat's point with its feet
   // 0.3 m over the floor (seat top 1.2 m over its ground point)
   assert.deepEqual([seated.p[0], seated.p[1], seated.p[2], seated.state.seatHeight].map((x) => +(x as number).toFixed(3)), [40, 0.3, 0, 1.2], 'the rider on its seat over its cabin floor at the bottom, not 19.5 m under it');
-  const turn = b.seatTurn('round-ride', T0 + 1_000_000);
+  const turn = b.seatTurn('e_roundride', T0 + 1_000_000);
   assert.equal(turn?.axis, 'z');
   assert.ok(Math.abs(turn!.angle - (2 * Math.PI) / 3) < 1e-3, `the ring a third of a turn on (${turn?.angle})`);
   assert.equal(b.seatTurn('no-such-thing', T0), null);
@@ -217,14 +218,14 @@ test('#6812: a rider in a seat carried round its ring sits over its cabin floor 
 // sits on the world's slot point (a horse), not on the floor under it. A raft here, with a low seat and a high one.
 test('a body in a thing\'s slot names the thing; a high seat is sat on at its point, feet off the floor', () => {
   const raft = { id: 'w.5', kind: 'test:raft@1', parent: 'w.0', slot: null, pos: [4_000_000, 0, 2_000_000] as [number, number, number], rot, at: null,
-    origin: 'raft-id', slots: [[1, 0, 450, 0, 0, 1], [2, 1000, 1500, 0, 0, 1]], seats: undefined };
+    origin: 'e_raft', slots: [[1, 0, 450, 0, 0, 1], [2, 1000, 1500, 0, 0, 1]], seats: undefined };
   for (const [slot, seatTop, feet] of [[1, 0.45, 0], [2, 1.2, 0.3]] as const) {
     const b = new V2Bridge({ rulesVersion: 'test/1' });
     const sitter = { ...body, parent: 'w.5', slot };
     b.receive({ t: 'snapshot', s: { nodes: [world, raft, sitter], removed: [] } });
     for (let n = 0; n < 6; n++) b.receive(part(n));
     const c = b.view.takes.chunks[0], f = sampleTake(c.take as unknown as Take, 0.5).entities[E]!;
-    assert.equal(f.state.seatIn, 'raft-id', `slot ${slot}: in the raft`);
+    assert.equal(f.state.seatIn, 'e_raft', `slot ${slot}: in the raft`);
     assert.ok(Math.abs((f.state.seatHeight as number) - seatTop) < 1e-9, `slot ${slot}: seat ${f.state.seatHeight}`);
     // the drawn seat top (ground point + seat height) is the world's slot point
     assert.ok(Math.abs(f.p[1] - feet) < 1e-6 && Math.abs(f.p[1] + seatTop - (slot === 1 ? 0.45 : 1.5)) < 1e-6, `slot ${slot}: ground point ${f.p[1]}`);
@@ -281,6 +282,28 @@ test('#4932: a Soul in the saddle of a thing that is driven off stays seated, go
     }
   }
   assert.deepEqual([...drivenThings()], ['e_bicycle'], 'the layer draws it where the takes have it; a balloon it draws as before');
+});
+
+// the past has no layer to ask for a thing by its place: it names each as the layer does
+test('#4932: looking back, a creator\'s car and boat and the world\'s own bus go under the names the layer has them by, their riders with them', async () => {
+  const { coursesOver } = await import('./course-samples.ts'), { feedBundle } = await import('./history-feed.ts');
+  const goes: CourseAt = (f, t) => { const s = (Number(t) - T0) / 1e6; return [BigInt(f[0] * 10_000_000), 0n, BigInt(Math.round(s * 2e6)), 0n, 0n, 2_000_000n, ...(f[0] === 2 ? [] : [0n])]; };
+  const thing = (n: number, kind: string, more: { turns?: true; origin?: string } = {}) => ({ id: `w.${40 + n}`, kind, parent: 'w.0', slot: null, pos: [n * 10_000_000, 0, 0] as [number, number, number], rot, at: null, slots: [[1, 0, 800, 0, 0, 1]], course: new Uint8Array([n]), ...more });
+  const things = [thing(1, 'eden:open_car@1', { turns: true }), thing(2, 'eden:rowing_boat@1'), thing(3, 'eden:open_bus@1', { turns: true, origin: 'e_fb0fdddd' }), thing(4, 'x:cart@1', { turns: true, origin: 'yard-cart-1' })];
+  const nodes = [world, ...things, ...things.map((t, i) => ({ ...body, id: `b.${70 + i}`, soul: `soul-${i}`, parent: t.id, slot: 1 }))];
+  const past = new V2Bridge({ rulesVersion: 'test/1' }, undefined, TICKS), got = new Map<number, (typeof past.view.takes.chunks)[number]>();
+  const s = { seq: 1, at: T0, start: T0, length: 8_000_000, next: null, nodes, samples: [], timeline: { from: T0, transitions: [] }, courses: coursesOver(goes, nodes, [], T0, T0 + 8_000_000) };
+  const take = () => { for (const c of past.view.takes.chunks) got.set(c.fromTick, c); };
+  feedBundle(s as unknown as Seeked, past, undefined, take, true, 6 * TICKS * TICK_US);
+  for (let t = T0; t <= T0 + 8_000_000; t += 500_000) { past.receive({ t: 'pointer', p: { newest: null, newestTo: null, period: 0, anchorWorld: 0, anchorWallMs: 0, quietUntil: t } }); take(); }
+  const tick = T0 / TICK_US + Math.round(3 / DT), c = [...got.values()].find((x) => x.fromTick <= tick && tick < x.toTick)!, e = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
+  const names = [entityId('w.41'), entityId('w.42'), 'e_fb0fdddd', entityId('w.44')]; // as creator-kinds.ts and the first scene have them
+  for (const [i, t] of things.entries()) {
+    assert.deepEqual(e[names[i]]?.p.map((x) => +x.toFixed(2)), [(i + 1) * 10, 0, 6], t.kind);
+    const rider = e[entityWithLook(`v2_b_${70 + i}`, defaultLookOf(`b.${70 + i}`))];
+    assert.deepEqual([rider.p[0], rider.p[2]].map((x) => +x.toFixed(2)), [(i + 1) * 10, 6], `the rider of ${t.kind}`);
+  }
+  for (const i of [0, 2, 3]) assert.ok(drivenThings().has(names[i]), `the layer is told that ${things[i].kind} is driven`);
 });
 
 test('#4932: whoever sits in a thing that is driven faces as it stands, under way, parked, as they get up and after it, also when they stay seated for long or sit down in it again', async () => {
@@ -399,4 +422,24 @@ test('#4932: the hands of whoever sits where a thing is driven from are on what 
   assert.equal(goesOn.feet!.weight, 1);
   const bench = drawn('eden:piano_bench@1', 'music/piano_bench.json', 1)(0.8);
   assert.deepEqual([bench.hands, bench.feet], [undefined, null], 'a bench is driven by nobody');
+});
+
+// #10758: a boat floats where it is moored, on a course that stands; steered off, on one that goes, and neither says a heading.
+test('#10758: a rowed boat is drawn where the world has it, once it leaves its mooring, and who is in it sits; a balloon\'s rider stands', async () => {
+  const { coursePlaces } = await import('./course-samples.ts');
+  const start = T0 + 2_000_000, home = [16_000_000, -550_000, 166_000_000] as [number, number, number];
+  const goes: CourseAt = (_f, t) => [BigInt(home[0]), BigInt(home[1]), BigInt(home[2] + Math.max(0, Math.round((Number(t) - start) * 1.5))), 0n, 0n, 0n];
+  const boat = { id: 'w.5', kind: 'eden:rowing_boat@1', parent: 'w.0', slot: null, pos: home, rot, at: null, origin: 'e_boat', course: new Uint8Array([4]) };
+  const b = new V2Bridge({ rulesVersion: 'test/1' });
+  b.receive({ t: 'snapshot', s: { nodes: [world, said('eden:rowing_boat@1', 'vehicles/rowing_boat.json'), boat, { ...body, parent: 'w.5', slot: 1 }], removed: [] } } as never);
+  const play = (from: number, to: number) => { for (let n = from; n < to; n++) { const p = part(n).p; b.receive({ t: 'part', p: { ...p, courses: coursePlaces(goes, [boat], p.from, p.to) } }); } };
+  play(0, 4); assert.equal(drivenThings().has('e_boat'), false, 'moored: the layer draws it as it lies');
+  play(4, 12); assert.equal(drivenThings().has('e_boat'), true, 'rowed out: where the takes have it');
+  for (const [s, gone] of [[1, 0], [4, 3], [5, 4.5]] as const) {
+    const tick = T0 / TICK_US + Math.round(s / DT), c = b.view.takes.chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, f = sampleTake(c.take as unknown as Take, (tick - c.fromTick) * DT).entities;
+    assert.deepEqual(f.e_boat.p.map((x) => +x.toFixed(2)), [16, -.55, 166 + gone], `the boat at ${s} s`);
+    const who = f[E], high = (who.state as { seatHeight?: number }).seatHeight;
+    assert.equal(who.activity, 'sit', `seated at ${s} s`); assert.ok(high, 'on a seat');
+    assert.deepEqual([who.p[0], who.p[1] + high!, who.p[2]].map((x) => +x.toFixed(2)), [16, -.16, +(166.1 + gone).toFixed(2)], `at the oars at ${s} s`);
+  }
 });
