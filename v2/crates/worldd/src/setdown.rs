@@ -538,7 +538,19 @@ pub(crate) fn stood(
 /// waits for the same thread.
 const LOOKS_FOR: Duration = Duration::from_millis(500);
 
-/// [`check_while`], looking on for [`LOOKS_FOR`].
+/// [`LOOKS_FOR`]; in a debug build a test may set another, `$WORLDD_TEST_LOOKS_FOR_MS`, where it asks for the place found
+/// and not for the time (#9535): on a busy machine half a second is too short for some. A release build has no such code.
+fn looks_for() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Ok(ms) = std::env::var("WORLDD_TEST_LOOKS_FOR_MS")
+        && let Ok(ms) = ms.parse()
+    {
+        return Duration::from_millis(ms);
+    }
+    LOOKS_FOR
+}
+
+/// [`check_while`], looking on for [`looks_for`].
 // A limit on this thread's own work, in real time: read off the clock thread, and nothing of it is written.
 #[allow(clippy::disallowed_methods, clippy::too_many_arguments)]
 pub fn check(
@@ -552,8 +564,8 @@ pub fn check(
     classes: &BTreeMap<Id, Size>,
     souls: Vec<Who>,
 ) -> Result<Checked, Told> {
-    let began = Instant::now();
-    let mut on = || began.elapsed() < LOOKS_FOR;
+    let (began, most) = (Instant::now(), looks_for());
+    let mut on = || began.elapsed() < most;
     check_while(
         a, copy, said, town, rules, mint, bodies, classes, souls, &mut on,
     )

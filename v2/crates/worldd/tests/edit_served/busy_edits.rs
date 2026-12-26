@@ -539,10 +539,13 @@ fn i10418_ten_who_set_down_in_one_tick_share_one_map() {
 fn i10418_of_two_that_shut_a_soul_in_only_together_the_first_is_written() {
     // One metre wide and eight long.
     let hedges = [([0, 600], [4_000, 100]), ([0, -600], [4_000, 100])];
+    // The second looks past several places: as long as it needs, however busy the machine is (#9535).
+    let [clock, map, town] = HELD_AGAINST;
+    let env = [clock, map, town, ("WORLDD_TEST_LOOKS_FOR_MS", "60000")];
     for first in [0, 1] {
         let name = format!("i10418-shut-{first}");
         let text = yard_with(&hedges);
-        let (w, im, _, socket, served) = busy_on(&text, &name, 3, &HELD_AGAINST, None);
+        let (w, im, _, socket, served) = busy_on(&text, &name, 3, &env, None);
         let mut souls = [0, 1, 2].map(|k| Hand::new(&socket, &w, w.souls[k]));
         let inside = goes(&mut souls[2], &w, [0, 0]);
         assert_eq!(inside.kind, 1, "SETUP: in the passage: {inside:?}");
