@@ -131,6 +131,18 @@ async function empty() {
   await start(); await place(); for (const [tag, ctx] of [['empty', undefined], ['empty-phone', PHONE]]) { const v = await page(tag, 'hour=15:00', ctx); await v.shot('0-as-it-opens'); await sleep(15_000); await v.shot('1-after-15-s'); say(tag, plain(await v.p.evaluate(() => document.body.innerText.slice(0, 400)).catch(() => ''))); if (tag === 'empty') { await soul('Ada'); await sleep(12_000); await v.shot('2-somebody-joined'); } await v.end(); }
   await shut();
 }
+// a try, not what is online (made by `make.mjs <folder> night`): is "the camp" a place to drive to, and what do lamps and lit homes give at night
+async function night() {
+  await start(); for (const n of NAMES.slice(0, 3)) await soul(n); const names = async (w) => ((await seats.Cy.cli('find', w)).found ?? []).slice(0, 5).map((f) => `${f.kind} ${f.name}`);
+  facts.finds = { camp: await names('camp'), 'the camp': await names('the camp'), 'street lamp': await names('street lamp') }; say('finds', JSON.stringify(facts.finds));
+  const trip = (async () => { const car = (await seats.Ada.cli('find', 'car')).found?.find((f) => /open.car/.test(`${f.kind} ${f.name}`))?.id, a = await act('Ada', 'act', `ride:${car}`, '--wait'); step('gets into the car', a.ok === true, { answer: did(a) });
+    const o = await drive('Ada', '-300,165'); step('drives out on the road', o.ok, { ...o, at: await where('Ada') }); const h = await drive('Ada', 'the camp'); step('drives to "the camp"', h.ok, { ...h, at: await where('Ada') }); await act('Ada', 'act', 'rise', '--wait');
+    const w = await act('Bo', 'act', 'walk:the camp', '--wait'); step('walks to "the camp"', w.ok === true, { answer: did(w), at: await where('Bo') }); })().catch((e) => step('the drive', false, { why: plain(e.stack ?? e) }));
+  await place(); const seen = [...VIEWS, ['cafe', [-1562, 1.8, 916], [-1545, 2.2, 938]], ['camp-low', [30, 2.2, 30], [-20, 1.2, -16]]];
+  for (const [tag, hour, which] of [['lit', '22:30', /^camp$|camp-low|town-street|the-inn|town-above|drive-in|cafe/], ['lit-day', '15:00', /town-street|cafe|camp-low/], ['lit-evening', '18:30', /town-street|cafe/]]) { if (!browser) break;
+    const v = await page(tag, `hour=${hour}`); await free(v.p); for (const [n, eye, at, far] of seen.filter(([n]) => which.test(n))) { if (!browser) break; await go(v.p, eye, at, far); await settle(v.p, 12_000, 2000); await go(v.p, eye, at, far); await sleep(500); await v.shot(n); const i = await info(v.p).catch(() => null); (facts.views ??= []).push([tag, n, i]); } await v.end(); }
+  await shut(); await Promise.race([trip, sleep(300_000)]); step('memory', true, facts.memory[stage]);
+}
 async function pictures() {
   await start(); for (const n of NAMES.slice(0, 3)) await soul(n); step('three Souls are in it', true);
   await place();
@@ -174,5 +186,5 @@ async function stay() {
 
 let code = 0; const down = async () => { going = false; clearInterval(sampler); await shut(); for (const s of Object.values(seats)) await s.stop().catch(() => {}); const g = group; await world?.stop().catch((e) => say('stop', plain(e))); try { if (world) spawnSync('cp', ['-R', join(world.world.dir, 'logs'), join(out, 'world-logs')]); } catch { /* none */ } if (g && existsSync(`/sys/fs/cgroup${g}`)) spawnSync('systemctl', ['--user', 'stop', g.split('/').pop()]); spawnSync('rm', ['-rf', scratch]); };
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
-try { await ({ pictures, again, stay, ride, empty })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
+try { await ({ pictures, again, stay, ride, empty, night })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
 process.exit(code || Number(facts.steps.some((s) => !s.ok)));
