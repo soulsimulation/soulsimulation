@@ -49,6 +49,15 @@ test('they turn their back to it: after 3 s it goes to the view that has a face,
   const d = film({ way: () => false, quiet: true }); d.play(1, from(0), 'cut', { faces: faces(0) }); const cuts: number[] = []; for (let i = 0; i < 240; i++) { const to = Math.floor(i / 16) % 2 ? 180 : 0; for (const r of d.play(.25, from(to), i % 16 ? null : 'cut', { faces: faces(to) })) if (r.cut) cuts.push(r.t); }
   assert.ok(cuts.length >= 2, `${cuts}`); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= HOLD.turns, `${cuts}`);
 });
+test('they walk through between where the camera comes from and where it goes, during the slow move: it goes on round them the way it began, with no leap', () => {
+  for (const side of [1, -1]) { const f = film(); f.play(15, from(0), 'cut'); f.play(.6, from(100 * side), 'cut'); assert.ok(f.last().position[0] < 5 || f.play(.3, from(100 * side)).length > 0); let x = 0;
+    for (let i = 0; i < 160; i++) { x = Math.min(1, x + .05 / 3); f.play(.05, from(100 * side), null, { at: [3.4 * x, 1, 4 * x * side], walks: true }); }
+    assert.ok(f.seen.slice(1).every((r) => !r.cut)); assert.ok(jump(f.seen) < .5, `${jump(f.seen)} m`); assert.deepEqual(f.last(), from(100 * side)); }
+});
+test('they walk through the very place the slow move goes to: the camera stands, and cuts once they are off; no leap without a cut', () => {
+  const f = film(); f.play(15, from(0), 'cut'); f.play(1, from(100), 'cut'); const to = from(100).position; let x = 0; for (let i = 0; i < 80; i++) { x += .05 / 3; f.play(.05, from(100), null, { at: [to[0]! * x + .04, 1, to[2]! * x], walks: true }); }
+  assert.ok(f.seen.filter((r) => r.cut).length <= 1); assert.ok(jump(f.seen) < .3, `${jump(f.seen)} m`);
+});
 test('hidden during the slow move, or measured as empty: the move is left within its second', () => {
   const f = film(); f.play(8, from(0), 'cut'); f.play(8, from(60), 'cut'); assert.ok(f.seen.at(-1)!.own); const hid = f.play(3, from(60), null, { sees: () => false }), at = hid.findIndex((r) => r.cut); assert.ok(at >= 0 && at <= 21, `${at}`);
   const g = film(); g.play(8, from(0), 'cut'); g.play(8, from(60), 'cut'); g.h.lose(); assert.equal(g.play(.1, from(60))[0]!.cut, true);
