@@ -283,6 +283,19 @@ test('a still scene that comes to life while it is on screen is stayed with; who
   }
 });
 
+test('no scene is left as it comes to life: somebody speaks again just when its time is up, or has just begun to work', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [160, 0] }, two = [...talk(['ann', 'bob'], [...every(5, 0, 44)]), activity(['cid', 'dee'], -100, 300)]; let n = 0;
+  for (let seed = 1; seed <= 40; seed++) for (const again of [55, 57, 58.5]) {
+    const on = watch({ souls: { ...souls, dee: [81, 0] }, facts: [...two, ...talk(['ann', 'bob'], [again, again + 4, again + 8])] }, 'newsroom', seed, 80);
+    if (on[0].who === 'ann+bob' && on[1].at > again + .5) { n++; assert.ok(on[1].at >= again + 6, `${seed}, again at ${again}: ${list(on)}`); }
+  }
+  assert.ok(n >= 10, `${n} cases`);
+  for (let seed = 1; seed <= 20; seed++) for (const from of [7.6, 9.6, 11.6]) {
+    const on = watch({ souls: { ann: souls.ann, cid: souls.cid }, facts: [works('ann', from, 60, 'easel')], views: 2 }, 'newsroom', seed, 40);
+    if (on[0].who === 'ann' && on[1]?.at !== undefined) assert.ok(on[1].at < from + .5, `${seed}, begins at ${from}: ${list(on)}`);
+  }
+});
+
 test('nobody does anything: everybody has a turn before anybody has a second one within a minute, no picture comes twice in a row, a sleeper only where all sleep and never one afloat', () => {
   const souls: Town['souls'] = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`s${i}`, [i * 60, 0] as const]));
   for (let seed = 1; seed <= 10; seed++) {
