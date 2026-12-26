@@ -2419,6 +2419,80 @@ fn stand_on(
     out
 }
 
+/// What came of an edit put on a town by [`judged_and_put_on`].
+struct Judged {
+    /// What differs from a ground built whole.
+    wrong: Vec<String>,
+    /// Whether every body size's ground was cut alone.
+    local: bool,
+    /// How many bodies the edit is refused for.
+    refused: usize,
+    said: String,
+}
+
+/// The edit `p` checked on `t`'s kept ground and put on it. The guard judges bodies all over and by `at` as one on the
+/// ground built whole does, in every size of `classes` and the standard one, and the commit lets those stand on who
+/// stand the same on that ground ([`stand_on`]); then the town equals one built whole from the same tree.
+fn judged_and_put_on(
+    t: &mut Town,
+    p: &Part,
+    at: &[Vec3],
+    classes: &[Size],
+    routes: usize,
+) -> Judged {
+    use crate::edit::safety::{Known, guard_for, guard_kept_classes};
+    let who = standing_about(t, at);
+    let header = t.doors.header.clone();
+    let t0 = Instant::now();
+    let (standard, mut kept, r) =
+        guard_kept_classes(&t.tree, &header, p, &Known::of(t), classes.iter().copied())
+            .expect("the guard");
+    let ms = t0.elapsed().as_secs_f64() * 1e3;
+    let cut = format!("{} squares, {} buildings", r.squares(), r.buildings());
+    kept.insert(Size::Standard, standard);
+    let (mut wrong, mut unsafe_) = (Vec::new(), 0);
+    // What the guard finds somebody unsafe on: the edit is refused, so nobody there is placed again.
+    let mut refused = BTreeSet::new();
+    for (&size, guard) in &kept {
+        let whole = guard_for(&t.tree, &header, Some(t.ground), p, size);
+        let v = guard.judge(&who);
+        unsafe_ += v.len();
+        refused.extend(v.iter().map(|u| u.node));
+        if v != whole.expect("the whole guard").judge(&who) {
+            wrong.push(format!("{size:?}: judged otherwise"));
+        }
+    }
+    let why = r.why;
+    let local = !r.whole() && r.whole_classes().is_empty();
+    let stand = stand_on(t, &r, &who);
+    t.install(r, p).expect("the ground is installed");
+    let mut anew = whole_of(t);
+    for (b, stays) in &stand {
+        let on = b.pose.frame.node;
+        if !t.surfaces.contains_key(&on) && refused.contains(&on) {
+            continue;
+        }
+        if *stays != anew.relocate(b).is_ok_and(|now| now.pose == b.pose) {
+            let (at, tall) = (b.pose.position, b.height_mm);
+            wrong.push(format!("{tall} mm at {at:?} stays {stays}"));
+        }
+    }
+    let d = differences(t, &mut anew, routes);
+    let said = format!(
+        "{ms:.0} ms, {cut}, whole: {why:?}, {unsafe_} of {} unsafe, {} of {} can't stand on",
+        who.len() * kept.len(),
+        stand.iter().filter(|(_, stays)| !stays).count(),
+        stand.len(),
+    );
+    wrong.extend(d);
+    Judged {
+        wrong,
+        local,
+        refused: unsafe_,
+        said,
+    }
+}
+
 /// #10130: many things of the world `text` in one edit, of every sort that stands on its open ground (buildings, roads,
 /// fences, small things), all over it or about one place: taken away, then brought back, `rounds` times with `sizes`
 /// things in turn. Before each the edit's guard, on the ground it kept, judges who stands about them as one on the
@@ -2430,7 +2504,6 @@ fn groups_away_and_back(
     (rounds, seed): (usize, u64),
     sizes: &[usize],
 ) -> Vec<String> {
-    use crate::edit::safety::{Known, guard_for, guard_kept_classes};
     let mut wrong = Vec::new();
     let mut t = town_of(text);
     let classes = [Size::Small, Size::Medium, Size::Large, Size::Giant];
@@ -2483,65 +2556,257 @@ fn groups_away_and_back(
         let gone = together(&t, pick.iter().map(gone));
         for (what, p) in [("taken away", Some(gone)), ("brought back", None)] {
             let p = p.unwrap_or_else(|| part(&t, again.clone()));
-            let who = standing_about(&t, &at[..at.len().min(40)]);
-            let header = t.doors.header.clone();
-            let t0 = Instant::now();
-            let (standard, mut kept, r) =
-                guard_kept_classes(&t.tree, &header, &p, &Known::of(&t), classes)
-                    .expect("the guard");
-            let ms = t0.elapsed().as_secs_f64() * 1e3;
-            let cut = format!("{} squares, {} buildings", r.squares(), r.buildings());
-            kept.insert(Size::Standard, standard);
-            let mut unsafe_ = 0;
-            // What the guard finds somebody unsafe on: the edit is refused, so nobody there is placed again.
-            let mut refused = BTreeSet::new();
-            for (&size, guard) in &kept {
-                let whole = guard_for(&t.tree, &header, Some(t.ground), &p, size);
-                let v = guard.judge(&who);
-                unsafe_ += v.len();
-                refused.extend(v.iter().map(|u| u.node));
-                if v != whole.expect("the whole guard").judge(&who) {
-                    wrong.push(format!(
-                        "{world} {round} {what}: {size:?}: judged otherwise"
-                    ));
-                }
-            }
-            let why = r.why;
-            local += usize::from(!r.whole() && r.whole_classes().is_empty());
-            let stand = stand_on(&t, &r, &who);
-            t.install(r, &p).expect("the ground is installed");
-            let mut anew = whole_of(&t);
-            for (b, stays) in &stand {
-                let on = b.pose.frame.node;
-                if !t.surfaces.contains_key(&on) && refused.contains(&on) {
-                    continue;
-                }
-                if *stays != anew.relocate(b).is_ok_and(|now| now.pose == b.pose) {
-                    let (at, tall) = (b.pose.position, b.height_mm);
-                    wrong.push(format!(
-                        "{world} {round} {what}: {tall} mm at {at:?} stays {stays}"
-                    ));
-                }
-            }
-            let d = differences(&mut t, &mut anew, 60);
+            let j = judged_and_put_on(&mut t, &p, &at[..at.len().min(40)], &classes, 60);
+            local += usize::from(j.local);
             println!(
-                "{world} {round}: {many} {} {what} in {ms:.0} ms, {cut}, whole: {why:?}, {unsafe_} of {} unsafe, {} of {} can't stand on, {} differences",
+                "{world} {round}: {many} {} {what} in {}, {} differences",
                 if spread {
                     "all over"
                 } else {
                     "about one place"
                 },
-                who.len() * kept.len(),
-                stand.iter().filter(|(_, stays)| !stays).count(),
-                stand.len(),
-                d.len()
+                j.said,
+                j.wrong.len()
             );
             let said = |d: String| format!("{world} {round} {what}: {d:.300}");
-            wrong.extend(d.into_iter().take(3).map(said));
+            wrong.extend(j.wrong.into_iter().take(3).map(said));
         }
     }
     assert!(local > 0, "{world}: some are cut locally");
     wrong
+}
+
+/// One thing of [`random_edits_of_many_things`]: where it stands, how it is turned (millidegrees), and its shape.
+#[derive(Clone, Debug)]
+struct Stands {
+    at: Vec3,
+    yaw: i64,
+    shape: Shape,
+}
+
+#[derive(Clone, Debug)]
+enum Shape {
+    /// Its boxes, each `[cx, cz, hx, hz, yaw, y0, y1]` (mm).
+    Boxes(Vec<[i64; 7]>),
+    /// A floor of these half sides at this height (mm), with a room on it or without.
+    Floor((i64, i64), i64, bool),
+}
+
+/// #10130: random edits in a row, each of up to a dozen things at once: small things, walls, gates, roofs hung low and
+/// high, and floors that join a neighbour's, set down anywhere, beside another of them or beside what the world has
+/// there, moved, turned and taken away, and some of the edits taken back. Each is judged and put on as on a ground
+/// built whole ([`judged_and_put_on`]). `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
+fn random_edits_of_many_things(seed: u64) {
+    const THINGS: usize = 24;
+    let number = |name: &str, or: u64| {
+        let v = std::env::var(name).ok();
+        v.map_or(or, |v| v.parse().expect("a number"))
+    };
+    let edits = number("RANDOM_EDITS", 14);
+    let mut seed = number("RANDOM_SEED", seed);
+    let mut draw = move |n: i64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as i64).rem_euclid(n)
+    };
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
+    let mut t = town_of(&text);
+    let classes = [Size::Small, Size::Medium, Size::Large, Size::Giant];
+    t.prepare_classes(classes).unwrap();
+    let row0 = clear_row(&t);
+    let p = building(&t, row0);
+    apply(&mut t, &p);
+    // What an edit is cut alone beside: the world's own things off its ground's edge, and the building.
+    let gh = t.tree.handle(t.ground).unwrap();
+    let mut beside: Vec<Vec3> = Vec::new();
+    for &c in t.tree.children(gh).unwrap() {
+        let n = t.tree.node(c).unwrap();
+        let Some(at) = n.place().map(|p| p.position) else {
+            continue;
+        };
+        if !rebuilt(&t, &boxes_at(&t, 900, &[(at, 100, 100)])).0.whole() {
+            beside.push(at);
+        }
+    }
+    assert!(beside.len() > 3, "things to stand beside: {}", beside.len());
+    let floor_kind = building_kinds(&t).0;
+    let mut there: Vec<Option<Stands>> = vec![None; THINGS];
+    let node = |t: &Town, k: usize| new_id(t, 2_000 + 10 * k as u64);
+    let pose = |t: &Town, s: &Stands| Pose {
+        orientation: Quat::from_yaw_mdeg(s.yaw).unwrap(),
+        ..on_ground(t, s.at)
+    };
+    let place = |t: &Town, k: usize, s: &Stands| -> Part {
+        let id = 2_000 + 10 * k as u64;
+        let mut p = match &s.shape {
+            Shape::Boxes(boxes) => {
+                let solids = boxes.iter().map(|b| {
+                    let [cx, cz, hx, hz, yaw, y0, y1] = *b;
+                    row(&[cx, cz, hx, hz, yaw, y0, y1, 1, 0])
+                });
+                let make = Change::Create {
+                    node: node(t, k),
+                    kind: box_kind(t),
+                    pose: pose(t, s),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(F_SOLIDS, Value::Array(solids.collect()))]),
+                };
+                part(t, vec![make])
+            }
+            Shape::Floor(half, y, true) => low_platform(t, s.at, *half, *y, id),
+            Shape::Floor(half, y, false) => platform(t, &floor_kind, s.at, *half, *y, id),
+        };
+        if let Changes::Changes(made) = &mut p.effects[0].body
+            && let Change::Create { pose: at, .. } = &mut made[0].change
+        {
+            *at = pose(t, s);
+        }
+        p
+    };
+    // From how the thing `k` stands to how it is to stand: placed, taken away, or moved and turned.
+    let step = |t: &Town, k: usize, from: &Option<Stands>, to: &Option<Stands>| -> Option<Part> {
+        let id = node(t, k);
+        match (from, to) {
+            (None, None) => None,
+            (None, Some(s)) => Some(place(t, k, s)),
+            (Some(_), None) => Some(part_on(t, id, vec![Change::Remove { node: id }])),
+            (Some(_), Some(s)) => {
+                let from = Frame {
+                    node: t.ground,
+                    slot: None,
+                };
+                let pose = pose(t, s);
+                let node = id;
+                Some(part_on(t, id, vec![Change::Reparent { node, from, pose }]))
+            }
+        }
+    };
+    let (mut local, mut whole, mut refused) = (0, 0, 0);
+    for n in 0..edits {
+        let many = 1 + draw(12) as usize;
+        let one_place = beside[draw(beside.len() as i64) as usize];
+        let together_here = draw(3) == 0;
+        let was = there.clone();
+        let mut touched = BTreeSet::new();
+        while touched.len() < many {
+            touched.insert(draw(THINGS as i64) as usize);
+        }
+        for &k in &touched {
+            // Beside what the world has there, beside another of them, or anywhere in the clear row.
+            let other = there[draw(THINGS as i64) as usize].as_ref().map(|s| s.at);
+            let about = match draw(3) {
+                _ if together_here => one_place,
+                0 => beside[draw(beside.len() as i64) as usize],
+                1 => other.unwrap_or(one_place),
+                _ => Vec3::new(
+                    row0.0 * M + draw(250) * 100_000,
+                    0,
+                    row0.1 * M + draw(90) * 100_000,
+                ),
+            };
+            let at = Vec3::new(
+                about.x + (draw(61) - 30) * 100_000,
+                0,
+                about.z + (draw(61) - 30) * 100_000,
+            );
+            let yaw = [0, 0, 90_000, draw(360) * 1_000][draw(4) as usize];
+            let standing = there[k].take();
+            there[k] = match standing {
+                Some(_) if draw(5) < 2 => None,
+                Some(s) => Some(Stands { at, yaw, ..s }),
+                None => Some(Stands {
+                    at,
+                    yaw,
+                    shape: shape(&mut draw),
+                }),
+            };
+        }
+        let back = draw(3) == 0;
+        for undo in [false, true] {
+            if undo && !back {
+                continue;
+            }
+            let (from, to) = if undo { (&there, &was) } else { (&was, &there) };
+            let parts: Vec<Part> = touched
+                .iter()
+                .filter_map(|&k| step(&t, k, &from[k], &to[k]))
+                .collect();
+            if parts.is_empty() {
+                continue;
+            }
+            let at: Vec<Vec3> = (touched.iter())
+                .flat_map(|&k| [&from[k], &to[k]])
+                .flatten()
+                .map(|s| s.at)
+                .collect();
+            let p = together(&t, parts);
+            let j = judged_and_put_on(&mut t, &p, &at, &classes, 40);
+            println!(
+                "edit {n} of {} things, undone {undo}: {}",
+                touched.len(),
+                j.said
+            );
+            assert!(
+                j.wrong.is_empty(),
+                "edit {n} of {touched:?} (undone {undo}) is as on the whole: {:#?}; from {from:?} to {to:?}",
+                j.wrong
+            );
+            refused += j.refused;
+            match j.local {
+                true => local += 1,
+                false => whole += 1,
+            }
+        }
+        if back {
+            there = was;
+        }
+    }
+    println!("{local} edits cut alone, {whole} built whole, {refused} bodies in the way");
+    assert!(local > whole, "most are cut alone: {local} and {whole}");
+    assert!(refused > 0, "some bodies are in the way");
+}
+
+/// A shape of [`random_edits_of_many_things`].
+fn shape(draw: &mut dyn FnMut(i64) -> i64) -> Shape {
+    let (a, b) = (100 + draw(5) * 100, 100 + draw(5) * 100);
+    match draw(7) {
+        0 | 1 => Shape::Boxes(vec![[0, 0, a, b, 0, 0, 150 + draw(12) * 100]]),
+        2 => Shape::Boxes(vec![[0, 0, 500 + draw(12) * 100, 100, 0, 0, 2_500]]),
+        // A gate: two posts and what lies over them.
+        3 => {
+            let (half, over) = (500 + draw(6) * 100, 1_700 + draw(8) * 100);
+            let post = |x: i64| [x, 0, 100, 100, 0, 0, over];
+            Shape::Boxes(vec![
+                post(-half - 100),
+                post(half + 100),
+                [0, 0, half + 200, 150, 0, over, over + 200],
+            ])
+        }
+        // A roof, over some heads or over all, on a post by its edge.
+        4 => {
+            let (half, under) = (800 + draw(20) * 100, 1_500 + draw(40) * 100);
+            Shape::Boxes(vec![
+                [half - 100, 0, 100, 100, 0, 0, under],
+                [0, 0, half, half, 0, under, under + 200],
+            ])
+        }
+        _ => {
+            let half = (1_000 + draw(16) * 100, 1_000 + draw(16) * 100);
+            Shape::Floor(half, 100 + draw(8) * 50, draw(2) == 0)
+        }
+    }
+}
+
+#[test]
+fn random_edits_of_many_things_at_once_are_judged_and_put_on_as_on_a_whole_build() {
+    random_edits_of_many_things(0x10_130);
+}
+
+#[test]
+fn other_random_edits_of_many_things_at_once_are_judged_and_put_on_as_on_a_whole_build() {
+    random_edits_of_many_things(0x10_789);
 }
 
 #[test]
