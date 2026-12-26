@@ -22,6 +22,25 @@ export function uploadOf(url, page) {
   const at = `${w.pathname.replace(/\/+$/, '')}/v2/uploads/`;
   return u.origin === w.origin && !u.search && u.pathname.startsWith(at) && /^1220[0-9a-f]{64}$/.test(u.pathname.slice(at.length)) ? u.pathname.slice(at.length) : null;
 }
+/** Whether an answer says "not there yet" of a piece of a world's live stream (`…/g/<generation>/<number>`), which a page asks
+ *  for by its number just before it is due and then again (apps/web/src/v2-engine/source/part-ask.ts). The answer itself says so,
+ *  never the address: it carries the stream's pointer (v2/tools/origin/origin.mjs, #9657), and the piece is the next one after
+ *  what that names, or the one after (a piece is written just before its pointer): in its generation, or past the end of the one
+ *  before. A piece the pointer names, one further on (the stream went back) or an answer that carries none is missing. */
+export function notYet({ url, status, headers }) {
+  const [, generation, number] = /\/g\/([0-9a-f]{64})\/(\d+)$/.exec(url) ?? [], told = headers?.['x-souls-pointer'];
+  if (status !== 404 || !generation || !told) return false;
+  let p; try { p = decodeCbor(Buffer.from(told, 'base64')); } catch { return false; }
+  const is = (v) => v instanceof Uint8Array && Buffer.from(v).toString('hex') === generation;
+  if (!(p instanceof Map)) return false;
+  const next = is(p.get(8)) ? (p.get(1) ?? -1) + 1 : is(p.get(10)) ? p.get(9)?.[1] : NaN;
+  return Number(number) >= next && Number(number) <= next + 1;
+}
+/** An answer of 400 or more as a visit keeps it, its address whole but for a long question; null for any other. */
+export function badAnswer({ url, status, headers }, page) {
+  if (status < 400) return null;
+  return { say: `${status} ${url.replace(/\?.*$/s, (q) => q.slice(0, 40))}`, status, file: uploadOf(url, page), early: notYet({ url, status, headers }) };
+}
 /** In the page, before its own scripts: keeps what the world's reader last said of each node, for `namesOf`. While a page
  *  opens, its early reader holds what its worker posts unread, for reading a whole world takes a phone hundreds of ms
  *  (apps/web/src/v2-engine/early-stream.ts): so does this, with every worker's, until the page has read
@@ -87,6 +106,7 @@ export function sortErrors(met, names) {
   return { errors: [...new Set(errors)].slice(0, 15), retired: [...gone] };
 }
 import { isMain } from '../../../lib/is-main.mjs';
+import { decodeCbor } from '../../../ops/stream-pointer.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; import { loadavg } from 'node:os';
 import { chromium as playwrightChromium, launchOptions, lease } from './browser.mjs';
 const eye = (p) => p.evaluate(() => { const c = globalThis.__soulsCamera, g = globalThis.__soulsCameraGround; if (!c?.p || !c.pivot) return null;
@@ -115,8 +135,8 @@ try {
       const ctx = await b.newContext(process.env.PHONE ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: dpr, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 }, deviceScaleFactor: dpr }); const p = await ctx.newPage(); await p.addInitScript(keepNodes);
       const met = [], own = (u) => uploadOf(u, url); p.on('pageerror', (e) => met.push({ say: 'pageerror ' + String(e).slice(0, 200) }));
       p.on('console', (m) => { if (m.type() === 'error') met.push({ say: 'console ' + m.text().slice(0, 160), console: m.text(), file: own(m.location().url) }); });
-      p.on('response', (r) => { if (r.status() >= 400) met.push({ say: r.status() + ' ' + r.url().slice(0, 200), status: r.status(), file: own(r.url()) }); });
-      const entry = { slug, dpr, picks: [], sockets: [], resync: 0, snap: [] }; log.push(entry);
+      const entry = { slug, dpr, picks: [], sockets: [], resync: 0, snap: [], early: 0 }; log.push(entry);
+      p.on('response', (r) => { const bad = badAnswer({ url: r.url(), status: r.status(), headers: r.headers() }, url); if (bad?.early) entry.early++; else if (bad) met.push(bad); });
       p.on('websocket', (ws) => { entry.sockets.push(ws.url().slice(0, 120)); ws.on('framereceived', (f) => { if (typeof f.payload === 'string' && /resync/.test(f.payload.slice(0, 400))) entry.resync++; }); });
       p.on('response', async (r) => { if (/mesh\.glb|clips-[a-z-]*\.glb|animated-[0-9]+\.glb/.test(r.url())) entry.snap.push(r.status() + ' ' + r.url().split('/').pop().slice(0, 40)); if (r.url().includes('/v1/world/snapshot')) entry.snap.push(r.status() + ' ' + r.url().split('/v1/world/')[1].slice(0, 40) + ' ' + (r.headers()['cache-control'] ?? '') + ' ' + (r.headers()['content-encoding'] ?? '')); });
       const frames = []; const sz = (x) => typeof x === 'string' ? Buffer.byteLength(x) : x.length;

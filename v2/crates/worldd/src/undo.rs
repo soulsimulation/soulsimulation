@@ -1,7 +1,8 @@
 //! A creator's undo and redo, served (Engine v2 G4 on the wire, #3694). The engine's history (`sim::edit::undo`) is
 //! kept on the clock thread, which records each committed edit's before-values and, asked for an undo or a redo,
 //! previews the inverse effects it would write (G1's gate and what changed since, lookups only). The edit checker's
-//! thread then does here what it does for an edit: it confirms the asker is the world's creator, judges the would-be
+//! thread then does here what it does for an edit: it confirms the asker is the world's creator or an operator of its
+//! site (each undoes its own edits, and the other's by name), judges the would-be
 //! part by G2's safety rule on its town (BUILDSAFE: an undo that would bury a Soul, cut it off or change what it uses
 //! is refused by name, never repaired), and prepares the walkers' maps from the same part, and the places of what it
 //! brings back, takes away or moves (#10360). What would stand through another thing is put beside it first, or stays
@@ -79,12 +80,9 @@ fn part_from(header: &Header, first: u64, mut effects: Vec<Effect>) -> Result<Pa
     Part::read(&bytes).map_err(|r| refused(r.name, r.detail))
 }
 
-/// The first unsafe body, as an edit's refusal names it.
+/// The first unsafe body, in the words of an edit's refusal: who, where, and what to do.
 pub fn verdict(v: &[Unsafe]) -> Result<(), Refused> {
-    match v.first() {
-        Some(u) => Err(refused(u.name, format!("{:?} at {:?}", u.soul, u.node))),
-        None => Ok(()),
-    }
+    v.first().map_or(Ok(()), |u| Err(u.refused()))
 }
 
 /// Whether `a` writes what `b` does: the same changes by the same nodes to the same audiences, in order (their

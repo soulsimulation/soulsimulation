@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { drawOrder } from './draw-order.ts';
 import type { InstanceOrder } from './InstanceOrder.ts';
+import { comesNew, handOn, takesPlace, unseen } from './rendering/newly-come.ts';
 import { isShadowProxyMaterial, markShadowProxy } from './gen-mesh/shadow-proxy.ts';
 
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string; name: string };
@@ -48,9 +49,11 @@ export class EntityInstancer {
     const box = new THREE.Box3().setFromObject(proto), radius = box.isEmpty() ? 1 : box.getBoundingSphere(new THREE.Sphere()).radius + box.getBoundingSphere(new THREE.Sphere()).center.length();
     const pool: Pool = { key, def, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true, orders: null };
     this.pools.set(key, pool);
-    this.grow(pool, 8);
+    this.grow(pool, 8); if (unseen(proto)) pool.meshes.forEach(comesNew);
   }
   has(key: string) { return this.pools.has(key); }
+  /** Something of `key` takes the place of one that was seen (rendering/newly-come.ts). */
+  takesPlace(key: string) { this.pools.get(key)?.meshes.forEach(takesPlace); }
   /** How far from its place an instance of `key` reaches, at scale 1. */
   radius(key: string) { return this.pools.get(key)?.radius ?? 0; }
 
@@ -137,7 +140,7 @@ export class EntityInstancer {
       m.frustumCulled = false;  // instances spread across the world; per-instance culling is not worth it at this scale
       if (isShadowProxyMaterial(part.material)) markShadowProxy(m);   // a prototype's shadow proxy: drawn only in the shadow pass
       for (let i = 0; i < capacity; i++) m.setMatrixAt(i, ZERO);
-      if (old[k]) { for (let i = 0; i < pool.capacity; i++) { old[k].getMatrixAt(i, tmp); m.setMatrixAt(i, tmp); } this.group.remove(old[k]); old[k].dispose(); }
+      if (old[k]) { for (let i = 0; i < pool.capacity; i++) { old[k].getMatrixAt(i, tmp); m.setMatrixAt(i, tmp); } handOn(old[k], m); this.group.remove(old[k]); old[k].dispose(); }
       pool.dirty = true;
       m.count = pool.count;
       this.group.add(m);
