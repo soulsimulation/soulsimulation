@@ -247,7 +247,7 @@ impl Engine {
             || shift != 0
             || h.at.0.y < h.to.0.y
         {
-            return Err(missing_position());
+            { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP 1 at {now}"); } return Err(missing_position()); }
         }
         let a = carry.activity;
         let slot = live
@@ -265,7 +265,7 @@ impl Engine {
         let start = world(h.at).ok_or_else(missing_position)?;
         let rest = (h.rest.1, h.rest.2);
         if world(h.to) != Some(rest) {
-            return Err(missing_position());
+            { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP 2 at {now}"); } return Err(missing_position()); }
         }
         // The only changing coordinate is height. Every intermediate
         // contact is between the two endpoints at the very same x,z.
@@ -281,7 +281,7 @@ impl Engine {
                 m.len() == holds.holds.len() && m.iter().all(|b| holds.of(b.body).is_some())
             })
         {
-            return Err(missing_grip());
+            { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP 3 at {now}"); } return Err(missing_grip()); }
         }
         for (_, mut hand) in contacts {
             let id = hand.body;
@@ -292,7 +292,7 @@ impl Engine {
                     v.load == carry.board && v.activity == a && v.hands == held.needs()
                 })
             {
-                return Err(missing_grip());
+                { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP 4 at {now}"); } return Err(missing_grip()); }
             }
             hand.feet = stands_on(live, c, carry.ground, id)?;
             hand.more = reach_more(c, id);
@@ -302,11 +302,11 @@ impl Engine {
                 [held.middle(); 2]
             };
             hand.hands = Some(hand.hands.unwrap_or([hand.grip; 2]));
-            check_reach(&[hand], h.at)?;
-            check_reach(&[hand], h.to)?;
+            if let Err(r) = check_reach(&[hand], h.at) { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP reach h.at {}: feet {:?} grip {:?} hands {:?} more {} at {:?}", r.detail, hand.feet, hand.grip, hand.hands, hand.more, h.at); } return Err(r); }
+            if let Err(r) = check_reach(&[hand], h.to) { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP reach h.to {}: feet {:?} grip {:?} hands {:?} more {} at {:?}", r.detail, hand.feet, hand.grip, hand.hands, hand.more, h.to); } return Err(r); }
             hand.hands = Some(actual);
-            check_reach(&[hand], start)?;
-            check_reach(&[hand], rest)?;
+            if let Err(r) = check_reach(&[hand], start) { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP reach start {}: feet {:?} grip {:?} hands {:?} more {} at {:?}", r.detail, hand.feet, hand.grip, hand.hands, hand.more, start); } return Err(r); }
+            if let Err(r) = check_reach(&[hand], rest) { if now % 5_000_000 < 50_000 { eprintln!("worldd: PICKUP reach rest {}: feet {:?} grip {:?} hands {:?} more {} at {:?}", r.detail, hand.feet, hand.grip, hand.hands, hand.more, rest); } return Err(r); }
         }
         let mut blocked = self.physical_blockers(live, carry, c, now, shift)?;
         if !blocked.is_empty()

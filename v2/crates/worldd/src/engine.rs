@@ -8237,7 +8237,12 @@ impl Engine {
         let in_way = if why == LIFT_RETURN {
             match self.reverse_lift(tree, c, &carry, by.0) {
                 Ok(v) => v,
-                Err(r) => return self.keep_lift(tree, carry, r.name, by),
+                Err(r) => {
+                    if by.0 % 5_000_000 < 50_000 {
+                        eprintln!("worldd: LIFTBACK at {}: {} {} back {} lifting {} hoist {:?}", by.0, r.name, r.detail, carry.back, carry.lifting(), carry.hoist.map(|h| (h.from, h.at, h.to, h.rest)));
+                    }
+                    return self.keep_lift(tree, carry, r.name, by);
+                }
             }
         } else {
             self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0)
