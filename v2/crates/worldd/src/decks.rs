@@ -10,19 +10,27 @@
 //! - **Brought by a file.** A marked floor placed into a thing that has one already takes that one's place: a copy's thing
 //!   and its floor may come in two edits.
 //! - **An edit that has nothing to do with one** is looked at no further than its own operations.
+//!
+//! The boxes of things that stand up along their line ([`sim::borders`], #11141: a hedge, a fence, a garden wall) are made
+//! and kept in the same way, by the same edits. They are the thing's own field, marked on the thing itself, so it is moved
+//! and taken away as any other; its boxes are not set by hand (`border.own-boxes`).
 
 use replica::apply::Replica;
 use replica::edit::{self, Edit, Op, Ref, Refused, Spot, World};
+use replica::effects::{Actor, Cause, Change, Effect, Header, Part, Refusal};
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
 use replica::kinds::defined;
-use replica::kinds::ways::Deck;
+use replica::kinds::ways::{Border, Deck};
 use replica::pose::{Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
+use replica::time::Micros;
 use replica::tree::{NodeRef, Tree};
 use replica::world_model::{Audience, plain};
+use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
-use sim::ground::scene::{F_LINE, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR};
+use sim::edit::safety::{self, Who};
+use sim::ground::scene::{F_LINE, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,24 +46,30 @@ fn refused(op: Option<usize>, name: &'static str, detail: String) -> Refused {
     Refused { op, name, detail }
 }
 
-/// What the entry of a node's kind says of its deck: one of the world's own `entries`, or a creator's, by its definition
-/// in `tree`.
-pub fn of_kinds<'a>(
+/// What an entry says of how its things stand up along their line, none for what is stepped over.
+fn stands(entry: &Json) -> Result<Option<Border>, String> {
+    Ok(Border::read(entry)?.filter(sim::borders::stops))
+}
+
+/// What the entry of a node's kind says, as `read` reads it ([`Deck::read`], [`stands`]): one of the world's own
+/// `entries`, or a creator's, by its definition in `tree`.
+pub fn of_kinds<'a, T: Copy + 'a>(
     entries: &'a Json,
     tree: &'a Tree,
-) -> impl Fn(&NodeRef<'_>) -> Option<Deck> + 'a {
-    let creators: RefCell<BTreeMap<String, Option<Deck>>> = RefCell::default();
+    read: fn(&Json) -> Result<Option<T>, String>,
+) -> impl Fn(&NodeRef<'_>) -> Option<T> + 'a {
+    let creators: RefCell<BTreeMap<String, Option<T>>> = RefCell::default();
     move |n| {
         let kind = n.kind().as_str();
         if let Some(entry) = entries.get(import_eden::entry_name(kind, n.fields())) {
-            return Deck::read(entry).ok().flatten();
+            return read(entry).ok().flatten();
         }
-        let read = || {
-            Deck::read(&defined::defined_named(tree, kind)?.entry)
+        let own = || {
+            read(&defined::defined_named(tree, kind)?.entry)
                 .ok()
                 .flatten()
         };
-        *(creators.borrow_mut().entry(kind.to_owned())).or_insert_with(read)
+        *(creators.borrow_mut().entry(kind.to_owned())).or_insert_with(own)
     }
 }
 
@@ -78,16 +92,41 @@ fn own_floors(tree: &Tree, id: Id) -> Vec<Id> {
         .and_then(|h| tree.children(h))
         .unwrap_or(&[]);
     let kids = kids.iter().filter_map(|h| tree.node(*h));
-    kids.filter(|n| n.fields().contains_key(&F_LAID))
-        .map(|n| n.id())
-        .collect()
+    kids.filter(own_floor).map(|n| n.id()).collect()
 }
 
-/// Whether `batch` lays a thing that is walked along its line, or changes where such a floor lies: its thing, the ground
-/// or a water. Read from its operations and from the nodes they name alone.
+/// Whether a node is a floor of the world's own.
+fn own_floor(n: &NodeRef<'_>) -> bool {
+    plain(n.kind().as_str()) == FLOOR && n.fields().contains_key(&F_LAID)
+}
+
+/// What `op` sets boxes of the world's own of by hand, or marks as one that has them, if it does.
+fn own_boxes(tree: &Tree, op: &Op) -> Option<String> {
+    let (Op::Set { node, field, .. }
+    | Op::Rows { node, field, .. }
+    | Op::RowsOut { node, field, .. }) = op
+    else {
+        return None;
+    };
+    let Ref::Node(id) = node else {
+        return (*field == F_LAID).then(|| "the thing laid here".to_owned());
+    };
+    let n = tree.handle(*id).and_then(|h| tree.node(h))?;
+    let by_hand = match *field {
+        F_SOLIDS => sim::borders::laid(&n),
+        F_LAID => !own_floor(&n),
+        _ => false,
+    };
+    by_hand.then(|| called(tree, *id))
+}
+
+/// Whether `batch` lays a thing that is walked along its line, or stands up along it, or changes where such a floor or
+/// such boxes lie: the thing, the ground or a water. Read from its operations and from the nodes they name alone.
 fn touches(batch: &Edit, entries: &Json, tree: &Tree, ground: Id) -> bool {
-    let states = |entry: &Json| matches!(Deck::read(entry), Ok(Some(_)));
-    let has_deck = |kind: &str, fields: &BTreeMap<u64, Value>| {
+    let states = |entry: &Json| {
+        matches!(Deck::read(entry), Ok(Some(_))) || matches!(stands(entry), Ok(Some(_)))
+    };
+    let has_word = |kind: &str, fields: &BTreeMap<u64, Value>| {
         if let Some(entry) = entries.get(import_eden::entry_name(kind, fields)) {
             return states(entry);
         }
@@ -102,16 +141,16 @@ fn touches(batch: &Edit, entries: &Json, tree: &Tree, ground: Id) -> bool {
     let lays = |op: &Op| match op {
         Op::Place { kind, fields, .. } => {
             fields.contains_key(&F_LAID)
-                || (fields.contains_key(&F_LINE) && has_deck(kind.as_str(), fields))
+                || (fields.contains_key(&F_LINE) && has_word(kind.as_str(), fields))
         }
         Op::Set {
             node: Ref::New(_),
             field,
             ..
         } => *field == F_LINE,
-        _ => false,
+        _ => own_boxes(tree, op).is_some(),
     };
-    // A water, a floor of the world's own, or a thing that has one.
+    // A water, a floor of the world's own or a thing that has one, or a thing with boxes of the world's own.
     let under_one = |r: &Ref| {
         let Ref::Node(id) = r else { return false };
         let n = tree.handle(*id).and_then(|h| tree.node(h));
@@ -127,7 +166,8 @@ fn touches(batch: &Edit, entries: &Json, tree: &Tree, ground: Id) -> bool {
         Op::Set { node, field, .. }
         | Op::Rows { node, field, .. }
         | Op::RowsOut { node, field, .. } => {
-            sim::ground::shapes(*field) && (*node == Ref::Node(ground) || under_one(node))
+            (sim::ground::shapes(*field) || *field == F_OPENINGS)
+                && (*node == Ref::Node(ground) || under_one(node))
         }
         Op::Move { node, .. } | Op::Remove { node } => under_one(node),
         _ => false,
@@ -154,6 +194,13 @@ pub fn with_decks(
     // A floor of the world's own is no creator's to shape; one that a file brings takes the place of the one there.
     let mut out = BTreeSet::new();
     for (i, op) in batch.ops.iter().enumerate() {
+        if let Some(what) = own_boxes(tree, op) {
+            let why = format!(
+                "the boxes of {what} are laid by the world along its line, and follow it; next: change the line, or take \
+                 it away and lay it again"
+            );
+            return Err(refused(Some(i), "border.own-boxes", why));
+        }
         match op {
             Op::Move {
                 node: Ref::Node(id),
@@ -175,10 +222,7 @@ pub fn with_decks(
                 ..
             } => {
                 let n = tree.handle(*id).and_then(|h| tree.node(h));
-                let of = n
-                    .filter(|n| n.fields().contains_key(&F_LAID))
-                    .and_then(|n| n.parent());
-                if let Some(of) = of {
+                if let Some(of) = n.filter(own_floor).and_then(|n| n.parent()) {
                     let why = format!(
                         "this floor is laid by the world along {}, and follows its line; next: change the line or the \
                          width of that, or take it away and lay it again",
@@ -191,7 +235,7 @@ pub fn with_decks(
                 parent: Ref::Node(id),
                 fields,
                 ..
-            } if fields.contains_key(&F_LAID) => {
+            } if fields.contains_key(&F_LAID) && !fields.contains_key(&F_LINE) => {
                 out.extend(own_floors(tree, *id));
             }
             _ => {}
@@ -244,8 +288,8 @@ pub fn with_decks(
         })
         .max()
         .unwrap_or(0);
-    let (mut adds, mut lies) = (Vec::new(), Vec::new());
-    for o in off(tree, after, ground, &of_kinds(entries, after)) {
+    let (mut adds, mut lies, mut boxed) = (Vec::new(), Vec::new(), Vec::new());
+    for o in off(tree, after, ground, &of_kinds(entries, after, Deck::read)) {
         if o.floor.is_none() && brings(o.thing) {
             continue;
         }
@@ -280,6 +324,43 @@ pub fn with_decks(
             }
         }
     }
+    let stand = of_kinds(entries, after, stands);
+    // The mark is the world's: a thing placed with it, of a kind that does not stand along its line, has none.
+    let unmarked = |id: &&Id| {
+        let n = after.handle(**id).and_then(|h| after.node(h));
+        n.is_some_and(|n| {
+            let has = |f| n.fields().contains_key(&f);
+            has(F_LAID) && has(F_LINE) && stand(&n).is_none()
+        })
+    };
+    let marked: Vec<usize> = names
+        .keys()
+        .filter(unmarked)
+        .filter_map(|id| own(*id))
+        .collect();
+    for o in sim::borders::off(tree, after, ground, &stand) {
+        let at = own(o.thing);
+        let why = |why| unlaid(after, (o.thing, at, named(o.thing)), &why);
+        let boxes = o.laid.map_err(why)?;
+        match at {
+            Some(i) => boxed.push((i, boxes)),
+            None => adds.push(Op::Set {
+                node: Ref::Node(o.thing),
+                field: F_SOLIDS,
+                to: boxes,
+            }),
+        }
+    }
+    for i in marked {
+        if let Some(Op::Place { fields, .. }) = batch.ops.get_mut(i) {
+            fields.remove(&F_LAID);
+        }
+    }
+    for (i, boxes) in boxed {
+        if let Some(Op::Place { fields, .. }) = batch.ops.get_mut(i) {
+            fields.extend([(F_SOLIDS, boxes), (F_LAID, Value::Uint(1))]);
+        }
+    }
     for (i, surfaces) in lies {
         if let Some(Op::Place { at, fields, .. }) = batch.ops.get_mut(i) {
             *at = ORIGIN;
@@ -303,20 +384,161 @@ fn unlaid(
     };
     let (name, mut detail) = why.refusal(&what);
     if named.is_none() {
-        detail = format!("this changes what lies under {what}, which people walk on: {detail}");
+        detail =
+            format!("this changes the ground or the water that {what} was laid over: {detail}");
     }
     refused(named, name, detail)
 }
 
-/// The floors of the world's own that `after` has off their lines and `before` had not, each with its thing: what an undo
-/// or a redo would leave so.
+/// The floors of the world's own that `after` has off their lines and `before` had not, each with its thing, and the things
+/// whose own boxes are off so, each twice: what an undo or a redo would leave so.
 pub fn left_off(before: &Tree, after: &Tree, ground: Id, entries: &Json) -> Vec<[Id; 2]> {
     if !after.ever_held(F_LAID) {
         return Vec::new();
     }
-    let all = off(before, after, ground, &of_kinds(entries, after));
+    let decks = off(before, after, ground, &of_kinds(entries, after, Deck::read));
     let own = |o: Off| Some([o.thing, o.floor?]);
-    all.into_iter().filter_map(own).collect()
+    let stand = of_kinds(entries, after, stands);
+    let borders = sim::borders::off(before, after, ground, &stand);
+    let laid = |o: &sim::borders::Off| {
+        let n = after.handle(o.thing).and_then(|h| after.node(h));
+        n.is_some_and(|n| sim::borders::laid(&n))
+    };
+    let borders = borders.into_iter().filter(laid);
+    let all = decks.into_iter().filter_map(own);
+    all.chain(borders.map(|o| [o.thing, o.thing])).collect()
+}
+
+/// The most times a start looks at what it gives boxes ([`stand_up`]): each look cuts the world's ground twice.
+const LOOKS: usize = 5;
+/// The most boxes one start gives: they go into one record of the log, with whatever else that start writes.
+const GIVEN_MOST: usize = 20_000;
+
+/// What a start gives the things laid along a line before their kind stood up along it (#11141), written at `now`: their
+/// boxes and the mark. The Souls `bodies` stand where they were when the world stopped, so the rule of a creator's edit
+/// holds here too ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul would be, the nearest of these
+/// things stays as it was, walked through, until a start that finds nobody there. Each that does is marked
+/// ([`sim::borders::OPEN`]), which its creator is told by, and said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never holds up a start. A start's maps are cut from the same answer
+/// before its clock runs, `now` 0: that says nothing.
+pub fn stand_up(
+    (tree, header, now): (&Tree, &Header, Micros),
+    entries: &Json,
+    bodies: &[Who],
+) -> Vec<Effect> {
+    let mut open = Vec::new();
+    let given = given_boxes((tree, header), entries, bodies, &mut open);
+    let written = |(boxes, left): Given| {
+        let mut out = standing(tree, &boxes, now)?;
+        for id in left {
+            let was = tree.handle(id).and_then(|h| tree.node(h));
+            let mark = Value::Uint(sim::borders::OPEN);
+            if was.is_some_and(|n| n.fields().get(&F_LAID) != Some(&mark)) {
+                out.push(set_by_world(tree, id, vec![(F_LAID, mark)], now)?);
+            }
+        }
+        Ok::<_, Refusal>(out)
+    };
+    let effects = given.and_then(|g| written(g).map_err(|e| e.to_string()));
+    let effects = effects.unwrap_or_else(|why| {
+        open.push(format!(
+            "what was laid along a line gets no boxes at this start: {why}"
+        ));
+        Vec::new()
+    });
+    if now != 0 {
+        open.iter().for_each(|l| eprintln!("worldd: {l}"));
+    }
+    effects
+}
+
+/// The things a start gives boxes, with those, and the ones left open since somebody is in them.
+type Given = (Vec<(Id, Value)>, BTreeSet<Id>);
+
+/// What a start gives; in `open` a line for each thing that stays as it was.
+fn given_boxes(
+    (tree, header): (&Tree, &Header),
+    entries: &Json,
+    bodies: &[Who],
+    open: &mut Vec<String>,
+) -> Result<Given, String> {
+    let mut left = BTreeSet::new();
+    let Some(ground) = crate::buildsafe::ground_in(tree) else {
+        return Ok((Vec::new(), left));
+    };
+    let mut given = sim::borders::bare(tree, ground, &of_kinds(entries, tree, stands));
+    let more = |n: usize| format!("{n} more stay open until the next start");
+    let mut boxes = 0;
+    let fits = given.iter().take_while(|(_, rows)| {
+        boxes += match rows {
+            Value::Array(rows) => rows.len(),
+            _ => 0,
+        };
+        boxes <= GIVEN_MOST
+    });
+    let rest = given.split_off(fits.count());
+    if !rest.is_empty() {
+        open.push(more(rest.len()));
+    }
+    for _ in 0..LOOKS {
+        if given.is_empty() || bodies.is_empty() {
+            return Ok((given, left));
+        }
+        let mut effects = standing(tree, &given, 0).map_err(|e| e.to_string())?;
+        for (k, e) in effects.iter_mut().enumerate() {
+            e.envelope.sequence = tree.next() + k as u64;
+        }
+        let part = Part::of_effects(header.hash().to_bytes(), effects);
+        let part = part.map_err(|e| e.to_string())?;
+        let (_, shut) = safety::check(tree, header, Some(ground), &part, bodies)?;
+        if shut.is_empty() {
+            return Ok((given, left));
+        }
+        let mut out = BTreeSet::new();
+        for s in shut {
+            let of = tree.handle(ground).zip(tree.handle(s.node));
+            let at = of.and_then(|(g, n)| xform_to(tree, n, g).ok()?.point(s.at).ok());
+            let at = at.map_or([0, 0], |p| [p.x / 1000, p.z / 1000]);
+            let far = |id: Id| sim::borders::how_far(tree, id, at).unwrap_or(i64::MAX);
+            out.extend(given.iter().map(|g| g.0).min_by_key(|id| (far(*id), *id)));
+        }
+        given.retain(|(id, _)| !out.contains(id));
+        open.extend(out.iter().map(|&id| {
+            format!(
+                "{} was laid before its kind stood in the way, and somebody is in it: it stays open until a start that \
+                 finds nobody there",
+                called(tree, id)
+            )
+        }));
+        left.extend(out);
+    }
+    open.push(more(given.len()));
+    Ok((Vec::new(), left))
+}
+
+/// The world's own entries that give the things of `tree` their boxes, at `now`.
+fn standing(tree: &Tree, given: &[(Id, Value)], now: Micros) -> Result<Vec<Effect>, Refusal> {
+    let one = |(id, boxes): &(Id, Value)| {
+        let to = vec![(F_SOLIDS, boxes.clone()), (F_LAID, Value::Uint(1))];
+        set_by_world(tree, *id, to, now)
+    };
+    given.iter().map(one).collect()
+}
+
+/// The world's own entry that sets `fields` of node `id`, at `now`.
+fn set_by_world(
+    tree: &Tree,
+    id: Id,
+    fields: Vec<(u64, Value)>,
+    now: Micros,
+) -> Result<Effect, Refusal> {
+    let set = |(field, to)| Change::Set {
+        node: id,
+        field,
+        to,
+        by: None,
+    };
+    let sets = fields.into_iter().map(set).collect();
+    crate::carrier::entry(tree, id, sets, now, Cause::World, Actor::World)
 }
 
 #[cfg(test)]
