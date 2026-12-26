@@ -351,6 +351,12 @@ struct Side {
 }
 
 impl Side {
+    /// Whether one who stands at `at` in the part's own frame, its hands on the part at `contact` along it, is in front
+    /// of its free face: past that face, and in from the end.
+    fn in_front(self, at: Vec3, contact: i64) -> bool {
+        self.out * (at.z - self.middle) > self.half && at.x.abs() < contact.abs()
+    }
+
     /// Leave room for the incoming end carrier between the holder and
     /// the connection. For loose stock, plan for a peer of the same size.
     /// Admission still checks every real body and both hands on each step.
@@ -389,6 +395,10 @@ impl Side {
     }
 }
 
+/// How often the holders of a take-apart's standing parts are looked at with nothing under way
+/// ([`Engine::holders_due`]).
+const HOLDERS_AGAIN: Micros = 1_000_000;
+
 /// Nearer than this to the plane through the origin of what it is seated in, a part is level with it, µm: 1 mm, as a
 /// Soul's client counts it (`carry.mjs`, `LEVEL`), so the rounding of a turned pose picks no side.
 const LEVEL: i64 = 1_000;
@@ -397,6 +407,16 @@ const LEVEL: i64 = 1_000;
 /// away from it, + when level.
 fn outer_side(off: i64) -> i64 {
     if off <= -LEVEL { -1 } else { 1 }
+}
+
+/// The face of a standing part, by its sign along the part's own z, that nothing `hangs` on (its - face, then its +)
+/// while something does on the other: 0 where there is none.
+fn free_face(hangs: [bool; 2]) -> i64 {
+    match hangs {
+        [true, false] => 1,
+        [false, true] => -1,
+        _ => 0,
+    }
 }
 
 impl Engine {
@@ -452,7 +472,7 @@ impl Engine {
     fn incoming(
         &self,
         t: &Tree,
-        part: Id,
+        (activity, part): (Id, Id),
         ground: Id,
         initial: bool,
     ) -> Option<(Side, Option<Id>)> {
@@ -484,6 +504,65 @@ impl Engine {
         // A support on the far end can itself carry a continuation.
         // Keep the end stances when either support needs both faces.
         let depth = |n| inverse(x, slot_point(t, parent, n)?).map(|p| p.z);
+        // Whether it, or the support at the far end of what joins it, has connections on both its faces.
+        let both_faces = || {
+            let supports = connections(slot)
+                .into_iter()
+                .flat_map(&connections)
+                .chain([slot]);
+            for support in supports {
+                if support != slot
+                    && !self
+                        .rules
+                        .kinds
+                        .get(kind)?
+                        .slots
+                        .get(&support)?
+                        .iter()
+                        .any(|k| asm.structure().stands(k))
+                {
+                    continue;
+                }
+                let centre = depth(support)?;
+                let mut sign = 0;
+                for linked in connections(support) {
+                    let delta = depth(linked)? - centre;
+                    if delta.abs() <= half {
+                        continue;
+                    }
+                    if sign != 0 && sign != delta.signum() {
+                        return Some(true);
+                    }
+                    sign = delta.signum();
+                }
+            }
+            Some(false)
+        };
+        // #9142: a take-apart brings nothing here. Its holders stand in front of the face that nothing hangs on, in
+        // from the end: whoever takes out what hangs on the other face stands at its end, past the edge.
+        if self.of_take_apart(t, activity) && both_faces()? {
+            let mut hangs = [false; 2];
+            for n in joins {
+                if crate::assembly::in_slot(t, site, n).is_none() {
+                    continue;
+                }
+                let local = inverse(x, slot_point(t, parent, n)?)?;
+                let dz = local.z - middle;
+                if dz.abs() > half {
+                    hangs[usize::from(dz > 0)] = true;
+                    side.x = local.x;
+                }
+            }
+            side.out = free_face(hangs);
+            // Once a second while they do not stand there ([`Engine::holders_due`]), and for each part under way:
+            // somebody may have been in the way.
+            let under_way = || {
+                let mut loads = self.carries.values();
+                loads.find(|c| c.ground == ground && !c.lowering())
+            };
+            let again = (!initial && side.out != 0).then(under_way).flatten();
+            return Some((side, again.map(|c| c.board)));
+        }
         // Only the nearest compatible approach selects a side. All candidates
         // still pass the controller preview, with their actual grips and body.
         let mut best = None;
@@ -548,42 +627,29 @@ impl Engine {
                 }
             }
         }
-        if best.is_some() {
-            let supports = connections(slot)
-                .into_iter()
-                .flat_map(&connections)
-                .chain([slot]);
-            for support in supports {
-                if support != slot
-                    && !self
-                        .rules
-                        .kinds
-                        .get(kind)?
-                        .slots
-                        .get(&support)?
-                        .iter()
-                        .any(|k| asm.structure().stands(k))
-                {
-                    continue;
-                }
-                let centre = depth(support)?;
-                let mut sign = 0;
-                for linked in connections(support) {
-                    let delta = depth(linked)? - centre;
-                    if delta.abs() <= half {
-                        continue;
-                    }
-                    if sign != 0 && sign != delta.signum() {
-                        // Leave the opposite connection free as well. A carrier
-                        // can pass when we stay beyond the end of the support.
-                        side.outside = true;
-                        return Some((side, best));
-                    }
-                    sign = delta.signum();
-                }
-            }
-        }
+        // Leave the opposite connection free as well. A carrier can pass when we stay beyond the end of the support.
+        side.outside = best.is_some() && both_faces()?;
         Some((side, best))
+    }
+
+    /// Whether crew `activity` works for a take-apart.
+    fn of_take_apart(&self, t: &Tree, activity: Id) -> bool {
+        super::steps::member_parent(t, activity)
+            .and_then(|a| t.node(t.handle(a)?))
+            .is_some_and(|a| self.member_takes_apart(a.kind()))
+    }
+
+    /// #9142: the crews of a take-apart that are looked at on the tick at `now`, once in [`HOLDERS_AGAIN`]: who holds a
+    /// standing part goes in front of its free face with nothing under way. What comes out next may find no place for
+    /// its carriers until the holder has gone from the end.
+    pub(super) fn holders_due(&self, t: &Tree, now: Micros) -> Vec<Id> {
+        let tick = self.controller_tick.unwrap_or(0);
+        if now.rem_euclid(HOLDERS_AGAIN) >= tick {
+            return Vec::new();
+        }
+        let mut ids = self.activities.ids();
+        ids.retain(|a| self.of_take_apart(t, *a));
+        ids
     }
 
     pub(super) fn stance_walks(
@@ -599,6 +665,8 @@ impl Engine {
         if !self.carries.is_empty() {
             pending.extend(self.activities.ids());
         }
+        let due = self.holders_due(live, now);
+        pending.extend(due.iter().copied());
         let mut released = std::collections::BTreeSet::new();
         // Keep the stance until the transfer or its return has finished.
         // A shared support needs its end free again for the next approach.
@@ -653,7 +721,10 @@ impl Engine {
             {
                 continue;
             }
-            let Some((mut side, best)) = self.incoming(live, h.load, ground, fresh) else {
+            // Only looked at: nothing is under way, and one who stands where it should stays there.
+            let mut looked = false;
+            let Some((mut side, best)) = self.incoming(live, (activity, h.load), ground, fresh)
+            else {
                 continue;
             };
             if let Some(p) = best {
@@ -668,7 +739,10 @@ impl Engine {
                     .filter_map(|m| c.build(m.body).map(|b| b.size))
                     .max_by_key(|s| s.radius_mm());
             } else if !fresh && !released.contains(&activity) {
-                continue;
+                if side.out == 0 || !due.contains(&activity) {
+                    continue;
+                }
+                looked = true;
             }
             // #9091: an entry that says where its holders stand is held there or not at all.
             let said = match self.hold_said(live, h.load, ground) {
@@ -700,9 +774,16 @@ impl Engine {
                 if c.carried(body) || !members.iter().any(|m| m.body == body) {
                     continue;
                 }
-                let Ok((ground, _)) = stands(c, body) else {
+                let Ok((ground, feet)) = stands(c, body) else {
                     continue;
                 };
+                let in_front = || {
+                    let x = part_pose(live, h.load, ground)?;
+                    Some(side.in_front(inverse(x, feet)?, grip.hands[0].x))
+                };
+                if looked && in_front().unwrap_or(true) {
+                    continue;
+                }
                 let Ok((walls, _)) = fixed
                     .entry(ground)
                     .or_insert_with(|| fixed_seated(live, &self.loads, ground))
@@ -734,6 +815,37 @@ mod tests {
         }
         for off in [-1_000, -1_448_000] {
             assert_eq!(outer_side(off), -1, "{off}");
+        }
+    }
+
+    /// #9142: who holds a part of a take-apart stands on the face that nothing hangs on, and at its end while something
+    /// hangs on both or on neither.
+    #[test]
+    fn i9142_a_holder_of_a_take_apart_stands_on_the_free_face() {
+        let faces = [[true, false], [false, true], [true, true], [false, false]];
+        assert_eq!(faces.map(free_face), [1, -1, 0, 0]);
+    }
+
+    /// #9142: at the part's end, or round its corner, one is not yet in front of the free face; nor on the other face.
+    #[test]
+    fn i9142_a_holder_is_in_front_of_the_free_face_once_it_is_in_from_the_end() {
+        for out in [-1, 1] {
+            let side = Side {
+                outside: false,
+                x: 600_000,
+                carrier: None,
+                middle: 0,
+                half: 50_000,
+                out,
+            };
+            for contact in [-610_000, 610_000_i64] {
+                let end = contact.signum() * 960_000;
+                let stands = |x, z| side.in_front(Vec3::new(x, 0, out * z), contact);
+                assert!(!stands(end, 0), "at its end");
+                assert!(!stands(end, 390_000), "round the corner");
+                assert!(stands(contact.signum() * 350_000, 390_000), "in front");
+                assert!(!stands(contact.signum() * 350_000, -390_000), "behind");
+            }
         }
     }
 
