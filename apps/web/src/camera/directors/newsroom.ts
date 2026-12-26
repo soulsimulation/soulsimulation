@@ -1,12 +1,11 @@
-// #10945: directors for Broadcast that stay while a scene develops and cut for a reason. They choose whom to show and when to
+// #10945: a director for Broadcast that stays while a scene develops and cuts for a reason. It chooses whom to show and when to
 // leave; how a choice is filmed stays the stage's (broadcast-page.ts). What goes on comes from the world's own facts (scenes.ts).
 //
 // - `newsroom`: stays with a scene while it develops, 6 to 60 s, also through a pause in a talk; leaves when it has ended, or when another
 //   is worth clearly more. How much more falls with the time a scene has been shown, so another group as good takes over at last.
-// - `rota`: every scene in turn, the one not seen for the longest first, longer where more happens; only something big and new interrupts.
-// - `plain`: any Soul that does something, drawn by the seed, for 60 s, then the next: the measure the other two have to beat.
+// - `plain`: any Soul that does something, drawn by the seed, for 60 s, then the next: the measure the newsroom has to beat.
 //
-// The same for the first two: several who do something come before one alone, and are not left for one while they go on, but for a short look at who has
+// In the newsroom several who do something come before one alone, and are not left for one while they go on, but for a short look at who has
 // just begun something; who works alone and has waited long comes before a group seen already. Nobody comes back within two minutes unless
 // something new began there or nobody else is several; the viewer's own Souls only where two scenes are as good as each other; the draw is
 // among scenes nearly as good as the best, by the seed; no town view while a Soul does something.
@@ -15,7 +14,7 @@ import { activityScore, drawLandmark, type DirectorChoice, type DirectorInput, t
 import type { WorldFacts } from '../world-facts.ts';
 import { DOING, Scenes, type Scene, type SceneBody } from './scenes.ts';
 
-export type Name = 'newsroom' | 'rota' | 'plain';
+export type Name = 'newsroom' | 'plain';
 
 /** What Broadcast asks of a director; WorldDirector is the first. */
 export type Director = {
@@ -44,7 +43,7 @@ export const RULES = {
   early: 2, later: 1.35, settled: 15, long: 30, tired: .7,
   /** One Soul alone in whose doing nothing new has happened is left for whatever else goes on after `one[0]` s, for anything after `one[1]`. */
   one: [30, 60] as const,
-  /** People silent after a talk are waited with until something begins elsewhere, but for so long only while several others go on (s). */
+  /** People silent for so long after a talk are left for one who has waited too long (`wait`); else only for what is worth clearly more, as while they speak (s). */
   silent: 10,
   /** After `most` s another takes over that is worth `tired` of it; after `last` s any that is worth so much of it. */
   last: 110, spent: .2,
@@ -66,9 +65,8 @@ export const RULES = {
   idle: [14, 24] as const, view: [8, 12] as const,
   /** After this many such scenes in a row, a view. */
   run: 3,
-  /** The rota: a scene's turn is `turn[0]` s and `turn[1]` s more for each point of its worth, within `turns`; what interrupts it began within
-   *  `new` s and is worth `news` times as much. */
-  turn: [7, 5] as const, turns: [10, 45] as const, new: 10, news: 1.6,
+  /** What began within this long is new (s). */
+  new: 10,
   /** The planner could not film it, or there was nothing to see: left alone for so long (s). */
   ban: 40,
   /** No town view for so long after one with nobody to see in it (s). */
@@ -114,14 +112,16 @@ export class Newsroom implements Director {
   /** When each Soul's doing was last on screen. */
   private seenAt = new Map<string, number>();
   private movedAt = -Infinity;
-  private looks = new Map<string, { at: number; ride: string | null; soul: boolean; does: unknown; asleep: boolean }>();
+  private looks = new Map<string, { at: number; ride: string | null; soul: boolean; known: boolean; does: unknown; asleep: boolean }>();
   /** Since when each Soul has done something without being shown, and when it last did. */
   private due: Scene[] = [];
   /** Every scene in which somebody does something: no town view while there is one, also while it was shown a moment ago. */
   private awake: Scene[] = [];
+  /** Whose own shot the camera refused, and until when it is not asked again; who sleeps now. */
+  private shunned = new Map<string, number>(); private asleep = new Set<string>();
   private waits = new Map<string, { from: number; last: number }>();
 
-  reset(): void { this.on = null; this.step = -Infinity; this.cutAt = -Infinity; this.movedAt = -Infinity; this.left = []; this.banned = []; this.idles = 0; this.viewed = []; this.waits.clear(); this.looks.clear(); this.seenAt.clear(); this.scenes.reset(); this.plain.reset(); }
+  reset(): void { this.on = null; this.step = -Infinity; this.cutAt = -Infinity; this.movedAt = -Infinity; this.left = []; this.banned = []; this.idles = 0; this.viewed = []; this.waits.clear(); this.shunned.clear(); this.looks.clear(); this.seenAt.clear(); this.scenes.reset(); this.plain.reset(); }
   noteCut(now: number): void { this.cutAt = Math.max(this.cutAt, now); this.plain.noteCut(now); }
   noteMove(now: number): void { this.movedAt = now; }
   noteFresh(now: number): void { this.plain.noteFresh(now); }
@@ -130,7 +130,7 @@ export class Newsroom implements Director {
   reject(key: string, now: number, atOnce = false): void {
     this.plain.reject(key, now, atOnce);
     if (this.on?.key !== key) return;
-    if (this.on.scene) this.banned.push({ ids: this.on.scene.core, until: now + RULES.ban });
+    if (this.on.scene) { this.banned.push({ ids: this.on.scene.core, until: now + RULES.ban }); this.shunned.set(this.on.focus, now + RULES.ban); }
     if (atOnce) this.cutAt = -Infinity;
     this.on.refused = true; this.step = -Infinity;
   }
@@ -140,13 +140,16 @@ export class Newsroom implements Director {
     const w = input.past || input.stay || input.us === undefined ? null : this.world();
     if (!w || !w.facts.version) { this.on = null; return this.plain.choose(input); }
     const step = Math.floor(input.us! / 1e6 / RULES.grid + 1e-6);
-    if (step !== this.step || !this.on) {
+    // (who is on screen has left the page: decided at once)
+    const on = this.on, lost = !!on?.scene && !on.scene.members.some((id) => input.bodies.some((b) => b.id === id));
+    if (step !== this.step || !on || lost) {
       // (a jump in time, back or far ahead: another world than the one it remembers)
       if (Number.isFinite(this.step) && (step < this.step || step - this.step > 60 / RULES.grid)) this.reset();
-      this.step = step; this.banned = this.banned.filter((b) => b.until > input.now);
+      this.step = step; this.banned = this.banned.filter((b) => b.until > input.now); for (const [id, until] of this.shunned) if (until <= input.now) this.shunned.delete(id);
       this.decide(step * RULES.grid, input, w);
     }
-    return this.shown(input);
+    // (nobody it knows is there: the facts of who has just come are a moment late, or they are bodies without a Soul)
+    return this.shown(input) ?? this.plain.choose(input);
   }
 
   private bodies(input: DirectorInput, w: World, t: number): SceneBody[] {
@@ -155,7 +158,7 @@ export class Newsroom implements Director {
       const node = w.nodeOf.get(b.id) ?? w.nodeOf.get(b.id.replace(/_[abc]$/, ''));
       if (!node) continue;
       let l = this.looks.get(node);
-      if (!l || t - l.at >= RULES.look) { const f = w.facts.of(node); this.looks.set(node, l = { at: t - (l ? 0 : unit(this.seed, node)), ride: f?.ride?.moving ? f.ride.id : null, soul: !!f?.soul, does: undefined, asleep: false }); }
+      if (!l || !l.known || t - l.at >= RULES.look) { const f = w.facts.of(node); this.looks.set(node, l = { at: t - (l ? 0 : unit(this.seed, node)), ride: f?.ride?.moving ? f.ride.id : null, soul: !!f?.soul, known: !!f, does: undefined, asleep: false }); }
       if (l.does !== b.activity) { l.does = b.activity; l.asleep = activityScore(b.activity).label === 'sleeping'; }
       if (l.soul) out.push({ id: b.id, node, p: b.p, ride: l.ride ?? (b.riding ? 'under ' + b.id : null), asleep: l.asleep });
     }
@@ -163,7 +166,10 @@ export class Newsroom implements Director {
   }
 
   private decide(t: number, input: DirectorInput, w: World): void {
-    const scenes = this.scenes.at(w.facts.happenings, t, this.bodies(input, w, t)), on = this.on;
+    const bodies = this.bodies(input, w, t), all = this.scenes.at(w.facts.happenings, t, bodies), up = all.filter((s) => s.level > DOING.asleep), on = this.on;
+    this.asleep = new Set(bodies.filter((b) => b.asleep).map((b) => b.id));
+    // sleepers are shown only where nobody is awake; who has left the page is not waited for
+    const scenes = up.length ? up : all, gone = !!on?.scene && !on.scene.members.some((id) => bodies.some((b) => b.id === id && (!b.asleep || !up.length)));
     const here = on?.scene ? this.same(on.scene, scenes) : null;
     if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(on.worth, here.worth); if (here.core.length > on.who.length) on.who = here.core; for (const b of here.begun) if (b.target) on.targets.add(b.target); } }
     if (this.name === 'plain') return this.plainly(scenes, here, t, input);
@@ -177,11 +183,11 @@ export class Newsroom implements Director {
     // (one of them stops, or steps aside for a moment: they are several still)
     const most = here !== null && here.level >= DOING.pause && here.quiet === null && t - (on!.goes ?? -Infinity) < RULES.parts;
     if (!most && !does.some(goes)) does = [...does, ...scenes.filter((s) => s !== here && goes(s) && !does.includes(s) && !this.bans(s))];
-    const next = (all: Scene[]) => { const late = this.overdue(all, t); if (late) return late; const several = all.filter(goes), l = several.length ? several : all; return this.name === 'rota' ? this.next(l, input, t) : this.pick(l, RULES.band, input, t); };
+    const next = (all: Scene[]) => { const late = this.overdue(all, t); if (late) return late; const several = all.filter(goes); return this.pick(several.length ? several : all, RULES.band, input, t); };
     // who is about to begin something with others comes before one more who only stands or walks: the camera is there when it begins
     const soon = does.length ? [] : this.awake.filter((s) => s !== here && s.soon);
     if (!on) return void (this.go(this.pick(does.some(goes) ? does.filter(goes) : does, RULES.opening, input, t), t, input, 'opening') || this.go(this.pick(rest, RULES.opening, input, t), t, input, 'opening') || this.look(input, t) || this.go(this.pick(scenes, 0, input, t), t, input, 'opening'));
-    const held = t - on.since, rejected = !!on.refused;
+    const held = t - on.since, rejected = !!on.refused || gone;
     if (!rejected && (held < RULES.least || input.now - this.cutAt < RULES.least + .01 || (here && input.now - this.movedAt < RULES.stood))) return;
     if (on.view) {
       const over = rejected || held >= on.length;
@@ -202,7 +208,8 @@ export class Newsroom implements Director {
       if (this.go(next(does), t, input, 'ended') || this.go(this.pick(soon, RULES.band, input, t), t, input, 'soon') || this.go(this.pick(live, RULES.band, input, t), t, input, 'ended')) return;
       if (rejected || !here || held >= on.length) this.quiet(rest, rejected ? null : here, t, input, scenes);
       // (nothing else to show: the same again, from another side; never nothing)
-      const again = here ?? this.pick(scenes, 0, input, t);
+      // (also what was refused before, but whose own shot was refused just now comes last of all)
+      const again = rejected ? this.least(scenes) : here ?? this.pick(scenes, 0, input, t);
       if (again && this.on === on && (rejected || !here)) this.set({ scene: again, focus: again.lead, side: true, returning: true, why: 'again' }, t);
       return;
     }
@@ -211,11 +218,9 @@ export class Newsroom implements Director {
       if (!this.go(next(does), t, input, 'began') && !here!.soon && !this.go(this.pick(soon, RULES.band, input, t), t, input, 'soon') && held >= on.length) this.quiet(rest, here, t, input, scenes);
       return;
     }
-    // silent after a talk: they are waited with, until something begins elsewhere or somebody has waited too long (and nobody is left again as soon as the camera has come)
-    const begins = here!.quiet === null || held < RULES.settled ? [] : does.filter((s) => s.quiet === null && s.begun.some((b) => b.at > t - here!.quiet!));
-    const several = here!.quiet !== null && held >= RULES.settled && (begins.length || here!.quiet >= RULES.silent) ? does.filter(goes) : [];
+    // a pause belongs to the talk: people who are silent are left for what is worth clearly more, as while they speak, or for one who has waited too long
     const late = here!.quiet !== null && here!.quiet >= RULES.silent && held >= RULES.settled ? this.overdue(does, t) : null;
-    if (late || several.length || begins.length) return void this.go(late ?? next(several.length ? several : begins), t, input, 'began');
+    if (late) return void this.go(late, t, input, 'began');
     // one alone, and nothing new
     if (on.who.length === 1 && held >= RULES.one[0] && t - here!.news >= RULES.one[0] && !this.waitsFor(here!, live, held, t)) {
       if (this.go(next(does), t, input, 'long') || this.go(this.pick(live, RULES.band, input, t), t, input, 'long')) return;
@@ -229,7 +234,7 @@ export class Newsroom implements Director {
     const group = on.who.length > 1 ? [] : does.filter((s) => goes(s) && (s.begun.some((b) => b.together && t - b.at < RULES.new) || (held >= RULES.glance[1] && t - here!.news >= RULES.glance[1])));
     if (group.length && !this.waitsFor(here!, group, held, t)) return void this.go(next(group), t, input, 'back');
     const others = most || here!.quiet !== null ? live.filter(goes) : on.visit && held < RULES.glance[1] ? [] : live;
-    if (this.name === 'rota') this.rota(others, here!, held, t, input); else this.stay(others, here!, held, t, input);
+    this.stay(others, here!, held, t, input);
   }
 
   /** Any Soul that does something, as likely as any other, for `most` s; its scene is what the camera films. */
@@ -241,7 +246,7 @@ export class Newsroom implements Director {
     if (x) { this.go(x.s, t, input, 'plain'); this.on!.focus = x.id; }
   }
 
-  /** The newsroom: what else is worth clearly more. */
+  /** What else is worth clearly more. */
   private stay(live: Scene[], here: Scene, held: number, t: number, input: DirectorInput): void {
     const R = RULES, late = Math.min(1, Math.max(0, (held - R.long) / (R.most - R.long)));
     const bar = held >= R.last ? here.worth * R.spent : held >= R.most ? here.worth * R.tired : here.worth * (held < R.settled ? R.early : R.later) * (1 + (R.tired - 1) * late);
@@ -249,14 +254,6 @@ export class Newsroom implements Director {
     if (!better.length || this.waitsFor(here, better, held, t)) return;
     const to = this.pick(better, R.band, input, t);
     this.go((held >= R.most ? this.before(to, t) : null) ?? to, t, input, held >= R.most ? 'long' : 'better');
-  }
-  /** The rota: its turn is over, or something big has just begun. */
-  private rota(live: Scene[], here: Scene, held: number, t: number, input: DirectorInput): void {
-    const R = RULES, big = live.filter((s) => s.worth >= R.news * here.worth && s.begun.some((b) => t - b.at < R.new));
-    if (big.length) return void this.go(this.pick(big, R.band, input, t), t, input, 'news');
-    if (held < Math.min(R.turns[1], Math.max(R.turns[0], R.turn[0] + R.turn[1] * this.on!.worth)) || !live.length || (held < R.most && this.waitsFor(here, live, held, t))) return;
-    const to = this.next(live, input, t);
-    this.go(this.before(to, t) ?? to, t, input, 'turn');
   }
   /** Somebody is in the middle of a line or a movement that ends soon: the cut waits for it. */
   private waitsFor(here: Scene, others: Scene[], held: number, t: number): boolean {
@@ -289,6 +286,16 @@ export class Newsroom implements Director {
     return best && 2 * shared(was.core, best.members) >= was.core.length ? best : null;
   }
   private bans(s: Scene): boolean { return this.banned.some((b) => 2 * shared(b.ids, s.core) >= Math.min(b.ids.length, s.core.length)); }
+  /** Whom of a scene the camera asks for: not one who sleeps beside others awake, nor whose shot it has just refused; the one refused longest ago where it refused all. */
+  private face(s: Scene, focus: string): string {
+    const up = s.members.filter((id) => !this.asleep.has(id)), from = up.length ? up : s.members, until = (id: string) => this.shunned.get(id) ?? 0;
+    return from.includes(focus) && !until(focus) ? focus : from.reduce((a, b) => until(b) < until(a) ? b : a, from[0]);
+  }
+  /** Where the camera has refused all there is: the scene with the Soul it refused longest ago, or never. */
+  private least(scenes: Scene[]): Scene | null {
+    const until = (s: Scene) => this.shunned.get(this.face(s, s.lead)) ?? 0;
+    return scenes.length ? scenes.reduce((a, b) => until(b) < until(a) || (until(b) === until(a) && b.worth > a.worth) ? b : a) : null;
+  }
   /** Whether going there would bring Souls back too soon: left less than `back` s ago, and nothing new has begun among them. */
   private returns(s: Scene, t: number, mine: Left | null = null): boolean {
     this.left = this.left.filter((l) => t - l.at < RULES.back);
@@ -308,12 +315,6 @@ export class Newsroom implements Director {
       if (g > most) { most = g; best = s; }
     }
     return best;
-  }
-  /** The rota's next: who has waited longest while doing something; as long as each other: drawn. */
-  private next(live: Scene[], input: DirectorInput, t: number): Scene | null {
-    const since = (s: Scene) => Math.min(...s.core.map((id) => this.waits.get(id)?.from ?? t)), does = live.filter((s) => s.level >= DOING.pause), from = does.length ? does : live;
-    const first = Math.min(...from.map(since));
-    return this.pick(from.filter((s) => since(s) - first < 10), 0, input, t);
   }
   private wait(scenes: Scene[], here: Scene | null, t: number): void {
     const does = new Set<string>();
@@ -351,7 +352,7 @@ export class Newsroom implements Director {
     return true;
   }
   private set(x: Pick<On, 'scene' | 'focus' | 'side' | 'returning' | 'why'>, t: number): void {
-    this.on = { ...x, key: `scene:${++this.n}`, since: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, overAt: null, view: null, length: between(RULES.idle, unit(this.seed, `idle${this.n}`)) };
+    this.on = { ...x, focus: this.face(x.scene!, x.focus), key: `scene:${++this.n}`, since: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, overAt: null, view: null, length: between(RULES.idle, unit(this.seed, `idle${this.n}`)) };
   }
 
   /** What is on, as Broadcast takes it. */
@@ -362,7 +363,8 @@ export class Newsroom implements Director {
     const s = on.scene;
     if (!s) return null;
     const drawn = s.members.filter((id) => input.bodies.some((b) => b.id === id));
-    if (!drawn.includes(on.focus)) on.focus = drawn.includes(s.lead) ? s.lead : drawn[0] ?? on.focus;
+    if (!drawn.length) return null;
+    if (!drawn.includes(on.focus) || this.asleep.has(on.focus)) on.focus = this.face({ ...s, members: drawn }, drawn.includes(on.focus) ? on.focus : s.lead);
     const does = s.level >= DOING.pause, together = drawn.length > 1;
     return { kind: 'subjects', key: on.key, label: does ? together ? 'together' : 'busy' : s.level >= DOING.way ? 'walking' : 'idle', score: Math.round(s.worth * 100) / 100, focus: on.focus,
       members: [on.focus, ...drawn.filter((id) => id !== on.focus)].slice(0, 6), phase: does ? 'working' : s.level >= DOING.way ? 'walking' : 'idle', twoShot: false, stays: true,
