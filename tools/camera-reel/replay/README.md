@@ -77,7 +77,7 @@ something; and those joined to them. **Worth of a scene**: its Souls' worths, th
 scene, or to another angle, is none. **Hold**: the time from one change of scene to the next, whatever is cut or glided within it.
 **Shot**: from one cut to the next; a glide does not end it.
 
-**Clearly better**: worth 1.25 times as much or more over the next 6 s.
+**Clearly better**: worth more than 0, and 1.25 times as much or more, over the next 6 s.
 
 ### Questions
 Each is from 0 to 1, more is better, and has a weight in the whole. **Named by the owner** are `best`, `groups`, `rhythm`, `stays` and `ends`.
@@ -90,7 +90,7 @@ Each is from 0 to 1, more is better, and has a weight in the whole. **Named by t
 | `first8` | the same within 8 s | 1 | sooner is better, but it counts the same events again |
 | `stays` | 1 − (departures from a scene still developing, in 10 minutes) / 10, at least 0. A departure: a change of scene away from Souls. Still developing: news in it within the next 5 s, and the next scene is not clearly better | 2 | stay until the play is over |
 | `reason` | of the changes of scene, the share with news in the scene left or the scene taken, from 2 s before to 1.1 s after | 2 | every cut has a reason |
-| `ends` | of the departures from a scene in which something worth 2 or 3 went on in the 10 s before, not counting those to a clearly better one: the share made when nothing worth 2 or 3 goes on there any more | 1 | few departures count, so it is the noisiest |
+| `ends` | of the departures from a scene in which something worth 2 or 3 went on in the 10 s before: the share made when nothing worth 2 or 3 goes on there any more. One in the middle, but to a clearly better scene, is not counted | 1 | few departures count, so it is the noisiest |
 | `groups` | of the half seconds in which some scene has two or more Souls each doing something worth 2 or 3, the share in which such a scene is in the picture | 1 | only some recordings have many |
 | `main` | share of the time on Souls in which the first Soul of the framing is worth the most in its scene (or as much) | 1 | the framing itself is not judged here |
 | `rhythm` | of the half seconds in which some Soul does something, the share that is in a good part of a hold: the hold lasts 6 s or more; not past its 60th second, unless nobody outside the scene does anything; and somebody in the scene has done something within the last 5 s | 1 | 15 s, 30 s, sometimes 60 s; dead air is no hold |
@@ -154,7 +154,7 @@ middle), `storylines` (of the talks and activities of two or more Souls that las
 
 **Noise**: every number is the middle of its seeds with the range from the 10th to the 90th in a hundred. Two directors are compared by the
 difference of their means with its 95 % interval. That is the noise of the draws on one recording, not of other worlds. The table says how many
-**different lists** a director's seeds gave: where there is one, its range says nothing, and it counts as one viewing.
+**different lists** a director's seeds gave (the same first Souls in the same order is one list): where there is one, its range says nothing, and it counts as one viewing.
 
 ## Tests
 `node --test tools/camera-reel/replay/*.test.mjs`: every measure is shown one good and one bad made-up shot list.

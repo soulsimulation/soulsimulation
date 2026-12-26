@@ -2,11 +2,13 @@
 // the aims are taken from, and the random directors. Everything here is defined in README.md, "Definitions"; the rule for the
 // aims and the weights were fixed there first. A shot: `{ from, to, key, souls, beats: [{ at, souls }] }`, seconds.
 import { rng } from '../../../apps/web/src/WorldTour.ts';
-import { GRID } from './truth.mjs';
+import { GRID, takesPart } from './truth.mjs';
 
-export const RULES = { least: 6, talkLeast: 3, most: 60, back: 120 };
+export const RULES = { least: 6, talkLeast: 3, most: 60, back: 120 }, NEAR_M = 8;
 export const WEIGHTS = { best: 4, air: 2, first15: 2, first8: 1, stays: 2, reason: 2, ends: 1, groups: 1, main: 1, rhythm: 1, rules: 3 };
 export const QUESTIONS = Object.keys(WEIGHTS);
+/** Named by the owner: never out because chance gets as far. */
+export const OWNER = ['best', 'groups', 'rhythm', 'stays', 'ends'];
 export const OTHER_WEIGHTS = {
   equal: Object.fromEntries(QUESTIONS.map((q) => [q, 1])),
   craft: { best: 2, air: 1, first15: 1, first8: 1, stays: 3, reason: 3, ends: 3, groups: 1, main: 1, rhythm: 2, rules: 3 },
@@ -20,106 +22,129 @@ export const meets = (k, v) => { const [how, x] = MANY[k]; return how === '>=' ?
 
 export const quantile = (v, p) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : null; };
 const share = (n, of) => of ? n / of : null;
-/** The weighted mean of the questions that have something to judge. */
-export function whole(s, weights = WEIGHTS) { let sum = 0, of = 0; for (const q of QUESTIONS) if (s[q] !== null && s[q] !== undefined && weights[q]) { sum += weights[q] * s[q]; of += weights[q]; } return of ? sum / of : null; }
+/** The weighted mean of the questions that are not `out` and have something to judge. */
+export function whole(s, weights = WEIGHTS, out = null) { let sum = 0, of = 0; for (const q of QUESTIONS) if (s[q] !== null && s[q] !== undefined && weights[q] && !out?.has(q)) { sum += weights[q] * s[q]; of += weights[q]; } return of ? sum / of : null; }
 /** The Souls the framing shows at `t`. */
 export const soulsAt = (shot, t) => { let s = shot.beats?.[0]?.souls ?? shot.souls; for (const b of shot.beats ?? []) if (b.at <= t + 1e-6 && b.souls) s = b.souls; return s; };
 
 // --- what is asked of the truth again and again, worked out once
-const kept = new WeakMap();
+const kept = new WeakMap(), DEAD = 5 / GRID;
 function facts(truth) {
   let f = kept.get(truth);
   if (f) return f;
-  const { n, ids, raw, own, scene, marks } = truth, live = new Uint8Array(n), top = ids.map(() => new Uint8Array(n)), framing = ids.map(() => new Array(n));
+  const { n, ids, raw, own, scene, marks } = truth, bytes = () => ids.map(() => new Uint8Array(n)), live = new Uint8Array(n), groupOn = new Uint8Array(n);
+  const top = bytes(), recent = bytes(), group = bytes(), elsewhere = bytes(), framing = ids.map(() => new Array(n)), members = ids.map(() => new Array(n)), last = ids.map(() => -Infinity);
   for (let q = 0; q < n; q++) {
-    const by = new Map();
-    for (let k = 0; k < ids.length; k++) { if (raw[k][q] > 0) live[q] = 1; const l = by.get(scene[q][k]); if (l) l.push(k); else by.set(scene[q][k], [k]); }
+    const by = new Map(); let doing = 0;
+    for (let k = 0; k < ids.length; k++) { if (raw[k][q] > 0) { live[q] = 1; last[k] = q; doing++; } const l = by.get(scene[q][k]); if (l) l.push(k); else by.set(scene[q][k], [k]); }
     for (const l of by.values()) {
+      const who = l.map((k) => ids[k]), was = members[l[0]][q - 1], all = was && was.length === who.length && was.every((x, i) => x === who[i]) ? was : who;
+      const inn = l.filter((k) => raw[k][q] > 0).length, two = l.filter((k) => raw[k][q] >= 2).length >= 2, near = l.some((k) => q - last[k] <= DEAD);
+      if (two) groupOn[q] = 1;
       l.sort((a, b) => own[b][q] - own[a][q] || a - b);
-      const all = l.slice(0, 6).map((k) => ids[k]); let same = framing[l[0]][q - 1]; if (!same || same.length !== all.length || same.some((x, i) => x !== all[i])) same = all;
-      for (const k of l) { framing[k][q] = same; top[k][q] = own[k][q] >= own[l[0]][q] - 1e-6 ? 1 : 0; }
+      const first = l.slice(0, 6).map((k) => ids[k]); let same = framing[l[0]][q - 1]; if (!same || same.length !== first.length || same.some((x, i) => x !== first[i])) same = first;
+      for (const k of l) { framing[k][q] = same; members[k][q] = all; top[k][q] = own[k][q] >= own[l[0]][q] - 1e-6 ? 1 : 0; recent[k][q] = near ? 1 : 0; group[k][q] = two ? 1 : 0; elsewhere[k][q] = doing > inn ? 1 : 0; }
     }
   }
-  kept.set(truth, f = { live, top, framing, at: marks.map((m) => m.at) });
+  kept.set(truth, f = { live, top, framing, members, recent, group, groupOn, elsewhere, at: marks.map((m) => m.at) });
   return f;
 }
 const firstAfter = (at, t) => { let a = 0, b = at.length; while (a < b) { const m = (a + b) >> 1; if (at[m] > t) b = m; else a = m + 1; } return a; };
-/** Whether something of worth 2 or 3 begins or ends for one of `who` after `a`, up to `b`. */
+/** Whether there is news for one of `who` after `a`, up to `b`. */
 function marked(truth, who, a, b, begins = null) {
   const { at } = facts(truth);
   for (let i = firstAfter(at, a); i < at.length && at[i] <= b; i++) { const m = truth.marks[i]; if ((begins === null || !!m.begins === begins) && m.who.some((id) => who.includes(id))) return true; }
   return false;
 }
-const known = (truth, souls) => souls.filter((id) => truth.index.has(id));
+const slot = (truth, t) => Math.max(0, Math.min(truth.n - 1, Math.floor(t / GRID)));
 const worthOf = (truth, souls, q) => { let m = 0; for (const id of souls) { const k = truth.index.get(id); if (k !== undefined && truth.worth[k][q] > m) m = truth.worth[k][q]; } return m; };
-const sceneOf = (truth, souls, t) => { const q = Math.max(0, Math.min(truth.n - 1, Math.floor(t / GRID))), r = new Set(known(truth, souls).map((id) => truth.scene[q][truth.index.get(id)])); return r.size ? truth.ids.filter((_, j) => r.has(truth.scene[q][j])) : []; };
+/** All the Souls of the scenes in a picture of `souls` at `t`; none for a town view or a body nobody plays. */
+export function sceneOf(truth, souls, t) {
+  const { members } = facts(truth), q = slot(truth, t); let out = null, more = null;
+  for (const id of souls) { const k = truth.index.get(id); if (k === undefined || (more ?? out)?.includes(id)) continue; if (!out) out = members[k][q]; else more = [...more ?? out, ...members[k][q]]; }
+  return more ?? out ?? [];
+}
 const mean = (truth, souls, a, s) => { let sum = 0, n = 0; for (let q = Math.ceil(a / GRID); q < Math.min(truth.n, (a + s) / GRID); q++) { sum += worthOf(truth, souls, q); n++; } return n ? sum / n : 0; };
-/** One choice at `t`, from a framing of `old` to one of `next`: what the questions about cuts ask of it. */
-export function choiceAt(truth, old, next, t) {
-  const was = sceneOf(truth, old, t - .01), now = sceneOf(truth, next, t), out = { was, now, reason: marked(truth, [...was, ...now], t - 2, t + 1.1), away: was.length > 0, leaves: false, did: false, onEnd: false };
+/** Whether two pictures show a common scene (or the same body nobody plays, or a view each). */
+const sameSeen = (was, now, old, next) => was.length || now.length ? was.some((id) => now.includes(id)) : (!old.length && !next.length) || old.some((id) => next.includes(id));
+/** From a picture of `old` to one of `next` at `t`: whether the scene changes, and what the questions ask of that. */
+export function changeAt(truth, old, next, t) {
+  const was = sceneOf(truth, old, t - .01), now = sceneOf(truth, next, t), out = { was, now, same: sameSeen(was, now, old, next), reason: false, away: false, leaves: false, did: false, ended: false };
+  if (out.same) return out;
+  out.reason = marked(truth, [...was, ...now], t - 2, t + 1.1);
   if (!was.length) return out;
-  out.leaves = marked(truth, was, t, t + 5) && mean(truth, next, t, 6) < 1.25 * mean(truth, old, t, 6);
-  const first = known(truth, old)[0], r = truth.raw[truth.index.get(first)];
-  for (let q = Math.max(0, Math.ceil((t - 10) / GRID)); q < t / GRID; q++) if (r[q] >= 2) out.did = true;
-  out.onEnd = out.did && r[Math.min(truth.n - 1, Math.ceil(t / GRID))] < 2 && marked(truth, [first], t - 2.01, t, false);
+  out.away = true;
+  const then = mean(truth, next, t, 6), better = then > 0 && then >= 1.25 * mean(truth, old, t, 6), end = Math.min(truth.n - 1, Math.ceil(t / GRID));
+  out.leaves = !better && marked(truth, was, t, t + 5);
+  for (const id of was) { const r = truth.raw[truth.index.get(id)]; for (let q = Math.max(0, Math.ceil((t - 10) / GRID)); q < t / GRID; q++) if (r[q] >= 2) out.did = true; }
+  out.ended = out.did && !was.some((id) => truth.raw[truth.index.get(id)][end] >= 2);
+  if (better && !out.ended) out.did = false;
   return out;
 }
-/** Whether a choice of the scene `now` at `t` jumps back: `left`: the scenes left before, `{ at, who }`; nothing has begun there since. */
-export function jumpsBack(truth, left, was, now, t) {
-  if (!now.length || was.some((id) => now.includes(id))) return false;
+/** Whether a change to the scene `now` at `t` jumps back: `left`: the scenes left before, `{ at, who }`; nothing has begun there since. */
+export function jumpsBack(truth, left, now, t) {
+  if (!now.length) return false;
   for (let i = left.length - 1; i >= 0 && t - left[i].at < RULES.back; i--) if (left[i].who.some((id) => now.includes(id))) return !marked(truth, now, left[i].at, t + 1.1, true);
   return false;
+}
+/** The pictures of a list, one after the other: `{ t, souls, cut }`; the director's own names are not read. */
+export function pictures(shots) {
+  const out = [], put = (t, souls, cut) => { const l = out.at(-1); if (cut || !l || l.souls.length !== souls.length || l.souls.some((x, i) => x !== souls[i])) out.push({ t, souls, cut }); };
+  for (const s of shots) { put(s.from, soulsAt(s, s.from), true); for (const b of s.beats ?? []) if (b.souls && b.at > s.from + 1e-6 && b.at < s.to - 1e-6) put(b.at, b.souls, false); }
+  return out;
 }
 
 /** Every question and number of README.md. `ceiling`: the most interest any path shows (`mostInterest`). `openS`: when the list begins. */
 export function score(shots, truth, { openS = 0, ceiling = null } = {}) {
-  const { live, top } = facts(truth), q0 = Math.max(0, Math.ceil((shots[0].from + openS) / GRID - 1e-6)), view = new Array(truth.n).fill(null);
-  let anyone = 0, shown = 0, nobody = 0, views = 0, interest = 0, airOn = 0, main = 0, span = 0;
-  for (const s of shots) {
-    const a = Math.max(0, Math.ceil((s.from + openS) / GRID - 1e-6)), b = Math.min(truth.n, Math.ceil((s.to + openS) / GRID - 1e-6)), beats = s.beats?.length ? s.beats : [{ at: s.from, souls: s.souls }]; let i = 0;
+  const f = facts(truth), { live, top, group, groupOn } = f, pics = pictures(shots), q0 = Math.max(0, Math.ceil((shots[0].from + openS) / GRID - 1e-6)), end = shots.at(-1).to + openS, view = new Array(truth.n).fill(null);
+  let anyone = 0, shown = 0, nobody = 0, views = 0, interest = 0, airOn = 0, main = 0, span = 0, together = 0, togetherOn = 0;
+  // the changes of scene, and the holds between them
+  let changes = 0, angles = 0, reason = 0, away = 0, leaves = 0, did = 0, ended = 0, returns = 0; const left = [], holds = [{ from: pics[0].t + openS }];
+  for (let i = 1; i < pics.length; i++) {
+    const p = pics[i], t = p.t + openS, c = changeAt(truth, pics[i - 1].souls, p.souls, t);
+    if (c.same) { if (p.cut) angles++; continue; }
+    changes++; if (c.reason) reason++; if (c.away) away++; if (c.leaves) leaves++; if (c.did) { did++; if (c.ended) ended++; }
+    if (jumpsBack(truth, left, c.now, t)) returns++;
+    if (c.was.length) left.push({ at: t, who: c.was });
+    holds.at(-1).to = t; holds.push({ from: t });
+  }
+  holds.at(-1).to = end;
+  let h = 0, good = 0, past = 0, over60 = 0; for (const x of holds) if (x.to - x.from > RULES.most + .06) over60 += x.to - x.from;
+  for (let i = 0; i < pics.length; i++) {
+    const { souls } = pics[i], a = Math.max(0, Math.ceil((pics[i].t + openS) / GRID - 1e-6)), b = Math.min(truth.n, Math.ceil((i + 1 < pics.length ? pics[i + 1].t + openS : end) / GRID - 1e-6)), ks = []; for (const id of souls) { const k = truth.index.get(id); if (k !== undefined) ks.push(k); }
     for (let q = a; q < b; q++) {
-      while (i + 1 < beats.length && beats[i + 1].at <= q * GRID - openS + 1e-6) i++;
-      const souls = view[q] = beats[i].souls; span++; let first = -1, does = false, w = 0;
-      for (const id of souls) { const k = truth.index.get(id); if (k === undefined) continue; if (first < 0) first = k; if (truth.raw[k][q] > 0) does = true; if (truth.worth[k][q] > w) w = truth.worth[k][q]; }
-      if (live[q]) { anyone++; if (does) shown++; }
-      if (!souls.length) views++; else if (first < 0) nobody++;
+      const t = q * GRID; while (h + 1 < holds.length && holds[h].to <= t + 1e-6) h++;
+      view[q] = souls; span++; let does = false, w = 0, two = false, near = false, other = ks.length > 0;
+      for (const k of ks) { if (truth.raw[k][q] > 0) does = true; if (truth.worth[k][q] > w) w = truth.worth[k][q]; if (group[k][q]) two = true; if (f.recent[k][q]) near = true; if (!f.elsewhere[k][q]) other = false; }
+      if (!ks.length) { if (souls.length) nobody++; else views++; other = !!live[q]; } else { airOn++; main += top[ks[0]][q]; }
       interest += w * GRID;
-      if (first >= 0) { airOn++; main += top[first][q]; }
+      if (groupOn[q]) { together++; if (two) togetherOn++; }
+      if (live[q]) {
+        anyone++; if (does) shown++;
+        const x = holds[h], old = t - x.from > RULES.most + .06, late = old && other && (ks.length < 2 || outside(truth, souls, q)); if (late) past++;
+        if (near && !late && (h === holds.length - 1 || x.to - x.from >= RULES.least - .06)) good++;
+      }
     }
   }
   const from = q0 * GRID, to = from + span * GRID, per10 = 600 / (span * GRID);
   const seen = (who, a, b) => { for (let q = Math.max(0, Math.floor(a / GRID)); q < Math.min(truth.n, b / GRID); q++) if (view[q]?.some((id) => who.includes(id))) return Math.max(0, q * GRID - a); return Infinity; };
   const firsts = []; for (const e of truth.events) if (e.at >= from && e.at < to - 20) firsts.push(seen(e.who, e.at, Math.max(e.end + 10, e.at + 15.5)));
-  let groups = 0, groupsSeen = 0;
-  for (const i of truth.items) { if ((i.what !== 'talk' && i.what !== 'activity') || i.souls.length < 2) continue; const a = Math.max(i.since, from); if (Math.min(i.end, to) - a < 60 || a + 120 > to) continue; groups++; if (seen(i.souls, a, a + 120) < Infinity) groupsSeen++; }
-  // the cuts
-  let choices = 0, angles = 0, reason = 0, away = 0, stays = 0, did = 0, onEnd = 0, returns = 0, short = 0, long = 0, broken = 0; const left = [], lengths = [];
-  for (let k = 0; k < shots.length; k++) {
-    const s = shots[k], was = shots[k - 1], length = s.to - s.from; let ok = true;
-    if (was && was.key === s.key) angles++;
-    else if (was) {
-      const t = s.from + openS, c = choiceAt(truth, soulsAt(was, s.from - .01), soulsAt(s, s.from + .01), t);
-      choices++; if (c.reason) reason++; if (c.away) { away++; if (!c.leaves) stays++; } if (c.did) { did++; if (c.onEnd) onEnd++; }
-      if (jumpsBack(truth, left, c.was, c.now, t)) { returns++; ok = false; }
-      if (c.was.length) left.push({ at: t, who: c.was });
-    }
-    if (k < shots.length - 1) { // (the last shot is cut off by the end of the time)
-      lengths.push(length);
-      if (length < RULES.least - .06 && !turns(truth, s, shots[k + 1], openS)) { short++; ok = false; }
-      if (length > RULES.most + .06) { long++; ok = false; }
-    }
-    if (!ok) broken++;
-  }
-  const length = quantile(lengths, .5), most = ceiling ?? mostInterest(truth, { from, to }).interest;
-  return { best: most ? interest / most : null, air: share(shown, anyone), first15: share(firsts.filter((x) => x <= 15).length, firsts.length), first8: share(firsts.filter((x) => x <= 8).length, firsts.length), stays: share(stays, away), reason: share(reason, choices), ends: share(onEnd, did),
-    groups: share(groupsSeen, groups), main: share(main, airOn), rhythm: length === null ? null : length < 12 ? length / 12 : length > 25 ? 25 / length : 1, rules: share(shots.length - broken, shots.length),
-    nobody: share(nobody, span), views: share(views, span), first50: quantile(firsts, .5), length, returns: returns * per10, short: short * per10, long: long * per10, angles: angles * per10 };
+  let lines = 0, linesSeen = 0;
+  for (const i of truth.items) { if ((i.what !== 'talk' && i.what !== 'activity') || i.souls.length < 2) continue; const a = Math.max(i.since, from); if (Math.min(i.end, to) - a < 60 || a + 120 > to) continue; lines++; if (seen(i.souls, a, a + 120) < Infinity) linesSeen++; }
+  // the shots, from cut to cut
+  let short = 0; const cuts = pics.filter((p) => p.cut), lengths = cuts.slice(1).map((c, k) => c.t - cuts[k].t);
+  lengths.forEach((l, k) => { if (l < RULES.least - .06 && !turns(truth, cuts[k].souls, cuts[k + 1].souls, l, cuts[k + 1].t + openS)) short++; });
+  const most = ceiling ?? mostInterest(truth, { from, to }).interest, tenth = (n) => Math.max(0, 1 - n * per10 / 10);
+  return { best: most ? interest / most : null, air: share(shown, anyone), first15: share(firsts.filter((x) => x <= 15).length, firsts.length), first8: share(firsts.filter((x) => x <= 8).length, firsts.length), stays: tenth(leaves), reason: share(reason, changes), ends: share(ended, did),
+    groups: share(togetherOn, together), main: share(main, airOn), rhythm: share(good, anyone), rules: tenth(returns + short),
+    left: leaves * per10, changes: changes * per10, hold: quantile(holds.slice(0, -1).map((x) => x.to - x.from), .5) ?? end - holds[0].from, over60: over60 / (end - holds[0].from), length: quantile(lengths, .5), angles: angles * per10, returns: returns * per10, short: short * per10, nobody: share(nobody, span), views: share(views, span), first50: quantile(firsts, .5), storylines: share(linesSeen, lines), past };
 }
+/** Whether somebody does something outside all scenes of a picture. */
+const outside = (truth, souls, q) => { const s = sceneOf(truth, souls, q * GRID); return truth.ids.some((id, k) => truth.raw[k][q] > 0 && !s.includes(id)); };
 /** A shot of 3 s or more that ends because the speaker changes inside one talk. */
-function turns(truth, s, next, openS) {
-  if (s.to - s.from < RULES.talkLeast) return false;
-  const a = soulsAt(s, s.from)[0], b = soulsAt(next, next.from)[0], t = s.to + openS;
-  return a !== b && truth.items.some((i) => i.what === 'talk' && i.since <= t && i.end >= t && i.souls.includes(a) && i.souls.includes(b));
+function turns(truth, a, b, length, t) {
+  if (length < RULES.talkLeast) return false;
+  return a[0] !== b[0] && truth.items.some((i) => i.what === 'talk' && i.since <= t && i.end >= t && takesPart(i, a[0], t - .01) && takesPart(i, b[0], t - .01));
 }
 
 // --- paths. A path is a list of `{ a, b, k }`: Soul k from half second a to b.
@@ -150,17 +175,17 @@ export function mostInterest(truth, { from = 0, to = truth.seconds } = {}) {
   return { interest, path, shots: listOf(truth, path) };
 }
 
-/** The reference: the path with the highest whole under the hard rules that this search finds. Starts: exact paths for a sum that
- *  stands for the whole, at several prices of a cut; then changes at random (a cut moved, a shot given to another Soul, two joined, one
- *  split), each judged by `whole` itself, worse ones taken less and less often. */
-export function reference(truth, { from = 0, to = truth.seconds, weights = WEIGHTS, tries = 12_000, rounds = 2, seed = 1, starts = [], ceiling = null } = {}) {
-  const [a, b] = spanOf(truth, from, to), most = ceiling ?? mostInterest(truth, { from, to }).interest, next = rng(seed), m = truth.ids.length, lo = RULES.least / GRID, hi = RULES.most / GRID, { framing, live } = facts(truth);
-  const judge = (path) => { const s = score(listOf(truth, path), truth, { ceiling: most }), broken = s.returns + s.short + s.long; return { path, s, v: whole(s, weights) - (broken ? .05 + .02 * broken * (b - a) * GRID / 600 : 0), ok: !broken }; };
-  const seen = new Map(), cut = (j, k, q) => { const key = (q * m + j) * m + k; let c = seen.get(key); if (!c) { const x = choiceAt(truth, framing[j][q - 1], framing[k][q], q * GRID); seen.set(key, c = [x.reason ? 1 : 0, x.away ? (x.leaves ? -1 : 1) : 0, x.did ? (x.onEnd ? 1 : -1) : 0]); } return c; };
-  const lives = live.subarray(a, b).reduce((x, y) => x + y, 0) || 1, pool = starts.map(judge), scale = (b - a) * GRID / 15; // (about so many cuts: what one is worth in the whole)
+/** The reference: the path with the highest whole (without the questions that are `out`) under the hard rules, no hold past 60 s among
+ *  them, that this search finds. Starts: exact paths for a sum that stands for the whole, at several prices of a cut; then changes at random (a
+ *  cut moved, a shot given to another Soul, two joined, one split), each judged by `whole` itself, worse ones taken less and less often. */
+export function reference(truth, { from = 0, to = truth.seconds, weights = WEIGHTS, out = null, tries = 12_000, rounds = 2, seed = 1, ceiling = null } = {}) {
+  const [a, b] = spanOf(truth, from, to), most = ceiling ?? mostInterest(truth, { from, to }).interest, next = rng(seed), m = truth.ids.length, lo = RULES.least / GRID, hi = RULES.most / GRID, { framing, live } = facts(truth), S = (b - a) * GRID;
+  const judge = (path) => { const s = score(listOf(truth, path), truth, { ceiling: most }), broken = (s.returns + s.short) * S / 600 + s.past / 10; return { path, s, v: (whole(s, weights, out) ?? 0) - (broken ? .05 + .02 * broken : 0), ok: !broken }; };
+  const seen = new Map(), cut = (j, k, q) => { const key = (q * m + j) * m + k; let c = seen.get(key); if (!c) { const x = changeAt(truth, framing[j][q - 1], framing[k][q], q * GRID); seen.set(key, c = x.same ? [.5, 0, 0] : [x.reason ? 1 : 0, x.leaves ? 1 : 0, x.did ? (x.ended ? 1 : -1) : 0]); } return c; };
+  const lives = live.subarray(a, b).reduce((x, y) => x + y, 0) || 1, pool = [], scale = S / 15, w = (q) => out?.has(q) ? 0 : weights[q]; // (scale: about so many cuts)
   for (const price of [0, .2, .5, 1, 2]) {
-    const gain = truth.worth.map((w, k) => Array.from(w, (x, q) => weights.best * x * GRID / (most || 1) + weights.air * (truth.raw[k][q] > 0 ? 1 : 0) / lives));
-    pool.push(judge(exactPath(truth, a, b, gain, (j, k, q) => { const [r, s, e] = cut(j, k, q); return (weights.reason * (r - .5) + weights.stays * s / 2 + weights.ends * e / 2 - price) / scale; })));
+    const gain = truth.worth.map((r, k) => Array.from(r, (x, q) => w('best') * x * GRID / (most || 1) + w('air') * (truth.raw[k][q] > 0 ? 1 : 0) / lives));
+    pool.push(judge(exactPath(truth, a, b, gain, (j, k, q) => { const [r, l, e] = cut(j, k, q); return (w('reason') * (r - .5) + w('ends') * e / 2 - price) / scale - w('stays') * l * 60 / S; })));
   }
   let best = null; const keep = (x) => { if (x.ok && (!best || x.v > best.v)) best = x; };
   pool.sort((x, y) => y.v - x.v).forEach(keep);
@@ -177,41 +202,36 @@ export function reference(truth, { from = 0, to = truth.seconds, weights = WEIGH
       const x = judge(p); if (x.v >= cur.v || next() < Math.exp((x.v - cur.v) / heat)) cur = x; keep(x);
     }
   }
-  return best && { ...best, whole: whole(best.s, weights), shots: listOf(truth, best.path) };
+  return best && { ...best, whole: whole(best.s, weights, out), shots: listOf(truth, best.path) };
 }
 
-/** A director by chance that keeps the hard rules: `lengths` (s) are drawn from (a director's own); `bodies`: whom it may film, by id. */
-export function randomDirector(truth, seed, { lengths, bodies = truth.ids, seconds = truth.seconds }) {
-  const next = rng(seed), n = Math.min(truth.n, Math.round(seconds / GRID)), { framing } = facts(truth), left = [], out = []; let q = 0, last = null;
-  const shows = (id, x) => { const k = truth.index.get(id); return k === undefined ? [id] : [id, ...framing[k][x].filter((o) => o !== id)].slice(0, 6); };
+/** A director by chance that keeps the hard rules: `lengths` (s) and `sizes` (Souls in a framing) are drawn from (a director's own); `bodies`:
+ *  whom it may film, by id. It knows where the bodies are, and no scene. */
+export function randomDirector(truth, seed, { lengths, sizes = [1], bodies = truth.ids, seconds = truth.seconds }) {
+  const next = rng(seed), n = Math.min(truth.n, Math.round(seconds / GRID)), left = [], out = []; let q = 0, last = null, held = 0;
+  const frame = (id, t, size) => { const p = truth.place(id, t); return !p || size < 2 ? [id] : [id, ...bodies.filter((o) => o !== id).map((o) => { const x = truth.place(o, t); return [o, x ? Math.hypot(x[0] - p[0], x[1] - p[1], x[2] - p[2]) : Infinity]; }).filter(([, d]) => d <= NEAR_M).sort((x, y) => x[1] - y[1]).slice(0, size - 1).map(([o]) => o)]; };
   while (q < n) {
-    const can = bodies.filter((id) => { if (id === last) return false; const now = sceneOf(truth, [id], q * GRID), was = last === null ? [] : sceneOf(truth, [last], q * GRID - .01); return !jumpsBack(truth, left, was, now, q * GRID); });
-    const s = out.at(-1), len = Math.max(RULES.least / GRID, Math.round(lengths[Math.floor(next() * lengths.length)] / GRID));
-    const more = s && !can.length ? Math.min(len, RULES.most / GRID - Math.round((s.to - s.from) / GRID)) : 0; // (nobody to go to: it goes on, 60 s at most)
-    const from = can.length ? can : bodies.filter((x) => x !== last || bodies.length === 1), id = more > 0 ? last : from[Math.floor(next() * from.length)], end = Math.min(n, q + (more > 0 ? more : len));
-    const beats = []; for (let x = q; x < end; x++) { const souls = shows(id, x); if (beats.at(-1)?.souls.join() !== souls.join()) beats.push({ at: x * GRID, souls }); }
-    if (more > 0) { s.to = end * GRID; s.beats.push(...beats); }
-    else { if (last !== null) { const was = sceneOf(truth, [last], q * GRID - .01); if (was.length) left.push({ at: q * GRID, who: was }); } out.push({ from: q * GRID, to: end * GRID, key: 'soul:' + id, souls: beats[0].souls, beats }); last = id; }
-    q = end;
+    const t = q * GRID, s = out.at(-1), len = Math.max(RULES.least / GRID, Math.round(lengths[Math.floor(next() * lengths.length)] / GRID)), size = sizes[Math.floor(next() * sizes.length)];
+    const was = s ? sceneOf(truth, s.souls, t - .01) : [], all = bodies.filter((id) => id !== last || bodies.length === 1).map((id) => { const souls = frame(id, t, size), now = sceneOf(truth, souls, t); return { id, souls, stays: !!s && sameSeen(was, now, s.souls, souls), back: jumpsBack(truth, left, now, t) }; });
+    const past = (until) => (until - held) * GRID > RULES.most, can = all.filter((x) => x.stays ? !past(q + len) : !x.back);
+    const more = s && !can.length ? Math.min(len, RULES.most / GRID - Math.max(q - held, Math.round((s.to - s.from) / GRID))) : 0; // (nobody to go to: it goes on, 60 s at most)
+    if (more > 0) { q = Math.min(n, q + more); s.to = q * GRID; continue; }
+    const others = all.filter((x) => !x.stays), from = can.length ? can : others.length ? others : all, x = from[Math.floor(next() * from.length)], end = Math.min(n, q + len);
+    if (s && !x.stays) { if (was.length) left.push({ at: t, who: was }); held = q; }
+    out.push({ from: t, to: end * GRID, key: 'soul:' + x.id, souls: x.souls, beats: [{ at: t, souls: x.souls }] }); last = x.id; q = end;
   }
   return out;
 }
 
-const keyAt = (shots, t) => shots.find((s) => t >= s.from - 1e-6 && t < s.to - 1e-6)?.key ?? null;
-/** The share of half seconds in which all these lists film the same choice. */
-export function sameChoices(lists, seconds) {
-  let same = 0, n = 0;
-  for (let t = 0; t < seconds - 1e-6; t += GRID, n++) if (new Set(lists.map((l) => keyAt(l, t))).size === 1) same++;
+/** The share of half seconds in which all these lists show the same scene as the first of them. */
+export function sameChoices(lists, truth, seconds) {
+  const flat = lists.map(pictures), at = lists.map(() => 0); let same = 0, n = 0;
+  for (let t = 0; t < seconds - 1e-6; t += GRID, n++) { const p = flat.map((l, i) => { while (at[i] + 1 < l.length && l[at[i] + 1].t <= t + 1e-6) at[i]++; return l[at[i]].souls; }), a = sceneOf(truth, p[0], t); if (p.every((x, i) => !i || sameSeen(a, sceneOf(truth, x, t), p[0], x))) same++; }
   return share(same, n);
 }
-/** The share of the commonest among first choices. */
+/** The share of the commonest among first scenes. */
 export function commonest(firsts) { const n = new Map(); for (const f of firsts) n.set(f, (n.get(f) ?? 0) + 1); return share(Math.max(0, ...n.values()), firsts.length); }
-/** The first choice of Souls a Soul has (a town view, or a body nobody plays, is none). */
-export const firstChoice = (shots, truth) => shots.find((s) => s.souls.some((id) => truth.index.has(id))) ?? null;
-/** Whether the first choice after opening at `openS` is the scene of the viewer's Soul `mine`; null when no Souls were chosen. */
-export function tookMine(shots, truth, openS, mine) {
-  const f = firstChoice(shots, truth);
-  if (!f) return null;
-  const r = truth.scene[Math.min(truth.n - 1, Math.round((openS + f.from) / GRID))];
-  return f.souls.some((id) => truth.index.has(id) && r[truth.index.get(id)] === r[truth.index.get(mine)]);
-}
+/** The Souls of the first scene shown after opening at `openS` (a town view, or a body nobody plays, is none); null for none. */
+export function firstScene(shots, truth, openS) { for (const p of pictures(shots)) { const s = sceneOf(truth, p.souls, openS + p.t); if (s.length) return s; } return null; }
+/** Whether that is the scene of the viewer's Soul `mine`; null when none was shown. */
+export const tookMine = (shots, truth, openS, mine) => firstScene(shots, truth, openS)?.includes(mine) ?? null;
