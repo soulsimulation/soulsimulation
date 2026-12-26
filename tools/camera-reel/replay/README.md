@@ -210,6 +210,9 @@ today's too). The true scenes are not told to it.
 **`random, all bodies`** draws among all bodies in the world, also those nobody plays: the fair opponent of a director that does not know them apart.
 **`random, Souls`** draws among played Souls only: the fair opponent of one that does. The second is the one used for reach.
 
+**`random, held 60 s`** is another kind, the plain opponent: a Soul that does something at that moment, by chance, held for 60 s whatever happens, then another. It knows who is
+busy then and nothing else, and it may break a hard rule. Who does not beat it loses more by leaving than it wins by choosing.
+
 ### About many viewings
 A single path cannot answer these; their aims are the plan's own.
 

@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
-import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
+import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, plainDirector, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
 import { against, different, duel, listNumbers, ranIn, verdict } from './contest.mjs';
 import { changedSince, codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
@@ -261,6 +261,11 @@ test('rhythm: past 60 s is all right only while nobody outside the picture does 
   // a and b act 8 m apart, two scenes in one picture; then c does something too, far away
   const w = (more) => truthOf({ items: [item('act', ['a'], 0, 200), item('act', ['b'], 0, 200), ...more], souls: new Set(['a', 'b', 'c']), seconds: 200, place: (id) => [{ a: 0, b: 8, c: 100 }[id], 0, 0] }), l = [shot(0, 200, 'x', 'a', 'b')];
   assert.equal(score(l, w([])).rhythm, 1); assert.ok(Math.abs(score(l, w([item('act', ['c'], 0, 200)])).rhythm - .3) < .01);
+});
+test('the plain opponent holds one who does something for 60 s, then another', () => {
+  const w = in6(far, [item('act', ['a'], 0, 600), item('act', ['b'], 0, 600), item('act', ['c'], 300, 600)]), lists = Array.from({ length: 20 }, (_, s) => plainDirector(w, s + 1));
+  for (const l of lists) { assert.deepEqual(l.map((x) => Math.round(x.to - x.from)), Array(10).fill(60)); l.forEach((x, i) => { assert.ok(i === 0 || x.souls[0] !== l[i - 1].souls[0]); assert.ok((x.from < 300 ? 'ab' : 'abc').includes(x.souls[0]), x.souls[0]); }); }
+  assert.ok(different(lists) > 5); assert.deepEqual(plainDirector(w, 3), lists[2]);
 });
 test('the random directors hold no scene for more than 60 s while there is another', () => {
   // a to d stand together, e is alone: by chance most cuts would stay with the four

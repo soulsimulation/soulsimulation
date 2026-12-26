@@ -12,7 +12,7 @@ import { fork } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { AHEAD, MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, WINNER, SHARE, VIEW_S, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
+import { AHEAD, MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, WINNER, SHARE, VIEW_S, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, plainDirector, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
 import { GRID } from './truth.mjs';
 import { changedSince, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 
@@ -146,8 +146,9 @@ async function main() {
   const many = (lists) => { const all = lists.map((l) => score(l, truth, { ceiling })), o = {}; for (const a of all) for (const [k, v] of Object.entries(a)) (o[k] ??= []).push(v); return o; };
   const wholes = new Map(names.map((d) => [d, jobs.filter((j) => j.d === d && j.what === 'whole')])), todays = (wholes.get('today') ?? []).map((j) => pictures(j.shots)); if (!todays.length) throw new Error('the random directors take their shot lengths and framings from today: have it among the directors');
   const lengths = todays.flatMap((l) => { const c = l.filter((p) => p.cut); return c.slice(1).map((x, k) => x.t - c[k].t); }).filter((l) => l >= RULES.least - .06 && l <= RULES.most + .06), sizes = todays.flatMap((l) => l.map((p) => p.souls.length)).filter(Boolean);
-  const bodies = Object.entries(shown.frame(shown.first).records).filter(([, r]) => r.kind === 'human').map(([id]) => id), table = {}, distinct = {}, ALL = 'random, all bodies', SOULS = 'random, Souls';
+  const bodies = Object.entries(shown.frame(shown.first).records).filter(([, r]) => r.kind === 'human').map(([id]) => id), table = {}, distinct = {}, ALL = 'random, all bodies', SOULS = 'random, Souls', PLAIN = 'random, held 60 s';
   for (const [d, who] of [[ALL, [...new Set([...truth.ids, ...bodies])]], [SOULS, truth.ids]]) { const l = Array.from({ length: seeds }, (_, s) => randomDirector(truth, s + 1, { lengths, sizes, bodies: who, seconds })); table[d] = { ...many(l), list: listNumbers(l) }; distinct[d] = different(l); }
+  { const l = Array.from({ length: seeds }, (_, s) => plainDirector(truth, s + 1, { seconds })); table[PLAIN] = { ...many(l), list: listNumbers(l) }; distinct[PLAIN] = different(l); }
   for (const d of names) {
     const mine = jobs.filter((j) => j.d === d), all = wholes.get(d), took = (w) => { const l = mine.filter((j) => j.what === w).map((j) => tookMine(j.shots, truth, j.options.openS, j.options.owns)).filter((x) => x !== null); return l.length ? l.filter(Boolean).length / l.length : null; };
     const each = (w) => { const l = mine.filter((j) => j.what === w), of = listNumbers(l.map((j) => j.shots)); return { took: l.map((j) => { const x = tookMine(j.shots, truth, j.options.openS, j.options.owns); return x === null ? null : +x; }), list: l.map((j, i) => `${j.options.openS} ${j.options.owns} ${of[i]}`) }; };
@@ -156,7 +157,7 @@ async function main() {
       opening: openings && at.most ? [commonest(mine.filter((j) => j.what === 'opening').map((j) => firstScene(j.shots, truth, j.options.openS)?.join() ?? 'none'))] : [], mineTie: [took('tie')], mineWorse: [took('worse')], list: listNumbers(all.map((j) => j.shots)), camera: mine.filter((j) => j.what === 'camera').map((j) => seconds / j.views.length), mine: { mineTie: each('tie'), mineWorse: each('worse') } };
   }
   // the reach of each question, which are out, the reference, the aims
-  const cols = [ALL, SOULS, ...names], reach = {}, aims = {}, out = new Set(), notes = [], single = {};
+  const cols = [ALL, SOULS, PLAIN, ...names], reach = {}, aims = {}, out = new Set(), notes = [], single = {};
   for (const q of QUESTIONS) {
     single[q] = reference(truth, { ...search, tries: 15_000, rounds: 2, weights: { ...Object.fromEntries(QUESTIONS.map((x) => [x, 0])), [q]: 1 } })?.s ?? null; reach[q] = single[q]?.[q] ?? null;
     const chance = quantile(real(table[SOULS][q]), .9);
@@ -169,7 +170,7 @@ async function main() {
   for (const c of cols) { const t = table[c], row = (i) => Object.fromEntries(QUESTIONS.map((q) => [q, t[q][i]])); t.whole = t.best.map((_, i) => whole(row(i), WEIGHTS, out)); for (const [k, w] of Object.entries(OTHER_WEIGHTS)) t['whole ' + k] = t.best.map((_, i) => whole(row(i), w, out)); }
   const goal = WHOLE_SHARE * ref.whole, mean = (v) => v.reduce((a, b) => a + b, 0) / v.length, order = (k) => [...cols].sort((a, b) => mean(table[b][k]) - mean(table[a][k]));
   const beaten = cols.filter((c) => table[c].whole.some((v, i) => v > ref.whole + 1e-9 && !table[c].returns[i] && !table[c].short[i] && !table[c].past[i])), main_ = order('whole'), turns = Object.keys(OTHER_WEIGHTS).flatMap((w) => { const o = order('whole ' + w), pairs = []; for (let i = 0; i < main_.length; i++) for (let j = i + 1; j < main_.length; j++) if (o.indexOf(main_[i]) > o.indexOf(main_[j])) { const a = against(table[main_[i]].whole, table[main_[j]].whole), b = against(table[main_[j]]['whole ' + w], table[main_[i]]['whole ' + w]); pairs.push(`${main_[i]} against ${main_[j]}${a.clear && b.clear ? ' (CLEAR both ways)' : ' (within the noise in one of them)'}`); } return pairs.length ? [`- **THE ORDER TURNS** with \`${w}\`: ${pairs.join('; ')}`] : [`- \`${w}\`: the same order`]; });
-  const row = (a) => `| ${a.join(' | ')} |`, pairs = names.flatMap((a) => [...names.filter((b) => b !== a && names.indexOf(b) < names.indexOf(a)), ALL, SOULS].map((b) => `- ${a} against ${b}: ${duelLine(duel(table[a], table[b]))}`));
+  const row = (a) => `| ${a.join(' | ')} |`, pairs = names.flatMap((a) => [...names.filter((b) => b !== a && names.indexOf(b) < names.indexOf(a)), ALL, SOULS, PLAIN].map((b) => `- ${a} against ${b}: ${duelLine(duel(table[a], table[b]))}`));
   const text = [`**${name}**: ${truth.ids.length} Souls, ${bodies.length} bodies, ${truth.events.length} events, ${Math.round(seconds)} s, ${seeds} seeds a director, ${fps} frames a second. The middle of the seeds (10th to 90th in a hundred), and whether the middle meets the aim.`,
     `Ran with: ${names.map((d) => `${d} ${ranLine(ran[d])}`).join('; ')}.${like.length ? ` **FILMS AS IF IT WERE NOT SWITCHED ON: ${like.join(', ')}.**` : ''}`,
     `Different lists among the seeds: ${cols.map((c) => `${c} ${distinct[c]}`).join(', ')}.${cols.some((c) => distinct[c] < seeds / 5) ? ` **${cols.filter((c) => distinct[c] < seeds / 5).map((c) => `The ranges and intervals of ${c} say nothing: its ${seeds} seeds are ${distinct[c]} list${distinct[c] > 1 ? 's' : ''}`).join('. ')}.**` : ''}`, '',
