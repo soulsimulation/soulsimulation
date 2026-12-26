@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { bakedSunShadowChunk } from '../WorldLook.ts';
 import { resolveLook, type LookRecord } from './record.ts';
+import { plantSurface } from './plant-surface.ts';
 import { sunShadePatch, sunShadeUniforms, tellSunRim } from './sun-shade.ts';
 
 const record = (placedReads: boolean) => { const r = resolveLook('full'); return { ...r, light: { ...r.light, placedReads } } as LookRecord; };
 const patched = (material: THREE.Material, placed = true) => {
-  const shader = { vertexShader: '', fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }; assert.equal(sunShadePatch.patch!(shader as never, { material, record: record(placed), tier: 'full' } as never), true); return shader.fragmentShader;
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }; assert.equal(sunShadePatch.patch!(shader as never, { material, record: record(placed), tier: 'full' } as never), true); return shader.fragmentShader;
 };
 
 void test('the light loop asks the cheaper way only in a surface that carries it; all others ask as before', () => {
@@ -79,4 +80,34 @@ void test('what the page\'s own square holds fades over its last five metres, ho
 void test('the map of what moves is asked with four reads at any distance, so that a small body keeps its outline', () => {
   const own = (placed: boolean) => { const t = patched(new THREE.MeshStandardMaterial(), placed); return t.slice(t.indexOf('float lookSunShade()')); };
   assert.match(own(true), /sunRead\( directionalShadowMap\[ 0 \],[^;]*vDirectionalShadowCoord\[ 0 \], 1\.0 \)/); assert.match(own(false), /sunRead\( directionalShadowMap\[ 0 \],[^;]*sunFar\(\) \)/);
+});
+
+/** three's step for the places (shadowmap_vertex), then the patch's own text after it, run here for one point and one map: how deep in the map that point asks, against how deep it lies itself. */
+const asksAt = (vertexShader: string, normal: THREE.Vector3, sun: THREE.Vector3, off: number) => {
+  const camera = new THREE.OrthographicCamera(-50, 50, 50, -50, 1, 200); camera.position.copy(sun).multiplyScalar(100); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
+  const m = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse), e = m.elements, at = new THREE.Vector3(3, 2, 1);
+  const own = vertexShader.slice(vertexShader.indexOf('#define SUNNY_SIDE( i )')).split('\n')[0], row = [...own.matchAll(/directionalShadowMatrix\[ i \]\[ (\d) \]\[ (\d) \]/g)].map(([, c, r]) => e[Number(c) * 4 + Number(r)]); assert.equal(row.length, 3);
+  const [, over, times] = /> ([\d.]+) \) vDirectionalShadowCoord\[ i \] -= ([\d.]+) \*/.exec(own)!.map(Number), turns = normal.dot(new THREE.Vector3(...row)) > over;
+  const place = at.clone().addScaledVector(normal, off); if (turns) place.addScaledVector(normal, -times * off); return { turns, nearer: at.clone().applyMatrix4(m).z - place.applyMatrix4(m).z };
+};
+void test('a thing of one skin asks from the side the sun is on, whichever side of it was made the outer one', () => {
+  const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} }; assert.equal(sunShadePatch.patch!(shader as never, { material: new THREE.MeshStandardMaterial(), record: record(true), tier: 'full' } as never), true);
+  const sun = new THREE.Vector3(-0.86, 0.32, -0.39).normalize(), text = shader.vertexShader;
+  for (const n of [sun, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0.3, -0.5, 0.8).normalize()]) for (const side of [1, -1]) {
+    const normal = n.clone().multiplyScalar(side), { turns, nearer } = asksAt(text, normal, sun, 0.1); assert.equal(turns, normal.dot(sun) < 0); assert.ok(Math.abs(nearer * 199 - 0.1 * Math.abs(normal.dot(sun))) < 1e-6, `${nearer * 199}`);
+  }
+  const at = text.indexOf('SUNNY_SIDE( 0 )'); assert.ok(at > text.indexOf('#include <shadowmap_vertex>'), 'after three has worked the places out');
+  const own = text.slice(text.lastIndexOf('#if', at), at); assert.match(own, /defined\( DOUBLE_SIDED \)/, 'a closed body keeps its own'); assert.match(own, /NUM_DIR_LIGHT_SHADOWS == 2/);
+  // what the text names is there: three's own names in three's own step
+  const chunk = THREE.ShaderChunk.shadowmap_vertex; for (const name of ['vec3 shadowWorldNormal', 'shadowNormalBias', 'vDirectionalShadowCoord[ i ] = directionalShadowMatrix[ i ] * shadowWorldPosition']) assert.ok(chunk.includes(name), name);
+});
+void test('the side of a wall of one skin that is turned from the sun gets none of it, however its relief is bent; what lets light through keeps it', () => {
+  const text = patched(new THREE.MeshStandardMaterial()), at = text.indexOf('#if defined( DOUBLE_SIDED ) && ! defined( LOOK_LIT_THROUGH )'); assert.ok(at > text.indexOf('float lookSunShade()'));
+  const [one, other] = text.slice(at, text.indexOf('#endif', at)).split('#else'); assert.match(one, /#define LOOK_SUN_SHADE lookSunSeen\( dot\( nonPerturbedNormal, directLight\.direction \) \)/); assert.match(other, /#define LOOK_SUN_SHADE lookSunShade\(\)/);
+  const [, from, a, b] = /side > (- [\d.]+) \? smoothstep\( (- [\d.]+), ([\d.]+), side \)/.exec(one)!.map((v) => Number(v.replace(' ', ''))), seen = (side: number) => side > from ? THREE.MathUtils.smoothstep(side, a, b) : 0;
+  assert.equal(seen(-0.41), 0); assert.equal(seen(-0.21), 0); assert.ok(seen(-0.1) > 0.4 && seen(-0.1) < 0.6); for (const side of [0, 0.05, 1]) assert.equal(seen(side), 1, 'a side turned to the sun keeps all of it');
+  // what the text names is there where the page's lights chunk uses it, and grown leaves say that light comes through them before it is read
+  const { fragmentShader } = THREE.ShaderLib.standard; assert.ok(THREE.ShaderChunk.normal_fragment_begin.includes('vec3 nonPerturbedNormal')); for (const lib of ['standard', 'lambert', 'phong', 'toon'] as const) { const f = THREE.ShaderLib[lib].fragmentShader; assert.ok(f.indexOf('#include <normal_fragment_begin>') > 0 && f.indexOf('#include <normal_fragment_begin>') < f.indexOf('#include <lights_fragment_begin>'), lib); }
+  const plant = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader, uniforms: {} }; assert.equal(plantSurface.patch!(plant as never, { material: new THREE.MeshStandardMaterial(), record: record(true), tier: 'full' } as never), true); assert.ok(plant.fragmentShader.includes('#define LOOK_LIT_THROUGH'));
+  assert.ok(fragmentShader.indexOf('#include <lights_physical_pars_fragment>') < fragmentShader.indexOf('#include <shadowmap_pars_fragment>'));
 });

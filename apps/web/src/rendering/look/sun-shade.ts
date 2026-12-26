@@ -10,7 +10,10 @@
  *  no wider than a hand into a spot.
  *  What moves is not asked for where still things already take all the light. The page's own square, with what moves and
  *  what stands outside that space, ends a few metres from whoever looks: its shadows fade out towards its rim, so that none
- *  comes or goes in one step. */
+ *  comes or goes in one step.
+ *  The place a surface asks for lies a little off it, along the normal its points were made with. A thin thing drawn from both
+ *  sides, a wall of one skin or a leaf, then asks from behind itself wherever the sun is on its other side, and lies in its
+ *  own shade: such a one asks from the side the sun is on. */
 import * as THREE from 'three';
 import { insertShaderText } from './material-hooks.ts';
 import type { LookPatch } from './registry.ts';
@@ -57,7 +60,6 @@ float sunFour( sampler2DShadow map, vec2 size, float bias, float radius, vec3 at
 #define sunMany( map, size, bias, radius, at ) getShadow( map, size, 1.0, bias, radius, vec4( at, 1.0 ) )`;
 const glsl = (placed: boolean) => /* glsl */`
 #if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS == 2 && ! defined( USE_REVERSED_DEPTH_BUFFER )
-#define LOOK_SUN_SHADE lookSunShade()
 #define LOOK_SUN_STILL lookSunStill()
 uniform float uSunRim;${placed ? PLACED : SCATTERED}
 float sunRead( sampler2DShadow map, DirectionalLightShadow s, vec4 at, float far ) {
@@ -74,6 +76,20 @@ float lookSunShade() {
 	vec2 at = min( vDirectionalShadowCoord[ 0 ].xy, 1.0 - vDirectionalShadowCoord[ 0 ].xy ); float held = smoothstep( 0.0, max( uSunRim, 1e-4 ), min( at.x, at.y ) );
 	return lit > 0.0 && held > 0.0 ? min( lit, mix( 1.0, sunRead( directionalShadowMap[ 0 ], directionalLightShadows[ 0 ], vDirectionalShadowCoord[ 0 ], ${placed ? '1.0' : 'sunFar()'} ), held ) ) : lit;
 }
+/* What is drawn from both sides may be a wall of one skin. Its shade is asked on the side the sun is on (SUNNY_SIDE), so where one sees it from the other side it says
+ * nothing about what one sees: that side has no sun, however a map of fine relief bends its normal. Where light comes through, the shade is the other side's, as it should be. */
+#if defined( DOUBLE_SIDED ) && ! defined( LOOK_LIT_THROUGH )
+float lookSunSeen( float side ) { return side > - 0.2 ? smoothstep( - 0.2, 0.0, side ) * lookSunShade() : 0.0; }
+#define LOOK_SUN_SHADE lookSunSeen( dot( nonPerturbedNormal, directLight.direction ) )
+#else
+#define LOOK_SUN_SHADE lookSunShade()
+#endif
+#endif`;
+
+/** After three has worked out the two places (shadowmap_vertex): a map's third row says which way is deeper, away from the sun. */
+const SUNNY_SIDE = /* glsl */`#if defined( USE_SHADOWMAP ) && defined( DOUBLE_SIDED ) && NUM_DIR_LIGHT_SHADOWS == 2
+	#define SUNNY_SIDE( i ) if ( dot( shadowWorldNormal, vec3( directionalShadowMatrix[ i ][ 0 ][ 2 ], directionalShadowMatrix[ i ][ 1 ][ 2 ], directionalShadowMatrix[ i ][ 2 ][ 2 ] ) ) > 0.0 ) vDirectionalShadowCoord[ i ] -= 2.0 * ( directionalShadowMatrix[ i ] * vec4( shadowWorldNormal * directionalLightShadows[ i ].shadowNormalBias, 0.0 ) );
+	SUNNY_SIDE( 0 ) SUNNY_SIDE( 1 )
 #endif`;
 
 const LIT = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial', 'MeshToonMaterial']);
@@ -83,5 +99,6 @@ export const sunShadePatch: LookPatch = {
   applies: (material, _object, { light, subjects }, tier) => tier === 'full' && light.wholeShadows && !!subjects.box && LIT.has(material.type),
   uniforms: sunShadeUniforms,
   variant: ({ light }) => light.placedReads ? 'placed' : 'scattered',
-  patch: (shader, { record }) => insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', glsl(record.light.placedReads)),
+  patch: (shader, { record }) => insertShaderText(shader, 'vertexShader', '#include <shadowmap_vertex>', SUNNY_SIDE)
+    && insertShaderText(shader, 'fragmentShader', '#include <shadowmap_pars_fragment>', glsl(record.light.placedReads)),
 };
