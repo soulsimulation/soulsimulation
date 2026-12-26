@@ -878,8 +878,8 @@ pub enum Answer {
     /// it is now (`souls:changed-since`), or what went behind another on a line goes with it no more (`souls:gone-on`),
     /// and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none; a thing set down counts as somebody
     /// else's now (`souls:counts-as`); the edit an undo or a redo turned was an operator's of the site
-    /// (`souls:operators-edit`), or to an operator the creator's (`souls:creators-edit`). A reader that knows none of
-    /// these reads a receipt.
+    /// (`souls:operators-edit`), or to an operator the creator's (`souls:creators-edit`); a Soul that came back could not
+    /// have the body it had left in (`souls:worn-gone`, #11034). A reader that knows none of these reads a receipt.
     ReceiptLeft {
         actor: Actor,
         sequence: u64,

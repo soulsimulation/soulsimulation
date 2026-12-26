@@ -280,17 +280,27 @@ struct Client(UnixStream, Id, u64);
 impl Client {
     /// Sends `verb` with `words` in parameter 1 (a wear's body) and returns a receipt's entries or the refusal.
     fn act(&mut self, verb: &str, words: Option<&str>) -> Result<Vec<u64>, String> {
+        answer_of(&self.sent(verb, words))
+    }
+
+    /// As [`Client::act`], the answer's whole frame.
+    fn sent(&mut self, verb: &str, words: Option<&str>) -> Vec<u8> {
         self.2 += 1;
         let bytes = intent(self.1, self.2, verb, words, answers::now() + 60_000_000);
+        self.raw(&bytes)
+    }
+
+    /// Sends an intent's bytes as they are; the answer's whole frame.
+    fn raw(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.0
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
-        self.0.write_all(&bytes).unwrap();
+        self.0.write_all(bytes).unwrap();
         let mut len = [0u8; 4];
         self.0.read_exact(&mut len).expect("an answer");
         let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
         self.0.read_exact(&mut frame).unwrap();
-        answer_of(&frame)
+        frame
     }
 }
 
@@ -423,7 +433,15 @@ fn serve_made(
     store: Mem,
     plain: bool,
 ) -> (Run, Client, Client) {
-    let (cfg, started) = config(wearing, entry_at, plain);
+    serve_config(tag, config(wearing, entry_at, plain), first, store)
+}
+
+fn serve_config(
+    tag: &str,
+    (cfg, started): (Config, Started),
+    first: Id,
+    store: Mem,
+) -> (Run, Client, Client) {
     let world = answers::start(world(), rules(), store.clone(), cfg).expect("the world starts");
     let root = std::path::PathBuf::from("../../../.local");
     std::fs::create_dir_all(&root).unwrap();
@@ -1042,3 +1060,7 @@ fn recorded_late(store: &Mem) -> BTreeMap<u64, u64> {
     }
     out
 }
+
+/// #11034: a Soul that leaves and comes back wears what it wore.
+#[path = "wear/comes_back.rs"]
+mod comes_back;
