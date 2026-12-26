@@ -543,8 +543,8 @@ was found by the roads. Where none was found by the act's deadline, or within wh
 will do (parameter 2, µm, 8 m at most) is not refused for want of room at the point: it comes to the point where it can,
 else to the nearest place that near with room for it, and it leaves whatever stands or comes to stand there room to let
 everybody out and to drive off again. So two steered to one place both come there, also when they set off at the same moment.
-Only where a thing ends is kept for it, never what lies on its way. With no such place left the steer is refused
-`place-taken`. Without that parameter it is the point itself or a refusal. On its way it keeps the
+Only where a thing ends is kept for it, never what lies on its way. With no such place left, or no way to one, the steer
+is refused `place-taken`, naming the nearest place it can come to where a way was looked for. Without that parameter it is the point itself or a refusal. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for
 a way round, and after three of those is put down where it stands. No walker steps onto the ground it needs: whoever is
