@@ -24,7 +24,9 @@ export function codeOf(dir, from = ['box.mjs', 'recording.mjs']) {
   for (const f of from) add(join(root, HERE, f));
   // (a file is known by its place in the repository, wherever the checkout is: an unpacked copy borrows its packages from another one, whose root is where its workspace file lies)
   const rootOf = (f) => { if (!relative(root, f).startsWith('..')) return root; for (let d = dirname(f); d !== dirname(d); d = dirname(d)) if (existsSync(join(d, 'pnpm-workspace.yaml'))) return d; throw new Error(`${f} lies in no checkout`); }, place = (f) => relative(rootOf(f), f);
-  return { files: seen.size, sum: sha([...seen].map(([f, text]) => `${place(f)} ${sha(text)}`).sort().join('\n')) };
+  // (a file loaded from the checkout and from the one its packages are borrowed from is one file, as long as both say the same)
+  const at = new Map(); for (const [f, text] of seen) { const p = place(f), was = at.get(p); if (was !== undefined && was !== text) throw new Error(`${p} is there twice with two texts, in ${root} and in the checkout its packages are borrowed from: nobody knows which one a viewing ran with`); at.set(p, text); }
+  return { files: at.size, sum: sha([...at].map(([p, text]) => `${p} ${sha(text)}`).sort().join('\n')) };
 }
 
 /** The commit of a checkout; of an unpacked archive, what its file COMMIT says. Null where nobody says. */

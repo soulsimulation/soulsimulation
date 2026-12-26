@@ -67,6 +67,8 @@ Beside every result stand each director's commit, query and code: the sum of the
 - `--verdict` says so if a director's code or query is not the same in all its contests. It refuses contests that were not all counted by this checkout's rules
   (`score.mjs`, `truth.mjs`, `contest.mjs` and what they load): count their lists anew with `--again` first.
 - Run a contest from an unpacked copy (`git archive`), not from a checkout somebody works in: a file changed and changed back while it runs is not seen.
+- On 26 December the code sum was mended (one commit had several sums, by folder), and the stored lists of three contests got the new sum in a copy of their files. That is sound because
+  each old sum was first made again from the very folder its lists were held in, and matched. No viewing was held anew, and the original files are kept.
 
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, doorways, stairs, floors and ground, as the live page has them. (Of other things the live page knows, a recording has

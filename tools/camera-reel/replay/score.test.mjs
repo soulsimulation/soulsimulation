@@ -379,13 +379,15 @@ test('the switch: the code is the files the box loads, and the commit is known',
   assert.deepEqual(now(), []); writeFileSync(join(one, 'apps/web/src/b.ts'), '3'); assert.deepEqual(now(), ['rota'], 'a file changed while it ran'); writeFileSync(join(one, 'apps/web/src/b.ts'), '1'); assert.deepEqual(now(), []); writeFileSync(rec, 's'); assert.deepEqual(now(), ['rota'], 'or the recording');
 });
 test('the switch: the same commit has one sum in every folder, also in an unpacked copy that borrows its packages', () => {
-  const make = (kind, borrow = null) => {
+  const make = (kind, borrow = null, box = "import '../../../apps/web/a.ts';") => {
     const d = mkdtempSync(join(tmpdir(), 'one-')), put = (f, text) => { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), text); };
-    for (const [f, text] of Object.entries({ 'pnpm-workspace.yaml': '', 'tools/camera-reel/replay/box.mjs': "import '../../../apps/web/a.ts';", 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/a.ts': "import '@souls/p';", 'packages/p/src/index.ts': "import kind from '../../../content/kinds/k.json';", 'content/kinds/k.json': kind })) put(f, text);
+    for (const [f, text] of Object.entries({ 'pnpm-workspace.yaml': '', 'tools/camera-reel/replay/box.mjs': box, 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/a.ts': "import '@souls/p';", 'packages/p/src/index.ts': "import kind from '../../../content/kinds/k.json';", 'content/kinds/k.json': kind })) put(f, text);
     mkdirSync(join(d, 'node_modules/@souls'), { recursive: true }); symlinkSync(join(borrow ?? d, 'packages/p'), join(d, 'node_modules/@souls/p')); return d;
   };
   const one = make('1'), sum = codeOf(one).sum; assert.equal(codeOf(one).files, 5); assert.equal(codeOf(make('1')).sum, sum, 'another checkout'); assert.equal(codeOf(make('1', one)).sum, sum, 'a copy with the packages of the first'); assert.equal(codeOf(make('1', make('1'))).sum, sum, 'or of another');
   assert.notEqual(codeOf(make('2')).sum, sum, 'other content, another sum'); assert.notEqual(codeOf(make('1', make('2'))).sum, sum, 'borrowed content too');
+  // the box loads the same file itself: in a copy it comes from the copy and from the packages' checkout
+  const both = "import '../../../apps/web/a.ts'; import k from '../../../content/kinds/k.json';", full = make('1', null, both), copy = make('1', full, both); assert.deepEqual(codeOf(copy), codeOf(full), 'counted once'); assert.equal(codeOf(copy).files, 5); assert.throws(() => codeOf(make('2', full, both)), /content\/kinds\/k\.json is there twice with two texts/);
 });
 test('the switch: several contests are of one director only with the same code and query', () => {
   const c = (code, query = 'q', like = []) => ({ ran: { rota: { commit: 'c', code, query } }, like }), one = (...l) => ranIn(l, 'rota').one;
