@@ -656,6 +656,25 @@ impl Down {
     }
 }
 
+/// The same with no rack: the two bents of a timber shade, whose entry here says that `turn` turn them, with nothing on
+/// top. One of those who take the first one down asks to leave as they have hold of it, and is let go.
+fn bents_come_down(tag: &str, turn: usize) {
+    let bent = super::member_crew::bent_of([2, turn]);
+    let plan = ("shade_site", &[("timber_bent", bent)][..]);
+    let lay = |label: &str| Some((-4_000, if label == "bent_a" { -3_000 } else { 3_000 }, 90_000));
+    set_up(tag, plan, (2, 5, None), &lay, false).all_down(&|_| true, true);
+}
+
+#[test]
+fn i9142_two_bents_that_three_turn_come_down_and_one_of_them_leaves() {
+    bents_come_down("9142-down-bents-3", 3);
+}
+
+#[test]
+fn i9142_two_bents_that_four_turn_come_down_and_one_of_them_leaves() {
+    bents_come_down("9142-down-bents-4", 4);
+}
+
 /// The two-storey row's first `set` places, taken down by six joins.
 fn row_comes_down(tag: &str, set: usize, leaves: bool) {
     let plan = ("deck_row_2_storey_2", &[][..]);
