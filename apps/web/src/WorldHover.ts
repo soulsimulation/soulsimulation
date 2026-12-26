@@ -20,6 +20,8 @@ const RAYS=new WorldVisibilityInstances(),MAKE_MS=6;
 const named=(t:HoverTarget)=>!t.card||t.radius<=2||!!t.marked;
 /** Whether what stands behind it is hidden by it. */
 const solid=(o:THREE.Object3D)=>o.userData.cameraTransparent!==true&&[(o as THREE.Mesh).material].flat().some(m=>m&&m.visible&&(!m.transparent||m.opacity>=.5));
+/** A drawing of things that move, all in one mesh (MotionInstancer.ts): the thing itself stands in the same place and answers. */
+const pooled=(o:THREE.Object3D)=>o.parent?.name==='motion pools';
 /** At most 30 picks/second, one shared marker and a plain-text tooltip. */
 export class WorldHover{
  readonly marker=new THREE.Mesh(new THREE.RingGeometry(.58,.67,48).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:'#fff0ab',transparent:true,opacity:.6,depthTest:false,side:THREE.DoubleSide}));
@@ -53,7 +55,7 @@ export class WorldHover{
   let through:HoverTarget|null=null;
   /* A thing with a card: seen from inside it is only what is round you, and through its glass you ask for what is behind (it answers when nothing is). */
   const asked=(t:HoverTarget,box:THREE.Box3,hit:THREE.Object3D)=>{if(box.containsPoint(this.camera.position))return null;if(solid(hit))return t;through??=t;return null;};
-  search:for(const hit of RAYS.nearest(roots,ray)){if(!visible(hit.object))continue;let o:THREE.Object3D|null=hit.object;
+  search:for(const hit of RAYS.nearest(roots,ray)){if(pooled(hit.object)||!visible(hit.object))continue;let o:THREE.Object3D|null=hit.object;
    const copy=hit.instanceId===undefined?null:this.o.copy?.(hit.object,hit.instanceId)??null,thing=copy&&this.o.entity(copy.id);
    if(thing){/* one of many copies drawn as one mesh: the mesh's own box is all of theirs */
     const t=asked({...thing,markerPoint:thing.point,radius:Math.max(.5,copy.box.getSize(new THREE.Vector3()).length()/2)},copy.box,hit.object);

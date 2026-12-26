@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { EntityInstancer } from '../src/EntityInstancer.ts';
+import { MotionInstancer } from '../src/MotionInstancer.ts';
 import { WorldHover, type HoverTarget } from '../src/WorldHover.ts';
 import { CLICK_PIVOT_DELAY_MS, WorldRtsCamera } from '../src/WorldRtsCamera.ts';
 import { WorldTouchFree } from '../src/touch/WorldTouchFree.ts';
@@ -71,6 +72,16 @@ test('copies the look draws back to front, each in another place of the mesh tha
   const { at: under } = page(t, root, at, { copy: copies, eye: [0, 3, 12] });
   for (const [id, p] of Object.entries(at)) assert.equal(under(p[0], 0.5, p[2] + 0.2)?.id, id);
   assert.equal(copies.copyAt(new THREE.Mesh(), 0), null); assert.equal(copies.copyAt(pool.meshes[0], 7), null, 'an empty place');
+});
+
+test('a thing that moves, drawn again by the motion pools in the same place, answers whichever of the two the ray names first', (t) => {
+  for (const poolsFirst of [true, false]) {
+    const pools = new MotionInstancer(), root = new THREE.Group(), punt = new THREE.Group(), wall = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 0.1), mat());
+    punt.name = 'e_punt0'; punt.position.set(1, 0.5, 0); punt.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat())); wall.position.set(-3, 1, 3);
+    root.add(...(poolsFirst ? [pools.group, punt] : [punt, pools.group]), wall, box('e_statue', -4, 1, 0, [1, 2, 1])); assert.equal(pools.track(punt), 1); pools.sync();
+    const { at } = page(t, root, { e_punt0: [1, 0, 0], e_statue: [-4, 0, 0] });
+    assert.equal(at(1, 0.5, 0.5)?.id, 'e_punt0', `pools first: ${poolsFirst}`); assert.equal(at(-3, 1, 3), null, 'a nameless wall still hides what is behind it');
+  }
 });
 
 test('glass does not keep a click from the Soul or the thing behind it; with nothing behind, the glass itself answers', (t) => {
