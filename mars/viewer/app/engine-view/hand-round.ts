@@ -50,11 +50,12 @@ export function layRound(arm: Arm, on: Round, maxExt: number, body: THREE.Object
 /** How far each finger of a hand, and its thumb, close until they touch a bar of radius `r` that lies in it, `slant` of `SLANT`
  *  aslant (from the thumb's side toward the fingers): worked out once for each arm, thickness and slant, for the hand lies about
  *  the thing the same way wherever that is. The fingers are as they were measured (`arm.rest`) while this is asked. */
-const closed = new WeakMap<Arm, Map<string, number[]>>(), SLANT = Math.PI / 12;
+const closed = new Map<string, number[]>(), hands = new WeakMap<Arm, string>(), SLANT = Math.PI / 12;
 function closeOf(arm: Arm, own: Axes, r: number, slant: number): number[] {
-  let of = closed.get(arm); if (!of) closed.set(arm, of = new Map());
-  const key = `${r}|${slant}`, had = of.get(key); if (had) return had;
-  const scale = arm.hand.getWorldScale(V()).x || 1, c = Math.cos(slant * SLANT), s = Math.sin(slant * SLANT);
+  // (by the hand's build, not by the arm: a body drawn off screen for a blend has arms of its own, new ones every picture)
+  let hand = hands.get(arm); if (hand === undefined) hands.set(arm, hand = [arm.side, ...arm.palmLocal, ...arm.rest.flatMap(({ o, q }) => [...o.position, ...q])].map((x) => (+x).toFixed(4)).join());
+  const scale = arm.hand.getWorldScale(V()).x || 1, key = `${hand}|${scale.toFixed(3)}|${r}|${slant}`, had = closed.get(key); if (had) return had;
+  const c = Math.cos(slant * SLANT), s = Math.sin(slant * SLANT);
   const across = own.ahead.clone().multiplyScalar(c).addScaledVector(own.thumb, -s), mid = arm.palmLocal.clone().addScaledVector(own.ahead, AHEAD / scale).addScaledVector(own.out, (r + PALM) / scale);
   // how far the bones of a chain are from the bar's middle line, seen along the bar, m
   const near = (chain: THREE.Object3D[]) => {
@@ -65,7 +66,7 @@ function closeOf(arm: Arm, own: Axes, r: number, slant: number): number[] {
   const now = arm.rest.map(({ o }) => o.quaternion.clone()); arm.rest.forEach(({ o, q }) => { if (o !== arm.hand) o.quaternion.copy(q); }); arm.hand.updateMatrixWorld(true);
   const out = chainsOf(arm).map((chain, f) => { let k = 0; for (; k < 1.6; k += 0.04) { bend(arm, own, chain, f === 4, 0.04); if (near(chain.slice(f === 4 ? 0 : 1)) < r + FINGER) break; } return k; });
   arm.rest.forEach(({ o }, i) => o.quaternion.copy(now[i])); arm.hand.updateMatrixWorld(true);
-  of.set(key, out); return out;
+  closed.set(key, out); return out;
 }
 const chainsOf = (arm: Arm) => [...[0, 1, 2, 3].map((f) => arm.fingers.slice(f * 4, f * 4 + 4)), arm.thumb];
 /** Turn a chain's joints toward the palm: the fingers about the line of their knuckles, the thumb about the line of the hand. */

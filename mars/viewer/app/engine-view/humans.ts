@@ -516,6 +516,8 @@ export type SampledHuman = {
   activityAge?: number;
   /** Immutable prior drawn context at the newest activity boundary, including any still-visible origin. */
   clipOrigin?: ClipOrigin;
+  /** #11068: its hands are on what it drives, which goes with the body. */
+  steered?: boolean;
   /** Recorded seat before departure, retained separately from the current (now absent) seat. */
   seatOrigin?: { height?: number; tick?: number; phase?: number; sample?: SampledHuman };
   /** #6871: the world's glide of a recorded sit or rise this body is in, or within ACT_BLEND past: where the world has
@@ -2562,7 +2564,7 @@ export class HumanViews {
         try {
           for(let i=start;i>=0;i--){
             const source=sources[i],prior=sources[i+1];
-            const sample={...source.sample,id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,
+            const sample={...source.sample,...handsAlong(source.sample,v.cur.p,v.cur.yaw),id:h.name,p:[...v.cur.p] as [number,number,number],yaw:v.cur.yaw,
               ...(origin&&prior?{clipOrigin:{age:prior.age,sample:prior.sample,drawn:origin}}:{})};
             if(sample.bodyModel)evaluator.setBodyTemplates(new Map([[sample.bodyModel,v.rig.template]]));
             evaluator.setFrame([sample],boundary-source.offset);talkAs(evaluator.views.get(h.name),v,boundary-source.offset);
@@ -4348,4 +4350,13 @@ function nearestOnSegment(a: THREE.Vector3, b: THREE.Vector3, q: THREE.Vector3, 
   const y = a.y + ab.y * t;
   if (y > maxY && Math.abs(ab.y) > 1e-6) t = clamp01(Math.min(t, (maxY - a.y) / ab.y));
   return a.clone().addScaledVector(ab, t);
+}
+
+/** #11068: hands on a thing that goes with the body (`rounds`, steered) are kept about the body while an earlier pose of it is drawn where it is now. */
+function handsAlong(s: SampledHuman, p: readonly number[], yaw: number): Partial<SampledHuman> {
+  if (!s.steered || !s.hands) return {};
+  const a = yaw - s.yaw, c = Math.cos(a), n = Math.sin(a), turn = (q: readonly number[]) => [c * q[0] - n * q[2], q[1], n * q[0] + c * q[2]] as [number, number, number];
+  const go = (q?: readonly number[]) => { if (!q) return undefined; const d = turn([q[0] - s.p[0], q[1] - s.p[1], q[2] - s.p[2]]); return [p[0] + d[0], p[1] + d[1], p[2] + d[2]] as [number, number, number]; };
+  const round = (r: any) => r && { ...r, at: go(r.at), along: turn(r.along) }, r = (s as any).rounds;
+  return { hands: { left: go(s.hands.left), right: go(s.hands.right) }, ...(r ? { rounds: { left: round(r.left), right: round(r.right) } } : {}) } as Partial<SampledHuman>;
 }
