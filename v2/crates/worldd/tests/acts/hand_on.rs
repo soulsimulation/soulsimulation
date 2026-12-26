@@ -8,6 +8,7 @@ const KITCHEN: &str = r#"{ "format": "souls-entry/1", "kind": "test:rack", "owne
   "links": { "filler": { "n": 1, "from": "body", "most": 3, "audience": { "rule": "everyone" } },
     "boiler": { "n": 2, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
   "geometry": { "bounds_mm": [300, 100, 300] },
+  "state": { "out": { "n": 28, "type": "int", "default": 0, "min": 0, "max": 9, "audience": { "rule": "everyone" } } },
   "roles": { "filler": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } },
     "boiler": { "need": "optional", "places": { "in": "here", "within_mm": 3000 },
       "handed": { "kinds": ["test:vessel"], "by": "filler" } } },
@@ -24,6 +25,10 @@ const KITCHEN: &str = r#"{ "format": "souls-entry/1", "kind": "test:rack", "owne
       "steps": [{ "step": "wait", "us": 200000 }],
       "effects": [{ "change": "offer", "what": { "held": "test:vessel" }, "to": { "link": "boiler" },
         "event": "held_out" }] },
+    "count_on": { "who": { "link": "filler" }, "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
+      "steps": [{ "step": "wait", "us": 200000 }],
+      "effects": [{ "change": "offer", "what": { "held": "test:vessel" }, "to": { "link": "boiler" },
+          "event": "held_out" }, { "change": "set", "field": "out", "by": 1, "event": "counted" }] },
     "drop_in": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }], "steps": [],
       "effects": [{ "change": "remove", "what": { "held": "test:vessel" }, "event": "dropped_in" }] } } }"#;
 
@@ -105,6 +110,8 @@ fn built_with(full: u64) -> Replica {
     world_of(zone_place(), all)
 }
 
+type Params = BTreeMap<u64, Value>;
+
 struct Shift {
     run: Run,
     made: Replica,
@@ -172,10 +179,15 @@ impl Shift {
 
     /// Cook `k` asks `verb` of `target`, arriving at `tick`.
     fn ask(&mut self, tick: i64, k: usize, verb: &str, target: Id) {
+        self.ask_with(tick, k, verb, target, BTreeMap::new());
+    }
+
+    /// The same, with `params`.
+    fn ask_with(&mut self, tick: i64, k: usize, verb: &str, target: Id, params: Params) {
         let who = cooks()[k];
         let sequence = self.sequence.entry(who).or_default();
         *sequence += 1;
-        let bytes = intent_bytes(who, *sequence, verb, Some(target), BTreeMap::new());
+        let bytes = intent_bytes(who, *sequence, verb, Some(target), params);
         let (reply, rx) = std::sync::mpsc::channel();
         let sent = answers::Event::ArrivalAt { tick, bytes, reply };
         self.run.world.events.send(sent).unwrap();
@@ -454,4 +466,79 @@ fn i10932_a_restart_between_the_offer_and_the_yes_neither_loses_nor_doubles_it()
     assert_eq!(s.does(0, "activity:accept", offers[1].0), Ok(()));
     assert_eq!(s.holder(dumpling), Some(boiler));
     s.over();
+}
+
+/// One dumpling, two givers: while the first filler's act holds it out, the dumpling goes to the second by a give between
+/// the two, in every tick of it, and the second holds it out as well. Whoever holds it is its one giver: of the yeses to
+/// all that was offered one counts, and the dumpling is in one hand after each.
+#[test]
+fn i10932_a_thing_that_changes_hands_meanwhile_has_one_giver() {
+    let mut twice = 0;
+    for after in 0..8 {
+        let mut s = Shift::new(0);
+        let [boiler, first, second, _] = cooks();
+        let dumpling = dumplings()[1];
+        assert_eq!(s.does(2, "test:drop_in", kitchen()), Ok(()));
+        let kind = give_kind().name;
+        let given = BTreeMap::from([
+            (1, Value::Text(kind)),
+            (2, Value::Text(name("souls:giver"))),
+            (3, Value::Array(vec![second.to_value()])),
+            (4, dumpling.to_value()),
+        ]);
+        s.ask_with(s.tick + 1, 1, "activity:offer", ground(), given);
+        s.to(s.tick + 5);
+        assert_eq!(s.said(), [Ok(())]);
+        let between = s.offers()[0].0;
+        let t = s.tick + 1;
+        s.ask(t, 1, "test:hand_on", kitchen());
+        s.ask(t + after, 2, "activity:accept", between);
+        s.ask(t + after + 1, 2, "test:hand_on", kitchen());
+        s.to(t + 30);
+        let said = s.said();
+        let held_out: Vec<_> = s.offers().split_off(1);
+        println!("given on {after} ticks later: {said:?}, offers {held_out:?}");
+        assert_eq!(said[1], Ok(()), "the give between the two");
+        assert_eq!(said[2], Ok(()), "whoever has it now holds it out");
+        assert_eq!(s.holder(dumpling), Some(second));
+        twice += usize::from(held_out.len() == 2);
+        let yeses: Vec<_> = (held_out.iter())
+            .map(|(offer, giver, asked, thing)| {
+                assert_eq!((&asked[..], *thing), (&[boiler][..], dumpling));
+                let yes = s.does(0, "activity:accept", *offer);
+                let now = if yes.is_ok() { boiler } else { second };
+                assert_eq!(s.holder(dumpling), Some(now), "in one hand");
+                (*giver, yes)
+            })
+            .collect();
+        for (giver, yes) in yeses {
+            match giver == second {
+                true => assert_eq!(yes, Ok(())),
+                false => assert_eq!((giver, yes), (first, Err("give.not-held".to_owned()))),
+            }
+        }
+        s.over();
+    }
+    assert!(twice > 0, "in some tick both had held it out");
+}
+
+/// An act that hands on and also changes its thing holds the thing as any act with an effect does: a second one is refused
+/// meanwhile. An act that only hands on neither waits for it nor keeps it waiting.
+#[test]
+fn i10932_an_act_that_also_changes_the_thing_holds_it_as_before() {
+    let ask = |one: &str, other: &str| {
+        let mut s = Shift::new(0);
+        s.ask(20, 1, one, kitchen());
+        s.ask(21, 2, other, kitchen());
+        s.to(40);
+        let (said, offers) = (s.said(), s.offers().len());
+        s.over();
+        println!("{one}, then {other}: {said:?}, offers {offers}");
+        (said, offers)
+    };
+    let held = Err("thing-reserved".to_owned());
+    assert_eq!(ask("test:count_on", "test:count_on"), (vec![Ok(()), held], 1));
+    let both = (vec![Ok(()), Ok(())], 2);
+    assert_eq!(ask("test:count_on", "test:hand_on"), both);
+    assert_eq!(ask("test:hand_on", "test:count_on"), both);
 }
