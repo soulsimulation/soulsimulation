@@ -14,7 +14,7 @@ use replica::kinds::sizes::{Build, Size};
 use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
-use replica::world_model::plain;
+use replica::world_model::{plain, show};
 use sim::activity::carry::{Carry, GRIP_REACH, Load, node_bears, node_way, outline_at, yaw_toward};
 use sim::controller::Controller;
 use sim::ground::scene::{FLOOR, Surface, Xform, floors_held, slot_point, stood_on, xform_to};
@@ -1103,6 +1103,12 @@ impl Engine {
             .filter(|d| near(*d) && Engine::no_floor_over(goes, axis, middle, *d))
             .collect();
         let mut served: Vec<Option<Option<T>>> = vec![None; ways.len()];
+        let all = tries(axis, load.half_length + 2 * GRIP_REACH);
+        let (n_all, n_near) = (all.len(), all.iter().filter(|d| near(**d)).count());
+        let mut said: BTreeMap<String, usize> = BTreeMap::new();
+        eprintln!("NUM ways: {n_all} tried, {n_near} near somebody above, {} of them under no floor; steps_in {steps_in} over {over} shared {} hold {hold} band {band:?} node {:?} level {}", ways.len(), b.slots.shared_reach(hands), node, goes.level);
+        for f in tree.children(tree.handle(goes.plan)?)?.iter() { let n = tree.node(*f)?; eprintln!("NUM child {} slot {:?} load {}", n.kind().as_str().split('@').next().unwrap_or(""), n.slot(), self.loads.get(plain(n.kind().as_str())).is_some()); }
+        for (q, h) in fixed.quads.iter().zip(&fixed.heights) { let c = [q.iter().map(|p| p[0]).sum::<i64>() / 4, q.iter().map(|p| p[1]).sum::<i64>() / 4]; if (c[0] - middle.x).abs() < 5_000_000 && (c[1] - middle.z).abs() < 6_000_000 { eprintln!("NUM fixed at {},{} heights {h:?} half {},{}", (c[0] - middle.x) / 1000, (c[1] - middle.z) / 1000, q.iter().map(|p| (p[0] - c[0]).abs()).max().unwrap_or(0) / 1000, q.iter().map(|p| (p[1] - c[1]).abs()).max().unwrap_or(0) / 1000); } }
         for (in_steps, room) in [(false, ROOM), (false, 0), (true, ROOM), (true, 0)] {
             if in_steps && !steps_in {
                 break;
@@ -1115,7 +1121,9 @@ impl Engine {
                     false => Some(from).filter(|d| stands(*d, room)),
                     true => farther(from, room),
                 };
+                *said.entry(format!("{in_steps} {room} asked")).or_default() += 1;
                 let Some(raised) = raised else { continue };
+                *said.entry(format!("{in_steps} {room} crew stands")).or_default() += 1;
                 let got = served.get_or_insert_with(|| {
                     let n = (off(from, Vec3::ZERO).isqrt() / BESIDE_STEP as i128) as usize + 1;
                     let rests = |k| {
@@ -1128,13 +1136,19 @@ impl Engine {
                     })
                 });
                 let Some(got) = got else { continue };
+                *said.entry(format!("{in_steps} {room} those above hold it")).or_default() += 1;
                 let (low, high) = (goes.level + load.carried, beside(raised, node.0.y));
+                let up = node_way(&fixed, load, goes.level, beside(raised, low), high);
+                let inw = node_way(&fixed, load, goes.level, high, node);
+                if let Err(e) = &up { *said.entry(format!("{in_steps} {room} up no: {} {}", e.name, e.detail)).or_default() += 1; }
+                if let Err(e) = &inw { *said.entry(format!("{in_steps} {room} in no: {} {}", e.name, e.detail)).or_default() += 1; }
                 let clear = |a, b| node_way(&fixed, load, goes.level, a, b).is_ok();
                 if clear(beside(raised, low), high) && clear(high, node) {
                     return Some((raised, got.clone()));
                 }
             }
         }
+        for (k, n) in &said { eprintln!("NUM {k}: {n}"); }
         None
     }
 
@@ -1306,6 +1320,11 @@ impl Engine {
         let c = &b.runner.controller;
         let sizes: Vec<Size> = above.iter().map(|m| body_class(c, *m)).collect();
         let far = GRIP_REACH - SPARE + reach_all(&sizes);
+        eprintln!("NUM part {} in place at {:?}, highest grip {}, level {}; crew {crew} {hands:?} above {above:?}; reaches {:?}; shared {}", goes.kind.split('@').next().unwrap_or(""), goes.at, goes.high, goes.level, who.iter().map(|m| b.slots.reach_of(*m)).collect::<Vec<_>>(), b.slots.shared_reach(hands));
+        eprintln!("NUM grips {:?} theirs {theirs:?}", grips.iter().map(|g| [(g.x - goes.at.0.x) / 1000, (g.y - goes.level) / 1000, (g.z - goes.at.0.z) / 1000]).collect::<Vec<_>>());
+        for d in &goes.decks { eprintln!("NUM deck {} tops {:?}", show(d.node), d.tops.iter().map(|t| (t.y / 1000, t.ring.iter().map(|p| [(p[0] - goes.at.0.x) / 1000, (p[1] - goes.at.0.z) / 1000]).collect::<Vec<_>>())).collect::<Vec<_>>()); }
+        for s in &stands { let n = s.places.at.len(); let m = *above.first()?; eprintln!("NUM places {n}, {} fit, {} can be stood on, {} both", (0..n).filter(|k| s.fits(*k, m)).count(), (0..n).filter(|k| s.spot(*k, m).is_some()).count(), s.open_to(m).at.len()); }
+        for m in who { let body = b.runner.controller.body(*m); eprintln!("NUM body {} frame {:?} at {:?}", show(*m), frame_of(c, *m), body.map(|k| k.pose.position)); }
         let reached = |from: Vec3| {
             let there = |g: &Vec3| Vec3::new(g.x + from.x, 0, g.z + from.z);
             let mut grips = grips.iter().map(there);
