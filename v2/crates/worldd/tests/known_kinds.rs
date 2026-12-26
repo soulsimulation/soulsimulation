@@ -17,7 +17,12 @@ fn id(scope: u8, n: u64) -> Id {
     Id::new(Scope([scope; 16]), n).expect("an id")
 }
 
-/// The template with nothing in it, which knows the release's list.
+/// The facts of a world with nothing in it: one tile of level ground, 2 m a side.
+const LAND: &str = r#"{"format":"souls/import-eden/1","kinds":[],"things":[],"doors":[],"places":[],
+"ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","classes":"AAAAAA=="}]},
+"bake":{},"byRef":{}}"#;
+
+/// A world with nothing in it ([`LAND`]), which knows the release's list.
 struct Empty {
     live: Replica,
     world: World,
@@ -28,12 +33,7 @@ struct Empty {
 
 impl Empty {
     fn new() -> Empty {
-        let facts = format!(
-            "{}/../../../worlds/templates/empty/facts.json",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let facts = std::fs::read_to_string(facts).expect("its facts");
-        let im = import_eden::load_with(&facts, &[]).expect("it loads");
+        let im = import_eden::load_with(LAND, &[]).expect("it loads");
         let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
         let next = im.tree.to_state().next;
         let mut kinds = im.rules.kinds;
@@ -305,7 +305,7 @@ fn a_helper_and_an_operator_have_no_kind_defined_by_its_name() {
     .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
     let before = w.live.version();
     let sign = r#"{"format":"souls-entry/1","kind":"gene:sign","owner":"thing",
-  "forms":{"ring":{"who":"anyone","effects":[]}}}"#;
+  "forms":{"ring":{"who":"anyone","steps":[{"step":"wait","us":1000000}]}}}"#;
     let record = Value::Bytes(sign.as_bytes().to_vec());
     let theirs = Empty::place(
         1,
