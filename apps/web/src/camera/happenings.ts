@@ -3,8 +3,8 @@
 // names the world time (µs) it is asked of. The page's records run ahead of its picture by 0.6 to 1.1 s, so ask of the picture's time and
 // what ends or begins just after it is known already.
 //
-//   const h = new Happenings(hears); // `hears(speaker, reach mm)`: the bodies a line said aloud reaches now (WorldFacts has it); without
-//                                    // it, only those who name each other talk
+//   const h = new Happenings(hears); // `hears(speaker, reach mm, to)`: the bodies a line said aloud to `to` (or null) reaches now
+//                                    // (WorldFacts has it); without it, a line reaches the one it names and nobody else
 //   h.snapshot(s);                 // the whole state as the page first has it (or has it again)
 //   h.part(p);                     // each part, in order: its events (`told`, v2-engine/source/told-record.ts), its nodes, what it removed
 //
@@ -98,14 +98,14 @@ export class Happenings {
   private due = new Map<string, { at: number; by: number }>();
   private talks: Happening[] = [];
   /** The lines said lately, and whom each reached: one who answers begins a talk with its speaker, or comes into theirs. */
-  private lines: { body: string; until: number; reached: ReadonlySet<string> }[] = [];
-  private readonly hears: (speaker: string, reach: number) => Iterable<string>;
+  private lines: { body: string; to: string | null; until: number; reached: ReadonlySet<string> }[] = [];
+  private readonly hears: (speaker: string, reach: number, to: string | null) => Iterable<string>;
   private offers = new Map<string, Happening>();
   private groups = new Map<string, Happening>();
   /** When each member joined, by activity. */
   private joined = new Map<string, Map<string, number>>();
 
-  constructor(hears: (speaker: string, reach: number) => Iterable<string> = () => []) { this.hears = hears; }
+  constructor(hears: (speaker: string, reach: number, to: string | null) => Iterable<string> = (_speaker, _reach, to) => to ? [to] : []) { this.hears = hears; }
 
   /** The whole state. What was told of and is not in it is over; where parts were passed over, so is every walk and gesture. */
   snapshot(s: { nodes: readonly Node[]; removed: readonly string[] }): void {
@@ -238,7 +238,9 @@ export class Happenings {
       case 'move': return this.move(e.move, e.at);
       case 'said': {
         this.add({ what: 'line', who: [e.body], target: e.to, since: e.at, begun: e.at, ends: at(e.at + e.length) });
-        return this.said(e.body, e.to === e.body ? null : e.to, new Set(e.heard.length ? e.heard : this.hears(e.body, e.reach)), e.at, e.at + e.length);
+        // hearers the world wrote down are those, and the one it names when that one is near enough
+        const to = e.to === e.body ? null : e.to, near = [...this.hears(e.body, e.reach, to)];
+        return this.said(e.body, to, new Set(e.heard.length ? [...e.heard, ...near.filter((b) => b === to)] : near), e.at, e.at + e.length);
       }
       case 'private': return void this.add({ what: 'turn', who: [...new Set([e.body, ...e.members])], since: e.at, begun: e.at, ends: at(e.at) });
       case 'offer': return void this.offers.set(e.offer, this.add({ what: 'offer', name: plain(e.kind), who: [e.by], asked: e.asked, target: e.thing, since: e.at }));
@@ -285,8 +287,12 @@ export class Happenings {
   /** One whose walk begins sits nowhere, also when that walk cut its sit or its rise short. */
   private stands(body: string, t: number): void { const s = this.seats.get(body); if (s && s.since! <= t) this.end(s, t, 'walked-off'); }
 
-  /** A line belongs to the talk its speaker or the one it names is in. One that names nobody answers whoever was just heard by its
-   *  speaker and hears it now: it comes into that one's talk, or the two begin one. To have been reached is not to talk. */
+  /** A line belongs to the talk its speaker or the one it names is in; one it names but does not reach has no part in it. One that names
+   *  nobody answers whoever was just heard by its speaker, hears it now, and had named nobody else: it comes into that one's talk, or
+   *  the two begin one. To have been reached is not to talk.
+   *  Its limits: words are not read, so two pairs within reach of one another who name nobody are one talk of four, and a dense crowd one
+   *  large talk; a talk of people who name nobody begins with its second line; who is where, and in which activity, is taken at the end
+   *  of the line's part, up to half a second after it was said. */
   private said(body: string, to: string | null, reached: ReadonlySet<string>, from: number, end: number): void {
     const ends = (was: number): Ends => { const q = Math.max(was, end + TALK_QUIET_US); return { sure: 'guess', at: q, by: q }; };
     this.lines = this.lines.filter((l) => l.until > from);
@@ -295,14 +301,14 @@ export class Happenings {
       for (const k of going) { const n = who.filter((b) => k.who.includes(b)).length; if (n > most) { best = k; most = n; } }
       return best;
     };
-    let who = to ? [body, to] : [body], k = at(who);
+    let who = to && reached.has(to) ? [body, to] : [body], k = at(who);
     if (!k && !to) {
-      const answered = this.lines.filter((l) => l.body !== body && l.reached.has(body) && reached.has(l.body)).at(-1);
+      const answered = this.lines.filter((l) => l.body !== body && (!l.to || l.to === body) && l.reached.has(body) && reached.has(l.body)).at(-1);
       if (answered) { who = [answered.body, body]; k = at(who); }
     }
     if (k) { k.ends = ends(k.ends.by!); for (const b of who) if (!k.who.includes(b)) k.who.push(b); }
     else if (who.length > 1) this.talks.push(this.add({ what: 'talk', who, since: from, begun: from, ends: ends(0) }));
-    this.lines.push({ body, until: end + TALK_QUIET_US, reached });
+    this.lines.push({ body, to, until: end + TALK_QUIET_US, reached });
   }
   /** One leaves a talk: two stay in it, or it is over. */
   private leaves(k: Happening, body: string, t: number, how: string): void {
