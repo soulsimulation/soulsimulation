@@ -251,7 +251,11 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
     const A = await aClient(r, set, w, origin, alder, `alder-${r.version}`);
     const B = await aClient(r, set, w, origin, named('Birch', r), `birch-${r.version}`);
     await looked(A.run); await looked(B.run);
-    const inbox = async (x) => (await x.run(['pending'])).d?.inbox?.items ?? [];
+    // the word among the kept ones, or, by a client that was away under a minute (0.6.39 on), among what was just heard
+    const given = async (x, text) => {
+      const d = (await x.run(['pending'])).d, heard = (d?.events ?? []).find((e) => e.kind === 'heard' && (e.words ?? e.quoted) === text);
+      return heard ? { heard, note: d.note } : (d?.inbox?.items ?? []).find((i) => i.words === text);
+    };
 
     // A's owner's computer goes away: its client stops.
     const quit = await A.run(['quit']);
@@ -274,10 +278,15 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
     await waitFor('the word kept by the gateway for stopped Alder', () => kept(words), 20_000);
 
     // A's client starts again: `pending` gives the kept word, who said it, when, its age, and the untrusted mark.
-    const item = await waitFor("the kept word in Alder's pending", async () => (await inbox(A)).find((i) => i.words === words));
-    assert.equal(item.kind, 'whisper', JSON.stringify(item));
-    assert.equal(item.untrusted, true, JSON.stringify(item));
-    assert.ok(Number.isFinite(item.saidAt) && Number.isFinite(item.ageMs) && item.ageMs >= 0, `said at a time, with an age: ${JSON.stringify(item)}`);
+    const item = await waitFor("the kept word in Alder's pending", () => given(A, words));
+    if (item.heard) {
+      assert.equal(item.heard.whisper, true, JSON.stringify(item));
+      assert.ok(item.note, `the answer says that others' words are quoted: ${JSON.stringify(item)}`);
+    } else {
+      assert.equal(item.kind, 'whisper', JSON.stringify(item));
+      assert.equal(item.untrusted, true, JSON.stringify(item));
+      assert.ok(Number.isFinite(item.saidAt) && Number.isFinite(item.ageMs) && item.ageMs >= 0, `said at a time, with an age: ${JSON.stringify(item)}`);
+    }
     await waitFor("the gateway's copy acknowledged by Alder's client", () => !kept(words), 20_000);
   });
 }
