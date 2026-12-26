@@ -54,6 +54,7 @@ registerMesh({
       soup.blob([x, y + h + 0.62, z], [0.16, 0.14, 0.16], scale(base, 1.15), 0, 0.05, 3);
     }
     gatePoints(path, gates).forEach((gp, gi) => {
+      if (gates[gi].leaf === false) return;
       const leaf = mat === 'plaster' ? rgb('#2b2e31') : rgb('#7a5636'), y = g(gp.c[0], gp.c[1]);
       const a: [number, number] = [gp.c[0] - gp.d[0] * gp.w / 2, gp.c[1] - gp.d[1] * gp.w / 2];
       // the leaf stands ajar, hinged at one pillar (an open gap, the default); a gate set `state: 'closed'` is shut across it

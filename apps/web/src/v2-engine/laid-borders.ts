@@ -19,7 +19,7 @@ export function borderOf(geometry: Json): Border | undefined {
 /** The params a thing laid along a line is drawn with for that, none if it needs none: its openings (`NodeRec.openings`),
  *  and a creator's own kind's sizes. */
 export function borderParams(n: { openings?: number[][] }, own?: Border): Json | undefined {
-  const gates = (n.openings ?? []).filter((r) => r.length === 2).map(([at, width]) => ({ at: at / 1000, width: width / 1000 }));
+  const gates = (n.openings ?? []).filter((r) => r.length === 2).map(([at, width]) => ({ at: at / 1000, width: width / 1000, leaf: false }));
   if (!gates.length && !own) return undefined;
   return { ...(gates.length ? { gates } : {}), ...(own ? { height: own.high, thickness: own.thick, ...(own.colour ? { color: own.colour } : {}) } : {}) };
 }

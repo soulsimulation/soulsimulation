@@ -76,6 +76,12 @@ test('every L3 def draws within budget on a small world', () => {
   console.log(JSON.stringify(counts));
 });
 
+test('#11141: a gap a creator opened in a wall is drawn with its pillars and nothing hung in it', () => {
+  const w = world(), wall = (id: string, z: number, gates: object[]) => { placeP(w, 'core/garden-wall@1', id, { path: [[0, z], [20, z]] }, { gates }); return tris(draw(w, id)); };
+  const gate = wall('gate', 0, [{ at: 10, width: 2 }]), gap = wall('gap', 10, [{ at: 10, width: 2, leaf: false }]), whole = wall('whole', 20, []);
+  assert.ok(gap < gate, `${gap} against ${gate}: no leaf`); assert.notEqual(gap, whole);
+});
+
 test('#10101: a football goal is drawn at its solid posts, on a long pitch, a short one and a turned one', () => {
   const w = world(), post = new THREE.Color('#f4f4f0');
   const areas: [number, number][][] = [[[-50, -32], [50, -32], [50, 32], [-50, 32]], [[100, 0], [150, 0], [150, 30], [100, 30]], [[-60, 60], [-20, 90], [-38, 114], [-78, 84]]];

@@ -9,7 +9,7 @@ test('#11141: a kind says how thick and how high its things stand along a line, 
   assert.deepEqual(borderOf({ border: { thick_mm: 800, high_mm: 1200 } }), { thick: 0.8, high: 1.2 });
   assert.deepEqual(borderOf({ border: { thick_mm: 100, high_mm: 900 }, parts: [{ color: 'red' }, { color: '#3f6b35' }], palette: { a: '#ffffff' } }), { thick: 0.1, high: 0.9, colour: '#3f6b35' });
   for (const border of [undefined, [800, 1200], { thick_mm: 800 }, { thick_mm: '800', high_mm: 1200 }, { thick_mm: 0, high_mm: 1200 }]) assert.equal(borderOf({ border }), undefined);
-  assert.deepEqual(borderParams({ openings: [[4000, 2000], [1]] }), { gates: [{ at: 4, width: 2 }] });
+  assert.deepEqual(borderParams({ openings: [[4000, 2000], [1]] }), { gates: [{ at: 4, width: 2, leaf: false }] });
   assert.equal(borderParams({}), undefined);
 });
 
@@ -37,7 +37,7 @@ test('#11141: a creator\'s own hedge is drawn along its line, as thick and high 
   assert.deepEqual(up.shape, { path: [[0, 0], [8, 0]], width: 2 }); assert.deepEqual(up.params, { height: 0.9, thickness: 0.6 });
   assert.deepEqual(p.draw(), [], 'drawn already');
   p.k.apply([row('way:box_hedge@1220cd', { 172: [[4000, 2000]] })] as never, []);
-  assert.deepEqual(p.draw()[0].params, { gates: [{ at: 4, width: 2 }], height: 0.9, thickness: 0.6 });
+  assert.deepEqual(p.draw()[0].params, { gates: [{ at: 4, width: 2, leaf: false }], height: 0.9, thickness: 0.6 });
   assert.equal(own().draw()[0]?.shape, undefined, 'at its place, as every other kind of a creator\'s');
 });
 
@@ -47,5 +47,5 @@ test('#11141: a hedge of the library is sent as it always was, and with its open
   const [up] = p.draw();
   assert.match(up.def, /^core-hedge@/); assert.equal(up.params, undefined);
   p.k.apply([row('eden:hedge@1220ab', { 172: [[4000, 2000]] })] as never, []);
-  assert.deepEqual(p.draw()[0].params, { gates: [{ at: 4, width: 2 }] });
+  assert.deepEqual(p.draw()[0].params, { gates: [{ at: 4, width: 2, leaf: false }] });
 });
