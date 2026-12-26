@@ -1,17 +1,37 @@
 // The page's own times and the comparison (page.mjs), and the recording's parts (recording.mjs), on made-up data.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agree, clockOf, pageShots, seedOf } from './page.mjs';
+import { BARS, agree, clockOf, listener, pageShots, sameDecisions, sameFacts, seedOf } from './page.mjs';
 import { Links, partsOf } from './recording.mjs';
 
-const film = { origin: 1_000_000, start: 5000, frames: [4000, 4400, 4900, 5500], rows: [[20, 100], [120, 102], [170, 103]], parts: [[3900, 5e6], [4600, 5.5e6]],
+const film = { origin: 1_000_000, start: 5000, loops: [[4390, 4893, 5091, 5110, 5160], [4000, 4400, 4900, 5015, 5100, 5169.5]], rows: [[20, 100], [120, 102], [170, 103]], parts: [[3900, 5e6], [4600, 5.5e6]],
   rundown: [{ t0: 1004.4, t1: 1004.9, cut: true, key: 'a', souls: ['x'], why: 'soul' }, { t0: 1004.9, t1: 1005.1, cut: false, key: 'a', souls: ['y'], why: 'turn' }, { t0: 1005.1, t1: 1005.17, cut: true, key: 'b', souls: ['z'], why: 'soul' }] };
 
-test('the film\'s clock starts at the first framing, and the frames before the log are counted back', () => {
+test('the film\'s clock: the loop that holds every framing, its exact times, and the log\'s ticks', () => {
   const { open, frames, arrived } = clockOf(film);
   assert.equal(open, 4400);
-  assert.deepEqual(frames.map((f) => [+f.t.toFixed(2), +f.tick.toFixed(1)]), [[0, 87.6], [.5, 97.6], [.62, 100], [.72, 102], [.77, 103]]);
+  assert.deepEqual(frames.map((f) => [+f.t.toFixed(4), +f.tick.toFixed(1)]), [[0, 87.7], [.5, 97.7], [.615, 100], [.7, 102], [.7695, 103]]);
   assert.deepEqual(arrived.map((a) => [+a.t.toFixed(1), a.to]), [[-.5, 5e6], [.2, 5.5e6]]);
+  assert.throws(() => clockOf({ ...film, loops: [film.loops[0]] }), /no loop/);
+});
+test('the same decisions: a good and a bad pair', () => {
+  const l = (...x) => x.map(([t, key, cut = true]) => ({ t, key, souls: [key], cut })), a = l([0, 'a'], [10, 'b'], [20, 'c']);
+  assert.ok(sameDecisions(a, l([0, 'a'], [10.01, 'b'], [20, 'c'])).share >= BARS.decisions);
+  const bad = sameDecisions(a, l([0, 'a'], [10.4, 'b'], [20, 'd'])); assert.ok(bad.share < BARS.decisions); assert.equal(bad.first.t, 10);
+  assert.ok(sameDecisions(a, l([0, 'a'], [10, 'b', false], [20, 'c'])).share < BARS.decisions, 'a glide is no cut');
+  assert.ok(sameDecisions(a, l([0, 'a'], [5, 'x'], [10, 'b'], [20, 'c'])).share < BARS.decisions, 'one too many');
+});
+test('the same facts: a good and a bad pair', () => {
+  const rows = Array.from({ length: 200 }, (_, k) => ({ t: 'walk', at: k, body: 'a', to: null }));
+  assert.ok(sameFacts(rows, rows.map(({ t, at, ...x }) => ({ ...x, at, t }))).share >= BARS.facts); assert.ok(sameFacts(rows, rows.slice(4)).share < BARS.facts); assert.equal(sameFacts(rows, rows.slice(4)).onlyA, 4);
+});
+test('the listener lives on starts and ends: withheld facts, and late ones, show', () => {
+  const S = 1e6, body = (id) => ({ id, kind: 'souls:body@1', parent: null, slot: null }), snap = { nodes: ['a', 'b', 'c'].map(body), removed: [] }, frames = Array.from({ length: 1200 }, (_, k) => ({ t: k * .05, tick: k }));
+  const parts = Array.from({ length: 122 }, (_, k) => ({ t: k * .5 - 1.1, p: { from: k * .5 * S, to: (k + 1) * .5 * S, nodes: [], removed: [], samples: [], told: k % 14 === 4 ? [{ t: 'act', at: k * .5 * S + 1, body: 'abc'[k % 3], thing: null, run: String(k) }] : k % 14 === 12 ? [{ t: 'acted', at: k * .5 * S + 1, body: 'abc'[(k - 8) % 3], run: String(k - 8), how: 'done' }] : [] } }));
+  const l = listener(snap, parts, frames); assert.ok(l.length >= 8, `${l.length} decisions`);
+  assert.equal(sameDecisions(l, listener(snap, parts, frames)).share, 1);
+  assert.ok(sameDecisions(l, listener(snap, parts.map((x) => ({ ...x, p: { ...x.p, told: [] } })), frames)).share < BARS.blind);
+  assert.ok(sameDecisions(l, listener(snap, parts.map((x) => ({ ...x, t: x.t + 2 })), frames)).share < BARS.decisions);
 });
 test('a rundown becomes shots: a glide stays in its shot', () => {
   const s = pageShots(film, 4400);

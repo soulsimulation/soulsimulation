@@ -10,8 +10,9 @@ It writes a shot list for each seed and scores it against what truly happened.
 | `box.mjs` | one viewing: the page's WorldBroadcast on the page's clock |
 | `truth.mjs` | what happened, second by second, with the ends known (`Happenings`, apps/web/src/camera/happenings.ts) |
 | `score.mjs` | the questions below, their weights, the reference path, the random directors |
+| `worths.mjs` | prints the table of ten worths below; a test holds this page to it |
 | `contest.mjs` | directors × seeds, a few processes at a time, and the table; `--again` scores a contest's lists anew without holding it again |
-| `page.mjs` | a real page writes down its seed, frames and arrivals; the box runs on exactly those: do both film the same? |
+| `page.mjs` | a real page writes down its seed, frames, facts and choices; the box runs on exactly those: the same facts, the same decisions? |
 | `live.mjs` | the same for a world played for it: world, page, recording and comparison in one command |
 
     node tools/camera-reel/replay/keep.mjs --page https://<site>/w/<world> --from 2026-12-25T04:28:00Z --minutes 12 --out <folder>/history
@@ -24,10 +25,30 @@ half-second parts, 0.6 to 1.1 s before the picture reaches them. A line is "spea
 
 A page's film must begin after its recording does. A town view is the same view under both of its names.
 
-**Page against box**: the aim is the same subject for 90 % of the time. Broadcast's choices hang on the exact moment of its frames: the box against
-itself, on the same frames with their times off by 0.1 ms, films at least 90 % the same in 11 of 12 seeds (least 72 %); off by 1 ms, in 9 of 12
-(least 67 %; 5 minutes, 6 Souls). A page's times are known no better than that, so one film under 90 % does not yet show a fault of the
-box: the first difference that `page.mjs` names has to be looked at.
+**Page against box** asks three things. The check passes only if all three hold; otherwise it says which failed and ends with an error.
+
+1. **The facts:** at least 99 % of the starts and ends told to the page are in the recording, and the other way round.
+2. **The decisions:** the box is given the page's seed, the exact time of each of its frames, and the moment each part came. At least 90 % of the
+   framings are the same choice of the same Souls, cut or glide alike, within 20 ms. The first that differs is named, with what the
+   page's own log says around it (a page may leave a shot for its picture, which the box cannot see).
+3. **A listener,** a small director made for this check: it cuts to what has just begun and away from what has just ended. It runs on the page's
+   facts and on the recording's; at least 90 % of its decisions must be the same. Then it runs with the facts withheld, which must bring it
+   under 50 %, or the check says nothing on this piece and does not pass. (Today's Broadcast hardly listens: without any facts it filmed the same 99 % of the time.)
+
+Can it fail? Tried in Node, 150 s of two recordings, 12 seeds (the listener 3); how many reach 90 %:
+
+| What is changed | Trial | 04:44 |
+|---|---|---|
+| Nothing | 12 of 12 | 12 of 12 |
+| Frames off by 0.001 ms | 11 of 12 | 12 of 12 |
+| Frames off by 0.1 ms | 7 of 12 | 10 of 12 |
+| Frames off by 1 ms | 0 of 12 | 8 of 12 |
+| Another seed | 0 of 12 | 0 of 12 |
+| Listener: one row in ten missing | 0 of 3 | 0 of 3 |
+| Listener: facts 2 s late, or withheld | 0 of 3 | 0 of 3 |
+
+So frame times are taken from the page exactly, not from its rounded camera log. The finished command passes on a stand-in page, 100 s, and ends with
+an error on the same film with another seed, frames off by 1 ms, a tenth of the facts missing, all missing, or all 2 s late. No real page has been held against the box with this check yet.
 
 One process may show one recording many times, but only that one: the page's modules keep things of the world they saw first.
 
@@ -189,3 +210,5 @@ difference of their means with its 95 % interval. That is the noise of the draws
   - Questions that were out still counted in the whole. Out now means out; the owner's questions are never out.
   - The rule for a winner is new, and the whole decides nothing.
   - Talks between people who name nobody are now seen (`WorldFacts`, #10957): who hears a line is worked out from where everybody stands.
+  - Page against box asked for the same subject 90 % of the time. Two different seeds could reach that, and so could a page without any facts, while frame
+    times off by 1 ms could miss it. It now compares facts, decisions and a director that lives on starts and ends.

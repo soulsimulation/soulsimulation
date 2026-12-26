@@ -68,7 +68,7 @@ function extentOf(rec) {
 }
 
 /** The world as the stream has it at `us`: a snapshot, and the place in `parts` it is up to. */
-function stateAt(rec, us) {
+export function stateAt(rec, us) {
   const nodes = new Map(rec.first.nodes.map((n) => [n.id, n])); let i = 0;
   for (; i < rec.parts.length && rec.parts[i].to <= us; i++) { const p = rec.parts[i]; for (const id of p.removed) nodes.delete(id); for (const n of p.nodes) nodes.set(n.id, n); }
   const all = new Set([...rec.first.nodes, ...rec.parts.flatMap((p) => p.nodes)].map((n) => n.id));
@@ -78,15 +78,15 @@ function stateAt(rec, us) {
 const turn = () => new Promise((ok) => setImmediate(ok));
 
 /** One viewing: Broadcast opened at `openS` seconds into the recording with `seed`, for `seconds`. `search`: the page's switches. `views`: a world's town views.
- *  → `{ shots, frames, ms, choices }`; a shot: `{ from, to (s from the opening), key, label, subject, souls, sort, scale, beats, why, cut }`. */
-export async function run(shown, { seed, search = '', openS = 0, seconds = Infinity, fps = 20, frames: drawn = null, arrived = null, daylight = .8, views = [], mine = [], eden = false, aspect = 16 / 9, onFrame = null, onOpen = null } = {}) {
-  const { rec } = shown, t0 = realNow(), epoch = rec.fromUs / 1000 + openS * 1000 - OPEN_MS;
+ *  → `{ shots, framings, frames, ms }`; `framings`: each row of the page's rundown, `{ t, key, souls, cut }`; a shot: `{ from, to (s from the opening), key, label, subject, souls, sort, scale, beats, why, cut }`. */
+export async function run(shown, { seed, search = '', openS = 0, seconds = Infinity, fps = 20, frames: drawn = null, arrived = null, openMs = OPEN_MS, daylight = .8, views = [], mine = [], eden = false, aspect = 16 / 9, onFrame = null, onOpen = null } = {}) {
+  const { rec } = shown, t0 = realNow(), epoch = rec.fromUs / 1000 + openS * 1000 - openMs;
   const least = Math.max(shown.first, Math.ceil(rec.fromUs / TICK_US)), openTick = drawn?.[0].tick ?? least + Math.round(openS * 1e6 / TICK_US);
   // how far the stream has told the world by `t`: a page's own arrivals, else a half-second part at a time, AHEAD_S before the picture
   let heard = -1; const told = (t, us) => { if (!arrived) return us + AHEAD_S * 1e6; while (heard + 1 < arrived.length && arrived[heard + 1].t <= t) heard++; return heard < 0 ? us : arrived[heard].to; };
   pageAt(search, '/w/' + (rec.name || 'recording'));
   globalThis.__soulsRundown = []; globalThis.__soulsBroadcastCuts = []; globalThis.__soulsBroadcastLog = [];
-  clockAt(OPEN_MS, epoch);
+  clockAt(openMs, epoch);
   speakingNow.clear();
   const store = createDialogueStore(), reader = watchCameraStream(new EventTarget()), send = (data) => reader.dispatchEvent(new MessageEvent('message', { data }));
   const start = stateAt(rec, told(0, openTick * TICK_US));
@@ -107,7 +107,7 @@ export async function run(shown, { seed, search = '', openS = 0, seconds = Infin
     if (tick > end) break;
     const us = tick * TICK_US, known = told(t, us), step = before === null ? 1 / fps : t - before;
     before = t;
-    clockAt(OPEN_MS + t * 1000, epoch);
+    clockAt(openMs + t * 1000, epoch);
     // what the stream has brought by now
     while (part < rec.parts.length && rec.parts[part].to <= known) send({ t: 'part', p: rec.parts[part++] });
     const f = shown.frame(tick); frame = f.entities; records = f.records;
@@ -136,7 +136,7 @@ export async function run(shown, { seed, search = '', openS = 0, seconds = Infin
     onFrame?.({ t, tick, broadcast: b, shot, frame });
   }
   clockAt(null);
-  return { seed, search, openS, shots: shotsOf(rows), log: globalThis.__soulsBroadcastLog.slice(), frames, spoken, ms: Math.round(realNow() - t0) };
+  return { seed, search, openS, shots: shotsOf(rows), framings: rows.map(({ t, r }) => ({ t, key: r.key, souls: [...r.souls], cut: !!r.cut })), log: globalThis.__soulsBroadcastLog.slice(), frames, spoken, ms: Math.round(realNow() - t0) };
 }
 
 /** The framings of the page's rundown as shots: one from cut to cut. A framing glided to stays in its shot, but for a new choice. */
