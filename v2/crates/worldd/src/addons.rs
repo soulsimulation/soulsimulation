@@ -329,8 +329,8 @@ pub struct Tried {
     module: Loaded,
     /// The most steps it took for one of them.
     steps: u64,
-    /// How many days its folder's own test names ([`check`]).
-    days: usize,
+    /// The days its folder's own test names ([`check`]).
+    pub days: Vec<i64>,
 }
 
 /// Days asked before a rule is taken: a year from 1 Jan 2027.
@@ -354,11 +354,11 @@ impl Tried {
     pub fn said(&self) -> String {
         format!(
             "{}: a world takes it. {} bytes, at most {FILE_MOST}; {} steps for the dearest day of 2027, at most \
-             {STEPS_MOST}; days of which its days.json holds: {}",
+             {STEPS_MOST}; days its days.json names, all as it says: {}",
             self.named.name.as_str(),
             self.bytes.len(),
             self.steps,
-            self.days
+            self.days.len()
         )
     }
 }
@@ -382,7 +382,7 @@ fn checked(path: &Path) -> R<Tried> {
         named: Named { name, module },
         bytes,
         steps: 0,
-        days: 0,
+        days: Vec::new(),
     };
     for day in TRIED {
         let (_, steps) = (tried.answer(day, 1))
@@ -410,9 +410,8 @@ pub fn check(dir: &Path) -> R<Tried> {
     let text =
         std::fs::read_to_string(dir.join("days.json")).map_err(|e| format!("days.json: {e}"))?;
     let days = json::parse(&text).map_err(|e| format!("days.json: {e}"))?;
-    let days = (days.obj().filter(|days| !days.is_empty())).ok_or(
-        "days.json: {\"2027-03-04\": [twelve kinds, 0 to 5], or null}, one day at least",
-    )?;
+    let days = (days.obj().filter(|days| !days.is_empty()))
+        .ok_or("days.json: {\"2027-03-04\": [twelve kinds, 0 to 5], or null}, one day at least")?;
     for (on, want) in days {
         let day = day_of(on)
             .ok_or_else(|| format!("days.json: {on} is no day; one is written 2027-03-04"))?;
@@ -426,8 +425,8 @@ pub fn check(dir: &Path) -> R<Tried> {
                 "days.json: {on} is {want}, and the rule answers {got}"
             ));
         }
+        tried.days.push(day);
     }
-    tried.days = days.len();
     Ok(tried)
 }
 

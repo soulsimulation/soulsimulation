@@ -36,11 +36,11 @@ pub(super) fn kept(dir: &Path, called: &str, bytes: &[u8]) -> Named {
 }
 
 /// [`sky_world`] without its views, on a server that runs rules when `start` is given.
-fn world(store: Mem, start: Option<Start>) -> World {
+fn world(store: Mem, start: Option<Start>, sky: daylight::Config) -> World {
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
     cfg.tick = std::time::Duration::from_secs(1);
-    cfg.sky = Some(sky());
+    cfg.sky = Some(sky);
     cfg.measures = false;
     cfg.addons = start;
     let lamps = toggles::World::build(1, 3, 0).replica;
@@ -48,9 +48,19 @@ fn world(store: Mem, start: Option<Start>) -> World {
 }
 
 /// The log of a world gone on from `log` to the tick `end`.
-pub(super) fn ran(log: Vec<u8>, start: Option<Start>, end: i64) -> Vec<u8> {
+fn ran(log: Vec<u8>, start: Option<Start>, end: i64) -> Vec<u8> {
+    ran_under(sky(), log, start, end)
+}
+
+/// [`ran`] for a world whose settings of the sky are `sky`.
+pub(super) fn ran_under(
+    sky: daylight::Config,
+    log: Vec<u8>,
+    start: Option<Start>,
+    end: i64,
+) -> Vec<u8> {
     let store = Mem::with(log);
-    let w = world(store.clone(), start);
+    let w = world(store.clone(), start, sky);
     run_to(&w, end);
     w.stop();
     store.0.lock().unwrap().bytes.clone()
