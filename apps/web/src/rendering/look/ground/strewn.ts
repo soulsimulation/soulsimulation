@@ -97,19 +97,21 @@ type Swapped = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THR
 /** Copies nearer than this are drawn in a finer shape; triangles for one. */
 const NEAR = 34, FINE = 5000;
 type Close = { pool: THREE.InstancedMesh; mesh: THREE.InstancedMesh };
+/** What strewn rocks wear, all of them the same; `fine`: their near copies. */
+export function strewnStone(eye: { value: THREE.Vector4 }, fine: boolean) { const m = stoneMaterial(0, { eye, fine }); m.vertexColors = true; m.name = fine ? 'look ground strewn near' : 'look ground strewn'; return m; }
 /** Gives strewn rocks their stone, and takes it back. Works on what a mesh wears, so pools and single fields are alike. */
 export class Strewn {
   private swapped: Swapped[] = [];
   private shapes = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   private readonly eye = { value: new THREE.Vector4(1e9, 0, 0, NEAR) };
-  private readonly stone = stoneMaterial(0, { eye: this.eye, fine: false });
-  private readonly fine = stoneMaterial(0, { eye: this.eye, fine: true });
+  private readonly stone = strewnStone(this.eye, false);
+  private readonly fine = strewnStone(this.eye, true);
   private close: Close[] = [];
   private readonly fines = new Map<THREE.BufferGeometry, THREE.BufferGeometry>();
   readonly group = new THREE.Group();
   private readonly unseen = new THREE.MeshBasicMaterial({ visible: false });
   private made = '';
-  constructor() { this.stone.vertexColors = true; this.stone.name = 'look ground strewn'; this.fine.vertexColors = true; this.fine.name = 'look ground strewn near'; this.group.name = 'look ground strewn'; this.group.userData.lookGround = true; this.group.userData.cameraTransparent = true; this.unseen.name = 'look ground left out'; }
+  constructor() { this.group.name = 'look ground strewn'; this.group.userData.lookGround = true; this.group.userData.cameraTransparent = true; this.unseen.name = 'look ground left out'; }
   private wear(mesh: THREE.Mesh, geometry: THREE.BufferGeometry, material: THREE.Material) { this.swapped.push({ mesh, geometry: mesh.geometry, material: mesh.material }); mesh.geometry = geometry; mesh.material = material; }
   /** `key`: another one starts afresh. `rocks`: to be stone; `leave`: drawings of what the ground now makes by itself. */
   /** One new shape is broken at a time; true while some are left. */
