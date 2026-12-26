@@ -8,6 +8,7 @@ import { arrivalMark } from '../arrival-marks.ts';
 import { WorldFacts } from '../camera/world-facts.ts';
 import type { NodeRec, PartRec } from '../v2-engine/source/source.ts';
 import { placedDef } from '../v2-engine/source/stream-scene.ts';
+import { setV2History } from '../v2-engine/history.ts';
 import { setLinkEnds } from './link-ends.ts';
 
 const tones: number[] = [], world = { seconds: 0 };
@@ -57,4 +58,46 @@ test('a def\'s own sound for a change is heard as it was where the world tells n
   assert.deepEqual(rung(chime, false), [2], 'the page does not read the world\'s parts');
   const bell = { ...chime, looks: { ...chime.looks, table: chime.looks.table.map((r: object) => ({ ...r, sound: 'bell' })) } };
   assert.deepEqual(rung(bell), [2], 'the entry\'s stroke is another sound, a bell');
+});
+
+test('live again after looking back, a ring is heard at its moment, though a window of the past that is kept reaches past it', () => {
+  setV2History({ stop() {}, struck: () => [] } as never);   // read before the ring: it knows of none
+  try { assert.deepEqual(rung(chime), [3.3]); } finally { setV2History(null); }
+});
+
+test('looking back, a ring is heard once too, by the strokes of the time shown', () => {
+  const past = { stop() {}, struck: () => [{ at: 3_300_000, place: [4, 0, 2], sounds: [{ sound: 'chime', reach_mm: 12_000, volume_permille: 500 }] }] };
+  const back = (strokes: boolean, was?: null) => {
+    const id = `c${++scene}`, state = { rings: 0 }, chimed = { id, def: def.ref, in: { parent: 'world' }, p: [4, 0, 2], state };
+    setLinkEnds({ struck: () => [], ends: () => [], holders: () => [], at: () => null } as never);   // the live world told none of it
+    setV2History((strokes ? { ...past, was: () => undefined } : { stop() {}, struck: () => null, was: () => was }) as never);
+    const model = { editSeq: scene, entities: new Map([[id, chimed]]), resolvedDef: () => def, worldPose: () => ({ x: 4, y: 0, z: 2, s: 1, yaw: 0 }), terrain: { peek: () => 0, sample: () => 0 }, ground: () => ({ extent: [-50, -50, 50, 50] }), state: { sky: {}, water: null } };
+    (globalThis as { __soulsEntity?: unknown }).__soulsEntity = { layer: { model, groundAt: () => 0 }, camera: { position: { x: 4, y: 1.6, z: 4 } }, residents: () => [], get past() { return world.seconds >= 2 && world.seconds < 5; }, get worldSeconds() { return world.seconds; } };   // live, back from 2 to 5 s, live
+    tones.length = 0;
+    for (let n = 10; n <= 60; n++) { world.seconds = n / 10; if (n === 33) state.rings = 1; mock.timers.tick(100); }
+    setV2History(null);
+    return [...tones];
+  };
+  assert.deepEqual(back(true), [3.3]);
+  assert.deepEqual(back(false), [], 'a ring of today is not heard in a past whose strokes are not read yet');
+  assert.deepEqual(back(false, null), [], 'nor on the way back to the present, where the bell was not there then');
+});
+
+test('looking back, a thing sounds by its state of then: a tap that ran is heard, one that was off or not there is silent, and today is as it was', () => {
+  const made = (name: string, kind: string) => ({ ref: `x/${name}@1`, name, hash: name, tags: [name], state: { on: { type: 'bool' } }, components: { sound: { kind, when: 'on', radius: 20 } }, params: {}, slots: [], surfaces: [], parts: [], solids: [] }), defs = [made('tap', 'water'), made('jukebox', 'music')];
+  type Seen = { state(): { jukebox: { near: boolean }; heard: { id: string }[] } };
+  const heard = (today: boolean, was: object | null | undefined, past = true) => {
+    const id = `t${++scene}`, things = defs.map((d, i) => ({ id: id + i, def: d.ref, in: { parent: 'world' }, p: [4, 0, 2], state: { on: today } }));
+    setLinkEnds(null); setV2History({ stop() {}, struck: () => null, was: (x: string) => (x.startsWith(id) ? was : undefined) } as never);
+    const model = { editSeq: scene, entities: new Map(things.map((t) => [t.id, t])), resolvedDef: (ref: string) => defs.find((d) => d.ref === ref), worldPose: () => ({ x: 4, y: 0, z: 2, s: 1, yaw: 0 }), terrain: { peek: () => 0, sample: () => 0 }, ground: () => ({ extent: [-50, -50, 50, 50] }), state: { sky: {}, water: null } };
+    (globalThis as { __soulsEntity?: unknown }).__soulsEntity = { layer: { model, groundAt: () => 0 }, camera: { position: { x: 4, y: 1.6, z: 4 } }, residents: () => [], past, get worldSeconds() { return world.seconds; } };
+    for (let n = 0; n < 5; n++) { world.seconds += 0.1; mock.timers.tick(100); }
+    const s = (globalThis as unknown as { __edenSound: Seen }).__edenSound.state(); setV2History(null);
+    return [s.heard.some((h) => h.id === `${id}0`), s.jukebox.near, things[0].state.on];
+  };
+  assert.deepEqual(heard(false, { on: true }), [true, true, false], 'on then, off today');
+  assert.deepEqual(heard(true, { on: false }), [false, false, true], 'off then, on today');
+  assert.deepEqual(heard(true, null), [false, false, true], 'not there then');
+  assert.deepEqual(heard(true, undefined), [true, true, true], 'the same then');
+  assert.deepEqual(heard(true, { on: false }, false), [true, true, true], 'live, with a past still kept');
 });

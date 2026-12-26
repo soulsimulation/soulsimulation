@@ -23,6 +23,7 @@ import { same as sameRecord } from './source/same-record.ts';
 import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
+import { turningParts } from './seat-turns.ts';
 import { planPlaces } from './plan-entry.ts';
 import { libraryDef, outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { KIND_COVER } from './source/kind-bounds.ts';
@@ -37,6 +38,7 @@ import { boardOf, boardWords } from './board-words.ts';
 import { nameOf } from './doing.ts';
 import { isLaid, planksOf } from './laid-planks.ts';
 import { borderOf, borderParams, type Border } from './laid-borders.ts';
+import { previewedAt } from './previewed.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
@@ -180,7 +182,7 @@ export function followKind(entry: Json): FollowKind {
   return { ...(laid ? { laid } : {}), ...(Object.keys(textFields).length ? { textFields } : {}), ...(written.length ? { written } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}), ...(board ? { board } : {}) };
 }
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
-function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
+function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[]; components?: Json } | null {
   const looks = obj(entry.looks), shape = obj(looks?.shape);
   if (!shape || !Array.isArray(shape.shapes) || !shape.shapes.length) return null;
   let args: Json;
@@ -191,7 +193,9 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   // A row of a field the kind keeps to some is left out: the page is told no such field, so its part is drawn as built,
   // always the same (a hand of cards is a fan of a few, however many its player holds).
   const kept = (row: unknown) => { const a = obj(obj(obj(entry.state)?.[String(obj(row as Json)?.field)])?.audience); return !!a && a.rule !== 'everyone'; };
-  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
+  // #11025: a ride's parts that go round with its seats are drawn where those are, not turned once by the table
+  const ring = turningParts(entry as Parameters<typeof turningParts>[0]), rides = (r: unknown) => { const a = obj(r as Json); return a?.do === 'rotate' && !!ring?.parts.has(String(a.part)); };
+  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r) && !rides(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
     : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;
@@ -202,7 +206,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   if (faces.length) args = { ...args, faces };
   if (laid) args = { ...args, laid: laid.laid };
   if ((faces.length || laid) && !tags.includes('sign-text')) tags.push('sign-text');
-  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags };
+  return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags, ...(ring ? { components: { spin: { axis: ring.axis, role: ring.role, rpm: 0 } } } : {}) };
 }
 
 /** A creator's kind's record (its bytes) as the old page's def, with the model's hash when it names one; null when it is
@@ -244,7 +248,7 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(own?.tags.length ? { tags: own.tags } : {}) });
+      ...(own?.tags.length ? { tags: own.tags } : {}), ...(own?.components ? { components: own.components } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
@@ -820,6 +824,7 @@ export class CreatorKinds {
       // #8653: a thing made in a place of a thing already there (a roll laid on a table) appears in that place: the drop
       // from the sky is for what is put down on the ground
       else if (n.slot != null && n.parent && !m.entities.has(eid) && m.entities.has(this.entityOf(n.parent))) inPlace.push(eid);
+      else if (!m.entities.has(eid) && previewedAt(to.p)) inPlace.push(eid); // Build showed a box there: it takes the box's place
       // K5: a part carried laid flat is drawn so (the layer's `r: [yaw, x, z]`), and stood up again once set down so
       const r = turnOf(to, this.tilted.has(eid));
       if (to.tilt) this.tilted.add(eid); else this.tilted.delete(eid);
