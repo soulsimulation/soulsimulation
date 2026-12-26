@@ -1,7 +1,8 @@
 //! #9142: a joined build or take-apart that gets no further. For as long as no part of it moves and nobody comes nearer to
 //! where the build has them stand, it makes no progress, whatever the reason is. After [`LED_SAID`] of that, each member
-//! with nothing to do stands back out of the working space, once: whoever idles there may be what stops it, also where
-//! nothing says so. The count begins again with the next progress.
+//! with nothing to do stands back out of the working space: whoever idles there may be what stops it, also where nothing
+//! says so. One who comes back into it by itself is asked again after as long. The count begins again with the next
+//! progress.
 use super::*;
 
 /// How many walks of one build are kept at the most.
@@ -25,8 +26,8 @@ pub(in crate::engine) struct NoProgress {
     told: Vec<Told>,
     /// Who went or stood somewhere for the build as the last pass ended.
     at_work: BTreeSet<Id>,
-    /// Who was asked to stand back since the last progress.
-    asked: BTreeSet<Id>,
+    /// Who was asked to stand back since the last progress, and when last.
+    asked: BTreeMap<Id, Micros>,
 }
 
 /// How far `a` is from `b`, up and down included.
@@ -41,7 +42,7 @@ impl NoProgress {
             parts: BTreeMap::new(),
             told: Vec::new(),
             at_work: BTreeSet::new(),
-            asked: BTreeSet::new(),
+            asked: BTreeMap::new(),
         }
     }
 
@@ -82,12 +83,18 @@ impl NoProgress {
     fn stalled(&self, now: Micros) -> bool {
         now - self.since >= LED_SAID
     }
+
+    /// Whether `who` may be asked to stand back: not while it was asked less than [`LED_SAID`] ago.
+    fn asks(&self, who: Id, now: Micros) -> bool {
+        self.asked.get(&who).is_none_or(|at| now - at >= LED_SAID)
+    }
 }
 
 impl Engine {
-    /// The members of build `activity` in `free` stand back where it has made no progress for [`LED_SAID`], each once
-    /// until it makes some: clear of the build, of its loose parts, of where its crew `crew` has its part and is to lay
-    /// it, and of the ways and places of those who are to stand somewhere for it. Whether anybody was sent.
+    /// The members of build `activity` in `free` stand back where it has made no progress for [`LED_SAID`]: clear
+    /// of the build, of its loose parts, of where its crew `crew` has its part and is to lay it, and of the ways and
+    /// places of those who are to stand somewhere for it. One who is up on the build stays there: when it comes down is
+    /// for the build's own turns to say, for nobody goes past another on the way. Whether anybody was sent.
     pub(super) fn stalled_stand_back(
         &mut self,
         tree: &Tree,
@@ -122,7 +129,8 @@ impl Engine {
         }
         let kept = &self.no_progress[&activity];
         let idle = |m: &&Member| {
-            !kept.asked.contains(&m.body)
+            kept.asks(m.body, now)
+                && (c.body(m.body)).is_some_and(|b| b.pose.frame.node == ground)
                 && !kept.at_work.contains(&m.body)
                 && !self.step_clears.contains_key(&m.body)
                 && self.may_send(tree, c, (plan, part.unwrap_or(plan)), m)
@@ -147,10 +155,10 @@ impl Engine {
         let mut steps = self.stand_back_from(tree, b, (activity, plan), (&who, ways), now);
         // One who stands clear already is left as it stands.
         steps.retain(|(id, s)| {
-            s.down || (c.body(*id)).is_some_and(|m| apart(m.pose.position, s.to.0) > LED_NEARER)
+            (c.body(*id)).is_some_and(|m| apart(m.pose.position, s.to.0) > LED_NEARER)
         });
         let sent = !steps.is_empty();
-        let asked = who.iter().map(|m| m.body);
+        let asked = who.iter().map(|m| (m.body, now));
         if let Some(kept) = self.no_progress.get_mut(&activity) {
             kept.asked.extend(asked);
         }
@@ -215,7 +223,8 @@ mod tests {
         p.part(id(3), at(900), 20 * S);
         assert!(p.stalled(20 * S));
         // A part that is on its way.
-        p.asked.insert(id(6));
+        p.asked.insert(id(6), 20 * S);
+        assert!(!p.asks(id(6), 29 * S) && p.asks(id(6), 30 * S));
         p.part(id(1), at(100), 21 * S);
         assert!(!p.stalled(30 * S) && p.stalled(31 * S));
         assert!(p.asked.is_empty() && p.told.is_empty());
