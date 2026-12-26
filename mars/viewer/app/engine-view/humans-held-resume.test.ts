@@ -57,7 +57,7 @@ test('held rigs resume the same full pose before upright ground fitting',async()
   try {
     for(const age of [.25,.35,.5,.65,.8])draw(age);
     views.clear();const expected=draw(.5);compare(expected,draw(.5));
-    views.viewer={eye:new THREE.Vector3(1000,1000,1000),frustum:new THREE.Frustum(new THREE.Plane(new THREE.Vector3(1,0,0),-10000)),nearM:1,farM:2};
+    views.viewer={eye:new THREE.Vector3(1000,1000,1000),frustum:new THREE.Frustum(new THREE.Plane(new THREE.Vector3(1,0,0),-10)),nearM:1,farM:2};
     let held=0,posed=0,resumed=false;
     for(let i=0;i<16;i++) {
       compare(expected,draw(.5));
