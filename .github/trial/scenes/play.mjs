@@ -251,14 +251,11 @@ async function crowd() {
   const wire = await import('replica'), { createHash } = await import('node:crypto'), { readFileSync } = await import('node:fs'), W = page.world;
   const own = readFileSync(join(W.dir, 'world/tokens'), 'utf8').trim(), tokens = readFileSync(join(W.dir, 'world/souls.tokens'), 'utf8').trim().split('\n');
   writeFileSync(join(W.dir, 'world/tokens'), [own, ...tokens.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n'); await sleep(5000);
-  const mid = (k) => { const v = viewer.bodies().filter((b) => b.pos).map((b) => b.pos[k] / 1e6).sort((x, y) => x - y); return v[v.length >> 1]; }, C = [mid(0), mid(1), mid(2)], far = (q) => Math.hypot(q[0] / 1e6 - C[0], q[2] / 1e6 - C[2]);
-  const ground = [...viewer.nodes.values()].filter((n) => /ground/.test(n.kind)).map((n) => n.id); let targets = [], R = 8;
-  for (; R < 40 && targets.length < 12; R += 2) targets = [...viewer.nodes.values()].filter((n) => /^eden:/.test(n.kind) && n.pos && ground.includes(n.parent) && far(n.pos) < R && !/ground|path|hill|water|road/.test(n.kind)).map((n) => clientKey(n.id));
-  say('they gather', { C: C.map((x) => +x.toFixed(1)), within: R, targets: targets.length });
+  let targets = [];
   const scope = Buffer.from(JSON.parse(readFileSync(join(W.dir, 'world/world.json'), 'utf8')).souls_scope, 'hex'), count = { on: 0, ended: 0, refused: 0 }, stops = [];
   for (const token of tokens) {
     const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]); let ws, seq = 0n, step, timer, on = true, signed = false;
-    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); again(90_000); };
+    const walk = () => { if (!on || ws.readyState !== 1) return; if (!targets.length) return again(500); ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); again(90_000); };
     const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
     const begin = () => { ws = new WebSocket(W.gateway); ws.binaryType = 'arraybuffer'; step = 'hello'; ws.onopen = () => ws.send(wire.wireHello());
       ws.onmessage = (m) => { if (step === 'hello') { ws.send(wire.wireSignIn(token, new Uint8Array(), undefined)); step = 'outcome'; return; }
@@ -268,8 +265,16 @@ async function crowd() {
       ws.onclose = () => { clearTimeout(timer); if (on) timer = setTimeout(begin, 1000 + Math.random() * 3000); }; };
     begin(); stops.push(() => { on = false; clearTimeout(timer); ws.close(); });
   }
-  const near = () => viewer.bodies().filter((b) => b.pos && far(b.pos) < 22).length; for (const t = Date.now(); near() < 0.85 * tokens.length && Date.now() - t < 300_000;) await sleep(3000);
-  await sleep(12_000); say('the crowd walks', { souls: tokens.length, ...count, within22m: near() });
+  // the Souls are seeded in a row, 2 m apart: everybody walks to the middle of it, and from thing to thing there
+  await viewer.until((v) => v.bodies().filter((b) => b.pos).length >= 0.95 * tokens.length, 90_000);
+  const all = viewer.bodies().filter((b) => b.pos), most = (list) => { const c = new Map(); for (const x of list) c.set(x, (c.get(x) ?? 0) + 1); return [...c].sort((x, y) => y[1] - x[1])[0]?.[0]; };
+  say('signed in', { ...count, bodies: all.length, parents: [...new Set(all.map((b) => String(b.parent)))].slice(0, 4), first: all.slice(0, 3).map((b) => b.pos), errors: viewer.errors.slice(0, 2) }); if (!all.length) throw new Error('no bodies');
+  const mid = (k) => all.map((b) => b.pos[k] / 1e6).sort((x, y) => x - y)[all.length >> 1], C = [mid(0), mid(1), mid(2)], far = (q) => Math.hypot(q[0] / 1e6 - C[0], q[2] / 1e6 - C[2]), ground = most(all.map((b) => String(b.parent)));
+  const things = [...viewer.nodes.values()].filter((n) => /^eden:/.test(n.kind) && n.pos && [String(n.parent), clientKey(n.parent)].includes(ground) && !/ground|path|hill|water|road/.test(n.kind)); let R = 9, list = [];
+  for (; R < 60; R += 2) { list = things.filter((n) => far(n.pos) < R); if (list.length >= 12) break; }
+  targets = list.map((n) => clientKey(n.id)); say('they gather', { C: C.map((x) => +x.toFixed(1)), within: R, things: things.length, targets: targets.length, kinds: [...new Set(list.map((n) => n.kind))].slice(0, 12) }); if (targets.length < 2) throw new Error('nothing to walk to');
+  const near = () => viewer.bodies().filter((b) => b.pos && far(b.pos) < R + 8).length; for (const t = Date.now(); near() < 0.85 * tokens.length && Date.now() - t < 300_000;) await sleep(3000);
+  await sleep(12_000); say('the crowd walks', { souls: tokens.length, ...count, near: near() });
   // away from the crowd, round to it in half a second, along it, away and back again
   const at = (x, y, z) => [C[0] + x, C[1] + y, C[2] + z], P = (t, position, target) => ({ at: t, position: at(...position), target: at(...target), fov: 55 });
   const path = [P(0, [0, 3, 17], [0, 2, 60]), P(0.8, [0, 3, 17], [0, 2, 60]), P(1.3, [0, 3, 17], [0, 1, 0]), P(3, [-9, 2.6, 11], [2, 1, 0]), P(5, [-13, 2.4, 0], [0, 1, 0]), P(5.4, [-13, 2.4, 0], [-60, 2, 0]), P(6, [-13, 2.4, 0], [-60, 2, 0]), P(6.4, [-13, 2.4, 0], [0, 1, 0]), P(8.2, [-6, 2.4, -9], [3, 1, 2]), P(10, [4, 2.4, -10], [0, 1, 4])];
