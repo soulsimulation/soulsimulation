@@ -1,0 +1,140 @@
+{
+ "template": "worlds/templates/mars-bombay-beach.json",
+ "minutes": 30,
+ "walkS": 5,
+ "souls": [
+  {
+   "name": "Anna",
+   "to": "14,-110"
+  },
+  {
+   "name": "Ben",
+   "to": "-22,-180"
+  },
+  {
+   "name": "Cleo",
+   "to": "-237,-185"
+  },
+  {
+   "name": "Dov",
+   "to": "-100,10"
+  },
+  {
+   "name": "Eli"
+  },
+  {
+   "name": "Fay"
+  },
+  {
+   "name": "Gus"
+  },
+  {
+   "name": "Hana"
+  },
+  {
+   "name": "Ivo"
+  },
+  {
+   "name": "Juno"
+  },
+  {
+   "name": "Kit"
+  },
+  {
+   "name": "Lou"
+  }
+ ],
+ "runs": [
+  {
+   "name": "jumps-desktop",
+   "context": "jd",
+   "seconds": 150,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "jumps": [
+    [
+     -1480,
+     960
+    ],
+    [
+     14,
+     -110
+    ],
+    [
+     -1740,
+     1180
+    ],
+    [
+     -237,
+     -185
+    ],
+    [
+     -1480,
+     960
+    ],
+    [
+     60,
+     60
+    ],
+    [
+     -1740,
+     1180
+    ],
+    [
+     14,
+     -110
+    ]
+   ],
+   "from": 32,
+   "every": 14
+  },
+  {
+   "name": "jumps-phone",
+   "phone": true,
+   "cpu": 4,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 170,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "jumps": [
+    [
+     -1480,
+     960
+    ],
+    [
+     14,
+     -110
+    ],
+    [
+     -1740,
+     1180
+    ],
+    [
+     -237,
+     -185
+    ],
+    [
+     -1480,
+     960
+    ],
+    [
+     60,
+     60
+    ],
+    [
+     -1740,
+     1180
+    ],
+    [
+     14,
+     -110
+    ]
+   ],
+   "from": 42,
+   "every": 15
+  }
+ ]
+}
