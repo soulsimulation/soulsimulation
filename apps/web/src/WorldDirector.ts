@@ -525,8 +525,8 @@ export class WorldDirector {
     const mine = this.leanFor(input, all);
     const floor = this.floor(input, all);
     this.act(input, all);
-    // (#11098: several of the rules keep the choice on screen; one the page has refused is none)
-    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && this.refusedUntil(found) <= now ? found : this.always(input, raw);
+    // (#11098: several of the rules keep the choice on screen; a Soul or scene the page has refused is none. A view's refusal only means: leave it now)
+    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && (found.kind === 'landmark' || this.refusedUntil(found) <= now) ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
@@ -645,8 +645,8 @@ export class WorldDirector {
     return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now };
   }
   /** #11098: until when the page's refusal of this choice holds; a Soul alone under either name (a walker's turn, itself). */
-  private refusedUntil(c: DirectorChoice) {
-    const names = c.kind === 'subjects' && c.members.length === 1 ? [c.key, 'cast:' + c.focus, 'soul:' + c.focus] : [c.key];
+  private refusedUntil(c: SubjectChoice) {
+    const names = c.members.length === 1 ? [c.key, 'cast:' + c.focus, 'soul:' + c.focus] : [c.key];
     return Math.max(this.talkBanned.get(this.talkRaw.get(c.key) ?? '') ?? -Infinity, ...names.map(k => this.banned.get(k) ?? -Infinity));
   }
   /** #11098: the rules found nothing: never nothing while there is something to show (the page would keep a dead picture). The Soul on
@@ -664,9 +664,8 @@ export class WorldDirector {
       const free = pool.filter(c => until(c) <= now && c.focus !== on?.focus), other = this.draw(free.filter(c => !this.isCooling(c.key)), input, c => c.score) ?? this.draw(free, input, c => c.score);
       if (other) return other;
     }
-    const views = input.landmarks.filter(l => !this.banned.has('landmark:' + l.id));
-    if (cur?.kind === 'landmark' && views.some(l => l.id === cur.landmark.id)) return cur;
-    const l = views.sort((a, b) => (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
+    if (cur?.kind === 'landmark' && input.landmarks.some(l => l.id === cur.landmark.id)) return cur;
+    const l = [...input.landmarks].sort((a, b) => +this.banned.has('landmark:' + a.id) - +this.banned.has('landmark:' + b.id) || (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
     if (l) { this.viewAt.set(l.id, now); this.lastView = now; return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now }; }
     if (on) return on;
     // (its refusal stands: refused again, the 40 s begin anew, so it is asked for once in REFUSED_AGAIN s)
