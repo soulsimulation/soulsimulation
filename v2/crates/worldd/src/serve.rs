@@ -1246,7 +1246,7 @@ fn known_kinds(built: &mut Built, tree: &replica::tree::Tree) -> Result<(), Stri
         .into_iter()
         .map(|(_, full, _)| full)
         .collect();
-    let has: BTreeSet<String> = (built.header.kinds.iter().map(|k| plain(k.as_str())))
+    let has: std::collections::BTreeSet<String> = (built.header.kinds.iter().map(|k| plain(k.as_str())))
         .chain(built.rules.kinds.keys().map(|k| plain(k)))
         .map(str::to_owned)
         .collect();
