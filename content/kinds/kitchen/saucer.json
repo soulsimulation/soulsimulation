@@ -15,7 +15,9 @@
   "loose": { "ever": true },
   "looks": { "model": "look:saucer" },
   "text": {
-    "card": "A saucer: a cup stands on it, and nothing else does."
+    "card": "A saucer: a cup stands on it, and nothing else does.",
+    "small_plate": "small plate",
+    "dish": "dish"
   },
-  "card": { "text": "card" }
+  "card": { "text": "card", "synonyms": ["small_plate", "dish"] }
 }

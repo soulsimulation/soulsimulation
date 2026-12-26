@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:mars_freeside_hydro_cart_chrome",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A chrome cart on wheels for growing plants in water.",
+    "storage": "storage",
+    "metal_cart": "metal cart",
+    "trolley": "trolley",
+    "hydroponics_cart": "hydroponics cart"
+  },
+  "card": { "text": "card", "category": "storage", "synonyms": ["metal_cart", "trolley", "hydroponics_cart"] }
+}

@@ -47,6 +47,9 @@ pub struct Told {
     /// The act or the wait the words name last, written by the code that wrote them; none where it does not know one
     /// the world would take of the asker now.
     pub next: Option<Box<crate::intents::NextStep>>,
+    /// The refusal's words in their parts, by the code that wrote them, for one of a kind's need. They hold as long as
+    /// the refusal's words are theirs ([`Told::parts`]).
+    pub said: Option<Box<crate::intents::Said>>,
 }
 
 /// The place to stand a [`Told`] refusal names, before it is judged for its asker.
@@ -61,6 +64,11 @@ pub struct Place {
 }
 
 impl Told {
+    /// The parts of the refusal's words, when those are still what the parts say: none once any code changed them.
+    pub fn parts(&self) -> Option<&crate::intents::Said> {
+        crate::intents::Said::of(self.said.as_deref(), &self.refusal.detail)
+    }
+
     /// The refusal `name` whose words are `before`, then the place's own clause ([`crate::intents::Stand::clause`],
     /// `open` when it is on the open ground), then `after`; `bare` is what follows `before` for an asker the place
     /// is kept from. Words and fact are made here, from the one value.
@@ -83,6 +91,7 @@ impl Told {
                 bare: format!("{before}{bare}"),
             })),
             next: None,
+            said: None,
         }
     }
 
@@ -99,6 +108,7 @@ impl From<Refusal> for Told {
             refusal,
             place: None,
             next: None,
+            said: None,
         }
     }
 }
