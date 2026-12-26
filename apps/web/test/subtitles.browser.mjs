@@ -8,11 +8,11 @@ const root=process.cwd(),run=process.env.SUBTITLES_OUT??root+'/.e2e/runs/subtitl
 const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url)),{build}=require('esbuild'),{chromium}=require('@playwright/test');
 const back=process.env.SUBTITLES_BACK?`url(data:image/png;base64,${readFileSync(process.env.SUBTITLES_BACK).toString('base64')})`:'linear-gradient(#cfe4f5 45%,#f4f6f8 45%)';
 const entry=`import './styles.css';import './world-chrome.css';import './Explore.css';import {createRoot} from 'react-dom/client';import {useRef,useState,useEffect} from 'react';
-import {DialogueDock} from './DialogueDock.tsx';import {ViewerFrame} from './ViewerFrame.tsx';import {SoulChip} from './SoulChip.tsx';import {paintSpeakingDot,headPlaces} from './dialogue-speaking.ts';import {subtitlesOnAir} from './subtitles.ts';
+import {DialogueDock} from './DialogueDock.tsx';import {ViewerFrame} from './ViewerFrame.tsx';import {SoulChip} from './SoulChip.tsx';import {paintSpeakingDot,headPlaces} from './dialogue-speaking.ts';import {subtitlesOnAir} from './subtitles.ts';import {setPlaySpeed} from './v2-engine/history.ts';import {publishSession} from './auth-session.ts';
 // the picture: 1280x720, whole on a wide screen, the car in the middle on a phone; heads where the picture has them
 const HEADS={kit:['Kit',687,292,[0,1,0],9],oona:['Oona',610,304,[1,1,0],9],bram:['Bram',581,279,[1,1,2],10],ada:['Ada',300,300,[12,1,0],20],basil:['Basil',340,300,[13,1,0],20],juno:['Juno',1100,300,[-12,1,0],22],otis:['Otis',1140,300,[-13,1,0],22]};
 const place=()=>{const s=Math.max(innerWidth/1280,innerHeight/720),x=Math.min(0,Math.max(innerWidth-1280*s,innerWidth/2-645*s));return {s,x,y:0};};
-const names=Object.fromEntries(Object.entries(HEADS).map(([id,h])=>[id,h[0]]));window.__away=new Set();window.__onAir=subtitlesOnAir;
+const names=Object.fromEntries(Object.entries(HEADS).map(([id,h])=>[id,h[0]]));window.__away=new Set();window.__onAir=subtitlesOnAir;window.__speed=setPlaySpeed;window.__viewer=scope=>publishSession({mode:'dev',ready:true,authed:!!scope,scope,label:null,getToken:async()=>null,login(){},logout(){}});
 let tick=20000,n=0;const HEARS={kit:['oona','bram'],oona:['kit','bram'],bram:['kit','oona'],ada:['basil'],basil:['ada'],juno:['otis'],otis:['juno']};
 const said=(who,text,more={})=>({type:'edge',kind:'speech',tick,at:Date.now(),id:'l'+ ++n,from:{soulId:who,name:names[who]},channel:{kind:'earshot',radius:5},text,heardBy:HEARS[who],...more});
 function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,x,y,p,distance]])=>{const bubble=document.createElement('div'),tag=document.createElement('div');
@@ -23,13 +23,13 @@ function Labels(){useEffect(()=>{const els=Object.entries(HEADS).map(([id,[name,
    e.tag.style.display=out?'none':'';e.tag.style.left=e.bubble.style.left=x+'px';e.tag.style.top=y+'px';e.bubble.style.top=(y-18)+'px';e.bubble.style.display=out?'none':'';
    headPlaces.set(e.id,{p:e.p,x:away?1.6:x/innerWidth*2-1,y:1-y/innerHeight*2,ahead:e.distance,distance:e.distance});paintSpeakingDot(e.bubble,e.id,true,performance.now(),e.distance,!out);}};
  paint();const t=setInterval(paint,100);return()=>clearInterval(t);},[]);return null;}
-function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[status,setStatus]=useState(null),[card,setCard]=useState(false);
+function App(){const frame=useRef(null),[edge,setEdge]=useState([]),[at,setAt]=useState(tick),[more,setMore]=useState({cameraMode:'broadcast',broadcastSoulId:'kit'}),[camera,setCamera]=useState(null),[scope,setScope]=useState('w'),[status,setStatus]=useState(null),[card,setCard]=useState(false);
  useEffect(()=>{const t=setInterval(()=>{if(window.__still)return;tick+=5;setAt(tick);},250);return()=>clearInterval(t);},[]);
- window.__say=(who,text,x)=>setEdge(e=>[...e,said(who,text,x)]);window.__edge=m=>setEdge(e=>[...e,{type:'edge',tick,at:Date.now(),...m}]);window.__state=x=>setMore(m=>({...m,...x}));window.__at=t=>setAt(t);window.__tick=()=>tick;window.__card=setCard;
+ window.__say=(who,text,x)=>setEdge(e=>[...e,said(who,text,x)]);window.__edge=m=>setEdge(e=>[...e,{type:'edge',tick,at:Date.now(),...m}]);window.__state=x=>setMore(m=>({...m,...x}));window.__at=t=>setAt(t);window.__tick=()=>tick;window.__card=setCard;window.__scope=setScope;
  const mode=m=>setMore(s=>({...s,cameraMode:m})),handle={setCameraMode:mode,setManualNavigation:()=>mode('manual')};
  const state={shownTick:at,presentation:'live',selection:{soulId:null,entityId:null},speechAnchors:[],playback:'live',loading:false,unavailableReason:null,inputScope:'viewport-pointer',...more};
  return <div ref={frame} className="human-world"><div className="world-scene"><div className="world-viewport" style={{position:'absolute',inset:0,overflow:'hidden'}}><div id="back" style={{position:'absolute',inset:0}}/><Labels/></div></div>
-  <DialogueDock root={frame} scope="w" edge={edge} talk={[]} state={state} active handle={handle} nameOf={id=>names[id]??'someone'}/>
+  <DialogueDock root={frame} scope={scope} edge={edge} talk={[]} state={state} active handle={handle} nameOf={id=>names[id]??'someone'}/>
   <ViewerFrame handle={handle} state={state} dt={0.05} navigationOpen={false} onNavigationChange={()=>{}} worldName="Test" slots={{status,camera}} initial={null}/>
   <header className="world-hud slim"><div className="hud-left"><div className="hud-status" ref={setStatus}/><div className="hud-camera-row"><div className="hud-camera-slot" ref={setCamera}/></div></div></header>
   {card&&<aside className="human-panel"><h1>Kit</h1><p>At the wheel of the camp car.</p></aside>}
@@ -51,12 +51,14 @@ const read=page=>page.evaluate(()=>{const box=e=>{const r=e.getBoundingClientRec
   marks:[...document.querySelectorAll('[data-head]')].filter(h=>h.querySelector('[data-speaking-dot].mark:not([hidden])')).map(h=>h.dataset.head).sort(),
   bubbles:[...document.querySelectorAll('[data-speech-popup]')].filter(p=>!p.hidden).map(p=>p.textContent),dots:document.querySelectorAll('[data-speaking-dot]:not([hidden])').length,
   chip:document.querySelector('.soul-chip')?box(document.querySelector('.soul-chip')):null,panel:document.querySelector('.human-panel')?box(document.querySelector('.human-panel')):null,
-  read:[...document.querySelectorAll('.subtitles-read p')].map(p=>p.textContent),wide:document.documentElement.scrollWidth};});
+  markers:document.querySelectorAll('.conversation-marker').length,read:[...document.querySelectorAll('.subtitles-read p')].map(p=>p.textContent),wide:document.documentElement.scrollWidth};});
 const LINES=[['ada','The bread is out of the oven.'],['kit','Oona, Bram: all aboard, off we go! Up to the highway first.'],['juno','Did you water the beans?'],['bram',"I'm in, Kit. The old sets, then the inn: sounds good to me."]];
 async function talk(page){for(const [who,text] of LINES){await page.evaluate(([w,t])=>window.__say(w,t),[who,text]);await page.waitForTimeout(550);}}
+/** What a screen reader is given is what the eye sees, line for line. */
+const sameToEar=s=>assert.deepEqual(s.read.map(t=>t.replace(', privately','').replace(/\s+/g,' ')),s.lines.map(l=>l.text.replace(/[←→]/g,'').replace('🔒 ','').replace(/\s+/g,' ')));
 const over=(a,b)=>Math.min(a.right,b.right)-Math.max(a.x,b.x)>0&&Math.min(a.bottom,b.bottom)-Math.max(a.y,b.y)>0;
 const summary={};
-for(const [name,size] of [['desktop',{width:1280,height:720}],['phone',{width:390,height:844}]]){
+await Promise.all([['desktop',{width:1280,height:720}],['phone',{width:390,height:844}]].map(async([name,size])=>{
  const {page,context}=await open(size),phone=name==='phone';
  await page.evaluate(([w,t])=>window.__say(w,t),LINES[1]);await page.waitForTimeout(700);const one=await read(page);
  assert.equal(one.lines.length,1);await page.screenshot({path:`${run}/${name}-one-speaker.png`});
@@ -76,24 +78,37 @@ for(const [name,size] of [['desktop',{width:1280,height:720}],['phone',{width:39
  const after=await read(again);assert.equal(after.lines.length,0,'still bubbles after a reload');assert.ok(after.bubbles.length>=2);
  await again.evaluate(()=>window.__card(true));await again.click('[aria-label="Camera modes and help"]');await again.selectOption('.conversation-choice select','off');await again.keyboard.press('Escape');await again.waitForTimeout(400);
  const off=await read(again);assert.deepEqual([off.lines.length,off.bubbles.length,off.dots],[0,0,0],'off: nothing');
+ // not the marker over a talking group either, which the other choices keep
+ await again.evaluate(()=>window.__state({speechAnchors:['kit','oona','bram'].map((soulId,i)=>({soulId,x:500+i*40,y:300,visible:true,distance:9}))}));await again.waitForTimeout(300);assert.equal((await read(again)).markers,0,'off: no marker');
  // automatic again: the free camera has bubbles
  await again.click('[aria-label="Camera modes and help"]');await again.selectOption('.conversation-choice select','automatic');await again.keyboard.press('Escape');await again.evaluate(()=>window.__say('oona','Look at that sky.'));await again.waitForTimeout(700);
- const card=await read(again);assert.ok(card.lines.length>=1);for(const l of card.lines)assert.ok(!over(l,card.panel),'clear of an open card '+JSON.stringify([l,card.panel]));await again.screenshot({path:`${run}/${name}-card.png`});
+ const card=await read(again);assert.equal(card.markers,1);await again.evaluate(()=>window.__state({speechAnchors:[]}));assert.ok(card.lines.length>=1);for(const l of card.lines)assert.ok(!over(l,card.panel),'clear of an open card '+JSON.stringify([l,card.panel]));await again.screenshot({path:`${run}/${name}-card.png`});
  await again.evaluate(()=>window.__state({cameraMode:'manual'}));await again.waitForTimeout(400);const free=await read(again);assert.equal(free.lines.length,0);assert.ok(free.bubbles.length>=1,'the free camera has bubbles');
  // long lines in parts: never more than two rows a speaker (one on a wide screen), no word lost, read out once and whole
  await again.evaluate(()=>window.__state({cameraMode:'broadcast'}));await again.waitForTimeout(6000);const parts={kit:[],oona:[]};
  await again.evaluate(t=>window.__say('kit',t),LONG);await again.waitForTimeout(400);await again.evaluate(t=>window.__say('oona',t),LONG);
- for(let i=0;i<130;i++){await again.waitForTimeout(250);const s=await read(again);if(!s.lines.length&&i>20)break;assert.ok(s.lines.length<=2);if(s.lines.length===2)assert.ok(!over(...s.lines));
+ for(let i=0;i<130;i++){await again.waitForTimeout(250);const s=await read(again);if(!s.lines.length&&i>20)break;assert.ok(s.lines.length<=2);sameToEar(s);if(s.lines.length===2)assert.ok(!over(...s.lines));
   for(const l of s.lines){assert.ok(l.rows<=(phone?2:1),`${l.rows} rows: ${l.text}`);const [,w,t]=l.text.match(/^(\w+): (.*)$/),p=parts[w.toLowerCase()];if(p.at(-1)!==t)p.push(t);}
   if(i===14)await again.screenshot({path:`${run}/${name}-long.png`});}
- assert.equal(parts.kit.join(' '),LONG);assert.equal(parts.oona.join(' '),LONG);const heardOnce=(await read(again)).read.filter(t=>t.endsWith(LONG));assert.deepEqual(heardOnce.map(t=>t.split(':')[0]),['Kit','Oona']);
+ assert.equal(parts.kit.join(' '),LONG);assert.equal(parts.oona.join(' '),LONG);assert.deepEqual((await read(again)).read,[],'nothing is left for a screen reader once the picture is empty');
  summary[name+'Parts']=parts.kit;
  // a speaker outside the picture has an arrow on its side; looking back with no words held shows nothing, not an empty box
  await again.evaluate(()=>{window.__away.add('oona');window.__say('oona','Kit, I am back here, wait!');window.__say('kit','Oona, I see you. Come along!');});await again.waitForTimeout(700);
  const arrow=await read(again);assert.match(arrow.lines[0].text,/^Oona→: Kit/);assert.equal(arrow.lines.find(l=>l.text.startsWith('Kit')).text.includes('→'),false);await again.screenshot({path:`${run}/${name}-outside.png`});
  assert.deepEqual((await again.evaluate(()=>window.__onAir()))?.speaking.map(s=>s.soulId),['oona','kit'],'what Broadcast can ask');
- await again.evaluate(()=>{window.__still=true;window.__state({presentation:'history'});window.__at(300);});await again.waitForTimeout(500);
- const past=await read(again);assert.equal(past.lines.length+past.marks.length+past.bubbles.length,0);assert.equal(await again.evaluate(()=>document.querySelector('.subtitles').getClientRects().length),0,'no empty box');
+ // a private line: gone for the ear as for the eye when its speaker leaves the picture, when another person signs in, in another world
+ const sealed=(id,seq)=>again.evaluate(([id,seq])=>{window.__edge({kind:'conversation.start',conversation:id,private:true,from:{soulId:'kit',name:'Kit'},invited:[{soulId:'bram',name:'Bram'}]});window.__edge({kind:'conversation.turn',conversation:id,turn:{seq,from:{soulId:'kit',name:'Kit'},text:'Meet me at nine.',tick:window.__tick(),at:Date.now()}});},[id,seq]);
+ const words=async why=>{const s=await read(again);assert.ok(!JSON.stringify([s.lines,s.read]).includes('nine'),why);};
+ for(const [i,[why,leave,back]] of [['out of the picture',()=>window.__away.add('kit'),()=>window.__away.delete('kit')],['another person',()=>window.__viewer('b'),()=>{}],['another world',()=>window.__scope('w2'),()=>window.__scope('w')]].entries()){
+  await again.waitForTimeout(8000);await again.evaluate(()=>window.__viewer('a'));await again.waitForTimeout(600);await sealed('p'+i,i);await again.waitForTimeout(500);const s=await read(again);assert.deepEqual(s.read,['Kit, privately: Meet me at nine.'],why);sameToEar(s);
+  await again.evaluate(leave);await again.waitForTimeout(500);await words(why);await again.evaluate(back);await again.waitForTimeout(500);if(i<2)await words(why+', and it does not come back');}
+ // looking back: at the time a line was said; from speed 4 on nothing, rather than a flicker
+ await again.waitForTimeout(4500);await again.evaluate(()=>{window.__away.clear();window.__scope('w');window.__say('bram','What a morning this is.');window.__then=window.__tick();window.__state({presentation:'history'});});
+ await again.waitForTimeout(400);assert.equal((await read(again)).lines.length,1,'a public line in the past');
+ for(const [speed,n] of [[4,0],[8,0]]){await again.evaluate(x=>{window.__speed(x);},speed);await again.waitForTimeout(400);const s=await read(again);assert.deepEqual([s.lines.length,s.read.length,s.marks.length],[n,n,n],'speed '+speed);}
+ await again.evaluate(()=>window.__speed(1));
+ await again.evaluate(()=>{window.__still=true;window.__at(300);});await again.waitForTimeout(500);
+ const past=await read(again);assert.equal(past.lines.length+past.marks.length+past.bubbles.length+past.read.length,0);assert.equal(await again.evaluate(()=>document.querySelector('.subtitles').getClientRects().length),0,'no empty box');
  await context.close();
-}
+}));
 assert.deepEqual(errors,[]);writeFileSync(run+'/summary.json',JSON.stringify(summary,null,2));console.log(JSON.stringify({run,summary}));await browser.close();

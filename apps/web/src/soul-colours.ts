@@ -1,6 +1,6 @@
-/** #10938: one colour a Soul on the whole page, for its name in the conversation panel, in the subtitles and for the mark over its head.
- *  It is the Soul's own (threadSoulColours), unless somebody it talks with, met earlier on this page, has it or one much like it:
- *  then the next free one, and that is its colour everywhere. */
+/** #10938: the colours of Souls' names, one rule for the conversation panel, the subtitles and the mark over a speaker's head.
+ *  A Soul has one colour (at first threadSoulColours') wherever it can. In one conversation no two share one, nor have two much alike
+ *  while there is another left: who comes later steps aside, and keeps that colour as long as the conversation lasts, and in the next. */
 import {threadSoulColours,type DialogueThread} from './dialogue-threads.ts';
 
 const panelColours=(ids:string[])=>[...threadSoulColours({members:ids,lines:[]} as unknown as DialogueThread).values()];
@@ -8,22 +8,28 @@ const panelColours=(ids:string[])=>[...threadSoulColours({members:ids,lines:[]} 
 export const COLOURS:readonly string[]=panelColours([...'abcdefgh']);
 const rgb=(c:string)=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
 export const alike=(a:string,b:string)=>Math.hypot(...rgb(a).map((v,i)=>v-rgb(b)[i]))<100;
+const ownColour=(id:string)=>panelColours([id])[0];
 
+/** `ids`, who are in one conversation, each with its colour. `kept`: those who have one there already; it is theirs still. `wish`: the
+ *  colour one would have (its own by default). More than eight in one conversation: the ninth shares one. */
+export function coloursFor(ids:readonly string[],kept:ReadonlyMap<string,string>=new Map(),wish:(id:string)=>string=ownColour):Map<string,string>{
+ const out=new Map<string,string>();
+ for(const id of ids){const c=kept.get(id);if(c&&![...out.values()].includes(c))out.set(id,c);}
+ // those who may come back count too, while there is a colour left
+ const gone=[...kept].filter(([id])=>!out.has(id)).map(([,c])=>c);
+ for(const id of ids)if(!out.has(id)){const own=wish(id),from=COLOURS.indexOf(own),next=[own,...COLOURS.slice(from+1),...COLOURS.slice(0,from)],here=[...out.values()],used=[...here,...gone];
+  out.set(id,next.find(c=>!used.some(u=>alike(u,c)))??next.find(c=>!used.includes(c))??next.find(c=>!here.some(u=>alike(u,c)))??next.find(c=>!here.includes(c))??own);}
+ return out;
+}
+/** The colours in each conversation, kept while the page holds it. */
 export class SoulColours{
- private colours=new Map<string,string>();private with=new Map<string,Set<string>>();
- /** The colours of `ids`, who are in one conversation. The first asked for keep theirs when others join. */
- of(ids:readonly string[]):Map<string,string>{
-  let news=false;
-  for(const id of ids){if(!this.with.has(id)){this.with.set(id,new Set());news=true;}const w=this.with.get(id)!;for(const o of ids)if(o!==id&&!w.has(o)){w.add(o);news=true;}}
-  if(news){
-   const done=new Map<string,string>();
-   for(const [id,others] of this.with){   // in the order met: a later one steps aside for an earlier one, never the other way
-    const own=panelColours([id])[0],from=COLOURS.indexOf(own),next=[own,...COLOURS.slice(from+1),...COLOURS.slice(0,from)],used=[...others].flatMap(o=>done.get(o)??[]);
-    done.set(id,next.find(c=>!used.some(u=>alike(u,c)))??next.find(c=>!used.includes(c))??own);
-   }
-   this.colours=done;
-  }
-  return new Map(ids.map(id=>[id,this.colours.get(id)!]));
+ private talks=new Map<string,Map<string,string>>();private last=new Map<string,string>();
+ /** The colour `id` had in the newest conversation it came into, or its own. */
+ liked=(id:string)=>this.last.get(id)??ownColour(id);
+ of(ids:readonly string[],talk=[...ids].sort().join()):Map<string,string>{
+  const was=this.talks.get(talk),now=coloursFor(ids,was,this.liked);for(const [id,c] of now)if(was?.get(id)!==c)this.last.set(id,c);this.talks.delete(talk);this.talks.set(talk,new Map([...was??[],...now]));
+  if(this.talks.size>200)this.talks.delete(this.talks.keys().next().value!);
+  return now;
  }
 }
 export const soulColours=new SoulColours();
