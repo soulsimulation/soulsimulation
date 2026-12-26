@@ -4,8 +4,9 @@
 // - `newsroom`: stays with a scene while it develops, 6 to 60 s, also through a pause in a talk; leaves when it has ended, or when another
 //   is worth clearly more. How much more falls with the time a scene has been shown, so another group as good takes over at last.
 // - `rota`: every scene in turn, the one not seen for the longest first, longer where more happens; only something big and new interrupts.
+// - `plain`: any Soul that does something, drawn by the seed, for 60 s, then the next: the measure the other two have to beat.
 //
-// The same for all: several who do something come before one alone, and are not left for one while they go on, but for a short look at who has
+// The same for the first two: several who do something come before one alone, and are not left for one while they go on, but for a short look at who has
 // just begun something; who works alone and has waited long comes before a group seen already. Nobody comes back within two minutes unless
 // something new began there or nobody else is several; the viewer's own Souls only where two scenes are as good as each other; the draw is
 // among scenes nearly as good as the best, by the seed; no town view while a Soul does something.
@@ -14,7 +15,7 @@ import { activityScore, drawLandmark, type DirectorChoice, type DirectorInput, t
 import type { WorldFacts } from '../world-facts.ts';
 import { DOING, Scenes, type Scene, type SceneBody } from './scenes.ts';
 
-export type Name = 'newsroom' | 'rota';
+export type Name = 'newsroom' | 'rota' | 'plain';
 
 /** What Broadcast asks of a director; WorldDirector is the first. */
 export type Director = {
@@ -165,6 +166,7 @@ export class Newsroom implements Director {
     const scenes = this.scenes.at(w.facts.happenings, t, this.bodies(input, w, t)), on = this.on;
     const here = on?.scene ? this.same(on.scene, scenes) : null;
     if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(on.worth, here.worth); if (here.core.length > on.who.length) on.who = here.core; for (const b of here.begun) if (b.target) on.targets.add(b.target); } }
+    if (this.name === 'plain') return this.plainly(scenes, here, t, input);
     this.wait(scenes, here, t); this.forget(t); this.awake = scenes.filter((s) => s.level >= DOING.way && !this.bans(s));
     // (some of the Souls on screen by themselves are no other scene, but for what began among them after it was over)
     const mine = on?.scene ? this.seen(on, on.overAt ?? t) : null, rest = scenes.filter((s) => s !== here && !this.bans(s) && !this.returns(s, t, mine));
@@ -228,6 +230,15 @@ export class Newsroom implements Director {
     if (group.length && !this.waitsFor(here!, group, held, t)) return void this.go(next(group), t, input, 'back');
     const others = most || here!.quiet !== null ? live.filter(goes) : on.visit && held < RULES.glance[1] ? [] : live;
     if (this.name === 'rota') this.rota(others, here!, held, t, input); else this.stay(others, here!, held, t, input);
+  }
+
+  /** Any Soul that does something, as likely as any other, for `most` s; its scene is what the camera films. */
+  private plainly(scenes: Scene[], here: Scene | null, t: number, input: DirectorInput): void {
+    const on = this.on; this.forget(t);
+    if (on && here && !on.refused && t - on.since < RULES.most) return;
+    const may = scenes.filter((s) => !this.bans(s) && (s !== here || on?.refused)), does = may.filter((s) => s.level >= DOING.does), from = does.length ? does : may.length ? may : scenes, souls = from.flatMap((s) => s.core.map((id) => ({ s, id }))).sort((a, b) => (a.id < b.id ? -1 : 1));
+    const x = souls[Math.floor(unit(this.seed, `plain${this.n}|${Math.round(t)}`) * souls.length)];
+    if (x) { this.go(x.s, t, input, 'plain'); this.on!.focus = x.id; }
   }
 
   /** The newsroom: what else is worth clearly more. */
