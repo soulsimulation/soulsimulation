@@ -71,7 +71,7 @@ export function DialogueDock({root,scope,edge,talk,state,active,handle,nameOf}:P
  const cardThreads=inCard?[...own.filter(s=>s.t.id===focus),...own.filter(s=>s.t.id!==focus)].slice(0,3):[];
  const frameGroup=(s:Shown)=>{const ids=participants(s.t);handle?.frameSouls?.(ids);setSoulContext(null);setFocus(s.t.id);};
  const anchors=new Map((held?state?.speechAnchors??[]:[]).filter(a=>a.visible&&(a.distance??Infinity)<=48).map(a=>[a.soulId,a]));
- const build=useBuildBar(root),threads=useMemo(()=>shown.map(s=>s.t),[shown]),speech=useSpeechLook(active?state:null,threads,held,noRoomIn(root.current,build));
+ const build=useBuildBar(root),threads=useMemo(()=>shown.map(s=>s.t),[shown]),speech=useSpeechLook(active?state:null,threads,held,noRoomIn(root.current,build,state));
  const viewport=root.current?.querySelector('.world-viewport');const frame=root.current;
  const offset=viewport&&frame?{x:viewport.getBoundingClientRect().left-frame.getBoundingClientRect().left,y:viewport.getBoundingClientRect().top-frame.getBoundingClientRect().top}:{x:0,y:0};
  const talks=held&&speech.look!=='off'&&state?.presentation==='live'?shown.filter(s=>!s.t.closed&&now-s.lastAt<60_000).map(s=>({s,ids:participants(s.t)})):[];

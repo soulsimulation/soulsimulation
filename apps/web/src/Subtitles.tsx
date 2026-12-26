@@ -46,7 +46,7 @@ export function useSpeechLook(state:WorldViewerState|null,threads:readonly Dialo
  return {look,wanted:talk.length&&lead&&!talk.includes(lead)?[...talk,lead]:talk};
 }
 
-export const noRoomIn=(frame:HTMLElement|null,build:number)=>!!frame&&noRoomOver(build,frame.clientWidth,frame.clientHeight);
+export const noRoomIn=(frame:HTMLElement|null,build:number,state:WorldViewerState|null)=>!!frame&&noRoomOver(build,frame.clientWidth,frame.clientHeight,!!followedIn(state));
 
 /** How a line is cut on a screen `wide` pixels wide: a part takes one row of text on a wide screen, two on a narrower one, its speaker's
  *  name included. Measured in the very letters it is drawn with (Subtitles.css). */
