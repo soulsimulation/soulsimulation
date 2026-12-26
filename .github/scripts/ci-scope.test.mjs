@@ -877,14 +877,23 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapp
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_AND_PLAYTEST.includes(j.name)).map(j => j.name), 'false'], 'an unmapped path outside the smoke paths selects no smoke');
 });
 
+const FACTS = [...[0, 1, 2].map(k => `v2-facts-sim-${k}`), ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools'];
 test('v2-worldd-nightly, v2-worldd-slots, v2-speed-bars and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
-  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-speed-bars', 'v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-speed-bars', ...FACTS]) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
     for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
     for (const f of ['v2/crates/worldd/tests/edit_served.rs', 'v2/crates/sim/tests/routes.rs', 'v2/tools/import-eden/export/export.ts', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
   }
   // The facts legs export with the workspace's packages: the matrix carries `pnpm`, and ci.yml installs for it (#6365).
-  for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
+  for (const leg of FACTS) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
+  // #11154: the parts here are the parts ci.sh cuts the tests in, each cut whole: a part with no job is tests that never run.
+  assert.deepEqual(JOBS.filter(j => j.name.startsWith('v2-facts-')).map(j => j.name), FACTS);
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  const parts = [...ci.matchAll(/^for k in ([\d ]+); do if on "(facts-\w+)-\$(?:k|\(\(k \+ (\d)\)\))" .* tests_facts \w+ .*\$k\/(\d)" .*done$/gm)].flatMap(([line, ks, leg, from, of]) => {
+    assert.equal(ks, [...Array(Number(of)).keys()].join(' '), line);
+    return ks.split(' ').map(k => `v2-${leg}-${Number(k) + Number(from ?? 0)}`);
+  });
+  assert.deepEqual([...parts, 'v2-facts-tools'], FACTS);
 });
 
 test('#10160: a change under worlds/templates walks every template on the pull request; no other change does, and the full runs leave it to packages', () => {
