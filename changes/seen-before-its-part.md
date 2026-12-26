@@ -1,4 +1,4 @@
 ---
 type: perf
 ---
-A creator sees an edit as soon as the world has carried it out: the page draws it from the file the world writes beside the stream's pointer, and the stream's part, half a second later, confirms it or wins.
+Creators see their own edit on the page as soon as the world has made it, about half a second sooner.

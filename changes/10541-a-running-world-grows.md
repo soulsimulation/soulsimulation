@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-A world made from a smaller template can be given what a larger one has round it (its land, roads, places and vehicles) while it runs: what people built stays as it is, nothing restarts, and it can be taken back (`tools/worlds/extend/extend.mjs`, #10541).
+A running world can grow: it can be given more land, roads, places and vehicles without a restart. What people built stays as it is, and the new land can be taken back.
