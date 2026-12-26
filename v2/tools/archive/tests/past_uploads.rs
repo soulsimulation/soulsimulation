@@ -127,7 +127,11 @@ fn every_upload_a_definition_ever_named_is_noted_also_from_a_cut_log() {
         seen.push(a.past_uploads().unwrap().len());
     }
     assert_eq!(seen, [0, 1, 2, 2, 2, 3, 3]);
-    assert_eq!(a.real_at(5 * SECOND), Some(5 * SECOND), "world time is real");
+    assert_eq!(
+        a.real_at(5 * SECOND),
+        Some(5 * SECOND),
+        "world time is real"
+    );
     let all = hashes(&["ab", "cd", "ef"]);
     assert_eq!(a.past_uploads(), Some(&all));
     a.flush().unwrap();
