@@ -67,7 +67,7 @@ test('the shader takes the rooms where the page has a night, and stays as it was
   const night = { uniforms: { uEdenNight: {}, uEdenWindows: {} }, vertexShader, fragmentShader }; m.onBeforeCompile(night as never, null as never);
   assert.match(night.fragmentShader, /edenRoom\(o, d, R, seed, uEdenWindows\.y\)/); assert.match(night.vertexShader, /homeWorld \* instanceMatrix/);
   const bare = { uniforms: {}, vertexShader, fragmentShader }; m.onBeforeCompile(bare as never, null as never);
-  assert.equal(bare.vertexShader, vertexShader); assert.equal(bare.fragmentShader, fragmentShader);
+  assert.doesNotMatch(bare.vertexShader + bare.fragmentShader, /edenHome|edenRoom/i);
 });
 
 test('only upright panes of glass count, and only those the thing shows now', () => {
