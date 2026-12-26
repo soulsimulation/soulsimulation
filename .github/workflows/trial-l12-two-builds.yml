@@ -1,0 +1,23 @@
+name: trial l12 two builds
+on:
+  push:
+    branches: [trial/l12-two-builds]
+permissions:
+  contents: read
+concurrency:
+  group: trial-l12-two-builds
+  cancel-in-progress: true
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+  RUST_BACKTRACE: '0'
+jobs:
+  two-builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: bash trial-two/run.sh
