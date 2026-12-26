@@ -33,6 +33,8 @@ export class WorldLightPeople {
   setViewer(_v: unknown) {}
   heldAgain() {} // (these bodies hold nothing in view)
   followHands() {}
+  catchUp(): string[] { return []; }
+  posedOnLastDraw(_id: string) { return false; }
   bodyObject(_id: string): THREE.Object3D | null { return null; }
   obstructionRoots(): readonly THREE.Object3D[] { return []; }
   pickingRoots(): readonly THREE.Object3D[] { return []; }
