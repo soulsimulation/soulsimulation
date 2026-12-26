@@ -20,6 +20,8 @@ use sim::walk::World as _;
 use sim::walk::town::Town;
 use std::sync::Arc;
 
+mod borders;
+
 const N: i64 = 16;
 
 fn int(v: i64) -> Value {
@@ -68,11 +70,11 @@ fn facts() -> String {
     facts.to_json()
 }
 
-/// A creator's kind called `name`, with `geometry.deck` where one is given.
-fn record(name: &str, deck: Option<&str>) -> Vec<u8> {
-    let deck = deck.map_or(String::new(), |d| format!(r#","deck":{d}"#));
+/// A creator's kind called `name`, with `geometry.deck` or `geometry.border` where one is given (`"deck":{...}`).
+fn record(name: &str, word: Option<&str>) -> Vec<u8> {
+    let word = word.map_or(String::new(), |w| format!(",{w}"));
     let text = format!(
-        r#"{{"format":"souls-entry/1","kind":"way:{name}","owner":"thing","geometry":{{"bounds_mm":[10000,2400,3000]{deck}}}}}"#
+        r#"{{"format":"souls-entry/1","kind":"way:{name}","owner":"thing","geometry":{{"bounds_mm":[10000,2400,3000]{word}}}}}"#
     );
     let read = defined::read(text.as_bytes(), &|_| false);
     read.expect("a creator's record").bytes
@@ -88,10 +90,12 @@ struct W {
     history: History,
     ids: Minter,
     intents: Minter,
-    /// The kinds defined: one with a hump, one level over water with a platform, one with no deck.
+    /// The kinds defined: one with a hump, one level over water with a platform, one with no deck, and one that stands up
+    /// along its line, 0.8 m thick and 1.2 m high.
     humped: String,
     level: String,
     plain: String,
+    hedged: String,
 }
 
 /// A line over the stream at x = -60 m, bent in its middle, mm.
@@ -118,17 +122,22 @@ impl W {
             humped: String::new(),
             level: String::new(),
             plain: String::new(),
+            hedged: String::new(),
         };
         let kinds = [
-            ("humped", Some(r#"{"width_mm":3000,"rise_mm":1400}"#)),
+            ("humped", Some(r#""deck":{"width_mm":3000,"rise_mm":1400}"#)),
             (
                 "level",
-                Some(r#"{"width_mm":2400,"over_water_mm":700,"platform_mm":5000}"#),
+                Some(r#""deck":{"width_mm":2400,"over_water_mm":700,"platform_mm":5000}"#),
             ),
             ("plain", None),
+            (
+                "hedged",
+                Some(r#""border":{"thick_mm":800,"high_mm":1200}"#),
+            ),
         ];
         let kinds = kinds.map(|(name, deck)| w.define(name, deck));
-        [w.humped, w.level, w.plain] = kinds;
+        [w.humped, w.level, w.plain, w.hedged] = kinds;
         w
     }
 
@@ -680,7 +689,7 @@ fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
 fn one_of_a_kind_defined_in_the_same_edit_has_its_floor() {
     let mut w = W::new();
     w.stream();
-    let deck = Some(r#"{"width_mm":2000,"rise_mm":600}"#);
+    let deck = Some(r#""deck":{"width_mm":2000,"rise_mm":600}"#);
     let bytes = record("plankway", deck);
     let full = defined::read(&bytes, &|_| false).unwrap().full;
     let fields = BTreeMap::from([
