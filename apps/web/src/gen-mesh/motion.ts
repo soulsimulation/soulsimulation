@@ -44,7 +44,7 @@ export function animate(obj: THREE.Object3D, entity: Entity, def: StoredDef, tIn
   const model = ud.rig?.model ?? ud.model ?? boundModel;
   const routed = !!c.route && !!model && routeStep(obj, entity, def, model, t, base);
   if (ud.rig) creatureStep(obj, ud.rig, entity, t, base);
-  if (isBoat(def)) { boatStep(obj, entity, def, model, t, base, phase, routed); if (c.light || c.lights) syncLightGlow(obj, entity, def, model, t); return; }
+  if (isBoat(def)) { boatStep(obj, def, model, t, base, phase, routed); if (c.light || c.lights) syncLightGlow(obj, entity, def, model, t); return; }
   // VOCAB-MECH: a spinning part stops when its actuator is off (power on:false, play playing:false)
   if (c.spin && entity.state?.on !== false && entity.state?.playing !== false) {
     const target = c.spin.role ? obj.getObjectByName(`role:${c.spin.role}`) : obj, turn = (t * (c.spin.rpm / 60)) * Math.PI * 2;
@@ -566,104 +566,44 @@ function routeStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldM
 /** W2b: a boat — any def tagged boat that floats (rowing boats, canoes, sailboats, god-made boats; not a boat-shaped
  *  building on land). */
 export function isBoat(def: Pick<StoredDef, 'tags' | 'anchor'>): boolean { return def.anchor === 'float' && def.tags.includes('boat'); }
-const MOOR_WORDS = /pier|dock|jetty|pontoon|quay|wharf|marina|boardwalk|breakwater|landing|mooring/;
-type BoatRest = { x: number; z: number; drift: number; moored: boolean; size: number; beached?: boolean };
-/** Where a boat rests and how far it may drift: a boat within a few metres of land, a pier or a solid is moored
- *  (it sways on its lines, no drift); one on open water drifts on a slow loop, at most 40% of its clear water (≤ 6 m). */
-export function boatRest(model: WorldModel | null, e: Entity, def: StoredDef, x: number, z: number, scale = 1): BoatRest {
-  const box = def.size?.box ?? [2, 1, 3], size = Math.max(box[0], box[2]) * scale, half = Math.min(box[0], box[2]) * scale / 2;
-  if (!model) return { x, z, drift: 0, moored: true, size };
-  const boxes: Box[] = [];
-  for (const { id, fp } of boatSolids(model)) if (id !== e.id) for (const b of fp) if (Math.hypot(b.c[0] - x, b.c[1] - z) < 20 + Math.hypot(b.half[0], b.half[1])) boxes.push(b);
-  const half2 = model.constants.extent / 2 - 1;
-  const s = { free(px: number, pz: number, r: number) {
-    if (Math.abs(px) > half2 || Math.abs(pz) > half2) return false;
-    const g = model.terrain.sample(px, pz), wl = waterAt(model, px, pz); if (wl === null || wl - g < 0.25) return false;
-    for (const b of boxes) { if (b.y1 < wl + 0.05) continue; const dx = px - b.c[0], dz = pz - b.c[1], c = Math.cos(b.yaw), sn = Math.sin(b.yaw);
-      if (Math.abs(dx * c - dz * sn) < b.half[0] + r && Math.abs(dx * sn + dz * c) < b.half[1] + r) return false; }
-    return true;
-  } };
-  { const wl = waterAt(model, x, z); if (wl === null || wl - model.terrain.sample(x, z) < 0.15) return { x, z, drift: 0, moored: true, size, beached: true }; } // drawn up on the shore: still
-  let clear = 16;
-  rings: for (const r of [size / 2 + 0.8, size / 2 + 2, size / 2 + 3.5, 6, 9, 12, 16]) {
-    for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; if (!s.free(x + Math.cos(a) * r, z + Math.sin(a) * r, half)) { clear = r - size / 2; break rings; } }
-  }
-  // piers and pontoons are walkable surfaces (not solids): a boat alongside one is moored to it
-  let pier = Infinity;
-  for (const m of moorings(model)) pier = Math.min(pier, distToPath(x, z, m.path) - m.w / 2 - size / 2);
-  const moored = clear < 2.6 || pier < 2.5;
-  return { x, z, moored, size, drift: moored ? 0 : Math.max(0, Math.min(6, clear * 0.4, (pier - 1) * 0.4)) };
-}
-let boatSolidScan: { model: WorldModel; key: string; at: number; list: readonly { id: string; fp: readonly Box[] }[] } | null = null;
-/** The solids' footprints for boats' water surveys, kept between frames (refreshed on any model change, or after 30 s). */
-function boatSolids(model: WorldModel) {
-  const key = `${model.entities.size}`, now = performance.now(), c = boatSolidScan;
-  if (c && c.model === model && c.key === key && c.list.length && now - c.at < 30000) return c.list;
-  const list = solidFootprints(model); boatSolidScan = { model, key, at: now, list };
-  return list;
-}
-let mooringScan: { model: WorldModel; size: number; list: { path: [number, number][]; w: number }[] } | null = null;
-/** Every pier, jetty or pontoon path in the world (scanned once per model change, shared by all boats). */
-function moorings(model: WorldModel) {
-  if (mooringScan?.model === model && mooringScan.size === model.entities.size) return mooringScan.list;
-  const list: { path: [number, number][]; w: number }[] = [];
-  model.readPass(() => { for (const p of model.entities.values()) {
-    const path = (p.shape as { path?: [number, number][] } | undefined)?.path; if (!path || path.length < 2) continue;
-    const pd = model.resolvedDef(p.def); if (!pd || !MOOR_WORDS.test(`${pd.name} ${pd.tags.join(' ')} ${(p as { name?: string }).name ?? ''}`)) continue;
-    list.push({ path, w: Number((p.params as Record<string, unknown> | undefined)?.width ?? pd.size?.box?.[2] ?? 2) });
-  } });
-  mooringScan = { model, size: model.entities.size, list };
-  return list;
-}
 /** Boats drawn afloat (not beached), for the water's ring ripples and wakes (WorldWaterDetail reads their drawn
  *  positions; render-time only). Left on removal from their parent; the reader also drops any no longer in its scene. */
 export const AFLOAT = new Set<THREE.Object3D>();
-/** At most one boat surveys its water per frame (none during the first seconds of arrival); drift then eases in. */
-/** Phones: boats sway in place, no water survey. */
-let surveyFrame = -1;
-const onPhone = () => (globalThis as { __soulsQuality?: { tier?: string } }).__soulsQuality?.tier === 'phone';
-/** How far a boat that rests at height `y` lies in the water there: by its own hull (afloat.ts), never into the bed, and
- *  not at all where the world has no water under it. The depth is looked up when it has moved, and once a second for an
- *  edit of the ground or the water under it. */
-function draught(obj: THREE.Object3D, model: WorldModel | null, x: number, z: number, y: number, t: number): number {
-  const ud = obj.userData as { depth?: { x: number; z: number; y: number; at: number; deep: number } }; let d = ud.depth;
-  if (!d || Math.abs(d.x - x) > 0.05 || Math.abs(d.z - z) > 0.05 || Math.abs(d.y - y) > 0.01 || Math.abs(t - d.at) >= 1) {
-    const level = model && waterAt(model, x, z), over = level !== null && Math.abs(y - level) <= 0.2;
-    d = ud.depth = { x, z, y, at: t, deep: over ? Math.max(0, level - model!.terrain.peek(x, z)) : 0 };
-  }
-  return d.deep && Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, d.deep);
+/** The water under a boat that rests at height `y`: how deep it is (none on land; endless with no world to ask) and how
+ *  far the boat lies in it, by its own hull (afloat.ts), never into the bed. Looked up when it has moved, and once a
+ *  second for an edit of the ground or the water under it. */
+type Under = { x: number; z: number; y: number; at: number; deep: number; atLevel: boolean };
+function under(obj: THREE.Object3D, model: WorldModel | null, x: number, z: number, y: number, t: number): Under {
+  const ud = obj.userData as { under?: Under }, d = ud.under;
+  if (d && Math.abs(d.x - x) <= 0.05 && Math.abs(d.z - z) <= 0.05 && Math.abs(d.y - y) <= 0.01 && Math.abs(t - d.at) < 1) return d;
+  const level = model && waterAt(model, x, z);
+  return ud.under = { x, z, y, at: t, deep: !model ? Infinity : level === null ? 0 : Math.max(0, level - model.terrain.peek(x, z)), atLevel: level !== null && Math.abs(y - level) <= 0.2 };
 }
+const draught = (obj: THREE.Object3D, w: Under) => w.atLevel && w.deep > 0 ? Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, w.deep) : 0;
+/** In less water than this (m) a boat is drawn up on the shore: it is still. */
+const BEACHED = 0.15;
+/** How far a boat goes to and fro where it lies (m): so little that nobody who gets in is seen to jump into it. */
+const SURGE = 0.03;
 
-/** Bob on the swell, roll and pitch; moored boats swing a little on their lines; free boats drift on a slow loop and
- *  turn with it. A pure function of world time and the entity's seed, like every motion here. */
-function boatStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldModel | null, t: number, base: { y: number; yaw: number }, phase: number, routed: boolean) {
-  const ud = obj.userData as { boat?: BoatRest & { at?: number; born?: number; ms?: number } };
-  const x0 = obj.position.x, z0 = obj.position.z;
-  // a boat under way (rowed, towed, moved by a god) holds still on its lines; its water is surveyed once it has rested 1 s
-  if (!ud.boat || Math.abs(ud.boat.x - x0) > 0.05 || Math.abs(ud.boat.z - z0) > 0.05) ud.boat = { x: x0, z: z0, drift: 0, moored: true, size: ud.boat?.size ?? 3, at: t };
-  else if (ud.boat.at !== undefined && t - ud.boat.at > 1 && surveyFrame !== Math.floor(t * 60) && !onPhone()) { surveyFrame = Math.floor(t * 60); const a = performance.now(); ud.boat = { ...boatRest(model, e, def, x0, z0, obj.scale.x), born: t, ms: performance.now() - a }; }
-  const b = ud.boat, rest = routed ? obj.position.y : base.y, down = draught(obj, model, x0, z0, rest, t);
-  if (b.beached) { AFLOAT.delete(obj); obj.position.y = rest - down; obj.rotation.set(0, base.yaw, 0); return; }
+/** Bob on the swell, roll and pitch, a short surge and a slow swing of the bow, where the world has the boat and nowhere
+ *  else. A pure function of world time and the entity's seed, like every motion here. */
+function boatStep(obj: THREE.Object3D, def: StoredDef, model: WorldModel | null, t: number, base: { y: number; yaw: number }, phase: number, routed: boolean) {
+  const x0 = obj.position.x, z0 = obj.position.z, rest = routed ? obj.position.y : base.y, w = under(obj, model, x0, z0, rest, t), down = draught(obj, w);
+  if (w.deep < BEACHED) { AFLOAT.delete(obj); obj.position.y = rest - down; obj.rotation.set(0, base.yaw, 0); return; }
+  const box = def.size?.box ?? [2, 1, 3], size = Math.max(box[0], box[2]) * obj.scale.x, ud = obj.userData as { boat?: { size: number } }; if (ud.boat?.size !== size) ud.boat = { size };
   if (!AFLOAT.has(obj)) { AFLOAT.add(obj); const off = () => { AFLOAT.delete(obj); obj.removeEventListener('removed', off); }; obj.addEventListener('removed', off); }
-  const c = def.components, k = Math.max(0.5, Math.min(2, 3 / Math.max(1, b.size)));   // small boats move more
+  const c = def.components, k = Math.max(0.5, Math.min(2, 3 / Math.max(1, size)));   // small boats move more
   const T = Math.PI * 2, bob = c.hover?.bob ?? 0.05, period = c.hover?.period ?? 3.4;
   const swell = Math.sin((t * T) / period + phase) + 0.35 * Math.sin((t * T) / (period * 2.3) + phase * 1.7);
   obj.position.y = rest + (routed ? 0 : c.hover?.height ?? 0) + bob * swell - down;
   obj.rotation.order = 'YXZ';
-  const roll = (b.moored ? 0.05 : 0.035) * k, pitch = 0.018 * k;
+  const roll = 0.05 * k, pitch = 0.018 * k;
   obj.rotation.z = roll * Math.sin((t * T) / (period * 1.27) + phase * 2.3) + (c.sway ? c.sway.amount * 0.3 * Math.sin((t * T) / c.sway.period + phase) : 0);
   obj.rotation.x = pitch * Math.sin((t * T) / (period * 0.93) + phase * 0.7);
   if (routed) return;
-  if (b.moored) {                       // on its lines: a short surge fore and aft and a slow swing of the bow
-    const surge = 0.12 * Math.sin((t * T) / 11 + phase), cy = Math.cos(base.yaw), sy = Math.sin(base.yaw);
-    obj.position.x = x0 + surge * sy; obj.position.z = z0 + surge * cy;
-    obj.rotation.y = base.yaw + 0.05 * Math.sin((t * T) / 17 + phase * 1.3);
-    return;
-  }
-  const ease = Math.min(1, (t - (b.born ?? t)) / 10), P = 180 + (phase / T) * 120, R = b.drift * ease * ease * (3 - 2 * ease);  // one slow loop every 3-5 minutes
-  obj.position.x = x0 + R * Math.sin((t * T) / P + phase);
-  obj.position.z = z0 + R * Math.sin((t * T) / (P * 1.37) + phase * 2);
-  obj.rotation.y = base.yaw + 0.35 * (R / Math.max(1e-6, b.drift)) * Math.sin((t * T) / (P * 0.9) + phase * 0.5);
+  const surge = SURGE * Math.sin((t * T) / 11 + phase), cy = Math.cos(base.yaw), sy = Math.sin(base.yaw);
+  obj.position.x = x0 + surge * sy; obj.position.z = z0 + surge * cy;
+  obj.rotation.y = base.yaw + 0.05 * Math.sin((t * T) / 17 + phase * 1.3);
 }
 
 /** Lamps glow at dusk and night; `state.on: false` (a fire's or candle's `lit: false`) darkens this one. Lane PERF-MATERIALS: a glow level is a shared
