@@ -69,6 +69,8 @@ pub(super) struct Planned {
     places: Stations,
     /// Those with no part in it who were sent down from the build's floors for it.
     pub(super) down: BTreeSet<Id>,
+    /// For a part that comes out: those who were sent onto their very place from beside it ([`Planned::steps_on`]).
+    stepped: Option<BTreeSet<Id>>,
 }
 
 impl Goes<'_> {
@@ -85,6 +87,7 @@ impl Planned {
             who,
             places,
             down: BTreeSet::new(),
+            stepped: None,
         }
     }
 
@@ -96,7 +99,35 @@ impl Planned {
         places: &Stations,
     ) -> Option<Self> {
         let lies = lies(tree, job.0, ground)?;
-        Some(Planned::new(job, lies, who, places.clone()))
+        let planned = Planned::new(job, lies, who, places.clone());
+        Some(Planned {
+            stepped: Some(BTreeSet::new()),
+            ..planned
+        })
+    }
+
+    /// It is planned anew: `was` before. Who was sent where for the same stays known.
+    pub(super) fn follows(&mut self, was: Planned) {
+        if (&was.who, &was.places) == (&self.who, &self.places) {
+            self.stepped = was.stepped;
+        }
+        self.down = was.down;
+    }
+
+    /// Whether `who`, who stands `off` its place and counts as on it, goes onto its very place before a part comes out.
+    /// The way out is judged from where everybody stands then, and the places leave each less room than one that counts
+    /// may be off ([`SPARE`]): one who stood nearby for the part before would not reach this one. Each goes once. Where
+    /// something keeps it off all the same, the way is judged from where it ended.
+    pub(super) fn steps_on(&self, who: Id, off: i64) -> bool {
+        let sent = |s: &BTreeSet<Id>| s.contains(&who);
+        off > skills::route::AT_SPOT && self.stepped.as_ref().is_some_and(|s| !sent(s))
+    }
+
+    /// `who` is sent there.
+    pub(super) fn sent(&mut self, who: Id) {
+        if let Some(stepped) = &mut self.stepped {
+            stepped.insert(who);
+        }
     }
 
     pub(super) fn slot(&self) -> u64 {
@@ -1606,6 +1637,37 @@ mod tests {
 
     fn at(x: i64, z: i64) -> Vec3 {
         Vec3::new(x * MM, 0, z * MM)
+    }
+
+    /// Two of a crew stand beside their new places after the part before, as near as counts as on them. For a part that
+    /// comes out each is sent onto its very place, once for one plan and again for another. For one handed up nobody is:
+    /// its crew raises it for them where they stand ([`Engine::raises_beside`]).
+    #[test]
+    fn i9142_one_beside_its_place_steps_onto_it_before_a_part_comes_out() {
+        let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        let place = |x: i64| (id(9), at(x, 0), Quat::IDENTITY);
+        let plan = |x: i64, out: bool| {
+            let lies = (at(0, 0), Quat::IDENTITY);
+            let (who, places) = (vec![id(2), id(3)], vec![place(x), place(0)]);
+            let planned = Planned::new((id(1), 3), lies, who, places);
+            Planned {
+                stepped: out.then(BTreeSet::new),
+                ..planned
+            }
+        };
+        let near = crate::bodies::ON_PLACE;
+        let mut out = plan(500, true);
+        assert!(out.steps_on(id(2), near) && out.steps_on(id(3), near));
+        assert!(!out.steps_on(id(2), skills::route::AT_SPOT), "it is there");
+        out.sent(id(2));
+        assert!(!out.steps_on(id(2), near) && out.steps_on(id(3), near));
+        let mut again = plan(500, true);
+        again.follows(out);
+        assert!(!again.steps_on(id(2), near), "the same places: once");
+        let mut other = plan(700, true);
+        other.follows(again);
+        assert!(other.steps_on(id(2), near), "another place");
+        assert!(!plan(500, false).steps_on(id(2), near), "handed up");
     }
 
     /// Each two who differ raise it once either way round, with one of the two who come first before others, and those

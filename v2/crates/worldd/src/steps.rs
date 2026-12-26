@@ -3137,7 +3137,7 @@ impl Engine {
                             });
                             if let Some(mut planned) = planned {
                                 if let Some(was) = was.filter(|was| was.is((*part, *slot))) {
-                                    planned.down = was.down;
+                                    planned.follows(was);
                                 }
                                 self.hand_ups.insert(activity, planned);
                             }
@@ -3552,14 +3552,21 @@ impl Engine {
             {
                 continue;
             }
+            // #9142: whoever stands only beside its place for a part that comes out goes onto it first.
+            let steps_on = |plans: &BTreeMap<Id, hand_up::Planned>, who: Id, at: Vec3, to: Vec3| {
+                let planned = plans.get(&activity).filter(|_| child.is_none());
+                planned.is_some_and(|p| p.steps_on(who, apart(at, to)))
+            };
             if let Some((stock, slot)) = job
                 && free.iter().zip(&places).all(|(m, (node, point, _))| {
                     !walking.contains(&(activity, m.body))
                         && b.moving(m.body).is_none()
                         && c.body(m.body).is_some_and(|body| {
+                            let at = body.pose.position;
                             body.linear == Vec3::ZERO
                                 && body.pose.frame.node == *node
-                                && apart(body.pose.position, *point) <= crate::bodies::ON_PLACE
+                                && apart(at, *point) <= crate::bodies::ON_PLACE
+                                && !steps_on(&self.hand_ups, m.body, at, *point)
                         })
                 })
             {
@@ -3812,13 +3819,17 @@ impl Engine {
                 if waits.contains(&m.body) {
                     continue;
                 }
-                if !walking.contains(&key)
-                    && c.body(m.body).is_some_and(|b| {
-                        b.pose.frame.node == node
-                            && apart(b.pose.position, point) <= crate::bodies::ON_PLACE
-                    })
-                {
-                    continue;
+                let beside = c.body(m.body).filter(|b| {
+                    b.pose.frame.node == node
+                        && apart(b.pose.position, point) <= crate::bodies::ON_PLACE
+                });
+                if let Some(b) = beside.filter(|_| !walking.contains(&key)) {
+                    if !steps_on(&self.hand_ups, m.body, b.pose.position, point) {
+                        continue;
+                    }
+                    if let Some(planned) = self.hand_ups.get_mut(&activity) {
+                        planned.sent(m.body);
+                    }
                 }
                 todo.push((activity, m.body, m.soul, node, point, facing));
                 joins.insert(key, m.intent);
