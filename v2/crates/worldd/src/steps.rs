@@ -3157,6 +3157,36 @@ impl Engine {
                         free.swap(0, near);
                         work = self.take_stations(&tree, b, site, &kind, (&members, &free), now);
                     }
+                    // #9142: a floor, or the way up to one, is taken once nobody is up there. Members with nothing to do
+                    // come down for it by themselves; the build waits for anybody else, and says so.
+                    let up = match (&work, ground) {
+                        (Ok((Some((part, _)), _)), Some(ground)) => {
+                            let who = lies_above::up_there(&tree, c, (plan, ground), *part);
+                            who.first().map(|first| (*part, *first, who.clone()))
+                        }
+                        _ => None,
+                    };
+                    if let Some((part, first, who)) = up {
+                        let mut over = free.clone();
+                        over.retain(|m| {
+                            who.contains(&m.body)
+                                && !c.carried(m.body)
+                                && self.fetches.asked_off(m.body, now)
+                        });
+                        if !over.is_empty() {
+                            let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
+                            self.step_clears.extend(steps);
+                        }
+                        work = Err(refusal(
+                            "member.floor-in-use",
+                            format!(
+                                "{} is up there still, and {} is what they stand on or climb down by; it is taken \
+                                 once nobody is up there",
+                                seen_as(&tree, &self.closed, first),
+                                show(part)
+                            ),
+                        ));
+                    }
                     work.map_err(crate::assembly::Stated::from)
                 }
                 None => {
