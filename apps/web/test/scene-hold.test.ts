@@ -22,7 +22,6 @@ test('a planner that cuts to a near angle after 8 s: the shot stands its 15 s, t
 test('no clear way: a cut to a clearly other side after 15 s; to a near angle none for a minute', () => {
   const side = film({ way: () => false }); side.play(8, from(0), 'cut'); side.play(20, from(120), 'cut'); assert.deepEqual(side.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t)), [HOLD.least]);
   const near = film({ way: () => false }); near.play(8, from(0), 'cut'); near.play(100, from(30), 'cut'); assert.deepEqual(near.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t)), [HOLD.long]);
-  const size = film({ way: () => false }); size.play(8, from(0, 3), 'cut'); size.play(20, from(10, 6), 'cut'); assert.deepEqual(size.seen.slice(1).filter((r) => r.cut).map((r) => Math.round(r.t)), [HOLD.least]);
 });
 test('little happens: a shot has 30 s', () => { const f = film({ quiet: true }); f.play(8, from(0), 'cut'); f.play(40, from(60), 'cut'); assert.ok(f.seen.filter((r) => r.t < HOLD.quiet - .1).every((r) => r.view.position[0] === 5)); assert.deepEqual(f.last(), from(60)); });
 test('hidden, walked off, or measured as empty: the view is lost and left at once; a post that passes is none', () => {
@@ -36,9 +35,9 @@ test('a planner whose camera goes round them by itself, with no cut: a little wa
   const at = (t: number) => deg[f.seen.findIndex((r) => r.t >= t)]!; assert.ok(at(14.9) < 28 && at(14.9) > 17, `${at(14.9)}`); assert.ok(Math.abs(at(14.9) - at(6)) < .5, 'it stands'); const shot = f.seen.filter((r) => r.t < 14.9); assert.ok(shot.slice(1).every((r) => !r.cut)); assert.ok(jump(shot) < .1);
   const steps = deg.slice(1).map((d, i) => Math.abs(d - deg[i]!)).slice(0, 280); assert.ok(Math.max(...steps.slice(1).map((d, i) => Math.abs(d - steps[i]!)).slice(30)) < .2, 'never stopped dead');
 });
-test('another Soul stands before them: the shot is left after 3 s, if the planner\'s own view shows them; if not, it stands', () => {
-  const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(60), 'cut'); const rows = f.play(8, from(60), null, { covered: (v) => v.position[0] > 4.9 }); assert.ok(rows.filter((r, i) => i < 55).every((r) => r.view.position[0] === 5)); assert.ok(rows.at(-1)!.view.position[0] < 3); assert.ok(rows.every((r) => !r.cut));
-  const g = film(); g.play(4, from(0), 'cut'); g.play(1, from(60), 'cut'); assert.ok(g.play(8, from(60), null, { covered: () => true }).every((r) => r.view.position[0] === 5));
+test('another Soul stands before them in Broadcast\'s own view: the shot\'s time is up and it stands, till that view is free; hidden in both, it goes on', () => {
+  const before = (x: (v: HeldView) => boolean) => { const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(60), 'cut', { covered: x }); return { f, rows: f.play(26, from(60), null, { covered: x }) }; }, there = (v: HeldView) => v.position[0] < 4.9;
+  const { f, rows } = before(there); assert.ok(rows.every((r) => r.view.position[0] === 5)); assert.ok(f.play(8, from(60)).at(-1)!.view.position[0] < 3); assert.ok(before(() => true).rows.at(-1)!.view.position[0] < 3);
 });
 test('they turn their back to it: after 3 s it goes to the view that has a face, but not twice within 10 s; no such view, or a glance: it stands', () => {
   // (they look along +x, then along -x: `to`, in degrees, is where they look)
@@ -49,10 +48,6 @@ test('they turn their back to it: after 3 s it goes to the view that has a face,
   // (one who dances turns every 4 s, and the planner always has the face: no way is clear, so each change is a cut)
   const d = film({ way: () => false, quiet: true }); d.play(1, from(0), 'cut', { faces: faces(0) }); const cuts: number[] = []; for (let i = 0; i < 240; i++) { const to = Math.floor(i / 16) % 2 ? 180 : 0; for (const r of d.play(.25, from(to), i % 16 ? null : 'cut', { faces: faces(to) })) if (r.cut) cuts.push(r.t); }
   assert.ok(cuts.length >= 2, `${cuts}`); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= HOLD.turns, `${cuts}`);
-});
-test('somebody always steps in front, and the planner cuts to a free side every 5 s: the shot is left for it at most once in 10 s', () => {
-  const f = film({ way: () => false, quiet: true }), cuts: number[] = []; for (let i = 0; i < 24; i++) { const free = i % 2 ? 0 : 180; for (const r of f.play(5, from(free), 'cut', { covered: (v) => (v.position[0] > 0) !== (free === 0) })) if (r.cut) cuts.push(r.t); }
-  const after = cuts.slice(1); assert.ok(after.length >= 4, `${cuts}`); for (let i = 1; i < after.length; i++) assert.ok(after[i]! - after[i - 1]! >= HOLD.turns - .01, `${cuts}`);
 });
 test('hidden during the slow move, or measured as empty: the move is left within its second', () => {
   const f = film(); f.play(8, from(0), 'cut'); f.play(8, from(60), 'cut'); assert.ok(f.seen.at(-1)!.own); const hid = f.play(3, from(60), null, { sees: () => false }), at = hid.findIndex((r) => r.cut); assert.ok(at >= 0 && at <= 21, `${at}`);

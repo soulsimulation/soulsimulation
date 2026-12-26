@@ -76,6 +76,15 @@ test('the order holds as long as one stays, minutes long; what is new joins at t
   l.c.step(1); assert.equal(l.on(), 'c'); l.wait(5 * RING_FRESH_MS); assert.equal(l.order(), 'abcn'); l.c.step(-1); assert.equal(l.on(), 'b');
   l.c.automatic(); assert.equal(l.order(), 'ncba');
 });
+test('only what goes on is counted: a scene that has ended stands in the list a while, and is no "4 of 4"', () => {
+  const l = line(['a', 'b', 'c', 'd'], 'c'); l.c.step(1); assert.equal(l.on(), 'd'); assert.equal(l.c.read().at, 4); l.live.ids = ['b', 'c', 'd']; l.hear();
+  assert.equal(l.order(), 'abcd'); assert.deepEqual(l.c.read().rows.filter((r) => r.ended).map((r) => r.id), ['a']); assert.equal(l.c.read().count, 3); assert.equal(l.c.read().at, 3);
+});
+test('a scene that ended just as it was chosen: what was on goes on, and the viewer is told so', () => {
+  const l = line(['a', 'b', 'c']); l.c.step(1); l.live.ids = ['a', 'b']; l.hear(); const n = l.c.read().presses; l.c.go('c');
+  assert.equal(l.on(), 'b'); assert.equal(l.c.read().gone, 'scene c'); assert.equal(l.c.read().presses, n + 1); l.c.step(1); assert.equal(l.on(), 'a'); assert.equal(l.c.read().gone, null);
+  l.live.ids = ['b']; l.hear(); l.c.go('a'); l.c.automatic(); assert.equal(l.c.read().gone, null);
+});
 /** Souls who go about in a town: each stays `stays` to three times as many seconds more at one of nine places, does something there, talks with whoever is there. */
 const town = (n: number, seed: number, stays = 20) => {
   let x = seed; const rnd = () => (x = (x * 48271) % 2147483647) / 2147483647, DO = ['sit', 'paint', 'idle', 'sit', 'dance'];
