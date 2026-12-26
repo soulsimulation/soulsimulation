@@ -2,7 +2,9 @@
 // that no Soul Actions entry is of, one row each, by name:
 // `[name, hash, slots, "page" | "file", versions]`.
 //
-//   node v2/tools/import-eden/export/known-kinds.ts <facts.json>...      (from the repository root)
+//   node v2/tools/import-eden/export/known-kinds.ts [--check] <facts.json>...      (from the repository root)
+//
+// `--check` writes nothing and names what is wrong with the list, and each kind of the facts it lacks.
 //
 // The facts are what export.ts makes of the templates (`--template worlds/templates/<name>.json`), and the
 // `facts.json` of a template that has one. A row the list has already stays as it is, whatever the facts say now, but
@@ -11,6 +13,7 @@
 // `versions`: the versions the templates have it in, `2,1`; one a template's ground holds the look of has that look's
 // own hash beside it, `1=<hash>`. A file's look of the kind that is none of these is not the release's.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { coreLibrary } from '../../../../packages/world-compiler/src/index.ts';
 import { entriesIn } from './with.ts';
@@ -56,11 +59,26 @@ export const LIST = fileURLToPath(new URL('../../../../content/known-kinds.json'
 export const KINDS = fileURLToPath(new URL('../../../../content/kinds', import.meta.url));
 export const listed = (): Row[] => (existsSync(LIST) ? JSON.parse(readFileSync(LIST, 'utf8')).kinds : []);
 
+/** What is wrong with the list by itself: a kind out of order or twice, one the library has now, one the page is said to draw and doesn't. */
+function faults(rows: readonly Row[], has: ReadonlySet<string>, drawn: (kind: string) => boolean): string[] {
+  return rows.flatMap(([name, , , by], i) => [
+    ...(i && rows[i - 1][0] >= name ? [`${name}: twice or out of order`] : []),
+    ...(has.has(name) ? [`${name}: in the library now`] : []),
+    ...(by === 'page' && !drawn(name) ? [`${name}: the page doesn't draw it`] : []),
+  ]);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const files = process.argv.slice(2);
-  if (!files.length) { console.error('usage: known-kinds.ts <facts.json>...'); process.exit(2); }
-  const facts = (function* () { for (const f of files) yield JSON.parse(readFileSync(f, 'utf8')) as Facts; })();
-  const was = listed(), rows = knownKinds(facts, new Set(entriesIn(KINDS).keys()), drawnByName(), was);
+  const args = process.argv.slice(2), check = args[0] === '--check', files = check ? args.slice(1) : args;
+  if (!files.length) { console.error('usage: known-kinds.ts [--check] <facts.json>...'); process.exit(2); }
+  const read = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as Facts, has = new Set(entriesIn(KINDS).keys()), drawn = drawnByName(), was = listed();
+  if (check) {
+    const names = new Set(was.map(([name]) => name));
+    const wrong = [...faults(was, has, drawn), ...files.flatMap((f) => knownKinds([read(f)], has, drawn).filter(([name]) => !names.has(name)).map(([name]) => `${basename(f)}: ${name} is neither in the library nor on the list`))];
+    for (const w of wrong) console.log(w);
+    process.exit(wrong.length ? 1 : 0);
+  }
+  const rows = knownKinds((function* () { for (const f of files) yield read(f); })(), has, drawn, was);
   writeFileSync(LIST, `{\n"format": "${FORMAT}",\n"kinds": [\n${rows.map((r) => JSON.stringify(r)).join(',\n')}\n]\n}\n`);
   console.log(`${rows.length} known kinds, ${rows.length - was.length} more than before; ${rows.filter((r) => r[3] === 'page').length} drawn by the page`);
 }
