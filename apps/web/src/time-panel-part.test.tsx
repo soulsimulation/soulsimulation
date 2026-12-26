@@ -9,7 +9,7 @@ import { act, type ComponentProps } from 'react';
 let asked = 0, come = () => {};
 (globalThis as { __part?: Promise<void> }).__part = new Promise<void>((ok) => { come = ok; });
 registerHooks({
-  resolve: (to, from, next) => { if (to !== './TimePanel.tsx' || !from.parentURL?.endsWith('/time-panel-part.tsx')) return next(to, from); asked++; return { url: 'data:text/javascript,await globalThis.__part; export const TimePanel = (p) => p.was;', shortCircuit: true }; },
+  resolve: (to, from, next) => { if (to !== './TimePanel.tsx' || !/\/time-panel-part\.tsx(\?|$)/.test(from.parentURL ?? '')) return next(to, from); asked++; return { url: `data:text/javascript,await globalThis.__part; if (globalThis.__gone) throw Error('gone'); export const TimePanel = (p) => p.was; //${asked}`, shortCircuit: true }; },
 });
 
 /** A small DOM for real React mounting, as MomentLinkButton.test.tsx uses. */
@@ -29,9 +29,10 @@ class Node_ {
 }
 const g = globalThis as Record<string, unknown>, doc: Record<string, unknown> = { activeElement: null, addEventListener() {}, removeEventListener() {} };
 Object.assign(doc, { createElement: (n: string) => new Node_(1, n.toUpperCase(), doc), defaultView: g, createTextNode: (text: string) => Object.assign(new Node_(3, '#text', doc), { nodeValue: text }) });
-Object.assign(g, { document: doc, window: g, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true });
+const heard = new EventTarget();
+Object.assign(g, { addEventListener: heard.addEventListener.bind(heard), removeEventListener: heard.removeEventListener.bind(heard), document: doc, window: g, HTMLIFrameElement: class {}, IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import('react-dom/client'), { TimePanel, fetchTimePanel } = await import('./time-panel-part.tsx');
-const mount = () => { const box = new Node_(1, 'DIV', doc), root = createRoot(box as unknown as Element); return { box, show: (was: string | null) => act(async () => { root.render(<main>world{was !== null && <TimePanel {...{ was } as ComponentProps<typeof TimePanel>} />}</main>); }), end: () => act(async () => root.unmount()) }; };
+const mount = () => { const box = new Node_(1, 'DIV', doc), root = createRoot(box as unknown as Element); return { box, show: (was: string | null) => act(async () => { root.render(<main>world{was !== null && <TimePanel {...{ was, coming: () => {} } as unknown as ComponentProps<typeof TimePanel>} />}</main>); }), end: () => act(async () => root.unmount()) }; };
 const tick = (ms = 0) => act(async () => { await new Promise((ok) => setTimeout(ok, ms)); });
 
 test('the panel is asked for in a quiet moment, not at the start, and not when it is called off', async () => {
@@ -51,7 +52,17 @@ test('a press on the clock before the part is there opens the panel when it come
   await kept.end(); await closed.end(); await later.end();
 });
 
-test('a press on "Try again" is not a press outside the panel, which would put it away before it is tried', async () => {
+test('a pressed panel that does not come says so in one line, reloads nothing by itself, and is asked for again at the next press', async () => {
   const src = await (await import('node:fs/promises')).readFile(new URL('./time-panel-part.tsx', import.meta.url), 'utf8');
-  assert.match(src, /lazyPart\('Time', load, Again\)/); assert.match(src, /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}><FloatRetry/);
+  assert.match(src, /loadAlone\(\(\) => import\('\.\/TimePanel\.tsx'\)\)/, 'its failure is its own affair (quietly.test.ts)');
+  assert.match(src, /onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}>\s*<button/, 'a press on the line is not one outside the panel, which would put it away');
+  const fresh = './time-panel-part.tsx?again.tsx', { TimePanel: Part } = await import(fresh) as { TimePanel: typeof TimePanel };   // its own copy: nothing loaded yet
+  const says: boolean[] = [], coming = (is: boolean) => { says.push(is); }, was = asked, box = new Node_(1, 'DIV', doc), root = createRoot(box as unknown as Element);
+  const show = (open: boolean) => act(async () => { root.render(<main>world{open && <Part {...{ was: '9:00 AM', coming } as unknown as ComponentProps<typeof TimePanel>} />}</main>); });
+  let reloads = 0; (globalThis as { location?: unknown }).location = { reload: () => { reloads++; } };
+  g.__gone = true; await show(true); assert.deepEqual(says, [true], 'the clock is told it is on its way');
+  await tick(1200); assert.equal(box.textContent, 'worldThe time controls did not load · Reload the page'); assert.equal(asked - was, 2, 'tried once more first');
+  assert.deepEqual([says.at(-1), reloads], [false, 0]);
+  await show(false); g.__gone = false; await show(true); await tick(20); assert.equal(box.textContent, 'world9:00 AM');
+  await act(async () => { root.unmount(); });
 });
