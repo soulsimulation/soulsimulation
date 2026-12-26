@@ -219,12 +219,21 @@ test('what stands on a load goes with it while a crew carries it, step by step, 
   ws.receive(part([crew(1_000_000, 0), table([0, 0, 0], { parent: 'k.1', slot: 1 })]));
   for (const [x, y] of [[1, 0.5], [2, 1], [3, 1]]) {
     ws.frames([crew(x * 1e6, y * 1e6)] as never);
-    apply(ws.diff(l, 0));
+    const d = ws.next(l, 0)!;
+    assert.deepEqual([...d.glides!].sort(), ['e_bowl', 'e_cup', 'e_jug', 'e_tablea'], 'the world moves it: the page takes it there until the next look');
+    apply(d);
     are([x, y + 0.75, 2], [x + 0.2, y + 0.75, 2], `carried at ${x}, ${y}`);
   }
   ws.receive(part([table([3_000_000, 0, 2_000_000])]));
   apply(ws.diff(l, 0));
   are([3, 0.75, 2], [3.2, 0.75, 2], 'let down');
+  // nobody carries it now: a creator's edit puts it, and all on it, where it is in the first picture
+  ws.frames([crew(5_000_000, 1_000_000)] as never);
+  ws.receive(part([table([7_000_000, 0, 2_000_000])]));
+  const put = ws.next(l, 0)!;
+  assert.equal(put.glides, undefined);
+  apply(put);
+  are([7, 0.75, 2], [7.2, 0.75, 2], 'moved by hand');
 });
 
 test('what stands on a thing taken into a hand leaves the scene with it, and is back on it where it is put', () => {

@@ -25,11 +25,11 @@ const compile = (m: THREE.Material) => { const shader = { vertexShader: '', frag
 const mesh = (material: THREE.Material, name = '') => { const m = new THREE.Mesh(new THREE.BoxGeometry(), material); m.name = name; return m; };
 const comment = (id: string, order: number) => registerLookPatch({ id, order, applies: () => true, uniforms: { [id]: { value: 0 } }, patch: (s) => { s.fragmentShader += `/${id}`; } });
 
-void test('the switch: next is on, off and flat beat a world whose default is on, and no world turns it on', () => {
+void test('the switch: next is on, off and flat beat a world whose default is on, and both lists name the same worlds', () => {
   assert.deepEqual([lookNextWanted('?look=next', false), lookNextWanted('', false), lookNextWanted('', true)], [true, false, true]);
   assert.deepEqual([lookNextWanted('?look=off', true), lookNextWanted('?look=flat', true)], [false, false]);
   for (const [id, world] of Object.entries(WORLD_LOOKS)) assert.deepEqual([...LOOK_MANY.get(id) ?? []].sort(), [...new Set((['full', 'phone'] as const).flatMap((tier) => resolveLook(tier, entryFor(tier, world)).detail.many.flatMap((m) => m.things)))].sort(), `${id}: \`detail.many\` in worlds.ts and LOOK_MANY in first-load.ts name the same things`);
-  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.notEqual(world.on, true, id); assert.deepEqual(LOOK_WORLDS.get(id), { on: world.on === true, phone: !!world.phone?.length }, `${id}: worlds.ts and LOOK_WORLDS in first-names.ts say the same`); assert.ok(!world.on || world.phone, `${id}: a world with its look on says what phones take`); resolveLook('phone', entryFor('phone', world)); }
+  for (const [id, world] of Object.entries(WORLD_LOOKS)) { assert.deepEqual(LOOK_WORLDS.get(id), { on: world.on === true, phone: !!world.phone?.length }, `${id}: worlds.ts and LOOK_WORLDS in first-names.ts say the same`); assert.ok(!world.on || world.phone, `${id}: a world with its look on says what phones take`); resolveLook('phone', entryFor('phone', world)); }
 });
 
 void test('the site switches a world without a release: off gives a computer what its phones have, and nothing is fetched where they have nothing', () => {

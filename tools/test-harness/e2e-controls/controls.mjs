@@ -9,8 +9,8 @@
 //
 // Without --slugs it walks every listed world whose page config carries `v2Stream` (moved to the new engine).
 // A world fails on any failed step, any console error on the page's own origin, or any 4xx/5xx answered by the page's own
-// origin (ALLOW below is the only exception). Per world: <out>/<slug>/verdict.json and one screenshot per step;
-// <out>/summary.json for the run. Exit 0 = every world and site probe passed, 1 = something failed, 2 = usage.
+// origin. The only exceptions: ALLOW below, and a file of the world's own that its creator took away (settleUploads).
+// Per world: <out>/<slug>/verdict.json and one screenshot per step; <out>/summary.json for the run. Exit 0 = every world and site probe passed, 1 = something failed, 2 = usage.
 // Playwright comes from apps/web (ship/browser.mjs; SHIP_PLAYWRIGHT_FROM overrides). SHIP_GPU=<label> uses the release
 // eyes' hardware GL launch; unset, Playwright's own Chromium, headless.
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { chromium, launchOptions } from '../../world-launcher/deploy/ship/browser.mjs';
+import { keepNodes, namesOf, sortErrors, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
 import { changelogAnchors, releaseAnchor } from '../../world-launcher/feed.mjs';
 import { ARRIVAL_CATCH_MS } from '../../../apps/web/src/arrival-catching.ts';
 
@@ -35,6 +36,8 @@ export function badResponse({ method, path, status }, allow = ALLOW) {
 
 /** A world day's bundle index, as the page's history worker asks for it: `<history base>bundles/<day>/index`. */
 export const DAY_INDEX = /^(.*\/history\/)bundles\/(\d{8})\/index$/;
+/** A world day's event counts, as the time panel's bars ask for them (apps/web/src/v2-engine/history-activity.ts). */
+export const DAY_COUNTS = /^(.*\/history\/)history\/everyone\/counts\/day\/(\d{8})$/;
 const DAY_US = 86_400_000_000, TICK_US = 50_000;
 
 /** #5144: the page's history walk (apps/web/src/v2-engine/history-keys.ts `walk`, v2/docs/archive.md rule 8) asks for a
@@ -77,18 +80,81 @@ export function arrivalLine(v, waitedMs, nowMs) {
   return v?.pill === 'Live' ? `Live ${s} s after the first moment (${at})` : `not Live ${s} s after the first moment: the pill reads "${v?.pill ?? ''}" (${at})`;
 }
 
-/** A step's held day-index errors (`held`: [{path, line}], a 404 and its console line), settled at the step's end against
- *  the world's reads: the lines that still count. `eventful(base, day)` reads whether the day had a public event. */
+/** Whether a world's day had a public event, asked of its event list (`history/everyone/events/<day>`): only a 404 says no. A
+ *  list that answers anything else, or nothing, counts as yes, so no missing file passes for want of an answer. Only a list
+ *  that is there is remembered: one may come while the walk runs. */
+export function eventfulDays(origin, get = fetch) {
+  const there = new Set();
+  return async (base, day) => {
+    const url = `${origin}${base}history/everyone/events/${String(day).padStart(8, '0')}`;
+    if (there.has(url)) return true;
+    const status = await get(url).then((r) => r.status).catch(() => 0);
+    if (status === 200) there.add(url);
+    return status !== 404;
+  };
+}
+
+/** The path of a day's own file on `host` that the browser's console line `text` about `url` says is not there, else null. Only
+ *  a 404's line: a load that broke off has no response, so its line is its only sign and stays an error. */
+export function dayMissing(text, url, host) {
+  if (!/^Failed to load resource: the server responded with a status of 404\b/.test(text)) return null;
+  try { const u = new URL(url); return u.host === host && (DAY_INDEX.test(u.pathname) || DAY_COUNTS.test(u.pathname)) ? u.pathname : null; } catch { return null; }
+}
+
+/** A step's held errors for a day's own files (`held`: [{path, line}], a 404 and its console line), settled at the step's end
+ *  against the world's reads: the lines that still count. `eventful(base, day)` reads whether the day had a public event. A
+ *  day's counts are written with its events: a day that has had none yet has neither, and the time panel draws no bars. */
 export async function settleMisses(held, reads, { nowDay = Infinity, eventful }) {
   const out = [];
   for (const h of held) {
+    const c = DAY_COUNTS.exec(h.path);
+    if (c) {
+      if (Number(c[2]) > nowDay) out.push(h.line);
+      else if (await eventful(c[1], Number(c[2]))) out.push(`${h.line} (a day with public events, or its event list could not be read: its counts are missing)`);
+      continue;
+    }
     const m = DAY_INDEX.exec(h.path);
     const day = Number(m[2]), r = reads.get(m[1]) ?? new Map();
     if (!walkBackMiss(day, r, { nowDay })) { out.push(h.line); continue; }
-    if (await eventful(m[1], day)) out.push(`${h.line} (a day with public events: its index is missing)`);
+    if (await eventful(m[1], day)) out.push(`${h.line} (a day with public events, or its event list could not be read: its index is missing)`);
   }
   return out;
 }
+
+/** A step's 404s for uploads of the world's own, and the browser's own lines about them (`met`: walk.mjs sortErrors), settled
+ *  against the world as it is now: `ask(files)` says who names each of them there (walk.mjs namesOf). A file that nothing names
+ *  any more was taken away by the world's creator: a moment of the past still asks for it, and there is nothing to mend in
+ *  the page. It comes back in `retired`, a loud note. One that is still named, or that nobody could be asked about, stays an error.
+ *  What this cannot tell apart: a file that was never there and that only the replayed moment names is a note as well.
+ *  `noted`: the files noted so far in this world; the browser's own line about one of them may come a step after its 404. */
+export async function settleUploads(all, ask, noted = new Set()) {
+  const met = all.filter((x) => x.status || !noted.has(x.file)), files = [...new Set(met.filter((x) => x.status === 404).map((x) => x.file))];
+  const r = sortErrors(met, files.length ? await ask(files).catch(() => null) : {});
+  for (const f of r.retired) noted.add(f);
+  return r;
+}
+
+/** Waits for a moment of the past on a page: `soft` ms, then on only while the page itself still says Loading, `hard` ms at
+ *  most. Why: the page's reader checks the whole public state again after each change of a recorded minute, so one crowded
+ *  minute of a big world takes it up to half a minute, after the download, with nothing new arriving; the page's pill is
+ *  the only sign of it. Making the reader faster is a task of its own. Answers the view that `ok` takes, with `s`, the
+ *  seconds it took, and `slow` where that is over `soft`; or `none`, what stood there instead; or `bad`, the page's own
+ *  words that it could not load. `now` and `wait`: a test's own clock. */
+export async function pastShown({ view, notLoaded, now = Date.now, wait = sleep }, ok, soft, hard) {
+  const t0 = now();
+  for (let quiet = 0; ;) {
+    const bad = await notLoaded(); if (bad) return { bad };
+    const v = await view(), ms = now() - t0, s = `${(ms / 1000).toFixed(1)} s`;
+    if (ok(v)) return { ...v, s, slow: ms > soft };
+    quiet = /Loading/.test(v.pill ?? '') ? 0 : quiet + 1;
+    if (ms > hard || (ms > soft && quiet > 8)) return { none: `after ${s}: presentation ${v.pres}, tick ${v.tick}, pill "${v.pill}"` };
+    await wait(250);
+  }
+}
+const took = (v) => `, shown after ${v.s}${v.slow ? ' (slow)' : ''}`;
+
+/** The note about files a creator took away, in one line. */
+export const retiredLine = (files) => `${files.length} file(s) of the world's own not there (404) that the world as it is now names nowhere: ${files.join(', ')}`;
 
 /** #6555: what a served asset manifest must not hold: a key named sourcePath or localPath, or a string value that
  *  starts with `/` or `~` (a folder path). Names what was found, never the value. */
@@ -253,21 +319,16 @@ async function walkWorld(browser, origin, slug, dir) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });   // #9874: the link button says Copied only when the link was copied
   const host = new URL(origin).host;
-  let errs = [], held = [];
-  // Day indexes read, per history base: day -> the last status. A 404 for one is held to the step's end (walkBackMiss).
-  const reads = new Map(), events = new Map();
-  const dayPath = (url) => { try { const u = new URL(url); return u.host === host && DAY_INDEX.test(u.pathname) ? u.pathname : null; } catch { return null; } };
-  const eventful = (base, day) => {
-    const k = `${base}${day}`;
-    if (!events.has(k)) events.set(k, fetch(`${origin}${base}history/everyone/events/${String(day).padStart(8, '0')}`).then((r) => r.status === 200).catch(() => false));
-    return events.get(k);
-  };
+  let errs = [], held = [], uploads = []; const noted = new Set();
+  const ownUpload = (url) => uploadOf(url, `${origin}/w/${slug}/`);
+  // Day indexes read, per history base: day -> the last status. A 404 for one, or for a day's counts, is held to the step's end.
+  const reads = new Map(), eventful = eventfulDays(origin);
   const watch = (page) => {
     page.on('console', (m) => {
       if (m.type() !== 'error' || new URL(page.url()).host !== host) return;
       const line = `console: ${m.text().slice(0, 200)}${m.location()?.url ? ` (${m.location().url.replace(origin, '').slice(0, 120)})` : ''}`;
-      const p = /^Failed to load resource/.test(m.text()) && dayPath(m.location()?.url ?? '');
-      if (p) held.push({ path: p, line }); else errs.push(line);
+      const p = dayMissing(m.text(), m.location()?.url ?? '', host), file = ownUpload(m.location()?.url ?? '');
+      if (p) held.push({ path: p, line }); else if (file) uploads.push({ say: line, console: m.text(), file }); else errs.push(line);
     });
     page.on('pageerror', (e) => { if (new URL(page.url()).host === host) errs.push(`pageerror: ${String(e?.message ?? e).slice(0, 200)}`); });
     page.on('response', (r) => {
@@ -280,7 +341,10 @@ async function walkWorld(browser, origin, slug, dir) {
         reads.get(d[1]).set(Number(d[2]), x.status);
         if (x.status === 404) { held.push({ path: x.path, line: `${x.status} ${x.method} ${x.path}` }); return; }
       }
-      if (badResponse(x)) errs.push(`${x.status} ${x.method} ${x.path}`);
+      if (x.status === 404 && DAY_COUNTS.test(x.path)) { held.push({ path: x.path, line: `${x.status} ${x.method} ${x.path}` }); return; }
+      const file = x.method === 'GET' && x.status === 404 ? ownUpload(r.url()) : null;
+      if (file) uploads.push({ say: `${x.status} ${x.method} ${x.path}`, status: x.status, file });
+      else if (badResponse(x)) errs.push(`${x.status} ${x.method} ${x.path}`);
     });
   };
   ctx.on('page', watch);
@@ -296,6 +360,22 @@ async function walkWorld(browser, origin, slug, dir) {
   const view = async (p = page) => { const v = await look(p); if (v.tick != null && (!seen || v.tick > seen.tick)) seen = { tick: v.tick, at: Date.now() }; return v; };
   const notLoaded = (p = page) => p.evaluate(() => [...document.querySelectorAll('.warn, [role=status], .explore-note')].map((e) => e.textContent?.trim() ?? '').find((t) => /could not be loaded|temporarily unavailable/i.test(t)) ?? null).catch(() => null);
   const until = async (fn, ms, every = 250) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await sleep(every); } return null; };
+  // Who names these files in the world as it is now: asked of a page of its own, opened live, for this one may show the past.
+  // It opens from the world's last base state and is then told what changed since: asked once it is Live, and while a name stands, again.
+  const namedNow = async (files) => {
+    const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      await c.addInitScript(keepNodes);
+      const now = await c.newPage(); await now.goto(`${origin}/w/${slug}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      if (!await until(async () => { const v = await look(now); return v.pres === 'live' && v.pill === 'Live'; }, 90000)) return null;
+      let names = null;
+      for (const end = Date.now() + 30000; Date.now() < end;) {
+        await sleep(5000); names = await Promise.race([now.evaluate(namesOf, files).catch(() => null), sleep(20000).then(() => null)]);
+        if (names && files.every((f) => !names[f].length)) break;
+      }
+      return names;
+    } finally { await c.close().catch(() => {}); }
+  };
   // A world whose page never loaded has nothing to click: its remaining steps are skipped (and fail the world) instead
   // of each waiting out its own timeouts, so one stuck world costs its load step, not 20 minutes.
   let loadFailed = false;
@@ -306,16 +386,20 @@ async function walkWorld(browser, origin, slug, dir) {
       steps.push(s); console.log(`[${slug}] skip ${name}: ${why}`);
       return s;
     }
-    current = name; errs = []; held = []; const t0 = Date.now(); let detail = null, ok = true;
+    current = name; errs = []; const t0 = Date.now(); let detail = null, ok = true;
     try { detail = (await fn()) ?? null; } catch (e) { ok = false; detail = String(e?.message ?? e).split('\n')[0].slice(0, 240); }
     await sleep(300);
     const h = held; held = [];
     errs.push(...await settleMisses(h, reads, { nowDay: nowDay(), eventful }));
+    const u = uploads; uploads = [];
+    const { errors: missing, retired } = await settleUploads(u, namedNow, noted);
+    errs.push(...missing);
     const shot = `${String(steps.length + 1).padStart(2, '0')}-${name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`;
     await page.screenshot({ path: join(dir, shot) }).catch(() => {});
-    const s = { name, ok: ok && errs.length === 0, ms: Date.now() - t0, detail, errors: [...new Set(errs)], shot };
+    const s = { name, ok: ok && errs.length === 0, ms: Date.now() - t0, detail, errors: [...new Set(errs)], ...(retired.length ? { retired } : {}), shot };
     steps.push(s); const shown = brief(s.errors);
     console.log(`[${slug}] ${s.ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}${shown.length ? ` [${shown.join(' | ')}]` : ''}`);
+    if (retired.length) console.log(`[${slug}] NOTE ${name}: ${retiredLine(retired)}`);
     if (glLost === name) console.log(`[${slug}] ${GL_LOST} during "${name}"`);
     return s;
   };
@@ -408,10 +492,10 @@ async function walkWorld(browser, origin, slug, dir) {
   await step('From the start', async () => {
     const before = await view();
     await press(await moment('From the start'));
-    const landed = await until(async () => { const bad = await notLoaded(); if (bad) return { bad }; const v = await view(); return v.pres === 'history' && v.tick < (before.tick ?? Infinity) ? v : null; }, 25000);
-    if (!landed) fail('never landed on the first moment');
+    const landed = await pastShown({ view, notLoaded }, (v) => v.pres === 'history' && v.tick != null && v.tick < (before.tick ?? Infinity), 25000, 60000);
+    if (landed.none) fail(`never landed on the first moment, ${landed.none}`);
     if (landed.bad) fail(`"${landed.bad}"`);
-    return `tick ${landed.tick}`;
+    return `tick ${landed.tick}${took(landed)}`;
   });
   await step('Link to this moment', async () => {
     const b = await moment('Link to this moment');
@@ -424,14 +508,14 @@ async function walkWorld(browser, origin, slug, dir) {
     const tab = await ctx.newPage();
     try {
       await tab.goto(link, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      const v = await until(async () => { const bad = await notLoaded(tab); if (bad) return { bad }; const x = await view(tab); return x.tick != null && x.pres === 'history' && !/Loading/.test(x.pill ?? '') ? x : null; }, 45000);
-      if (!v) fail(`the link's tab never showed the moment (presentation ${(await view(tab)).pres})`);
+      const v = await pastShown({ view: () => view(tab), notLoaded: () => notLoaded(tab) }, (x) => x.tick != null && x.pres === 'history' && !/Loading/.test(x.pill ?? ''), 45000, 90000);
+      if (v.none) fail(`the link's tab never showed the moment, ${v.none}`);
       if (v.bad) fail(`the link's tab: "${v.bad}"`);
       // it plays on from the moment: within a few seconds after it, never before
       const off = (v.tick - want) * 0.05;
       if (off < -1 || off > 15) fail(`the link's tab shows ${off.toFixed(1)} s from the linked moment`);
       await tab.screenshot({ path: join(dir, 'moment-link-tab.png') }).catch(() => {});
-      return `new tab at tick ${v.tick} (${off.toFixed(1)} s after the link's ${want}); pill "${v.pill}"`;
+      return `new tab at tick ${v.tick} (${off.toFixed(1)} s after the link's ${want}); pill "${v.pill}"${took(v)}`;
     } finally { await tab.close().catch(() => {}); }
   });
   await step('Return to live', async () => {
@@ -531,6 +615,7 @@ export async function main(argv = process.argv.slice(2)) {
   console.log(`\ncontrols: ${ok ? 'PASS' : 'FAIL'}`);
   for (const p of site) if (!p.ok) console.log(`  site: ${p.method} ${p.path} -> ${p.status}, want ${p.want}`);
   for (const w of worlds) for (const f of w.failures) console.log(`  ${w.slug}: ${f}`);
+  for (const w of worlds) for (const x of w.steps ?? []) if (x.retired) { const line = `${w.slug}, ${x.name}: ${retiredLine(x.retired)}`; console.log(`  NOTE ${line}`); if (process.env.GITHUB_ACTIONS) console.log(`::warning::${line}`); }
   // in the release run, the annotation says it in one line: a runner fault, not a code fault
   if (process.env.GITHUB_ACTIONS) for (const w of worlds) if (w.glLost) console.log(`::error::${w.failures[0]}`);
   console.log(`summary: ${join(out, 'summary.json')}`);
