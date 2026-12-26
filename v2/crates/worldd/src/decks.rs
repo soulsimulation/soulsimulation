@@ -15,12 +15,14 @@
 //! and kept in the same way, by the same edits. They are the thing's own field, marked on the thing itself, so it is moved
 //! and taken away as any other; its boxes are not set by hand (`border.own-boxes`).
 
+use crate::engine::Engine;
 use replica::apply::Replica;
 use replica::edit::{self, Edit, Op, Ref, Refused, Spot, World};
 use replica::effects::{Actor, Cause, Change, Effect, Header, Part, Refusal};
 use replica::encode::{Name, Value};
 use replica::ids::{Id, Minter};
 use replica::kinds::defined;
+use replica::kinds::sizes::Size;
 use replica::kinds::ways::{Border, Deck};
 use replica::pose::{Quat, Support, Vec3};
 use replica::rules::json::Value as Json;
@@ -31,6 +33,7 @@ use sim::borders::F_OPENINGS;
 use sim::decks::{F_LAID, Off, Unlaid, off};
 use sim::edit::safety::{self, Who};
 use sim::ground::scene::{F_LINE, F_PLACE_OF, F_SOLIDS, F_SURFACES, FLOOR, xform_to};
+use skills::wear::Catalogue;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -409,21 +412,48 @@ pub fn left_off(before: &Tree, after: &Tree, ground: Id, entries: &Json) -> Vec<
     all.chain(borders.map(|o| [o.thing, o.thing])).collect()
 }
 
-/// The most times a start looks at what it gives boxes ([`stand_up`]): each look cuts the world's ground twice.
+/// What a world records at its start, before its clock runs: the geometry its things lack ([`Engine::starting_geometry`]),
+/// and what [`stand_up`] gives. The maps and the log both ask this, so they agree. Each body is as wide as what its record
+/// says it wears, by the world's `catalogue` of bodies; one that says nothing known counts as the widest.
+pub fn at_start(
+    engine: &Engine,
+    (tree, header, now): (&Tree, &Header, Micros),
+    catalogue: Option<&Catalogue>,
+) -> Result<Vec<Effect>, Refusal> {
+    let mut effects = engine.starting_geometry(tree, now)?;
+    let bodies = crate::buildsafe::souls_in(tree, &engine.hand_rules().kinds);
+    let size = |body: Id| {
+        let n = tree.handle(body).and_then(|h| tree.node(h))?;
+        Some(skills::wear::built(catalogue, n.fields()).ok()?.size)
+    };
+    let sizes: BTreeMap<Id, Size> = bodies
+        .iter()
+        .map(|w| (w.body, size(w.body).unwrap_or(Size::Giant)))
+        .collect();
+    let entries = engine.place_entries();
+    effects.extend(stand_up((tree, header, now), &entries, (&bodies, &sizes)));
+    Ok(effects)
+}
+
+/// The Souls of a world as a start finds them, and the size of each body that is not of the usual one.
+type Bodies<'a> = (&'a [Who], &'a BTreeMap<Id, Size>);
+
+/// The most times a start looks at what it gives boxes ([`stand_up`]): each look cuts the world's ground twice for each
+/// size of body there is.
 const LOOKS: usize = 5;
 /// The most boxes one start gives: they go into one record of the log, with whatever else that start writes.
 const GIVEN_MOST: usize = 20_000;
 
 /// What a start gives the things laid along a line before their kind stood up along it (#11141), written at `now`: their
 /// boxes and the mark. The Souls `bodies` stand where they were when the world stopped, so the rule of a creator's edit
-/// holds here too ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul would be, the nearest of these
+/// holds here too, for each at its own size ([`sim::edit::safety`]): nobody is left in a box, nor shut in. Where a Soul would be, the nearest of these
 /// things stays as it was, walked through, until a start that finds nobody there. Each that does is marked
 /// ([`sim::borders::OPEN`]), which its creator is told by, and said by its name in the world's log, never by a Soul's; and so is what cannot be looked at, which never holds up a start. A start's maps are cut from the same answer
 /// before its clock runs, `now` 0: that says nothing.
 pub fn stand_up(
     (tree, header, now): (&Tree, &Header, Micros),
     entries: &Json,
-    bodies: &[Who],
+    bodies: Bodies<'_>,
 ) -> Vec<Effect> {
     let mut open = Vec::new();
     let given = given_boxes((tree, header), entries, bodies, &mut open);
@@ -458,7 +488,7 @@ type Given = (Vec<(Id, Value)>, BTreeSet<Id>);
 fn given_boxes(
     (tree, header): (&Tree, &Header),
     entries: &Json,
-    bodies: &[Who],
+    (bodies, sizes): Bodies<'_>,
     open: &mut Vec<String>,
 ) -> Result<Given, String> {
     let mut left = BTreeSet::new();
@@ -479,6 +509,11 @@ fn given_boxes(
     if !rest.is_empty() {
         open.push(more(rest.len()));
     }
+    let mut by_size: BTreeMap<Size, Vec<Who>> = BTreeMap::new();
+    for w in bodies {
+        let size = sizes.get(&w.body).copied().unwrap_or(Size::Standard);
+        by_size.entry(size).or_default().push(w.clone());
+    }
     for _ in 0..LOOKS {
         if given.is_empty() || bodies.is_empty() {
             return Ok((given, left));
@@ -489,7 +524,11 @@ fn given_boxes(
         }
         let part = Part::of_effects(header.hash().to_bytes(), effects);
         let part = part.map_err(|e| e.to_string())?;
-        let (_, shut) = safety::check(tree, header, Some(ground), &part, bodies)?;
+        let mut shut = Vec::new();
+        for (size, bodies) in &by_size {
+            let guard = safety::guard_for(tree, header, Some(ground), &part, *size)?;
+            shut.extend(guard.judge(bodies));
+        }
         if shut.is_empty() {
             return Ok((given, left));
         }
