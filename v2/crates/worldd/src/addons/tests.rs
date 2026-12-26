@@ -74,6 +74,7 @@ fn a_wish_is_a_rule_none_or_nothing() {
     for bad in [
         r#""addons":{"weather":"rain"}"#,
         r#""addons":{"weather":{"name":"ra in","module":"12"}}"#,
+        r#""addons":{"weather":{"name":"7rain","module":"12"}}"#,
         r#""addons":{"weather":{"name":"rain","module":"xy"}}"#,
     ] {
         assert!(of(bad).is_err(), "{bad}");

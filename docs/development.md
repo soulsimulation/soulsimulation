@@ -141,17 +141,18 @@ worldd addon --dir <run>/world --state                         # used, or skippe
 worldd addon --dir <run>/world --clear                         # the engine's own weather again
 ```
 
-It counts from the world's next start (`kill -USR1 <run.sh's process>`). To make your own, copy the folder, change
-`weather` in `rule.rs` and run its `build.sh`; the head of `rule.rs` says what a rule is asked and what it answers. A rule
-is a WebAssembly module of at most 1 MiB that imports nothing and uses no floating-point numbers. The command tries it for
-every day of a year and says why it does not take one.
+It counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped:
+a start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
+in `rule.rs` and run its `build.sh`; the head of `rule.rs` says what a rule is asked and what it answers. A rule is called
+as its file is: rename the `.wasm`. It is a WebAssembly module of at most 1 MiB that imports nothing and uses no
+floating-point numbers. The command tries it for every day of a year and says why it does not take one.
 
 - The rule is asked for a day at a time and must answer a day the same way every time. It gets the date and the world's
   seed, and sees nothing else of the world, the network or your machine.
 - It cannot stop the world. A day it fails on, by a crash or by taking too long, has the engine's own weather, and the
   world's log and `--state` say since when and why. A creator's weather still goes before it.
 - The world writes on its root which rule it goes by and since when, so its history says so. The rule's file stays in the
-  world's folder: a fork or a copy goes by the engine's own weather until it is given the rule itself.
+  world's folder: a fork does not take it along and goes by the engine's own weather until it is given the rule itself.
 - Only a server started with `worldd serve --addons`, as `run.sh` starts one, runs rules. The worlds on soul.game never do.
 
 ## Try an engine change

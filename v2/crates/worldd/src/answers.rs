@@ -9862,7 +9862,11 @@ impl Clock {
             events: None,
             rest: Rest::new(),
         };
-        self.write_own(vec![set], "the world's own rule");
+        // The root is what holds: a rule it does not name does not run.
+        if let Err(r) = self.try_own(vec![set]) {
+            eprintln!("worldd: add-on: the world keeps the rule it had: {r}");
+            return;
+        }
         let Some(h) = self.sky.as_mut() else { return };
         h.daylight.set_rule(rule);
         let cal = &h.daylight.cfg.cal;

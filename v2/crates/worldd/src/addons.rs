@@ -77,11 +77,21 @@ pub fn wished(meta: &Json) -> R<Option<Option<Named>>> {
     }
     let text = |k: &str| v.get(k).and_then(Json::str);
     let named = text("name")
-        .and_then(Name::new)
+        .and_then(called)
         .zip(text("module").and_then(|m| from_hex(m).ok()));
     let (name, module) =
         named.ok_or("world.json: addons.weather is \"none\" or a rule's name and module")?;
     Ok(Some(Some(Named { name, module })))
+}
+
+/// `text` as a rule's name: a small letter, then small letters, digits, _ and -, at most 40 in all, which the record
+/// takes behind its namespace ([`replica::addons::value`]).
+fn called(text: &str) -> Option<Name> {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
+    if !text.starts_with(|c: char| c.is_ascii_lowercase()) || text.len() > 40 {
+        return None;
+    }
+    text.bytes().all(plain).then(|| Name::new(text)).flatten()
 }
 
 /// What `of` answers, its panic a failure like any other: a rule runs on the thread that steps the world.
@@ -96,8 +106,8 @@ fn guarded<T>(of: impl FnOnce() -> Result<T, Refusal>) -> R<T> {
 fn bytes_at(path: &Path) -> R<Vec<u8>> {
     let io = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::NotFound => {
-            "addon-missing: this world's rule was not taken along (a fork or a copy \
-             brings no file); set it again with `worldd addon`"
+            "addon-missing: this world's rule was not taken along, as by a fork; set it \
+             again with `worldd addon`"
                 .to_owned()
         }
         _ => format!("addon-unread: {e}"),
@@ -312,13 +322,10 @@ fn set(args: &[String]) -> R<String> {
 fn checked(path: &Path) -> R<(Named, Vec<u8>)> {
     /// Days asked before a rule is taken: a year from 1 Jan 2027.
     const TRIED: std::ops::Range<i64> = 20_819..21_184;
-    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
-    if name.is_empty() || name.len() > 40 || !name.bytes().all(plain) {
-        return Err(
-            "a rule is called as its file is: small letters, digits, _ and -, at most 40".into(),
-        );
-    }
+    let stem = path.file_stem().and_then(|s| s.to_str());
+    let name = stem.and_then(called).ok_or(
+        "a rule is called as its file is: a small letter, then small letters, digits, _ and -, at most 40",
+    )?;
     let bytes = match bytes_at(path) {
         Err(e) if e.starts_with("addon-missing") => {
             Err(format!("{}: no such file", path.display()))
@@ -339,7 +346,6 @@ fn checked(path: &Path) -> R<(Named, Vec<u8>)> {
         let kinds = daylight::checked(ask(&loaded, &asked));
         kinds.map_err(|e| format!("tried for {}: {e}", date(on)))?;
     }
-    let name = Name::new(name).expect("small letters");
     Ok((Named { name, module }, bytes))
 }
 

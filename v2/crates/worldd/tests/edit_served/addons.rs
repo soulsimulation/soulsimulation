@@ -126,6 +126,7 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
         ("text.wasm", b"no module".to_vec(), "hatch-module"),
         ("large.wasm", vec![0; (1 << 20) + 1], "addon-too-large"),
         ("Rain.wasm", module(EVENING, ANSWERS), "small letters"),
+        ("7rain.wasm", module(EVENING, ANSWERS), "a small letter"),
     ] {
         let e = addon(&w.dir, &["--weather", &file(name, &bytes)]).unwrap_err();
         println!("{e}");
