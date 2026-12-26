@@ -141,6 +141,7 @@ import {drawnSolidProbe} from './camera/place-probe.ts';
 import {kindEntry} from './v2-engine/kind-entries.ts';
 import {placedOf} from './v2-engine/world-state.ts';
 import {entityId} from './v2-engine/entity-id.ts';
+import { freeLens } from './camera/free-lens.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
 import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
@@ -658,6 +659,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let followTick:number|null=null,followEpoch:string|null=null;
     let previousCameraMode: WorldCameraMode = 'broadcast';
     let logicalFov = 45;
+    const ownLens = freeLens();
     let expansion:ReturnType<typeof createWorldEdenExpansion>|null=null,expansionFailed=false,expansionWantedNow:boolean|null=null;
     /** #7034: the old town being built a part per task; the frame after it is whole adopts it where the one-task build did. */
     type ExpansionBuild={cancelled:boolean;made:ReturnType<typeof createWorldEdenExpansion>|null};let expansionBuild:ExpansionBuild|null=null;
@@ -1430,6 +1432,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           if('planned' in shot&&shot.planned)cameraLog?.mark({...shot.planned,past:!!past.current});  // C21: the planner's shot, reason and cut
         }
       }
+      if(!shotNamed&&!shotTrack)logicalFov=ownLens(logicalFov,context.current.cameraMode==='manual',real,rts.inHand,!!reducedMotionQuery?.matches);  // #11104: your camera goes back from Broadcast's lens to the page's own, not under a hand that drags or zooms
       if(shotNamed){shotNamed.frame(past.current?.tick??null,now,shotPage);const pose=shotNamed.pose;if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot=shotNamed.said??'';}}  // #6515: a camera the shot names
       if(shotTrack&&shotPoseNow){const pose=shotPoseNow(shotTrack,past.current?.tick??null,now);if(pose){camera.position.fromArray(pose.position);controls.target.fromArray(pose.target);logicalFov=pose.fov;camera.up.set(0,1,0);camera.lookAt(controls.target);renderer.domElement.dataset.cameraShot='track:'+shotTrack.move;}}  // #1963: a planned camera
       refreshCameraGround();

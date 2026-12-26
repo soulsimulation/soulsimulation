@@ -270,6 +270,8 @@ export class WorldRtsCamera {
   private moving = false;
   private aimed = false;
   private touchHeld = false;
+  /** #11104: the buttons and fingers down on the picture. Kept here: `dragging` ends in the middle of the drag that takes Broadcast over. */
+  private down = new Set<number>();
   private touchFlewAt = -Infinity;
   private onStart = () => { this.dragging = true; this.markerAge = 0; };
   private onEnd = () => { this.dragging = false; };
@@ -307,8 +309,11 @@ export class WorldRtsCamera {
     }
     listen(canvas,'blur',()=>this.clearInput(true));  // choosing a Soul or a thing blurs the canvas: the landing goes on
     listen(doc,'visibilitychange',()=>{if(doc.hidden)this.clearInput();});
+    const lift=(e:PointerEvent)=>{this.down.delete(e.pointerId);};
+    if(win){for(const name of ['pointerup','pointercancel'])listen(win,name,lift,{capture:true});listen(win,'blur',()=>this.down.clear());}
+    listen(canvas,'pointermove',(e:PointerEvent)=>{if(e.buttons===0)lift(e);},{capture:true});  // let go outside the window
     listen(canvas,'pointerdown',(e:PointerEvent)=>{
-      this.pressedAt={x:e.clientX,y:e.clientY};if(e.button===2||!this.flight?.land)this.flight=null;  // #10950: a click in the air lets the landing go on, a drag ends it
+      this.down.add(e.pointerId);this.pressedAt={x:e.clientX,y:e.clientY};if(e.button===2||!this.flight?.land)this.flight=null;  // #10950: a click in the air lets the landing go on, a drag ends it
       this.stopZoom();this.pressed=null;this.pressSet=false;if(this.enabledNow()===false)return;
       if(e.button!==2){if(e.pointerType!=='touch'&&!this.flight)this.press(e.clientX,e.clientY);return;}
       this.rightHeld=true;this.rightPointer=e.pointerId;this.lookPoint={x:e.clientX,y:e.clientY};
@@ -357,6 +362,8 @@ export class WorldRtsCamera {
   }
   /** #891: the stick is deflected (walking, or the long-press auto-walk). */
   get walking(){return !!(this.stick.forward||this.stick.right);}
+  /** #11104: the hand turns, drags or zooms the view now (the stick only walks): nothing else may change the picture under it. */
+  get inHand(){return this.down.size>0&&!this.walking||this.zoomLog!==0;}
   /** #891: a finger is down in your camera: like the held right button, one take-over for the whole gesture. */
   setTouchHeld(held:boolean){this.touchHeld=held;}
   /** #891: one-finger look, as right-drag: the head turns over the fixed pivot. */
