@@ -137,3 +137,15 @@ test('#10758: a jump in time to a boat\'s casting off draws it there at once, ho
   now.berth.set(-20, 0, -9); now.layer.poseOverride('e1', [-19.9, 0, -9], 0); now.frame();
   assert.deepEqual([+now.obj.position.x.toFixed(3), now.obj.position.z], [-19.9, -9], 'the return to now');
 });
+
+test('#10758: a boat that swings on the page as it drifts does not swing twice as it casts off', async (t) => {
+  Object.defineProperty(performance, 'timeOrigin', { value: 0, configurable: true }); t.after(() => { delete (performance as { timeOrigin?: number }).timeOrigin; }); // its swing goes by the clock
+  const { layer, obj, frame } = await layerWithBalloon('boat'), def = { tags: ['transport', 'boat'], anchor: 'float', components: {}, make: { kind: 'kit' } };
+  const inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { motion: { def: unknown } }> };
+  inner.model.resolvedDef = () => def; inner.drawn.get('e1')!.motion.def = def; isDriven('e1');
+  obj.userData.boat = { x: -20, z: -9, drift: 2, moored: false, size: 3, born: 0 }; frame();
+  assert.ok(Math.abs(obj.rotation.y) > 0.25, `it lies turned: ${obj.rotation.y}`);
+  let last = obj.rotation.y, most = 0, z = -9;
+  for (let f = 0; f < 200; f++) { z += Math.min(0.024, f * 0.001); layer.poseOverride('e1', [-20, 0, z], 0); frame(); most = Math.max(most, Math.abs(obj.rotation.y - last)); last = obj.rotation.y; }
+  assert.ok(most < 0.01, `turned at most ${most.toFixed(3)} rad from one picture to the next`); assert.ok(Math.abs(last) < 0.051, 'then as the world has it, but for its swell');
+});
