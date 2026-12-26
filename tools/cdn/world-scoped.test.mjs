@@ -111,6 +111,19 @@ test('apply uploads exactly the served bytes under world-scoped keys with world 
   const client = readCdnManifest(manifest);
   assert.equal(manifestAsset(client, '/world-assets/littlemartians/characters/chebel.glb', 'https://soul.game/w/littlemartians')?.key, scopedKey('/w/littlemartians', hash(kin), '.glb'));
   assert.equal(manifestAsset(client, '/browser/campus.glb?v=20260922b', 'https://soul.game/w/littlemartians'), undefined);
+  // The base's line for another world's page outlives a merge, and still opens that one list only.
+  const lined = readCdnManifest(mergeManifest({ version: 1, assets: {}, uses: { '/w/next-door': '/w/littlemartians' } }, receipt, { records: records() }).manifest);
+  assert.equal(manifestAsset(lined, '/world-assets/littlemartians/characters/chebel.glb', 'https://soul.game/w/next-door')?.key, scopedKey('/w/littlemartians', hash(kin), '.glb'));
+  assert.equal(manifestAsset(lined, '/browser/campus.glb?v=20260922b', 'https://soul.game/w/next-door'), undefined);
+  // A page never gets both a line and a list: the page would refuse the whole manifest.
+  const both = { version: 1, assets: {}, worlds: { '/w/mars': {} }, uses: { '/w/littlemartians': '/w/mars' } };
+  assert.throws(() => mergeManifest(both, receipt, { records: records() }), /\/w\/littlemartians already uses the list of \/w\/mars/);
+});
+
+test('every line of the published manifest has its decision on record, and every decision its line', async () => {
+  const real = validateRecords(await readRecords()), shared = JSON.parse(await readFile(new URL('../../apps/web/src/cdn-manifest.json', import.meta.url), 'utf8'));
+  const decided = Object.entries(real.worlds).flatMap(([world, w]) => (w.usedBy ?? []).map(u => { for (const f of ['page', 'decidedBy', 'decidedAt', 'reason']) assert.ok(u[f], `${world}: ${f}`); return [u.page, world]; }));
+  assert.deepEqual(shared.uses ?? {}, Object.fromEntries(decided));
 });
 
 test('files the origin does not serve, or serves differently, are never uploaded or mapped', async () => {

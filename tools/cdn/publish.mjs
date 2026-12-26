@@ -210,9 +210,9 @@ async function main() {
     const root = resolve(value('--root', ROOT)), sources = resolve(value('--sources', DEFAULT_SOURCES));
     // --identity: CDN1/CDN2-style plan without precompressed objects.
     const plan = await inventory({ root, sources, ...(args.includes('--identity') ? { brotli: false } : {}) }), out = resolve(value('--out', 'cdn-plan.json')), manifest = resolve(value('--manifest', resolve(dirname(out), 'cdn-manifest.json')));
-    // --base: keep that manifest's world-scoped section (world-scoped.mjs owns it), e.g. apps/web/src/cdn-manifest.json.
+    // --base: keep that manifest's world-scoped section (world-scoped.mjs owns it) and its `uses` lines, e.g. apps/web/src/cdn-manifest.json.
     const base = value('--base') ? JSON.parse(await readFile(value('--base'), 'utf8')) : null;
-    await writeFile(out, JSON.stringify(plan, null, 2) + '\n'); await writeFile(manifest, JSON.stringify({ ...plan.manifest, ...(base?.worlds ? { worlds: base.worlds } : {}) }, null, 2) + '\n');
+    await writeFile(out, JSON.stringify(plan, null, 2) + '\n'); await writeFile(manifest, JSON.stringify({ ...plan.manifest, ...(base?.worlds ? { worlds: base.worlds } : {}), ...(base?.uses ? { uses: base.uses } : {}) }, null, 2) + '\n');
     console.log(JSON.stringify({ dryRun: true, ...plan.totals, out, manifest, largestFiles: plan.largestFiles.slice(0, 3) }));
   }
 }

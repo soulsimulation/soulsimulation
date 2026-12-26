@@ -177,6 +177,8 @@ export function mergeManifest(base, receipt, { records, origin = ORIGIN }) {
   let added = 0;
   for (const r of receipt.results) {
     if (r.verified !== true || !['uploaded', 'existing'].includes(r.disposition)) continue;
+    // The page refuses a manifest in which one page has both, and would then use no CDN at all.
+    if (Object.hasOwn(base.uses ?? {}, r.world)) throw Error(`${r.world} already uses the list of ${base.uses[r.world]}: take that line out of the manifest's uses before it gets a list of its own`);
     const record = records.objects.find(o => o.world === r.world && o.sha256 === r.sha256);
     if (!record || r.key !== scopedKey(record.world, record.sha256, extOf(record.paths[0])) || r.bytes !== record.bytes) throw Error(`Receipt object does not match its reviewed record: ${r.key}`);
     for (const path of r.paths) {
@@ -184,7 +186,7 @@ export function mergeManifest(base, receipt, { records, origin = ORIGIN }) {
       (worlds[r.world] ??= {})[path] = { key: r.key, sha256: r.sha256, bytes: r.bytes, licence: LICENCE }; added++;
     }
   }
-  return { manifest: { version: 1, assets: base.assets, ...(Object.keys(worlds).length ? { worlds } : {}) }, added };
+  return { manifest: { version: 1, assets: base.assets, ...(Object.keys(worlds).length ? { worlds } : {}), ...(base.uses ? { uses: base.uses } : {}) }, added };
 }
 
 async function main() {

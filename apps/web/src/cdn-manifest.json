@@ -18475,5 +18475,8 @@
         "licence": "world-scoped"
       }
     }
+  },
+  "uses": {
+    "/w/verdelis-eden": "/w/littlemartians"
   }
 }

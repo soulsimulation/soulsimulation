@@ -6,8 +6,9 @@ import { ImageLoader } from 'three';
  *  `sha256`/`bytes` are then the rendition's, i.e. exactly what the origin route delivers. */
 export type CdnAsset = { key: string; sha256: string; bytes: number; licence: string; of?: string };
 /** `assets`: the shared CC0/own-work catalogue. `worlds`: world-scoped publications, keyed by the exact world page
- *  namespace (`/w/<slug>` or `/worlds/w/<slug>`); an entry there only applies on that world's own page. */
-export type CdnManifest = { version: 1; assets: Record<string, CdnAsset>; worlds?: Record<string, Record<string, CdnAsset>> };
+ *  namespace (`/w/<slug>` or `/worlds/w/<slug>`); an entry there only applies on that world's own page.
+ *  `uses`: one line for another world's page that draws a listed world's files, `"<its page>": "<the listed world>"`. */
+export type CdnManifest = { version: 1; assets: Record<string, CdnAsset>; worlds?: Record<string, Record<string, CdnAsset>>; uses?: Record<string, string> };
 export type CdnProgress = (url: string, loaded: number, total: number) => void;
 type Fetch = typeof fetch;
 const FILE = /\.(glb|bin|ktx2|png|jpe?g|webp|avif|hdr|exr)$/i;
@@ -54,7 +55,14 @@ export function readCdnManifest(value: unknown): CdnManifest {
       worlds[world][path] = a;
     }
   }
-  return { version: 1, assets, ...(Object.keys(worlds).length ? { worlds } : {}) };
+  // A line gives one named page one list. A page with a list of its own has no line, so a line never leads to another one.
+  const uses: Record<string, string> = Object.create(null), lines = (value as CdnManifest).uses;
+  if (lines !== undefined && (!lines || typeof lines !== 'object' || Array.isArray(lines))) throw Error('Invalid CDN world lines');
+  for (const [page, world] of Object.entries(lines ?? {})) {
+    if (!WORLD.test(page) || page in worlds || typeof world !== 'string' || !(world in worlds)) throw Error('Invalid CDN world line');
+    uses[page] = world;
+  }
+  return { version: 1, assets, ...(Object.keys(worlds).length ? { worlds } : {}), ...(Object.keys(uses).length ? { uses } : {}) };
 }
 
 /** The asset CDN: soul.game's bucket. The former origin stays accepted only so a rollback build
@@ -72,11 +80,12 @@ export function manifestAsset(manifest: CdnManifest, input: string, pageUrl: str
   try {
     const url = new URL(input, pageUrl);
     if (url.origin !== new URL(pageUrl).origin || !FILE.test(url.pathname)) return;
-    // World-scoped publications apply only on their own world's page, by exact path and version query.
-    const world = pageWorld(pageUrl);
+    // World-scoped publications apply only on their own world's page, or the page a line names for them (`uses`), by exact
+    // path and version query.
+    const world = pageWorld(pageUrl), list = world ? manifest.worlds?.[manifest.uses?.[world] ?? world] : undefined;
     const viewAlias = !url.search && /^(?:\/worlds)?(?:\/w\/[a-z][a-z0-9-]{0,31})?\/asset-view\/[a-f0-9]{64}\.glb$/.test(url.pathname)
       ? url.pathname.replace('/asset-view/', '/assets/') : undefined;
-    const scoped = world ? manifest.worlds?.[world]?.[url.pathname + url.search] ?? (viewAlias ? manifest.worlds?.[world]?.[viewAlias] : undefined) : undefined;
+    const scoped = list?.[url.pathname + url.search] ?? (viewAlias ? list?.[viewAlias] : undefined);
     if (scoped) return scoped;
     // Query strings are version pins. Do not silently give a newly pinned request an older pathname's bytes.
     const direct = manifest.assets[url.pathname + url.search];
