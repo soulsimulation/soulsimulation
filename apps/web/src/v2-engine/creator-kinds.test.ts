@@ -1,5 +1,6 @@
 // 0.133 V1: a creator's kind that exists only in the new format becomes the old page's def and entity, drawn by the
 // entity layer like any other (creator-kinds.ts).
+import { isBoat } from '../gen-mesh/motion.ts';
 import { setPreviewed } from './previewed.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,6 +40,15 @@ test('a kind record is the old page\'s def: kit parts in metres and radians, or 
   m.defs.set(kit.def.ref, kit.def);
   const baked = m.bake(m.resolvedDef(kit.def.ref)!, {}, 0);
   assert.ok(baked.colliders.length > 0, 'its kit parts are solid, as a kit def\'s are');
+});
+
+test('#11074: a kind whose look says boat is a boat of the page, by its shape, its parts or an uploaded model; its box alone is not', () => {
+  const def = (e: object) => kindDef('atelier:hull@1a2b3c4d5e6f7a8b', bytes({ format: 'souls-entry/1', kind: 'atelier:hull', geometry: { bounds_mm: [1000, 500, 3000] }, ...e }))!.def;
+  const shapes = [{ kind: 'box', at: [0, 250, 0], size: [1000, 500, 3000], color: '#995b32' }], tagged = (tags: string[], more = {}) => ({ looks: { ...more, shape: { tags, shapes } } });
+  const drawn = { shape: tagged(['boat', 'water']), parts: { ...KIT, looks: { shape: { tags: ['boat'] } } }, model: { ...MODEL, looks: { ...MODEL.looks, shape: { tags: ['transport', 'boat'] } } } };
+  for (const [name, e] of Object.entries(drawn)) assert.ok(isBoat(def(e)), name);
+  assert.deepEqual([drawn.shape, drawn.parts, drawn.model].map((e) => def(e).tags), [['boat', 'water'], ['boat'], ['boat']]);
+  for (const e of [tagged([]), tagged(['water']), KIT, MODEL, { looks: { shape: { tags: ['boat'] } } }]) { const d = def(e); assert.ok(!isBoat(d) && d.anchor === 'base', JSON.stringify(e).slice(0, 90)); }
 });
 
 test('things of a defined kind become entities at their world pose, once; a removed thing is removed', () => {
