@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // What each of the page's programs costs a graphics card that has never seen it (#10877). Two steps, one headless browser at a time:
-//   node tools/look-proof/program-cost.mjs dump <template.json> <folder> <name>=<built page folder> ... [--id <world id>]     a local test world, opened once with each
-//        built page (--id: under this world's name, for the look goes by it); writes <folder>/<name>.json: the text of every program, in the order asked for, and what it was first drawn into
-//   node tools/look-proof/program-cost.mjs alone <programs.json> <out.json> [--together] [--cut <cuts.mjs>] [--only <name>,<name>]
+//   node tools/look-proof/program-cost.mjs dump <template.json> <folder> <name>=<built page folder> ... [--id <world id>] [--for <seconds>]     a local test world, opened once with each
+//        built page (--id: under this world's name, for the look goes by it); writes <folder>/<name>.json: the text of every program, in the order asked for, and what it was first drawn into, up to so many seconds (4) after the cover is gone
+//   node tools/look-proof/program-cost.mjs alone <programs.json> <out.json> [--together] [--all] [--cut <cuts.mjs>] [--only <name>,<name>]
 //        an empty page builds them again, their text made new each time: one after the other, alone (time to build, time of the first draw, of the
-//        second), or with --together all asked for at once as the page does. --cut: a module whose `cuts` ({name: (fragment, vertex) => [fragment,
+//        second), or with --together all asked for at once as the page does. --all: also those first drawn after the cover. --cut: a module whose `cuts` ({name: (fragment, vertex) => [fragment,
 //        vertex]}) are tried on each program too, to see which part of the text costs the time.
 //   node tools/look-proof/program-cost.mjs visit <template.json> <folder> <name>=<built page folder> ... [--id <world id>] [--rounds 2]     whole first visits by turns, each in
 //        a browser of its own with shader text no card has seen: when the page's first cover goes, how long the page stood still before that, and a picture 6 s later
@@ -85,16 +85,16 @@ const playwright = async () => { const m = await of('tools/playtest/lib/platform
 const open = (chromium) => chromium.launch({ headless: true, channel: 'chromium', args: ['--ignore-gpu-blocklist', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])] });
 
 if (mode === 'dump') {
-  const id = value('--id'), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/look-proof/serve.mjs'); let b = null, world = null, code = 0;
+  const id = value('--id'), after = Number(value('--for') ?? 4), [template, folder, ...pages] = rest, chromium = await playwright(), { startOldPage } = await of('tools/playtest/arena/new-engine/old-page.mjs'), { serveBuild } = await of('tools/look-proof/serve.mjs'); let b = null, world = null, code = 0;
   mkdirSync(join(folder, 'world'), { recursive: true });
   try {
     world = await startOldPage({ template: resolve(template), dir: resolve(folder, 'world'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 580_000, log: () => {} }); say('the test world stands');
     for (const page of pages) {
       const [name, dist] = page.split('='), errors = []; b = await open(chromium); const c = await b.newContext({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 2, serviceWorkers: 'block', colorScheme: 'light', locale: 'en-US' });
       await serveBuild(c, { world: world.page, dist: resolve(dist) }); await c.addInitScript(keepPrograms); if (id) await c.addInitScript(named, id); const p = await c.newPage(); p.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
-      await p.goto(world.page, { waitUntil: 'commit' }); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { polling: 100, timeout: 120_000 }); await p.waitForTimeout(4000);
+      await p.goto(world.page, { waitUntil: 'commit' }); await p.waitForFunction(() => performance.getEntriesByName('sim:card-done').length > 0, null, { polling: 100, timeout: 120_000 }); await p.waitForTimeout(after * 1000);
       const r = await p.evaluate(() => ({ card: Math.round(performance.getEntriesByName('sim:card-done')[0].startTime), look: window.__programs.some((x) => x.f.includes('uLookShare')), programs: window.__programs })); writeFileSync(join(folder, `${name}.json`), JSON.stringify(r));
-      const before = r.programs.filter((x) => x.drawn && x.drawn < r.card); say(name, `look ${r.look ? 'on' : 'off'}, card gone after ${(r.card / 1000).toFixed(1)} s, ${r.programs.length} programs, ${before.length} drawn before that, text of those ${Math.round(before.reduce((a, x) => a + x.v.length + x.f.length, 0) / 1000)} thousand characters, errors ${errors.length} ${errors[0] ?? ''}`); await b.close(); b = null;
+      const before = r.programs.filter((x) => x.drawn && (every || x.drawn < r.card)); say(name, `look ${r.look ? 'on' : 'off'}, card gone after ${(r.card / 1000).toFixed(1)} s, ${r.programs.length} programs, ${before.length} drawn before that, text of those ${Math.round(before.reduce((a, x) => a + x.v.length + x.f.length, 0) / 1000)} thousand characters, errors ${errors.length} ${errors[0] ?? ''}`); await b.close(); b = null;
     }
   } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); code = 1; } finally { await b?.close().catch(() => {}); await world?.stop().catch(() => {}); } process.exit(code);
 } else if (mode === 'visit') {
@@ -112,7 +112,7 @@ if (mode === 'dump') {
     }
   } catch (e) { say('FAILED', String(e.stack ?? e).slice(0, 900)); code = 1; } finally { await b?.close().catch(() => {}); await world?.stop().catch(() => {}); } process.exit(code);
 } else if (mode === 'alone') {
-  const together = !!flag('--together'), cuts = value('--cut'), only = value('--only'), [from, to] = rest, r = JSON.parse(readFileSync(from, 'utf8')); let list = r.programs.filter((x) => x.drawn && x.drawn < r.card);
+  const together = !!flag('--together'), every = !!flag('--all'), cuts = value('--cut'), only = value('--only'), [from, to] = rest, r = JSON.parse(readFileSync(from, 'utf8')); let list = r.programs.filter((x) => x.drawn && (every || x.drawn < r.card));
   if (only) list = list.filter((x) => only.split(',').includes(x.name)).filter((x, i, a) => a.findIndex((y) => y.name === x.name) === i);
   if (cuts) { const C = (await of(cuts)).cuts; list = list.flatMap((x) => [{ ...x, cut: 'as it is' }, ...Object.entries(C).map(([cut, f]) => { const [fr, v] = f(x.f, x.v); return fr === x.f && v === x.v ? null : { ...x, cut, f: fr, v }; }).filter(Boolean)]); }
   const b = await open(await playwright()); try {
