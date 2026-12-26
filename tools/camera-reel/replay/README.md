@@ -11,6 +11,8 @@ It writes a shot list for each seed and scores it against what truly happened.
 | `truth.mjs` | what happened, second by second, with the ends known (`Happenings`, apps/web/src/camera/happenings.ts) |
 | `score.mjs` | the measures below, the best path and the random director |
 | `contest.mjs` | directors × seeds, a few processes at a time, and the table |
+| `page.mjs` | a real page writes down its seed, frames and arrivals; the box runs on exactly those: do both film the same? |
+| `live.mjs` | the same for a world played for it: world, page, recording and comparison in one command |
 
     node tools/camera-reel/replay/keep.mjs --page https://<site>/w/<world> --from 2026-12-25T04:28:00Z --minutes 12 --out <folder>/history
     node tools/camera-reel/replay/recording.mjs --history <folder>/history --from 2026-12-25T04:29:00Z --minutes 10 --pkg <replica package> --out <file>.rec
@@ -19,6 +21,8 @@ It writes a shot list for each seed and scores it against what truly happened.
 ## The page's pace
 Broadcast is asked once a frame, at even frame rates or at a page's own frame times. The world's facts come in the stream's
 half-second parts, 0.6 to 1.1 s before the picture reaches them. A line is "speaking" from when the picture reaches it.
+
+A page's film must begin after its recording does. A town view is the same view under both of its names.
 
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty

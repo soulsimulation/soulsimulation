@@ -35,17 +35,17 @@ export async function seedOf(dates, read) {
   return null;
 }
 
-async function film(o) {
+export async function film(o) {
   const { gpuArgs } = await import('../take.mjs'), pw = resolvePlaywright({ serverRoot: REPO_ROOT }), url = new URL(o.url);
   for (const [k, v] of [['camera-log', '1'], ...new URLSearchParams(o.query ?? '')]) url.searchParams.set(k, v);
-  const browser = await pw.chromium.launch({ headless: true, args: gpuArgs(o.gpu) });
+  const browser = await pw.chromium.launch({ headless: true, args: gpuArgs(o.gpu) }), quit = () => browser.close().catch(() => {}); o.signal?.addEventListener('abort', quit);
   try {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage(), rows = []; let frame = null;
     await page.addInitScript(listen);
     await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 180_000 });
     await page.waitForFunction(worldArrived, null, { timeout: 180_000 });
     await page.waitForFunction(() => window.__soulsCameraLog && window.__soulsRundown?.length, null, { timeout: 120_000 });
-    const start = await page.evaluate(() => window.__soulsCameraLog.start), until = Date.now() + Number(o.seconds ?? 600) * 1000;
+    const start = await page.evaluate(() => window.__soulsCameraLog.start), until = o.until ?? Date.now() + Number(o.seconds ?? 600) * 1000;
     const drain = async () => { const d = await page.evaluate(() => window.__soulsCameraLog.drain()), t = d.frame.indexOf('t'), k = d.frame.indexOf('tick'); frame = d.frame; for (const r of d.rows) rows.push([r[t], r[k]]); };
     while (Date.now() < until) { await page.waitForTimeout(Math.min(20_000, Math.max(0, until - Date.now()))); await drain(); }
     const got = await page.evaluate(() => ({ ...window.__replay, rundown: window.__soulsRundown, log: window.__soulsBroadcastLog ?? [], cuts: window.__soulsBroadcastCuts ?? [], search: location.search }));
@@ -53,13 +53,14 @@ async function film(o) {
     writeFileSync(o.out, JSON.stringify({ format: 'broadcast-page/1', seed, start, rows, fields: frame, ...got, dates: got.dates.length }));
     console.log(`seed ${seed ?? 'NOT FOUND'}, ${rows.length} frames, ${got.parts.length} parts, ${got.rundown.length} framings${got.rundown.length >= 400 ? ' (THE LIST IS FULL: its first ones are gone)' : ''}`);
     if (seed === null) process.exitCode = 1;
+    return { seed };
   } finally { await browser.close(); }
 }
 
 /** A film's clock: seconds from its first framing. The camera log begins a little after Broadcast; the frames before are the
  *  page's own animation frames, their ticks counted back at 20 a second from the first one logged. */
 export function clockOf(f) {
-  const open = f.rundown[0].t0 * 1000 - f.origin, rows = f.rows.map(([t, tick]) => [f.start + t * 1000, tick]).filter(([, k]) => Number.isFinite(k)), first = rows[0];
+  const open = f.rundown[0].t0 * 1000 - f.origin, rows = f.rows.map(([t, tick]) => [f.start + t, tick]).filter(([, k]) => Number.isFinite(k)), first = rows[0];
   const before = f.frames.filter((at) => at >= open - 1 && at < first[0] - 1).map((at) => [at, first[1] - (first[0] - at) / 50]);
   const frames = [...before, ...rows.filter(([at]) => at >= open - 1)].map(([at, tick]) => ({ t: (at - open) / 1000, tick })).filter((x, i, l) => !i || x.t > l[i - 1].t);
   frames.forEach((x) => { x.t -= frames[0].t; });
@@ -68,9 +69,10 @@ export function clockOf(f) {
 const lead = (s) => s?.souls?.[0] ?? s?.key ?? null;
 /** The share of half seconds with the same first Soul (a town view: the same view), and where the two part first for a second or more. */
 export function agree(a, b, seconds) {
-  const at = (l, t) => l.find((s) => t >= s.from && t < s.to), on = (s, t) => { let x = s?.souls; for (const q of s?.beats ?? []) if (q.at <= t && q.souls) x = q.souls; return x?.[0] ?? s?.key ?? null; };
+  const view = (k) => k?.replace(/^(view|landmark):/, '') ?? null; // (the rundown and the choice name a town view differently)
+  const at = (l, t) => l.find((s) => t >= s.from && t < s.to), on = (s, t) => { let x = s?.souls; for (const q of s?.beats ?? []) if (q.at <= t && q.souls) x = q.souls; return x?.[0] ?? view(s?.key); };
   let same = 0, n = 0, run = 0, first = null;
-  for (let t = .25; t < seconds; t += .5, n++) { const x = at(a, t), y = at(b, t), eq = on(x, t) === on(y, t) || (!!x && x.key === y?.key); if (eq) { same++; run = 0; } else if (++run === 2 && !first) first = { t: t - .5, a: x, b: y }; }
+  for (let t = .25; t < seconds; t += .5, n++) { const x = at(a, t), y = at(b, t), eq = on(x, t) === on(y, t) || (!!x && view(x.key) === view(y?.key)); if (eq) { same++; run = 0; } else if (++run === 2 && !first) first = { t: t - .5, a: x, b: y }; }
   return { share: same / n, first };
 }
 /** The page's rundown as shots, on the film's clock. */
@@ -81,7 +83,7 @@ export function pageShots(f, open) {
   return out;
 }
 
-async function compare(o) {
+export async function compare(o) {
   const f = JSON.parse(readFileSync(o.film, 'utf8')), { load } = await import('./recording.mjs'), { Shown, run } = await import('./box.mjs');
   const { open, frames, arrived } = clockOf(f), shown = new Shown(load(o.rec)), least = shown.rec.fromUs / 50_000, inside = frames.filter((x) => x.tick >= least && x.tick < shown.last - 1);
   if (inside[0] !== frames[0]) throw new Error('the recording begins after the page did: take it from an earlier moment');
@@ -91,9 +93,10 @@ async function compare(o) {
   if (first) { const near = f.log.filter((e) => { const t = e.t - (f.origin + open) / 1000; return t > first.t - 4 && t < first.t + 1; }).map((e) => `${(e.t - (f.origin + open) / 1000).toFixed(1)} s ${e.ev} ${e.key}`);
     console.log(`they part first at ${first.t.toFixed(1)} s: the page has ${lead(first.a)} (${first.a?.key}, ${first.a?.why}), the box ${lead(first.b)} (${first.b?.key}, ${first.b?.why})`);
     console.log(near.length ? `what the page's own log says just before: ${near.join('; ')}` : 'the page\'s own log says nothing then: no shot was turned down for its picture'); }
-  const even = {}; for (const fps of [10, 20, 30, 60]) even[fps] = (await run(shown, { seed, search, fps, openS: (inside[0].tick - least) / 20, seconds })).shots;
+  const even = {}; for (const fps of [10, 20, 30, 60]) even[fps] = (await run(shown, { seed, search, fps, openS: (inside[0].tick - Math.ceil(least)) / 20, seconds })).shots;
   for (const fps of [10, 20, 30, 60]) console.log(`the box on the page's frames against itself at ${fps} even frames a second: ${pct(agree(box.shots, even[fps], seconds).share)}`);
   if (o.out) writeFileSync(o.out, JSON.stringify({ share, first, page, box: box.shots, even }));
+  return { share, first };
 }
 
 if (process.argv[1]?.endsWith('replay/page.mjs')) {

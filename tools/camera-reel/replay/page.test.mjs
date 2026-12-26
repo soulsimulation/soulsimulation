@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { agree, clockOf, pageShots, seedOf } from './page.mjs';
 import { Links, partsOf } from './recording.mjs';
 
-const film = { origin: 1_000_000, start: 5000, frames: [4000, 4400, 4900, 5500], rows: [[.02, 100], [.12, 102], [.17, 103]], parts: [[3900, 5e6], [4600, 5.5e6]],
+const film = { origin: 1_000_000, start: 5000, frames: [4000, 4400, 4900, 5500], rows: [[20, 100], [120, 102], [170, 103]], parts: [[3900, 5e6], [4600, 5.5e6]],
   rundown: [{ t0: 1004.4, t1: 1004.9, cut: true, key: 'a', souls: ['x'], why: 'soul' }, { t0: 1004.9, t1: 1005.1, cut: false, key: 'a', souls: ['y'], why: 'turn' }, { t0: 1005.1, t1: 1005.17, cut: true, key: 'b', souls: ['z'], why: 'soul' }] };
 
 test('the film\'s clock starts at the first framing, and the frames before the log are counted back', () => {
@@ -21,6 +21,7 @@ test('the same subject: a good and a bad pair, and where they part', () => {
   const l = (...x) => x.map(([from, to, k]) => ({ from, to, key: k, souls: [k], beats: [{ at: from, souls: [k] }] }));
   assert.ok(agree(l([0, 10, 'a'], [10, 20, 'b']), l([0, 10.4, 'a'], [10.4, 20, 'b']), 20).share > .9);
   const bad = agree(l([0, 10, 'a'], [10, 20, 'b']), l([0, 10, 'a'], [10, 20, 'c']), 20);
+  assert.equal(agree([{ from: 0, to: 9, key: 'view:overview', souls: [] }], [{ from: 0, to: 9, key: 'landmark:overview', souls: [] }], 9).share, 1, 'a town view has two names');
   assert.equal(bad.share, .5); assert.equal(bad.first.t, 10.25 );
 });
 test('the seed is the date asked where Broadcast is made', async () => {
