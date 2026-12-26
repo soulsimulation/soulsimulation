@@ -60,3 +60,9 @@ export function pressed(f: number, s: Span, now: number): number | null {
 export function stepped(at: number, by: number, first: number, now: number): number | null {
   return at + by >= now - 10_000_000 ? null : Math.max(first, at + by);
 }
+
+/** Whether a jump to `tick` has come to the screen: `shown` is what the page shows now, `before` what it showed when asked, `slack`
+ *  how far either may have played on since, all in ticks. Not yet while it reads, nor while what it shows is still the moment
+ *  from before: the present goes on by itself while the past is read. Where nothing was recorded it is the nearest moment. */
+export const comeTo = (tick: number, shown: number | null, before: number | null, loading: boolean, slack: number): boolean =>
+  !loading && shown !== null && (Math.abs(shown - tick) <= slack || before === null || Math.abs(shown - before) > slack);

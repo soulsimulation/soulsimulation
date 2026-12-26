@@ -1,3 +1,4 @@
+import { eitherSignal } from './either-signal.ts';
 import type { WorldLocation, WorldLocationPage } from './WorldLocations.ts';
 export type Target = {
     ref: string;
@@ -108,7 +109,7 @@ export class WorldContextViews {
             const params = new URLSearchParams();
             if (query) params.set('q', query);
             if (cursor) params.set('cursor', cursor);
-            const response = await fetch(this.api('/v1/world/context' + (params.size ? '?' + params : '')), { signal: AbortSignal.any([this.signal, controller.signal]) });
+            const response = await fetch(this.api('/v1/world/context' + (params.size ? '?' + params : '')), { signal: eitherSignal(this.signal, controller.signal) });
             if (!active()) return;
             if (response.status === 409) {
                 if (restarts < 1) { await this.load(false, restarts + 1); return; }
@@ -164,7 +165,7 @@ export class WorldContextViews {
         } });
     }
     private async drain() {
-        const signal = AbortSignal.any([this.signal, this.pictureController.signal]);
+        const signal = eitherSignal(this.signal, this.pictureController.signal);
         while (this.pending.size && !signal.aborted) {
             const batch = [...this.pending.entries()].slice(0, 6);
             for (const [ref] of batch)

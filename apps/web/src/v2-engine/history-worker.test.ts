@@ -76,5 +76,5 @@ test('a minute that could not be read is not kept: the next step reads it again'
   assert.deepEqual(await step(MIN + 1e6), { t: 'error', seq, message: 'a damaged part' });
   assert.deepEqual(await step(MIN + 1e6), { t: 'error', seq, message: 'a damaged part' });
   broken = false;
-  assert.deepEqual(await read(MIN + 1e6), { start: MIN, files: 0, minutes: 1 });
+  assert.deepEqual(await read(MIN + 1e6), { start: MIN, files: 2, minutes: 1 }, 'its index and its file: neither is trusted any more');
 });
