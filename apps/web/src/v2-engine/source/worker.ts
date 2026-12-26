@@ -33,6 +33,7 @@ import { JoinedError, joinedFor, readJoined } from './joined.ts';
 import { drop } from './unread.ts';
 import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 import { asQueried, EarlyRows, readTold, type Change } from './early-rows.ts';
+import { PassedParts } from './passed-parts.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
  *  a cold arrival on an hour-old checkpoint reads some 7,000 small part files. Only while no read is refused (#5068). */
@@ -546,8 +547,12 @@ async function run(stream: URL) {
     const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
     // what stays drawn of this page's own creator's newest edit, in the message that would undo it (early-rows.ts)
     const still = told?.(), onTop = still ? { early: still } : {};
+    if (rest) timed = true;
     if (rest) post({ t: 'part', p: { ...rest, ...onTop, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
-    else post({ t: 'snapshot', s: { nodes: visible, removed: gone, ...onTop } }, transfer);
+    else {
+      const told = passed.take();
+      post({ t: 'snapshot', s: { nodes: visible, removed: gone, ...onTop, ...(Object.keys(told).length ? { passed: told } : {}) } }, transfer);
+    }
     letWordsGo();
   };
   // What this page's own creator has just changed, before its part: from this page's origin, as no edge is to keep it.
@@ -642,6 +647,8 @@ async function run(stream: URL) {
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
       nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
+    passed.drop();
+    copyTo = null;
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
     if (active !== p.generation) shownTo = -1;
@@ -653,9 +660,9 @@ async function run(stream: URL) {
     const open = nodes.find((n) => n.far);
     if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
-    if (known.size || p.newest === null) return showAll(nodes);
-    [unshown, dueBy] = [nodes, performance.now() + SINCE_MS];
-    (setTimeout(showBase, SINCE_MS) as unknown as { unref?: () => void }).unref?.();
+    if (known.size) return showAll(nodes);
+    if (p.newest === null) showAll(nodes); else [unshown, dueBy] = [nodes, performance.now() + SINCE_MS];
+    (setTimeout(() => { showBase(); sayTime(); }, SINCE_MS) as unknown as { unref?: () => void }).unref?.();
   };
   /** The baseline of a page that has shown nothing yet and waits for the parts since, and until when (SINCE_MS). */
   let unshown: NodeRec[] | null = null, dueBy = Infinity;
@@ -664,11 +671,22 @@ async function run(stream: URL) {
   const showBase = () => {
     if (!unshown) return;
     let to = Number(player.next()) - 1;
-    try { player.verify(); } catch { to = -1; }
+    try { player.verify(); } catch { to = -1; passed.drop(); }
     showAll(to < 0 ? unshown : whole());
     shownTo = Math.max(shownTo, to);
   };
   const whole = (): NodeRec[] => { const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec); resolveWords(nodes); return nodes; };
+  /** What the parts played but not posted told beside their nodes: it goes with the copy they make (passed-parts.ts). */
+  const passed = new PassedParts();
+  /** Up to when the copy is played, and whether the page has a time of the world: from a part, or a still world's word. */
+  let copyTo: number | null = null, timed = false;
+  /** The page draws nothing, not even what it holds, until it has a time, and a part or a still world's word brings that only
+   *  once every part before it is played. A page whose next part is missing, late or refused is told the time of the copy
+   *  it was given: the end of the last part in it; of a baseline alone, when the first part after it began at the latest. */
+  const sayTime = () => {
+    if (timed || !known.size) return;
+    tell(copyTo ?? (ptr.newestTo === null ? ptr.anchorWorld : ptr.newestTo - (ptr.newest! + 1 - Number(player.next())) * ptr.period));
+  };
   // The whole public copy as one snapshot: what a baseline or a catch-up shows.
   const showAll = (nodes: NodeRec[]) => {
     unshown = null;
@@ -685,21 +703,25 @@ async function run(stream: URL) {
   // `until`: and those after `last` that end before this time of the world, but the newest: it is played as a part.
   const catchUp = async (p: StreamPointer, last: number, until = -Infinity): Promise<boolean> => {
     const end = until > -Infinity ? Math.max(last, p.newest! - 1) : last;
-    let any = false, recent = false;
+    let any = false, recent = false, held = false;
     while (Number(player.next()) <= end) {
       const n = Number(player.next());
       const early = n > last ? null : partFile(p, n, '.text', last).catch(() => null);
       const bytes = await partFile(p, n, '');
-      if (!bytes) break;
+      if (!bytes) { held = true; break; }
       if (n > last && !(endOf(bytes) < until)) { recent = true; fetching.set(path(p, String(n)), Promise.resolve(bytes)); break; }
       const said = early ?? partFile(p, n, '.text', Math.min(end, n + 7)).catch(() => null);
       await checkHead(p);
-      version = JSON.parse(apply(n, () => player.playDeferred(bytes))).version;
+      const played = JSON.parse(apply(n, () => player.playDeferred(bytes)));
+      [version, copyTo] = [played.version, played.to];
+      const told = toldIn(bytes);
+      passed.add(unshown ? told : { ...told, said: [] }); // what was said before the page opened is listed, as a part's is
       addWords(await wordsFile(path(p, `${n}.text`), said, 1));
+      for (const x of told.said) if (!x.private) x.words = words.get(x.ref) ?? null;
       any = true;
       playedAt = performance.now();
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
-      if (unshown && performance.now() >= dueBy) break; // parts that are here are played with no pause for the timer
+      if (unshown && performance.now() >= dueBy) { held = true; break; } // parts that are here are played with no pause for the timer
     }
     if (!any && recent) { showBase(); return true; }
     if (!any || Number(player.next()) <= shownTo) return false;
@@ -708,6 +730,7 @@ async function run(stream: URL) {
     if (unshown && to + 1 === p.newest) return true; // the newest may be as old: playOne sees
     showAll(whole());
     shownTo = to;
+    if (held) sayTime();
     return true;
   };
   // #7986: the nodes whose words came since they were last said, but those the part itself says, as they are now.
@@ -724,6 +747,25 @@ async function run(stream: URL) {
   let playedTo: number | null = null;
   /** #9657: and the last sample of a body on the move in the parts played: a standing one has none. */
   let movedTo = -Infinity;
+  /** What the part played last, whose file is `bytes`, tells beside its nodes. */
+  const toldIn = (bytes: Uint8Array) => {
+    let happened: PartRec['happened'] = [];
+    try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
+    const events = decode(player.events()) as Map<number, unknown>[];
+    const said: SaidRec[] = [], moves: MoveRec[] = [], runEnds: RunEndRec[] = [];
+    for (const e of events) {
+      if (e.get(1) === SAID_PRIVATELY) {
+        const f = e.get(2) as Map<number, unknown>, conv = f.get(1) as IdValue | undefined;
+        if (conv) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: 0, reach: 0, ref: `private:${key(conv)}`, words: null,
+          private: { conversation: key(conv), members: ((f.get(3) ?? []) as IdValue[]).map(key) } });
+        continue;
+      }
+      if (gestureEvent({ moves, runEnds }, e.get(1), e.get(2), num(e.get(4))) || e.get(1) !== SAID) continue;
+      const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
+      if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
+    }
+    return { happened, said, moves, runEnds };
+  };
   // `asked`: the part's bytes, got by a direct ask (#8089)
   const playOne = async (p: StreamPointer, asked?: Uint8Array): Promise<boolean> => {
     const n = Number(player.next());
@@ -744,21 +786,7 @@ async function run(stream: URL) {
     const { nodes, removed } = asPlayed(changed.map(([id]) => id));
     const samples = JSON.parse(player.samples()) as PartRec['samples'];
     for (const s of samples) movedTo = Math.max(movedTo, s[3]);
-    let happened: PartRec['happened'] = [];
-    try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
-    const events = decode(player.events()) as Map<number, unknown>[];
-    const said: SaidRec[] = [], moves: MoveRec[] = [], runEnds: RunEndRec[] = [];
-    for (const e of events) {
-      if (e.get(1) === SAID_PRIVATELY) {
-        const f = e.get(2) as Map<number, unknown>, conv = f.get(1) as IdValue | undefined;
-        if (conv) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: 0, reach: 0, ref: `private:${key(conv)}`, words: null,
-          private: { conversation: key(conv), members: ((f.get(3) ?? []) as IdValue[]).map(key) } });
-        continue;
-      }
-      if (gestureEvent({ moves, runEnds }, e.get(1), e.get(2), num(e.get(4))) || e.get(1) !== SAID) continue;
-      const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
-      if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
-    }
+    const { happened, said, moves, runEnds } = toldIn(bytes);
     const refs = [...said.filter(x => !x.private).map(x => x.ref), ...nodes.flatMap(r => [r.name, r.description, r.placeName, r.aliases, r.what, ...Object.values(r.texts ?? {})])].filter((r): r is string => !!r);
     // N8 (28 Nov): its words through the read ahead, as a catch-up's are: read one part at a time, they were 4.8 of the
     // 10 to 12 s a cold Verdelis Eden took to reach now (44 parts, each naming a word none had given). Not needed, the
@@ -783,24 +811,27 @@ async function run(stream: URL) {
   const ask = /[#&]ask=pointer(&|$)/.test(stream.hash) ? null : new PartAsk();
   /** The world's time as far as the pointer tells it: the end of its newest part, or up to when nothing has changed since. */
   const worldTo = (p: StreamPointer) => Math.max(p.newestTo ?? -Infinity, p.quietUntil ?? -Infinity, (p as { asleep?: true }).asleep ? p.anchorWorld + (Date.now() - p.anchorWallMs) * 1000 : -Infinity);
-  const tell = () => {
+  /** Hands the pointer on. `upTo` (sayTime): with the time of a copy whose next part is not there. */
+  const tell = (upTo?: number) => {
     const q = ptr.quietUntil;
     if (q !== null && (ptr.newest === null || Number(player.next()) > ptr.newest)) quiet = Math.max(quiet ?? q, q);
     // N14: a still or sleeping world writes no part, but a balloon and a ride's seats go on along their courses: their
     // places up to the time it is still to come with its pointer (the bridge's stillTo), else they stand at the last.
     const now = ptr.anchorWorld + (Date.now() - ptr.anchorWallMs) * 1000;
     const sleep = ptr as StreamPointer & { asleep?: true; stillUntil?: number | null };
-    const to = sleep.asleep ? Math.max(quiet ?? -Infinity, sleep.stillUntil == null ? now : Math.min(now, sleep.stillUntil)) : quiet;
+    const to = sleep.asleep ? Math.max(quiet ?? -Infinity, sleep.stillUntil == null ? now : Math.min(now, sleep.stillUntil)) : upTo === undefined ? quiet : Math.max(upTo, quiet ?? upTo);
+    timed ||= to !== null && known.size > 0;
     let courses: CoursePlaces = {}, leaves: Record<string, number> = {};
     // #9657: and as far ahead of it as the page draws on while the world stands
-    const standing = to !== null && stands(to, playedTo, movedTo), ahead = standing ? to! + GO_ON_US : to;
+    const standing = to !== null && upTo === undefined && stands(to, playedTo, movedTo), ahead = standing ? to! + GO_ON_US : to;
+    if (upTo !== undefined && !Number.isFinite(coursedTo)) coursedTo = upTo - 2 * GO_ON_US; // what the first chunk takes in
     if (to !== null && ahead! > coursedTo && Number.isFinite(coursedTo) && replica.courseAt) {
       courses = coursePlaces(replica.courseAt, onCourse(), Math.max(coursedTo, to - COURSE_KEEP_US), ahead!);
       leaves = courseLeaves(replica.courseAt, onCourse(), to);
       coursedTo = ahead!;
     }
     const moved = to === null ? undefined : moving.rows(replica.roamAt, drawn, to); // #10179: a still world's go on too
-    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
+    post({ t: 'pointer', p: { ...ptr, quietUntil: upTo === undefined ? quiet : to, ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
   };
   // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
   // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the

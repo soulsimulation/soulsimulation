@@ -197,7 +197,9 @@ export type PartRec = { number: number; from: number; to: number; nodes: NodeRec
 
 /** The COMPLETE currently drawable public state, including no opaque-frame descendants. A new source/worker
  * cannot know the caller's previous nodes. No invented part time, effects, events or motion. */
-export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change };
+export type SnapshotRec = { nodes: NodeRec[]; removed: string[]; early?: Change;
+  /** What the parts it stands for told beside their nodes, as far as it still holds (passed-parts.ts). */
+  passed?: Pick<PartRec, 'said' | 'happened' | 'moves' | 'runEnds'> };
 
 /** Reconcile a full snapshot against the actual caller's retained state, including a history/live/source restart. */
 export function reconcileSnapshot(previous: Iterable<string>, snapshot: SnapshotRec): SnapshotRec {

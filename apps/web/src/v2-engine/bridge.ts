@@ -68,8 +68,9 @@ export type { CourseAt };
 type SampleRec = [string, string, number | null, number, number, number, number, [number,number,number,number]?];
 /** A world record (sound/record.ts Happened); only the fields read here (B3-3). */
 type Happened = { at: number; node: string; name?: string };
-type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[]; said?: Said[]; happened?: Happened[];
-  moves?: MoveRec[]; runEnds?: { body: string; at: number; run?: string; how?: string }[];
+/** What a part tells beside its nodes; and a whole copy, of the parts it stands for (source/passed-parts.ts). */
+type Passed = { said?: Said[]; happened?: Happened[]; moves?: MoveRec[]; runEnds?: { body: string; at: number; run?: string; how?: string }[] };
+type PartRec = Passed & { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: SampleRec[];
   /** K4 (0.135): where each node on a course is over the part, as the reader's worker worked it out (course-samples.ts). */
   courses?: CoursePlaces;
   /** #10179: where each thing the world itself moves is over the part (source/moving.ts). */
@@ -89,7 +90,7 @@ type Pointer = { newest: number | null; newestTo: number | null; period: number;
   courses?: CoursePlaces; leaves?: Record<string, number>; moved?: MovedRows;
   /** #8089: the reader's direct asks so far (part-ask.ts). */
   asks?: { asked: number; early: number; fallbacks: number; looks: number; lateTurns: number } };
-type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[] } } | { t: 'error'; message: string } | { t: 'format'; format: number }
+type Msg = { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'snapshot'; s: { nodes: NodeRec[]; removed: string[]; passed?: Passed } } | { t: 'error'; message: string } | { t: 'format'; format: number }
   | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg } | { t: 'early'; e: Change };
 
 /** N14: the def of a cabin a seat that moves with its cabin is drawn in (WorldRideCars, by LiveWorld). */
@@ -348,7 +349,7 @@ export class V2Bridge {
       this.publish('word');
       return;
     }
-    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.movers.remove(m.s.removed, this.view.newestTo ?? 0); this.carryMoved(m.s.nodes, this.view.newestTo ?? 0, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
+    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.movers.remove(m.s.removed, this.view.newestTo ?? 0); this.carryMoved(m.s.nodes, this.view.newestTo ?? 0, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); if (m.s.passed) { this.did(m.s.passed); this.hear(m.s.passed, this.view.newestTo ?? -Infinity); } this.publish('state'); return; }
     const p = m.p;
     this.liveFrom ??= p.from;
     keepPlaces(this.places, p.courses);
@@ -367,6 +368,28 @@ export class V2Bridge {
     for (const [id, frame, slot, at, x, y, z] of p.samples) this.sample(id, frame, slot, at, [x, y, z]);
     for (const n of moved) this.sample(n.id, n.parent!, n.slot, Math.max(n.at ?? p.from, p.from, this.tracks.get(n.id)?.samples.at(-1)?.at ?? -Infinity), n.pos);
     this.standingChanged(p.nodes, p.from);
+    this.did(p);
+    this.hear(p, p.to);
+    // 2 Dec: kept in the order the parts said them; every key older than the horizon was kept for good before
+    for (const [k, at] of this.saidSeen) { if (at >= p.to - SAID_KEEP_US) break; this.saidSeen.delete(k); }
+    // #6361: ticker and heard keys come out of time order (moves and happenings joined; a member's own stream), so each
+    // map is walked whole; it holds about a minute of world time
+    for (const [k, at] of this.tickerSeen) if (at < p.to - SAID_KEEP_US) this.tickerSeen.delete(k);
+    for (const [k, at] of this.heardSeen) if (at < p.to - SAID_KEEP_US) this.heardSeen.delete(k);
+    this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
+    this.still = false;
+    this.view.parts++;
+    const now = performance.now();
+    if (this.lastPartAt !== null && now - this.lastPartAt > LATE_PART_MS) this.view.lateParts++;
+    this.lastPartAt = now;
+    delete this.view.catching;
+    delete this.view.outOfStep;
+    this.publish('part');
+    this.onPart?.();
+  }
+
+  /** What the bodies did with themselves: their moves, the runs that ended and the world's wind-down words. */
+  private did(p: Passed): void {
     // A gesture move plays on its body (take-gestures.ts); a run that ends early ends its gesture then, and a held move
     // let go (its record again, ended: 0.134 T2) ends that move's gesture when it was let go.
     for (const m of p.moves ?? []) {
@@ -407,25 +430,13 @@ export class V2Bridge {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
       if (word && (this.wound.get(h.node)?.at ?? -Infinity) <= h.at) this.wound.set(h.node, { at: h.at, word });
     }
-    this.said = [...this.said, ...(p.said ?? []).filter((x) => x.words !== null)].filter((x) => x.at + x.length > p.to - SAID_KEEP_US);
+  }
+
+  /** What was said; `to`: the world's time as far as it is told. */
+  private hear(p: Passed, to: number): void {
+    this.said = [...this.said, ...(p.said ?? []).filter((x) => x.words !== null)].filter((x) => x.at + x.length > to - SAID_KEEP_US);
     for (const s of p.said ?? []) if (isPublic(s) && !this.saidSeen.has(saidKey(s))) { this.saidSeen.set(saidKey(s), s.at); this.pendingSaid.push(s); }
     this.talk(p);
-    // 2 Dec: kept in the order the parts said them; every key older than the horizon was kept for good before
-    for (const [k, at] of this.saidSeen) { if (at >= p.to - SAID_KEEP_US) break; this.saidSeen.delete(k); }
-    // #6361: ticker and heard keys come out of time order (moves and happenings joined; a member's own stream), so each
-    // map is walked whole; it holds about a minute of world time
-    for (const [k, at] of this.tickerSeen) if (at < p.to - SAID_KEEP_US) this.tickerSeen.delete(k);
-    for (const [k, at] of this.heardSeen) if (at < p.to - SAID_KEEP_US) this.heardSeen.delete(k);
-    this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
-    this.still = false;
-    this.view.parts++;
-    const now = performance.now();
-    if (this.lastPartAt !== null && now - this.lastPartAt > LATE_PART_MS) this.view.lateParts++;
-    this.lastPartAt = now;
-    delete this.view.catching;
-    delete this.view.outOfStep;
-    this.publish('part');
-    this.onPart?.();
   }
 
   /** `defer`: a body's record that changes its frame or slot ('frame'), or any place ('walk'), is returned, to be
@@ -1151,7 +1162,7 @@ export class V2Bridge {
   private take(takes: V2View['takes']): void { this.view.takes = takes; this.onTakes?.(takes); }
 
   /** R3: a part's private turns (take-talk.ts) and what its bodies did (the ticker), each once. */
-  private talk(p: PartRec): void {
+  private talk(p: Passed): void {
     const who = (id: string) => { const n = this.nodes.get(id) ?? this.tracks.get(id)?.node; return n ? { soulId: soulIdOf(n.soul ?? id), name: nameOf(id, n) } : null; };
     for (const s of p.said ?? []) {
       if (!s.private || this.saidSeen.has(saidKey(s))) continue;
