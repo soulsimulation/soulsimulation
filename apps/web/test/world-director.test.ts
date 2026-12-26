@@ -453,3 +453,20 @@ test('#11098: whichever rule keeps the choice on screen, one the page has refuse
     assert.deepEqual(seen.has('soul:o'),other==='idle',`${say}: the other Soul if awake, idle or not, else a view: ${[...seen]}`);
   }
 });
+
+test('#11098: a Soul refused under one name is not taken again under another for its 40 s', () => {
+  for(const kind of ['arrival','mine','ride'])for(let seed=1;seed<=10;seed++){
+    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`${kind}, seed ${seed}`,input=(t:number):DirectorInput=>({bodies:[{...body('w',t<20?t*1.2:24,0,t<20?'walk':'idle'),...(kind==='ride'&&t<20?{riding:true}:{})},body('o',-40,20,'idle')],speaking:new Map(),now:t,landmarks:[],daylight:.8,stories:[]}) as DirectorInput;
+    let t=0;for(;t<10;t+=.25)d.choose(input(t));
+    const kept={kind:'subjects',key:kind+':w',label:'',score:9,focus:'w',members:['w'],phase:'walking',twoShot:false,since:t};(d as unknown as {current:unknown}).current=kept;d.reject(kept.key,t);const at=t;
+    for(;t<at+39;t+=.25){const c=d.choose(input(t));if(t>=at+6)assert.ok(c&&!(c.kind==='subjects'&&c.focus==='w'),`${say}: ${c?.key} after ${t-at} s`);}
+  }
+});
+
+test('#11098: two Souls whose places both stay covered, and no view: no change to a refused one before 6 s', () => {
+  for(let seed=1;seed<=10;seed++){
+    const d=new WorldDirector(seed,{cast:true,stories:true}),heads:number[]=[];let key:string|undefined,since=0;
+    for(let t=0;t<120;t+=.25){const c=d.choose({bodies:[body('a',0,0,'idle'),body('b',40,0,'idle')],speaking:new Map(),now:t,landmarks:[],daylight:.8,stories:[]});if(c&&c.key!==key){key=c.key;since=t;heads.push(t);}if(key&&t-since>=3)d.reject(key,t,true);}
+    const gaps=heads.slice(2).map((x,i)=>x-heads[i+1]);assert.ok(heads.length>5&&gaps.every(g=>g>=6),`seed ${seed}: ${heads}`);
+  }
+});

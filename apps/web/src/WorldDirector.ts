@@ -412,7 +412,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.refusedSoul.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -421,7 +421,9 @@ export class WorldDirector {
     if (raw !== undefined && !this.talkRaw.has(key)) this.talkBanned.set(raw, Math.max(this.talkBanned.get(raw) ?? -Infinity, until));
     // (#7069: the choice on screen is left at once only when nothing was cut on screen for it: one the planner filmed
     // with a cut is left MIN_CUT after that cut, as any choice is; the rejected choice is held meanwhile, not filmed)
-    else this.banned.set(key, until); if (this.current?.key === key) { this.since = -Infinity; this.lastCut = atOnce ? -Infinity : this.screenCut; } }
+    else this.banned.set(key, until);
+    if (this.current?.key === key && this.current.kind === 'subjects' && this.current.members.length === 1) this.refusedSoul.set(this.current.focus, until);
+    if (this.current?.key === key) { this.since = -Infinity; this.lastCut = atOnce ? -Infinity : this.screenCut; } }
 
   /** C21 fix round (`?broadcast=new` only): a cut Broadcast showed at `now` on another path (the planner's own, a
    *  switch to a ride or back): the next change of choice keeps MIN_CUT from it too. One cut clock for every path. */
@@ -531,7 +533,8 @@ export class WorldDirector {
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
     if (choice && choice.key !== this.current?.key) {
-      if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
+      // (#11098: nor is there haste to a Soul refused itself, all there is to show)
+      if (this.current && now - (choice.kind === 'subjects' && this.refusedUntil(choice) > now ? Math.max(this.lastCut, this.shownAt) : this.lastCut) < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
       this.lastCut = now; this.noise.clear();
     }
     if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.turn = choice.kind === 'subjects' && choice.score < LANDMARK_SCORE && idleTurns(input) ? 'idle' : null; this.dozer = this.turn && !night(input) ? choice.key : null; } this.current = choice; }
@@ -644,10 +647,11 @@ export class WorldDirector {
     this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now); this.lastView = now;
     return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now };
   }
-  /** #11098: until when the page's refusal of this choice holds; a Soul alone under either name (a walker's turn, itself). */
+  /** #11098: until when a Soul filmed alone is refused, under whatever name it was (its walk, its arrival, a look at the viewer's own). */
+  private refusedSoul = new Map<string, number>();
+  /** #11098: until when the page's refusal of this choice holds. */
   private refusedUntil(c: SubjectChoice) {
-    const names = c.members.length === 1 ? [c.key, 'cast:' + c.focus, 'soul:' + c.focus] : [c.key];
-    return Math.max(this.talkBanned.get(this.talkRaw.get(c.key) ?? '') ?? -Infinity, ...names.map(k => this.banned.get(k) ?? -Infinity));
+    return Math.max(this.talkBanned.get(this.talkRaw.get(c.key) ?? '') ?? -Infinity, this.banned.get(c.key) ?? -Infinity, c.members.length === 1 ? this.refusedSoul.get(c.focus) ?? -Infinity : -Infinity);
   }
   /** #11098: the rules found nothing: never nothing while there is something to show (the page would keep a dead picture). The Soul on
    *  screen goes on (as it was: no cut, no new turn, so whatever happens takes over by the rules above), else the best other
