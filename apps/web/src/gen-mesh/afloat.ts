@@ -34,7 +34,7 @@ export function hullOf(points: readonly THREE.Vector3[]): Hull | null {
 }
 
 /** The corners of the hull alone: of the pieces whose faces hang together, the one that reaches the lowest (of equals the
- *  longest), and with it those as low that touch it: a floor and its walls, never the other hull of two
+ *  longest), and with it those that stand up from as low and touch it: a floor and its walls. Never the other hull of two,
  *  nor a rudder or a post (a quarter of its length or less). A rail, an oar, a mast or a bench is a piece of its own and keeps no water out. */
 function hullPiece(meshes: readonly THREE.Mesh[], points: readonly THREE.Vector3[]): THREE.Vector3[] {
   const parent = points.map((_, i) => i), at = new Map<string, number>(); let from = 0;
@@ -46,8 +46,8 @@ function hullPiece(meshes: readonly THREE.Mesh[], points: readonly THREE.Vector3
     from += n;
   }
   const pieces = new Map<number, THREE.Vector3[]>(); points.forEach((p, i) => { const k = root(i), l = pieces.get(k); if (l) l.push(p); else pieces.set(k, [p]); });
-  const all = [...pieces.values()].map((l) => { const box = new THREE.Box3().setFromPoints(l), { min, max } = box; return { l, box, low: min.y, long: Math.max(max.x - min.x, max.z - min.z) }; }), deepest = Math.min(...all.map((p) => p.low));
-  const lowest = all.filter((p) => p.low < deepest + 0.01).sort((a, b) => b.long - a.long), hull = lowest.splice(0, 1), rest = lowest.filter((p) => p.long > hull[0].long / 4);
+  const all = [...pieces.values()].map((l) => { const box = new THREE.Box3().setFromPoints(l), { min, max } = box; return { l, box, long: Math.max(max.x - min.x, max.z - min.z) }; }).sort((a, b) => b.long - a.long), deepest = Math.min(...all.map((p) => p.box.min.y));
+  const hull = all.splice(all.findIndex((p) => p.box.min.y < deepest + 0.01), 1), rest = all.filter(({ long, box: { min, max } }) => long > hull[0].long / 4 && min.y - deepest < 0.01 + (max.y - deepest) / 4);
   for (const { box } of hull) for (let i = rest.length; i--;) if (box.clone().expandByScalar(0.01).intersectsBox(rest[i].box)) hull.push(...rest.splice(i, 1)); // grows while it is walked
   return hull.flatMap((h) => h.l);
 }
