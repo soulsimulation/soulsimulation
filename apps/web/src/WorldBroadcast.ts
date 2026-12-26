@@ -468,7 +468,7 @@ export class WorldBroadcast {
     this.rendered.reset();
     this.lastTick = this.soulsAt = -Infinity; this.souls = null; this.listed.clear();
     this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.steady = null; this.looks = [];
-    this.stage?.leave(); this.staged = null;
+    this.stage?.leave(); this.stage?.slow?.reset(); this.staged = null;
     this.picker.reset(); this.tour.reset(); this.godViews?.tour.reset(); this.foundTour?.reset(); this.viewTours.clear(); this.viewOn = null; this.found = null; this.search = null; this.choice = null; this.lastPick = -Infinity; this.ride = null; this.rideSide = 0; this.shown = this.onScreen = null; this.blank = null; this.refused = null;
     this.waiting.reset(); this.wait = new Set(); this.first = null; this.owed = false; this.want = []; this.tracker.reset(); this.empty.reset(); this.emptyPrepared = -Infinity; this.round = null; this.trackPrepared = -Infinity;
   }
@@ -530,7 +530,13 @@ export class WorldBroadcast {
       // (#7924: the check's own cost per frame it works on, ms, last 600)
       const c = ((globalThis as unknown as { __soulsBroadcastEmptyCost?: number[] }).__soulsBroadcastEmptyCost ??= []); c.push(performance.now() - t); if (c.length > 600) c.shift();
     }
-    return out;
+    // #11216: last of all, the lens as drawn: slow between two cuts, whatever Broadcast asked and goes on from (the
+    // planner's shots; a town view and a move round a story have gentle lenses of their own; a cut is one on screen, not one a director that stays keeps from it)
+    const slow = this.stage?.slow, planned = out && 'planned' in out ? out.planned : null;
+    if (!out?.pose || !slow) return out;
+    if (!planned && !held) { slow.reset(); return out; }
+    const { position: p, target: q, fov } = out.pose, drawn = slow.draw(wallSeconds, [p[0], p[1], p[2]], [q[0], q[1], q[2]], fov, !held && !!this.framing?.cut, aspect, e?.p);
+    return { ...out, pose: { ...out.pose, target: drawn.look, fov: drawn.fov } };
   }
   /** #7924: the shot on screen measured on the drawn scene (broadcast-empty.ts); one with nothing to see for EMPTY.hold
    *  s is left at once: the director rejects its choice and draws the next, with no MIN_CUT hold on a blank frame. */
