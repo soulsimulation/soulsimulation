@@ -85,8 +85,14 @@ test('when a thing set out and stopped is read from its posted places, the same 
   assert.deepEqual(goesAt(flat.slice(12), 4.5 * S), { from: 0 }, 'it went before the first of them');
 });
 
-test('the page\'s library boat has the oars of its entry', () => {
-  const def = (transport as unknown as { name: string; make: { args: { shapes: { role?: string }[] } } }[]).find((d) => d.name === 'core-rowing-boat')!, own = (l: { role?: string }[]) => l.filter((s) => s.role === 'lever');
+test('the page\'s library boat has the oars of its entry, and no bench comes out through its hull', () => {
+  const def = (transport as unknown as { name: string; make: { args: { shapes: { role?: string; tint?: string }[] } } }[]).find((d) => d.name === 'core-rowing-boat')!, own = (l: { role?: string }[]) => l.filter((s) => s.role === 'lever');
   assert.equal(own(def.make.args.shapes).length, 6);
   assert.deepEqual(own(def.make.args.shapes), own(shapeInMetres(boat.looks.shape).shapes), 'run node packages/world-compiler/src/core-kit/authoring/build.mjs');
+  const part = (pick: (s: { tint?: string; role?: string }) => boolean) => { const a = parseKitArgs({ ...def.make.args, shapes: def.make.args.shapes.filter(pick) }); assert.ok(a.success); const o = buildKit(a.data, { materials: lib, tint: (_k, f) => f }); o.updateMatrixWorld(true); return o; };
+  const hull = part((s) => s.tint === 'hull'), v = new THREE.Vector3(), out: number[][] = []; let seen = 0;
+  part((s) => s.tint === 'seat' && s.role !== 'lever').traverse((m) => { const g = (m as THREE.Mesh).isMesh && (m as THREE.Mesh).geometry.getAttribute('position'); if (!g) return;
+    for (let i = 0; i < g.count; i++) { v.fromBufferAttribute(g as THREE.BufferAttribute, i).applyMatrix4(m.matrixWorld); if (Math.abs(v.x) < .3) continue; seen++;
+      const side = Math.sign(v.x), wall = new THREE.Raycaster(new THREE.Vector3(3 * side, v.y, v.z), new THREE.Vector3(-side, 0, 0)).intersectObject(hull, true)[0]; if (!wall || Math.abs(wall.point.x) < Math.abs(v.x)) out.push(v.toArray().map((x) => +x.toFixed(3))); } });
+  assert.ok(seen >= 24); assert.deepEqual(out, []);
 });
