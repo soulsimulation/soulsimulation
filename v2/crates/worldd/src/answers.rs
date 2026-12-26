@@ -1272,6 +1272,8 @@ pub struct Config {
     pub at_approach: bool,
     /// K5's checkpoints: their folder and the log bytes between two.
     pub checkpoints: Option<(PathBuf, u64)>,
+    /// Who still needs the first checkpoint of that folder (a copied world's archive, #10936); none: it goes as others do.
+    pub first_checkpoint: Option<checkpoint::First>,
     /// The newest checkpoint of that folder, already read (S5: a serve reads it once while it builds the world's facts,
     /// #5513); none: [`start`] reads it itself.
     pub restoring: Option<Option<checkpoint::Restored>>,
@@ -1688,6 +1690,7 @@ impl Config {
             #[cfg(test)]
             at_approach: false,
             checkpoints: None,
+            first_checkpoint: None,
             restoring: None,
             views: false,
             audit: 64,
@@ -15169,7 +15172,12 @@ pub fn start<S: Storage + 'static>(
     let mut kept = Records::default();
     kept.extend(blobs.records());
     let mut checkpoints = match &cfg.checkpoints {
-        Some((dir, every)) => Some(Checkpoints::open(dir, *every, blobs)?),
+        Some((dir, every)) => Some(Checkpoints::open_keeping(
+            dir,
+            *every,
+            blobs,
+            cfg.first_checkpoint.clone(),
+        )?),
         None => None,
     };
     let mut cfg = cfg;

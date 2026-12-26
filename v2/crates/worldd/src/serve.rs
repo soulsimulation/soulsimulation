@@ -4425,6 +4425,8 @@ struct Off {
     /// The log compactor's floors from here (#3837): the shipper's marks, and how far the archive has closed.
     mark: shipping::Mark,
     floor: Option<crate::compactor::Archive>,
+    /// A fork's first checkpoint, kept in its folder until its archive's head is in the store (#10936).
+    origin: Option<sim::checkpoint::First>,
 }
 
 impl Off {
@@ -5328,6 +5330,7 @@ fn off_machine(
     .claimed(still_ours)
     .copying();
     let mut archive_floor = None;
+    let mut origin = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
     let feed = |rx, based, base, cut| Feed {
         rx,
@@ -5347,6 +5350,10 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
+        // Until the archive's head is in the store, a start reads this base from the folder's first checkpoint, so that
+        // one stays (#10936).
+        let from = sim::checkpoint::First::default();
+        origin = Some(from.clone());
         let mut opens = asking(again.clone(), move || {
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
@@ -5356,6 +5363,7 @@ fn off_machine(
                 closed_kinds.clone(),
                 kept.clone(),
             )?;
+            from.let_go();
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
                 return Err(Refusal {
@@ -5450,6 +5458,7 @@ fn off_machine(
         archive_base,
         mark,
         floor: archive_floor,
+        origin,
     };
     // Every record to both: the shipper passes over those under its claim's start, which it learns on its own thread.
     log.each_from(first, &mut |record, bytes| {
@@ -6277,6 +6286,7 @@ fn serve(args: &[String]) -> R<()> {
         n.parse::<u64>().map_err(|_| "--checkpoint-every <bytes>")
     })?;
     cfg.checkpoints = Some((dir.join("checkpoints"), every));
+    cfg.first_checkpoint = off.as_ref().and_then(|o| o.origin.clone());
     cfg.restoring = Some(engine_restored);
     let compact_after = arg(args, "--compact-after")
         .map_or(Ok(crate::compactor::MIN_DEAD), |n| {
@@ -8260,6 +8270,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in [
             (0, &part, false),
@@ -8286,6 +8297,7 @@ mod tests {
             archive_base: 4,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         for (record, bytes, is_input) in
             [(10, &input, true), (11, &part, false), (12, &part, false)]
@@ -8404,6 +8416,7 @@ mod tests {
             archive_base: 0,
             mark: shipping::Mark::default(),
             floor: None,
+            origin: None,
         };
         // Production's fault was on a write. The store refuses every write (503) while the world hands its parts over.
         s.refuse_writes(usize::MAX, 503, "");
@@ -8731,6 +8744,7 @@ mod tests {
                 archive_base: 0,
                 mark: shipping::Mark::default(),
                 floor: None,
+                origin: None,
             };
             AtWork {
                 off,
