@@ -36,7 +36,8 @@
 //!   (`give.not-held`), the two stand on the same floor within [`GIVE_REACH`], or the one who accepts sits in a thing
 //!   on the floor the asker stands on within it (`give.too-far`, saying how far they are), and the one who accepts
 //!   has a free hand, two for a two-handed thing (`give.no-free-hand`). A refused accept leaves the offer open: free a
-//!   hand or come closer, and accept again. A decline or a lapse is any offer's.
+//!   hand or come closer, and accept again. A decline or a lapse is any offer's. Once the give is written the two turn
+//!   to each other ([`Activities::gives_written`], #11243).
 //!
 //! Not here: lasting groups, a gesture at someone who did not join (E11), swapping and lending (E24's rest), the
 //! gateway's verbs for an accept and a decline (I7), charging an offer per body asked (I8), open offers across a
