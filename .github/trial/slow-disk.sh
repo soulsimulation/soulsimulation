@@ -2,8 +2,8 @@
 # TRIAL, never merged: a served Eden with ten walking Souls on a disk made slow on purpose; how late its parts, its
 # ticks and its answers are. PART: quick, p<ms> and stuck plant the disk's commits (shim.c, the world in memory);
 # real-<ms> is an ext4 on a device whose every write takes that long (dm-delay).
-# Arms: engine (as it is), public (the public files not synced), stream (none of the stream's files synced): what
-# those syncs cost, measured by their absence.
+# Arms, one program (L6_SYNC): engine (as it is), threads (a thread a file), start (every file's writing started before the
+# first sync), both.
 set -eo pipefail
 npm install -g pnpm@10.27.0 >/dev/null 2>&1; pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only 2>&1 | tail -1
 T() { echo "== $* $(date -u +%T) load $(cut -d' ' -f1 /proc/loadavg)"; }
@@ -24,10 +24,10 @@ case $PART in
     sudo mkfs.ext4 -q /dev/mapper/slow; mkdir -p "$R/slow"; sudo mount /dev/mapper/slow "$R/slow"; sudo chown "$(id -u):$(id -g)" "$R/slow"
     slow() { sudo dmsetup suspend slow; echo "0 $S delay $L 0 0 $L 0 $1" | sudo dmsetup load slow; sudo dmsetup resume slow; T "each write takes $1 ms"; } ;;
 esac
-for arm in engine public stream; do
+for arm in engine threads start both; do
   T "$PART $arm"; O=$R/$arm; mkdir -p "$O"
   a=(--facts "$R/facts.json" --out "$O" --bin "$B" --seconds "$SECS" --souls 10 --every 5)
-  case $arm in public) a+=(--skip /views/) ;; stream) a+=(--skip /views/,/stream-backup/) ;; esac
+  export L6_SYNC=$arm
   case $PART in
     real-*) a+=(--world-in "$R/slow/$arm"); ( until grep -q "world up" "$O/run.txt" 2>/dev/null; do sleep 0.5; done; sleep 15; slow "$ms" ) & ;;
     *) a+=(--world-in "/dev/shm/l6-$arm" --commits "$R/commits") ;;

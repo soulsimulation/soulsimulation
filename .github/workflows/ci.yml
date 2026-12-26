@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        default: '["quick","p300","p1000","p3000","stuck","real-300","real-2000"]'
+        default: '["quick","p1000","p3000","real-300","real-1000","real-2000"]'
       seconds:
         default: '240'
 permissions:
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: slow-disk-${{ matrix.part }}
+          name: one-wait-${{ matrix.part }}
           path: ${{ runner.temp }}/kept
           if-no-files-found: warn
           retention-days: 7

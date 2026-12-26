@@ -2407,11 +2407,26 @@ impl<'a> Group<'a> {
             return Ok(());
         };
         self::io::syncing().map_err(io)?;
+        // TRIAL: which way (L6_SYNC): `threads`, `start`, `both`; anything else is as it was.
+        static WAY: std::sync::OnceLock<[bool; 2]> = std::sync::OnceLock::new();
+        let [threads, start] = *WAY.get_or_init(|| {
+            let way = std::env::var("L6_SYNC").unwrap_or_default();
+            [way == "threads" || way == "both", way == "start" || way == "both"]
+        });
+        #[cfg(target_os = "linux")]
+        if start {
+            for f in &files {
+                let _ = rustix::fs::fadvise(f, 0, None, rustix::fs::Advice::DontNeed);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = start;
+        let most = if threads { 255 } else { SYNC_THREADS };
         let next = std::sync::atomic::AtomicUsize::new(0);
         let next = &next;
         self::io::stage(|| {
             std::thread::scope(|s| {
-                let others: Vec<_> = (0..rest.len().min(SYNC_THREADS))
+                let others: Vec<_> = (0..rest.len().min(most))
                     .map(|_| {
                         beside(s, move || {
                             while let Some(f) = rest.get(next.fetch_add(1, Ordering::Relaxed)) {
