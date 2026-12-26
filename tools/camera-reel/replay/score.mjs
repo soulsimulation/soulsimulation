@@ -126,7 +126,7 @@ function itsTurn(truth, left, now, t, was, since) {
 export function pictures(shots) {
   const out = [], put = (t, souls, cut) => { const l = out.at(-1); if (cut || !l || l.souls.length !== souls.length || l.souls.some((x, i) => x !== souls[i])) out.push({ t, souls, cut }); };
   const held = (souls, scale) => scale === 'C' && souls.length > 1 ? souls.slice(0, 1) : souls;
-  for (const s of shots) { const at0 = (s.beats ?? []).findLast((b) => b.at <= s.from + 1e-6 && b.souls); put(s.from, held(soulsAt(s, s.from), at0?.scale ?? s.beats?.[0]?.scale ?? s.scale), true); for (const b of s.beats ?? []) if (b.souls && b.at > s.from + 1e-6 && b.at < s.to - 1e-6) put(b.at, held(b.souls, b.scale ?? s.scale), false); }
+  for (const s of shots) { const at0 = (s.beats ?? []).findLast((b) => b.at <= s.from + 1e-6 && b.souls); put(s.from, held(soulsAt(s, s.from), at0?.scale ?? s.beats?.[0]?.scale ?? s.scale), s.cut !== false); /* (glided to: no cut, though the list begins a new entry with each new choice) */ for (const b of s.beats ?? []) if (b.souls && b.at > s.from + 1e-6 && b.at < s.to - 1e-6) put(b.at, held(b.souls, b.scale ?? s.scale), false); }
   return out;
 }
 
@@ -257,6 +257,13 @@ export function reference(truth, { from = 0, to = truth.seconds, weights = WEIGH
     }
   }
   return best && { ...best, whole: whole(best.s, weights, out), shots: listOf(truth, best.path) };
+}
+
+/** The plain opponent: a Soul that does something at that moment, by chance, held for 60 s; then another. It knows who is busy then, and nothing else. */
+export function plainDirector(truth, seed, { seconds = truth.seconds } = {}) {
+  let s = seed * 7919 + 13; const next = () => { s = (s * 48271) % 2147483647; return s / 2147483647; }, n = Math.floor(seconds / GRID), step = RULES.most / GRID, path = []; next(); next();
+  for (let a = 0; a < n; a += step) { const all = truth.ids.map((_, k) => k).filter((k) => k !== path.at(-1)?.k || truth.ids.length === 1), busy = all.filter((k) => truth.raw[k][a] >= DOES), from = busy.length ? busy : all; path.push({ a, b: Math.min(n, a + step), k: from[Math.floor(next() * from.length)] }); }
+  return listOf(truth, path);
 }
 
 /** A director by chance that keeps the hard rules: `lengths` (s) and `sizes` (Souls in a framing) are drawn from (a director's own); `bodies`:
