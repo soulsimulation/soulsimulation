@@ -266,7 +266,7 @@ fn does(h: &mut Hand, verb: &str, on: Id, first: Option<&str>) -> Got {
     socket_end(&mut h.s)
 }
 
-/// `h` walks to `x`, `z` µm, up from where they sit.
+/// `h` walks to `x`, `z` µm.
 fn walks(h: &mut Hand, w: &Seeded, [x, z]: [i64; 2]) {
     h.walk_to(w.ground, v3(x, 0, z));
     let got = socket_end(&mut h.s);
@@ -455,6 +455,9 @@ async fn a_kind_made_in_a_newer_version_is_kept_and_only_what_has_the_new_word_i
     // Each act but those with the word, and the role that has it.
     let mut souls = hands(&socket, &w, scope, &asked);
     let h = &mut souls[2];
+    h.send_to("eden:rise", None, BTreeMap::new());
+    let got = socket_end(&mut h.s);
+    assert_eq!(got.kind, 1, "up from the stool: {got:?}");
     walks(h, &w, [6 * M, 6_850_000]);
     let got = does(h, "yard:put_out", at, None);
     assert_eq!(got.kind, 1, "put out: {got:?}");
