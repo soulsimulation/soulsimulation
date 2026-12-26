@@ -16,11 +16,12 @@ const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return '';
 const facts = { part, souls: N, minutes: STAY, steps: [], opens: [], pages: [], pictures: [], memory: {} }, save = () => writeFileSync(join(out, 'figures.json'), JSON.stringify(facts, null, 1));
 const step = (name, ok, more = {}) => { facts.steps.push({ at: +((Date.now() - T0) / 1000).toFixed(1), name, ok, ...more }); say(ok ? 'ok   ' : 'FAULT', name, JSON.stringify(more).slice(0, 700)); save(); };
 
+const MINE = `bb1own-${process.pid}`; // this run's own world only: another run's beside it is neither measured nor stopped
 const LIMIT = Number(process.env.BB1_LIMIT_GB ?? 2);
 // the world program under the limit its unit has; everything else as it is
 const real = resolve(process.env.V2_BIN), bin = join(scratch, 'bin'); mkdirSync(bin);
 for (const f of readdirSync(real)) if (f !== 'worldd') try { execFileSync('ln', ['-s', join(real, f), join(bin, f)]); } catch { /* there */ }
-writeFileSync(join(bin, 'worldd'), `#!/bin/bash\nexport MALLOC_ARENA_MAX=2\nexec systemd-run --user --scope --quiet --collect --unit="bb1-$$-$(date +%s%N)" -p MemoryMax=${LIMIT}G -p MemorySwapMax=0 "${join(real, 'worldd')}" "$@"\n`); chmodSync(join(bin, 'worldd'), 0o755);
+writeFileSync(join(bin, 'worldd'), `#!/bin/bash\nexport MALLOC_ARENA_MAX=2\nexec systemd-run --user --scope --quiet --collect --unit="${MINE}-$(date +%s%N)" -p MemoryMax=${LIMIT}G -p MemorySwapMax=0 "${join(real, 'worldd')}" "$@"\n`); chmodSync(join(bin, 'worldd'), 0o755);
 process.env.V2_BIN = bin;
 
 const { startOldPage } = await import('../../tools/playtest/arena/new-engine/old-page.mjs');
@@ -35,7 +36,7 @@ const under = () => { const all = new Map(); for (const d of readdirSync('/proc'
 let wpid = null, group = null, stage = 'starts'; const mb = (n) => Math.round(n / 1048576);
 function memory() {
   // before run.sh is ready its pid is not known here: the one worldd whose group carries this run's name
-  if (!wpid || !existsSync(`/proc/${wpid}`)) { wpid = null; for (const d of readdirSync('/proc')) if (/^\d+$/.test(d) && read(`/proc/${d}/comm`).trim() === 'worldd') { const g = read(`/proc/${d}/cgroup`).trim().split('::')[1] ?? ''; if (/bb1-\d+-/.test(g) && read(`/proc/${d}/cmdline`).includes('serve')) { wpid = +d; group = g; } } if (!wpid) return; }
+  if (!wpid || !existsSync(`/proc/${wpid}`)) { wpid = null; for (const d of readdirSync('/proc')) if (/^\d+$/.test(d) && read(`/proc/${d}/comm`).trim() === 'worldd') { const g = read(`/proc/${d}/cgroup`).trim().split('::')[1] ?? ''; if (g.includes(`/${MINE}-`) && read(`/proc/${d}/cmdline`).includes('serve')) { wpid = +d; group = g; } } if (!wpid) return; }
   const G = `/sys/fs/cgroup${group}`, now = Number(read(`${G}/memory.current`)), stat = read(`${G}/memory.stat`), anon = Number(/^anon (\d+)/m.exec(stat)?.[1] ?? 0); if (!now) return;
   const m = facts.memory[stage] ??= { most: 0, anonMost: 0, last: 0, anonLast: 0, n: 0 }; m.n++; m.last = mb(now); m.anonLast = mb(anon); m.most = Math.max(m.most, mb(now)); m.anonMost = Math.max(m.anonMost, mb(anon));
   m.kills = Number(/^oom_kill (\d+)/m.exec(read(`${G}/memory.events`))?.[1] ?? 0); m.limit = mb(Number(read(`${G}/memory.max`)) || 0);
@@ -139,7 +140,7 @@ async function pictures() {
 // ------------------------------------------------------------ thirty minutes, and a restart
 async function stay() {
   await start(); now(`${N} Souls join at once`); const t = Date.now(), got = await Promise.allSettled(NAMES.map(soul)); step(`${N} Souls join at once`, got.every((x) => x.status === 'fulfilled'), { seconds: Math.round((Date.now() - t) / 1000), why: got.filter((x) => x.reason).map((x) => plain(x.reason)).slice(0, 3) });
-  now(`${N} Souls live there`); const from = Date.now(), CAMP = [[0, -20], [-12, -22], [-4, -46], [20, 10], [-60, 20], [-30, 25]];
+  now(`${N} Souls live there`); const from = Date.now(), CAMP = [[0, -20], [-12, -22], [-4, -46], [20, 10], [-60, 20], [-30, 25]], first = wpid;
   const minds = NAMES.slice(2).map((n) => lives(n, CAMP));
   const car = (await seats.Ada.cli('find', 'car')).found?.find((f) => /open.car/.test(`${f.kind} ${f.name}`))?.id; facts.car = !!car;
   const trip = (async () => {
@@ -155,7 +156,7 @@ async function stay() {
   // the page beside it: the ride seen, and what half an hour does to an open page is read in two visits
   await place(); { const v = await page('ride', 'hour=15:00'); await free(v.p); for (let i = 0; i < 6 && browser; i++) { const at = await v.p.evaluate(() => { const s = [...(window.__soulsV2?.souls?.values?.() ?? [])].find((x) => x.name === 'Ada')?.id, r = window.__soulsEntity?.residents?.().find((x) => x.id === s)?.p; return r ? [...r] : null; }).catch(() => null); if (at) { await go(v.p, [at[0] + 8, at[1] + 4, at[2] + 9], [at[0], at[1] + 0.8, at[2]], 4000); await sleep(1500); } await v.shot(`${i + 1}`); if (i === 0) facts.rideFirst = await weight(v.p); await sleep(50_000); } await v.end(); } await shut();
   await trip; while (Date.now() - from < STAY * 60_000) await sleep(2000);
-  step(`${STAY} minutes`, true, { memory: facts.memory[stage], tally: { ...tally } });
+  step(`${STAY} minutes, the same world process from first to last`, !!first && wpid === first && existsSync(`/proc/${first}`), { memory: facts.memory[stage], tally: { ...tally } });
   // the restart, everybody going on: run.sh stops and starts the world program on SIGUSR1
   await place(300); const v = await page('restart', 'hour=15:00'); now('the restart, everybody going on'); const log = join(world.world.dir, 'logs/worldd.log'), heard = () => read(log).split('listening ').length, was = heard(), old = wpid, t1 = Date.now();
   const sh = under().find(([d]) => read(`/proc/${d}/cmdline`).includes('run.sh'))?.[0] ?? world.world.pid; process.kill(sh, 'SIGUSR1');
