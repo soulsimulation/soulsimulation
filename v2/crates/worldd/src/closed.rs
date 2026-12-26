@@ -3205,7 +3205,11 @@ mod tests {
         let (crate_, inside, open, tie) = (id(1), id(2), id(3), id(4));
         // (the fixture's world has no groups of its own)
         let group = id(11);
-        let groups = format!("{}@1220{}", replica::audience::AUDIENCE_KIND, "0".repeat(64));
+        let groups = format!(
+            "{}@1220{}",
+            replica::audience::AUDIENCE_KIND,
+            "0".repeat(64)
+        );
         (b.h.kinds).push(Name::new(&groups).unwrap());
         b.apply(vec![changes(
             zone,
@@ -3286,7 +3290,11 @@ mod tests {
                 vec![moved(group, zone, pose(zone, None))],
                 not_open,
             ),
-            ("a group away", vec![Change::Remove { node: group }], not_open),
+            (
+                "a group away",
+                vec![Change::Remove { node: group }],
+                not_open,
+            ),
             (
                 "the container",
                 vec![Change::Remove { node: crate_ }],

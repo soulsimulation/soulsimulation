@@ -20,7 +20,7 @@ export class AsPage {
   /** Where to draw: its lower left corner, that large. */
   target(renderer: THREE.WebGLRenderer, scene: THREE.Scene, width = this.width, height = this.height): THREE.WebGLRenderTarget {
     const half = sceneFinish.has(scene);
-    if (this.view?.samples !== pageSamples(renderer) || this.view.texture.type !== (half ? THREE.HalfFloatType : THREE.UnsignedByteType)) { this.free(); this.view = pageTarget(renderer, this.width, this.height, half); this.view.texture.minFilter = this.view.texture.magFilter = this.filter; }
+    if (this.view?.samples !== pageSamples(renderer, half) || this.view.texture.type !== (half ? THREE.HalfFloatType : THREE.UnsignedByteType)) { this.free(); this.view = pageTarget(renderer, this.width, this.height, half); this.view.texture.minFilter = this.view.texture.magFilter = this.filter; }
     const { view } = this; view.viewport.set(0, 0, width, height); view.scissor.copy(view.viewport); view.scissorTest = true; return view;
   }
   /** What copies it, for whoever asks for programs early. */

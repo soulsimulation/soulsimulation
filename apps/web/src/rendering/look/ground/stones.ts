@@ -145,7 +145,7 @@ function shadeMaterial(reach: number): THREE.ShadowMaterial {
 
 /** Only what is in use goes to the card. */
 const send = (a: THREE.InstancedBufferAttribute, count: number) => { a.clearUpdateRanges(); a.addUpdateRange(0, count * a.itemSize); a.needsUpdate = true; };
-type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; tails: THREE.InstancedMesh | null; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string };
+type Laid = { spec: StoneClass; meshes: THREE.InstancedMesh[]; shade: THREE.InstancedMesh | null; stone: THREE.InstancedBufferAttribute | null; tails: THREE.InstancedMesh | null; /** Where the camera was when they were laid, and for which map. */ at: THREE.Vector2; made: string; /** There were too many to draw them all. */ thinned: boolean };
 export class GroundStones {
   readonly group = new THREE.Group();
   private readonly laid: Laid[] = [];
@@ -158,17 +158,19 @@ export class GroundStones {
       let shade: THREE.InstancedMesh | null = null, stone: THREE.InstancedBufferAttribute | null = null;
       if (spec.shade) { const plane = new THREE.PlaneGeometry(2, 1).rotateX(-Math.PI / 2); plane.attributes.position.needsUpdate = true; stone = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2); plane.setAttribute('stone', stone); shade = new THREE.InstancedMesh(plane, shadeMaterial(spec.reach), CAP); shade.count = 0; quiet(shade, `look ground shade ${k}`); this.group.add(shade); }
       const tails = spec.tail ? new THREE.InstancedMesh(tailGeometry(), sand, CAP) : null; if (tails) { tails.count = 0; quiet(tails, `look ground tails ${k}`); this.group.add(tails); }
-      this.laid.push({ spec, meshes, shade, stone, tails, at: new THREE.Vector2(Infinity, Infinity), made: '' });
+      this.laid.push({ spec, meshes, shade, stone, tails, at: new THREE.Vector2(Infinity, Infinity), made: '', thinned: false });
     });
   }
   /** `sun`: towards it; `share`: how much of the light on level ground is the sun's, 0 to 1. */
   light(sun: THREE.Vector3, share: number, dust: THREE.Color) { shared.uStoneDust.value.copy(dust); const flat = Math.hypot(sun.x, sun.z) || 1; shared.uStoneSun.value.set(sun.x / flat, sun.z / flat, Math.min(9, flat / Math.max(0.05, sun.y)), share); }
   /** Lay them again when the camera has gone on by a part of a class's reach, or the map or the amount is another one: one
-   *  class at a time, and no longer in a frame than `until`. */
+   *  class at a time, the one that waits longest for its reach first, and no longer in a frame than `until`. */
   update(map: GroundMap, eye: THREE.Vector3, amount: number, palette: readonly THREE.Color[], wind: number, until = Infinity) {
     if (!map.ready) return;
     if (!this.work) {
-      const key = `${map.version}|${amount}|${wind}`, k = this.laid.findIndex((l) => (l.made !== key || Math.hypot(eye.x - l.at.x, eye.z - l.at.y) > l.spec.reach * 0.1) && map.knows(eye.x, eye.z, l.spec.reach)); if (k < 0) return;
+      const key = `${map.version}|${amount}|${wind}`; let k = -1, most = 0; // by the way gone since, in tenths of its reach: the finest is due again every few steps, and one who runs would never see the larger.
+      // Where some are left out, twice as often if there is time: those next in line grow by smaller steps
+      this.laid.forEach((l, i) => { const gone = l.made !== key ? Infinity : Math.hypot(eye.x - l.at.x, eye.z - l.at.y) / (l.spec.reach * 0.1); if (gone > Math.max(most, l.thinned ? 0.5 : 1) && map.knows(eye.x, eye.z, l.spec.reach)) { k = i; most = gone; } }); if (k < 0) return;
       const due = this.laid[k]; due.made = key; due.at.set(eye.x, eye.z); this.work = this.lay(due, k, map, eye.clone(), amount, palette, wind);
     }
     do { if (this.work.next().done) { this.work = null; return; } } while (performance.now() < until);
@@ -185,13 +187,16 @@ export class GroundStones {
         if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
         lie.push(x, z, i, j, e);
       }
-      const room = 0.8 * CAP * 5 / Math.max(1, lie.length); // too many: fewer everywhere, not none on one side
+      // too many: those that look smallest from here are left out, and the next ones lie smaller than they are, so that each grows in from lay to lay and none stands up before one's feet
+      const looks = (a: number) => (spec.least + (spec.most - spec.least) * hash(lie[a + 2], lie[a + 3], k * 1000 + lie[a + 4] * 11 + 4) ** 3) / Math.hypot(lie[a] - eye.x, lie[a + 1] - eye.z, high), room = Math.floor(0.8 * CAP); let least = 0;
+      if (lie.length > room * 5) { const all = new Float32Array(lie.length / 5); for (let a = 0; a < all.length; a++) { if (a % 200 === 0) yield; all[a] = looks(a * 5); } yield; least = all.sort()[all.length - room]; yield; }
+      due.thinned = least > 0;
       for (let a = 0; a < lie.length; a += 5) {
-        if (a % 160 === 0) yield; const x = lie[a], z = lie[a + 1], i = lie[a + 2], j = lie[a + 3], e = lie[a + 4], seed = k * 1000 + e * 11; if (room < 1 && hash(i, j, seed + 14) > room) continue;
+        if (a % 160 === 0) yield; const x = lie[a], z = lie[a + 1], i = lie[a + 2], j = lie[a + 3], e = lie[a + 4], seed = k * 1000 + e * 11; const part = least > 0 ? smooth(least, least * 1.6, looks(a)) : 1; if (part < 0.1) continue;
         const y = map.height(x, z); if (y === null) continue;
         const dx = (map.height(x + 0.4, z) ?? y) - (map.height(x - 0.4, z) ?? y), dz = (map.height(x, z + 0.4) ?? y) - (map.height(x, z - 0.4) ?? y); n.set(-dx, 0.8, -dz).normalize(); if (n.y < 0.75) continue;
         const shape = Math.floor(hash(i, j, seed + 3) * spec.shapes) + (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > PLAIN * spec.most ? spec.shapes : 0), own = counts[shape]; if (own >= most) continue;
-        const size = spec.least + (spec.most - spec.least) * hash(i, j, seed + 4) ** 3, sunk = Math.max(0.06 + 0.4 * hash(i, j, seed + 5), 1.3 - STEP / size);
+        const whole = spec.least + (spec.most - spec.least) * hash(i, j, seed + 4) ** 3, size = whole * part, sunk = Math.max(0.06 + 0.4 * hash(i, j, seed + 5), 1.3 - STEP / whole);
         q.setFromUnitVectors(up, n); axis.set(hash(i, j, seed + 6) - 0.5, 0, hash(i, j, seed + 7) - 0.5).normalize(); turn.setFromAxisAngle(up, hash(i, j, seed + 8) * 6.2832);
         p.set(x, y, z);
         if (shade && stone && shades < CAP) { shades++; shadeAt.push(...m.compose(p, q, one).elements); sizes.push(size * 0.86, size * (0.66 - sunk * 0.7)); }

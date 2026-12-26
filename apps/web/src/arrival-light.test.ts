@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DISC_RADIUS, FILL_MS, FULL_MS, HOLD, WAIT, fillMs, LEAD, MIN_S, PEAK, SOLID, START, growth, lightRadius, lightScale, startClock, tickClock } from './arrival-light.ts';
+import { DISC_RADIUS, FILL_MS, FULL_MS, HOLD, KEPT_MS, WAIT, fillMs, LEAD, MIN_S, PEAK, SOLID, START, growth, lightRadius, lightScale, startClock, startLight, tickClock } from './arrival-light.ts';
 
 /** The light's phase each frame, at 30 fps, for a progress that is a function of seconds. */
 const run = (progress: (t: number) => number, seconds: number) => { let c = startClock(); const out: number[] = []; for (let i = 1; i <= seconds * 30; i++) out.push((c = tickClock(c, progress(i / 30), 1 / 30)).phase); return out; };
@@ -97,4 +97,11 @@ test('the end of the light does not need frames: it starts from the props, on a 
   assert.match(view, /useLayoutEffect\(\(\) => \{ if \(\(progress \?\? 0\) >= 1 \|\| done\) run\.current\?\.fill\(\)/);
   const step = view.slice(view.indexOf('const step ='), view.indexOf('raf = requestAnimationFrame(step);\n    if'));
   assert.doesNotMatch(step, /fill\(\)|settle\(\)|dataset/, 'the frame loop only draws');
+});
+
+test('the context of the light is given back well after the cover, not just then', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); let lost = 0;
+  const gl = new Proxy({}, { get: (_, name) => name === 'getExtension' ? () => ({ loseContext: () => { lost++; } }) : /^[A-Z_]+$/.test(String(name)) ? 1 : () => ({}) });
+  const canvas = { getContext: () => gl, addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement, light = startLight(canvas, () => {}); assert.ok(light);
+  light.stop(); t.mock.timers.tick(KEPT_MS - 1); assert.equal(lost, 0); t.mock.timers.tick(1); assert.equal(lost, 1);
 });
