@@ -1926,13 +1926,17 @@ fn lockstep_on(
         });
     }
     let wind = WIND.with(std::cell::Cell::get);
-    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
-        bodies().map(|mut b| {
-            if let Some(k) = wind {
-                b.wind.set_knobs(k, 0);
-            }
-            b
-        })
+    cfg.bodies = Some(Box::new(move |placed: &worldd::bodies::Placed| {
+        let mut b = bodies()?;
+        let Some(k) = wind else { return Ok(b) };
+        b.wind.set_knobs(k, 0);
+        // With its clocks shortened: the born stand where the log last had them, as a served world's do.
+        for (&id, (pose, _)) in placed {
+            let on = &b.town.surfaces[&pose.frame.node];
+            let body = on.place(id, pose.frame, pose.position, pose.orientation)?;
+            b.add_body_at(humanoid(), body, placed)?;
+        }
+        Ok(b)
     }));
     cfg.engine = Some((tree_rules(), vec![pair_kind()]));
     cfg.join = Some(Join {
