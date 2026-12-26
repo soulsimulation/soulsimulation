@@ -1,5 +1,6 @@
 // 0.133 V1: a creator's kind that exists only in the new format becomes the old page's def and entity, drawn by the
 // entity layer like any other (creator-kinds.ts).
+import { setPreviewed } from './previewed.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldModel } from '@souls/world-compiler';
@@ -95,6 +96,10 @@ test('#8653: a thing made in a place of a thing the layer already draws says so;
   assert.equal(next().inPlace, undefined, 'the holder came in the same diff: both drop in together');
   k.apply([made('aa11.5', { parent: 'aa11.3', slot: 1 }), made('aa11.6')], []);
   assert.deepEqual(next().inPlace, [entityId('aa11.5')], 'in its place at once; the one on the ground drops in');
+  setPreviewed([4, 0, 1]);
+  k.apply([node('aa11.7', 'atelier:birdbath@aa', [4e6, 0, 1e6]), node('aa11.8', 'atelier:birdbath@aa', [6e6, 0, 1e6])], []);
+  assert.deepEqual(next().inPlace, [entityId('aa11.7')], 'where Build showed its box: at once; another drops in');
+  setPreviewed(null);
 });
 
 test('what the world carries is named as gliding to its next place; a thing\'s first record, and one a creator moves, is not', () => {

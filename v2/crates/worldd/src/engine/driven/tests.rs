@@ -742,7 +742,8 @@ fn i4932_a_place_taken_while_its_way_was_searched_is_not_gone_to() {
     let now = 6_000_000 + WAITS;
     let to = e.road.on[&two].order.to;
     let mut back = |e: &mut Engine, id: Id, from: Pose, found: &Found| {
-        e.road.on.get_mut(&id).unwrap().looks = Looks::Out(None);
+        let d = e.road.on.get_mut(&id).unwrap();
+        (d.looks, d.unwritten) = (Looks::Out(None), false);
         e.way_round(
             &tree,
             &c,
@@ -752,6 +753,7 @@ fn i4932_a_place_taken_while_its_way_was_searched_is_not_gone_to() {
             now,
         );
         let d = &e.road.on[&id];
+        assert!(d.unwritten, "a world started anew goes on from there");
         (d.looks, d.order.ways, d.order.does)
     };
     for ways in 1..=WAYS_MOST {
