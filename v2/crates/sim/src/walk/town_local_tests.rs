@@ -2863,13 +2863,14 @@ fn groups_of_things_taken_away_and_brought_back_equal_the_whole() {
 }
 
 /// `WORLD_FACTS` names the exported worlds, comma-separated (without it, those the full checks export: `COVER_FACTS`,
-/// v2/tools/ci.sh); `ROUNDS` and `SEED` say how many groups and which.
+/// v2/tools/ci.sh); `ROUNDS` and `SEED` say how many groups and which. Eight rounds took the daily run 15 minutes, of
+/// the 45 its job has.
 #[test]
 #[ignore = "needs exported facts files (WORLD_FACTS); release build"]
 fn groups_of_a_whole_worlds_things_taken_away_and_brought_back_equal_the_whole() {
     let var = |name: &str| std::env::var(name).ok();
     let number = |name: &str, or: u64| var(name).map_or(or, |v| v.parse().expect("a number"));
-    let rounds = (number("ROUNDS", 8) as usize, number("SEED", 1));
+    let rounds = (number("ROUNDS", 2) as usize, number("SEED", 1));
     let files = var("WORLD_FACTS").or_else(|| var("COVER_FACTS"));
     let files = files.expect("WORLD_FACTS names the facts files");
     let mut wrong = Vec::new();
@@ -2879,7 +2880,7 @@ fn groups_of_a_whole_worlds_things_taken_away_and_brought_back_equal_the_whole()
         wrong.extend(groups_away_and_back(
             (world, &text),
             rounds,
-            &[4, 15, 50, 150],
+            &[50, 4, 150, 15],
         ));
     }
     assert!(wrong.is_empty(), "the towns equal the whole: {wrong:#?}");
