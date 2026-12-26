@@ -116,9 +116,9 @@ export function spotIn(nodes: Nodes, parent: string, at: [number, number, number
 /** Where a thing is in the world's frame, metres; null when the page cannot say. */
 export const placedAt = (nodes: Nodes, id: string): [number, number, number] | null => placedOf(nodes, id)?.p ?? null;
 
-/** The place of one thing of `kind` at `at` (metres, the world's frame) on the open ground, or why not. */
-export function placeOp(nodes: Nodes, kind: string, at: [number, number, number]): Op | { why: string } {
-  const parent = groundOf(nodes);
+/** The place of one thing of `kind` at `at` (metres, the world's frame) in `room`, else on the open ground; or why not. */
+export function placeOp(nodes: Nodes, kind: string, at: [number, number, number], room?: string): Op | { why: string } {
+  const parent = room ?? groundOf(nodes);
   const spot = parent ? spotIn(nodes, parent, at) : null;
   if (!parent || !spot) return { why: 'The world\'s ground is not loaded yet.' };
   return { op: 'place', name: 1, kind, parent, at: spot };

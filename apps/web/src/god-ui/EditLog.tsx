@@ -13,6 +13,7 @@ import { buildNodes } from '../v2-engine/creator-build.ts';
 import { closedWords, emptyWords, IN_CLOSED, inClosed, lineKey, toldWords, undoOf, whoWords, withKept, type KeptEdit, type Line } from '../v2-engine/kept-edits.ts';
 import { v2HistoryBase } from '../v2-engine/history.ts';
 import { ago } from './GodModal.tsx';
+import { refusedPlainly } from './refused-plainly.ts';
 
 export const REFRESH_MS = 10_000;
 /** World time now, µs: the stream's newest (use-v2-souls.ts `__soulsV2`), else the clock (world time is wall time). */
@@ -66,7 +67,7 @@ function EditList({ base, grant, kept, undo }: { base: string; grant: string | n
   const turn = async (first: number) => {
     setTurning(first); setNote('');
     try { setNote(await undo(first)); const o = await ask.current(before ?? 0).catch(() => null); if (o) setOwn(o); }
-    catch (e) { setNote((e as Error).message); }
+    catch (e) { setNote(refusedPlainly((e as Error).message)); }
     finally { setTurning(null); }
   };
   const me = grant?.replace(/^creator-/, '') ?? null, nodes = buildNodes(), nowMs = worldNowUs() / 1000;
