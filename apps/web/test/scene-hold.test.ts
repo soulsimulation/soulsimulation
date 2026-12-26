@@ -31,6 +31,11 @@ test('hidden, walked off, or measured as empty: the view is lost and left at onc
   const off = film({ way: () => false }); off.play(4, from(0), 'cut'); off.play(2, from(30), 'cut'); assert.equal(off.play(3, from(30, 5, [20, 1, 0]), null, { at: [20, 1, 0] }).filter((r) => r.cut).length, 1);
   const empty = film(); empty.play(4, from(0), 'cut'); empty.h.lose(); assert.equal(empty.play(1, from(30), 'cut')[0]!.cut, true);
 });
+test('a planner whose camera goes round them by itself, with no cut: a little way in a shot, softly slowed, then it stands its time', () => {
+  const f = film(); f.play(1, from(0), 'cut'); for (let i = 0; i < 600; i++) f.play(.05, from(i * .6)); const deg = f.seen.map((r) => Math.atan2(r.view.position[2], r.view.position[0]) * 180 / Math.PI);
+  const at = (t: number) => deg[f.seen.findIndex((r) => r.t >= t)]!; assert.ok(at(14.9) < 28 && at(14.9) > 17, `${at(14.9)}`); assert.ok(Math.abs(at(14.9) - at(6)) < .5, 'it stands'); const shot = f.seen.filter((r) => r.t < 14.9); assert.ok(shot.slice(1).every((r) => !r.cut)); assert.ok(jump(shot) < .1);
+  const steps = deg.slice(1).map((d, i) => Math.abs(d - deg[i]!)).slice(0, 280); assert.ok(Math.max(...steps.slice(1).map((d, i) => Math.abs(d - steps[i]!)).slice(30)) < .2, 'never stopped dead');
+});
 test('hidden during the slow move, or measured as empty: the move is left within its second', () => {
   const f = film(); f.play(8, from(0), 'cut'); f.play(8, from(60), 'cut'); assert.ok(f.seen.at(-1)!.own); const hid = f.play(3, from(60), null, { sees: () => false }), at = hid.findIndex((r) => r.cut); assert.ok(at >= 0 && at <= 21, `${at}`);
   const g = film(); g.play(8, from(0), 'cut'); g.play(8, from(60), 'cut'); g.h.lose(); assert.equal(g.play(.1, from(60))[0]!.cut, true);
