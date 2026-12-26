@@ -13,7 +13,17 @@
   "forms": {},
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
-  "looks": { "model": "look:tap" },
+  "looks": { "model": "look:tap", "shape": {
+    "shapes": [
+      {"kind": "cyl", "at": [0, 10, -75], "r": 45, "h": 20, "tint": "steel", "segments": 20, "material": "metal"},
+      {"kind": "cyl", "at": [0, 165, -75], "r": 15, "h": 290, "tint": "steel", "segments": 16, "material": "metal"},
+      {"kind": "cyl", "at": [0, 310, 15], "r": 12, "h": 180, "tint": "steel", "pitch": 90000, "segments": 16, "material": "metal"},
+      {"kind": "sphere", "at": [0, 310, -75], "r": 20, "tint": "steel", "material": "metal"},
+      {"kind": "sphere", "at": [0, 310, 107], "r": 14, "tint": "steel", "material": "metal"},
+      {"kind": "cyl", "at": [0, 302, 107], "r": 11, "h": 20, "tint": "steel", "segments": 16, "material": "metal"},
+      {"kind": "box", "at": [0, 338, -75], "size": [90, 12, 16], "tint": "handle"}
+    ],
+    "round": 4, "palette": {"steel": "#aab2b8", "handle": "#3f6f9a"}, "tags": ["water"] } },
   "text": {
     "card": "A tap: it gives cold water to anything held under its outlet.",
     "water": "water",

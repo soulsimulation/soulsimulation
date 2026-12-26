@@ -366,10 +366,11 @@ export function* buildOnOutlineSteps(steps: (ctx: MeshCtx) => Generator<void, TH
 const laidOn = (ctx: MeshCtx, o: NonNullable<ReturnType<typeof onOutlineOf>>): MeshCtx => ({ ...ctx, args: laidParts(ctx.args, o), def: { ...ctx.def, hash: `${ctx.def.hash}|${JSON.stringify(o)}` } });
 function onOutline(obj: THREE.Object3D | null, o: NonNullable<ReturnType<typeof onOutlineOf>>): THREE.Object3D | null {
   if (!obj) return obj;
-  const wrap = new THREE.Group(); wrap.name = obj.name; wrap.userData = { ...obj.userData, onOutline: o };
+  const wrap = new THREE.Group(), laid = new THREE.Group(); wrap.name = obj.name; wrap.userData = { ...obj.userData, onOutline: o };
   delete wrap.userData.instanceKey;
-  wrap.position.set(o.middle[0], 0, o.middle[1]);
-  if (o.turned) wrap.rotation.y = Math.PI / 2;
-  wrap.add(obj);
+  // #11008: in a group of its own: the entity layer writes the thing's own pose to the outermost one
+  laid.position.set(o.middle[0], 0, o.middle[1]);
+  if (o.turned) laid.rotation.y = Math.PI / 2;
+  laid.add(obj); wrap.add(laid);
   return wrap;
 }
