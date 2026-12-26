@@ -373,6 +373,21 @@
             12
           ],
           "tint": "blue"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            945,
+            0
+          ],
+          "size": [
+            60,
+            60,
+            60
+          ],
+          "round": 0,
+          "tint": "wood"
         }
       ],
       "palette": {
