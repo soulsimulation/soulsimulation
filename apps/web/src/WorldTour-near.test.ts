@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldTour, type TourPose, type TourView } from './WorldTour.ts';
+import { WorldBroadcast } from './WorldBroadcast.ts';
+import { arrivalMark } from './arrival-marks.ts';
+import { fakeStage, loaded } from '../test/broadcast-stage-fake.ts';
 
 // #11193: in a small world the overview swung round to its other side at 10 to 20 m/s for one to two seconds.
 const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -34,4 +37,31 @@ test('#11193: a large world glides wherever it did, up to 40 m', () => {
   let glides = 0;
   for (let seed = 1; seed <= 8; seed++) for (const b of tenMinutes(views, seed).began) { assert.equal(b.cut, b.way >= 40, `seed ${seed}: ${b.way.toFixed(0)} m, ${b.size.toFixed(0)} m from what it looks at`); if (!b.cut) glides++; }
   assert.ok(glides >= 5, `${glides} glides`);
+});
+
+/** Ten minutes of Broadcast with one idle Soul and one view: when it cut, and whether the Soul was ever filmed. */
+async function cutsWithOneIdle(daylight: number, seed: number) {
+  const c = new WorldBroadcast(fakeStage(), seed), cuts: number[] = []; let souls = 0, path = '';
+  const frame = { ann: { p: [2, 0, 1] as [number, number, number], yaw: 0, pitch: 0, roll: 0, activity: 'idle', state: {} } }, records = { ann: { kind: 'human', human: { activity: 'idle', level: 0 } } };
+  arrivalMark('first-live-frame'); // (before the page has arrived, every move is the short opening one)
+  c.hints = () => ({ soulEntity: () => null, eden: false, daylight, views: [overview] }); await loaded();
+  (c as unknown as { watchEmpty(): void }).watchEmpty = () => {}; // (its frame time is a real page's)
+  const scene = { bounds: [-50, -50, 50, 50], levels: [], surfaces: [], obstacles: [], links: [] };
+  for (let i = 0; i < 600 * 10; i++) {
+    const shot = c.sample(frame, records as never, scene as never, 100 + i * 2, .1, 16 / 9, i / 10, .1), on = (c as unknown as { framing: { path: string; cut: boolean } | null }).framing;
+    if (!shot?.pose || !on) continue; if (on.cut || on.path !== path) { cuts.push(i / 10); if (on.path === 'planner') souls++; } path = on.path;
+  }
+  return { cuts, souls };
+}
+// (by day a world with one view shows its idle Soul since #11185; without that the day has only the overview's own cuts)
+for (const [name, daylight] of [['night', 0], ['day', .9]] as const) test(`#11193: one idle Soul and one view by ${name}: never two cuts within 6 s, also not when the overview comes back`, async () => {
+  for (let seed = 1; seed <= 6; seed++) { const { cuts, souls } = await cutsWithOneIdle(daylight, seed), short = cuts.slice(1).flatMap((t, i) => t - cuts[i] < 6 ? [`${cuts[i]} and ${t}`] : []);
+    assert.ok(cuts.length > 10 && (daylight || souls > 5), `seed ${seed}: ${cuts.length} cuts, ${souls} to the Soul`); assert.deepEqual(short, [], `seed ${seed}: cuts at ${short.join(', ')}`); }
+});
+
+test('#11193: a tour that comes back with under 6 s left begins its next move at once; with more it goes on; a short stall is no absence', () => {
+  const comesBack = (left: number, away: number) => { const tour = new WorldTour([overview], 3), ctx = { daylight: .9 }; assert.ok(tour.pose(100, ctx).cut); const first = tour.current!, end = 100 + first.seconds;
+    for (let t = 100; t < end - left - away; t += .1) tour.pose(t, ctx); tour.pose(end - left - away, ctx); assert.equal(tour.current, first);
+    tour.pose(end - left, ctx); return tour.current !== first; };
+  assert.equal(comesBack(5.5, 4), true); assert.equal(comesBack(6.5, 4), false); assert.equal(comesBack(5.5, .5), false);
 });

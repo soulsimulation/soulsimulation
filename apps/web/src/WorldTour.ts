@@ -86,6 +86,9 @@ const AGAIN_S = 180, AGAIN_APART = Math.PI / 3, TURNS = [0, 1, -1, 2, .5, -.5, 1
  *  the new move's own distance to what it looks at: in a small world the other side of a view is a few metres away, and a glide
  *  there in 3 s swung past the middle at 10 to 20 m/s. */
 const NEAR = 40, NEAR_SHARE = .65;
+/** #11193: a tour that was not on screen for over a second and comes back with less than this left of its move begins the next
+ *  one at once: its cut is then the one that brought the tour back, never a second one right after it (WorldDirector MIN_CUT). */
+const COMES_BACK = 6;
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** The bearing from a move's target to its camera where it begins. */
 const startBearing = (m: TourMove) => { const p = m.at(0); return Math.atan2(p.position[2] - p.target[2], p.position[0] - p.target[0]); };
@@ -99,6 +102,8 @@ export class WorldTour {
   private next = rng(Date.now());
   private move: TourMove | null = null;
   private start = 0;
+  /** When a pose was last asked for. */
+  private posed = -Infinity;
   private recentViews: string[] = [];
   /** #6939: where each view's moves began (the bearing from its target to the camera) and when, for `AGAIN_S`. */
   private stood: { id: string; bearing: number; t: number }[] = [];
@@ -186,7 +191,8 @@ export class WorldTour {
   /** The tour's pose at `now` (seconds). Starts a new move when the last one has run its course. */
   pose(now: number, ctx: TourContext): TourPose & { id: string; cut: boolean } {
     let cut = false;
-    if (!this.move || now - this.start >= this.move.seconds) {
+    const away = now - this.posed > 1; this.posed = now;
+    if (!this.move || now - this.start >= this.move.seconds - (away ? COMES_BACK : 0)) {
       const previous = this.last;
       this.move = this.choose(ctx, now); this.start = now; this.count++;
       this.stood = [...this.stood.filter((x) => now - x.t <= AGAIN_S), { id: this.move.view.id, bearing: startBearing(this.move), t: now }];
