@@ -70,3 +70,16 @@ test('the shapes only a picture had are thrown away with it; those drawn today s
  for(let i=0;i<20;i++){const made=layer.pictureThen({e,defs:[]})!;layer.pastThings({[`${e.id}@then`]:{pose:{p:[8,0,0] as V3,q:[1,0,0,0] as Q4},made,e}});assert.equal(live,2);made.dispose();layer.pastThings({});assert.equal(live,1,'after each look back only today\'s');}
  assert.equal(wrong,0,'what today\'s is drawn with is not thrown away');layer.dispose();
 });
+
+test('a car whose lamps were lit then is shown with them lit, and one that was dark, dark, whatever it is today',async()=>{
+ const {layer,inner,model}=await layerOf(),{registerMesh}=await import('./gen-mesh/registry.ts');
+ registerMesh({gen:'tag:test-car',build(){const g=new THREE.Group();g.add(new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({emissive:0xffffff,emissiveIntensity:1})));return g;}});
+ const def={ref:'x/car@1',name:'x-car',hash:'car',tags:['test-car'],size:{box:[1,1,1]},components:{light:{color:'#ffffff',intensity:1,radius:5},route:{path:[[0,0],[5,0]],speed:1}},params:{},slots:[],surfaces:[],parts:[],solids:[],make:model.resolvedDef('core/bench@1')!.make} as unknown as StoredDef;model.defs.set(def.ref,def);
+ const car=(on:boolean)=>({id:'e_00000003',def:def.ref,in:{parent:'world'},p:[8,0,0],r:0,by:'v2',born:0,v:1,state:{on}}) as unknown as Entity;
+ const glow=(o:THREE.Object3D)=>{let most=0;o.traverse(x=>{const m=(x as THREE.Mesh).material as THREE.MeshStandardMaterial|undefined;if(m?.emissive)most=Math.max(most,m.emissiveIntensity);});return most;};
+ for(const today of [true,false]){model.entities.set(car(today).id,car(today));inner.draw(car(today),false);
+  const lit=layer.pictureThen({e:car(true),defs:[]})!,dark=layer.pictureThen({e:car(false),defs:[]})!;lit.step?.(2);dark.step?.(2);
+  assert.ok(glow(lit.object)>0,'lit');assert.equal(glow(dark.object),0,'dark');
+  const x=lit.object.children[0].position.x;lit.step?.(9);assert.equal(lit.object.children[0].position.x,x,'its lamps alone: where it stands is the world\'s to say');lit.dispose();dark.dispose();}
+ layer.dispose();
+});

@@ -293,6 +293,11 @@ impl Life {
         self.held_back.get(&soul).copied()
     }
 
+    /// Lets `soul`'s waiting birth be tried as if for the first time: why its last try found no place counts no more.
+    pub fn try_again(&mut self, soul: Id) {
+        self.held_back.remove(&soul);
+    }
+
     /// Asks a birth; it is taken at a coming tick. `soul-embodied` when the Soul has a body here or one on the way.
     pub fn ask(&mut self, birth: Birth) -> R<()> {
         if let Some(&(b, _)) = self.embodied.get(&birth.soul) {
