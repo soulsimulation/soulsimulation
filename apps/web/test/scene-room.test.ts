@@ -127,9 +127,30 @@ test('nobody can be seen from anywhere, or one of them never: a place in the roo
   for (const all of [true, false]) { const w = await stay(TWO, OUTSIDE), hidden = (all ? ['ada', 'bo'] : ['bo']).map((id) => headOf(w.frame[id]!.p)); w.inner.rendered.reach = (a, c) => (hidden.some((h) => Math.hypot(c[0]! - h[0]!, c[2]! - h[2]!) < .4) ? 0 : reach(w.boxes, a, c)); w.again();
     assert.ok(w.inside(w.at())); assert.deepEqual(cuts(w.play(90)), [], `all ${all}`); assert.ok(all || whole(w, 'ada')); w.close(); }
 });
-test('they leave the room: after 3 to 4 s the picture is where they are, with a cut; the planner films again', async () => {
-  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'paint'); w.put('bo', [-8, 2.4], [-9, 2.4], 'paint'); const t = clock, rows = w.play(12), at = cuts(rows);
+test('they walk out of the room: after 3 to 4 s the picture is where they are, with a cut; the planner films again', async () => {
+  const w = await stay(TWO, [-9, 1.6, 6]); w.play(12); const asked = w.planner.asked; w.put('ada', [-9, 2.4], [-8, 2.4], 'walk'); w.put('bo', [-8, 2.4], [-9, 2.4], 'walk'); const t = clock, rows = w.play(12), at = cuts(rows);
   assert.ok(w.planner.asked > asked); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); assert.ok(rows.filter((r) => r.t > at[0]!).every((r) => !w.inside(r.pose.position))); assert.equal(at.length, 1); w.close();
+});
+// #11109: under the open sky, the same for several who stand or sit together
+const LAWN: Who = { ada: { at: [30, 30], to: [31, 30] }, bo: { at: [31.6, 30], to: [30, 30] }, cy: { at: [30.8, 31.4], to: [30.8, 30] } };
+test('outdoors: a group that stands together has one place that shows every head and foot, and it stands', async () => {
+  const w = await stay(LAWN, [30.8, 1.6, 40]); const rows = w.play(60), late = rows.slice(20), p = late[0]!.pose; assert.ok(late.every((r) => `${r.pose.position}` === `${p.position}` && !r.cut));
+  for (const id of Object.keys(LAWN)) { assert.ok(w.sees(p.position, id), id); for (const y of [0, 1.75]) assert.ok(inFrame(p as never, 16 / 9, [w.frame[id]!.p[0]!, y, w.frame[id]!.p[2]!] as never), `${id} at ${y} m`); }
+  assert.ok(Object.keys(LAWN).filter((id) => w.face(p.position, id)).length >= 2, 'two faces'); w.close();
+});
+test('outdoors: somebody steps before one of them and stays: after 3 to 4 s one cut to a place that shows all; who only passes is no reason', async () => {
+  for (const stays of [false, true]) { const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(12); const p = w.at(), h = w.frame.ada!.p, t = clock; w.put('zed', [(h[0]! * 2 + p[0]!) / 3, (h[2]! * 2 + p[2]!) / 3], [60, 60]);
+    const rows = w.play(stays ? 12 : 2); if (!stays) { w.put('zed', [60, 60], [61, 60]); rows.push(...w.play(10)); }
+    const at = cuts(rows); assert.equal(at.length, stays ? 1 : 0); if (stays) { assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); for (const id of Object.keys(LAWN)) assert.ok(w.sees(w.at(), id), id); } w.close(); }
+});
+test('outdoors: one of the group goes to work 12 m off: the picture stays by those who are together, and near', async () => {
+  const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(12); w.put('cy', [30.8, 43], [30.8, 60], 'paint'); w.play(12); const p = w.at(); for (const id of ['ada', 'bo']) assert.ok(w.sees(p, id), id); assert.ok(Math.hypot(p[0]! - 30.8, p[2]! - 30) < 7, `${p}`); w.close();
+});
+test('outdoors: behind a wall is no place', async () => {
+  const w = await stay({ ada: LAWN.ada!, bo: LAWN.bo! }, [30.8, 1.6, 40]); w.boxes.push([20, 0, 31, 42, 3, 31.2]); w.again(); const p = w.at(); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'), `${p}`); assert.ok(p[2]! < 31, `${p}`); w.close();
+});
+test('outdoors: who walks, and who is alone, stays the planner\'s', async () => {
+  for (const [who, activity] of [[LAWN, 'walk'], [{ ada: LAWN.ada! }, 'paint']] as const) { const w = await stay(who, [30.8, 1.6, 40]); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity); w.play(6); const n = w.planner.asked, p = w.play(10).at(-1)!.pose.position; assert.ok(w.planner.asked > n, activity); assert.ok(Math.abs(p[2]! - 40) < 1, `${p}`); w.close(); }
 });
 test('of places that show both, the one with the face of who speaks', async () => {
   for (const id of ['ada', 'bo']) { const w = await stay(TWO, OUTSIDE), sides: V[] = [[2, 1.6, 4.2], [5.7, 1.6, 4.4]]; places(w, id === 'ada' ? sides : [...sides].reverse()); w.says(id); w.again(); assert.deepEqual(w.at(), id === 'ada' ? sides[1] : sides[0], `${id} speaks`); w.close(); }

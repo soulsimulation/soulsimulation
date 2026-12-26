@@ -25,8 +25,8 @@ const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.qu
 const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 /** A search for a place takes so long of one picture at most (ms, and the step it is at): the picture on screen stands meanwhile. */
 const PER_PICTURE = 6;
-/** Several who stand or sit together under the open sky: a place as in a room, without walls; so near one another (m). */
-const OPEN = -1, TOGETHER = 5;
+/** Several who stand or sit together under the open sky: a place as in a room, without walls. */
+const OPEN = -1;
 /** A scene's row while only the number of scenes is shown. */
 const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle: s.rank === 2, ended: false });
 
@@ -267,8 +267,10 @@ export class SceneStay {
     const plans = this.rooms!, f = this.frame, me = f[ids[0]], heads = ids.map(id => headOf(f[id])), p = (id: string) => f[id].p as [number, number, number];
     const mid = [0, 1, 2].map(i => heads.reduce((a, h) => a + h[i], 0) / heads.length), aim: [number, number, number] = [mid[0], mid[1] - .2, mid[2]];
     const ring = (y: number, far: readonly number[]) => far.flatMap(r => Array.from({ length: 12 }, (_, i): V3 => [aim[0] + Math.cos(me.yaw + i * Math.PI / 6) * r, y, aim[2] + Math.sin(me.yaw + i * Math.PI / 6) * r])).filter(q => plans.map.roomAt(q[0], q[1], q[2]) === Math.max(0, room));
-    const lens = (at: readonly V3[]) => at.map(q => ({ position: [...q], target: aim, fov: Math.max(LENS[0], Math.min(LENS[1], holds(q, aim, heads, aspect) + 6)) }) as unknown as CameraPose);
-    if (room === OPEN) { const wide = Math.max(...heads.map(h => Math.hypot(h[0] - aim[0], h[2] - aim[2]))); return lens(ring(Math.min(...ids.map(id => f[id].p[1])) + 1.6, [2.6, 3.6, 5].map(r => r + wide))); }
+    const lens = (at: readonly V3[], to = aim) => at.map(q => ({ position: [...q], target: to, fov: Math.max(LENS[0], Math.min(LENS[1], holds(q, to, heads, aspect) + 6)) }) as unknown as CameraPose);
+    if (room === OPEN) {
+      const wide = Math.max(...heads.map(h => Math.hypot(h[0] - aim[0], h[2] - aim[2]))); // (aimed at their middle, so that they are seen from head to foot: there is room, and the names stand by the feet)
+      return lens(ring(Math.min(...ids.map(id => f[id].p[1])) + 1.6, [2.6, 3.6, 5].map(r => r + wide)), [mid[0], mid[1] - .75, mid[2]]); }
     const plan = plans.of(room)!, middle: [number, number, number] = [plan.cx, plan.y0, plan.cz];
     const out: { best: Vantage | null } = { best: null }, found: (Vantage | null)[] = [], one = ids[0];
     if (plans.bodyView) { for (const _ of plans.bodyView(room, ids.map(p), null, me.yaw, [], this.b.people.filter(x => f[x] && !ids.includes(x)).flatMap(x => [...f[x].p]), out, null, null, aspect)) yield; found.push(out.best); }
@@ -305,8 +307,8 @@ export class SceneStay {
   roomShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect: number): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: true } | null {
     const on = this.staying, plans = this.rooms, r = this.b.rendered, here = choice.members.filter(id => frame[id]);
     if (!on || !plans || !here.length || now < on.roomless) return null;
-    const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, still = here.filter(id => !roomOf(id) && !/^(walk|jog|run)/.test(frame[id].activity ?? '')), near = still.filter(id => still.some(x => x !== id && off(frame[x].p as V3, frame[id].p as V3) < TOGETHER));
-    const within = (room: number) => room === OPEN ? near : here.filter(id => roomOf(id) === room), first = () => roomOf(here[0]) || (near.length ? OPEN : 0);
+    const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, still = here.filter(id => !roomOf(id) && !/^(walk|jog|run)/.test(frame[id].activity ?? ''));
+    const within = (room: number) => room === OPEN ? still.length > 1 ? still : [] : here.filter(id => roomOf(id) === room), first = () => roomOf(here[0]) || (still.length > 1 ? OPEN : 0);
     const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false, listed = false;
     if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : first()) || on.search.ids.some(id => !frame[id]))) on.search = null;
     if (!on.search && (!was || now - was.judged >= wait)) {
