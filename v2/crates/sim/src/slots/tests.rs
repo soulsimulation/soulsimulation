@@ -1586,6 +1586,8 @@ fn i10926_a_place_the_world_chooses_for_nobody_is_taken_by_name_only() {
             show(w.chair)
         )
     );
+    // Both sit by now, out of the way to the middle place.
+    run_near(&mut w, i64::MAX);
     asks(&mut w, 2, Some(1)).expect("asked for by its name");
     assert_eq!(w.slots.holder_in(w.chair, 1), Some(w.bodies[2]));
     let full = asks(&mut w, 3, None).expect_err("all three are taken");
@@ -7079,12 +7081,12 @@ fn i10926_one_that_nobody_drives_is_got_on_where_it_stands_for_as_long_as_it_sta
     let stood = course.clocked(9 * S + S / 2, 0, 0).expect("a clock");
     calls(&mut w, &stood);
     assert!(
-        asks(&w, 12 * S, -1).is_err(),
-        "driven, it is about to leave"
+        asks(&w, 12 * S, -400).is_err(),
+        "driven, it is gone before they are there"
     );
     w.slots.stays(w.chair, true);
     calls(&mut w, &stood);
-    assert!(asks(&w, 12 * S, -1).is_ok(), "kept with its calls");
+    assert!(asks(&w, 12 * S, -400).is_ok(), "kept with its calls");
     assert!(asks(&w, 500 * S, -400).is_ok(), "from far off, and late");
     assert!(w.slots.boardable(w.chair, 500 * S).is_ok());
     // On its way to the far stop, asked for from beside the other: it comes there no more by itself.
