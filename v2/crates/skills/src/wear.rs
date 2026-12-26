@@ -97,6 +97,18 @@ pub fn look_build(params: &[u8]) -> Build {
     }
 }
 
+/// The look `params` at the default body's height, everything else as it is; as it was when it is that tall already.
+pub fn look_at_usual_height(params: &[u8]) -> Vec<u8> {
+    let read = std::str::from_utf8(params).ok();
+    match read.and_then(|t| json::parse(t).ok()) {
+        Some(Json::Obj(mut look)) if look_height_mm(params) != DEFAULT.height_mm => {
+            look.retain(|(key, _)| key != "height");
+            Json::Obj(look).to_json().into_bytes()
+        }
+        _ => params.to_vec(),
+    }
+}
+
 /// A body's build from its node's `fields`: the preset its [`BODY`] hash names in `catalogue` (none, or an unknown
 /// hash, is `body-unknown`), else its [`LOOK`]'s ([`look_build`]), else [`DEFAULT`].
 pub fn built(
@@ -419,6 +431,13 @@ mod tests {
             assert_eq!(h(absent), DEFAULT.height_mm, "{absent}");
         }
         assert_eq!(look_height_mm(&[0xff]), DEFAULT.height_mm);
+        let usual = |t: &str| String::from_utf8(look_at_usual_height(t.as_bytes())).unwrap();
+        assert_eq!(
+            usual(r##"{"hair":"bob","height":1.9,"skin":"#ffffff"}"##),
+            r##"{"hair":"bob","skin":"#ffffff"}"##
+        );
+        assert_eq!(usual(r#"{"hair": "bob"}"#), r#"{"hair": "bob"}"#);
+        assert_eq!(look_at_usual_height(&[0xff]), [0xff]);
         let b = look_build(br#"{"height":1.5}"#);
         assert_eq!(
             (b.size, b.height_mm, b.hover_mm),
