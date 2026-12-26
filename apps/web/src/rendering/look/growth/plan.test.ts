@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SEATS, seat } from '../worker-seats.ts';
 import { GrowAway } from './away.ts';
-import { grow, packed, partOf, measure, plan, ruleFor, shapesOf, unitOf, unpacked, whole, type GrownKind, type Packed, type Shape } from './plan.ts';
+import { grow, packed, partOf, measure, painted, plan, ruleFor, shapesOf, unitOf, unpacked, whole, type GrownKind, type Packed, type Shape } from './plan.ts';
 import { Curve } from './curve.ts';
 import { dice } from './sheet.ts';
 
@@ -118,4 +118,18 @@ void test("a stem's curve is three's own to the last bit: places, ways and lengt
     const ours = new Curve(points), its = new THREE.CatmullRomCurve3(points); assert.equal(ours.getLength(), its.getLength());
     for (let n = 0; n <= 50; n++) { const t = n === 50 ? 1 : n / 50 + 0.003; assert.deepEqual(ours.getPoint(t).toArray(), its.getPoint(t).toArray()); assert.deepEqual(ours.getPointAt(t).toArray(), its.getPointAt(t).toArray()); assert.deepEqual(ours.getTangentAt(t).toArray(), its.getTangentAt(t).toArray()); }
   }
+});
+
+void test('balls grow as one crown of small leaves: fewer from level to level, the room of the balls kept; a turned cylinder is its branch', () => {
+  const tree = { shapes: [
+    { kind: 'cyl', at: [0, 1, 0], r: 0.2, r2: 0.12, h: 2, tint: 'bark' }, { kind: 'cyl', at: [0.4, 2, 0], r: 0.08, h: 1.2, tint: 'bark', pitch: 0.6, yaw: 1.4 },
+    { kind: 'sphere', at: [0, 3, 0], r: 1.4, tint: 'leaf' }, { kind: 'sphere', at: [0.9, 2.7, 0.2], r: 0.9, tint: 'leaf' } ] };
+  assert.equal(painted(tree, {}), tree); const shapes = shapesOf(painted(tree, { bark: '#503010', leaf: '#4f8a3e' }))!; assert.equal(shapes[2].color, '#4f8a3e');
+  const rule: GrownKind = { of: 'tree', part: 'kit:paint:0*', variants: 1, lean: 0, stray: 0.05, size: 0.1, rules: [{ from: { kind: 'sphere' }, as: 'foliage' }, { from: { kind: 'cyl' }, as: 'stem' }] };
+  const [crown, stems] = plan(shapes, rule, 0), unit = unitOf(shapes); assert.ok(crown && stems);
+  let before = Infinity; for (const fine of [0.8, 0.52, 0.34, 0.22, 0.13]) {
+    const g = whole(grow(crown, fine, unit)), n = g.index.length / 3; assert.ok(n < before * 0.8, `${fine}: ${n} after ${before}`); before = n;
+    assert.ok(g.high[1] * unit < 5 && g.high[1] * unit > 4 && g.low[1] * unit > 1.2 && g.high[0] * unit < 2.3, `${fine}: ${g.low.map((x) => x * unit)} ${g.high.map((x) => x * unit)}`);
+  }
+  assert.ok(before < 400, `${before}`);
 });

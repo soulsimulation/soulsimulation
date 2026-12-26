@@ -6,6 +6,9 @@
  *  `of` names the kind, `part` the parts of its drawing that are replaced, a rule says which published shape grows as which
  *  form (growth/plan.ts), and the values it adds are that form's own (growth/forms.ts has them all, with their defaults).
  *
+ *  Things the world scatters are no pool of the page's: `also: [{ of: 'scatter:*', size: 0.6 }]` puts plants of this kind in
+ *  their place too, each where one stands, at `size` of its own and in its own shade, all in the same draw.
+ *
  *  What does not change: where a thing stands, how large it is and what it is; picking, camera and cover rays, which still
  *  meet the published shapes (they stay in the scene, with no copies); and the world's own physical shape.
  *
@@ -21,18 +24,39 @@ import { lookMatches } from './groups/subjects.ts';
 import { arrivalOver } from '../../arrival-marks.ts';
 import { BEHIND_MS, behindCard } from './behind-card.ts';
 import { GrowAway } from './growth/away.ts';
-import { balls, grow, measure, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';
+import { balls, grow, measure, painted, plan, shapesOf, unitOf, unpacked, type GrownKind, type Packed } from './growth/plan.ts';
 import { dice } from './growth/sheet.ts';
 import { GROWN, surfaceUniforms } from './plant-surface.ts';
 import { lookProbe, type LookFrame, type LookFrameContext } from './registry.ts';
 
 type Pool = ReturnType<EntityInstancer['placed']> extends Iterable<infer P> ? P : never;
-type Def = { name?: unknown; make?: { kind?: unknown; args?: unknown } };
+type Def = { name?: unknown; palette?: Record<string, unknown>; make?: { kind?: unknown; args?: unknown } };
 /** The levels: how fine, and how far each strays against the finest. The one that casts the shadows. */
 const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
 const HYSTERESIS = 0.1;
 type Grown = { error: number; levels: number[] };
 type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number };
+
+/** A scattered thing a plant stands in for: where, and its own tint. */
+type Stand = { at: THREE.Matrix4; tint: THREE.Color | null };
+/** The colours a pool's things were given: the kind's own, and over them those in the pool's key (the drawing's own key, EntityInstancer.ts). */
+function coloursOf(def: Def | null, key = ''): Record<string, unknown> {
+  let given: Record<string, unknown> = {}; const from = key.indexOf('{'), to = key.indexOf('}'); if (from >= 0 && to > from) try { given = JSON.parse(key.slice(from, to + 1)) as Record<string, unknown>; } catch { /* its key says none */ }
+  return { ...def?.palette, ...Object.fromEntries(Object.entries(given).filter(([, v]) => typeof v === 'string' && v.startsWith('#'))) };
+}
+/** What the scene scatters, by the thing it belongs to; looked through once each, and again when it has other parts. */
+class Scattered {
+  private readonly known = new WeakMap<THREE.Object3D, { parts: number; meshes: THREE.InstancedMesh[] }>();
+  meshes(world: THREE.Object3D): THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = [];
+    for (const thing of world.children) {
+      const parts = thing.children.reduce((n, c) => n + 1 + c.children.length, 0); let had = this.known.get(thing);
+      if (!had || had.parts !== parts) { const meshes: THREE.InstancedMesh[] = []; for (const o of [thing, ...thing.children, ...thing.children.flatMap((c) => c.children)]) if ((o as THREE.InstancedMesh).isInstancedMesh && o.userData.scatter === true) meshes.push(o as THREE.InstancedMesh); this.known.set(thing, had = { parts, meshes }); }
+      for (const m of had.meshes) out.push(m);
+    }
+    return out;
+  }
+}
 
 /** Draws nothing of a mesh, and leaves it to rays, bounds and whoever else reads the scene: its count is 0 for the length
  *  of each draw. A pass may run one hook of a pair without the other (inside-mirror.ts does), so the count is given back
@@ -64,15 +88,19 @@ class Kind {
   private rounded = new Map<THREE.InstancedMesh, THREE.BufferGeometry>();
   /** A worker grows it. */
   private away = false;
+  /** The kind's shapes, in the colours these were given. */
+  private readonly args: unknown;
+  private stands = new Map<string, Stand>();
+  private over: readonly THREE.InstancedMesh[] = [];
   constructor(pool: Pool, rule: GrownKind, material: THREE.Material, afar: GrowAway | null) {
-    this.pool = pool; this.rule = rule; const { args } = (pool.def as Def).make ?? {};
+    this.pool = pool; this.rule = rule; const def = pool.def as Def, args = this.args = painted(def.make?.args, coloursOf(def, pool.key));
     if (!afar || !shapesOf(args)) { this.steps = this.growAll(material); return; }
     this.away = true; void afar.grow(args, rule, LEVELS).then((plants) => { this.away = false; if (!this.gone) this.steps = plants ? this.gather(plants, material) : this.growAll(material); });
   }
   private gone = false;
   /** Takes over what a worker has grown, a geometry a step. */
   private *gather(plants: Packed[][], material: THREE.Material): Generator<void, THREE.BatchedMesh | null> {
-    this.unit = unitOf(shapesOf((this.pool.def as Def).make?.args)!); let points = 0, corners = 0;
+    this.unit = unitOf(shapesOf(this.args)!); let points = 0, corners = 0;
     for (const { parts, index } of plants.flatMap((p) => p.flatMap((g) => g.levels))) { points += parts.position.array.length / parts.position.size; corners += index.length; }
     const mesh = this.start(points, corners, material);
     for (const groups of plants) {
@@ -84,7 +112,7 @@ class Kind {
   }
 
   private *growAll(material: THREE.Material): Generator<void, THREE.BatchedMesh | null> {
-    const shapes = shapesOf((this.pool.def as Def).make?.args); if (!shapes) return null;
+    const shapes = shapesOf(this.args); if (!shapes) return null;
     this.unit = unitOf(shapes);
     const plants = []; let points = 0, corners = 0, mesh: THREE.BatchedMesh | null = null;
     for (let v = 0; v < this.rule.variants; v++) {
@@ -112,12 +140,12 @@ class Kind {
     return mesh;
   }
   private start(points: number, corners: number, material: THREE.Material) {
-    const mesh = new THREE.BatchedMesh(Math.max(16, this.pool.slots.size * 2), points, corners, material);
+    const mesh = new THREE.BatchedMesh(Math.max(16, (this.pool.slots.size + this.stands.size) * 2), points, corners, material);
     mesh.name = 'grown forms'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;   // each plant is tested on its own
     mesh.userData.keepDetail = true; mesh.userData.cameraTransparent = true; mesh.raycast = () => {};
     const as = (of: (p: Placed, k: number) => number) => { for (const p of this.placed.values()) p.ids.forEach((i, k) => mesh.setGeometryIdAt(i, this.grown[p.variant][k].levels[of(p, k)])); };
     const before = mesh.onBeforeShadow as (...a: unknown[]) => void;
-    mesh.onBeforeShadow = ((...a: unknown[]) => { as(() => SHADOW); before.apply(mesh, a); }) as never; mesh.onAfterShadow = () => as((p, k) => p.level[k]);
+    mesh.onBeforeShadow = ((...a: unknown[]) => { as(this.rule.farShade ? (p, k) => Math.max(SHADOW, p.level[k]) : () => SHADOW); before.apply(mesh, a); }) as never; mesh.onAfterShadow = () => as((p, k) => p.level[k]);
     return (this.mesh = mesh);
   }
   /** Grows until `until` (ms). True when there is something new to draw. */
@@ -130,35 +158,47 @@ class Kind {
   }
   get growing() { return this.away || this.steps !== null; }
 
+  /** The scattered things it stands in for now. True: others than before. */
+  standIn(meshes: readonly THREE.InstancedMesh[]): boolean {
+    const mine = (this.rule.also ?? []).map(({ of, size }) => ({ size, meshes: meshes.filter((m) => lookMatches([of], null, m)) })), all = mine.flatMap((x) => x.meshes);
+    if (all.length === this.over.length && all.every((m, i) => m === this.over[i])) return false;
+    this.over = all; this.stands = new Map(); const own = new THREE.Matrix4();
+    for (const { size, meshes: list } of mine) for (const m of list) {
+      m.updateWorldMatrix(true, false); let thing = ''; for (let o: THREE.Object3D | null = m.parent; o && !thing; o = o.parent) thing = o.name;
+      for (let i = 0; i < m.count; i++) { const at = new THREE.Matrix4(), tint = m.instanceColor ? new THREE.Color() : null; m.getMatrixAt(i, at); if (tint) m.getColorAt(i, tint); this.stands.set(`${thing}/${m.name}/${i}`, { at: at.premultiply(m.matrixWorld).multiply(own.makeScale(size, size, size)), tint }); }
+    }
+    return true;
+  }
   /** The published parts: not drawn while this is (it waits for its shader). A pool that grew has new meshes. */
   cover() {
     if (!this.ready || !this.mesh?.visible) return;
     for (const m of this.pool.meshes) if (!this.hidden.has(m) && this.replaces(m)) this.hidden.set(m, undrawn(m));
-    const { round } = this.rule, shapes = round && this.pool.meshes.some((m) => !this.rounded.has(m)) ? shapesOf((this.pool.def as Def).make?.args) : null;
+    for (const m of this.over) if (!this.hidden.has(m)) this.hidden.set(m, undrawn(m));
+    const { round } = this.rule, shapes = round && this.pool.meshes.some((m) => !this.rounded.has(m)) ? shapesOf(this.args) : null;
     if (round && shapes) for (const m of this.pool.meshes) {
       if (this.rounded.has(m)) continue;
       const old = m.geometry, g = lookMatches([`instances:${round}`], null, m) ? balls(shapes, round, old) : null; this.rounded.set(m, old); if (g) m.geometry = g;
     }
     for (const m of this.rounded.keys()) if (!this.pool.meshes.includes(m)) { this.square(m); }
-    for (const m of this.hidden.keys()) if (!this.pool.meshes.includes(m)) this.hidden.delete(m);
+    for (const [m, undo] of this.hidden) if (!this.pool.meshes.includes(m) && !this.over.includes(m)) { undo(); this.hidden.delete(m); }
   }
   private square(m: THREE.InstancedMesh) { const old = this.rounded.get(m); if (old && m.geometry !== old) { m.geometry.dispose(); m.geometry = old; } this.rounded.delete(m); }
   private replaces(m: THREE.InstancedMesh) { return m.userData.shadowProxy === true || lookMatches([`instances:${this.rule.part}`], null, m); }
 
   /** Every placed plant where the pool has it. */
   place(instancer: EntityInstancer) {
-    const { mesh, pool, rule, unit } = this; if (!mesh || !this.ready) return;
-    for (const [id, p] of this.placed) if (!pool.slots.has(id)) { for (const i of p.ids) mesh.deleteInstance(i); this.placed.delete(id); }
-    const need = pool.slots.size * Math.max(...this.grown.map((g) => g.length)); if (need > mesh.maxInstanceCount) mesh.setInstanceCount(Math.ceil(need * 1.5));
+    const { mesh, pool, rule, unit, stands } = this; if (!mesh || !this.ready) return;
+    for (const [id, p] of this.placed) if (!pool.slots.has(id) && !stands.has(id)) { for (const i of p.ids) mesh.deleteInstance(i); this.placed.delete(id); }
+    const need = (pool.slots.size + stands.size) * Math.max(...this.grown.map((g) => g.length)); if (need > mesh.maxInstanceCount) mesh.setInstanceCount(Math.ceil(need * 1.5));
     const at = new THREE.Matrix4(), own = new THREE.Matrix4(), turn = new THREE.Quaternion(), size = new THREE.Vector3(), axis = new THREE.Vector3(), shade = new THREE.Vector4();
-    for (const id of pool.slots.keys()) {
-      if (!instancer.matrixOf(pool.key, id, at)) continue;
+    for (const id of [...pool.slots.keys(), ...stands.keys()]) {
+      const stand = stands.get(id); if (stand) at.copy(stand.at); else if (!instancer.matrixOf(pool.key, id, at)) continue;
       const d = dice(id); let p = this.placed.get(id);
       if (!p) {
         const variant = Math.min(rule.variants - 1, Math.floor(d.fork('variant')() * rule.variants)), row = this.grown[variant];
         p = { variant, ids: row.map((g) => mesh.addInstance(g.levels[COARSEST])), spheres: row.map(() => new THREE.Sphere()), level: row.map(() => COARSEST), scale: 1 };
         this.placed.set(id, p);
-        const light = d.between(0.86, 1.1), warm = d.between(-0.07, 0.07); shade.set(Math.sqrt(light * (1 + warm)), Math.sqrt(light * (1 - Math.abs(warm) * 0.3)), Math.sqrt(light * (1 - warm)), 1);   // as the plants' own colours are kept
+        const tones = rule.tones ?? 1, light = 1 + tones * d.between(-0.14, 0.1), warm = tones * d.between(-0.07, 0.07); shade.set(Math.sqrt(light * (1 + warm)), Math.sqrt(light * (1 - Math.abs(warm) * 0.3)), Math.sqrt(light * (1 - warm)), 1); if (stand?.tint) { shade.x *= Math.sqrt(stand.tint.r); shade.y *= Math.sqrt(stand.tint.g); shade.z *= Math.sqrt(stand.tint.b); }   // as the plants' own colours are kept
         for (const i of p.ids) mesh.setColorAt(i, shade as unknown as THREE.Color);
       }
       const e = d.fork('stand'), to = e() * Math.PI * 2, scale = e.between(1 - rule.size * 0.5, 1);
@@ -195,7 +235,9 @@ const GROW_MS = 4;
 
 export function grownPlants(): LookFrame {
   let kinds = new Map<string, Kind>(), seen = -1, wanted: readonly GrownKind[] | null = null, material: THREE.MeshStandardMaterial | null = null, seer: THREE.Camera | null = null, away: GrowAway | null = null;
-  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; };
+  /** What is scattered is asked for again now and then: the world's things come and go one by one. */
+  let scattered: Scattered | null = null, due = 0;
+  const clear = () => { away?.dispose(); away = null; for (const k of kinds.values()) k.dispose(); kinds = new Map(); material?.dispose(); material = null; seen = -1; wanted = null; foreseen = false; scattered = null; due = 0; };
   /** Looked for through the whole scene once, not in every frame; again when it has left the scene. */
   let pools: THREE.Object3D | undefined;
   const instancerIn = (scene: THREE.Scene) => { let top: THREE.Object3D | null = pools ?? null; while (top && top !== scene) top = top.parent; if (!top) pools = scene.getObjectByName('entity-instances'); return pools?.userData.instancer as EntityInstancer | undefined; };
@@ -204,7 +246,7 @@ export function grownPlants(): LookFrame {
   let foreseen = false;
   const foresee = (instancer: EntityInstancer) => {
     if (foreseen || !instancer.coming || !GrowAway.able) return; foreseen = true;
-    for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def); if (rule && shapesOf(def!.make?.args)) (away ??= new GrowAway()).begin(def!.make!.args, rule, LEVELS); }
+    for (const def of instancer.coming() as (Def | null)[]) { const rule = ruleOf(def), args = rule && painted(def!.make?.args, coloursOf(def)); if (rule && shapesOf(args)) (away ??= new GrowAway()).begin(args, rule, LEVELS); }
   };
   /** Every pool of a kind that is to be grown, from the moment it holds a plant; and a while of growing. True: there is more to draw. */
   const tend = (instancer: EntityInstancer, shot: boolean, until: number) => {
@@ -232,7 +274,12 @@ export function grownPlants(): LookFrame {
       if (!plants.kinds.length) return;
       seer = camera;
       const instancer = instancerIn(scene); if (!instancer) return;
-      const moved = seen !== instancer.revision, fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
+      const fresh = tend(instancer, shot, performance.now() + (shot ? Infinity : arrivalOver() ? GROW_MS : BEHIND_MS));
+      if (--due < 0 || fresh || seen !== instancer.revision) {
+        due = 20; const world = scene.getObjectByName('entity-world'), taken = new Set<GrownKind>();
+        if (world) for (const k of kinds.values()) if (k.rule.also && !taken.has(k.rule)) { taken.add(k.rule); if (k.standIn((scattered ??= new Scattered()).meshes(world))) instancer.revision++; }
+      }
+      const moved = seen !== instancer.revision;
       const ppu = renderer.domElement.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360)) * (camera.zoom || 1);
       for (const k of kinds.values()) { k.cover(); if (moved || fresh) k.place(instancer); k.levels(camera.position, ppu, plants.strayPx); }
       if (fresh) instancer.revision++;
@@ -240,7 +287,7 @@ export function grownPlants(): LookFrame {
       seen = instancer.revision;
       const u = surfaceUniforms;
       u.uPlantSun.value.subVectors(light.sun.position, light.sun.target.position).normalize();
-      u.uPlant.value.set(plants.through, plants.relief, plants.wax, plants.dust); u.uPlantDust.value.set(plants.dustColour); u.uPlantDustHigh.value = plants.dustHigh;
+      u.uPlant.value.set(plants.through, plants.relief, plants.wax, plants.dust); u.uPlantDust.value.set(plants.dustColour); u.uPlantDustHigh.value = plants.dustHigh; u.uPlantLichen.value = plants.lichen;
     },
   };
 }
