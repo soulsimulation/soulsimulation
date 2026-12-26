@@ -5,7 +5,8 @@
 //
 // round-1/  A.mp4 and B.mp4 (which is which: a coin), a sheet a minute of each in A/ and B/, and BRIEF.md
 // round-2/  the same with the letters changed over, for another fresh reader
-// key.json  which film is which, and what each was made with
+// key.json  which film is which, what each was made with, and in which seconds its director chose nothing (the picture
+//           stands then, as it does on the page; nothing in the film says so)
 // --chosen  the name of the film somebody chose earlier: the pair then tests the reader (reader.mjs test). Only such a
 //           pair may be of films made elsewhere, of which nobody can say how they were taken.
 //
@@ -23,9 +24,11 @@ import { isMain } from '../../lib/is-main.mjs';
 import { minutesOf, probe, sheets } from './sheets.mjs';
 import { brief } from './reader.mjs';
 
-const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
+const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, playhead: (r) => r.pictures?.playhead, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
 /** So many of a film's pictures must be moments of their own (the first films made: 99.5 % and more). */
 const MOMENTS = 0.98;
+/** How much of the world's time may lie between two pictures of a film at 30 a second, ms: outside it, jerks are seen. */
+const EVEN = [25, 42];
 
 /** What is wrong with a take by its settings (`<film>.run.json`), `[]` when it is whole. */
 export function flaws(run) {
@@ -38,6 +41,7 @@ export function flaws(run) {
   if (run.missing?.length !== 0) out.push(`files were missing: ${run.missing?.slice(0, 3).join(', ') ?? 'unknown'}`);
   if (p.file !== want) out.push(`${p.file} pictures for ${want}`);
   if (!(p.moments >= MOMENTS * want)) out.push(`only ${p.moments} of ${want} pictures are a moment of their own`);
+  if (!(p.step_ms?.[0] >= EVEN[0] * 30 / run.fps && p.step_ms[1] <= EVEN[1] * 30 / run.fps)) out.push(`the world goes on unevenly, ${p.step_ms?.join(' to ') ?? 'unknown'} ms from picture to picture`);
   if (p.black !== 0) out.push(`${p.black ?? 'unknown'} pictures are black`);
   return out;
 }
@@ -58,7 +62,7 @@ export async function pair({ films, out, chosen = null }) {
   const names = Object.keys(films);
   if (names.length !== 2) throw Error('a pair is two films with two names');
   if (chosen !== null && !names.includes(chosen)) throw Error(`--chosen ${chosen} is neither ${names.join(' nor ')}`);
-  const facts = Object.fromEntries(names.map((n) => { const f = resolve(films[n]), run = `${f}.run.json`; return [n, { name: n, file: f, probe: probe(f), run: existsSync(run) ? JSON.parse(readFileSync(run, 'utf8')) : null }]; }));
+  const facts = Object.fromEntries(names.map((n) => { const f = resolve(films[n]), run = `${f}.run.json`; return [n, { name: n, file: f, probe: probe(f), run: existsSync(run) ? JSON.parse(readFileSync(run, 'utf8')) : null, list: existsSync(`${f}.list.json`) ? JSON.parse(readFileSync(`${f}.list.json`, 'utf8')) : null }]; }));
   const bad = unlike(facts[names[0]], facts[names[1]], { known: chosen !== null });
   if (bad.length) throw Error(`no pair: ${bad.join('; ')}`);
   out = resolve(out);
@@ -75,7 +79,7 @@ export async function pair({ films, out, chosen = null }) {
     }
     writeFileSync(join(dir, 'BRIEF.md'), brief({ seconds, minutes: minutesOf(seconds).length }));
   }
-  const of = (n) => ({ sha256: createHash('sha256').update(readFileSync(facts[n].file)).digest('hex'), ...(facts[n].run ? { build: facts[n].run.build, query: facts[n].run.query } : {}) });
+  const of = (n) => ({ sha256: createHash('sha256').update(readFileSync(facts[n].file)).digest('hex'), ...(facts[n].run ? { build: facts[n].run.build, query: facts[n].run.query } : {}), ...(facts[n].list ? { nothing_chosen: facts[n].list.nothing_chosen ?? [] } : {}) });
   writeFileSync(join(out, 'key.json'), JSON.stringify({ schema: 'souls-film-pair/1', rounds: key, films: Object.fromEntries(names.map((n) => [n, of(n)])), ...(chosen !== null ? { chosen } : {}), seconds }, null, 1));
   return { out, rounds: key.length, seconds };
 }
