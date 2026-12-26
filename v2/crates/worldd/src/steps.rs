@@ -1708,9 +1708,8 @@ pub(super) fn own_outline(
     Some([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)])
 }
 
-/// A part's outline as it lies, `lay`, as the stretch along its middle and how far from that a body stands clear of the
-/// part and of who carries it: [`STEP_CLEAR_WORK`] off its long sides (#9242).
-fn clear_of_lay(lay: &sim::activity::carry::Quad) -> Way {
+/// A part's outline as it lies, `lay`, as the stretch along its middle and half its width.
+fn middle_of_lay(lay: &sim::activity::carry::Quad) -> Way {
     let middle = |a: [i64; 2], b: [i64; 2]| Vec3::new((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2);
     let at = |p: [i64; 2]| Vec3::new(p[0], 0, p[1]);
     let [p, q, r, s] = *lay;
@@ -1719,7 +1718,14 @@ fn clear_of_lay(lay: &sim::activity::carry::Quad) -> Way {
         true => ([middle(p, q), middle(r, s)], pq),
         false => ([middle(q, r), middle(s, p)], qr),
     };
-    (ends, wide / 2 + STEP_CLEAR_WORK)
+    (ends, wide / 2)
+}
+
+/// The same, and how far from that a body stands clear of the part and of who carries it: [`STEP_CLEAR_WORK`] off its
+/// long sides (#9242).
+fn clear_of_lay(lay: &sim::activity::carry::Quad) -> Way {
+    let (ends, half) = middle_of_lay(lay);
+    (ends, half + STEP_CLEAR_WORK)
 }
 
 /// How far `p` is from the stretch `a` to `b`, on the ground plane, µm.
@@ -5099,10 +5105,42 @@ impl Engine {
         members.iter().filter(idle).collect()
     }
 
+    /// #9142: crew `crew`'s part held on its way back, or out of its place, by a body it would come down on or meet, or
+    /// that stands where a carrier steps: the part, its ground, that body, and what it is to be clear of: the part
+    /// where it hangs, over the length of its middle by half its width, and each carrier's walk.
+    fn held_up_ways(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+    ) -> Option<(Id, Id, Id, Vec<Way>)> {
+        let held = self.asm.as_ref()?.held_up(crew)?;
+        let part = tree.node(tree.handle(held.part)?)?;
+        let load = self.loads.get(plain(part.kind().as_str()))?;
+        let (at, turn) = held.node;
+        let node = sim::ground::scene::Xform { pos: at, rot: turn };
+        let place = part.place()?;
+        let hangs = sim::ground::scene::Xform {
+            pos: node.point(place.position).ok()?,
+            rot: turn.then(place.orientation).ok()?,
+        };
+        let under = match own_outline(load, &hangs) {
+            Some(lay) => middle_of_lay(&lay),
+            // It leans: as far as it reaches from its middle.
+            None => {
+                let middle = hangs.point(load.middle).ok()?;
+                ([middle, middle], load.half_length)
+            }
+        };
+        let walk = |w: &crate::assembly::Walk| ([w.from, w.to], class_radius(c, w.body) * 1000);
+        let ways = [under].into_iter().chain(held.walks.iter().map(walk));
+        Some((held.part, held.ground, held.by, ways.collect()))
+    }
+
     /// #7794: crew `crew` of build `parent` takes its part out, or back, walking beside it, or lets it down from standing,
     /// and one of the build's own stands in the way with nothing to do: it steps clear of their ways, or of where the
     /// part comes down ([`StepClear`]), and the crew goes on once it is past. Nothing else sends it anywhere. Nobody but
-    /// a member of the same build is sent.
+    /// a member of the same build is sent. #9142: so it is under a part that is let down level ([`Engine::held_up_ways`]).
     fn clear_pass(
         &mut self,
         tree: &Tree,
@@ -5122,7 +5160,9 @@ impl Engine {
             (p.part, p.ground, p.by, ways)
         };
         let lowered = |(part, ground, by, way)| (part, ground, by, vec![way]);
-        let held = (paused.map(walks)).or_else(|| self.lowering_held_by(c, crew).map(lowered));
+        let held = (paused.map(walks))
+            .or_else(|| self.lowering_held_by(c, crew).map(lowered))
+            .or_else(|| self.held_up_ways(tree, c, crew));
         let Some((part, ground, by, ways)) = held else {
             return;
         };
