@@ -22,7 +22,7 @@ import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
-import { aroundOf, bodyShape, facesFor, sleepsOf, thingsOf, turnsFor, type NearNode, type NearThing, type Rest } from './asleep-ground.ts';
+import { aroundOf, bodyShape, facesFor, sleepsOf, thingsOf, turnsFor, type NearNode, type Rest } from './asleep-ground.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -1076,7 +1076,7 @@ export class V2Bridge {
     const faced = (b: Body, t: number) => motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).heading, stood = new Map<Rest, number>();
     // one pass over the world, and only when somebody new has fallen asleep; a frame many things stand in is worked out once
     const frames = new Map<string | null, Mat | null>(), frame = (id: string | null) => { let f = frames.get(id); if (f === undefined) frames.set(id, f = this.world(id)); return f; };
-    let things: NearThing[] | null = null;
+    let things: ReturnType<typeof thingsOf> | null = null;
     for (const { b, s, key } of asleep) {
       let rest = this.rests.get(key); const x = stands(b, s.from) ?? b.samples[0];
       if (!rest) {

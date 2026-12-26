@@ -76,10 +76,10 @@ type Mat = { p: [number, number, number]; q: [number, number, number, number] };
 const FAR = 9, box = (s: readonly P[], p: P, r: number) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const [x, z] of s) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, z); d = Math.max(d, z); } return p[0] > a - r && p[0] < b + r && p[1] > c - r && p[1] < d + r; };
 
 /** A thing one could sit in the way of: where it is, and how far it reaches from there, m. */
-export type NearThing = { n: NearNode; f: Mat; size: readonly number[] | undefined; faces: [number, number[][]][] | null; far: number };
-/** All such things of the world, in one pass, for all who look for room at that moment. */
-export function thingsOf(nodes: Iterable<NearNode>, world: (n: NearNode) => Mat | null, bounds: (n: NearNode) => readonly number[] | undefined): NearThing[] {
-  const out: NearThing[] = [];
+type NearThing = { n: NearNode; f: Mat; size: readonly number[] | undefined; faces: [number, number[][]][] | null; far: number };
+/** All such things of the world, in one pass, for all who look for room at that moment: what one at a place needs to look at. */
+export function thingsOf(nodes: Iterable<NearNode>, world: (n: NearNode) => Mat | null, bounds: (n: NearNode) => readonly number[] | undefined): (p: P) => NearThing[] {
+  const wide: NearThing[] = [], cells = new Map<string, NearThing[]>(), cell = (x: number, z: number) => `${Math.floor(x / FAR)} ${Math.floor(z / FAR)}`;
   const kinds = new Map<string, { size: readonly number[] | undefined; none: boolean }>();
   for (const n of nodes) {
     let kind = kinds.get(n.kind); if (!kind) kinds.set(n.kind, kind = { size: bounds(n), none: NOTHING.test(n.kind) });
@@ -88,15 +88,17 @@ export function thingsOf(nodes: Iterable<NearNode>, world: (n: NearNode) => Mat 
     const f = world(n); if (!f) continue;
     let far = size ? Math.hypot(size[0], size[2]) * (n.scale ?? 1e6) / 2e9 : 0;
     for (const ring of [...faces?.map((x) => x[1]) ?? [], n.line ?? [], n.outline ?? []]) for (const [x, z] of ring) far = Math.max(far, Math.hypot(x, z) / 1000);
-    out.push({ n, f, size, faces, far: far + (n.lineWidth ?? 0) / 2000 });
+    far += (n.lineWidth ?? 0) / 2000; const thing = { n, f, size, faces, far }, key = cell(f.p[0] / 1e6, f.p[2] / 1e6), there = far > FAR ? wide : cells.get(key);
+    if (there) there.push(thing); else cells.set(key, [thing]);
   }
-  return out;
+  // (one that reaches no further than a cell is met from two cells away at the most)
+  return ([x, z]) => { const out = [...wide]; for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) out.push(...cells.get(cell(x + i * FAR, z + j * FAR)) ?? []); return out; };
 }
 
 /** What is around a body that stands at `at` (world metres), by the world's own records. `skip`: is it a body, or in one's hands. */
-export function aroundOf(at: readonly [number, number, number], things: readonly NearThing[], node: (id: string | null) => NearNode | undefined, skip: (n: NearNode) => boolean): Around {
+export function aroundOf(at: readonly [number, number, number], things: (p: P) => readonly NearThing[], node: (id: string | null) => NearNode | undefined, skip: (n: NearNode) => boolean): Around {
   const p: P = [at[0], at[2]], y = at[1], out: Around = { within: null, ways: [], solid: [] }, houses = new Set<string | null>(), solid: { of: string; shape: Shape }[] = [];
-  for (const { n, f, size, faces, far } of things) {
+  for (const { n, f, size, faces, far } of things(p)) {
     if (Math.hypot(f.p[0] / 1e6 - p[0], f.p[2] / 1e6 - p[1]) > FAR + far || skip(n)) continue;
     const yaw = 2 * Math.atan2(f.q[2], f.q[0]), c = Math.cos(yaw), s = Math.sin(yaw), x0 = f.p[0] / 1e6, y0 = f.p[1] / 1e6, z0 = f.p[2] / 1e6;
     const put = (x: number, z: number): P => [x0 + (x * c + z * s) / 1000, z0 + (z * c - x * s) / 1000];
