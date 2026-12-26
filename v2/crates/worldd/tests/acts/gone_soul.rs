@@ -181,7 +181,9 @@ fn a_soul_gone_with_a_link_held_about_a_thing_leaves_it_free_as_its_own_leave_wo
     let tally = |r: &Replica| {
         let t = r.tree();
         let held = t.links_at(wheel()).iter();
-        let held = held.filter(|l| t.ty(l).as_str().ends_with(":tallier")).count();
+        let held = held
+            .filter(|l| t.ty(l).as_str().ends_with(":tallier"))
+            .count();
         let n = t.node(t.handle(wheel()).unwrap()).unwrap();
         (held, n.fields().get(&30).cloned())
     };

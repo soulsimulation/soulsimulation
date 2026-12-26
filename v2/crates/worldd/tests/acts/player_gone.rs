@@ -70,7 +70,11 @@ fn a_stand_is_free_and_silent_when_its_player_has_gone() {
     played.expect("plays the second");
     let (_, t, _) = run_to(&world, t + 5, None);
     let r = replay(&initial, &store);
-    println!("first {:?}, second {:?}", shown(&r, near()), shown(&r, far()));
+    println!(
+        "first {:?}, second {:?}",
+        shown(&r, near()),
+        shown(&r, far())
+    );
     assert_eq!(shown(&r, near()), silent(), "it went to the other stand");
     assert_eq!(shown(&r, far()), plays(w1(), "happy"));
     let why = Some(Value::Text(name("souls:out-of-reach")));
@@ -79,7 +83,13 @@ fn a_stand_is_free_and_silent_when_its_player_has_gone() {
     let (no, t) = send(&world, t, at(w2(), 1, "eden:play", far()));
     println!("while its player is there: {no:?}");
     no.expect_err("its player is there");
-    let walk = intent_bytes(w1(), 3, "eden:walk", Some(ground()), point(south(5_000_000)));
+    let walk = intent_bytes(
+        w1(),
+        3,
+        "eden:walk",
+        Some(ground()),
+        point(south(5_000_000)),
+    );
     let (walked, t, _) = run_to(&world, t + 2_000, Some((t + 5, walk)));
     assert!(matches!(walked, Some(Ok(_))), "walked off: {walked:?}");
     let r = replay(&initial, &store);
