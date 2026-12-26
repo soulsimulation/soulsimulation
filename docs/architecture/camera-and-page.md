@@ -71,6 +71,9 @@ v2 adapter turns the engine's public stream into that frame's input.
    carry node as its native parent, in nobody's hand slot (`v2/crates/sim/src/activity/carry/mod.rs`).
    `take-parts.ts` draws that load separately; `chunkOf` does not yet feed the carriers' hand targets or grip frames.
    Neither parenting relationship alone proves final-draw contact.
+   An empty boat drifts a little about its mooring on the page alone. When the world begins to move it, the page draws it
+   and its riders beside the world's place by that drift (up to 6 m on open water) and lets it go over two seconds, or a
+   second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
