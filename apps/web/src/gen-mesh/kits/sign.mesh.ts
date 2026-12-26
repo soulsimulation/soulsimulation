@@ -1,7 +1,8 @@
 // Signs, boards, frames and screens (defs tagged `sign-text`): the kit/2 body plus text or media
 // faces listed in make.args.faces. Text: entity state `text` (lines split by \n), else the def's
 // `sign` component lines; a face with `line: n` shows only line n (signpost arrows). Media faces
-// show state `media` (one web link or same-site path per slot: image or looping video) or a small painting. Owner: L4.
+// show state `media` (one web link or same-site path per slot: image or looping video), a work
+// kept as text (work.ts), or a small painting. Owner: L4.
 import * as THREE from 'three';
 import { kitArgs } from '@souls/generators';
 import { buildKit, kitState } from '../kit.mesh.ts';
@@ -13,6 +14,7 @@ import { CHECKERS_CELL, checkersBoard, checkersSquare, frameMediaKind, gameSquar
 import { posterMesh, posterAgeDays } from '../../../../../mars/viewer/app/engine-view/poster-sheet.ts';
 import { drawSlide, faceShows, slideOf, wordsOf, type Slide } from './slide.ts';
 import { pictureUrl } from './slide-pictures.ts';
+import { drawWork } from './work.ts';
 import type { Laid } from './laid.ts';
 import { laidGroup } from './laid.mesh.ts';
 
@@ -44,6 +46,14 @@ function textTexture(lines: string[], f: Face): THREE.Texture {
   g.fillStyle = f.ink ?? '#3a2a22'; g.textAlign = 'center'; g.textBaseline = 'middle';
   ls.forEach((l, i) => g.fillText(l, cw / 2, ch / 2 + (i - (ls.length - 1) / 2) * size * 1.1));
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; texCache.set(key, t); return t;
+}
+/** A work kept as text, with its title (work.ts): its own canvas, let go with the face it is on. */
+function workTexture(work: string, title: string, f: Face, face: THREE.BufferGeometry): THREE.Texture {
+  const c = document.createElement('canvas'), long = 768, k = long / Math.max(f.w, f.h); c.width = Math.round(f.w * k); c.height = Math.round(f.h * k);
+  drawWork(c.getContext('2d')!, work, title, c.width, c.height, { bg: f.bg ?? '#f4f2ec', ink: f.ink ?? '#3a2a22' });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  face.addEventListener('dispose', () => t.dispose());
+  return t;
 }
 /** #428: a notebook's page: a printed heading, ruled lines, and each signed line ("words — Name") handwritten on its own
  *  ruling (notebookLine, the place the hand wrote it), the writer's name after it in a second ink. */
@@ -370,14 +380,16 @@ registerMesh({
       const age = f.media && f.fadeDays && typeof st.day === 'number' ? posterAgeDays(st.day) : null, washed = age !== null && age >= f.fadeDays!;
       const found = f.media && !washed ? artOf(ctx.entity.id, st, f.slot) : null, src = found ? signMediaPath(found.url) : null;
       const art = found && src ? { ...found, url: src } : null;
+      // a work kept as text is drawn itself, whole; so is an address that names no picture. Never a stand-in for either
+      const work = f.media && f.slot === undefined && !washed && !art ? [st.text, st.media].find((w): w is string => typeof w === 'string' && !!w.trim()) : undefined;
       // a link the page cannot load (most often a web host without a CORS header, which WebGL needs) says so on the
       // face instead of staying black; hover still names the piece and its maker
       const broken = () => { const old = plane.material as THREE.MeshBasicMaterial; const t = textTexture(brokenLinkLines(art!.url), { ...f, bg: '#2f2a26', ink: '#e8dcc8' }); plane.material = faceMaterialFor(t, false); if (!isFaceMaterial(old)) old?.dispose?.(); plane.userData.art = { ...plane.userData.art, broken: true }; const uv = (plane.geometry as THREE.PlaneGeometry).attributes.uv as THREE.BufferAttribute; uv.setXY(0, 0, 1); uv.setXY(1, 1, 1); uv.setXY(2, 0, 0); uv.setXY(3, 1, 0); uv.needsUpdate = true; };
       if (art && art.kind === 'video') map = videoTexture(art.url, plane, broken);
       else if (art && loader && imageBroken(art.url)) { map = textTexture(brokenLinkLines(art.url), { ...f, bg: '#2f2a26', ink: '#e8dcc8' }); art.broken = true; }
       else if (art && loader) { const url = art.url; map = texCache.get(url) ?? loader.load(url, () => imageLoaded(url), undefined, () => { texCache.delete(url); imageFailed(url); }); map.colorSpace = THREE.SRGBColorSpace; texCache.set(url, map); whenImageFails(url, broken); }
-      else if (f.media && (f.slot !== undefined || f.fadeDays)) map = textTexture([''], f);
-      else if (f.media && text.length && typeof st.text === 'string' && st.text.trim()) map = textTexture(text.slice(0, 6), f);
+      else if (work) map = workTexture(work, typeof st.title === 'string' ? st.title : '', f, plane.geometry);
+      else if (f.media && (f.slot !== undefined || f.fadeDays || st.blank === true)) map = textTexture([''], f);
       else if (f.media) map = paintingTexture(ctx.def.name.length + (ctx.entity.seed ?? 0), f.bg ?? '#7fa7c9');
       else if (ctx.def.tags.includes('tictactoe')) map = tictactoeTexture(typeof st.text === 'string' ? st.text : '', f);
       else if (ctx.def.tags.includes('checkers')) map = checkersTexture(typeof st.text === 'string' ? st.text : '', f);
