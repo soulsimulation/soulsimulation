@@ -10,7 +10,7 @@
     const up = /^(tex|compressedTex|buffer|generateMipmap)/.test(k);
     proto[k] = function (...a) { const t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t, c = (cur[k] ??= [0, 0, 0, 0]); c[0]++; c[1] += d; if (d > c[3]) c[3] = d; if (up) c[2] += size(a); if (k === 'linkProgram') P.programs++; } };
   }
-  let prev = 0, cam = null, lastStand = '';
+  P.squares = []; P.waits = 0; let had = new Set(); let prev = 0, cam = null, lastStand = '';
   const cuts = P.cuts = [];
   const tick = (t) => {
     requestAnimationFrame(tick);
@@ -18,6 +18,7 @@
     const w = window.__soulsEntity, c = w?.camera?.position, S = w?.scene ?? w?.layer?.group?.parent;
     let moved = 0; if (c) { if (cam) moved = Math.hypot(c.x - cam[0], c.y - cam[1], c.z - cam[2]); cam = [c.x, c.y, c.z]; if (moved > 8) cuts.push([Math.round(now), cam.map((v) => Math.round(v)), Math.round(moved)]); }
     P.frames.push([Math.round(now), Math.round(dt * 10) / 10]);
+    const L = w?.layer, real = L?.sectors; if (real?.has) { for (const k of real.keys()) if (!had.has(k)) P.squares.push([Math.round(now), k, L.land?.rough?.(k) ? 1 : 0]); for (const k of had) if (!real.has(k)) P.squares.push([Math.round(now), k, -1]); had = new Set(real.keys()); if (L.groundMade?.size) P.waits++; }
     if (dt > 60) { const gl = Object.entries(cur).filter(([, v]) => v[1] > 2 || v[2] > 200000).sort((a, b) => b[1][1] - a[1][1]).slice(0, 12).map(([k, v]) => [k, v[0], Math.round(v[1] * 10) / 10, v[2], Math.round(v[3] * 10) / 10]); P.long.push({ t: Math.round(now), dt: Math.round(dt), gl, glMs: Math.round(Object.values(cur).reduce((n, v) => n + v[1], 0)), cam: cam?.map((v) => Math.round(v)), moved: Math.round(moved), calls: w?.renderer?.info?.render?.calls, geos: w?.renderer?.info?.memory?.geometries, texs: w?.renderer?.info?.memory?.textures, progs: w?.renderer?.info?.programs?.length }); }
     for (const [k, v] of Object.entries(cur)) { const g = (P.gl[k] ??= [0, 0, 0]); g[0] += v[0]; g[1] += v[1]; g[2] += v[2]; } cur = {};
     if (P.frames.length % 10 === 0 && w) { try { const root = S ?? w.layer?.root?.parent; let caps = 0, skinned = 0; root?.traverse?.((o) => { if (o.isMesh && o.geometry?.type === 'CapsuleGeometry' && o.visible) caps++; if (o.isSkinnedMesh && o.visible) skinned++; }); const s = `${caps}/${skinned}`; if (s !== lastStand) { lastStand = s; P.stand.push([Math.round(now), caps, skinned]); } } catch (e) { P.standError = String(e); } }
