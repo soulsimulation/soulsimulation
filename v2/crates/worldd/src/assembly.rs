@@ -700,6 +700,16 @@ pub(crate) struct PausedPass {
     pub walks: [Walk; 2],
 }
 
+/// #9142: a part held on its way for a body in its own way or in a carrier's ([`Assembly::held_up`]): where its crew's
+/// node is on the ground, and the walks of those who carry it.
+pub(crate) struct HeldUp {
+    pub part: Id,
+    pub ground: Id,
+    pub by: Id,
+    pub node: (Vec3, Quat),
+    pub walks: Vec<Walk>,
+}
+
 impl Walk {
     /// The same walk the other way, in `span` µs: the way back of a seating refused.
     pub fn back(&self, span: Micros) -> Walk {
@@ -6556,6 +6566,23 @@ impl Assembly {
         })
     }
 
+    /// #9142: crew `crew`'s part while its way back, or out of its place, is held for a body it would meet itself, or
+    /// that stands where one of its carriers steps: that body.
+    pub(crate) fn held_up(&self, crew: Id) -> Option<HeldUp> {
+        let (s, ..) = self.returning.get(&crew)?;
+        let (_, why) = s.refused_return.as_ref().filter(|_| s.paused.is_none())?;
+        let Some(Tested::Body(by)) = why.tested else {
+            return None;
+        };
+        Some(HeldUp {
+            part: s.part,
+            ground: s.ground,
+            by,
+            node: s.checked.1,
+            walks: s.paths().collect(),
+        })
+    }
+
     pub(crate) fn resume_return(&mut self, activity: Id) -> Vec<Walk> {
         self.returning
             .get_mut(&activity)
@@ -6573,18 +6600,24 @@ impl Assembly {
         for (s, end, _, start) in self.returning.values_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
-            if s.explicit || s.handed() {
-                let blocked = if s.paused.is_some() {
-                    Some(refusal("part.way-back-held", "a carrier cannot walk back beside the part. Clear the path or restore the footing").into())
-                } else {
-                    s.blocked.clone()
-                };
-                let since = s.refused_return.as_ref().map_or(now, |r| r.0);
-                if s.refused_return.is_none() {
-                    s.retry_rest = 0;
-                }
-                s.refused_return = blocked.map(|why| (since, why));
+            // #9142: why it is held is kept for every way back and way out, with who stands there: that one is sent
+            // clear ([`Assembly::held_up`]) and the crew is told.
+            let blocked = if s.paused.is_some() {
+                Some(Stated {
+                    refusal: refusal(
+                        "part.way-back-held",
+                        "a carrier cannot walk back beside the part. Clear the path or restore the footing",
+                    ),
+                    tested: s.paused_by.map(Tested::Body),
+                })
+            } else {
+                s.blocked.clone()
+            };
+            let since = s.refused_return.as_ref().map_or(now, |r| r.0);
+            if s.refused_return.is_none() {
+                s.retry_rest = 0;
             }
+            s.refused_return = blocked.map(|why| (since, why));
             let delay = if let Some((last, _)) = &mut s.paused {
                 std::mem::replace(last, now)
             } else if s.blocked.take().is_some() {
@@ -10235,7 +10268,7 @@ mod tests {
     }
 
     #[test]
-    fn i9397_only_consecutive_refusals_hold_an_explicit_return() {
+    fn i9397_only_consecutive_refusals_count_on_a_way_back() {
         for explicit in [false, true] {
             let mut w = PutWorld::new();
             w.put(1_960_000, [980_000, 980_000]).unwrap();
@@ -10254,11 +10287,9 @@ mod tests {
                 asm.keep_returns(at);
                 asm.returning[&key].0.refused_return.as_ref().map(|r| r.0)
             };
-            assert_eq!(stop(asm, pause, "first"), explicit.then_some(pause));
-            assert_eq!(
-                stop(asm, resumed - 50_000, "second"),
-                explicit.then_some(pause)
-            );
+            // #9142: so on every way back, not only one its crew asked for: who is in the way is sent clear and told.
+            assert_eq!(stop(asm, pause, "first"), Some(pause));
+            assert_eq!(stop(asm, resumed - 50_000, "second"), Some(pause));
             let due = deadline + STALLED_CLEARABLE;
             assert_eq!(asm.returning[&key].1, due);
             // Clear at the exact boundary. No timeout or extra shift on a clear step.
@@ -10270,7 +10301,7 @@ mod tests {
             assert_ne!(s.checked.1, p);
             s.checked = (resumed, p);
             let next = resumed + 50_000;
-            assert_eq!(stop(asm, next, "again"), explicit.then_some(next));
+            assert_eq!(stop(asm, next, "again"), Some(next));
             assert_eq!(asm.returning[&key].1, due + 50_000);
             assert_eq!(asm.tracks(next)[0].node, p);
         }
@@ -10699,6 +10730,12 @@ mod tests {
             assert!(!c.carried(front) && !c.carried(back));
             assert_eq!(held_by(&world.asm), Some(visitor));
         }
+        // #9142: it is stated too, with who stands there, so that the crew and that one can be told.
+        let stated = world.asm.returning[&crew].0.refused_return.as_ref();
+        assert_eq!(
+            stated.map(|(since, why)| (*since, why.tested)),
+            Some((t0 + 50_000, Some(Tested::Body(visitor))))
+        );
         // A retired carrier cannot keep extending a paused return. Retain
         // the other path and let normal return/leave recovery finish it.
         let paused = world.asm.returning[&world.crew].clone();
