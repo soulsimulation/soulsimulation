@@ -78,7 +78,7 @@ test('LiveWorld sends the shot clock to lighting/atmosphere and the real clock t
   // 3.2: a visitor's time-of-day preview (visitor-hour.ts, view only) stands in for the shot hour when no shot hour is set
   // P7d: before its first take, an adopted early renderer's clock (the page's HTML clock, early-render.ts) stands in
   // #1649 part 3: the world clock passes through the sky easer (a 20+ minute jump eases; shots, scrubbing and reduced motion cut)
-  assert.match(source, /clock:shotClockAt\(skyEase\(shown\.current\?\.datetime\?\?adopted\?\.clock\?\?null,\{cut:skyCut\|\|cutClock\(\)\}\),shotHour\?\?visitorPreviewHour\(\)\)/);
+  assert.match(source, /clock:shotClockAt\(skyEase\(stagedClock\(shown\.current\?\.datetime\?\?adopted\?\.clock\?\?null\),\{cut:skyCut\|\|cutClock\(\)\}\),shotHour\?\?visitorPreviewHour\(\)\)/);
   assert.match(source, /cutClock=\(\)=>!!past\.current\|\|shotMode\|\|/);
   // #10225: the past keeps its sky, with the weather of then, for the sky and the lightning alike
   assert.match(source, /eden:skyDrawn\(\{god:!!godSky,expansion:!!expansion,past:!!past\.current,scene:sceneKey\}\)/);
