@@ -4018,7 +4018,8 @@ impl Bodies {
                         };
                         match goal {
                             Ok(g) => {
-                                let walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
+                                let walk =
+                                    Box::new(Route::sent(self.pace(body, None), self.runner.tick));
                                 if n < WALK_AGAIN && self.runner.send(body, walk, g, id).is_ok() {
                                     self.walked_again.insert(id, n + 1);
                                     match is {

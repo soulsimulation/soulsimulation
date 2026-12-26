@@ -202,7 +202,8 @@ fn a_crew_carries_its_load_past_a_wall_in_a_fast_world_at_the_engines_own_pace()
     let got = p.w.one(rx);
     assert_eq!(got.kind, 1, "offered: {got:?}");
     let crew = p.w.created(&got.entries, "mars:carry_activity@");
-    let rx = p.w.soul(p.souls[1], "activity:accept", Some(crew), BTreeMap::new());
+    let rx =
+        p.w.soul(p.souls[1], "activity:accept", Some(crew), BTreeMap::new());
     p.done(rx, "accepted");
     let which = BTreeMap::from([(1, frame.to_value())]);
     let rx = p.w.soul(p.souls[0], "part:take", Some(crew), which);
@@ -213,7 +214,11 @@ fn a_crew_carries_its_load_past_a_wall_in_a_fast_world_at_the_engines_own_pace()
         let t = r.tree();
         let (bay, g) = (t.handle(bay).unwrap(), t.handle(g).unwrap());
         let points = sim::ground::scene::slot_points(t, bay, g).unwrap();
-        points.into_iter().find(|s| s.0 == slots["upright_a"]).unwrap().1
+        points
+            .into_iter()
+            .find(|s| s.0 == slots["upright_a"])
+            .unwrap()
+            .1
     };
     let loaded = p.w.tick;
     let clear = Vec3::new(at.x, 0, at.z - 2_000_000);
@@ -233,7 +238,8 @@ fn a_crew_carries_its_load_past_a_wall_in_a_fast_world_at_the_engines_own_pace()
     let rx = p.w.soul(p.souls[0], "part:put", Some(crew), place);
     p.done(rx, "seated");
     // Their load down, they walk at the world's pace again.
-    let rx = p.w.soul(p.souls[0], "activity:leave", Some(crew), BTreeMap::new());
+    let rx =
+        p.w.soul(p.souls[0], "activity:leave", Some(crew), BTreeMap::new());
     println!("left: {:?}", p.w.one(rx));
     let from = p.w.tick;
     p.walked(0, 65_000_000, -36_000_000);
@@ -251,7 +257,8 @@ fn a_follower_catches_a_walker_up_in_a_fast_world() {
     p.walked(1, 36_000_000, -20_000_000);
     p.walked(0, 28_000_000, -20_000_000);
     let leader = p.w.body_of(p.souls[0]);
-    let _order = p.w.soul(p.souls[1], "souls:follow", Some(leader), BTreeMap::new());
+    let _order =
+        p.w.soul(p.souls[1], "souls:follow", Some(leader), BTreeMap::new());
     let from = p.w.tick;
     p.walked(0, 28_000_000 - FAR, -20_000_000);
     let (led, followed) = (p.way(0, from), p.way(1, from));

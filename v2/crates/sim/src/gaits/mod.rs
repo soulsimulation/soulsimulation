@@ -153,7 +153,11 @@ impl Paces {
         if p.run < p.jog {
             return refuse(
                 "paces.run-slow",
-                format!("a run is no slower than a jog ({}), not {}", m(p.jog), m(p.run)),
+                format!(
+                    "a run is no slower than a jog ({}), not {}",
+                    m(p.jog),
+                    m(p.run)
+                ),
             );
         }
         Ok(p)
@@ -220,9 +224,16 @@ mod tests {
         }
         let fast = Paces::from_mm([2800, 3200, 4000]).expect("twice as fast");
         let speed = |g: &Gait| fast.speed(Some(g.name));
-        assert_eq!([&WALK, &JOG, &RUN].map(speed), [2_800_000, 3_200_000, 4_000_000]);
+        assert_eq!(
+            [&WALK, &JOG, &RUN].map(speed),
+            [2_800_000, 3_200_000, 4_000_000]
+        );
         assert_eq!([&WADE, &SWIM].map(speed), [WADE.speed, SWIM.speed]);
         assert_eq!(fast.speed(None), 2_800_000);
-        assert_eq!(fast.speed(Some("stroll")), 2_800_000, "a word of no gait walks");
+        assert_eq!(
+            fast.speed(Some("stroll")),
+            2_800_000,
+            "a word of no gait walks"
+        );
     }
 }

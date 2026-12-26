@@ -9072,10 +9072,7 @@ impl Acts {
                     intent,
                     steps,
                     effects,
-                    Limits {
-                        on_spot,
-                        ..limits
-                    },
+                    Limits { on_spot, ..limits },
                     now,
                 )
             });
@@ -10041,7 +10038,10 @@ mod gateway_walk_tests {
         let own = crate::bodies::WALK;
         for (walk, run) in [(own / 2, own), (own * 2, own * 2), (own, 4_000_000)] {
             let slowest = travel_time(140_000, walk.min(own));
-            assert!(walk_span(140_000, 0, run, walk) > slowest, "a walk of {walk}");
+            assert!(
+                walk_span(140_000, 0, run, walk) > slowest,
+                "a walk of {walk}"
+            );
         }
     }
 }

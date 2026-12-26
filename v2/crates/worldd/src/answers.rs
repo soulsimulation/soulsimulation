@@ -12603,9 +12603,7 @@ impl Clock {
                 std::iter::once(&a.ask)
                     .chain(&a.fallbacks)
                     .filter_map(|k| match k {
-                        replica::move_check::Ask::Walk { gait, .. } => {
-                            Some(b.pace(a.body, *gait))
-                        }
+                        replica::move_check::Ask::Walk { gait, .. } => Some(b.pace(a.body, *gait)),
                         _ => None,
                     })
                     .min()

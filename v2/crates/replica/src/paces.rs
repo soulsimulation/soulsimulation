@@ -44,7 +44,10 @@ mod tests {
     #[test]
     fn a_worlds_paces_read_back_as_written() {
         let of = |v| read(&BTreeMap::from([(F_PACES, v)]));
-        assert_eq!(of(value([2800, 3200, 4000], 7)), Ok(Some([2800, 3200, 4000])));
+        assert_eq!(
+            of(value([2800, 3200, 4000], 7)),
+            Ok(Some([2800, 3200, 4000]))
+        );
         assert_eq!(read(&BTreeMap::new()), Ok(None));
         let two = Value::Array(vec![Value::Uint(1400), Value::Uint(2500)]);
         for bad in [Value::Uint(3), Value::Map(BTreeMap::from([(1, two)]))] {

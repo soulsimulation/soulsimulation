@@ -105,7 +105,11 @@ fn set(args: &[String]) -> R<String> {
     meta.push((KEY.into(), Json::Arr(three.to_vec())));
     let text = format!("{}\n", Json::Obj(meta).to_json());
     crate::view_out::write_whole(&path, text.as_bytes()).map_err(why)?;
-    let cleared = if clear { "the engine's own again: " } else { "" };
+    let cleared = if clear {
+        "the engine's own again: "
+    } else {
+        ""
+    };
     let said = said(&paces);
     Ok(format!("paces: {cleared}{said}, from the next start"))
 }
