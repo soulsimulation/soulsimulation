@@ -14177,8 +14177,12 @@ impl Clock {
             e.kept_retain(|soul| away.since(soul));
         }
         // Due now, and those holding a part alone whose crew changed since (still away since then).
+        let due = format!("{:?}", self.away);
         let mut gone = self.away.gone(now);
         gone.extend(e.kept_changed());
+        if !gone.is_empty() || told {
+            l8why(&format!("{now} told {told} gone {gone:?} due {due}"));
+        }
         if gone.is_empty() {
             return;
         }
@@ -14195,13 +14199,16 @@ impl Clock {
                 .life
                 .as_ref()
                 .map_or(Some(soul), |l| l.life.body_of(soul));
+            l8why(&format!("{now} soul {soul:?} body {body:?} held {:?} idle {:?}", body.map(|x| b.slots.held_by(x)), body.map(|x| e.wheel_idle(&b.slots, x))));
             // #10926: one who drives what goes from stop to stop keeps their place until that stands at a stop, and is then
             // stood up beside it, so that another can drive. Asked again until they are off.
             if let Some(body) = body
                 && let Some(idle) = e.wheel_idle(&b.slots, body)
             {
                 if idle {
-                    started.extend(b.stand_away(self.replica.tree(), body));
+                    let r = b.stand_away(self.replica.tree(), body);
+                    l8why(&format!("{now} started {r:?}"));
+                    started.extend(r);
                 }
                 self.away.again(soul, now);
             }
@@ -23674,3 +23681,11 @@ mod setdown_restart_tests;
 #[cfg(test)]
 #[path = "../tests/pending_lift_callback/mod.rs"]
 mod pending_lift_callback_tests;
+
+fn l8why(words: &str) {
+    use std::io::Write as _;
+    let _ = std::fs::create_dir_all("/tmp/late");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/late/why.txt") {
+        let _ = writeln!(f, "{} {words}", std::process::id());
+    }
+}
