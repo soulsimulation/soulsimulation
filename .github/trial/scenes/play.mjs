@@ -354,7 +354,7 @@ async function float() {
   const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
   await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id), marks = [], mark = (what) => { marks.push([what, Date.now()]); };
   let ground = null; const dry = null, free = null;
-  await sol.cli('act', 'walk:-120,26', '--wait'); await place(); await start(); const a = await open({ eye: [-126.4, 0.2, 21], at: [-130, -1.6, 23.5] }), own = node(NAME).origin ?? '';
+  await sol.cli('act', 'walk:-125.5,24.3', '--wait'); await place(); await start(); const a = await open({ eye: [-126.4, 0.2, 21], at: [-130, -1.6, 23.5] }), own = node(NAME).origin ?? '';
   await a.p.evaluate(({ own, made, dry, free }) => {
     const s = window.__soulsEntity, V = s.camera.position.constructor, ents = [...s.layer.model.entities.values()], id = ents.find((x) => x.id === own || x.id === made).id; let root = s.layer.group; while (root.parent) root = root.parent;
     const local = new Map(), points = (o) => { if (local.has(o)) return local.get(o); const out = [], inv = o.matrixWorld.clone().invert(); o.updateWorldMatrix(true, true); inv.copy(o.matrixWorld).invert(); o.traverse((m) => { const g = m.isMesh && m.name !== 'hull-lid' && m.geometry.getAttribute('position'); if (g) for (let i = 0; i < g.count; i++) out.push(new V().fromBufferAttribute(g, i).applyMatrix4(m.matrixWorld).applyMatrix4(inv)); }); const low = Math.min(...out.map((v) => v.y)), keep = out.filter((v) => v.y < low + 0.05); local.set(o, keep); return keep; };
