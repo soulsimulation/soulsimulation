@@ -158,6 +158,8 @@ floating-point numbers. The command tries it for every day of a year and says wh
 - A copy leaves the rule off: a fork, `run.sh --copy <file>` and `god import` alike. It has the engine's own weather, says
   which rule stayed behind, and has it again once you give it the rule's file with the command above. So a program somebody
   else wrote never starts by itself in your world.
+- A world's whole folder is another matter: copied by hand or unpacked from an archive, it brings its `world.json` along,
+  and with it the wish for the rule. Run `worldd addon --dir <the folder> --clear` first if you do not want that program.
 - Only a server started with `worldd serve --addons`, as `run.sh` starts one, runs rules. The worlds on soul.game never do.
 
 ## Try an engine change
