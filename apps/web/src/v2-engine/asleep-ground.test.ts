@@ -77,10 +77,12 @@ test('nine who stopped to talk an arm\'s reach apart all sit, each facing as it 
   assert.deepEqual(nine.map((_, k) => last(b, k)), nine.map(() => 'sleep'));
   // a wall before its feet: it turns as it sits down, and stands up as it stood
   const wall = { ...base, id: 'l.0', kind: 'eden:wall@1', parent: 'g.0', line: [[600, -5000], [600, 5000]] };
-  const by = page([wall, soul(1, 0, 0)], [...Array(6).fill({}), { happened: [{ node: 'b.1', at: T0 + 3 * S, name: 'souls:asleep' }] }, ...Array(7).fill({}), { happened: [{ node: 'b.1', at: T0 + 7 * S, name: 'souls:awake' }] }]);
+  const night = (turned: object = {}) => page([wall, soul(1, 0, 0)], [...Array(6).fill({}), { happened: [{ node: 'b.1', at: T0 + 3 * S, name: 'souls:asleep' }] }, ...Array(7).fill({}), { happened: [{ node: 'b.1', at: T0 + 7 * S, name: 'souls:awake' }], ...turned }]), by = night();
   const drawn = yaws(by, 1), at = (sec: number) => drawn[Math.min(drawn.length - 1, Math.round(sec * drawn.length / 12))];
   assert.equal(last(by, 1), 'idle'); assert.ok(Math.abs(at(1) - at(11)) < .01, 'as it stood'); assert.ok(Math.abs(at(5) - at(1)) > 1.5, `turned by ${at(5) - at(1)}`);
   assert.ok(Math.max(...drawn.slice(1).map((y, k) => Math.abs(y - drawn[k]))) < .5, 'it turns, it does not jump');
+  // the world has turned it as it woke: that way it faces, and not as it once stood
+  assert.ok(Math.abs(yaws(night({ nodes: [{ ...soul(1, 0, 0), rot: rot(Math.PI / 2), at: T0 + 7 * S }] }), 1).at(-1)! - Math.PI / 2) < .01, 'as the world has it since');
 });
 
 test('who came since keeps nobody standing on a page opened later', () => {

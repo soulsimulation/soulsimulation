@@ -55,10 +55,10 @@ export function sleepsOf(words: readonly WindDown[] | undefined): { from: number
 
 /** How long it is drawn getting up as it wakes, µs: GroundSit_Exit's own time (clip-library.ts). Whoever slept less has not sat down. */
 const UP_US = 1_700_000, DOWN_US = 1_200_000;
-/** How it turns for its sleeps: to where there is room as it sits down, and back again as it stands up (takes.ts `Turn`). */
-export function turnsFor(rests: readonly Rest[], heading: (r: Rest) => number): { at: number; from: number; to: number }[] {
-  return rests.flatMap((r) => { const h = heading(r), f = r.faces; if (!r.sits || f === undefined || f === h) return [];
-    const up = r.to - r.from >= DOWN_US ? r.to + UP_US - 600_000 : r.to; return [{ at: r.from, from: h, to: f }, ...(r.to < Infinity ? [{ at: up, from: f, to: h }] : [])]; });
+/** How it turns for its sleeps: to where there is room as it sits down, and as it stands up back to how the world has it then (takes.ts `Turn`). `heading`: how the world has it at a time. */
+export function turnsFor(rests: readonly Rest[], heading: (t: number) => number): { at: number; from: number; to: number }[] {
+  return rests.flatMap((r) => { const h = heading(r.from), f = r.faces; if (!r.sits || f === undefined || f === h) return [];
+    const up = r.to - r.from >= DOWN_US ? r.to + UP_US - 600_000 : r.to; return [{ at: r.from, from: h, to: f }, ...(r.to < Infinity ? [{ at: up, from: f, to: heading(up) }] : [])]; });
 }
 /** What a sleeper does at world time `t`: it sleeps in the same moments in which its label says so, then it gets up; null: neither. */
 export function restAt(rests: readonly Rest[] | undefined, t: number): 'sleep' | 'get-up' | null {

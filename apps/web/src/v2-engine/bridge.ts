@@ -1073,7 +1073,7 @@ export class V2Bridge {
     const asleep = bodies.flatMap((b) => sleepsOf(this.wound.get(b.node)).map((s) => ({ b, s, key: `${b.node} ${s.from}` }))).sort((a, c) => a.s.from - c.s.from || (a.b.node < c.b.node ? -1 : 1));
     const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => { for (let k = b.samples.length - 1; k >= 0; k--) if (b.samples[k].at <= t) return b.samples[k]; return undefined; };
     for (const k of this.rests.keys()) if (!keep.has(k)) this.rests.delete(k);
-    const faced = (b: Body, t: number) => motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).heading, stood = new Map<Rest, number>();
+    const faced = (b: Body, t: number) => motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).heading;
     // one pass over the world, and only when somebody new has fallen asleep; a frame many things stand in is worked out once
     const frames = new Map<string | null, Mat | null>(), frame = (id: string | null) => { let f = frames.get(id); if (f === undefined) frames.set(id, f = this.world(id)); return f; };
     let things: ReturnType<typeof thingsOf> | null = null;
@@ -1092,9 +1092,9 @@ export class V2Bridge {
           const faces = facesFor(p, faced(b, s.from), around); if (faces !== null) rest = { ...rest, sits: true, faces };
         }
       }
-      rest = { ...rest, to: s.to }; this.rests.set(key, rest); stood.set(rest, faced(b, s.from)); b.rests = [...b.rests ?? [], rest];
+      rest = { ...rest, to: s.to }; this.rests.set(key, rest); b.rests = [...b.rests ?? [], rest];
     }
-    for (const b of bodies) { const own = b.rests ? turnsFor(b.rests, (r) => stood.get(r)!) : []; if (own.length) b.turns = [...b.turns ?? [], ...own].sort((x, y) => x.at - y.at); }
+    for (const b of bodies) { const own = b.rests ? turnsFor(b.rests, (t) => faced(b, t)) : []; if (own.length) b.turns = [...b.turns ?? [], ...own].sort((x, y) => x.at - y.at); }
   }
 
   /** #9657: the page calls this every 200 ms: while the world stands by its own word, its next chunk is made before the
