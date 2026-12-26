@@ -9,7 +9,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const part = process.argv[2], N = Number(process.env.BB1_SOULS ?? 8), STAY = Number(process.env.BB1_MINUTES ?? 30), T0 = Date.now();
+const part = process.argv[2], N = Number(process.env.BB1_SOULS ?? 8), STAY = Number(process.env.BB1_MINUTES ?? 30), T0 = Date.now(), MADE = resolve(process.env.BB1_MADE ?? '.local/bb1-out');
 const out = resolve(process.env.LOOKS_OUT ?? '.local/bb1-look'), scratch = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'bb1-')); mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), say = (...a) => console.log(((Date.now() - T0) / 1000).toFixed(1).padStart(7), ...a), plain = (s) => String(s).replace(/https?:\/\/[^/\s]+/g, '').slice(0, 300);
 const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -72,7 +72,7 @@ const go = (p, eye, at, far = 0) => p.evaluate(([eye, at, far]) => { const s = w
 
 // ------------------------------------------------------------ the world and its Souls
 async function start() {
-  const dir = '.local/bb1-out'; sampler = setInterval(() => { try { memory(); } catch { /* between two programs */ } }, 200); const t = Date.now();
+  const dir = MADE; sampler = setInterval(() => { try { memory(); } catch { /* between two programs */ } }, 200); const t = Date.now();
   world = await startOldPage({ template: 'worlds/templates/mars-bombay-beach.json', facts: resolve(dir, 'facts.json'), dir: join(scratch, 'w'), pkg: process.env.V2_REPLICA_PKG, bin, timeoutMs: 580_000, log: (l) => say('world:', plain(l).slice(0, 160)) });
   facts.worldReadyS = Math.round((Date.now() - t) / 1000); await sleep(500); step('the world runs under its limit', facts.memory.starts?.limit === 2048, { readyS: facts.worldReadyS, memory: facts.memory.starts });
 }
@@ -111,7 +111,7 @@ async function stay() {
     for (const n of ['Bo', 'Ada']) await act(n, 'act', 'rise', '--wait'); await act('Ada', 'say', 'So this is Bombay Beach.'); await sleep(20_000);
     const c = await act('Ada', 'act', `ride:${car}`, '--wait'), d = await act('Bo', 'act', `board:${car}`, '--wait'); step('two get in again in the town', c.ok === true && d.ok === true, { answers: [did(c), did(d)] });
     const camp = (await seats.Ada.cli('find', 'camp')).found ?? []; facts.camp = camp.slice(0, 8).map((f) => `${f.kind} ${f.name}`);
-    const made = JSON.parse(readFileSync('.local/bb1-out/made.json', 'utf8')).add[0].p; let h = { ok: false }, by = null;
+    const made = JSON.parse(readFileSync(join(MADE, 'made.json'), 'utf8')).add[0].p; let h = { ok: false }, by = null;
     for (by of ['the camp', 'bus-stop-camp', made.join(',')]) { h = await drive('Ada', by); if (h.ok || h.seconds > 60) break; }
     step('drives back to the camp', h.ok, { by, ...h, at: await where('Ada'), findCamp: facts.camp });
   })().catch((e) => step('the drive', false, { why: plain(e.stack ?? e) }));
