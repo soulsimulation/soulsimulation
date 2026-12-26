@@ -700,7 +700,9 @@ pub fn fits(entry: &Json, all: &[Arc<Defined>]) -> Result<(), (&'static str, Str
         let there = all.iter().find(|d| d.full == full);
         let whole = format!("{full}/{name}");
         if there.is_some_and(|d| d.moves.iter().any(|m| m.name.as_str() == whole)) {
-            let moves = there.and_then(|d| d.entry.get(SECTION));
+            // (its own are written with its full name by now, so it is another kind's when it is another record's)
+            let others = there.filter(|d| d.entry != *entry);
+            let moves = others.and_then(|d| d.entry.get(SECTION));
             if moves.and_then(|t| t.get(&name)).is_some_and(to_point) {
                 return Err((
                     "kind.invalid",
@@ -929,6 +931,38 @@ mod tests {
         let both = e.to_json().replace("[null,[", "[[60,20,-600],[");
         let all = moves(&parse(&both).unwrap(), "mine:board@12ab");
         assert_eq!(all[0].claims, [Want::All(Class::Manipulator)]);
+    }
+
+    /// A record of a thing with a point, whose act is the step `mv`.
+    fn pointed(kind: &str, moves: &str, mv: &str) -> Vec<u8> {
+        format!(
+            r#"{{"format":"souls-entry/1","kind":"{kind}","owner":"thing",
+            "points":{{"rim":{{"role":"contact","at_mm":[0,900,0]}}}},
+            "geometry":{{"bounds_mm":[300,900,300]}},{moves}
+            "forms":{{"greet":{{"who":"anyone","starts":"act","steps":[{{"step":"move",{mv}}}]}}}},
+            "motion":{{"how":"fixed"}},"loose":{{"ever":true}}}}"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_movement_to_a_point_is_for_the_things_of_its_own_kind() {
+        let ring = r#""moves":{"ring":{"claims":["manipulator"],"blocks":["manipulator"],"cancels_on":["claim_taken"],
+            "effector":"hand","reach_mm":700,"phases":{"start_up_us":800000,"slide_us":500000,"recovery_us":700000},
+            "draw":{"keys":[{"at_permille":0,"hands":[null,[60,20,-600]]},{"at_permille":400,"hands":[null,"point"]},
+            {"at_permille":650,"hands":[null,"point"]},{"at_permille":1000,"hands":[null,[60,20,-600]]}]}}},"#;
+        let new = |sent: Vec<u8>| {
+            let read = super::super::defined::read_new(&sent, &|_| false);
+            Arc::new(read.unwrap())
+        };
+        let bell = new(pointed("mine:bell", ring, r#""move":"ring","at":"rim""#));
+        let named = format!(r#""move":"{}/ring""#, bell.full);
+        assert_eq!(references(&bell.entry)[0].2, "ring", "in full by now");
+        assert_eq!(fits(&bell.entry, std::slice::from_ref(&bell)), Ok(()));
+        let gong = new(pointed("mine:gong", "", &named));
+        let (name, why) = fits(&gong.entry, &[bell, gong.clone()]).unwrap_err();
+        assert_eq!(name, "kind.invalid");
+        assert!(why.contains("a point of that kind's own thing"), "{why}");
     }
 
     #[test]
