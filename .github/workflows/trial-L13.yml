@@ -1,0 +1,76 @@
+# Trial, never merged: an offer told to who is asked, by the real client on a served world (#10932).
+name: trial-L13-offer-3
+on: { push: { branches: [trial/L13-offer-3] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-offer-3, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  offer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: add1ff0a15128e07c69c9d2070cf864f98486eb7, path: .local/soul-client }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: npm install -g --silent pnpm@10 && pnpm install --frozen-lockfile && cd .local/soul-client && npm install --ignore-scripts --no-audit --no-fund --silent && node tools/kit.mjs fetch && ls kit
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - run: timeout 840 pnpm assets:pull --quiet --set runtime
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update && cd v2 && rustup target add wasm32-unknown-unknown
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-deps-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}-${{ hashFiles('v2/Cargo.toml') }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}
+          restore-keys: v2-cargo-deps-${{ runner.os }}-
+      - name: Build the engine's programs
+        working-directory: v2
+        run: |
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --locked -p assets --bin assets-check
+          cargo build --locked -p directoryd --bin register-world
+          v=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$v" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          mkdir -p ../.local/web && echo '<!doctype html>' > ../.local/web/index.html
+          { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "V2_WEB=${PWD%/v2}/.local/web"; echo "SOUL=${PWD%/v2}/.local/soul-client"; } >> "$GITHUB_ENV"
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The offers
+        timeout-minutes: 10
+        run: node tools/playtest/arena/new-engine/L13-offer.mjs
+      - if: failure()
+        run: tail -n 40 .local/offer/w/run.log .local/offer/w/logs/*.log 2>/dev/null | cut -c1-400 || true; find .local/offer/seats -path '*other-client*' -prune -o -type f \( -name '*.log' -o -name '*.err' \) -print -exec tail -n 15 {} \; | cut -c1-500 | head -120 || true
+  engine:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: fmt, run: 'cd v2 && cargo fmt --all -- --check' }
+          - { what: clippy, run: 'cd v2 && cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings' }
+          - { what: sim, run: 'cd v2 && cargo test --locked -p sim --lib activity:: && cargo test --locked -p worldd --test offers_view --test together --test own_moves' }
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: ${{ matrix.run }}
