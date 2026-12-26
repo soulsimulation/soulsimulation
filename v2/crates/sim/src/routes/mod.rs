@@ -235,13 +235,39 @@ struct Corners {
 }
 
 impl PieceRec {
-    fn new(at: PatchAt, body: PieceBody) -> PieceRec {
+    fn new(at: PatchAt, body: Arc<PieceBody>) -> PieceRec {
         PieceRec {
             at,
             portals: Arc::default(),
             dist: None,
-            body: Arc::new(body),
+            body,
         }
+    }
+}
+
+impl PieceBody {
+    fn of(frame: u32, piece: Piece, water: Option<u32>) -> Arc<PieceBody> {
+        Arc::new(PieceBody {
+            frame,
+            bounds: bounds_of(&piece),
+            piece,
+            water,
+            adj: OnceLock::new(),
+            corners: OnceLock::new(),
+        })
+    }
+}
+
+/// A square of the open ground's pieces, made ready off the clock for [`Map::replace_squares`] (#10130): its dry ones,
+/// then its wet ones, each in their cut's order.
+#[derive(Clone)]
+pub struct Ready(Vec<Arc<PieceBody>>);
+
+impl Ready {
+    pub fn of(dry: Vec<Piece>, wet: Wet) -> Ready {
+        let dry = dry.into_iter().map(|p| PieceBody::of(0, p, None));
+        let wet = wet.into_iter().map(|(w, p)| PieceBody::of(0, p, Some(w)));
+        Ready(dry.chain(wet).collect())
     }
 }
 
@@ -1178,7 +1204,7 @@ impl Map {
         &mut self,
         ground: Id,
         version: u64,
-        squares: Vec<((i32, i32), Vec<Piece>, Wet)>,
+        squares: Vec<((i32, i32), Ready)>,
         link_of: &dyn Fn(Id) -> Option<Link>,
     ) -> Result<(), String> {
         self.hands_parts = std::sync::OnceLock::new();
@@ -1189,7 +1215,7 @@ impl Map {
         let dry_of = |m: &Map, sq: (i32, i32)| m.dry_of(ground, sq);
         let mut lines: BTreeMap<(bool, i64), Vec<Stretch>> = BTreeMap::new();
         let mut fresh = Vec::new();
-        for (sq, pieces, wet) in squares {
+        for (sq, Ready(pieces)) in squares {
             let old = self
                 .by_patch
                 .get(&(ground, Some(sq)))
@@ -1210,28 +1236,30 @@ impl Map {
                     self.drop_portal(p);
                 }
             }
-            if let Some(v) = self.by_patch.get_mut(&(ground, Some(sq))) {
-                v.retain(|q| !old.contains(q));
-            }
             let first = self.pieces.len() as u32;
-            for (k, pc) in pieces.iter().enumerate() {
-                stretches(pc, sq, first + k as u32, &mut lines);
-                fresh.push((sq, first + k as u32));
+            let numbers = first..first + pieces.len() as u32;
+            for (q, body) in numbers.clone().zip(&pieces) {
+                if body.water.is_none() {
+                    stretches(&body.piece, sq, q, &mut lines);
+                }
+                fresh.push((sq, q));
             }
             let at = PatchAt {
                 node: ground,
                 square: Some(sq),
                 version,
             };
-            self.add_patch(at, 0, pieces);
-            let first = self.pieces.len() as u32;
-            fresh.extend((first..first + wet.len() as u32).map(|q| (sq, q)));
-            self.add_wet(at, wet);
+            let list = self.by_patch.entry((ground, Some(sq))).or_default();
+            list.clear();
+            list.extend(numbers);
+            let pieces = pieces.into_iter().map(|body| PieceRec::new(at, body));
+            self.pieces.extend(pieces);
         }
-        // The pieces of the squares beside them, kept.
+        // The pieces of the squares beside them, kept: each once, also one between two of them.
+        let mut beside = BTreeSet::new();
         for &(i, j) in &set {
             for n in [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)] {
-                if set.contains(&n) {
+                if set.contains(&n) || !beside.insert(n) {
                     continue;
                 }
                 for q in dry_of(self, n) {
@@ -1252,14 +1280,23 @@ impl Map {
         // The new pieces' shores and wet portals: across the edges each shares with a piece of its square or the four
         // beside, where one of the two is wet, each pair once, joined as a whole build joins them (`Map::join_wet`).
         let new: BTreeSet<u32> = fresh.iter().map(|&(_, q)| q).collect();
-        for &(sq, x) in &fresh {
-            for (di, dj) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let near = self
-                    .by_patch
-                    .get(&(ground, Some((sq.0 + di, sq.1 + dj))))
-                    .cloned()
-                    .unwrap_or_default();
-                for y in near {
+        for of in fresh.chunk_by(|a, b| a.0 == b.0) {
+            // Most squares have no water in them or beside them, and nothing to join (#10130).
+            let sq = of[0].0;
+            let near: Vec<u32> = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .filter_map(|(di, dj)| self.by_patch.get(&(ground, Some((sq.0 + di, sq.1 + dj)))))
+                .flatten()
+                .copied()
+                .collect();
+            if near
+                .iter()
+                .all(|&q| self.pieces[q as usize].water.is_none())
+            {
+                continue;
+            }
+            for &(_, x) in of {
+                for &y in &near {
                     if y == x || (new.contains(&y) && y < x) {
                         continue;
                     }
@@ -1399,17 +1436,8 @@ impl Map {
         let list = self.by_patch.entry((at.node, at.square)).or_default();
         for pc in pieces {
             list.push(self.pieces.len() as u32);
-            self.pieces.push(PieceRec::new(
-                at,
-                PieceBody {
-                    frame,
-                    bounds: bounds_of(&pc),
-                    piece: pc,
-                    water: None,
-                    adj: OnceLock::new(),
-                    corners: OnceLock::new(),
-                },
-            ));
+            self.pieces
+                .push(PieceRec::new(at, PieceBody::of(frame, pc, None)));
         }
     }
 
@@ -1452,17 +1480,8 @@ impl Map {
         let list = self.by_patch.entry((at.node, at.square)).or_default();
         for (w, pc) in wet {
             list.push(self.pieces.len() as u32);
-            self.pieces.push(PieceRec::new(
-                at,
-                PieceBody {
-                    frame: 0,
-                    bounds: bounds_of(&pc),
-                    piece: pc,
-                    water: Some(w),
-                    adj: OnceLock::new(),
-                    corners: OnceLock::new(),
-                },
-            ));
+            self.pieces
+                .push(PieceRec::new(at, PieceBody::of(0, pc, Some(w))));
         }
     }
 
@@ -2356,14 +2375,7 @@ impl Map {
     #[doc(hidden)]
     pub fn reshape_for_test(&mut self, q: u32, piece: Piece) {
         let old = &mut self.pieces[q as usize];
-        old.body = Arc::new(PieceBody {
-            frame: old.frame,
-            bounds: bounds_of(&piece),
-            piece,
-            water: old.water,
-            adj: OnceLock::new(),
-            corners: OnceLock::new(),
-        });
+        old.body = PieceBody::of(old.frame, piece, old.water);
         old.dist = None;
         self.scratch.adj.remove(&q);
     }
