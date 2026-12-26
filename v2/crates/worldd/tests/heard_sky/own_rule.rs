@@ -7,6 +7,7 @@ use replica::addons::{F_ADDONS, Named};
 use replica::effects::{Body as EffectBody, Change};
 use replica::ids::sha256;
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 use worldd::addons::{FOLDER, Start};
 
 /// Rain from 18:00 to 20:00, clear otherwise.
@@ -110,14 +111,14 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     let log = ran(Vec::new(), set(), 72 * HOURS);
     assert_eq!(weathers(&log), evenings(0..3), "three evenings");
     let on = (Some("evening_rain".to_owned()), 0);
-    assert_eq!(written(&log), [on.clone()], "said once, on the root");
+    assert_eq!(written(&log), from_ref(&on), "said once, on the root");
 
     // Stopped after its first tick and gone on from there, and stopped again: the same, and nothing new is said.
     let first = ran(Vec::new(), set(), 0);
     assert_eq!(ran(first.clone(), set(), 72 * HOURS), log);
     let on_it_goes = ran(log.clone(), asks(&dir, None), 96 * HOURS);
     assert_eq!(weathers(&on_it_goes), evenings(0..4));
-    assert_eq!(written(&on_it_goes), [on.clone()], "the root's word stands");
+    assert_eq!(written(&on_it_goes), from_ref(&on), "the root's word stands");
 
     // One given no rule writes the same, byte for byte, whether or not its server runs rules.
     let plain = ran(Vec::new(), None, 72 * HOURS);
