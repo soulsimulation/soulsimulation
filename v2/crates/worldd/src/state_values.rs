@@ -276,8 +276,15 @@ mod tests {
             judged(&mut edit, &boot, &im.tree).expect("judged")
         };
         let words = said(Some("claim:a"), vec![hut(1), hut(2)]).expect("a shell is said");
-        assert!(words.starts_with("eden:hut: only a shell was built"), "{words}");
-        assert!(words.len() <= replica::intents::DETAIL_MOST, "{}", words.len());
+        assert!(
+            words.starts_with("eden:hut: only a shell was built"),
+            "{words}"
+        );
+        assert!(
+            words.len() <= replica::intents::DETAIL_MOST,
+            "{}",
+            words.len()
+        );
         assert_eq!(said(None, vec![hut(1)]), None);
         let floor = place(2, "eden:floor@1220ab", Ref::New(1));
         assert_eq!(said(Some("claim:a"), vec![hut(1), floor]), None);

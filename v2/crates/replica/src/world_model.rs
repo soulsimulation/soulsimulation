@@ -5,7 +5,7 @@
 //! says what children it admits ([`Kind`]); that is checked when a change is committed ([`check`]), never when it is
 //! applied. Types, the validity check and fixtures only: no runtime and no speed work (K2 builds those).
 
-use crate::encode::{Value, parse_diagnostic};
+use crate::encode::{Name, Value, parse_diagnostic};
 use crate::ids::{FIXTURE_SCOPE_A, Id, KindSource, Scope, name_kinds};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -670,16 +670,21 @@ pub fn things_admit(kinds: &mut BTreeMap<String, Kind>, place: &str) {
 /// What a kinds text's [`THINGS_HOLD`] lines say, on the kinds read from it: a creator's copy checks a floor in a thing
 /// as the world does.
 pub fn things_hold(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<(), Refusal> {
-    for line in text.lines().map(str::trim) {
-        let Some(place) = line.strip_prefix(THINGS_HOLD) else {
-            continue;
-        };
-        if Name::new(place).is_none() || plain(place) != place {
-            return source(format!(
-                "a place that things hold is one plain name: {line}"
-            ));
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with(THINGS_HOLD.trim_end()))
+    {
+        match line.strip_prefix(THINGS_HOLD) {
+            Some(place) if Name::new(place).is_some() && plain(place) == place => {
+                things_admit(kinds, place);
+            }
+            _ => {
+                return source(format!(
+                    "a place that things hold is one plain name: {line}"
+                ));
+            }
         }
-        things_admit(kinds, place);
     }
     Ok(())
 }
