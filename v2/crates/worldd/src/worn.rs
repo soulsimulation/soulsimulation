@@ -1,0 +1,345 @@
+//! What a Soul wore when it left the world (#11034), so that it comes back in it.
+//!
+//! A leave takes a Soul's body away, and what it wore was only on that body (`skills::wear`'s `BODY` and `LOOK`
+//! fields). So the world keeps it at the leave ([`Wardrobe::keep`]) and dresses the Soul's next body in it
+//! ([`Wardrobe::dress`]).
+//!
+//! 1. **One record a leave, in K16's text store** (`sim::text`), written by the Soul and for that Soul alone to read,
+//!    under a reference of a scope of its own ([`scope`]), so no word of the world is ever taken for one. Nothing in
+//!    the log, a checkpoint or a view names it. The newest counts; one that says what the newest says is not written.
+//!    A tick's words are on the disk before its records go to the log, so the log never holds a leave without it. A
+//!    build from before this one opens the store as ever and leaves these records alone.
+//! 2. **What goes first at a birth:** what the join itself carries (`answers::JOIN_BODY`, `JOIN_LOOK`); then a look
+//!    the owner paired the Soul with since it left (the directory's look is another than at the leave); then what it
+//!    wore when it left; then what a Soul is born wearing without any of this ([`first`]).
+//! 3. **The join the world records carries it,** so the recorded inputs birth the same body where the record is not.
+//! 4. **A body the world no longer has** (its catalogue lost the preset, or its ground is not prepared for that size):
+//!    the Soul is born as if it had worn nothing, and the join's receipt says so ([`GONE`]).
+//! 5. **Whose:** the scope is the world's lineage's, so a fork never reads its parent's records; each is found by the
+//!    Soul's own id, never by its owner's. A Soul retired for good has all of its own erased ([`Wardrobe::forget`]).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use replica::effects::Refusal;
+use replica::encode::{Value, decode, encode};
+use replica::ids::{Id, Scope, sha256};
+use replica::kinds::sizes::Build;
+use replica::world_model::Audience;
+use sim::text::{Grade, Store};
+use skills::wear::{BODY, Catalogue, DEFAULT, LOOK, look_build};
+
+use crate::answers::{JOIN_BODY, JOIN_LOOK, Wearing};
+
+/// What a join's receipt names when the Soul could not be born in the body it left in.
+pub const GONE: &str = "souls:worn-gone";
+/// The form of a record: `{1: FORMAT, 2: a body's hash, 3: its name, 4: a look's params, 5: the hash of the look its
+/// Soul was paired with then}`, 2 and 3 or 4.
+const FORMAT: u64 = 1;
+
+/// What a body wears.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wears {
+    /// A preset of the world's catalogue, by its content hash, and the name the catalogue gives it.
+    Body { hash: [u8; 32], name: String },
+    /// A look on the default body: its params.
+    Look(Vec<u8>),
+}
+
+impl Wears {
+    /// What a body whose node holds `fields` wears, if anything.
+    pub fn of(fields: &BTreeMap<u64, Value>, catalogue: Option<&Catalogue>) -> Option<Wears> {
+        match (fields.get(&BODY), fields.get(&LOOK)) {
+            (Some(Value::Bytes(b)), _) => {
+                let hash = b.as_slice().try_into().ok()?;
+                Some(Wears::preset(hash, catalogue))
+            }
+            (_, Some(Value::Bytes(look))) => Some(Wears::Look(look.clone())),
+            _ => None,
+        }
+    }
+
+    fn preset(hash: [u8; 32], catalogue: Option<&Catalogue>) -> Wears {
+        let name = catalogue.and_then(|c| c.get(&hash)).map(|p| p.name.clone());
+        Wears::Body {
+            hash,
+            name: name.unwrap_or_default(),
+        }
+    }
+
+    /// The body node's field that says it, and its value.
+    pub fn field(&self) -> (u64, Value) {
+        match self {
+            Wears::Body { hash, .. } => (BODY, Value::Bytes(hash.to_vec())),
+            Wears::Look(look) => (LOOK, Value::Bytes(look.clone())),
+        }
+    }
+
+    /// The join's parameter that says it, and its value.
+    pub fn parameter(&self) -> (u64, Value) {
+        let (field, value) = self.field();
+        (if field == BODY { JOIN_BODY } else { JOIN_LOOK }, value)
+    }
+}
+
+/// What a Soul's next body is born wearing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dress {
+    pub wears: Option<Wears>,
+    pub build: Build,
+    /// The words of a join's receipt when it is not what the Soul wore as it left (rule 4).
+    pub gone: Option<String>,
+}
+
+/// What the world knows of a Soul at its birth beside its record.
+pub struct Known<'a> {
+    /// The parameters of its join; none for one born by another first act.
+    pub join: Option<&'a BTreeMap<u64, Value>>,
+    /// The look its owner paired it with, as the directory says now.
+    pub paired: Option<&'a Vec<u8>>,
+    pub wearing: Option<&'a Wearing>,
+    /// Whether the world's ground is prepared for a body of this build.
+    pub fits: &'a dyn Fn(Build) -> bool,
+}
+
+impl Known<'_> {
+    fn catalogue(&self) -> Option<&Catalogue> {
+        self.wearing.map(|w| &w.catalogue)
+    }
+
+    /// The build of the preset `hash`, when a body of this world can be born in it.
+    fn build(&self, hash: &[u8; 32]) -> Option<Build> {
+        let build = self.catalogue()?.get(hash)?.build;
+        (self.fits)(build).then_some(build)
+    }
+
+    fn dress(&self, wears: Option<Wears>) -> Dress {
+        let build = match &wears {
+            Some(Wears::Body { hash, .. }) => (self.catalogue().and_then(|c| c.get(hash)))
+                .map_or(DEFAULT, |p| p.build),
+            Some(Wears::Look(look)) => look_build(look),
+            None => DEFAULT,
+        };
+        Dress {
+            wears,
+            build,
+            gone: None,
+        }
+    }
+}
+
+/// The body a join's parameters ask for ([`JOIN_BODY`]): `None` when they name none, refused by name when this world
+/// has no such body.
+pub fn asked_body(known: &Known) -> Result<Option<[u8; 32]>, &'static str> {
+    match known.join.and_then(|j| j.get(&JOIN_BODY)) {
+        None => Ok(None),
+        Some(Value::Bytes(b)) => <[u8; 32]>::try_from(b.as_slice())
+            .ok()
+            .filter(|hash| known.build(hash).is_some())
+            .map(Some)
+            .ok_or("body-unknown"),
+        Some(_) => Err("body-unknown"),
+    }
+}
+
+/// What `soul` is born wearing by what `known` says of it alone: the body `world.json` or births.json names for it;
+/// for a join the look it is paired with, else the one the join carries; else births.json's look.
+fn first(soul: Id, known: &Known) -> Option<Wears> {
+    if let Some(hash) = known.wearing.and_then(|w| w.born.get(&soul)) {
+        return Some(Wears::preset(*hash, known.catalogue()));
+    }
+    let births = known.wearing.and_then(|w| w.looks.get(&soul));
+    let carried = known.join.and_then(crate::answers::join_look);
+    (known.paired.filter(|_| known.join.is_some()).cloned())
+        .or(carried)
+        .or(births.cloned())
+        .map(Wears::Look)
+}
+
+/// The scope of these records' references in a world of `lineage`: no other id's.
+pub fn scope(lineage: Scope) -> Scope {
+    let mut input = b"souls/worn/1".to_vec();
+    input.extend_from_slice(&lineage.0);
+    let h = sha256(&input);
+    let mut s = [0; 16];
+    s.copy_from_slice(&h[..16]);
+    Scope(s)
+}
+
+/// One Soul's newest record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Kept {
+    wears: Wears,
+    /// The hash of the look its owner had paired it with when it left.
+    paired: Option<[u8; 32]>,
+}
+
+impl Kept {
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut m = BTreeMap::from([(1, Value::Uint(FORMAT))]);
+        match &self.wears {
+            Wears::Body { hash, name } => {
+                m.insert(2, Value::Bytes(hash.to_vec()));
+                m.insert(3, Value::Bytes(name.clone().into_bytes()));
+            }
+            Wears::Look(look) => {
+                m.insert(4, Value::Bytes(look.clone()));
+            }
+        }
+        if let Some(p) = self.paired {
+            m.insert(5, Value::Bytes(p.to_vec()));
+        }
+        encode(&Value::Map(m)).unwrap_or_default()
+    }
+
+    /// A record as it was written; none for one this build does not read.
+    fn read(bytes: &[u8]) -> Option<Kept> {
+        let Ok(Value::Map(m)) = decode(bytes).map(|d| d.value) else {
+            return None;
+        };
+        let bytes = |k: u64| match m.get(&k) {
+            Some(Value::Bytes(b)) => Some(b.clone()),
+            _ => None,
+        };
+        let hash = |k: u64| <[u8; 32]>::try_from(bytes(k)?.as_slice()).ok();
+        if m.get(&1) != Some(&Value::Uint(FORMAT)) {
+            return None;
+        }
+        let wears = match (hash(2), bytes(4)) {
+            (Some(hash), None) => Wears::Body {
+                hash,
+                name: String::from_utf8(bytes(3)?).ok()?,
+            },
+            (None, Some(look)) => Wears::Look(look),
+            _ => return None,
+        };
+        Some(Kept {
+            wears,
+            paired: hash(5),
+        })
+    }
+}
+
+/// What each Soul that left wore, as the world's text store keeps it.
+pub struct Wardrobe {
+    scope: Scope,
+    next: u64,
+    of: BTreeMap<Id, Kept>,
+}
+
+impl Wardrobe {
+    /// What `text` holds for the world of `lineage`.
+    pub fn open(text: &Store, lineage: Scope) -> Wardrobe {
+        let mut w = Wardrobe {
+            scope: scope(lineage),
+            next: 0,
+            of: BTreeMap::new(),
+        };
+        for (reference, soul, removed) in text.under(w.scope) {
+            w.next = reference.counter() + 1;
+            let kept = (!removed)
+                .then(|| text.read(reference, &[soul]).ok())
+                .flatten()
+                .and_then(|b| Kept::read(&b));
+            match kept {
+                Some(k) => w.of.insert(soul, k),
+                None => w.of.remove(&soul),
+            };
+        }
+        w
+    }
+
+    /// Keeps that `soul` left wearing `wears`, paired with the look `paired`. The record is queued, not waited for
+    /// (rule 1); one the store does not take is said, and the world remembers it until its next start.
+    pub fn keep(&mut self, text: &Store, soul: Id, wears: Wears, paired: Option<&Vec<u8>>) {
+        let kept = Kept {
+            wears,
+            paired: paired.map(|p| sha256(p)),
+        };
+        if self.of.get(&soul) == Some(&kept) {
+            return;
+        }
+        let written = Id::new(self.scope, self.next)
+            .ok_or_else(|| Refusal {
+                name: "id-counter-exhausted",
+                detail: String::new(),
+            })
+            .and_then(|r| text.write_under(r, &kept.to_bytes(), Audience::Of(soul), soul));
+        match written {
+            Ok(_) => self.next += 1,
+            Err(r) => eprintln!(
+                "worldd: worn-unkept: what a leaving Soul wore is kept until the next start only: {r}"
+            ),
+        }
+        self.of.insert(soul, kept);
+    }
+
+    /// Erases every record of each of `souls` that has one: they were retired for good. On a thread of its own, for the
+    /// store's list is synced; one that fails is asked again at the world's next start, when the directory says it anew.
+    pub fn forget<'a>(
+        &mut self,
+        text: &Arc<Store>,
+        souls: impl IntoIterator<Item = &'a Id>,
+        now: u64,
+    ) {
+        let gone: Vec<Id> = (souls.into_iter())
+            .filter(|s| self.of.remove(s).is_some())
+            .copied()
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        let (text, scope) = (Arc::clone(text), self.scope);
+        let erase = move || {
+            let erased = text.wait(text.marks().0).and_then(|()| {
+                gone.iter().try_for_each(|soul| {
+                    let theirs: Vec<Id> = (text.under(scope).into_iter())
+                        .filter(|(_, author, removed)| author == soul && !removed)
+                        .map(|(reference, ..)| reference)
+                        .collect();
+                    text.remove_all(&theirs, *soul, now, Grade::Erased)
+                })
+            });
+            if let Err(r) = erased {
+                eprintln!("worldd: worn-unerased: what a retired Soul wore is erased at the next start: {r}");
+            }
+        };
+        if let Err(e) = std::thread::Builder::new()
+            .name("worn-erase".into())
+            .spawn(erase)
+        {
+            eprintln!("worldd: worn-unerased: {e}");
+        }
+    }
+
+    /// What `soul`'s next body is born wearing (rule 2).
+    pub fn dress(&self, soul: Id, known: &Known) -> Dress {
+        if let Ok(Some(hash)) = asked_body(known) {
+            return known.dress(Some(Wears::preset(hash, known.catalogue())));
+        }
+        let first = || known.dress(first(soul, known));
+        let carries = known.join.is_some_and(|j| j.contains_key(&JOIN_LOOK));
+        let now = known.paired.map(|p| sha256(p));
+        match self.of.get(&soul) {
+            Some(k) if !carries && (now.is_none() || now == k.paired) => match &k.wears {
+                Wears::Body { hash, name } if known.build(hash).is_none() => Dress {
+                    gone: Some(gone(name)),
+                    ..first()
+                },
+                wears => known.dress(Some(wears.clone())),
+            },
+            _ => first(),
+        }
+    }
+}
+
+/// The words of a join whose Soul left in the body `name`, which the world no longer has.
+fn gone(name: &str) -> String {
+    format!(
+        "you left in the body {name}, which is not among this world's bodies any more, so you came back as a new Soul \
+         does; next: wear another of its bodies, or put on a look"
+    )
+}
+
+#[cfg(test)]
+mod tests;

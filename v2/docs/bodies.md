@@ -747,6 +747,13 @@ and fork carry only its validated bytes. Without field7 the legacy support encod
 
 The prepared catalogue also pins canonical released BODY-v1 definitions for account migration. Mapped `import-accounts --bodies` (removed in 0.134 D3) recorded choices only in the private per-world birth file. Serve validates that fixed `births.json` against its actual header and catalogue before handing choices to the existing C3 path. Existing bodies and subsequent wear are unchanged; private birth choices are never public boot support. A look the catalogue cannot carry (a custom humanoid look, an unknown definition, another URL form) is born in the default body, counted by reason in the import's row, and kept whole in the private account store for a later migration; it never silently becomes the default and never drops the Soul. A `births.json` row with no body may carry `look`, a humanoid look's params as JSON text (one object, at most 2,048 bytes, as `life:look` takes): that Soul's body is born on the default body wearing it, as if its first act had been `life:look` (Eden's old residents, `v2/tools/ops/cutover/eden-residents.mjs`). A row with both, or a look that is not one object or is too long, refuses the file.
 
+A Soul that leaves the world and comes back is born in what it left in (#11034, `worldd::worn`): the hash of its body
+or the params of its look, kept at the leave in the world's text store as a record for that Soul alone, which nothing
+in the log or a checkpoint names. A look or a body the join itself carries goes first (`life:join`'s parameters 3 and
+4), then a look its owner paired it with since it left, then that record, then what a new Soul is born in. The join the
+world records carries it. A body that is no longer among the world's: born as a new Soul, and the join's receipt says
+so (`souls:worn-gone`). Retiring a Soul for good erases its records; a fork reads none of its parent's.
+
 A humanoid look made in today's editor (core/humanoid@2 params: hair, skin, top, ...) rides on the default body as the
 body node's field 33 (`skills::wear::LOOK`, engine-reserved on bodies in `replica::fields`), the params as UTF-8 JSON.
 It is written only by the Soul's own `life:look` (parameter 1: the params' bytes, one JSON object of at most 2 KiB), one
