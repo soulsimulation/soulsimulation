@@ -238,11 +238,14 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   // for the same kind and revision, so both the kind and the actual entry identify the mesh.
   const card = obj(entry.text)?.card;
   const named = boxed ? `${name}-box` : obj(own?.make.args)?.laid ? `v2-laid-${hashOf([full, entry]).slice(0, 32)}` : name;
+  // #11074: a kind that goes on deep water, or whose shape says it is a boat, lies in the water and moves with it as the
+  // library's boats do (gen-mesh/motion.ts isBoat); a box that stands for a look still to come does not
+  const boat = own?.tags.includes('boat'), floats = !boxed && (boat || obj(entry.vehicle)?.ground === 'deep_water'), tags = [...(own?.tags ?? []), ...(floats && !boat ? ['boat'] : [])];
   let def;
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,
       size: { box }, ...(Object.keys(colours).length ? { palette: colours } : {}), ...(own && Object.keys(own.state).length ? { state: own.state } : {}),
-      ...(own?.tags.length ? { tags: own.tags } : {}) });
+      ...(tags.length ? { tags } : {}), ...(floats ? { anchor: 'float' } : {}) });
   } catch (e) { if (boxed) return null; throw e; }
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
