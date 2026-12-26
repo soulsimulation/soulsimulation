@@ -229,13 +229,14 @@ pub fn keep(
                 kept.push((id, String::from_utf8_lossy(words).chars().count()));
                 Value::Map(BTreeMap::from([(REFERENCE, id.to_value())]))
             }
-            Some(_) => {
+            // Field 23 of a thing is its size, a number (`tree::F_SCALE`): an edit that places one is no words.
+            Some(v) if !matches!(v, Value::Uint(_) | Value::Nint(_)) => {
                 return Err(Refusal {
                     name: "intent.words-not-bytes",
                     detail: "T8's words are bytes".into(),
                 });
             }
-            None => Value::Map(
+            _ => Value::Map(
                 m.into_iter()
                     .map(|(k, v)| keep(v, store, audience, author, kept).map(|v| (k, v)))
                     .collect::<R<_>>()?,
@@ -513,6 +514,32 @@ mod damage_tests {
             last.map(|last| last.cloned()).map_err(unread)
         };
         save(&entry, &copied(dir, name), &last).map_err(|e| e.name)
+    }
+
+    /// Field 23 is words in a parameter and a thing's size among its fields: a size is left as it was sent, alone or beside
+    /// other fields, words are kept apart, and words sent as anything but bytes are refused.
+    #[test]
+    fn a_things_size_is_no_words() {
+        let dir = folder("size");
+        let text = open(&dir);
+        let author = Id::new(Scope([7; 16]), 1).expect("an id");
+        let map = |rows: &[(u64, Value)]| Value::Map(rows.iter().cloned().collect());
+        let mut kept = Vec::new();
+        let mut keep = |v: Value| super::keep(v, &text, Audience::Everyone, author, &mut kept);
+        let sizes = Value::Array(vec![
+            map(&[(WORDS, Value::Uint(500_000))]),
+            map(&[(4, Value::Uint(1)), (WORDS, Value::Uint(1_500_000))]),
+        ]);
+        assert_eq!(keep(sizes.clone()).expect("no words"), sizes);
+        let said = keep(map(&[(WORDS, Value::Bytes(b"hello".to_vec()))])).expect("words");
+        assert!(replica::audience::reference(&said).is_some(), "{said:?}");
+        let text = Value::Text(replica::encode::Name::new("a:b").expect("a name"));
+        for wrong in [text, Value::Array(Vec::new())] {
+            let refused = keep(map(&[(WORDS, wrong)])).map_err(|r| r.name);
+            assert_eq!(refused, Err("intent.words-not-bytes"));
+        }
+        assert_eq!(kept.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #9986: a word that no copy has is told as lost, and not as damage that stands: nobody can mend it. Damage under

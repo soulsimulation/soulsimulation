@@ -1,4 +1,5 @@
 // Shared native-node to page-entity identity; no catalogue or renderer dependencies.
+import { layerDraws } from './layer-draws.ts';
 /** The old page's entity id for a v2 node (`[eh]_` and 4 to 12 of [a-z0-9]): the node's own id when it is one already
  *  (an imported thing), else one made from it. */
 export function entityId(node: string): string {
@@ -9,3 +10,7 @@ export function entityId(node: string): string {
   for (let i = node.length - 1; i >= 0; i--) h2 = Math.imul(h2 ^ node.charCodeAt(i), 16777619);
   return `e_v${((h >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 11)}`;
 }
+
+/** The id under which the page's layer has node `n`: the old entity's where it is one of the layer's own, else its node's. */
+export const layerId = (n: { id: string; kind: string; origin?: string }): string =>
+  (n.origin && layerDraws(n) ? n.origin : entityId(n.id));
