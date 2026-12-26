@@ -89,3 +89,7 @@ test('from one pixel a point it comes back to 1.44 in one step', () => {
 test('where the processor takes the time, small steps down are found out and taken back', () => {
   for (const ms of [24.6, 25.4]) { const { ratio, log } = visit([[240, () => ms]]); assert.equal(ratio, 2, `${ms} ${JSON.stringify(log)}`); }
 });
+test('a much dearer view, minutes after a small step, still brings it down for good', () => {
+  const { log } = visit([[4.3, (r) => costs(EDEN, r) * 0.95], [95.7, (r) => costs(EDEN, r) * 1.04], [60, (r) => costs(EDEN, r) * 1.3]], { start: 1.55 });
+  assert.ok(log.filter((e) => e.t > 100).every((e) => e.ratio < SHARP), JSON.stringify(log));
+});

@@ -65,7 +65,7 @@ export class LookSharpness {
       this.last = null; const before = last.ms, after = Math.min(...last.now);
       // fewer pixels did not help: it is not they that take the time. A small step cannot tell, another view hides what it saved
       const noHelp = ratio < last.from && after > before * 0.95 && ratio >= 1;
-      if (noHelp && this.at(before, last.from, ratio) >= before * 0.87) this.before = { from: last.from, ms: before };
+      if (noHelp && this.at(before, last.from, ratio) >= before * 0.87) this.before = this.slow >= 2 ? { from: last.from, ms: before } : null;
       else if (noHelp) { this.noDownUntil = now + this.kept; this.kept = Math.min(HELD_MOST, this.kept * 2); return this.change(now, last.from, ratio, ms, false); }
       if (ratio > last.from && this.slow >= 2) { this.waitBelow(now); return this.change(now, last.from, ratio, ms, false); }
     }
