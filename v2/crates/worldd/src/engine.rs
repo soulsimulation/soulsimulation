@@ -11540,6 +11540,7 @@ impl Engine {
             || !self.stance_face.is_empty()
             || !self.carries.is_empty()
             || !self.approaching.is_empty()
+            || !self.holders_due(live, now).is_empty()
         {
             self.stance_walks(live, c, town, now);
         }

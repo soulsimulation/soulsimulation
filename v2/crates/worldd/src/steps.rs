@@ -1708,9 +1708,8 @@ pub(super) fn own_outline(
     Some([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)])
 }
 
-/// A part's outline as it lies, `lay`, as the stretch along its middle and how far from that a body stands clear of the
-/// part and of who carries it: [`STEP_CLEAR_WORK`] off its long sides (#9242).
-fn clear_of_lay(lay: &sim::activity::carry::Quad) -> Way {
+/// A part's outline as it lies, `lay`, as the stretch along its middle and half its width.
+fn middle_of_lay(lay: &sim::activity::carry::Quad) -> Way {
     let middle = |a: [i64; 2], b: [i64; 2]| Vec3::new((a[0] + b[0]) / 2, 0, (a[1] + b[1]) / 2);
     let at = |p: [i64; 2]| Vec3::new(p[0], 0, p[1]);
     let [p, q, r, s] = *lay;
@@ -1719,7 +1718,14 @@ fn clear_of_lay(lay: &sim::activity::carry::Quad) -> Way {
         true => ([middle(p, q), middle(r, s)], pq),
         false => ([middle(q, r), middle(s, p)], qr),
     };
-    (ends, wide / 2 + STEP_CLEAR_WORK)
+    (ends, wide / 2)
+}
+
+/// The same, and how far from that a body stands clear of the part and of who carries it: [`STEP_CLEAR_WORK`] off its
+/// long sides (#9242).
+fn clear_of_lay(lay: &sim::activity::carry::Quad) -> Way {
+    let (ends, half) = middle_of_lay(lay);
+    (ends, half + STEP_CLEAR_WORK)
 }
 
 /// How far `p` is from the stretch `a` to `b`, on the ground plane, µm.
@@ -5099,10 +5105,70 @@ impl Engine {
         members.iter().filter(idle).collect()
     }
 
+    /// #9142: crew `crew`'s part held on its way back, or out of its place, by a body it would come down on or meet, or
+    /// that stands where a carrier steps: the part, its ground, that body, and what it is to be clear of: the part
+    /// where it hangs, over the length of its middle by half its width, and each carrier's walk.
+    fn held_up_ways(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+    ) -> Option<(Id, Id, Id, Vec<Way>)> {
+        let held = self.asm.as_ref()?.held_up(crew)?;
+        let part = tree.node(tree.handle(held.part)?)?;
+        let load = self.loads.get(plain(part.kind().as_str()))?;
+        let (at, turn) = held.node;
+        let node = sim::ground::scene::Xform { pos: at, rot: turn };
+        let place = part.place()?;
+        let hangs = sim::ground::scene::Xform {
+            pos: node.point(place.position).ok()?,
+            rot: turn.then(place.orientation).ok()?,
+        };
+        let under = match own_outline(load, &hangs) {
+            Some(lay) => middle_of_lay(&lay),
+            // It leans: as far as it reaches from its middle.
+            None => {
+                let middle = hangs.point(load.middle).ok()?;
+                ([middle, middle], load.half_length)
+            }
+        };
+        let walk = |w: &crate::assembly::Walk| ([w.from, w.to], class_radius(c, w.body) * 1000);
+        let ways = [under].into_iter().chain(held.walks.iter().map(walk));
+        Some((held.part, held.ground, held.by, ways.collect()))
+    }
+
+    /// #9142: take-apart crew `crew` has its part in hand and its leader has stood still for [`LED_SAID`]: the part, its
+    /// ground, and what it needs clear to go on: the part where it would come down now and where it is to lie, each over
+    /// the length of its middle by half its width, and each carrier's walk between.
+    fn laying_ways(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        now: Micros,
+    ) -> Option<(Id, Id, Vec<Way>)> {
+        let tries = self.lay_tries.get(&crew)?;
+        tries.stood.filter(|(_, since)| now - since >= LED_SAID)?;
+        let k = self.carries.get(&crew)?;
+        let [f, h, ..] = self.activities.members(crew)? else {
+            return None;
+        };
+        let feet = |m: &Member| stands_on(tree, c, k.ground, m.body).ok();
+        let here = [feet(f)?, feet(h)?];
+        let there = tries.pile.unwrap_or(here);
+        let lies = |[a, z]: [Vec3; 2]| Some(middle_of_lay(&k.landing(a, z).ok()?));
+        let mut ways = vec![lies(here)?, lies(there)?];
+        for (m, i) in [(f, 0), (h, 1)] {
+            ways.push(([here[i], there[i]], class_radius(c, m.body) * 1000));
+        }
+        Some((k.board, k.ground, ways))
+    }
+
     /// #7794: crew `crew` of build `parent` takes its part out, or back, walking beside it, or lets it down from standing,
     /// and one of the build's own stands in the way with nothing to do: it steps clear of their ways, or of where the
     /// part comes down ([`StepClear`]), and the crew goes on once it is past. Nothing else sends it anywhere. Nobody but
-    /// a member of the same build is sent.
+    /// a member of the same build is sent. #9142: so it is under a part that is let down level ([`Engine::held_up_ways`]),
+    /// and so is each who stands where a crew that gets no further is to lay its part ([`Engine::laying_ways`]).
     fn clear_pass(
         &mut self,
         tree: &Tree,
@@ -5122,25 +5188,41 @@ impl Engine {
             (p.part, p.ground, p.by, ways)
         };
         let lowered = |(part, ground, by, way)| (part, ground, by, vec![way]);
-        let held = (paused.map(walks)).or_else(|| self.lowering_held_by(c, crew).map(lowered));
+        let held = (paused.map(walks))
+            .or_else(|| self.lowering_held_by(c, crew).map(lowered))
+            .or_else(|| self.held_up_ways(tree, c, crew))
+            .map(|(part, ground, by, ways)| (part, ground, Some(by), ways))
+            .or_else(|| {
+                let (part, ground, ways) = self.laying_ways(tree, c, crew, now)?;
+                Some((part, ground, None, ways))
+            });
         let Some((part, ground, by, ways)) = held else {
             return;
         };
+        // Whoever the step was refused for, or else each who stands no further off than one steps clear.
+        let there = |id: Id| match by {
+            Some(by) => id == by,
+            None => c.body(id).is_some_and(|m| {
+                let more = class_radius(c, id) * 1000 + STEP_CLEAR_MORE;
+                let near = |(way, by): &Way| off_way(m.pose.position, *way) < by + more;
+                ways.iter().any(near)
+            }),
+        };
         let idle = |m: &&&Member| {
-            m.body == by
+            there(m.body)
                 && !self.step_clears.contains_key(&m.body)
                 && self.may_send(tree, c, (plan, part), m)
         };
-        let Some(m) = free.iter().find(idle) else {
-            return;
-        };
         // Clear of where they work beside the part as well, where there is such ground.
-        let to = [STEP_CLEAR_WORK, 0].into_iter().find_map(|least| {
-            let wide = |(way, by): &Way| (*way, least.max(*by));
-            let ways: Vec<Way> = ways.iter().map(wide).collect();
-            step_clear_to(c, &b.town, m.body, ground, &ways)
+        let sent = free.iter().filter(idle).find_map(|m| {
+            let to = [STEP_CLEAR_WORK, 0].into_iter().find_map(|least| {
+                let wide = |(way, by): &Way| (*way, least.max(*by));
+                let ways: Vec<Way> = ways.iter().map(wide).collect();
+                step_clear_to(c, &b.town, m.body, ground, &ways)
+            });
+            Some((*m, to?.0))
         });
-        let Some((to, _)) = to else { return };
+        let Some((m, to)) = sent else { return };
         let middle = (tree.handle(plan))
             .and_then(|h| tree.node(h)?.place())
             .map_or(to, |p| p.position);

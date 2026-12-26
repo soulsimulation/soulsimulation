@@ -21,6 +21,9 @@ use sim::ground::scene::{FLOOR, xform_to};
 use worldd::assembly::in_slot;
 use worldd::engine::holds_on;
 
+#[path = "in_the_way.rs"]
+mod in_the_way;
+
 /// A take-apart nothing comes out of for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
 /// The run takes no more real time than this.
@@ -692,6 +695,36 @@ fn i9142_six_joins_take_the_lower_storey_of_two_bays_down() {
 #[ignore = "nightly: a whole lower storey over two bays taken down, 25 parts one after another"]
 fn i9142_one_of_many_at_a_tall_frame_leaves_and_the_rest_comes_down() {
     row_comes_down("9142-down-leave", LOWER, true);
+}
+
+/// The two-storey row as six Souls had it when a sheet's way down stopped for good: the upper storey and half of the
+/// lower deck lie on their piles, 23 parts stand, and the fifth Soul has nothing to do and stands with a shoulder under
+/// where the next sheet comes down once it is out. It is sent clear, and everything that stands comes down.
+#[test]
+#[ignore = "nightly: a lower storey of 23 parts taken down past one who stands under the first of them"]
+fn i9142_one_who_stands_under_a_sheet_on_its_way_down_is_sent_clear() {
+    // The two sheets that still stand go back to each other's piles, as that build had put them up.
+    let pile = |label: &str| {
+        match label {
+            "sheet_1_1" => "sheet_2_1",
+            "sheet_1_2" => "sheet_1_1",
+            "sheet_2_1" => "sheet_1_2",
+            _ => label,
+        }
+        .to_owned()
+    };
+    let lay = |label: &str| Some(lies(&pile(label)));
+    let stand = [
+        (-4_240, -6_300),
+        (-5_240, -6_300),
+        (-2_820, -2_300),
+        (-2_690, -3_570),
+        (2_750, -1_620),
+        (-2_820, 2_220),
+    ];
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    let set = (23, stand.len() as u64, None);
+    set_up_as("9142-under", plan, set, &lay, false, (&lay, &stand)).all_down(&|_| true, false);
 }
 
 /// The chest on its post 2 m over the stage's floor, taken down by five who stand on the floor of `up` at first.
