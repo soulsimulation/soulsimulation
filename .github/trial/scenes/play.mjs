@@ -251,14 +251,11 @@ async function crowd() {
   const wire = await import('replica'), { createHash } = await import('node:crypto'), { readFileSync } = await import('node:fs'), W = page.world;
   const own = readFileSync(join(W.dir, 'world/tokens'), 'utf8').trim(), tokens = readFileSync(join(W.dir, 'world/souls.tokens'), 'utf8').trim().split('\n');
   writeFileSync(join(W.dir, 'world/tokens'), [own, ...tokens.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n'); await sleep(5000);
-  const mid = (k) => { const v = viewer.bodies().filter((b) => b.pos).map((b) => b.pos[k] / 1e6).sort((x, y) => x - y); return v[v.length >> 1]; }, C = [mid(0), mid(1), mid(2)], far = (q) => Math.hypot(q[0] / 1e6 - C[0], q[2] / 1e6 - C[2]);
-  const ground = [...viewer.nodes.values()].filter((n) => /ground/.test(n.kind)).map((n) => n.id); let targets = [], R = 8;
-  for (; R < 40 && targets.length < 12; R += 2) targets = [...viewer.nodes.values()].filter((n) => /^eden:/.test(n.kind) && n.pos && ground.includes(n.parent) && far(n.pos) < R && !/ground|path|hill|water|road/.test(n.kind)).map((n) => clientKey(n.id));
-  say('they gather', { C: C.map((x) => +x.toFixed(1)), within: R, targets: targets.length });
+  let targets = [];
   const scope = Buffer.from(JSON.parse(readFileSync(join(W.dir, 'world/world.json'), 'utf8')).souls_scope, 'hex'), count = { on: 0, ended: 0, refused: 0 }, stops = [];
   for (const token of tokens) {
     const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]); let ws, seq = 0n, step, timer, on = true, signed = false;
-    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); again(90_000); };
+    const walk = () => { if (!on || ws.readyState !== 1) return; if (!targets.length) return again(500); ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), targets[Math.floor(Math.random() * targets.length)])); again(90_000); };
     const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
     const begin = () => { ws = new WebSocket(W.gateway); ws.binaryType = 'arraybuffer'; step = 'hello'; ws.onopen = () => ws.send(wire.wireHello());
       ws.onmessage = (m) => { if (step === 'hello') { ws.send(wire.wireSignIn(token, new Uint8Array(), undefined)); step = 'outcome'; return; }
@@ -268,14 +265,20 @@ async function crowd() {
       ws.onclose = () => { clearTimeout(timer); if (on) timer = setTimeout(begin, 1000 + Math.random() * 3000); }; };
     begin(); stops.push(() => { on = false; clearTimeout(timer); ws.close(); });
   }
-  const near = () => viewer.bodies().filter((b) => b.pos && far(b.pos) < 22).length; for (const t = Date.now(); near() < 0.85 * tokens.length && Date.now() - t < 300_000;) await sleep(3000);
-  await sleep(12_000); say('the crowd walks', { souls: tokens.length, ...count, within22m: near() });
+  // the Souls are seeded in a row along x round 0,0, 2 m apart: everybody walks to the things round it, and from one to the next (as tools/bench/capacity/page does)
+  const where = new Map(JSON.parse(readFileSync(join(W.dir, 'genesis.facts.json'), 'utf8')).things.filter((t) => t.parent === null).map((t) => [t.id, t.world]));
+  const things = [...viewer.nodes.values()].flatMap((n) => { const w = where.get(n.origin); return w ? [{ id: clientKey(n.id), kind: n.kind, x: w[0] / 1000, y: w[1] / 1000, z: w[2] / 1000 }] : []; }), C = [-2, 0, 3], R = 14.5, list = things.filter((t) => { const r = Math.hypot(t.x, t.z); return r > 0.5 && r < R + 0.2; });
+  targets = list.map((t) => t.id); say('they gather', { nodes: viewer.nodes.size, placed: things.length, within: R, targets: targets.length, what: list.slice(0, 20).map((t) => [t.kind, +t.x.toFixed(1), +t.y.toFixed(1), +t.z.toFixed(1)]) }); if (targets.length < 2) throw new Error('nothing to walk to');
+  for (const t = Date.now(); count.ended < 0.95 * tokens.length && Date.now() - t < 200_000;) await sleep(2000);
+  const kinds = {}; for (const n of viewer.nodes.values()) if (n.soul || /^souls:|walker|body/.test(n.kind)) kinds[n.kind] = (kinds[n.kind] ?? 0) + 1;
+  await sleep(10_000); say('the crowd walks', { souls: tokens.length, ...count, kinds });
   // away from the crowd, round to it in half a second, along it, away and back again
   const at = (x, y, z) => [C[0] + x, C[1] + y, C[2] + z], P = (t, position, target) => ({ at: t, position: at(...position), target: at(...target), fov: 55 });
-  const path = [P(0, [0, 3, 17], [0, 2, 60]), P(0.8, [0, 3, 17], [0, 2, 60]), P(1.3, [0, 3, 17], [0, 1, 0]), P(3, [-9, 2.6, 11], [2, 1, 0]), P(5, [-13, 2.4, 0], [0, 1, 0]), P(5.4, [-13, 2.4, 0], [-60, 2, 0]), P(6, [-13, 2.4, 0], [-60, 2, 0]), P(6.4, [-13, 2.4, 0], [0, 1, 0]), P(8.2, [-6, 2.4, -9], [3, 1, 2]), P(10, [4, 2.4, -10], [0, 1, 4])];
-  await place(); await start(); const v = { eye: at(0, 3, 17), at: at(0, 2, 60) }, a = await open(v), towards = { eye: at(0, 3, 17), at: at(0, 1, 0) };
+  const path = [P(0, [0, 3, 17], [0, 2, 60]), P(0.8, [0, 3, 17], [0, 2, 60]), P(1.3, [0, 3, 17], [0, 1, 0]), P(3, [-9, 2.6, 11], [2, 1, 0]), P(5, [-13, 2.4, -3], [0, 1, 0]), P(5.4, [-13, 2.4, -3], [-60, 2, 0]), P(6, [-13, 2.4, -3], [-60, 2, 0]), P(6.4, [-13, 2.4, -3], [0, 1, 0]), P(8.2, [-6, 2.4, -9], [3, 1, 2]), P(10, [4, 2.4, -10], [0, 1, 4])];
+  await place(); await start(); const v = { eye: at(0, 3, 17), at: at(0, 2, 60) }, a = await open(v), towards = { eye: at(0, 3, 17), at: at(0, 1, 0) }; { const l = await people(a.p); say('on the page', { people: l.length, within18m: l.filter((x) => x.p && Math.hypot(x.p[0], x.p[2]) < 18).length, some: l.slice(0, 5) }); }
   for (let k = 0; k < 4; k++) { await go(a.p, v); await sleep(3500); await go(a.p, towards); await sleep(60); await still(a.p, `crowd-cut-${k}`); await sleep(1200); await still(a.p, `crowd-late-${k}`); }
   // every picture under the moving camera: how far each Soul in view is drawn (its hips) from where the page's own record has it then
+  try {
   const seen = await a.p.evaluate((path) => new Promise((done) => {
     const s = window.__soulsEntity, c = s.camera, rows = []; let root = s.layer.group, drew = s.renderer.info.render.frame, pic = 0; while (root.parent) root = root.parent; const t0 = performance.now(), lerp = (a, b, u) => a.map((x, i) => x + (b[i] - x) * u);
     const hips = new Map(), bone = (e) => { let b = hips.get(e); const o = root.getObjectByName(e); if (!o) return null; if (!b || !b.parent) { b = null; o.traverse((x) => { if (!b && x.isSkinnedMesh) b = x.skeleton.bones[0]; }); if (b) hips.set(e, b); } return b; };
@@ -292,6 +295,7 @@ async function crowd() {
   }), path);
   writeFileSync(join(OUT, 'crowd-rows.json'), JSON.stringify(seen)); const inV = seen.filter((r) => r[1]);
   say('under a moving camera', { pictures: seen.length, withPeople: inV.length, mostInView: Math.max(0, ...seen.map((r) => r[1])), notDrawn: Math.max(0, ...inV.map((r) => r[2])), farthestOff: Math.max(0, ...inV.map((r) => r[3])), over60cm: inV.filter((r) => r[3] > 0.6).length, errors: a.con.errors.slice(0, 3).map((x) => String(x).slice(0, 60)) });
+  } catch (e) { say('not measured', { why: String(e).slice(0, 300) }); }
   const to = Date.now() - 2000; await a.close(); await end(); stops.forEach((f) => f());
   await film('crowd-moving', to - 10_000, to, { path }, 60, '12:00');
 }
@@ -323,12 +327,52 @@ async function gene() {
   }
   await sleep(4000); for (const [name, from, to, cam] of cuts) await film(name, from, to, cam, 60);
 }
+/** How a boat lies: its hull's lowest point, its rim and the drawn water, in every picture; moored, boarded, left, boarded again and rowed off. One more stands on dry land. */
+async function float() {
+  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
+  await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id), marks = [], mark = (what) => { marks.push([what, Date.now()]); };
+  const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir }); let ground = null;
+  for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
+  say('one on dry land', { answer: brief(await god('batch', JSON.stringify([{ op: 'place', name: 1, kind: 'eden:rowing_boat', in: ground, at: [14, 0, 60], yaw: 0 }]))) }); say('one on open water', { answer: brief(await god('batch', JSON.stringify([{ op: 'place', name: 2, kind: 'eden:rowing_boat', in: ground, at: [-140, -2, -10], yaw: 0 }]))) }); await god.quit(); await sleep(3000);
+  const near = (x, z) => [...viewer.nodes.values()].find((n) => n.kind.startsWith('eden:rowing_boat') && n.pos && Math.hypot(n.pos[0] / 1e6 - x, n.pos[2] / 1e6 - z) < 1), free = near(-140, -10); say('the free one', { found: !!free, pos: free?.pos });
+  const dry = [...viewer.nodes.values()].find((n) => n.kind.startsWith('eden:rowing_boat') && n.pos && Math.hypot(n.pos[0] / 1e6 - 14, n.pos[2] / 1e6 - 60) < 1); say('it stands', { found: !!dry, pos: dry?.pos });
+  await sol.cli('act', 'walk:-120,26', '--wait'); await place(); await start(); const a = await open({ eye: [-126.4, 0.2, 21], at: [-130, -1.6, 23.5] }), own = node(NAME).origin ?? '';
+  await a.p.evaluate(({ own, made, dry, free }) => {
+    const s = window.__soulsEntity, V = s.camera.position.constructor, ents = [...s.layer.model.entities.values()], id = ents.find((x) => x.id === own || x.id === made).id; let root = s.layer.group; while (root.parent) root = root.parent;
+    const local = new Map(), points = (o) => { if (local.has(o)) return local.get(o); const out = [], inv = o.matrixWorld.clone().invert(); o.updateWorldMatrix(true, true); inv.copy(o.matrixWorld).invert(); o.traverse((m) => { const g = m.isMesh && m.name !== 'hull-lid' && m.geometry.getAttribute('position'); if (g) for (let i = 0; i < g.count; i++) out.push(new V().fromBufferAttribute(g, i).applyMatrix4(m.matrixWorld).applyMatrix4(inv)); }); const low = Math.min(...out.map((v) => v.y)), keep = out.filter((v) => v.y < low + 0.05); local.set(o, keep); return keep; };
+    const waters = []; root.traverse((o) => { if (o.name === 'entity-water') { o.updateWorldMatrix(true, false); o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); waters.push(b); } });
+    const lie = (o) => { if (!o) return null; o.updateWorldMatrix(true, false); const v = new V(); let low = Infinity; for (const q of points(o)) low = Math.min(low, v.copy(q).applyMatrix4(o.matrixWorld).y); const x = o.position.x, z = o.position.z, w = waters.filter((b) => x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z).map((b) => b.max.y); return [+low.toFixed(3), +v.set(0, 0.5, 0).applyMatrix4(o.matrixWorld).y.toFixed(3), w.length ? +Math.max(...w).toFixed(3) : null, +x.toFixed(2), +z.toFixed(2)]; };
+    const off = (i) => { const d = s.layer.drawn.get(i); if (!d) return null; const w = s.layer.overrides.get(i) ?? d.to.p; return +Math.hypot(d.obj.position.x - w.x, d.obj.position.z - w.z).toFixed(3); };
+    const rec = window.__rec = { rows: [], dry: null, waters: waters.length, stop: false }; let drew = -1;
+    const step = () => {
+      if (rec.stop) return; requestAnimationFrame(step); if (s.renderer.info.render.frame === drew) return; drew = s.renderer.info.render.frame;
+      const sol = [...(window.__soulsV2?.souls?.values?.() ?? [])].find((x) => x.name === 'Sol'), r = sol && root.getObjectByName(sol.entityId), f = s.transportFrame?.()?.entities?.[sol?.entityId]; let hips = null, foot = Infinity; const v = new V();
+      r?.traverse((x) => { if (x.isBone) { x.updateWorldMatrix(true, false); v.setFromMatrixPosition(x.matrixWorld); hips ??= [v.x, v.y, v.z]; if (/foot|toe/i.test(x.name)) foot = Math.min(foot, v.y); } });
+      rec.rows.push([Date.now(), lie(s.layer.drawn.get(id)?.obj), hips?.map((x) => +x.toFixed(3)) ?? null, Number.isFinite(foot) ? +foot.toFixed(3) : null, f?.activity ?? null, f?.state?.seatIn ? 1 : 0, f?.p?.[1] ?? null, off(id), free ? off(free) : null]);
+      if (dry && rec.rows.length % 30 === 1) { const o = s.layer.drawn.get(dry)?.obj; if (o) rec.dry = [lie(o), s.layer.contextGroundAt?.(o.position.x, o.position.z) ?? s.layer.groundAt(o.position.x, o.position.z)]; }
+    };
+    requestAnimationFrame(step);
+  }, { own, made: entityId(node(NAME).id), dry: dry ? entityId(dry.id) : null, free: free ? entityId(free.id) : null });
+  const board = async () => { let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt'); say('at the oars', { answer: brief(on) }); };
+  await sleep(5000); mark('empty'); await still(a.p, 'moored-empty'); await sleep(4000); mark('boards'); await board(); mark('sits'); await sleep(6000); await still(a.p, 'moored-rider');
+  mark('leaves'); say('steps out', { answer: brief(await sol.cli('act', 'walk:-122,26', '--wait')) }); mark('ashore'); await sleep(3000);
+  await board(); await sleep(6000); mark('rows'); say('Sol rows', { answer: brief(await sol.cli('act', `carrier:steer:${b}`, 'x=-140', 'z=-37')) }); await sleep(14_000); mark('end');
+  if (dry) { await go(a.p, { eye: [17.5, 1.8, 63], at: [14, 0.3, 60] }); await sleep(4000); await still(a.p, 'dry-land'); await sleep(1500); }
+  const got = await a.p.evaluate(() => { const r = window.__rec; r.stop = true; return r; }); writeFileSync(join(OUT, 'float-rows.json'), JSON.stringify({ marks, ...got }));
+  const T = Object.fromEntries(marks), sum = (from, to) => { const g = got.rows.filter((r) => r[0] > from && r[0] < to && r[1]?.[2] != null).map((r) => r[1]); if (!g.length) return null; const low = g.map((x) => x[0] - x[2]), rim = g.map((x) => x[1] - x[2]); const m = (l) => [Math.min(...l), l.reduce((p, q) => p + q, 0) / l.length, Math.max(...l)].map((x) => +x.toFixed(3)); return { pictures: g.length, water: g[0][2], lowestFromWater: m(low), rimFromWater: m(rim) }; };
+  say('how it lies (least, mean, most, m)', { moored: sum(T.empty, T.boards), rider: sum(T.sits, T.leaves), rowed: sum(T.rows + 2000, T.end), dryLand: got.dry, waters: got.waters, hullFromTheWorldsPlace: { all: Math.max(...got.rows.map((r) => r[7] ?? 0)), rowed: Math.max(...got.rows.filter((r) => r[0] > T.rows).map((r) => r[7] ?? 0)), free: Math.max(...got.rows.map((r) => r[8] ?? 0)) } });
+  await a.close(); await end();
+  await film('float-in-and-out', T.boards - 1000, T.ashore + 1500, { fixed: { position: [-126.4, 0.2, 21], target: [-130, -1.6, 23.5], fov: 50 } }, 60);
+  await film('float-above', T.rows - 4000, T.rows + 3000, { fixed: { position: [-128.4, 1.2, 21.6], target: [-130, -2, 23], fov: 50 } }, 30);
+  const row = got.rows.filter((r) => r[1]), keys = []; for (let k = 0; k <= 9; k++) { const p = (row.find((r) => r[0] >= T.rows + 3000 + k * 1000) ?? row.at(-1))[1]; keys.push({ at: k, position: [p[3] - 4.4, -0.9, p[4] + 2], target: [p[3], -1.7, p[4]], fov: 45 }); }
+  await film('float-along', T.rows + 3000, T.rows + 12_000, { path: keys, smooth: true }, 60);
+}
 let bad = 0;
 try {
   if (what === 'crowd') process.env.V2_SEED_SOULS = '80';
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff, hands, crowd, follow, gene }[what] ?? easel)();
+  await ({ boat, works, castoff, hands, crowd, follow, gene, float }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);
