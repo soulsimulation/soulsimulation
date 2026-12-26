@@ -24,7 +24,7 @@ import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
-import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
+import { libraryDef, outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { KIND_COVER } from './source/kind-bounds.ts';
 import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, listOf, type Fields, type StateDef } from './source/kinds-state.ts';
@@ -726,7 +726,11 @@ export class CreatorKinds {
       }
       // W2 (0.135): a kind neither defined by a creator nor shown by the world's own things draws by its library def,
       // else by its content entry's own shape
-      const own = this.defs.get(n.kind) ?? self, old = own ? undefined : this.oldDefs.get(plain(n.kind));
+      const own = this.defs.get(n.kind) ?? self, scenes = own ? undefined : this.oldDefs.get(plain(n.kind));
+      // #11008: the scene's def of a way or an area draws nothing without its line or outline: a bridge a creator puts at a
+      // point in a world that has some is drawn by its entry's shape, as in a world that has none
+      const form = scenes && ((m.resolvedDef?.(scenes) as StoredDef | undefined) ?? libraryDef(n.kind))?.form;
+      const old = (form === 'path' && !((n.line?.length ?? 0) >= 2)) || (form === 'area' && !((n.outline?.length ?? 0) >= 3)) ? undefined : scenes;
       const tint = tintState(n.tint); // R4: a creator's tint, as world-state.ts gives the world's own things theirs
       const eid = entityId(id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an

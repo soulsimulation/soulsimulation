@@ -268,6 +268,21 @@ test('a road a creator lays (place --path) is drawn along its line by its librar
   assert.deepEqual((d2.diff.upserts as { def: string }[]).map((u) => u.def), ['core-footpath@1']);
 });
 
+test('#11008: in a world whose own scene has a bridge, a creator\'s at a point is drawn by its entry\'s shape; one along a line by the scene\'s def', () => {
+  const scenes = { id: 'e_bridge01', def: 'core-bridge@2', in: { parent: 'world' }, shape: { path: [[0, 5], [5, 5]] } };
+  const entry = { format: 'souls-entry/1', kind: 'eden:bridge', geometry: { bounds_mm: [10000, 3000, 4000] }, looks: { shape: { round: 4, palette: { deck: '#8a6a48' }, tags: [], shapes: [{ kind: 'box', at: [0, 900, 0], size: [10000, 100, 4000], tint: 'deck' }] } } };
+  const drawn = (id: string, extra: object) => {
+    const k = new CreatorKinds(), layer = { seq: 1, model: { entities: new Map<string, { id: string; def?: string }>([['e_bridge01', scenes]]), defs: new Map<string, unknown>() } };
+    k.apply([root, node('ab.1', 'eden:bridge@1220ab', [0, 0, 0], { origin: 'e_bridge01', line: [[0, 5000], [5000, 5000]] }),
+      { ...node('entry:eden:bridge@1220ab', 'souls:kind', [0, 0, 0]), parent: null, defines: 'eden:bridge@1220ab', entry: bytes(entry) }, node(id, 'eden:bridge@1220ab', [30_000_000, 0, 0], extra)] as never, []);
+    return (k.next(layer, 1)!.diff.upserts as { id: string; def: string; p?: number[]; shape?: object }[]).find((u) => u.id === entityId(id))!;
+  };
+  const at = drawn('ee44.1', {});
+  assert.match(at.def, /^v2-eden-bridge/); assert.deepEqual(at.p, [30, 0, 0]);
+  const along = drawn('ee44.2', { line: [[0, 0], [9000, 0]], lineWidth: 2000 });
+  assert.equal(along.def, 'core-bridge@2'); assert.deepEqual(along.shape, { path: [[0, 0], [9, 0]], width: 2 });
+});
+
 test('a piece furnish places in a room (named `<room>-<item>` in field 1, as today names it) is drawn, at its world pose; the building\'s rooms and windows are not', () => {
   const k = new CreatorKinds();
   const cottage = { id: 'e_cot1', def: 'core-cottage@3', in: { parent: 'world' }, p: [44, 0, 10] };
