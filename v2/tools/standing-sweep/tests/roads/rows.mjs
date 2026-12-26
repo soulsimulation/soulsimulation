@@ -1,5 +1,6 @@
 // MEASURE ONLY (#4932): the drives `act drive:<place>` asks for in the town, as the client plans them, with the roads the
-// template marks (`marked`), with the camp's road marked too (`camp`), and with none marked, as before (`none`).
+// template marks (`marked`), with only its asphalt marked (`paved`: neither North Road nor Beach Road), with the camp's road marked
+// too (`camp`), and with none marked, as before (`none`). ARMS=<arm,arm> takes only those.
 //   node rows.mjs <work folder: facts.json and the client's route.mjs> <template>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +11,9 @@ const t = JSON.parse(readFileSync(template, 'utf8')), facts = JSON.parse(readFil
 const ways = t.batches.flatMap((b) => b.ops).filter((o) => o.op === 'place' && ['core/street@1', 'core/road@1'].includes(o.def))
   .map((o) => ({ id: o.name, name: o.about?.title, line: o.shape.path, wide: o.params.width, drive: o.params.drive }));
 const marked = ways.filter((w) => w.drive), camp = [...marked, ways.find((w) => w.id === 'camp-road')], wide = ways.filter((w) => w.wide >= 6);
-const arms = { marked: Object.assign([...marked], { marked: true }), camp: Object.assign(camp, { marked: true }), none: Object.assign(wide, { marked: false }) };
+const arms = { marked: Object.assign([...marked], { marked: true }), camp: Object.assign(camp, { marked: true }), none: Object.assign(wide, { marked: false }),
+  paved: Object.assign(marked.filter((w) => w.id !== 'north-road' && w.id !== 'beach-road'), { marked: true }) };
+const asked = process.env.ARMS?.split(',') ?? Object.keys(arms);
 console.log(`WAYS marked ${marked.length}: ${marked.map((w) => w.id).join(' ')}; as before ${wide.length}`);
 writeFileSync(`${work}/ways.txt`, ways.map((w) => [w.id, Math.round(w.wide * 1e6), ...w.line.flat().map((v) => Math.round(v * 1e6))].join(' ')).join('\n'));
 
@@ -35,8 +38,8 @@ const goal = (p, from, roads) => {
 };
 const rows = [];
 /** One after another from where the car stands: `[x, z, yaw, metres and degrees]`, then the places' names. */
-const trip = (what, start, names, only = Object.keys(arms)) => {
-  for (const arm of only) {
+const trip = (what, start, names, only = asked) => {
+  for (const arm of only.filter((a) => asked.includes(a))) {
     let from = start; const roads = arms[arm];
     rows.push('');
     names.forEach((n, i) => {
@@ -54,6 +57,6 @@ const inCamp = ['Chiba', 'Campus Kitchen and Dining Hall', 'Mimos', 'Campus Show
 const town = ['Bombay Beach', 'The Inn', 'The Café', 'The Market', 'The Church', 'The Drive-In', 'The Camping Ground', 'The Beach', 'The Pier', 'Highway 111', 'Camp Road', 'Beach Road', 'Aisle of Palms', '1st Street', 'Avenue H', '4th Street'];
 for (const n of town) trip('car', CAR, [n, 'Camp Bus Stop']);
 for (const n of inCamp) { trip('car', CAR, [n, 'Camp Bus Stop']); trip('inn', INN, [n]); }
-for (const n of ['Beach Road', 'The Beach', 'The Pier', 'Beach Bus Stop', 'The Swing in the Sea', 'The Ribs', 'The Ring of Posts', 'The Tyre Tower']) trip('cafe', CAFE, [n, 'The Inn'], ['marked', 'none']);
+for (const n of ['Beach Road', 'The Beach', 'The Pier', 'Beach Bus Stop', 'The Swing in the Sea', 'The Ribs', 'The Ring of Posts', 'The Tyre Tower']) trip('cafe', CAFE, [n, 'The Inn'], ['marked', 'paved', 'none']);
 writeFileSync(`${work}/rows.txt`, rows.join('\n'));
 console.log(`ROWS ${rows.filter(Boolean).length}`);

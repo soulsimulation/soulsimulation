@@ -92,6 +92,9 @@ fn way_there() {
     let work = std::env::var("WORK").unwrap();
     let ways = ways(&std::fs::read_to_string(format!("{work}/ways.txt")).unwrap());
     let with_camp: Vec<Road> = roads.iter().cloned().chain(ways.iter().filter(|w| w.0 == "camp-road").map(|w| w.1.clone())).collect();
+    let asphalt = |n: &str| ["highway-", "town-", "avenue-", "street-"].iter().any(|a| n.starts_with(a));
+    let paved: Vec<Road> = ways.iter().filter(|w| asphalt(&w.0)).map(|w| w.1.clone()).collect();
+    assert_eq!(paved.len(), 16);
     let all: Vec<Road> = ways.iter().map(|w| w.1.clone()).collect();
     let rows = std::fs::read_to_string(format!("{work}/rows.txt")).unwrap();
     let trips: Vec<&str> = rows.split("\n\n").collect();
@@ -108,6 +111,7 @@ fn way_there() {
             let marked = match arm {
                 "marked" => roads.clone(),
                 "camp" => with_camp.clone(),
+                "paved" => paved.clone(),
                 _ => Vec::new(),
             };
             let free = Ground { surface: surface.clone(), tops: tops.clone(), own: Vec::new(), near: Vec::new(), about: Vec::new(), from: None, roads: marked.into() };
