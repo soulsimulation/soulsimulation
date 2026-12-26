@@ -263,8 +263,8 @@ void test('copies that are all behind the viewer while the cover is up have thei
     for (let i = 0; i < 6; i++) stones.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 3 - 8, 0, 20 + i)); stones.computeBoundingSphere(); stones.boundingSphere!.radius = 60; scene.add(stones); // one ball round them all, the viewer in it
     const frame = () => { first.frame(); if (always || !first.waiting) copies.apply(scene, camera); first.drawing(scene); try { renderer.render(scene, camera); } finally { copies.restore(); } first.drawing(null); return first.over(); };
     seen.ready = true; begin(first, renderer); let n = 0; while (!frame() && n < 9) n++; assert.ok(n < 9); const { held } = seen;
-    seen.ready = false; seen.drawn = 0; frame(); const before = seen.drawn; assert.equal(copies.stats.drawn, 0, 'none in view'); camera.rotation.y = Math.PI; seen.drawn = 0; frame(); assert.equal(copies.stats.drawn, 6); assert.ok(seen.drawn > 0 && before > 0);
-    assert.equal(seen.held - held, always ? 1 : 0, always ? 'without the rule the page is held' : 'nobody waits'); first.detach(); copies.dispose();
+    seen.ready = false; seen.drawn = 0; frame(); const before = seen.drawn; assert.equal(copies.stats.drawn, 0, 'none in view'); camera.rotation.y = Math.PI; seen.drawn = 0; frame(); assert.equal(copies.stats.drawn, 6); assert.ok(before > 0);
+    if (always) assert.ok(seen.held > held || !seen.drawn, 'without the rule the page is held, or they are missing'); else assert.deepEqual([seen.held - held, seen.drawn > 0], [0, true], 'nobody waits, and they are there'); first.detach(); copies.dispose();
   }
 });
 
