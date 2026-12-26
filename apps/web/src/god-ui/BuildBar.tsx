@@ -13,8 +13,11 @@ import type { Asked, Op, V2Creator } from '../v2-engine/creator-socket.ts';
 import { aboutSets, arrivalSet, boxIn, boxOf, buildHeader, buildKinds, buildNodes, isNamedPlace, isPlace, isThing, moveOp, namePlaceOp, namingOf, placeKind, placeMiddle, placeOp, placeUnder, placedAt, removeOp, setBuildClicks, shortKind, thingNear, thingOf, turnOp, unnameSets, type Naming } from '../v2-engine/creator-build.ts';
 import { catalogueOf, pinnedKinds, searchKinds } from '../v2-engine/creator-catalogue.ts';
 import { choose, chosen } from './message-about.ts';
+import { entityId } from '../v2-engine/entity-id.ts';
+import { placedOf } from '../v2-engine/world-state.ts';
+import { EditPreview, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
 
-type Entity = { layer?: { group?: THREE.Object3D; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
+type Entity = { layer?: { group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
   renderer?: { domElement: HTMLCanvasElement }; controls?: { enabled: boolean } };
 const world = () => (window as unknown as { __soulsEntity?: Entity }).__soulsEntity ?? null;
 /** An arrow key's step, metres. */
@@ -52,8 +55,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
   }, [selected, draft, spot]);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const live = useRef({ mode, kind, selected, busy, onClose });
-  live.current = { mode, kind, selected, busy, onClose };
+  const live = useRef({ mode, kind, selected, busy, onClose, entries });
+  live.current = { mode, kind, selected, busy, onClose, entries };
 
   // the world's kinds, as the stream shows them
   useEffect(() => {
@@ -98,13 +101,14 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
   useEffect(() => { if (mode !== 'name') setDraft(null); }, [mode]);
 
   const turnRef = useRef<(id: string, yaw: number) => void>(() => {});
+  const removeRef = useRef<(id: string) => void>(() => {});
   /** Hides Name's box once it is named, abandoned or left. */
   const boxRef = useRef<(on: boolean) => void>(() => {});
   useEffect(() => { if (!draft) boxRef.current(false); }, [draft]);
   const send = useRef(async (ops: Op[] | Asked, done: string) => {
     setBusy(true); setNote(null);
     try { const r = await (await creator).answer(Array.isArray(ops) ? { ops } : ops, done); setNote({ text: r.said }); return r.names; }
-    catch (e) { setNote({ text: (e as Error).message, bad: true }); return null; }
+    catch (e) { const said = (e as Error).message; setNote({ text: previewBoxes() ? refusedPlainly(said) : said, bad: true }); return null; }
     finally { setBusy(false); }
   }).current;
 
@@ -154,17 +158,36 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const nodes = buildNodes(); if (!nodes || !to) return;
       const op = moveOp(nodes, id, to);
       if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-      void send([op], `Moved the ${shortKind(nodes.get(id)!.kind)} to (${to[0].toFixed(1)}, ${to[2].toFixed(1)}).`);
+      const e = entityOf(id);
+      void shown(boxOfThing(id, to), 'stands', () => send([op], `Moved the ${shortKind(nodes.get(id)!.kind)} to (${to[0].toFixed(1)}, ${to[2].toFixed(1)}).`), () => e);
     };
     const turn = (id: string, yaw: number) => {
       const nodes = buildNodes(); if (!nodes) return;
       const op = turnOp(nodes, id, yaw);
       if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-      void send([op], `Turned the ${shortKind(nodes.get(id)!.kind)} 15° ${yaw > 0 ? 'left' : 'right'}.`);
+      const e = entityOf(id);
+      void shown(boxOfThing(id, null, yaw), 'stands', () => send([op], `Turned the ${shortKind(nodes.get(id)!.kind)} 15° ${yaw > 0 ? 'left' : 'right'}.`), () => e);
     };
     turnRef.current = turn;
+    const remove = (id: string) => { const k = buildNodes()?.get(id)?.kind, e = entityOf(id); void shown(boxOfThing(id), 'goes', () => send([removeOp(id)], `Removed the ${k ? shortKind(k) : 'thing'}.`), () => e); };
+    removeRef.current = remove;
     // a ring on the selected thing, and where a drag would put it: interface only, never the thing itself
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.85, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffb02e', depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
+    // the boxes (edit-preview.ts), where this page shows them: under the pointer, and at the place asked for
+    const boxed = previewBoxes() ? new EditPreview({ scene: () => world()?.scene, drawn: (e) => world()?.layer?.drawn?.get(e) }) : null;
+    /** The box of thing `id` at `to` (where it stands, if not said), turned by `by`; null when the page can't say how large it is. */
+    const boxOfThing = (id: string, to?: readonly number[] | null, by = 0): Box | null => {
+      const nodes = buildNodes(), n = nodes?.get(id), at = n && placedOf(nodes!, id), size = n && kindSize(n.kind, live.current.entries);
+      return at && size ? { at: [...(to ?? at.p)] as Box['at'], yaw: at.yaw + by, size } : null;
+    };
+    /** Shows `b` until the edit `sent` is answered, and its thing is drawn. */
+    const shown = (b: Box | null, how: 'stands' | 'goes', sent: () => Promise<Map<number, string> | null>, entity: (names: Map<number, string>) => string | null) => {
+      if (boxed && b) boxed.ask(b, how);
+      const r = sent();
+      if (boxed && b) void r.then((names) => { if (names) boxed.took(entity(names)); else boxed.refused(); });
+      return r;
+    };
+    const entityOf = (id: string) => { const o = buildNodes()?.get(id)?.origin; return o && world()?.layer?.drawn?.has(o) ? o : entityId(id); };
     ring.renderOrder = 998; ring.visible = false; ring.name = 'build-ring'; w.scene?.add(ring);
     // Name's box while it is drawn and until it is named: interface only, never sent
     const box = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffb02e', depthTest: false, transparent: true, opacity: 0.35, side: THREE.DoubleSide }));
@@ -186,6 +209,18 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     /** Whether the selected node is a thing (a place is not dragged, moved or removed here). */
     const thingSelected = () => { const s = live.current.selected, n = s ? buildNodes()?.get(s) : undefined; return !!n && isThing(n); };
 
+    // the box under the pointer, once a picture: the kind to be placed, or the selected thing while it is dragged
+    let over: { x: number; y: number } | null = null, aiming = 0;
+    const follows = () => {
+      aiming = requestAnimationFrame(follows);
+      const { mode: m, kind: k, selected: s, busy: b, entries: list } = live.current;
+      if (b) { boxed!.aim(null); return; }
+      if (press?.drag && !press.from && s && dragTo) { boxed!.aim(boxOfThing(s, landing(s, dragTo.x, dragTo.z))); return; }
+      const size = m === 'place' && k && over && !press ? kindSize(k, list) : null, g = size && over ? groundAt(over.x, over.y) : null;
+      boxed!.aim(size && g ? { at: [g.x, g.y, g.z], yaw: 0, size } : null);
+    };
+    if (boxed) aiming = requestAnimationFrame(follows);
+
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.target !== canvas) return;
       press = { x: e.clientX, y: e.clientY, drag: false }; dragTo = null;
@@ -202,12 +237,13 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       }
     };
     const onMove = (e: PointerEvent) => {
+      if (boxed) over = e.target === canvas ? { x: e.clientX, y: e.clientY } : null;
       if (!press?.drag) return;
       e.stopPropagation();
       const g = groundAt(e.clientX, e.clientY); if (!g) return;
       dragTo = g;
       if (press.from) { if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) showBox(press.from, g); return; }
-      ring.visible = true; ring.position.set(g.x, g.y + 0.05, g.z);
+      ring.visible = !boxed; ring.position.set(g.x, g.y + 0.05, g.z);
     };
     const onUp = (e: PointerEvent) => {
       const p = press; press = null; if (!p) return;
@@ -235,7 +271,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         if (!nodes || !g || !k) return;
         const op = placeOp(nodes, k, [g.x, g.y, g.z]);
         if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-        void send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
+        const size = kindSize(k, live.current.entries);
+        void shown(size && { at: [g.x, g.y, g.z], yaw: 0, size }, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
         return;
       }
       select(e.clientX, e.clientY);
@@ -245,7 +282,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       if (e.key === 'Escape') { e.stopPropagation(); if (box.visible) setDraft(null); else if (live.current.selected) setSelected(null); else live.current.onClose(); return; }
       const s = live.current.selected;
       if (!s || live.current.busy || live.current.mode !== 'select' || !thingSelected()) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.stopPropagation(); e.preventDefault(); const k = buildNodes()?.get(s)?.kind; void send([removeOp(s)], `Removed the ${k ? shortKind(k) : 'thing'}.`); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.stopPropagation(); e.preventDefault(); remove(s); return; }
       if (e.key === '[' || e.key === ']') { e.stopPropagation(); e.preventDefault(); turn(s, e.key === '[' ? TURN : -TURN); return; }
       const arrow = ({ ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] } as Record<string, [number, number]>)[e.key];
       if (!arrow) return;
@@ -263,7 +300,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
-      setBuildClicks(false); clearInterval(follow);
+      setBuildClicks(false); clearInterval(follow); cancelAnimationFrame(aiming); boxed?.dispose();
       host.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);
@@ -334,7 +371,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
           <span>
             <button className="gp-btn gp-small" data-build-turn="left" disabled={busy} title="Turn 15° left ([)" aria-label="turn left" onClick={() => turnRef.current(selected!, TURN)}>↺ 15°</button>{' '}
             <button className="gp-btn gp-small" data-build-turn="right" disabled={busy} title="Turn 15° right (])" aria-label="turn right" onClick={() => turnRef.current(selected!, -TURN)}>↻ 15°</button>{' '}
-            <button className="gp-btn gp-small" data-build-remove="1" disabled={busy} onClick={() => { const s = selected!; void send([removeOp(s)], `Removed the ${shortKind(sel.kind)}.`); }}>Remove</button>
+            <button className="gp-btn gp-small" data-build-remove="1" disabled={busy} onClick={() => removeRef.current(selected!)}>Remove</button>
           </span>
         </div>
         : <p className="gp-dim">Click a thing, or a place, to select it.</p>}

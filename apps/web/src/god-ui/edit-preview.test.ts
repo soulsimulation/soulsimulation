@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { EditPreview, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
+import { previewedAt } from '../v2-engine/previewed.ts';
+
+const box: Box = { at: [3, 1, -2], yaw: 0.5, size: [1.6, 0.9, 0.5] };
+function page() {
+  const scene = new THREE.Scene(), drawn = new Map<string, DrawnThing>();
+  let t = 1000, turn: () => void = () => {};
+  const p = new EditPreview({ scene: () => scene, drawn: (e) => drawn.get(e), frame: (f) => { turn = f; return 1; }, stop: () => { turn = () => {}; }, now: () => t });
+  const stand = (at: readonly number[], yaw: number) => { const obj = new THREE.Object3D(); obj.position.set(at[0]!, at[1]!, at[2]!); obj.rotation.y = yaw; const d = { obj, t0: t, dur: 0.001 }; drawn.set('e_1', d); return d; };
+  return { p, scene, drawn, stand, state: () => p.group.userData.state as string, shown: () => p.group.children.filter((c) => c.visible).length, go: (ms: number) => { t += ms; turn(); } };
+}
+
+test('off unless the address asks for it', () => {
+  assert.equal(previewBoxes(''), false); assert.equal(previewBoxes('?a=1'), false); assert.equal(previewBoxes('?boxes=1'), true);
+});
+
+test('a kind is as large as the build knows it, else as its entry says, else nobody knows', () => {
+  const entries = [{ kind: 'yard:bench', geometry: { bounds_mm: [2000, 500, 400] } }, { kind: 'yard:odd', geometry: {} }];
+  assert.deepEqual(kindSize('eden:bench@ab12', entries, { 'eden:bench': [1600, 871, 549] }), [1.6, 0.871, 0.549]);
+  assert.deepEqual(kindSize('yard:bench@ab12', entries, {}), [2, 0.5, 0.4]);
+  assert.equal(kindSize('yard:odd', entries, {}), null); assert.equal(kindSize('yard:none', null, {}), null);
+});
+
+test('the box stands from the press on, and goes only once the thing itself is drawn there, whole', () => {
+  const w = page(); w.p.ask(box); w.go(16);
+  assert.equal(w.p.group.parent, w.scene); assert.equal(w.state(), 'asked'); assert.equal(w.shown(), 1);
+  assert.ok(previewedAt([3, 1, -2]) && !previewedAt([3, 1, -1]), 'the thing asked for appears in its place; another does not');
+  const d = w.stand(box.at, box.yaw); d.obj.userData.fills = Promise.resolve(); w.go(16); assert.equal(w.state(), 'asked', 'the world has not answered');
+  w.p.took('e_1'); w.go(16); assert.equal(w.state(), 'asked', 'its model is still on its way');
+  delete d.obj.userData.fills; w.go(16); assert.equal(w.state(), 'leaving'); assert.equal(w.shown(), 1);
+  w.go(200); assert.equal(w.state(), 'none'); assert.equal(w.shown(), 0); assert.ok(!previewedAt([3, 1, -2]));
+});
+
+test('a thing moved or turned has a box until it is drawn so', () => {
+  const w = page(), d = w.stand([0, 1, 0], 0.5); w.p.ask(box); w.p.took('e_1');
+  w.go(16); assert.equal(w.state(), 'asked'); d.obj.position.set(3, 1, -2); w.go(16); assert.equal(w.state(), 'leaving');
+  const t = page(), e = t.stand(box.at, 0.2); t.p.ask(box); t.p.took('e_1');
+  t.go(16); assert.equal(t.state(), 'asked'); e.obj.rotation.y = 0.5 + 2 * Math.PI; t.go(16); assert.equal(t.state(), 'leaving');
+  w.p.dispose(); t.p.dispose();
+});
+
+test('what is taken away is boxed until it is gone', () => {
+  const w = page(); w.stand(box.at, 0.5); w.p.ask(box, 'goes'); w.go(16); assert.equal(w.state(), 'asked'); assert.ok(!previewedAt([3, 1, -2]));
+  w.p.took('e_1'); w.go(16); assert.equal(w.state(), 'asked'); w.drawn.delete('e_1'); w.go(16); assert.equal(w.state(), 'leaving');
+});
+
+test('a refused edit takes its box away, and nothing of it is left', () => {
+  const w = page(); w.p.ask(box); w.go(16); w.p.refused(); assert.equal(w.state(), 'refused'); assert.ok(!previewedAt([3, 1, -2]));
+  w.go(300); assert.equal(w.shown(), 1); w.go(500); assert.equal(w.state(), 'none'); assert.equal(w.shown(), 0);
+});
+
+test('a thing the page never draws does not leave its box for ever', () => {
+  const w = page(); w.p.ask(box); w.p.took('e_1'); w.go(3900); assert.equal(w.state(), 'asked'); w.go(200); assert.equal(w.state(), 'leaving');
+});
+
+test('closing Build leaves nothing in the scene', () => {
+  const w = page(); w.p.aim(box); w.go(16); assert.equal(w.state(), 'aim'); w.p.ask(box); w.p.dispose(); assert.equal(w.scene.children.length, 0); assert.ok(!previewedAt([3, 1, -2]));
+});
+
+test('a refusal is said in plain words, with its name; one without such words is left as it was', () => {
+  assert.equal(refusedPlainly('Refused: edit.overlaps-thing'), 'It can\'t stand there: something is there already. (edit.overlaps-thing)');
+  for (const s of ['Refused: edit.root', 'Refused: edit.in-use (a Soul is using that thing: wait until it is done)', 'The world did not answer.']) assert.equal(refusedPlainly(s), s);
+});
