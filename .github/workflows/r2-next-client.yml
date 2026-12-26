@@ -1,0 +1,53 @@
+# Trial, never merged: the Soul client to be published next (soul 84a53ab585d52cfb98da2a607334d96f0b9fe148) with a world kit built here from this very commit of main.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-published
+on: { push: { branches: ['trial/r2-published-0639'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-published-0639', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 84a53ab585d52cfb98da2a607334d96f0b9fe148, ENGINE: a538f7642df6b12e317df8ce82d51b464e696e1e, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.39, KIT: '2.50' }
+jobs:
+  public:
+    name: "0.6.39 from its public address, on ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, windows-2025, macos-15] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, sparse-checkout: .github }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: node .github/trial/public.mjs 0.6.38 0.6.39 pub
+        env: { GH_TOKEN: '' }
+  renew:
+    name: the published 0.6.39, ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: a new person, by: person, arm: person }
+          - { what: a home of 0.6.35 that renews itself and goes back, by: renew4, arm: still }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The engine's programs from the published kit 2.50, and the page
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir "$RUNNER_TEMP/k" && gh release download kit-2.50 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.50.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k"
+          B="$RUNNER_TEMP/k/bin/linux-x64" P="$RUNNER_TEMP/k/lib"; { echo "V2_BIN=$B"; echo "V2_REPLICA_PKG=$P"; } >> "$GITHUB_ENV"; grep -m1 '"commit"' "$RUNNER_TEMP/k/kit.json"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$P" npx vite build --logLevel warn)
+      - name: As its owner's agent would do it
+        timeout-minutes: 24
+        env: { WANT_SHA: 'a8ff7eef26d390b336bdc07c26aa6749317db78afdd022767fc81a49267df9f5' }
+        run: |
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && git -C "$RUNNER_TEMP/soul" checkout -q "$SOUL_SHA" && (cd "$RUNNER_TEMP/soul" && npm install --no-audit --no-fund --silent)
+          SOUL_SRC="$RUNNER_TEMP/soul" node .github/trial/${{ matrix.by }}.mjs 0.6.35 0.6.39 .github/trial/pin-main.json ${{ matrix.arm }}
+      - if: always()
+        run: tail -n 15 .local/r2-renew/*/world/logs/*.log | cut -c1-240 | tail -60
