@@ -29,8 +29,7 @@ fn i11233_a_named_seat_is_taken_in_a_kind_the_world_defined_as_in_the_librarys()
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../content/kinds/vehicles/sailboat.json"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/vehicles/sailboat.json"),
         entries.join("sailboat.json"),
     )
     .unwrap();
