@@ -193,7 +193,8 @@ pub(crate) fn named_by(tree: &Tree, entries: &Json, thing: Id, form: &str) -> Op
     let form = entry.get("forms")?.get(form)?;
     let mut own = (1u64..).zip(entry.get("slots")?.obj()?);
     let by_name = |s: &Json| matches!(s.get("by_name"), Some(Json::Bool(true)));
-    Some(own.find(|(_, (slot, s))| by_name(s) && puts_into(form, slot))?.0)
+    own.find(|(_, (slot, s))| by_name(s) && puts_into(form, slot))
+        .map(|(n, _)| n)
 }
 
 /// How the place `slot` of a thing with this entry is asked for, and that it is free, in words: by the first of its forms
