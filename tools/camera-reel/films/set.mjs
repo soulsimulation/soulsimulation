@@ -13,7 +13,8 @@
 //
 // The films are film.mjs's, with their settings beside them: whose a film is stands there, not on the command line. The same
 // directors in every span, seed 1, and each two films of a span are a pair by every rule of pair.mjs. Between spans only the
-// recording and the seconds differ. A span in which two directors made the same film is passed over for the next reserve.
+// recording and the seconds differ. A span in which two directors made the same film, or in which the world stands otherwise
+// than by that rule, is passed over for the next reserve.
 // --recording  the recordings the films are of. With them a take whose only flaw is that the world stands for a moment is let
 //            through if that is the page's own, the same in all films of the span (pair.mjs `pagesOwn`, `STANDS`). The takes
 //            file keeps the flaw, and the key says beside it that it was let through, by which rule, and where the world stands.
@@ -21,7 +22,7 @@
 //            said in the file of takes before the first take. Main's newest commit in both pages must be the same, and all that
 //            director's films must be of that commit. The key holds it; the folder does not, and nothing printed says it.
 // Anything else that is wrong ends it, with the reason, and nothing is written. How many spans were dropped or filmed again
-// is printed, and in how many the world stands, without a name, for the person to be told with the films.
+// is printed, and in how many of those shown the world stands, without a name, for the person to be told with the films.
 import { randomInt } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -61,9 +62,9 @@ export function declare(file, other_build) {
 }
 
 /** Which spans are shown: `{spans, passed_over}`, or the reason why there is no set. `spans`, `reserves`: lists of a span's films (pair.mjs `factsOf`). `other`: `declared`'s.
- *  `still`: of each recorded stream by its id, the stretches without a part. `let_through`: the spans in which the world stands, and why that passes. */
+ *  `still`: of each recorded stream by its id, the stretches without a part. `let_through`: the spans in which the world stands, and why that passes, shown or not. */
 export function arrange(spans, reserves = [], other = null, still = {}) {
-  const names = (films) => films.map((f) => f.name).sort().join(', '), bad = [], let_through = [], all = [...spans, ...reserves];
+  const names = (films) => films.map((f) => f.name).sort().join(', '), bad = [], let_through = [], refused = new Map(), all = [...spans, ...reserves];
   if (!spans.length || spans[0].length < 2 || spans[0].length > LETTERS.length) throw Error('a set is one span or more, of two directors or more');
   for (const films of all) for (const f of films) if (!f.run) throw Error(`${basename(f.file)}: no settings beside it (<film>.run.json)`);
   for (const films of all) {
@@ -73,9 +74,10 @@ export function arrange(spans, reserves = [], other = null, still = {}) {
     for (const f of films) if (f.run.seed !== SEED) bad.push(`${at}: ${f.name} has seed ${f.run.seed}, not ${SEED}`);
     if (other) for (const f of films) if (f.name === other.director && f.run.build?.commit !== other.commit) bad.push(`${at}: ${f.name} was filmed on another page (${f.run.build?.commit}) than the one declared for it (${other.commit})`);
     // the flaw is there without the rule and gone with it: no other one is let through
-    const stood = films.filter((f) => flaws(f.run).length > flaws(f.run, { stands: true }).length), own = stood.length ? pagesOwn(films, still[films[0].run.recording.stream]) : null, stands = !!own?.stands;
-    if (own?.not) bad.push(...own.not.map((x) => `${at}: ${x}`));
-    if (stands) let_through.push({ span: where(films[0]), films: Object.fromEntries(stood.map((f) => [f.name, { sha256: f.sha256, flaws: flaws(f.run) }])), rule: STANDS, stands: own.stands });
+    const stood = films.filter((f) => flaws(f.run).length > flaws(f.run, { stands: true }).length), of = still[films[0].run.recording.stream], own = stood.length && of ? pagesOwn(films, of) : null, stands = !!own;
+    if (stood.length && !of) bad.push(`${at}: the recording is not at hand (--recording)`);
+    if (own?.not) refused.set(films, own.not.join('; '));
+    if (own?.stands) let_through.push({ span: where(films[0]), films: Object.fromEntries(stood.map((f) => [f.name, { sha256: f.sha256, flaws: flaws(f.run) }])), rule: STANDS, stands: own.stands });
     for (const [a, b] of pairsOf(films)) bad.push(...unlike(a, b, { other, stands }).map((x) => `${at}, ${a.name} and ${b.name}: ${x}`));
     for (const f of films) { const first = spans[0].find((x) => x.name === f.name); if (first) bad.push(...differ(first.run, f.run, ['stream', 'from_us', 'from', 'to']).map((x) => `${at}: not as the first span, ${x}`)); }
     if (Math.abs(films[0].probe.seconds - spans[0][0].probe.seconds) > .05) bad.push(`${at}: ${films[0].probe.seconds} s, and the first span ${spans[0][0].probe.seconds}`);
@@ -86,8 +88,8 @@ export function arrange(spans, reserves = [], other = null, still = {}) {
   for (let films of spans) {
     for (;;) {
       const same = pairsOf(films).map(([a, b]) => [a, b, twins(a, b)]).find((x) => x[2]);
-      if (!same) break;
-      passed.push({ span: where(films[0]), why: `${same[0].name} and ${same[1].name}: ${same[2]}` });
+      if (!same && !refused.has(films)) break;
+      passed.push({ span: where(films[0]), why: refused.get(films) ?? `${same[0].name} and ${same[1].name}: ${same[2]}` });
       if (!(films = rest.shift())) throw Error(`no set: ${passed.map((p) => `${p.span.recording} ${p.span.from} to ${p.span.to} s, ${p.why}`).join('; ')}: film the next reserve span and add it with --reserve`);
     }
     shown.push(films);
@@ -130,7 +132,7 @@ export function set({ spans, reserves = [], takes, out, key, recordings = [] }) 
     writeFileSync(key, JSON.stringify({ schema: 'souls-film-set/1', ...(other ? { other_build: other } : {}), ...(chosen.let_through ? { let_through: chosen.let_through } : {}), spans: listed, ...count }, null, 1), { flag: 'wx' });
     renameSync(part, out);
   } catch (e) { rmSync(part, { recursive: true, force: true }); throw e; }
-  return { out, spans: chosen.spans.length, films: made.length, dropped: count.dropped, filmed_again: count.again, world_stands_in: chosen.let_through?.length ?? 0 };
+  return { out, spans: chosen.spans.length, films: made.length, dropped: count.dropped, filmed_again: count.again, world_stands_in: chosen.spans.filter((films) => chosen.let_through?.some((l) => JSON.stringify(l.span) === JSON.stringify(where(films[0])))).length };
 }
 
 if (isMain(import.meta.url)) {

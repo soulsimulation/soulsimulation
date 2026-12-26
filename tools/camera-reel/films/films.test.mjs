@@ -14,7 +14,7 @@ import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, as
 import { FramePace } from '../../../apps/web/src/broadcast-empty.ts';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
-import { factsOf, flaws, rounds, sameSize, twins, unlike, pagesOwn } from './pair.mjs';
+import { factsOf, flaws, rounds, sameSize, twins, unlike, cameraIn, pagesOwn } from './pair.mjs';
 import { account, arrange, declare, declared, lot, set } from './set.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
@@ -224,20 +224,38 @@ test('a take in which the world stands for a moment passes only where that is th
   assert.match(passed.let_through[0].films.new.flaws.join(), /goes on unevenly 9 times/, 'the flaw is kept beside it');
   assert.equal(got([...span(0)], {}).let_through, undefined);
   assert.throws(() => got(ok, {}), /recording is not at hand.*goes on unevenly/);
-  assert.throws(() => got(film(three, undefined, (k) => (k === 1 ? three : []))), /the world stands at other pictures in today and new/);
-  assert.throws(() => got(film([...three, [800, 2]])), /the world stands 4 times, 3 at most/);
-  assert.throws(() => got(film([[200, 6]])), /stands for 200 ms at 6.70 s, 150 at most/);
-  assert.throws(() => got(ok, rest(ok, three.slice(0, 2))), /stands at 20.03 s, and no stretch without a part/);
-  assert.throws(() => got(ok, { aa: rest(ok).aa.map(([a, b]) => [a - 1_100_000, b - 1_100_000]) }), /no stretch without a part ends within the second before/);
-  const goes = (i) => i / 10, stops = (i) => i / 10 - Math.min(3, Math.max(0, i - 200)) / 10;
-  assert.equal(got(film([[200, 3], [400, 4]], [goes, (i) => goes(i) + 1, (i) => goes(i) + 2])).let_through[0].stands[0].camera.today, 'moves', 'the camera goes on in all of them');
-  assert.throws(() => got(film(three, [stops, stops, stops].map((f, k) => (i) => f(i) + k))), /the camera stops with the world at 6.70 s/);
-  assert.throws(() => got(film(three, [goes, () => 1, () => 2])), /the camera moves in one film and not in another/);
-  assert.throws(() => got(film(three, undefined, undefined, (k) => (k === 2 ? [20.07] : []))), /the camera cuts in one film and not in another/);
+  /** Refused, and so passed over: with no reserve there is no set, with one it is shown instead. */
+  const refused = (films, why, still = rest(films)) => { assert.throws(() => got(films, still), why); const r = arrange([films], [span(300)], null, still); assert.match(r.passed_over[0].why, why); assert.deepEqual([r.spans[0][0].run.from, r.let_through], [300, undefined]); };
+  const one = film(three, undefined, (k) => (k === 1 ? three : [])); assert.match(pagesOwn(one, rest(ok).aa).not.join(), /the world stands at other pictures in today and new/);
+  assert.throws(() => arrange([one], [span(300)], null, rest(ok)), /they show other moments of the world/, 'that is a fault of the tool or the machine, and no reserve hides it');
+  refused(film([...three, [800, 2]]), /the world stands 4 times, 3 at most/, rest(film([...three, [800, 2]]), [...three, [800, 2]]));
+  refused(film([[200, 6]]), /stands for 200 ms at 6.70 s, 150 at most/);
+  refused(ok, /stands at 20.03 s, and no stretch without a part/, rest(ok, three.slice(0, 2)));
+  refused(ok, /no stretch without a part ends within the second before/, { aa: rest(ok).aa.map(([a, b]) => [a - 1_100_000, b - 1_100_000]) });
+  const goes = (i) => i / 10;
+  assert.deepEqual(got(film(three, [goes, () => 1, () => 2])).let_through[0].stands[2].camera, { today: 'moves', new: 'rests', plain: 'rests' }, 'that is how directors differ');
+  refused(film(three, undefined, undefined, (k) => (k === 2 ? [20.07] : [])), /with a cut in one film and none in another/);
+  assert.equal(got(film(three, undefined, undefined, () => [20.07])).let_through[0].stands[2].camera.new, 'cuts', 'a cut in all of them');
   assert.throws(() => got(ok.map((f, k) => (k ? f : { ...f, run: { ...f.run, parts_late: 1 } }))), /today: 1 parts of the stream came late/, 'no other flaw passes with it');
   const jump = film(three).map((f) => { const t = f.ticks.map((x, i) => (i > 700 ? x + 1 : x)); return { ...f, ticks: t, run: { ...f.run, pictures: { ...f.run.pictures, uneven: 10 } } }; });
-  assert.throws(() => got(jump), /a step that is no stand of the world/);
+  refused(jump, /a step that is no stand of the world/);
   assert.deepEqual(stillIn({ parts: [{ from: 0, to: 5 }, { from: 5, to: 9 }, { from: 8, to: 12 }, { from: 20, to: 25 }] }), [[12, 20]]);
+});
+
+test('a camera that stops with the world is told from one that rests, goes on or slows down by itself', () => {
+  // the world goes on by `part` of a step in the stand's first picture and by none in the others, as in the films
+  const world = (n, part) => { const t = [0]; for (let i = 1; i < 200; i++) t.push(t[i - 1] + (i < 100 || i >= 100 + n ? 1 : i === 100 ? part : 0) * 31 / 50); return t; };
+  const says = (n, part, eye, cuts = [], look = () => 0) => { const t = world(n, part); return cameraIn({ track: t.map((x, i) => [x, ...[eye(x / .62, i), 0, 0].map((v) => +v.toFixed(2)), +look(x / .62, i).toFixed(2), 0, 0]), list: { cuts }, run: { fps: 1000 / 31 } }, { from: 100, to: 99 + n }); };
+  for (const n of [1, 2, 3, 4]) for (const part of [0, .12, .53, .7]) {
+    for (const v of [.05, .1, .4]) assert.equal(says(n, part, (w) => w * v), n - part < .02 / v ? 'moves' : 'stops', `tied to the world, ${n} pictures, ${part} of a step first, ${v} m a picture`);
+    assert.equal(says(n, part, (w, i) => i * .1), 'moves', 'goes on by the clock');
+    assert.equal(says(n, part, (w, i) => (i < 104 ? -((104 - i) ** 2) * .006 : 0)), 'moves', 'slows down by itself, to rest');
+    assert.equal(says(n, part, (w, i) => 3 * Math.log(1 + i / 100)), 'moves', 'and to a slower pace');
+    assert.equal(says(n, part, () => 3), 'rests');
+    assert.equal(says(n, part, () => 3, [], (w) => w * .1), 'stops', 'a pan');
+  }
+  assert.equal(says(3, .5, (w, i) => w * .1 + (i >= 98 ? 40 : 0), [98 * .031]), 'stops', 'the pace is that of its own shot');
+  assert.equal(says(3, .5, (w, i) => w * .1 + (i >= 101 ? 40 : 0), [101 * .031]), 'cuts');
 });
 
 test('a film whose settings are another\'s, or name no sum, is refused', (t) => {

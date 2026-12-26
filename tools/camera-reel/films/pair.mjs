@@ -64,8 +64,9 @@ export function sameSize(files) {
 
 /** When a still world wakes, the page has its first motion late, and its picture of the world may stand for about a tenth
  *  of a second. That is the page's own, as every visitor has it, and no fault of a take, if it is no longer than this,
- *  ms, no more often in a film, and comes so soon after a stretch without a part, µs. */
-export const STANDS = { ms: 150, times: 3, after_us: 1_000_000 };
+ *  ms, no more often in a film, and comes so soon after a stretch without a part, µs. In none of the films may the camera stop with it, going under `camera` of
+ *  its pace (`cameraIn`). */
+export const STANDS = { ms: 150, times: 3, after_us: 1_000_000, camera: 0.25 };
 /** Where the world stands or nearly stands in a film: `[{from, to, ms, at_us}]`, its pictures `from` to `to` that brought too
  *  little of it or none, how long they last, and the world's time there. Null when an uneven step is not of that kind, or the moments are not known. */
 export function standsIn({ ticks, run }) {
@@ -80,18 +81,25 @@ export function standsIn({ ticks, run }) {
   }
   return count === run.pictures?.uneven ? out : null;
 }
-/** What a film's camera does in the pictures of a stand: 'cuts', 'moves' or 'rests', or 'stops' when it moved before and after and not then. */
+/** What a film's camera does in a stand: 'cuts', 'stops' with the world, 'moves' or 'rests'. A camera tied to the world's time
+ *  goes on by as much as the world does, some of a step in the stand's first picture and then nothing. So what counts is how
+ *  far it goes beyond that, in what is missing of the world's steps: 'stops' if that is under a quarter of its pace in the
+ *  quarter second before and also after, up to a cut (one that slows down by itself is slower after it too). The track is in
+ *  whole centimetres: where it would not have gone two of them, nobody sees a stop. */
 export function cameraIn({ track, list, run }, { from, to }) {
-  const n = to - from + 1, moved = (a, b) => { const [p, q] = [track[Math.max(0, a)], track[Math.min(track.length - 1, b)]]; return p.slice(1).some((v, i) => v !== q[i + 1]); };
-  if ((list?.cuts ?? []).some((t) => { const at = Math.round(t * run.fps); return at >= from - 1 && at <= to + 1; })) return 'cuts';
-  if (moved(from - 1, to)) return 'moves';
-  return moved(from - 1 - n, from - 1) && moved(to, to + n) ? 'stops' : 'rests';
+  const cuts = new Set((list?.cuts ?? []).map((t) => Math.round(t * run.fps))), even = 1000 / run.fps;
+  for (let i = from; i <= to; i++) if (cuts.has(i)) return 'cuts';
+  const goes = (i) => Math.hypot(...[1, 2, 3].map((k) => track[i][k] - track[i - 1][k])) + Math.hypot(...[4, 5, 6].map((k) => track[i][k] - track[i - 1][k]));
+  const pace = (at, by) => { let sum = 0, n = 0; for (let i = at; n < Math.round(run.fps / 4) && i > 0 && i < track.length && !cuts.has(i); i += by) { sum += goes(i); n++; } return n ? sum / n : null; };
+  let went = 0, world = 0; for (let i = from; i <= to; i++) { went += goes(i); world += (track[i][0] - track[i - 1][0]) * TICK_US / 1000 / even; }
+  const missing = to - from + 1 - world, sides = [pace(from - 1, -1), pace(to + 1, 1)].filter((p) => p !== null);
+  if (sides.length && sides.every((p) => p * missing >= .02 && went - p * world < STANDS.camera * p * missing)) return 'stops';
+  return went ? 'moves' : 'rests';
 }
 /** Whether the stands in a span's films are the page's own: `{stands}`, or `{not: [reasons]}`. `films`: all of the span; `still`: the
- *  recording's stretches without a part (stream.mjs `stillIn`), null when the recording is not at hand. */
+ *  recording's stretches without a part (stream.mjs `stillIn`). */
 export function pagesOwn(films, still) {
   const all = films.map(standsIn), not = [], [first] = all, s = (i) => `${(i / films[0].run.fps).toFixed(2)} s`;
-  if (!still) return { not: ['the recording is not at hand (--recording)'] };
   for (const [k, l] of all.entries()) if (!l) not.push(`${films[k].name}: a step that is no stand of the world`);
   if (not.length) return { not };
   for (const [k, l] of all.entries()) if (JSON.stringify(l.map((x) => [x.from, x.to])) !== JSON.stringify(first.map((x) => [x.from, x.to]))) not.push(`the world stands at other pictures in ${films[0].name} and ${films[k].name}`);
@@ -104,7 +112,7 @@ export function pagesOwn(films, still) {
     x.camera = Object.fromEntries(films.map((f) => [f.name, cameraIn(f, x)]));
     const does = Object.values(x.camera);
     if (does.includes('stops')) not.push(`the camera stops with the world at ${s(x.from)}`);
-    for (const what of ['cuts', 'moves']) if (does.includes(what) && !does.every((v) => v === what)) not.push(`at ${s(x.from)} the world stands, and the camera ${what} in one film and not in another: to be decided by a person`);
+    if (does.includes('cuts') && !does.every((v) => v === 'cuts')) not.push(`the world stands at ${s(x.from)}, with a cut in one film and none in another`);
   }
   return not.length ? { not } : { stands: first.map((x) => ({ at_s: +(x.from / films[0].run.fps).toFixed(2), pictures: [x.from, x.to], ms: +x.ms.toFixed(1), still_us: x.still_us, camera: x.camera })) };
 }
