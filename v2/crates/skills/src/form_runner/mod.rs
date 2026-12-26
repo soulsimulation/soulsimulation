@@ -2429,6 +2429,9 @@ pub fn hatch_no(entry: &Value, hatch: &Hatch) -> Refusal {
 pub struct Limits {
     pub walk: Micros,
     pub step_move: Micros,
+    /// The longest movement of a creator's kind the run makes, with its margin (#10933), 0 when it makes none: such a
+    /// movement may last a minute, so its step is given that when it is more ([`Limits::of_move`]).
+    pub own_move: Micros,
     /// The walk's free speed, µm a second, and the world's tick, µs (N7's walk needs both).
     pub speed: i64,
     pub tick: Micros,
@@ -2442,10 +2445,18 @@ impl Default for Limits {
         Limits {
             walk: 60_000_000,
             step_move: 10_000_000,
+            own_move: 0,
             speed: 1_400_000,
             tick: 50_000,
             on_spot: false,
         }
+    }
+}
+
+impl Limits {
+    /// The deadline of a move step.
+    pub fn of_move(&self) -> Micros {
+        self.step_move.max(self.own_move)
     }
 }
 
@@ -3133,7 +3144,7 @@ impl Runner {
                 self.again_move = false;
                 self.recorded = self.since;
                 self.timer =
-                    Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
+                    Some(host.set_timer(self.limits.of_move(), name("souls:form-deadline")));
                 Next::Move {
                     name: mv,
                     node: on.unwrap_or(self.node),
@@ -3355,7 +3366,7 @@ impl Runner {
                     host.clear_timer(t);
                 }
                 self.timer =
-                    Some(host.set_timer(self.limits.step_move, name("souls:form-deadline")));
+                    Some(host.set_timer(self.limits.of_move(), name("souls:form-deadline")));
                 // A record again once REWRITE_US have passed since the last, so a viewer who comes in mid-dance (a
                 // page opened, reloaded or caught up) is given it within that long; else none.
                 let now = host.now();
