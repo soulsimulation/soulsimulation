@@ -148,7 +148,7 @@ export const JOBS = [
   { name: 'mars-engine', kind: 'mars-engine', assets: true, steps: ['V3-mars-engine'] },
   // Also no gate step (#1111). soul-trace drives the thin CLI in tools/world-launcher/soul. It runs the tools' own tests
   // too (tool-tests.mjs, #8840); one holds docs/site/client to the client the pin names, so the pin picks it.
-  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:soul-runtime|soul-trace|world-launcher/soul|physical-manifest)|content|packages/form-rules|docs/site/client|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
+  { name: 'soul-tools', kind: 'soul-tools', light: true, assets: false, steps: [], paths: new RegExp(String.raw`^(?:(?:tools/(?:soul-runtime|soul-trace|world-launcher/soul|physical-manifest)|content|packages/form-rules|docs/site/client|apps/web/src/v2-engine/source|${TOOL_DIRS.join('|')})/|docs/design/physical-coordination-manifest\.json$|v2/client/release\.json$)`) },
   // The kinds' case files (packages/form-rules/cases) and the entry gates that run them (tools/entry): only when a kind,
   // an activity's short file (content/activities, #6478), a case, the form rules or the entry tools change (`pathsOnly`:
   // full scope on a pull request, merge group or push never adds it), and in the daily full run on main.
