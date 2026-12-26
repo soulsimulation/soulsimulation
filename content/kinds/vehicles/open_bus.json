@@ -104,7 +104,7 @@
         {"kind": "box", "at": [1200, 1050, 0], "size": [60, 900, 9900], "round": 0, "tint": "paint"},
         {"kind": "box", "at": [0, 750, 4980], "size": [2440, 900, 40], "round": 0, "tint": "paint"},
         {"kind": "box", "at": [0, 1500, -4940], "size": [2440, 2400, 60], "round": 0, "tint": "paint"},
-        {"kind": "box", "at": [0, 1950, 5010], "size": [2200, 1200, 20], "round": 0, "tint": "glass"},
+        {"kind": "box", "at": [0, 2000, 5010], "size": [2400, 1600, 20], "round": 0, "tint": "glass", "material": "glass"},
         {
           "kind": "extrude",
           "at": [0, 2800, 0],
@@ -169,7 +169,9 @@
           "role": "wheel"
         },
         {"kind": "sphere", "at": [-850, 750, 5000], "r": 60, "segments": 5, "tint": "lamp"},
-        {"kind": "sphere", "at": [850, 750, 5000], "r": 60, "segments": 5, "tint": "lamp"}
+        {"kind": "sphere", "at": [850, 750, 5000], "r": 60, "segments": 5, "tint": "lamp"},
+        {"kind": "box", "at": [700, 745, 4160], "size": [300, 310, 300], "round": 0, "tint": "tyre"},
+        {"kind": "box", "at": [700, 1290, 4620], "size": [390, 20, 20], "round": 0, "tint": "tyre"}
       ],
       "round": 20,
       "palette": {
