@@ -32,7 +32,7 @@ function checkout(name) {
 /** Publishes a made-up kit of `co`'s commit as the site does: its tag, kit.json, the tarball and its hash. */
 async function publishKit(co, { version = VERSION, platform = hostPlatform(), sources, starts = true, commit = git(co, 'rev-parse', 'HEAD') } = {}) {
   const bin = join(root, `bin-${version}-${platform}`), pkg = join(root, 'pkg'), at = join(www, `releases/download/kit-${version}`);
-  for (const p of PROGRAMS) script(join(bin, p), p === 'worldd' && !starts ? 'echo "version GLIBC_9.99 not found" >&2; exit 1' : `echo "${p} of kit ${version}"`);
+  for (const p of PROGRAMS) script(join(bin, p), p === 'worldd' && starts !== true ? starts || 'echo "version GLIBC_9.99 not found" >&2; exit 1' : `echo "${p} of kit ${version}"`);
   put(join(pkg, 'replica.js'), 'export function initSync({ module }) { new WebAssembly.Module(module); }\n'); put(join(pkg, 'replica_bg.wasm'), Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
   await pack({ version, commit, bin, pkg, out: at, platform });
   if (sources) { const f = join(at, 'kit.json'); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), sources })); }
@@ -122,8 +122,9 @@ test('a machine the kit has no programs for builds and is told so; with its file
   for (const p of PROGRAMS) script(join(bin, 'bin', OTHER, p), `echo "${p} for ${OTHER}"`);
   execFileSync('tar', ['-czf', tar, '-C', bin, 'bin']);
   put(join(at, `souls-kit-${VERSION}-${OTHER}.sha256`), `${sha256(readFileSync(tar))}  ${VERSION}\n`);
-  const { engine } = await look({ checkout: co, env: env('platform'), from, host: OTHER });
+  const need = await look({ checkout: co, env: env('platform'), from, host: OTHER }), { engine } = need;
   assert.equal(engine.kit.files.length, 2);
+  assert.match(words(need).join('\n'), /built from these same sources: \d+\.\d MB\n/, 'no size unpacked: the kit does not list the second file\'s');
   await fetchKit(engine.kit, { ...engine, host: OTHER });
   const built = engineBuild({ checkout: co, compile: never });
   assert.equal(spawnSync(join(built.bin, 'gatewayd'), { encoding: 'utf8' }).stdout, `gatewayd for ${OTHER}\n`);
@@ -153,6 +154,8 @@ test('programs that do not start here are not used: the machine\'s own words are
   const co = checkout('old-system'); await publishKit(co, { starts: false });
   const { engine } = await look({ checkout: co, env: env('old-system'), from });
   await assert.rejects(fetchKit(engine.kit, engine), /do not start on this machine \(version GLIBC_9\.99 not found\)/);
+  await publishKit(co, { starts: 'kill -9 $$' });   // what macOS does with a program it does not let run
+  await assert.rejects(fetchKit(engine.kit, engine), /do not start on this machine \(the system ended worldd: SIGKILL\)/);
   assert.deepEqual(readdirSync(join(co, '.local/engine-builds')), []);
 });
 

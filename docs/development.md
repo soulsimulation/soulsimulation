@@ -169,7 +169,8 @@ what this run needs on this machine (linux-x64):
 ```
 
 - **It builds when** a file in `v2/` or `content/` differs from what every kit was built from, there are no programs for your
-  machine (today they are for Linux x64), GitHub is not reached, or a download is not whole. One sentence says which.
+  machine (there are for Linux x64 and for Apple silicon Macs, below), GitHub is not reached, or a download is not whole. One
+  sentence says which.
 - **Where it goes.** Into the checkout's ignored folders (`.local/`, `v2/target`, `v2/web/node_modules`); npm and cargo keep
   their own caches in your home. An older `caddy` of yours stays as it is.
 - **What is checked.** The kit against the sha256 published beside it, then each file against the kit's own list; `caddy`
@@ -177,6 +178,12 @@ what this run needs on this machine (linux-x64):
   not guard against somebody who can change this repository's releases: they could change the kit and its sum together, as
   they could the sources you cloned. Nothing here is signed. The sum of `caddy` is in the sources, so a file changed at its
   publisher later is refused too.
+- **On an Apple silicon Mac** the programs are a second file beside the kit, 22 MB, built once the release is out and there some
+  hours later; `--plan` says whether they are. Apple has not checked them: they carry no developer's signature. macOS refuses
+  such programs when a browser or a mail program has marked them as downloaded. What `run.sh` fetches has no such mark, so they
+  start without a question (seen on macOS 15.3 with its checks on). So let `run.sh` fetch them, not a browser; no protection of
+  your Mac has to be turned off for them. Where a Mac refuses them all the same, as one managed by an employer may, `run.sh`
+  says that they do not start and builds. For an Intel Mac and for Linux on ARM there are none.
 - **A fork** that publishes kits of its own names its address in `SOULS_KITS`.
 
 #### Until a release after 0.199 is out
