@@ -162,9 +162,9 @@ async function lamps() {
   const V = { street: [[-1570, 1.8, 980], [-1570, 1.6, 1100]], above: [[-1290, 95, 1330], [-1540, 0, 1060], 4000], 'turn-off-town': [[-1770, 2, 398], [-1875, 1.5, 456], 4000], 'way-in': [[-1874, 1.8, 505], [-1871, 1.6, 640], 4000], 'avenue-a': [[-1870, 1.8, 845], [-1870, 1.6, 1000]], '2nd-street': [[-1690, 1.8, 925], [-1560, 1.8, 925]], cafe: [[-1562, 1.8, 916], [-1545, 2.2, 938]], 'turn-off-camp': [[-448, 2, -570], [-486, 1, -612], 4000], 'town-entry-above': [[-1800, 60, 330], [-1875, 0, 560], 4000] };
   const at = async (v, n) => { const [eye, to, far] = V[n]; await go(v.p, eye, to, far); await settle(v.p, 9000, 1500); await go(v.p, eye, to, far); await sleep(400); };
   const mid = (a, q = 0.5) => +(a.slice().sort((x, y) => x - y)[Math.floor(a.length * q)] ?? NaN).toFixed(2);
-  await place(330, true); facts.times = [];
-  for (const [n, k] of [['1', 'a'], ['1', 'b'], ['2', 'b'], ['2', 'a']]) { if (!browser) break; world = both[k]; const v = await page(`${k}${n}`, 'hour=22:30'); await free(v.p);
-    for (const at1 of ['street', 'above', 'turn-off-town']) { if (!browser) break; await at(v, at1); const r = await v.p.evaluate(() => window.__lookProof.time(240)).catch((e) => ({ why: plain(e) })), i = await info(v.p).catch(() => null);
+  const timed = process.env.BB1_TIMED !== '0'; await place(330, timed); facts.times = [];
+  for (const [n, k] of timed ? [['1', 'a'], ['1', 'b'], ['2', 'b'], ['2', 'a']] : [['2', 'b'], ['2', 'a']]) { if (!browser) break; world = both[k]; const v = await page(`${k}${n}`, 'hour=22:30'); await free(v.p);
+    for (const at1 of ['street', 'above', 'turn-off-town']) { if (!browser) break; await at(v, at1); if (!timed) { await v.shot(at1); continue; } const r = await v.p.evaluate(() => window.__lookProof.time(240)).catch((e) => ({ why: plain(e) })), i = await info(v.p).catch(() => null);
       const row = r.interval ? { k, n, at: at1, frameMs: mid(r.interval), frame95: mid(r.interval, 0.95), scriptMs: mid(r.cpu), cardMs: mid(r.gpu), tris: i?.tris, calls: i?.calls } : { k, n, at: at1, why: r.why }; facts.times.push(row); say('TIME', JSON.stringify(row)); save(); if (n === '1') await v.shot(at1); }
     if (n === '2') for (const at1 of k === 'b' ? ['way-in', 'avenue-a', '2nd-street', 'cafe', 'turn-off-camp', 'town-entry-above'] : ['way-in', 'turn-off-camp']) { if (!browser) break; await at(v, at1); await v.shot(at1); }
     await v.end(); }
