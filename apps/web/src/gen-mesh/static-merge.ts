@@ -13,6 +13,7 @@
 // merged meshes keep shadows on. `?merge=0` turns this off for A/B measurement.
 import * as THREE from 'three';
 import { bakeColors, computeBounds, copyComponents, transformNormals, transformPoints } from './fast-geometry.ts';
+import { mirrorPlainLight } from './plain-metal.ts';
 
 const OFF = typeof location !== 'undefined' && new URLSearchParams(location.search).get('merge') === '0';
 const MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'bumpMap', 'lightMap', 'displacementMap', 'envMap'] as const;
@@ -47,7 +48,7 @@ export function mergeStatic(root: THREE.Object3D, animated: boolean): { before: 
     groups.forEach((g, gi) => {
       const mat = mats[g.materialIndex ?? 0]; if (!mat) return;
       const plain = plainOf(mat), s = mat as THREE.MeshStandardMaterial;
-      const key = plain ? `plain|${s.side}|${r2(s.roughness)}|${r2(s.metalness)}|${s.emissive.getHexString()}|${r2(s.emissiveIntensity)}|${s.flatShading}|${s.polygonOffset}` : `mat|${mat.uuid}`;
+      const key = plain ? `plain|${s.side}|${r2(s.roughness)}|${r2(s.metalness)}|${s.emissive.getHexString()}|${r2(s.emissiveIntensity)}|${s.flatShading}|${s.polygonOffset}|${!!s.userData.plainMetal}` : `mat|${mat.uuid}`;
       const b = parts[roof ? 1 : 0].buckets;
       let bucket = b.get(key); if (!bucket) b.set(key, bucket = { key, plain, mat, items: [] });
       bucket.items.push({ mesh: m, mat, matrix, group: Array.isArray(m.material) ? gi : -1 });
@@ -76,11 +77,12 @@ export function mergeStatic(root: THREE.Object3D, animated: boolean): { before: 
 // writes to a merged material (per-object edits take material-variants.ts); it lives for the page like a library material.
 const mergedMaterials = new Map<string, THREE.MeshStandardMaterial>();
 function mergedMaterial(s: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
-  const key = `${s.side}|${s.roughness}|${s.metalness}|${s.emissive.getHexString()}|${s.emissiveIntensity}|${s.flatShading}|${s.polygonOffset}|${s.polygonOffsetFactor}|${s.polygonOffsetUnits}`;
+  const key = `${s.side}|${s.roughness}|${s.metalness}|${s.emissive.getHexString()}|${s.emissiveIntensity}|${s.flatShading}|${s.polygonOffset}|${s.polygonOffsetFactor}|${s.polygonOffsetUnits}|${!!s.userData.plainMetal}`;
   let mat = mergedMaterials.get(key);
   if (!mat) {
     mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: s.roughness, metalness: s.metalness, emissive: s.emissive, emissiveIntensity: s.emissiveIntensity, side: s.side, flatShading: s.flatShading, polygonOffset: s.polygonOffset, polygonOffsetFactor: s.polygonOffsetFactor, polygonOffsetUnits: s.polygonOffsetUnits });
     mat.userData.edenAsset = true; mat.name = 'merged';
+    if (s.userData.plainMetal) mirrorPlainLight(mat);
     mergedMaterials.set(key, mat);
   }
   return mat;
