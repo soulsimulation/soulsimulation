@@ -368,10 +368,12 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
   } finally { await browser.close(); }
 }
 
-if (isMain(import.meta.url)) {
+// (not awaited at the top: a module this one loads later, and which loads it, would wait for it without end)
+async function main() {
   const a = process.argv.slice(2), opt = (k, d = null) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : d; };
   if (!opt('recording') || !opt('out') || opt('to') === null) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
   const span = { from: Number(opt('from', 0)), to: Number(opt('to')) };
   const { run, list } = await noted(opt('takes'), { recording: basename(resolve(opt('recording'))), ...span, director: askedOf(opt('query', '')) }, () => film({ recording: opt('recording'), ...span, out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', LEAD_S)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) }));
   console.log(JSON.stringify({ out: opt('out'), pictures: run.pictures, ms_a_picture: run.ms_a_picture, filmed_in_s: run.filmed_in_s, parts_late: run.parts_late, shots: list.length, cuts: cutsOf(list), errors: run.errors.length }));
 }
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e); process.exit(1); });  // (a take given up may still hold something open)

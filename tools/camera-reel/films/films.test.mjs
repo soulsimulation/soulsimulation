@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
 import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
@@ -211,6 +212,22 @@ test('every take leaves a word, and what nobody is shown is in the key and in th
   assert.deepEqual([got.dropped, got.again], [2, 2]);
   assert.deepEqual(got.lost.map((l) => [l.span.from, l.director, l.why]), [[200, undefined, 'new and plain: they show the same from the same places all through'], [0, 'new', 'Broadcast did not choose the picture for 4 of 30 s'], [100, 'plain', '2 parts of the stream came late'], [400, 'new', 'it ended without a word: its turn was over, or it was stopped']]);
   assert.throws(() => account(read().slice(2), given, chosen), /0-today.mp4 is not among the takes/);
+});
+
+test('the command itself, run as a process, notes a whole take and a failed one, and ends', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // only the filming is stubbed: the rest of film.mjs, and what it loads, is as it is
+  const hooks = join(dir, 'stub.mjs'), takes = join(dir, 'takes.jsonl'), real = { ...run, sha256: 'aa' };
+  writeFileSync(hooks, `import { registerHooks } from 'node:module';
+registerHooks({ load(url, context, next) { const m = next(url, context); if (!url.endsWith('/films/film.mjs')) return m;
+  const at = 'async function take(', source = String(m.source); if (!source.includes(at)) throw Error('nothing to stub');
+  return { ...m, source: source.replace(at, () => 'async function take(o) { if (o.from === 7) throw Error("no picture"); return { run: ' + ${JSON.stringify(JSON.stringify(real))} + ', list: [] }; }\\nasync function unused(') }; } });`);
+  const go = (from) => spawnSync(process.execPath, ['--import', hooks, fileURLToPath(new URL('./film.mjs', import.meta.url)), '--recording', join(dir, 'r'), '--from', `${from}`, '--to', '30', '--query', 'director=new', '--takes', takes, '--out', join(dir, 'x.mp4')], { encoding: 'utf8', timeout: 60_000 });
+  const whole = go(0); assert.equal(whole.status, 0, whole.stderr); assert.equal(JSON.parse(whole.stdout).pictures.file, 900);
+  const failed = go(7); assert.equal(failed.status, 1, failed.stderr); assert.match(failed.stderr, /no picture/);
+  const lines = readFileSync(takes, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map(({ take, began, ...l }) => l), [{ recording: 'r', from: 0, to: 30, director: 'new' }, { sha256: 'aa', flaws: flaws(real) }, { recording: 'r', from: 7, to: 30, director: 'new' }, { failed: 'no picture' }]);
+  assert.deepEqual([lines[0].take === lines[1].take, lines[1].take === lines[2].take], [true, false]);
 });
 
 test('the letters are drawn by lot, every order as likely, and the key is never in what is handed out', () => {

@@ -153,10 +153,11 @@ export async function pair({ films, out, chosen = null, proof = false }) {
   return { out, rounds: key.length, seconds, ...(proof ? { proof } : {}) };
 }
 
-if (isMain(import.meta.url)) {
+async function main() {
   const a = process.argv.slice(2), opt = (k) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : null; };
   const named = (v) => { const i = String(v ?? '').indexOf('='); return i > 0 ? [v.slice(0, i), v.slice(i + 1)] : null; }, first = named(opt('first')), second = named(opt('second'));
   if (!first || !second || first[0] === second[0] || !opt('out')) { console.error('pair.mjs --first <name>=<file.mp4> --second <name>=<file.mp4> --out <folder> [--chosen <name> | --proof]'); process.exit(2); }
   // which letter is which stays in key.json: whoever starts the readers need not know it
   console.log(JSON.stringify(await pair({ films: Object.fromEntries([first, second]), out: opt('out'), chosen: opt('chosen'), proof: a.includes('--proof') })));
 }
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e); process.exitCode = 1; });
