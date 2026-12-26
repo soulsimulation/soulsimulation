@@ -18,6 +18,7 @@ import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, t
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
 import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
+import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
@@ -793,7 +794,7 @@ export class V2Bridge {
   private rings: Map<string, { id: string; slots: number[] }> | null = null;
   private seatRings(): Map<string, { id: string; slots: number[] }> {
     // asked each frame: made again only when the copy's nodes change, and while a ring's thing is not yet keyed
-    if (this.rings && [...this.rings.keys()].every((k) => !k.startsWith('v2_'))) return this.rings;
+    if (this.rings && (!this.thingKey || [...this.rings.values()].every((r) => this.nodes.get(r.id)?.origin || this.thingKeys.has(r.id)))) return this.rings;
     const out = new Map<string, { id: string; slots: number[] }>();
     for (const n of this.nodes.values()) {
       if (!n.seats || isBody(n)) continue;
@@ -805,7 +806,8 @@ export class V2Bridge {
   }
 
   /** The page's entity id for thing `n` (the layer's thing it draws): `thingKey`'s answer by its origin or where it was
-   *  placed, kept once known; else its origin, else its node's entity id. */
+   *  placed, kept once known; else the layer's own name for its node (entity-id.ts `layerId`): the past's bridge has no
+   *  `thingKey`, and a creator's thing that is driven then stands elsewhere today. */
   private pageKey(n: NodeRec): string {
     let key = this.thingKeys.get(n.id);
     if (!key && this.thingKey) {
@@ -813,7 +815,7 @@ export class V2Bridge {
       key = home ? this.thingKey(n.origin, [home.p[0] / 1e6, home.p[1] / 1e6, home.p[2] / 1e6]) : undefined;
       if (key) this.thingKeys.set(n.id, key);
     }
-    return key ?? n.origin ?? entityOf(n.id);
+    return key ?? layerId(n);
   }
 
   /** #6812: the turn of thing `entity`'s ring of seats at world time `t`: from their declared points to where their
