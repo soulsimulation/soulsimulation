@@ -254,8 +254,9 @@ nightly_tests() {
   rm -f "$NIGHTLY_ROWS"
   return "$rc"
 }
-# The way back to the last engine from before checkpoint format 2, with that engine itself (#10197): its download and one
-# test, about a minute once this leg's tests are built.
+# The way back to the last engine from before checkpoint format 2, with that engine itself (#10197), and to the same one,
+# which knows no operators, with an operator's edits in the log: its download and two tests, about two minutes once this
+# leg's tests are built.
 older_worldd() { step older-worldd older_run; }
 # Its failure is kept (`older_failed`) and ends the leg after the other nightly tests ran: the older build is fetched
 # from another machine, and a fetch that fails says nothing of this commit's other tests.
@@ -264,7 +265,8 @@ older_run() {
     OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)")
     export OLDER_WORLDD
     cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact \
-      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it' || older_failed=1
+      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it \
+      operator::a_world_with_an_operators_edits_goes_back_to_an_older_engine' || older_failed=1
 }
 gap_rows() {
   cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
@@ -399,6 +401,12 @@ step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 step page-reuse node --test tools/dev/page-reuse.test.mjs
+# What a local world lacks is said, then fetched (#9473): a made-up kit from a file server on loopback, nothing built.
+step ready node --test tools/dev/ready.test.mjs
+# What a copy says and does about the time its computer slept (#10888).
+step slept node --test tools/dev/slept.test.mjs
+# A copy that another engine runs, and the way back from it (#10888).
+step before node --test tools/dev/before.test.mjs
 # What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
 step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.

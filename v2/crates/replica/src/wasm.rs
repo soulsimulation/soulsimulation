@@ -879,15 +879,23 @@ fn ops_in(v: &json::Value) -> Result<Vec<Op>, String> {
                     }
                 }
                 // #3728: rows into an array field (a land edit's changed terrain tiles).
-                Some("rows") => Op::Rows {
-                    node: node()?,
-                    field: uint_of(o.get("field"), "the rows' field")?,
-                    rows: match field_value(o.get("rows").ok_or("the rows")?)? {
+                Some(how @ ("rows" | "rows-out")) => {
+                    let node = node()?;
+                    let field = uint_of(o.get("field"), "the rows' field")?;
+                    let rows = match field_value(o.get("rows").ok_or("the rows")?)? {
                         Value::Array(rows) => rows,
                         _ => return Err("rows are an array".into()),
-                    },
-                },
-                _ => return Err("op is place, move, set, remove, doorway, link or rows".into()),
+                    };
+                    match how {
+                        "rows" => Op::Rows { node, field, rows },
+                        _ => Op::RowsOut { node, field, rows },
+                    }
+                }
+                _ => {
+                    return Err(
+                        "op is place, move, set, remove, doorway, link, rows or rows-out".into(),
+                    );
+                }
             })
         })
         .collect()
@@ -1658,7 +1666,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let targets: BTreeSet<(Ref, u64)> = ops
         .iter()
         .filter_map(|op| match op {
-            Op::Rows { node, field, .. } => Some((*node, *field)),
+            Op::Rows { node, field, .. } | Op::RowsOut { node, field, .. } => Some((*node, *field)),
             _ => None,
         })
         .collect();
@@ -1847,7 +1855,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                     }
                     Ok(())
                 }
-                Op::Rows { node, field, rows } => {
+                Op::Rows { node, field, rows } | Op::RowsOut { node, field, rows } => {
                     if let Some((code, words)) = crate::fields::world_only(*field) {
                         return Err((code, words.into()));
                     }
@@ -1874,15 +1882,25 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         Ref::Node(id) => nodes.get(id).and_then(|h| h.fields.get(field)),
                         Ref::New(_) => None,
                     });
-                    let to = crate::edit::merged_rows(now, rows).ok_or((
-                        "edit.rows",
-                        "rows go into a field of rows, each at least two values".to_owned(),
-                    ))?;
+                    let left = match op {
+                        Op::RowsOut { .. } => Some(crate::edit::rows_out(now, rows)?),
+                        _ => None,
+                    };
+                    let to = match &left {
+                        Some(left) => crate::edit::rows_left(now, left),
+                        None => crate::edit::merged_rows(now, rows).ok_or((
+                            "edit.rows",
+                            "rows go into a field of rows, each at least two values".to_owned(),
+                        ))?,
+                    };
                     // The world says for good: it alone knows whether it keeps the field in blocks.
                     let alone = !fields.contains_key(&(*node, *field))
                         && now.is_some_and(|v| crate::tree::in_blocks(*field, v))
                         && crate::tree::in_blocks(*field, &to);
-                    let more = crate::edit::rows_size(rows, &to, alone);
+                    let more = match &left {
+                        Some(left) => crate::edit::rows_out_size(left, &to, alone),
+                        None => crate::edit::rows_size(rows, &to, alone),
+                    };
                     written = crate::edit::write_size(None, written, more)
                         .map_err(|r| (r.name, r.detail))?;
                     fields.insert((*node, *field), to);

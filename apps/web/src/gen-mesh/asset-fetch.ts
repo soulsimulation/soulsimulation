@@ -174,7 +174,7 @@ self.onmessage = async (ev) => {
   finally { if (running.get(id) === job) running.delete(id); for (const ctl of job.requests) ctl.abort(); job.requests.clear(); }
 };`;
 
-type Job = { url: string; resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void; cleanup: () => void; posted: boolean };
+type Job = { url: string; resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void; cleanup: () => void; posted: boolean; early?: (bytes: number) => void };
 let worker: Worker | null | undefined;
 const stats = { delivered: 0, images: 0, failed: false, cdn: 0, get pending() { return jobs.size; } };   // probes (tools/speed)
 if (typeof window !== 'undefined') (window as unknown as { __assetWorker?: unknown }).__assetWorker = stats;
@@ -191,6 +191,7 @@ function start(): Worker | null {
       if (m.error !== undefined) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, false); job.reject(Object.assign(new Error(`asset fetch failed: ${m.error} (${job.url})`), m.status ? { status: m.status } : {})); return; }
       if (m.total !== undefined) assetBytes.headers(job.url, m.total);
       if (m.loaded !== undefined) assetBytes.progress(job.url, m.loaded);
+      if (m.total ?? m.loaded) job.early?.((m.total ?? m.loaded)!);
       if (m.buffer) { jobs.delete(m.id); job.cleanup(); assetBytes.done(job.url, true); stats.delivered++; if (m.cdn) stats.cdn++; stats.images += m.images?.length ?? 0; if (m.images?.length) decoded.set(m.buffer, new Map(m.images)); job.resolve(m.buffer); }
     };
     // a worker that cannot run (blocked blob: URLs) fails every pending job; later loads use FileLoader
@@ -208,8 +209,9 @@ export function decodedImagesOf(buffer: ArrayBuffer): Map<number, ImageBitmap> |
  *  would otherwise not give it until its downloads are already late. */
 export function warmAssetWorker() { start(); }
 
-/** The bytes of `url` (same origin), downloaded off the main thread; null when no worker is available. */
-export function fetchInWorker(url: string, signal?: AbortSignal): Promise<ArrayBuffer> | null {
+/** The bytes of `url` (same origin), downloaded off the main thread; null when no worker is available. `early` (#10877): the file has to wait until it is
+ *  read. It hears how large the file is, and the images stay packed, for in memory they are many times the file (GLTFLoader decodes them then). */
+export function fetchInWorker(url: string, signal?: AbortSignal, early?: (bytes: number) => void): Promise<ArrayBuffer> | null {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('asset request aborted', 'AbortError'));
   const w = start(); if (!w) return null;
   const abs = new URL(url, location.href).href, id = next++;
@@ -223,12 +225,12 @@ export function fetchInWorker(url: string, signal?: AbortSignal): Promise<ArrayB
       reject(signal?.reason ?? new DOMException('asset request aborted', 'AbortError'));
     };
     const cleanup = () => signal?.removeEventListener('abort', cancel);
-    const job = { url: abs, resolve, reject, cleanup, posted: false };
+    const job = { url: abs, resolve, reject, cleanup, posted: false, early };
     jobs.set(id, job); signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) { cancel(); return; }
     void cdnRoute(abs).catch(() => null).then((cdn: CdnRoute | null) => {
       if (jobs.get(id) !== job) return;   // cancelled or the worker failed while the manifest was loading
-      try { job.posted = true; w.postMessage({ id, url: abs, ...(cdn ? { cdn } : {}), images: !NO_IMAGES }); }
+      try { job.posted = true; w.postMessage({ id, url: abs, ...(cdn ? { cdn } : {}), images: !NO_IMAGES && !early }); }
       catch {
         jobs.delete(id); cleanup(); assetBytes.done(abs, false);
         reject(Object.assign(new Error(`asset worker unavailable (${abs})`), { unavailable: true }));

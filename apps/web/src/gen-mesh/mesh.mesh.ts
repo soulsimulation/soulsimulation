@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { frameHook, instantiate, loadAsset, loadLevel, type ModelInstance } from './gltf-assets.ts';
 import { levelSource } from './placed-models.ts';
-import { assetShown, deferLoad, isEager, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
+import { assetShown, deferLoad, isEager, LIGHT_FIRST, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
 import { registerMesh, type MeshBuilder } from './registry.ts';
 import { assetHidden } from '../moderation-hidden.ts';
 import { bindMotionModel, makeRig, type Gait } from './motion.ts';
@@ -20,11 +20,15 @@ import { lookKey } from './vocab-look.ts';
 import { trackShadowProxies } from './shadow-proxy.ts';
 import { meshLodAsset, type LodMake } from './mesh-lod.ts';
 import { variantOf } from './material-variants.ts';
+import { takesPlace } from '../rendering/newly-come.ts';
 import { addOwn, mayBeMany } from '../rendering/look/first-names.ts';
 
 const HIDE_ROOFS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hideRoofs') && new URLSearchParams(location.search).get('hideRoofs') !== '0';
 const MOVING = new Set(['wander', 'graze', 'fly', 'swim', 'follow']);
 const hashPhase = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return ((h >>> 0) % 10000) / 1000; };
+
+/** #10212: files that loaded in this page and stay in memory: such a one stands at once, with nothing lighter first. */
+const kept = new Set<string>();
 
 const meshBuilder: MeshBuilder = {
   gen: 'mesh',
@@ -58,15 +62,17 @@ const meshBuilder: MeshBuilder = {
     // one for the current distance is visible. A model loads the first time it is wanted; until it is in, the other
     // stays shown. One-model defs add their model straight to the holder, as before.
     const variants = new Map<string, { root: THREE.Object3D; inst?: ModelInstance; failed?: boolean }>();
-    let wanted = make.asset, clipHooked = false;
+    let wanted = make.asset, clipHooked = false, share: (() => void) | undefined;
     const show = () => {
-      const v = variants.get(wanted); if (!v || (!v.inst && !v.failed)) return;   // keep the shown one until this one is in
+      let sha = wanted, v = variants.get(sha);
+      if (!v?.inst) { for (const [other, x] of variants) if (x.inst) { sha = other; v = x; } if (!v?.inst && !v?.failed) return; }   // the other version until this one is in, or for good when it failed
       if (v.inst) inst = v.inst;
-      for (const [sha, x] of variants) x.root.visible = sha === wanted;
-      holder.userData.lodAsset = wanted;
+      for (const [other, x] of variants) x.root.visible = other === sha;
+      holder.userData.lodAsset = sha;
     };
     // VOCAB-MECH: GLBs outside the eager set load when the thing comes near the camera or in the background (lazy-assets.ts)
     const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { return loadAsset(sha).then((gltf) => {
+      kept.add(sha);
       if (gone) return;
       const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });
       const v = variants.get(sha); if (v) v.inst = loaded; else inst = loaded;
@@ -74,11 +80,12 @@ const meshBuilder: MeshBuilder = {
       // a hair towards the camera (the materials are shared per asset, so every copy of it gets the same)
       // (the materials are shared per asset and, merged, across assets: the offset is a shared variant, never a write)
       if (ctx.def.size.box[1] <= 0.06) loaded.object.traverse((o) => { const mesh = o as THREE.Mesh; if (!mesh.isMesh || !mesh.material) return; const lift = (m: THREE.Material) => variantOf(m, 'flat-offset', (x) => { x.polygonOffset = true; x.polygonOffsetFactor = -2; x.polygonOffsetUnits = -4; }); mesh.material = Array.isArray(mesh.material) ? mesh.material.map(lift) : lift(mesh.material); });
+      if (v && [...variants.values()].some((x) => x !== v && x.inst)) takesPlace(target);   // the other version stands there
       target.add(loaded.object); assetShown(sha); if (v) show();
       trackShadowProxies(loaded.object);   // lane PERF2: its one shadow caster draws only in the shadow pass (shadow-proxy.ts)
       // lane PERF2: repeated static copies (no clips, no roof to hide, no motion rig, no look) share one InstancedMesh per
       // part (glb-instances.ts); the holder (or the model's lod group) stays the anchor the layer eases, carries and removes
-      if (GLB_INSTANCING && !loaded.clips.length && !b && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) adoptInstance(sha, target, loaded.object);
+      if (GLB_INSTANCING && !loaded.clips.length && !b && !lookKey(ctx) && !loaded.object.getObjectByName('roof')) { const join = () => adoptInstance(sha, target, loaded.object); if (holder.userData.fills) share = join; else join(); }
       if (loaded.clips.length && !clipHooked) { clipHooked = true; loaded.play('Idle', Date.now() / 1000, { phase }); const hook = clipHook(); hook.userData.animates = true; holder.add(hook); }  // P1: an animated model never freezes (WorldEntityLayer.freeze)
       // a building cut with a `roof` group (the Mars campus pieces): hidden in the roofs-off view (?hideRoofs=1 or the
       // viewer's toggle). PARITY: not when the camera is inside — sim.mars.college keeps every ceiling, and its rooms are
@@ -101,13 +108,15 @@ const meshBuilder: MeshBuilder = {
     }); };
     // G8: a file hidden by moderation is not drawn at all (no request, no placeholder)
     if (assetHidden(make.asset)) return holder;
-    const start = (sha: string, target?: THREE.Object3D): Promise<void> => { if (isEager(sha)) return load(sha, target); return new Promise((done) => { holder.add(deferLoad(sha, () => load(sha, target).then(done), frameHook, holder)); noteDeferred(); }); };
+    const size = Math.max(...ctx.def.size.box) * (ctx.entity.s ?? 1), stands = (sha: string) => sha === make.asset ? variants.has(make.lod1!) && !variants.get(make.lod1!)!.failed : !!variants.get(make.asset)?.inst;
+    const start = (sha: string, target?: THREE.Object3D): Promise<void> => { if (isEager(sha)) return load(sha, target); return new Promise((done) => { holder.add(deferLoad(sha, () => load(sha, target).then(done), frameHook, holder, size, () => stands(sha))); noteDeferred(); }); };
     if (make.lod1 && !assetHidden(make.lod1)) {
       const at = new THREE.Vector3(); let tick = Math.floor(phase * 7) % 8;
       const want = (sha: string) => {
         wanted = sha;
-        if (!variants.has(sha)) { const root = new THREE.Group(); root.name = sha === make.asset ? 'lod0' : 'lod1'; root.visible = false; variants.set(sha, { root }); holder.add(root); void start(sha, root); }
-        show();
+        const ask = (one: string) => { if (variants.has(one)) return; const root = new THREE.Group(); root.name = one === make.asset ? 'lod0' : 'lod1'; root.visible = false; variants.set(one, { root }); holder.add(root); void start(one, root); };
+        if (LIGHT_FIRST && !variants.size && sha === make.asset && !isEager(sha) && !kept.has(sha)) ask(make.lod1!);   // #10212: nothing stands here yet: the lighter one is there sooner
+        ask(sha); show();
       };
       // t4-phone-new: with an arrival plan, the model the plan chose from the arrival eye starts now (lazy-assets.ts
       // plannedArrivalEye); the frame check below then follows the camera as before
@@ -122,7 +131,12 @@ const meshBuilder: MeshBuilder = {
     } else if (mayBeMany(ctx.def.name)) {   // #10653: the look may draw it from other files, and then never asks for its own
       const own = new THREE.Group(); levelSource.load ??= loadLevel;
       addOwn({ name: ctx.def.name, entity: ctx.entity.id, file: make.asset, holder, own, load: () => start(make.asset, own) });
-    } else void start(make.asset);
+    } else {
+      // empty until the file is in, also one that the page has (a promise later): WorldEntityLayer.draw keeps the picture that
+      // this one replaces until then, or the thing was gone for a picture at each new colour or state
+      const filled = holder.userData.fills = start(make.asset).then(() => { delete holder.userData.fills; });
+      void filled.then(() => {}).then(() => share?.());   // after the other has gone: two copies of a one-off would make a pool
+    }
     holder.addEventListener('removed', () => { gone = true; if (variants.size) for (const v of variants.values()) { v.inst?.dispose(); v.root.removeFromParent(); } else inst?.dispose(); });
     return holder;
   },

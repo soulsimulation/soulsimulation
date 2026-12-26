@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:cafe",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A cafe: a building with tables where people sit with a coffee.",
+    "building": "building",
+    "coffee_shop": "coffee shop",
+    "coffee_house": "coffee house",
+    "diner": "diner"
+  },
+  "card": { "text": "card", "category": "building", "synonyms": ["coffee_shop", "coffee_house", "diner"] }
+}

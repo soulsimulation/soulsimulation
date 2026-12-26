@@ -38,11 +38,12 @@ pub mod wire;
 use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
-use crate::ids::Id;
+use crate::ids::{Id, sha256};
 use crate::kinds::defined;
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most operations a batch may carry.
@@ -144,6 +145,109 @@ pub enum Op {
         field: u64,
         rows: Vec<Value>,
     },
+    /// Rows out of a node's array field (#10541): each is named `[first, second, hash]`, by its first two values and by
+    /// the hash of the whole row as it was put in ([`row_hash`]). Refused whole where one of them is not there so any
+    /// more ([`ROWS_CHANGED`]). The rows that stay keep their order.
+    RowsOut {
+        node: Ref,
+        field: u64,
+        rows: Vec<Value>,
+    },
+}
+
+/// A row to be taken out ([`Op::RowsOut`]) is not in the field as it is named: somebody changed it since, or took it out.
+pub const ROWS_CHANGED: &str = "edit.rows-changed";
+
+/// The hash that names a whole row ([`Op::RowsOut`]): SHA-256 of its one encoding.
+pub fn row_hash(row: &Value) -> Option<[u8; 32]> {
+    crate::encode::encode(row).ok().map(|b| sha256(&b))
+}
+
+/// What a field is without some of its rows: how many of its first rows stand before the first one gone, and those that
+/// stay after it, in their order.
+pub type RowsLeft = (usize, Vec<Value>);
+
+/// What the field `now` is without the rows that `out` names ([`Op::RowsOut`]); or why they do not go out of it: the
+/// refusal's name and its words.
+pub fn rows_out(now: Option<&Value>, out: &[Value]) -> Result<RowsLeft, (&'static str, String)> {
+    let shape = || {
+        let words = "a row is taken out by its first two values and the 32-byte hash of all of it, each once";
+        ("edit.rows", words.to_owned())
+    };
+    let shown = |v: &Value| match v {
+        Value::Bytes(b) => String::from_utf8_lossy(&b[..b.len().min(64)]).into_owned(),
+        v => crate::tree::number(v).map_or("?".to_owned(), |n| n.to_string()),
+    };
+    let changed = |r: &[Value], what: &str| {
+        let at = [shown(&r[0]), shown(&r[1])].join(", ");
+        (ROWS_CHANGED, format!("the row ({at}) {what}"))
+    };
+    let mut names = BTreeMap::new();
+    for r in out {
+        let Value::Array(r) = r else {
+            return Err(shape());
+        };
+        let [first, second, Value::Bytes(hash)] = &r[..] else {
+            return Err(shape());
+        };
+        let key = Value::Array(vec![first.clone(), second.clone()]);
+        let key = crate::encode::encode(&key).map_err(|_| shape())?;
+        if hash.len() != 32 || names.insert(key, (r, hash)).is_some() {
+            return Err(shape());
+        }
+    }
+    let rows = match now {
+        Some(Value::Array(rows)) => &rows[..],
+        _ => &[],
+    };
+    let (mut first, mut rest) = (rows.len(), Vec::new());
+    for (i, row) in rows.iter().enumerate() {
+        let key = row_key(row).ok_or_else(shape)?;
+        match names.remove(&key) {
+            Some((_, hash)) if row_hash(row).is_some_and(|h| h[..] == hash[..]) => {
+                first = first.min(i);
+            }
+            Some((r, _)) => return Err(changed(r, "is another by now than the one named")),
+            None if first < i => rest.push(row.clone()),
+            None => {}
+        }
+    }
+    match names.first_key_value() {
+        Some((_, (r, _))) => Err(changed(r, "is not there")),
+        None => Ok((first, rest)),
+    }
+}
+
+/// The field `now` as `left` has it ([`rows_out`]).
+pub fn rows_left(now: Option<&Value>, (first, rest): &RowsLeft) -> Value {
+    let rows = match now {
+        Some(Value::Array(rows)) => &rows[..*first],
+        _ => &[],
+    };
+    Value::Array(rows.iter().chain(rest).cloned().collect())
+}
+
+/// How many of its first rows the field `now` shares with `to`, and the rows of `to` after them: `now` cut to those and
+/// the rest laid on again is `to`. None where it shares none, or a row of `to` is named twice.
+pub fn rows_shared<'a>(now: &Value, to: &'a Value) -> Option<(usize, &'a [Value])> {
+    let (Value::Array(now), Value::Array(to)) = (now, to) else {
+        return None;
+    };
+    let same = now.iter().zip(to).take_while(|(a, b)| a == b).count();
+    let mut keys = BTreeSet::new();
+    let once = to
+        .iter()
+        .all(|r| row_key(r).is_some_and(|k| keys.insert(k)));
+    (same > 0 && once).then(|| (same, &to[same..]))
+}
+
+/// The most encoded bytes that taking rows out of a field writes, leaving `to`: `alone` (as [`rows_size`] has it) those of
+/// the rows after the first one gone, which are laid on again; else the whole field.
+pub(crate) fn rows_out_size((first, rest): &RowsLeft, to: &Value, alone: bool) -> usize {
+    match alone && *first > 0 {
+        true => rest.iter().map(encoded_len).sum(),
+        false => encoded_len(to),
+    }
 }
 
 /// A list of rows that does not go into the field: the field is no array of rows, a row has fewer than two values,
@@ -174,11 +278,15 @@ fn place_key(r: &Value) -> Result<(Vec<u8>, bool), &'static str> {
 /// `now` with `rows` put in, in the order written, each into the field as the rows before it left it: a whole row in
 /// place of the row with its key, or after the last when `add` and none has it; a cells row ([`cells`]) applied to
 /// the row it names, which must be there. A list that holds a cells row names each key once.
-fn rows_put(now: Option<&Value>, rows: &[Value], add: bool) -> Result<Value, &'static str> {
+fn rows_put<'a>(
+    now: Option<&'a Value>,
+    rows: &'a [Value],
+    add: bool,
+) -> Result<Vec<Cow<'a, Value>>, &'static str> {
     let Some(Value::Array(now)) = now else {
         return Err(ROWS_SHAPE);
     };
-    let mut out = now.clone();
+    let mut out: Vec<Cow<'a, Value>> = now.iter().map(Cow::Borrowed).collect();
     let mut at = BTreeMap::new();
     for (i, r) in out.iter().enumerate() {
         at.insert(row_key(r).ok_or(ROWS_SHAPE)?, i);
@@ -192,26 +300,31 @@ fn rows_put(now: Option<&Value>, rows: &[Value], add: bool) -> Result<Value, &'s
         }
         match at.get(&k) {
             Some(&i) if is_cells => {
-                let Value::Array(row) = &out[i] else {
+                let Value::Array(row) = &*out[i] else {
                     return Err(ROWS_SHAPE);
                 };
-                out[i] = Value::Array(cells::apply(row, r)?);
+                out[i] = Cow::Owned(Value::Array(cells::apply(row, r)?));
             }
-            Some(&i) => out[i] = r.clone(),
+            Some(&i) => out[i] = Cow::Borrowed(r),
             None if add && !is_cells => {
                 at.insert(k, out.len());
-                out.push(r.clone());
+                out.push(Cow::Borrowed(r));
             }
             None => return Err(ROWS_SHAPE),
         }
     }
-    Ok(Value::Array(out))
+    Ok(out)
+}
+
+/// The field of these rows.
+fn rows_whole(rows: Vec<Cow<'_, Value>>) -> Value {
+    Value::Array(rows.into_iter().map(Cow::into_owned).collect())
 }
 
 /// The field `now` with `rows` merged in, as [`Op::Rows`] says, or why not by name: [`ROWS_SHAPE`] when `now` is not
 /// an array of rows or a row has fewer than two values, and a cells row's own refusals ([`cells`], #8380).
 pub fn rows_merged(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'static str> {
-    rows_put(now, rows, true)
+    rows_put(now, rows, true).map(rows_whole)
 }
 
 /// [`rows_merged`], `None` for any refusal.
@@ -224,7 +337,7 @@ pub fn merged_rows(now: Option<&Value>, rows: &[Value]) -> Option<Value> {
 /// not by name: [`ROWS_SHAPE`] when `now` is not a field of rows, a row has fewer than two values, or a row names
 /// none of `now`'s (a row added is a set of the whole field, as before), and a cells row's own refusals.
 pub fn rows_replaced(now: Option<&Value>, rows: &[Value]) -> Result<Value, &'static str> {
-    rows_put(now, rows, false)
+    rows_put(now, rows, false).map(rows_whole)
 }
 
 /// The field `now` with `rows` as [`crate::effects::Change::Rows`] applies them: [`rows_replaced`], or with `len` each
@@ -234,17 +347,32 @@ pub fn rows_applied(
     rows: &[Value],
     len: Option<u64>,
 ) -> Result<Value, &'static str> {
+    rows_after(now, rows, len).map(rows_whole)
+}
+
+/// Whether [`rows_applied`] makes `to` of `now`, without making it.
+pub(crate) fn rows_give(now: Option<&Value>, rows: &[Value], len: Option<u64>, to: &Value) -> bool {
+    let made = rows_after(now, rows, len);
+    let (Ok(made), Value::Array(to)) = (made, to) else {
+        return false;
+    };
+    made.len() == to.len() && made.iter().zip(to).all(|(a, b)| **a == *b)
+}
+
+fn rows_after<'a>(
+    now: Option<&'a Value>,
+    rows: &'a [Value],
+    len: Option<u64>,
+) -> Result<Vec<Cow<'a, Value>>, &'static str> {
     let Some(len) = len else {
-        return rows_replaced(now, rows);
+        return rows_put(now, rows, false);
     };
-    let Value::Array(mut out) = rows_put(now, rows, true)? else {
-        return Err(ROWS_SHAPE);
-    };
+    let mut out = rows_put(now, rows, true)?;
     if len > out.len() as u64 {
         return Err(ROWS_SHAPE);
     }
     out.truncate(len as usize);
-    Ok(Value::Array(out))
+    Ok(out)
 }
 
 /// The rows, and the length when it changes, that [`rows_applied`] makes `to` of `now` from: [`changed_rows`], or for a
@@ -316,6 +444,54 @@ pub fn rows_written(now: &Value, was: &Value, written: &[&Value]) -> Option<(Val
     Some((Value::Array(out.0), Value::Array(out.1)))
 }
 
+/// What puts back a field that rows changes alone wrote ([`crate::effects::Change::Rows`]): [`changed_to`] from the field
+/// as it is (`now`) to the field as it was (`was`), comparing only the rows `written` names by their first two values.
+/// Every other row both hold is the same in both. No rows and no length when nothing differs. `None` when it does not
+/// say, and the caller compares the fields: rows not each named once by two whole numbers, or a field that is not the
+/// other with rows after its last.
+pub fn rows_undone(
+    now: &Value,
+    was: &Value,
+    written: &[&Value],
+) -> Option<(Vec<Value>, Option<u64>)> {
+    let (Value::Array(a), Value::Array(b)) = (now, was) else {
+        return None;
+    };
+    let named: BTreeSet<(i64, i64)> = written.iter().map(|r| row_at(r)).collect::<Option<_>>()?;
+    let both = a.len().min(b.len());
+    let mut keys = a.iter().map(row_at).collect::<Option<Vec<_>>>()?;
+    let mut rows = Vec::new();
+    for ((is, was), k) in a.iter().zip(b).zip(&keys) {
+        if row_at(was)? != *k {
+            return None;
+        }
+        if named.contains(k) && is != was {
+            rows.push((is, was));
+        }
+    }
+    for r in &b[both..] {
+        keys.push(row_at(r)?);
+    }
+    keys.sort_unstable();
+    if keys.windows(2).any(|two| two[0] == two[1]) {
+        return None;
+    }
+    if a.len() == b.len() {
+        let cells = |is: &Value, was: &Value| match (is, was) {
+            (Value::Array(is), Value::Array(was)) if cells::writing() => cells::write(is, was),
+            _ => None,
+        };
+        let rows = rows.into_iter();
+        let back = rows.map(|(is, was)| cells(is, was).unwrap_or_else(|| was.clone()));
+        return Some((back.collect(), None));
+    }
+    if both == 0 {
+        return None;
+    }
+    let back = rows.into_iter().map(|(_, was)| was).chain(&b[both..]);
+    Some((back.cloned().collect(), Some(b.len() as u64)))
+}
+
 /// What a rows change that cuts a field to its first `len` rows takes from it as it is `now` (#10541): how many rows it
 /// has, those that `written` names among the first `len`, and all that come after them. The change leaves every other row
 /// as it is, whatever became of it. `None` when a row is named by anything but two whole numbers, or it has no rows.
@@ -379,16 +555,16 @@ pub fn changed_rows_as(now: &Value, to: &Value, write: bool) -> Option<Vec<Value
     (!out.is_empty()).then_some(out)
 }
 
-/// What a rows operation ([`Op::Rows`]) changes of the field `now`, without making the field anew: the rows
-/// [`changed_rows`] gives of `now` and what [`rows_merged`] makes of it, none when that is `now` itself. `None` when it
-/// does not say, and the caller makes the field: a row to be added or refused, or a field whose rows are not each named
-/// once by two whole numbers.
-pub fn rows_changed(now: &Value, rows: &[Value]) -> Option<Vec<Value>> {
+/// What a rows operation ([`Op::Rows`]) changes of the field `now`, without making the field anew: the rows, and the
+/// length when it adds some, that [`changed_to`] gives of `now` and what [`rows_merged`] makes of it; no rows when that
+/// is `now` itself. `None` when it does not say, and the caller makes the field: rows to be refused, rows for a field
+/// that holds none, or a field whose rows are not each named once by two whole numbers.
+pub fn rows_changed(now: &Value, rows: &[Value]) -> Option<(Vec<Value>, Option<u64>)> {
     rows_changed_as(now, rows, cells::writing())
 }
 
 /// [`rows_changed`], with cells rows written or not as `write` says, whatever the process's switch.
-fn rows_changed_as(now: &Value, rows: &[Value], write: bool) -> Option<Vec<Value>> {
+fn rows_changed_as(now: &Value, rows: &[Value], write: bool) -> Option<(Vec<Value>, Option<u64>)> {
     use crate::tree::number;
     let Value::Array(now) = now else {
         return None;
@@ -422,24 +598,38 @@ fn rows_changed_as(now: &Value, rows: &[Value], write: bool) -> Option<Vec<Value
     if all.windows(2).any(|two| two[0] == two[1]) {
         return None;
     }
+    // The rows it leaves, by their place in the field: one the field does not hold goes after its last.
     let mut to: BTreeMap<usize, Value> = BTreeMap::new();
+    let mut len = now.len();
     for (r, k) in rows.iter().zip(&keys) {
-        let i = at[k]?;
-        let is = match (cells::in_place(r), &now[i]) {
-            (true, Value::Array(was)) => Value::Array(cells::apply(was, r).ok()?),
+        let there = at.get_mut(k)?;
+        let i = *there.get_or_insert_with(|| {
+            len += 1;
+            len - 1
+        });
+        let is = match (cells::in_place(r), now.get(i)) {
+            (true, Some(Value::Array(was))) => Value::Array(cells::apply(was, r).ok()?),
+            // A cells row of a row the field does not hold is refused.
+            (true, _) => return None,
             _ => r.clone(),
         };
         to.insert(i, is);
     }
-    let differ = to.into_iter().filter(|(i, is)| now[*i] != *is);
-    Some(
-        differ
-            .map(|(i, is)| match (&now[i], &is) {
-                (Value::Array(a), Value::Array(b)) if write => cells::write(a, b).unwrap_or(is),
-                _ => is,
-            })
-            .collect(),
-    )
+    let grew = len > now.len();
+    if grew && now.is_empty() {
+        return None;
+    }
+    let differ = to.into_iter().filter(|(i, is)| now.get(*i) != Some(is));
+    let rows = differ
+        .map(|(i, is)| match (now.get(i), &is) {
+            // With a length, the rows are written whole ([`changed_to`]).
+            (Some(Value::Array(a)), Value::Array(b)) if write && !grew => {
+                cells::write(a, b).unwrap_or(is)
+            }
+            _ => is,
+        })
+        .collect();
+    Some((rows, grew.then_some(len as u64)))
 }
 
 /// The most values a link's row carries.
@@ -701,7 +891,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 return refuse(
                     here,
                     "edit.node-missing",
-                    format!("{r:?} is removed earlier in the batch"),
+                    format!("{} is removed earlier in the batch", ref_text(r)),
                 );
             }
             match r {
@@ -716,7 +906,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     let h = tree.handle(id);
                     match h.and_then(|h| tree.node(h)) {
                         Some(n) => Ok((n.kind().as_str().to_owned(), n.parent().map(Ref::Node))),
-                        None => refuse(here, "edit.node-missing", format!("{id:?} is not here")),
+                        None => refuse(
+                            here,
+                            "edit.node-missing",
+                            format!("{} is not here", show(id)),
+                        ),
                     }
                 }
             }
@@ -1007,7 +1201,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     }
                 }
             }
-            Op::Rows { node, field, rows } => {
+            Op::Rows { node, field, rows } | Op::RowsOut { node, field, rows } => {
+                let out = matches!(op, Op::RowsOut { .. });
                 // #5006: the world's arrival is set whole, checked as a place; rows would skip that check.
                 if *field == crate::arrival::F_ARRIVAL {
                     return refuse(
@@ -1042,7 +1237,15 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 }
                 let (k, parent) = named(*node)?;
                 let now = value(*node, *field);
-                let to = match rows_merged(now.as_ref(), rows) {
+                let left = match out.then(|| rows_out(now.as_ref(), rows)).transpose() {
+                    Ok(left) => left,
+                    Err((name, why)) => return refuse(here, name, why),
+                };
+                let merged = match &left {
+                    Some(left) => Ok(rows_left(now.as_ref(), left)),
+                    None => rows_merged(now.as_ref(), rows),
+                };
+                let to = match merged {
                     Ok(to) => to,
                     // #8380: a cells row made on other bytes than the field holds was planned on an older field.
                     Err(cells::BASIS) => {
@@ -1070,7 +1273,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     return refuse(here, "edit.road-malformed", why);
                 }
                 let laid = laid(*field, &k, parent, &|| drawn(*node));
-                if let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid) {
+                if !out && let Err(why) = reach::check(*field, &Value::Array(rows.clone()), laid) {
                     return refuse(here, reach::TOO_LARGE, why);
                 }
                 if let Err(why) = reach::points(*field, now.as_ref(), &to) {
@@ -1080,7 +1283,11 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 let alone = !fields.contains_key(&(*node, *field))
                     && now.as_ref().is_some_and(kept)
                     && kept(&to);
-                written = write_size(here, written, rows_size(rows, &to, alone))?;
+                let more = match &left {
+                    Some(left) => rows_out_size(left, &to, alone),
+                    None => rows_size(rows, &to, alone),
+                };
+                written = write_size(here, written, more)?;
                 if let Ref::Node(id) = node {
                     reads.push((i, *id));
                 }
@@ -1457,7 +1664,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                 Some(*i),
                 "kind.in-use",
                 format!(
-                    "{user:?} is still a {}; remove what uses it first",
+                    "{} is still a {}; remove what uses it first",
+                    ref_text(user),
                     plain(full)
                 ),
             );
@@ -1593,13 +1801,13 @@ pub fn confirm(live: &Replica, c: &Checked) -> Result<(), Refused> {
             return refuse(
                 Some(*i),
                 "edit.stale",
-                format!("{id:?} changed after version {}", c.edit.planned),
+                format!("{} changed after version {}", show(*id), c.edit.planned),
             );
         }
     }
     for (i, id) in &c.parents {
         if live.tree().handle(*id).is_none() {
-            return refuse(Some(*i), "edit.stale", format!("{id:?} is gone"));
+            return refuse(Some(*i), "edit.stale", format!("{} is gone", show(*id)));
         }
     }
     in_use_live(live, c)?;
@@ -1657,8 +1865,8 @@ pub fn in_use_on(tree: &crate::tree::Tree, removed: &[(Option<usize>, Id)]) -> R
                 *i,
                 "kind.in-use",
                 format!(
-                    "{:?} is still a {}; remove what uses it first",
-                    n.id(),
+                    "{} is still a {}; remove what uses it first",
+                    show(n.id()),
                     plain(full)
                 ),
             );
@@ -1845,5 +2053,68 @@ mod doorway_geometry_tests {
             doorway_solids(&original, &[closed], &[Value::Array(vec![])]),
             Err("edit.doorway-geometry")
         );
+    }
+    /// #10541: rows go out of a field each by the hash of the whole row, those that stay keep their order, and one that is
+    /// another by now, or gone, or named twice or by no hash, lets none go.
+    #[test]
+    fn rows_go_out_by_their_hash_or_not_at_all() {
+        let list = |v: Vec<Value>| Value::Array(v);
+        let named =
+            |x: u64, b: u8| list(vec![Value::Uint(x), Value::Nint(0), Value::Bytes(vec![b])]);
+        let all = list((0..5).map(|x| named(x, 1)).collect());
+        let out = |r: &Value| {
+            let Value::Array(v) = r else { panic!("a row") };
+            let hash = Value::Bytes(row_hash(r).expect("a row").to_vec());
+            list(vec![v[0].clone(), v[1].clone(), hash])
+        };
+        let of = |xs: &[u64]| xs.iter().map(|x| out(&named(*x, 1))).collect::<Vec<_>>();
+        for (gone, first, stay) in [
+            (vec![4, 3], 3, vec![]),
+            (vec![1, 3], 1, vec![2, 4]),
+            (vec![0], 0, vec![1, 2, 3, 4]),
+            (vec![0, 1, 2, 3, 4], 0, vec![]),
+        ] {
+            let left = rows_out(Some(&all), &of(&gone)).expect("they are there");
+            let rest: Vec<Value> = stay.iter().map(|x| named(*x, 1)).collect();
+            assert_eq!(left, (first, rest));
+            let kept = (0..5).filter(|x| !gone.contains(x)).map(|x| named(x, 1));
+            assert_eq!(rows_left(Some(&all), &left), list(kept.collect()));
+        }
+        // The hash of one row, as a creator's own tools work it out: SHA-256 of 84 29 19012c 44 00010000 41 04.
+        let row = list(vec![
+            Value::Nint(9),
+            Value::Uint(300),
+            Value::Bytes(vec![0, 1, 0, 0]),
+            Value::Bytes(vec![4]),
+        ]);
+        let hex: String = row_hash(&row)
+            .expect("a row")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            hex,
+            "3d241dd36871d4e5bc0aa9d8835f748255e707f04a3880a06b47820ba84a6138"
+        );
+        let why = |out: &[Value]| rows_out(Some(&all), out).expect_err("refused");
+        let (name, words) = why(&[out(&named(1, 1)), out(&named(2, 9))]);
+        assert_eq!(name, ROWS_CHANGED);
+        assert!(words.contains("(2, -1)"), "{words}");
+        let (name, words) = why(&[out(&named(7, 1))]);
+        assert_eq!(name, ROWS_CHANGED);
+        assert!(words.contains("(7, -1)"), "{words}");
+        assert_eq!(rows_out(None, &of(&[1])).unwrap_err().0, ROWS_CHANGED);
+        let short = list(vec![
+            Value::Uint(1),
+            Value::Nint(0),
+            Value::Bytes(vec![1; 31]),
+        ]);
+        for bad in [
+            vec![out(&named(1, 1)), out(&named(1, 1))],
+            vec![short],
+            vec![named(1, 1)],
+        ] {
+            assert_eq!(why(&bad).0, "edit.rows");
+        }
     }
 }

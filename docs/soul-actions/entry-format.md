@@ -1058,6 +1058,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
 }
 ```
 
+- **Its name**, and each argument's in `takes`, is one word an act is sent with: a small letter first, then small letters,
+  digits and `_`. A definition with any other is refused (`kind.invalid`).
 - **who** may: `anyone`, `holder`, `world` (a form a timer starts, and only such a form), or `{"link": <type>}`.
 - **starts**: `act` (a Soul's act) or `timer` (set by a `timer` change).
 - **ends** (#6929, optional): a key of the text table, why the thing's activity is over once this form's effects are

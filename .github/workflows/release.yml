@@ -140,6 +140,9 @@ concurrency:
   cancel-in-progress: false
 env:
   SIM_ORIGIN: ${{ vars.SIM_ORIGIN || 'https://soul.game' }}
+  # Each address of a site gets 2.5 s to connect, not Node's 250 ms, which a slow first answer can exceed; the job then failed
+  # (ETIMEDOUT) before it had looked at anything. No check's own time limit changes.
+  NODE_OPTIONS: --network-family-autoselection-attempt-timeout=2500
 # #6366: a pipe fails when any command in it fails (a step piped into tee took tee's status); .github/scripts/workflow-pipes.test.mjs
 defaults:
   run:
@@ -666,16 +669,31 @@ jobs:
           gh --version | head -1 || true
           nvidia-smi --query-gpu=name,driver_version --format=csv,noheader || echo "nvidia-smi: not available"
       # #9551: the creator whose edits the probe measures: the test person of the look, by the same ticket, seated in the
-      # checks' own standing world with the client the site serves. No seat does not stop the release half way (the
-      # engine has moved): the probe then fails after the activation, its edits named not measured.
+      # checks' own standing world with the client the site serves. No seat fails this step, with an error on the run's
+      # page, and does not stop the release half way (the engine has moved): the probe then fails after the activation,
+      # its edits named not measured. Its browser starts with SHIP_GPU set, as the look's does: without it, it is the full
+      # Chromium, which ends as it starts where TMPDIR is as long as this job's (`Socket path too long`).
       - name: The probe's creator
         if: ${{ !inputs.eyes_only }}
+        continue-on-error: true
         env:
           CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
           SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
         run: |
           export HOME="$PER_RUN/home"
-          node tools/release/probe-creator.mjs --site "$SIM_ORIGIN" --dir "$PER_RUN/release-probe" || echo "::warning title=release probe::no creator's seat (above): the probe will fail with its edits not measured"
+          no_seat() {
+            echo "::error title=release probe::no creator's seat ($1): the probe will fail with its edits not measured"
+            echo "**The release probe has no creator's seat ($1):** \`eyes\` will fail with its edits not measured." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          SHIP_GPU=$(node --input-type=module -e '
+            import { pickHardwareGl } from "./tools/world-launcher/deploy/ship/browser.mjs";
+            const g = await pickHardwareGl();
+            for (const t of g.tried) console.error(`gl: ${t.label}: ${t.renderer ?? t.error ?? "no WebGL"}`);
+            process.stdout.write(g.label ?? "");') || no_seat "no browser starts"
+          [ -n "$SHIP_GPU" ] || no_seat "no hardware GL renderer"
+          export SHIP_GPU
+          node tools/release/probe-creator.mjs --site "$SIM_ORIGIN" --dir "$PER_RUN/release-probe" || no_seat "why: above"
       - name: Eyes
         id: eyes
         env:
