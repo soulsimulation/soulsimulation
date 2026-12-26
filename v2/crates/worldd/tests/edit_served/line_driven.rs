@@ -460,23 +460,24 @@ fn i10926_one_back_in_time_after_a_restart_is_where_they_were() {
     }
 }
 
-/// #10926: the same of a world that was down for an hour by the machine's clock, which it runs on then.
-// The waits are real: the world's own clock is what the hour is told by.
+/// #10926: the same of a world that was down for a minute by the machine's clock: it runs the ticks it owes back to back,
+/// so its own time passes the ten seconds long before anybody could be back.
+// The waits are real: the world runs on the machine's clock.
 #[allow(clippy::disallowed_methods)]
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "the machine-clock step (WORLDD_TEST_CLOCK_STEP) is a debug build's only"
 )]
-fn i10926_one_back_in_time_after_an_hour_without_the_world_is_where_they_were() {
-    let (l, body) = stopped_with_a_driver("line-back-hour", true);
+fn i10926_the_ticks_a_world_owes_after_a_stop_count_for_nobody() {
+    let (l, body) = stopped_with_a_driver("line-back-owed", true);
     let stopped = l.now();
     let real = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap();
     let real = i64::try_from(real.as_micros()).unwrap();
     let step = l.w.dir.with_file_name("clock-step");
-    std::fs::write(&step, (stopped + 3_600 * M - real).to_string()).unwrap();
+    std::fs::write(&step, (stopped + 60 * M - real).to_string()).unwrap();
     CLOCKS.lock().unwrap().remove(&l.w.dir);
     let envs = [
         ("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap()),
@@ -487,12 +488,20 @@ fn i10926_one_back_in_time_after_an_hour_without_the_world_is_where_they_were() 
     server.line("listening ", 120);
     let mut gate = Gate(connect_socket(&l.socket));
     gate.says(&l, &l.w.souls, true);
-    std::thread::sleep(Duration::from_secs(5));
-    let parts = logged_all(&l.w);
-    let times = parts.iter().flat_map(|p| &p.effects).map(|e| e.envelope.at);
-    let down = times.max().unwrap() - stopped;
-    assert!(down >= 3_600 * M, "SETUP: an hour on: {down}");
-    drives(&l, body, "the hour is not counted");
+    let began = std::time::Instant::now();
+    // What it has written says how far it is: past the time by its own clock.
+    let at = || {
+        let parts = logged_all(&l.w);
+        let times = parts.iter().flat_map(|p| &p.effects);
+        times.map(|e| e.envelope.at).max().unwrap()
+    };
+    while at() < stopped + 12 * M {
+        assert!(began.elapsed() < Duration::from_secs(60), "SETUP: it runs");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let real = began.elapsed();
+    assert!(real < Duration::from_secs(10), "SETUP: back to back: {real:?}");
+    drives(&l, body, "the ticks it owes are not counted");
     gate.says(&l, &[], false);
     std::thread::sleep(Duration::from_secs(12));
     drives(&l, body, "back in time");

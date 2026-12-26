@@ -17,8 +17,9 @@
 //!   asked again after [`AGAIN`].
 //! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]).
 //! - **Counted while the world runs** (#10926). Since when a Soul is away is kept over a restart, but nobody can be here
-//!   while the world is down: [`GONE_AFTER`] is counted from the first tick after a start at the earliest
-//!   ([`Away::begins`]). So whoever is back within it finds themselves as they were, however long the world was down.
+//!   while the world is down: [`GONE_AFTER`] is counted from the start at the earliest ([`Away::started`]), not from
+//!   the first of the ticks a world owes after a stop, which it runs back to back. So whoever is back within it finds
+//!   themselves as they were, however long the world was down.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -114,8 +115,8 @@ pub struct Away {
     since: BTreeMap<Id, Micros>,
     /// When each away Soul is next given to the engine, and the Soul.
     due: BTreeSet<(Micros, Id)>,
-    /// The first tick since the world started, once it has come.
-    begun: Option<Micros>,
+    /// When the world started, by its own clock: what [`Away::is_gone`] counts from at the earliest.
+    started: Micros,
 }
 
 impl Default for Away {
@@ -134,20 +135,17 @@ impl Away {
             here: BTreeSet::new(),
             since: BTreeMap::new(),
             due: BTreeSet::new(),
-            begun: None,
+            started: Micros::MIN,
         }
     }
 
-    /// The world runs a tick at `now`: at its first since it started, whoever is away gets the whole time again from
-    /// here, as nobody could be back before it.
-    pub fn begins(&mut self, now: Micros) {
-        if self.begun.is_some() {
-            return;
-        }
-        self.begun = Some(now);
+    /// The world starts, `at` by its own clock: whoever is away gets the whole time again from there, as nobody could be
+    /// back before it. A world that was down runs the ticks it owes back to back first, all of them before `at`.
+    pub fn started(&mut self, at: Micros) {
+        self.started = at;
         self.due = std::mem::take(&mut self.due)
             .into_iter()
-            .map(|(at, soul)| (at.max(now + self.after), soul))
+            .map(|(due, soul)| (due.max(at + self.after), soul))
             .collect();
     }
 
@@ -235,7 +233,7 @@ impl Away {
     fn left(&mut self, soul: Id, now: Micros) {
         if let std::collections::btree_map::Entry::Vacant(e) = self.since.entry(soul) {
             e.insert(now);
-            self.due.insert((now + self.after, soul));
+            self.due.insert((now.max(self.started) + self.after, soul));
         }
     }
 
@@ -246,10 +244,10 @@ impl Away {
 
     /// Whether `soul`'s client has been away [`GONE_AFTER`] at `now`, as far as the world knows.
     pub fn is_gone(&self, soul: Id, now: Micros) -> bool {
-        let (Some(since), Some(begun), true) = (self.since(soul), self.begun, self.known) else {
-            return false;
-        };
-        now - since.max(begun) >= self.after
+        self.known
+            && self
+                .since(soul)
+                .is_some_and(|since| now >= since.max(self.started) + self.after)
     }
 
     /// The Souls away [`GONE_AFTER`] or more by `now` not yet given to the engine (or due again), with since when;
@@ -372,7 +370,6 @@ mod tests {
     fn i10926_a_soul_is_gone_from_two_minutes_on_until_it_is_back() {
         let s = id(1);
         let mut a = Away::default();
-        a.begins(0);
         let ends = |a: &Away, at: Micros| a.is_gone(s, at);
         assert!(!ends(&a, 10 * GONE_AFTER), "unknown until told");
         let word = |a: &mut Away, here: bool, whole: bool, now: Micros| {
@@ -453,7 +450,7 @@ mod tests {
         assert_eq!(w.next_due(), None);
     }
 
-    /// #10926: a world down for an hour gives everybody away the whole time again from its first tick, whether they
+    /// #10926: a world down for an hour gives everybody away the whole time again from its start, whether they
     /// went before it stopped or are not there as it starts; since when they are away stays what it was.
     #[test]
     fn i10926_the_time_a_world_is_down_counts_for_nobody() {
@@ -464,15 +461,14 @@ mod tests {
         let mut w = Away::default();
         w.carried(&before.to_value()).expect("it reads");
         let start = 3_600 * MICROS_PER_SECOND;
-        assert!(!w.is_gone(a, start), "not before its first tick");
-        w.begins(start);
-        assert!(w.gone(start).is_empty());
+        w.started(start);
+        // The ticks it owes come first, back to back, and the gateway's word with one of them.
+        assert!(!w.is_gone(a, start - 5) && w.gone(start - 5).is_empty());
         let i = w.told(1, vec![(a, false), (b, false)], true);
-        w.apply(&i.expect("a whole word"), start + 5);
+        w.apply(&i.expect("a whole word"), start - 5);
         assert!(!w.is_gone(a, start + GONE_AFTER - 1));
         assert!(w.gone(start + GONE_AFTER - 1).is_empty());
         assert!(w.is_gone(a, start + GONE_AFTER));
-        assert_eq!(w.gone(start + GONE_AFTER), vec![(a, 0)]);
-        assert_eq!(w.gone(start + 5 + GONE_AFTER), vec![(b, start + 5)]);
+        assert_eq!(w.gone(start + GONE_AFTER), vec![(a, 0), (b, start - 5)]);
     }
 }
