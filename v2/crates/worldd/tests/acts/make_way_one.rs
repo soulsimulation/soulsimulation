@@ -1012,3 +1012,40 @@ fn i9409_a_body_held_off_is_not_stepped_aside_again_and_again_for_one_walker() {
         "ended once, by the ordinary name: {ended:?}"
     );
 }
+
+/// #11082: one who was asked aside for others' work is led there by the world, straight and at a walk, and nobody else is:
+/// not one who stays by its own order, not into another's place, and not one who is on its way somewhere.
+#[test]
+fn i11082_an_idle_body_is_led_aside_and_no_other() {
+    let lead = |b: &mut Bodies, who: Id, to: Vec3| {
+        let Bodies {
+            unstuck,
+            runner,
+            town,
+            ..
+        } = b;
+        let by = (w1(), id(9_000));
+        unstuck.ladder.lead_aside(runner, town, by, (who, to))
+    };
+    let third = Vec3::new(gap().x, 0, gap().z + 1_400_000);
+    let east = Vec3::new(gap().x + 1_000_000, 0, gap().z);
+    let mut b = ringed_south(third);
+    let out = Vec3::new(at1().x - 1_500_000, 0, at1().z);
+    assert_eq!(lead(&mut b, id(84), out), None, "it stays by its own order");
+    assert_eq!(lead(&mut b, still(), third), None, "another stands there");
+    send(
+        &mut b,
+        w2(),
+        id(9_001),
+        Vec3::new(third.x, 0, third.z + 3_000_000),
+    );
+    let beside = Vec3::new(third.x + 800_000, 0, third.z);
+    assert_eq!(lead(&mut b, w2(), beside), None, "it is on its own way");
+    assert_eq!(lead(&mut b, still(), east), Some((gap(), east)));
+    assert_eq!(lead(&mut b, still(), gap()), None, "it is led already");
+    let (mut ended, mut entries) = (Vec::new(), Vec::new());
+    for _ in 0..40 {
+        tick(&mut b, &mut ended, &mut entries);
+    }
+    assert!(gap_of(place(&b, still()), east) <= 1_000, "it stands there");
+}

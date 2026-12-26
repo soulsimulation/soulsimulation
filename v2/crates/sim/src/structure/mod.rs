@@ -1109,6 +1109,33 @@ impl Structure {
         )
     }
 
+    /// Of the filled places `free` of assembly `at`, whose parts keep nothing up now, the first whose part would once the
+    /// one in `place` is out too (#11082). None where each could still come out after it.
+    pub fn leaves_to(
+        &self,
+        tree: &Tree,
+        at: Id,
+        place: u64,
+        free: impl IntoIterator<Item = u64>,
+    ) -> Option<u64> {
+        let node = tree.node(tree.handle(at)?)?;
+        let plan = self.plans.get(plain(node.kind().as_str()))?;
+        let mut a = self.read(tree, at);
+        let places: BTreeMap<u64, Id> = (a.parts.iter())
+            .filter_map(|(id, (_, p))| Some(((*p)?, *id)))
+            .collect();
+        a.drop_part(*places.get(&place)?);
+        let (up, _) = a.held_up(self, plan);
+        free.into_iter().find(|k| {
+            places.get(k).is_some_and(|part| {
+                let mut b = a.clone();
+                b.drop_part(*part);
+                let (after, _) = b.held_up(self, plan);
+                b.parts.keys().any(|id| up.contains(id) && !after.contains(id))
+            })
+        })
+    }
+
     /// [`F_KEEPS`] as a field's value: each filled place's number to the list of numbers.
     pub fn keeps_value(keeps: &BTreeMap<u64, Vec<u64>>) -> Value {
         Self::waits_value(keeps)
