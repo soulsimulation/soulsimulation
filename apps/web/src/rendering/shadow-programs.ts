@@ -1,13 +1,16 @@
 // #11010: three asks for a shadow's program in the first draw that needs it, and holds the page until the driver has it. Behind the card only
 // what throws a shadow near the first view is drawn; the first cut to another place then stood for 1.5 to 2.2 s at one program, the one for
 // shapes seen from both sides (a power line, merged buildings). Nothing else asks for these: `compile` knows a thing's own materials only.
-// So once the card is gone they are asked for here, one after another, and the driver makes them beside the page.
+// So once the card is gone and the first figures stand (on a phone they come some 10 s after the card, and wait for programs of their own)
+// they are asked for here, one after another, and the driver makes them beside the page.
 import * as THREE from 'three';
 import { whenMarked } from '../arrival-marks.ts';
 import { kindOf } from './look/first-picture.ts';
 
 type Program = { isReady?(): boolean };
-/** What comes into the scene later throws other shadows: looked again so long after the card. */
+/** So long after the card at most the figures are waited for: a world can be empty. Then the ones that come with the first. */
+const FIGURES_MS = 20_000, OTHERS_MS = 2000, LOOK_MS = 500;
+/** What comes into the scene later throws other shadows: looked again so long after the first time. */
 const AGAIN_MS = [0, 3000, 10_000, 30_000];
 /** So long at most one program is waited for before the next is asked for. */
 const ONE_MS = 5000;
@@ -31,9 +34,13 @@ export class ShadowPrograms {
   /** Once the card is gone, and again as more comes. A browser that cannot tell whether a program is ready is left as it is. */
   async start(wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => { setTimeout(r, ms); })) {
     if (!this.renderer.extensions.has('KHR_parallel_shader_compile')) return;
-    await whenMarked('card-done'); let at = 0;
+    await whenMarked('card-done');
+    if (!this.figures()) { for (let ms = 0; this.on && ms < FIGURES_MS && !this.figures(); ms += LOOK_MS) await wait(LOOK_MS); await wait(OTHERS_MS); }
+    let at = 0;
     for (const ms of AGAIN_MS) { if (ms > at) { await wait(ms - at); at = ms; } if (!this.on) return; await this.ask(wait); }
   }
+  /** Does a body with bones stand in the scene? */
+  private figures(): boolean { let one = false; this.scene.traverseVisible((o) => { one ||= (o as THREE.SkinnedMesh).isSkinnedMesh === true; }); return one; }
   /** Asks for what no shadow asked for yet, the most frequent first: after a cut most of what is seen is of such a make. */
   async ask(wait: (ms: number) => Promise<void>) {
     const { renderer, scene, camera, asked } = this, programs = renderer.info.programs as unknown as Program[] | null;
