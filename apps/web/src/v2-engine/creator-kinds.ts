@@ -462,6 +462,12 @@ export class CreatorKinds {
     const d = this.defined(kind);
     return d ? d.follow : this.looked.get(plain(kind));
   }
+  /** A kind's entry as a definition of the world's gave it (its bytes), by its full name; null: the world defines no such
+   *  kind. A visitor's card reads its line there (thing-facts.ts). */
+  entryOf(kind: string): Uint8Array | null {
+    for (const [node, full] of this.definers) if (full === kind) { const bytes = this.read.get(node); if (bytes) return bytes; }
+    return null;
+  }
   /** #9330: what a library sign says of a thing's words, as its def reads them; null when `lib` is no sign. */
   private signed(n: NodeLike, lib: unknown, was: Json | undefined): Json | null {
     return (lib as SignDef | undefined)?.tags?.includes('sign-text') ? signState(lib as SignDef, this.followOf(n.kind), n.texts, was) : null;

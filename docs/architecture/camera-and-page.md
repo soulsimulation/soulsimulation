@@ -130,6 +130,20 @@ gets its state explicitly once. The layer's lights and glows go out for `on: fal
 the way today's world was captured: import-eden seeds each thing's entry fields from the exported state (a lamp that
 was on is on, a burning fire is lit), so the page does not darken an imported world.
 
+A click on a thing or a sign opens its card, in the panel a Soul's card uses (`ThingCard.tsx`; `thing-facts.ts` has what
+it says). The mouse finds the thing by the entity id on what is drawn, and by `EntityInstancer.copyAt` for one of many
+copies in a single mesh; that id is the stream's node (its origin, or `entityId` of its id). The card says the name its
+creator gave it, else its kind's; the one line its entry has for people (the text its `card.text` names: `kind-cards.json`, a data file the
+build writes from `content/kinds`, fetched with the first card; a creator's own kind is read from its definition in the
+stream); its creator's description; and the words on it in full, as plain text. An entry's words show only where they
+stand open to read (a face shows them; or it has no face and its look is tagged as a sign, board, notice, note, poster or
+page): a letter's or a closed book's do not. The card leaves the camera and the followed Soul as they are, a drag opens
+nothing, and a tap on a phone that follows a Soul still only lets the camera go; there a long touch opens the card. The card
+opens `CLICK_PIVOT_DELAY_MS` after the click, and the next press takes it back (`WorldHover.click`), so a double-click and a
+double-tap fly as before. The name and ring under the mouse show for a thing of at most a person's size, a sign, or a thing
+with places to use. The card stands over a Soul's card, which comes back when it closes (`thing-panel.ts`), and never takes
+the account panel's place.
+
 A crew-carried load rides the carry node's motion samples. `take-parts.ts` samples its position for the requested
 page time and passes it through `creator-kinds.ts` and `world-state.ts`. This currently runs on the 200 ms poll in
 `use-v2-souls.ts`, followed by the entity layer's ordinary world-diff easing (`WorldEntityLayer.ts`); it is not yet a
