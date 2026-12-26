@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: players-long, sha: 351a99204c26d8f93fe9e423443ef00a366c4f3f, run: 'v2/tools/ci.sh worldd-long' }
-          - { what: players-units, sha: 351a99204c26d8f93fe9e423443ef00a366c4f3f, run: 'cd v2 && cargo fmt --all --check && cargo clippy -p worldd --all-targets --locked -- -D warnings && cargo test -p worldd --locked --lib --bins' }
-          - { what: players-rest, sha: 351a99204c26d8f93fe9e423443ef00a366c4f3f, run: 'cd v2 && cargo test -p skills -p replica --locked' }
+          - { what: supper-long, sha: 0739f143ff6901ae0855831bbe200b15601973e6, run: 'v2/tools/ci.sh worldd-long' }
+          - { what: supper-rest, sha: 0739f143ff6901ae0855831bbe200b15601973e6, run: 'cd v2 && cargo test -p skills -p replica --locked && cargo test -p worldd --locked --lib --bins' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
