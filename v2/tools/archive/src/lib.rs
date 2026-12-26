@@ -46,13 +46,15 @@ use replica::kinds::defined::defines;
 use replica::stream::far::File;
 use replica::stream::named::Named;
 use replica::stream::public::{Projection, project, touched};
-use replica::tree::Tree;
+use replica::time::{Line, TimeEffect};
+use replica::tree::{Tree, marked};
 use replica::views::{Key, Level, Redactions, View};
 use replica::world_model::Audience;
 use sim::checkpoint::replay;
 use sim::log::crc32c;
 
 pub mod changes;
+pub mod past;
 pub mod script;
 pub mod thin;
 
@@ -953,7 +955,8 @@ pub struct Bundler {
     /// `before`'s public projection, by rows (#5577); stale after an effect whose rows could not be told one by one.
     public: Option<Projection>,
     stale: bool,
-    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry.
+    /// The large grounds, which the public's copy names in place of their tiles (#10197); none before the first entry, nor
+    /// in a world that doesn't keep its tiles in blocks.
     grounds: Option<Named>,
     /// The start of the window left out last, as too large ([`Bundler::fitting`]).
     left_out: Option<i64>,
@@ -1035,7 +1038,10 @@ impl Bundler {
 
     /// What the public is told instead of `e`; none for `e` as it is.
     fn told(&mut self, header: &Header, e: &Effect) -> R<Option<Vec<Effect>>> {
-        if self.grounds.is_none() && header.tiles_in_blocks() {
+        let root = self.after.nodes.get(&self.root);
+        if self.grounds.is_none()
+            && (header.tiles_in_blocks() || root.is_some_and(|n| marked(&n.fields)))
+        {
             let mut grounds = Named::default();
             grounds.begin(&mut self.after)?;
             self.before = self.after.clone();
@@ -1045,6 +1051,15 @@ impl Bundler {
             Some(shown) => shown.follow(header, e, &self.after)?,
             None => None,
         };
+        // A world made before there were blocks is turned by this entry, or back, in the middle of what is being told.
+        if let Some(on) = Named::turns(e, self.root)
+            && !header.tiles_in_blocks()
+        {
+            let mut list = told.unwrap_or_else(|| vec![e.clone()]);
+            let grounds = self.grounds.get_or_insert_default();
+            list.extend(grounds.turned(e, &self.after, on)?);
+            return Ok(Some(list));
+        }
         let Some(grounds) = &mut self.grounds else {
             return Ok(told);
         };
@@ -1061,9 +1076,9 @@ impl Bundler {
     }
 
     /// Both of the public's states at `sequence`: an entry not told leaves a gap, and what is told instead of one may be
-    /// several. The whole world's state checks that the log itself has none.
-    fn next(&mut self, sequence: u64) {
-        if self.shown.is_some() {
+    /// several (`more`: another after the first). The whole world's state checks that the log itself has none.
+    fn next(&mut self, sequence: u64, more: bool) {
+        if self.shown.is_some() || more {
             self.before.next = sequence;
             self.after.next = sequence;
         }
@@ -1170,8 +1185,9 @@ impl Bundler {
             let mut done = Vec::new();
             for (offset, whole) in part.effects.iter().enumerate() {
                 let told = self.told(header, whole)?;
-                for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
-                    self.next(e.envelope.sequence);
+                let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
+                for (k, e) in told.iter().enumerate() {
+                    self.next(e.envelope.sequence, k > 0);
                     self.after.apply_entry(header, e)?;
                     let start = match mode.anchor {
                         Some(anchor) => e
@@ -1293,7 +1309,7 @@ impl Bundler {
                     }
                     self.before.apply_entry(header, e)?;
                 }
-                self.next(whole.envelope.sequence + 1);
+                self.next(whole.envelope.sequence + 1, false);
             }
             Ok(done)
         })();
@@ -1323,8 +1339,9 @@ impl Bundler {
         let part = Part::read(bytes)?;
         for whole in &part.effects {
             let told = self.told(header, whole)?;
-            for e in told.as_deref().unwrap_or(std::slice::from_ref(whole)) {
-                self.next(e.envelope.sequence);
+            let told = told.as_deref().unwrap_or(std::slice::from_ref(whole));
+            for (k, e) in told.iter().enumerate() {
+                self.next(e.envelope.sequence, k > 0);
                 let start = e.envelope.at.div_euclid(WINDOW) * WINDOW;
                 let start = not_before(self.open.as_ref().map(|(s, _, _)| *s), start);
                 if self.open.as_ref().is_some_and(|(s, _, _)| *s != start) {
@@ -1346,7 +1363,7 @@ impl Bundler {
                 }
                 self.before.apply_entry(header, e)?;
             }
-            self.next(whole.envelope.sequence + 1);
+            self.next(whole.envelope.sequence + 1, false);
         }
         Ok(done)
     }
@@ -1868,6 +1885,8 @@ pub struct Archiver<S: Store> {
     stale: BTreeMap<String, i64>,
     /// The latest time of the parts fed so far, once one is.
     reached: Option<i64>,
+    /// The uploads the parts fed so far name (`past.rs`).
+    past: past::PastUploads,
 }
 
 impl<S: Store + Clone> Archiver<S> {
@@ -1895,6 +1914,7 @@ impl<S: Store + Clone> Archiver<S> {
             based: None,
             stale,
             reached: None,
+            past: past::PastUploads::default(),
         })
     }
     /// An unbased archive just opened, its event index to say nothing of what goes into a thing of a `closed` kind
@@ -1979,6 +1999,7 @@ impl<S: Store + Clone> Archiver<S> {
             based: Some((canonical, base)),
             stale: BTreeMap::new(),
             reached: None,
+            past: past::PastUploads::default(),
         };
         out.shelf.read_mark()?;
         let segments = fetched.map(|f| f.segments).unwrap_or_default();
@@ -1998,6 +2019,24 @@ impl<S: Store> Archiver<S> {
     }
     pub fn is_based(&self) -> bool {
         self.based.is_some()
+    }
+    /// Every upload the records taken so far name, also one no definition names now; `None` when the records did not
+    /// begin with the world's first (`past.rs`).
+    pub fn past_uploads(&self) -> Option<&BTreeSet<String>> {
+        self.past.names()
+    }
+    /// When world time `at` was, in real time (µs from the Unix epoch), by the time mapping of the records taken so far.
+    /// A copied world's own clock begins at the copy; with no mapping yet, world time is real time, as the world itself
+    /// starts (E7b).
+    pub fn real_at(&self, at: i64) -> Option<i64> {
+        let time = &self.bundler.world().time;
+        let mapping = time.iter().rev().find_map(|t| match t {
+            TimeEffect::Mapping(m) => Some(*m),
+            _ => None,
+        });
+        mapping.map_or(Some(at), |m| {
+            Line::new(m.real_us, m.world_us, m.rate()).x_of(at).ok()
+        })
     }
     pub fn source_base(&self) -> u64 {
         self.based.as_ref().map_or(0, |(_, base)| base.record)
@@ -2034,6 +2073,7 @@ impl<S: Store> Archiver<S> {
         let mut bundler = Bundler::from_base_with_redactions(base, redactions.clone())?
             .keeping_fields(self.closed.clone(), self.kept.clone());
         let mut indexer = Indexer::new(redactions, self.closed.clone());
+        let mut past = past::PastUploads::of_base(bundler.world());
         // #8939: every bundle there now, which a window this remake does not write again leaves.
         self.shelf.stale = self.shelf.bundle_objects()?;
         self.shelf.made_again();
@@ -2074,6 +2114,7 @@ impl<S: Store> Archiver<S> {
                 }
                 let part = Part::read(raw)?;
                 reached = reached.max(part.effects.iter().map(|e| e.envelope.at).max());
+                past.feed(&part.effects);
                 let unseen = indexer.unseen(&part.effects, bundler.world());
                 let made = bundler.feed_based(&self.header, first + offset as u64, raw)?;
                 if !made.is_empty() {
@@ -2118,6 +2159,7 @@ impl<S: Store> Archiver<S> {
         self.shelf.flush()?;
         self.bundler = bundler;
         self.indexer = indexer;
+        self.past = past;
         // The remake has finished every window up to the last part it fed: one there it did not write is stale. The parts
         // after it (the log's tail, past the last closed object, which a restart feeds again) have not been fed yet:
         // their windows stay, listed, until the feed passes them (`publish_open`, `flush`).
@@ -2241,8 +2283,10 @@ impl<S: Store> Archiver<S> {
             if self.based.is_none() {
                 self.shelf.stale.clear();
                 self.shelf.kept.all = false;
+                self.past.began_late();
             }
         }
+        self.past.feed(&part.effects);
         let at = part.effects.iter().map(|e| e.envelope.at).max();
         self.reached = self.reached.max(at).or(Some(i64::MIN));
         let unseen = self.indexer.unseen(&part.effects, self.bundler.world());
