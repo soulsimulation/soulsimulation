@@ -17,7 +17,7 @@
 // the share of the frame's height the scale asks (broadcast-sequences.ts `SCALES`, `Lens`, the rundown's measure), never cropping a Soul of the shot
 // (a close keeps its Soul's head and chest), and the asked move is made on the cut that opens the beat: a pan across a
 // scene, a pull-out (to the wide lens for W), a push-in (into the close for C). A beat that opens with no cut (the same
-// framing, another scale) reaches its lens by a gentle zoom from the lens on screen, so nothing jumps.
+// framing, another scale) keeps the lens on screen: the lens belongs to the shot.
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 import type { Vec3 } from './planner/subject.ts';
 
@@ -72,6 +72,8 @@ export type MoveIn = {
   most?: number;
   /** Indoors: the share of the frame's height the shot's first Soul keeps at least, unless a Soul of the shot would be cropped. */
   tall?: number;
+  /** The lens on screen before this frame (degrees), whoever filmed it: a shot that opens with no cut goes on with it. */
+  shown?: number;
 };
 export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
 
@@ -124,11 +126,9 @@ export class Moves {
   /** #6509: a beat that asks a scale (broadcast-sequences.ts's `Lens`); here none is asked. */
   protected asked(m: MoveIn, _a: Ask): MoveOut { return this.shape(m); }
   reset(): void { this.run = null; this.beat = null; this.spent = false; this.cueAt = -Infinity; this.lens = null; this.zoom = null; this.toward = 0; }
-  /** #6509: the lens shown last frame (a share of the planner's; null: none yet) and a change of lens running. */
+  /** #6509: the lens shown last frame (degrees; null: none yet) and a zoom running. */
   protected lens: number | null = null;
-  /** `share` (#7010): the zoom starts from the lens at which the shot's first Soul fills this share of the frame, read
-   *  each frame, not from a lens fixed when it began. */
-  protected zoom: { from: number; at: number; for: number; move: MoveKind; share?: number } | null = null;
+  protected zoom: { from: number; to: number; at: number; for: number; move: MoveKind } | null = null;
   /** #6509: how far the look has turned to the centre of a closer scale (0 to 1), and the last frame's time. */
   protected toward = 0; protected lastT = 0;
 

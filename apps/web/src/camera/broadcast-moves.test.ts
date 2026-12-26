@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Moves, MOVES, onScreen, soulInView, type MoveIn, type MoveOut } from './broadcast-moves.ts';
-import { Lens, SCALES } from './broadcast-sequences.ts';
+import { Lens, SCALES, ZOOM } from './broadcast-sequences.ts';
 import type { Vec3 } from './planner/subject.ts';
 
 // The planner's camera in these cases: 10 m from the Souls, at eye height, looking at them; a 45° lens at 16:9.
@@ -151,32 +151,29 @@ test('#6509: a beat\'s asked scale sets the lens: M and C fill their share of th
   // between M and C: at half the lens it filled 61%)
   assert.ok(share(45 * SCALES.close, 7) >= 0.65, `7 m off: ${share(45 * SCALES.close, 7)}`);
   const W = run('W', 'pull-out', [[-2, 0, 0], [2, 0, 0]], 'scene');
-  assert.equal(W[0].move, 'pull-out'); assert.equal(W[0].fov, 45);
+  // (it opens as far below its wide lens as a slow zoom covers in its time)
+  assert.equal(W[0].move, 'pull-out'); assert.ok(W[0].fov < W.at(-1)!.fov - 5 && W[0].fov >= 45);
+  for (let i = 1; i < W.length; i++) assert.ok((W[i].fov - W[i - 1].fov) / 0.5 <= ZOOM.soft + 1e-6);
   assert.ok(W.at(-1)!.fov >= 45 * SCALES.wide - 1e-9 && W.at(-1)!.fov <= 45 * SCALES.widest + 1e-9 && W.at(-1)!.move === null);
   assert.ok(share(W.at(-1)!.fov, 6) < 0.25 || W.at(-1)!.fov >= 45 * SCALES.widest - 1e-9, `W ${share(W.at(-1)!.fov, 6)}`);
   // a Soul off centre: the camera turns to it as the lens closes, so the close keeps it
   const off = new Lens(), offPose = { eye: [0, 0.875, 6] as [number, number, number], look: [1.2, 0.875, 0] as [number, number, number], fov: 45, cut: true };
   const o2 = off.apply({ t: 0, pose: offPose, aspect: 16 / 9, beat: {}, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
   assert.ok(Math.abs(o2.look[0]) < 1e-9 && Math.abs(share(o2.fov, 6) - closest) < 0.02, `look ${o2.look}, share ${share(o2.fov, 6)}`);
-  // a beat that opens with no cut (another scale of the same framing) zooms there from the lens on screen
+  // a beat that opens with no cut (another scale of the same framing) keeps the lens on screen: it belongs to the shot
   const m = new Lens(), a = {}, b = {};
   let o = m.apply({ t: 0, pose: pose(true), aspect: 16 / 9, beat: a, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'M', move: 'still' } });
   const before = o.fov;
   o = m.apply({ t: 1, pose: pose(false), aspect: 16 / 9, beat: b, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
-  assert.ok(o.move === 'push-in' && Math.abs(o.fov - before) < 0.01, 'starts where it was');
   o = m.apply({ t: 1 + SCALES.reframe, pose: pose(false), aspect: 16 / 9, beat: b, kind: 'soul', wide: false, souls: soul, cue: false, ask: { scale: 'C', move: 'still' } });
-  assert.ok(Math.abs(share(o.fov, 6) - closest) < 0.01 && o.move === null);
+  assert.ok(o.fov === before && o.move === null);
 });
 
-test('#7010: a push-in into a close keeps its Soul over 60% of the frame when the planner draws back during it', () => {
-  // (on main the push-in began from a lens fixed at the cut: the camera 3.2 m off drew back to 5.2 m within a second,
-  // and two seconds in the Soul filled under half the frame)
-  const share = (fov: number, z: number) => SCALES.body / (2 * z * Math.tan((fov * Math.PI) / 360));
-  const m = new Lens(), beat = {}, at = (t: number) => 3.2 + 2 * Math.min(1, Math.max(0, (t - 0.4) / 1.2));
-  for (let t = 0; t <= 6; t += 0.1) {
-    const z = at(t), o = m.apply({ t, pose: { eye: [0, 0.875, z], look: [0, 0.875, 0], fov: 48, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: { scale: 'C', move: 'push-in' } });
-    assert.ok(share(o.fov, z) > 0.6, `${t.toFixed(1)} s: ${share(o.fov, z).toFixed(2)} of the frame from ${z.toFixed(1)} m`);
-  }
+test('a push-in runs only while the camera stands: when the planner draws back during it, the lens stops and stays (before, it followed the distance)', () => {
+  const m = new Lens(), beat = {}, at = (t: number) => 3.2 + 2 * Math.min(1, Math.max(0, (t - 0.4) / 1.2)), fov: number[] = [];
+  for (let t = 0; t <= 6; t += 0.05) fov.push(m.apply({ t, pose: { eye: [0, 0.875, at(t)], look: [0, 0.875, 0], fov: 48, cut: t === 0 }, aspect: 16 / 9, beat, kind: 'soul', wide: false, souls: [[0, 0, 0]], cue: false, ask: { scale: 'C', move: 'push-in' } }).fov);
+  assert.ok(fov[8] < fov[0], 'it closes while the camera stands');
+  assert.ok(new Set(fov.slice(16)).size === 1, `${fov.slice(16)}`);
 });
 
 test('#6939: a close comes from a nearer camera: a C beat on a Soul framed from 15 m fills over 60% of the frame at a lens of `SCALES.close` or more', async () => {
@@ -246,8 +243,9 @@ test('#7926: in an upright frame the lens never opens past the one at which the 
   };
   for (const scale of ['W', 'M'] as const) {
     const up = run(390 / 844, scale), flat = run(16 / 9, scale);
-    // (the lead's depth along the look the lens returns: a medium turns toward the group's middle)
-    const depth = (o: MoveOut) => { const f = [o.look[0] - o.eye[0], o.look[1] - o.eye[1], o.look[2] - o.eye[2]], n = Math.hypot(...f); return ((0 - o.eye[0]) * f[0] + (0.875 - o.eye[1]) * f[1] + (0 - o.eye[2]) * f[2]) / n; };
+    // (the lead's depth along the look the lens was chosen for: a medium is of the group's middle; the camera then turns
+    // from there by as little as keeps the lead's head in the picture)
+    const depth = (o: MoveOut) => { const to = scale === 'M' ? [4, 0.9, 0] : [0, 0.875, 0], f = [to[0] - o.eye[0], to[1] - o.eye[1], to[2] - o.eye[2]], n = Math.hypot(...f); return ((0 - o.eye[0]) * f[0] + (0.875 - o.eye[1]) * f[1] + (0 - o.eye[2]) * f[2]) / n; };
     assert.ok(up.every((o) => share(o.fov, depth(o)) >= SCALES.upright - 1e-3), `${scale} upright: ${up.map((o) => share(o.fov, depth(o)).toFixed(3))}`);
     // the same Lens with the rule left out (a landscape frame never meets it): its answer is the landscape one
     const old = { ...SCALES }; (SCALES as { upright: number }).upright = 0;
