@@ -10809,7 +10809,8 @@ impl Engine {
         let (ground, _) = stands(&b.runner.controller, hands.first().ok_or_else(stale)?.body)?;
         let gh = tree.handle(ground).ok_or_else(stale)?;
         let ph = tree.handle(part).ok_or_else(stale)?;
-        let kind = plain(tree.node(ph).ok_or_else(stale)?.kind().as_str());
+        let node = tree.node(ph).ok_or_else(stale)?;
+        let kind = plain(node.kind().as_str());
         let grips = self.grips.get(kind).cloned().unwrap_or_default();
         let (spec, [x, z]) = self.down_way(tree, ground, (plan, slot), part)?;
         let at = sim::ground::scene::xform_to(tree, ph, gh).map_err(|_| stale())?;
