@@ -16,8 +16,11 @@ export type OwnKey = {
   lean_mrad?: number; look_mrad?: number; hop_mm?: number; side_mrad?: number; feet_mm?: number; curl_permille?: readonly [number, number];
 };
 export type OwnClip = { clip: string; mode: 'loop' | 'once'; fit_us?: number; body: 'stand' };
+/** #11060: the hand, of [left, right] as drawn, that goes to the point of the thing which the step names, and when, in
+ *  thousandths of the movement: at its last key before, there, still there, and at its next key. */
+export type OwnTouch = { hand: 0 | 1; at: readonly [number, number, number, number] };
 /** A movement as it is drawn: over its own length `us`, by keys or by a clip; `loop` while its records follow each other. */
-export type OwnDrawing = { us: number; loop: boolean; seated: boolean; keys?: readonly OwnKey[]; clip?: OwnClip };
+export type OwnDrawing = { us: number; loop: boolean; seated: boolean; keys?: readonly OwnKey[]; clip?: OwnClip; touch?: OwnTouch };
 
 /** The page's copy of content/own-moves.json (own-drawings.test.ts holds the two together). */
 export const OWN_LIMITS = {
@@ -65,9 +68,11 @@ function handOf(v: unknown): Hand | null | undefined {
   return Math.hypot(x, y, z) <= OWN_LIMITS.hand_mm ? [x, y, z] : undefined;
 }
 
-function keysOf(v: unknown, us: number): OwnKey[] | null {
+/** The keys of a drawing and its touch. A key that says "point" keeps the hand's place of the key before it: the record's
+ *  press takes the hand from there to the point (take-gestures.ts `FormPress`), and where none is known it stays. */
+function keysOf(v: unknown, us: number): { keys: OwnKey[]; touch?: OwnTouch } | null {
   if (!Array.isArray(v) || v.length < 1 || v.length > OWN_LIMITS.keys) return null;
-  const out: OwnKey[] = [];
+  const out: OwnKey[] = [], there: [0 | 1, number][] = [];
   for (const k of v as unknown[]) {
     if (!isObj(k) || !whole(k.at_permille, 0, 1000)) return null;
     const last = out.at(-1);
@@ -75,7 +80,8 @@ function keysOf(v: unknown, us: number): OwnKey[] | null {
     let hands: OwnKey['hands'] = null;
     if (k.hands !== null) {
       if (!Array.isArray(k.hands) || k.hands.length !== 2) return null;
-      const left = handOf(k.hands[0]), right = handOf(k.hands[1]);
+      const goal = (h: 0 | 1, v: unknown) => v === 'point' ? (there.push([h, out.length]), last?.hands?.[h] ?? undefined) : handOf(v);
+      const left = goal(0, k.hands[0]), right = goal(1, k.hands[1]);
       if (left === undefined || right === undefined) return null;
       hands = [left, right];
     }
@@ -94,7 +100,10 @@ function keysOf(v: unknown, us: number): OwnKey[] | null {
     }
     out.push(key);
   }
-  return out;
+  if (!there.length) return { keys: out };
+  const [hand, from] = there[0], to = from + there.length - 1;
+  if (!out[to + 1] || there.some(([h, i], n) => h !== hand || i !== from + n)) return null;
+  return { keys: out, touch: { hand, at: [out[from - 1].at_permille, out[from].at_permille, out[to].at_permille, out[to + 1].at_permille] } };
 }
 
 /** One hand is drawn as the right one, whichever the movement was written for: it is moved to the hand that the world's
@@ -110,8 +119,10 @@ export function drawnFrom(move: unknown): OwnDrawing | null {
   const us = (phases as number[]).reduce((a, b) => a + b, 0), seated = move.seated === true;
   if (!whole(us, least, most)) return null;
   if (d.clip === undefined) {
-    const keys = keysOf(d.keys, us);
-    return keys && { us, loop: d.loop === true, seated, keys: keys.map((k) => leftOnly(keys) ? toTheRight(k) : k) };
+    const read = keysOf(d.keys, us);
+    if (!read) return null;
+    const { keys, touch } = read, left = leftOnly(keys);
+    return { us, loop: d.loop === true, seated, keys: keys.map((k) => left ? toTheRight(k) : k), ...(touch ? { touch: left ? { ...touch, hand: 1 as const } : touch } : {}) };
   }
   const clip = OWN_LIMITS.clips.find((c) => c === d.clip);
   if (!clip || d.keys !== undefined || d.body !== 'stand' || (d.mode !== 'loop' && d.mode !== 'once')) return null;

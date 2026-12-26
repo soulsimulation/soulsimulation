@@ -51,6 +51,15 @@ test('it leans to the side, stands wide, closes its hands, and goes on in a loop
   assert.ok(LOOPED.has(g.activity!) && LOOPS.has(g.activity!) && gestureSpanRec([g], T0 + 1) === null);
 });
 
+test('one that goes to a point of the thing gives its record a press from its keys (#11060)', () => {
+  const to = [DOWN, UP, 'point', 'point', DOWN], at = [0, 200, 400, 650, 1000];
+  learnOwn('mine:bell@12ab', { ring: { phases: { start_up_us: 800_400, slide_us: 500_000, recovery_us: 699_600 }, draw: { keys: to.map((h, i) => ({ at_permille: at[i], hands: [null, h] })) } } });
+  const ring = (limbs: string[]) => gestureFrom({ name: 'mine:bell@12ab/ring', start: T0, ends: [T0 + 800_400, T0 + 1_300_400, T0 + 2_000_000], limbs, target: 'x', contact: 'rim' })!;
+  const press = { start: T0 + 400_000, contact: T0 + 800_400, second: T0 + 1_300_000, end: T0 + 2_000_000, rests: true };
+  assert.deepEqual(['left', 'right'].map((h) => ring([`souls:hand-${h}`]).press), [{ hand: 'left', ...press }, { hand: 'right', ...press }]);
+  assert.equal(made('salute', ['souls:hand-left']).press, undefined);
+});
+
 test('over a seat it is drawn only when it may be made seated', () => {
   assert.deepEqual(['salute', 'left'].map((n) => SEATED_GESTURES.has(gestureOf(own(n))!)), [false, true]);
 });

@@ -62,7 +62,9 @@ export function propFor(activity: string, prop?: string, instrument?:string): Pr
 /** #8300: `at`, where the world says the hand touches as contact begins, world metres [x, y, z]: the hand goes there. */
 export type FormPress = { hand: 'left' | 'right'; start: number; contact: number; second?: number; end: number; cut?: number; current?: boolean; at?: [number, number, number];
   /** #10973: `at` is where the thing's kind declares the contact, not the record's own touch: the hand goes on from it to the second point (SECOND). */
-  declared?: boolean };
+  declared?: boolean;
+  /** #11060: a creator's own movement: the hand rests on the point until `second`, and there is no press without a point. */
+  rests?: boolean };
 export function formPresses(value: unknown): readonly FormPress[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const valid = value.filter((p): p is FormPress => !!p && (p.hand === 'left' || p.hand === 'right') && [p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) && p.start < p.contact && p.contact < p.end && (p.second === undefined || Number.isFinite(p.second) && p.contact < p.second && p.second < p.end) && (p.cut === undefined || p.cut >= p.start && p.cut <= p.end));
@@ -70,6 +72,7 @@ export function formPresses(value: unknown): readonly FormPress[] | undefined {
 }
 export function pressWeight(p: FormPress, seconds: number): number {
   const t = seconds * 1_000_000;
+  if (p.rests && !p.at) return 0;
   if (![t,p.start,p.contact,p.end,p.cut ?? p.end].every(Number.isFinite) || !(p.start < p.contact && p.contact < p.end)) return 0;
   const ease = (x: number) => S(Math.max(0,Math.min(1,x)));
   const off = p.second ?? p.contact;
@@ -88,7 +91,7 @@ export function consumePress(m: ConsumeMove | undefined): FormPress | undefined 
 /** #8129: how far the hand has gone from the press's first point to its second, 0 to 1: none before the contact, all of
  *  it at `second`, where it stays while the hand lowers; a cut keeps the share it had reached. 0 for a press with one point. */
 export function pressAlong(p: FormPress, seconds: number): number {
-  if (p.second === undefined) return 0;
+  if (p.second === undefined || p.rests) return 0;
   const t = Math.min(seconds * 1_000_000, p.cut ?? Infinity);
   return Number.isFinite(t) ? S(Math.max(0, Math.min(1, (t - p.contact) / (p.second - p.contact)))) : 0;
 }
