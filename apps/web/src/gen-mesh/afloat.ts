@@ -34,7 +34,8 @@ export function hullOf(points: readonly THREE.Vector3[]): Hull | null {
 }
 
 /** The corners of the hull alone: of the pieces whose faces hang together, the one that reaches the lowest (of equals the
- *  widest). A rail, an oar, a mast or a bench is a piece of its own and keeps no water out. */
+ *  longest), and with it those as low that touch it: a floor and its walls, never the other hull of two
+ *  nor a rudder or a post (a quarter of its length or less). A rail, an oar, a mast or a bench is a piece of its own and keeps no water out. */
 function hullPiece(meshes: readonly THREE.Mesh[], points: readonly THREE.Vector3[]): THREE.Vector3[] {
   const parent = points.map((_, i) => i), at = new Map<string, number>(); let from = 0;
   const root = (i: number) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; }, join = (a: number, b: number) => { parent[root(a)] = root(b); };
@@ -45,8 +46,10 @@ function hullPiece(meshes: readonly THREE.Mesh[], points: readonly THREE.Vector3
     from += n;
   }
   const pieces = new Map<number, THREE.Vector3[]>(); points.forEach((p, i) => { const k = root(i), l = pieces.get(k); if (l) l.push(p); else pieces.set(k, [p]); });
-  const low = (l: readonly THREE.Vector3[]) => l.reduce((y, p) => Math.min(y, p.y), Infinity), wide = (l: readonly THREE.Vector3[]) => l.reduce((x, p) => Math.max(x, Math.hypot(p.x, p.z)), 0), all = [...pieces.values()], deepest = Math.min(...all.map(low));
-  return all.filter((l) => low(l) < deepest + 0.01).reduce<THREE.Vector3[]>((best, l) => wide(l) > wide(best) ? l : best, []);
+  const all = [...pieces.values()].map((l) => { const box = new THREE.Box3().setFromPoints(l), { min, max } = box; return { l, box, low: min.y, long: Math.max(max.x - min.x, max.z - min.z) }; }), deepest = Math.min(...all.map((p) => p.low));
+  const lowest = all.filter((p) => p.low < deepest + 0.01).sort((a, b) => b.long - a.long), hull = lowest.splice(0, 1), rest = lowest.filter((p) => p.long > hull[0].long / 4);
+  for (const { box } of hull) for (let i = rest.length; i--;) if (box.clone().expandByScalar(0.01).intersectsBox(rest[i].box)) hull.push(...rest.splice(i, 1)); // grows while it is walked
+  return hull.flatMap((h) => h.l);
 }
 
 /** The outline round `points` seen from above (monotone chain). */

@@ -94,3 +94,15 @@ test('equal boats are read once and share the lid\'s shape', () => {
   floatOf(a); const g = (a.getObjectByName('hull-lid') as THREE.Mesh).geometry; floatOf(b);
   assert.equal((b.getObjectByName('hull-lid') as THREE.Mesh).geometry, g); assert.deepEqual(floatOf(a), floatOf(b));
 });
+
+test('a hull built of boxes, a floor and four walls, is one hull with a lid from wall to wall; of two hulls apart, one is', () => {
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d)); o.position.set(x, y, z); return o; };
+  const lidOn = (...parts: THREE.Mesh[]) => { const o = new THREE.Group(); o.add(...parts); const hull = floatOf(o)!, size = new THREE.Box3().setFromObject(o.getObjectByName('hull-lid')!).getSize(new THREE.Vector3()); return { hull, size }; };
+  const boxes = () => [box(1.3, 0.08, 2.9, 0, 0.04, 0), ...[-0.66, 0.66].map((x) => box(0.08, 0.56, 3, x, 0.28, 0)), ...[-1.46, 1.46].map((z) => box(1.3, 0.56, 0.08, 0, 0.28, z))];
+  const tub = lidOn(...boxes(), box(1.24, 0.04, 0.3, 0, 0.37, 0.1));
+  assert.ok(tub.size.x > 1.25 && tub.size.z > 2.8, `its lid is ${tub.size.x} by ${tub.size.z} m`); assert.ok(Math.abs(tub.hull.sinks - 0.56 / 3) < 0.01, `it sinks ${tub.hull.sinks} m`);
+  const more = lidOn(...boxes(), box(0.06, 0.1, 2.6, 0, 0.05, 0), box(0.04, 0.56, 0.4, 0, 0.28, 1.7), box(0.12, 1.4, 0.12, 0.76, 0.7, 0));
+  assert.ok(Math.abs(more.size.x - tub.size.x) < 0.01 && Math.abs(more.size.z - tub.size.z) < 0.01, 'a keel, a rudder and a post that touch it widen nothing');
+  const two = lidOn(box(0.5, 0.5, 4, -1, 0.25, 0), box(0.5, 0.5, 4, 1, 0.25, 0), box(2.5, 0.1, 2, 0, 0.6, 0));
+  assert.ok(two.size.x < 0.6, `a lid ${two.size.x} m wide hides the water between two hulls`);
+});
