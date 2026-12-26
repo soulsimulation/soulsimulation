@@ -3,12 +3,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gestureFrom, gestureOf, isConsume, juggleFrom, LOOP_HOLD, LOOPS, seatMoveFrom, SEATED_GESTURES } from './take-gestures.ts';
-import { gestureSpanRec } from './takes.ts';
 import { isLadderClimb } from './take-holds.ts';
 import { recordedConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { ACTIVITY_OVERLAYS, activityFrame, LOOPED, ONE_HAND_GESTURES, onRecordedHand } from '../../../../mars/viewer/app/engine-view/activity-poses.ts';
 import { CLIP_BODY, libraryPick } from '../../../../mars/viewer/app/engine-view/clip-library.ts';
 import { learnOwn } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
+import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
+import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
+import { V2History } from './history.ts';
+import type { Seeked } from './history-worker.ts';
+import { gestureSpanRec, TICK_US, TICKS } from './takes.ts';
 
 const T0 = 1_000_000_000_000, UP = [180, 90, 190], DOWN = [60, 20, -600];
 const phases = { start_up_us: 500_000, recovery_us: 1_500_000 };
@@ -67,4 +71,24 @@ test('neither its own word nor its kind\'s is read as a common movement', () => 
     assert.equal(recordedConsumeMove(move), undefined, name);
   }
   assert.ok(recordedConsumeMove({ name: 'souls:consume@1', start: T0, ends: [T0 + 1, T0 + 2], target: 'x', body: 'b', run: '1' }));
+});
+
+test('looking back, one whose kind a creator has since removed is drawn: the past brings its definition', async () => {
+  const S = 1_000_000, kind = 'mine:gone@77ff', name = `${kind}/salute`, id = (n: number) => `${'07'.repeat(16)}.${n}`;
+  const node = (n: number, of: string, more = {}) => ({ id: id(n), kind: of, parent: n ? id(0) : null, slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null, ...more });
+  const entry = new TextEncoder().encode(JSON.stringify({ kind: 'mine:gone', moves: { salute: { phases, draw: { keys: keys(null, UP) } } } }));
+  const nodes = [node(0, 'souls:place@1'), node(3, 'souls:kind@1', { defines: kind, entry }), node(7, 'souls:body@1', { at: T0 })];
+  const start = T0 + 5 * S, move = { name, start, ends: [start + 500_000, start + 2 * S], target: id(7), run: id(9), body: id(7), limbs: ['souls:hand-right'] };
+  const worker = { onmessage: null as null | ((e: MessageEvent) => void), terminate() {}, postMessage(m: { seq: number; at: number }) {
+    const s = { seq: m.seq, at: m.at, start: T0, length: 60 * S, next: null, nodes, samples: [], timeline: { from: T0, transitions: [] }, gestures: [{ at: start, moves: [move], runEnds: [] }] } as unknown as Seeked;
+    queueMicrotask(() => worker.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  } };
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  assert.equal(gestureOf(name), null, 'the page has not heard of it');
+  const history = new V2History('/history/', () => worker as unknown as Worker, { rulesVersion: 'fixture' }), from = T0 / TICK_US + 4 * TICKS;
+  const chunks = await history.chunks(from, from + 4 * TICKS, 4); history.stop();
+  const doing = (at: number) => { const c = chunks.find((x) => x.fromTick <= at / TICK_US && at / TICK_US < x.toTick)!;
+    return (Object.values(sampleTake(c.take as unknown as Take, (at - c.fromTick * TICK_US) / 1e6).entities)[0] as { activity?: string }).activity; };
+  assert.ok(gestureOf(name));
+  assert.deepEqual([doing(start - S / 2), doing(start + S)], ['idle', gestureOf(name)]);
 });

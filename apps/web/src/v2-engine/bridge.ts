@@ -37,6 +37,7 @@ import { NodeTree } from './node-tree.ts';
 import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
 import { doingOf, nameOf, WOUND, type Doing, type Load, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { learnOwn } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 
 /** What the reader's worker posts (v2/web/src/source/source.ts: NodeRec, PartRec, Pointer; only the fields read here). */
 type NodeRec = { id: string; kind: string; parent: string | null; slot: number | null; pos: [number, number, number]; rot: [number, number, number, number];
@@ -447,6 +448,7 @@ export class V2Bridge {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
           this.kindSlots.set(n.defines, bodySlotsOf(entry));
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
+          learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
         } catch { /* malformed entry supplies no metadata */ }
         this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines);
       }

@@ -1686,6 +1686,8 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
   side lean and the feet, all three for a clip. One hand drawn is made with that hand when it holds nothing, else with
   the other; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with
   `uses_held` is made with what the hand holds, as a common one is.
+- **A hand is kept within the arm's length, not out of the body.** A goal inside the chest, the belly or the head is drawn
+  as written: before the chest, give a hand about 150 mm forward or more.
 - **The limits** are numbers in one file, `content/own-moves.json`: a hand at most 700 mm from its shoulder, lean -60 to
   550 mrad, head -200 to 450, side 280 either way, hop and feet 320 mm, half a second to a minute in all. The world asks
   them of a new record wherever it is defined, and refuses it `kind.invalid`, naming the value and the limit

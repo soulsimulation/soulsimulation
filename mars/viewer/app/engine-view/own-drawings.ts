@@ -132,14 +132,5 @@ export function learnOwn(full: string, moves: unknown): void {
   }
 }
 
-/** Learns the movements of a definition from its record's bytes, as the world gives them; most have none. */
-export function learnFrom(full: string, entry: Uint8Array): void {
-  const text = new TextDecoder().decode(entry);
-  if (!text.includes('"moves"')) return;
-  let record: unknown;
-  try { record = JSON.parse(text); } catch { return; }
-  if (isObj(record)) learnOwn(full, record.moves);
-}
-
 /** Whether a drawing is made with the right hand alone: it is drawn on the hand the world's record names. */
 export const oneHanded = (d: OwnDrawing): boolean => !!d.keys?.every((k) => k.hands && !k.hands[0] && k.hands[1]);

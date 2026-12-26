@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OWN_LIMITS, OWN_LOOPS, OWN_ONCE, commonMove, drawnFrom, keepOwn, learnFrom, learnOwn, oneHanded, ownActivity, ownDrawing } from './own-drawings.ts';
+import { OWN_LIMITS, OWN_LOOPS, OWN_ONCE, commonMove, drawnFrom, keepOwn, learnOwn, oneHanded, ownActivity, ownDrawing } from './own-drawings.ts';
 
 const read = (path: string) => JSON.parse(readFileSync(new URL(`../../../../${path}`, import.meta.url), 'utf8'));
 type Case = { case: string; refused: string | null; entry: { moves?: Record<string, unknown> } };
@@ -38,11 +38,8 @@ void test('a movement is drawn under an id its page had from the start, and stay
   assert.ok(OWN_LOOPS.includes(ownActivity('mine:board@34cd/salute')!));
 });
 
-void test('the movements of a definition are read from its bytes, and bytes that are no record teach nothing', () => {
-  const bytes = (text: string) => new TextEncoder().encode(text);
-  learnFrom('mine:post@12ab', bytes(JSON.stringify({ format: 'souls-entry/1', kind: 'mine:post', moves: { salute: salute() } })));
-  assert.ok(ownActivity('mine:post@12ab/salute'));
-  for (const text of ['{"moves"', '[{"moves":{}}]', '{"moves":[]}', '{"moves":{"salute":null}}', '{}']) learnFrom('mine:post@34cd', bytes(text));
+void test('a section that is none teaches nothing', () => {
+  for (const moves of [undefined, null, [], 'salute', { salute: null }, { salute: { phases: {}, draw: {} } }]) learnOwn('mine:post@34cd', moves);
   assert.equal(ownActivity('mine:post@34cd/salute'), null);
 });
 
