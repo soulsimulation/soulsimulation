@@ -232,9 +232,10 @@ export class V2Bridge {
   private readonly late = new Map<string, Late>();
   /** Up to when the page had the world as it last made its chunks, world µs. */
   private known = 0;
-  /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
+  /** Public sentences still on (the last minute), and each body's newest wind-down words, the latest last (B3-3): the picture
+   *  is behind the world, so the word before the newest is still the one it shows. */
   private said: Said[] = [];
-  private readonly wound = new Map<string, WindDown>();
+  private readonly wound = new Map<string, WindDown[]>();
   private worker: Worker | null = null;
   /** World time of the first part played live: before it the reader caught up without samples, so no chunk is made. */
   private liveFrom: number | null = null;
@@ -441,7 +442,8 @@ export class V2Bridge {
 
   /** A body's newest wind-down word stands, whether the world said it as it happened or (#10989) its record says it. */
   private winds(node: string, said: WindDown): void {
-    if ((this.wound.get(node)?.at ?? -Infinity) <= said.at) this.wound.set(node, said);
+    const had = this.wound.get(node) ?? [];
+    if ((had.at(-1)?.at ?? -Infinity) <= said.at) this.wound.set(node, [...had.filter((w) => w.at < said.at), said].slice(-4));
   }
 
   /** What was said; `to`: the world's time as far as it is told. */
@@ -1072,7 +1074,7 @@ export class V2Bridge {
     // First day (25 Nov): a body-kind node with no Soul link (an imported resident figure) is drawn but is not a Soul:
     // the Souls panel, the navbar and the card list only bodies a Soul drives.
     const souls = new Map((this.listsSouls ? bodies : []).filter((b) => !!this.nodes.get(b.node)?.soul).map((b) => {
-      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
+      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node)?.filter((w) => w.at <= shown).at(-1), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
       const state = doing === 'idle' || doing === 'zombie' || doing === 'asleep' ? doing : 'awake';
       return [b.soul, { id: b.soul, entityId: b.entity, name: b.name, description: b.description, doing, state } satisfies V2Soul];
     }));

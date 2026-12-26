@@ -17,7 +17,6 @@ import { same } from './same-record.ts';
 import { skyFields } from './sky-record.ts';
 import { shapeFields } from './shape-fields.ts';
 import { defaultFamilyOf } from './family-record.ts';
-import { windDownOf } from './wind-down.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
 import { fieldsOf } from './kinds-state.ts';
@@ -265,8 +264,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   }
   const sky = skyFields(f); // V19: the world node's day, night and weather
   if (sky) rec.sky = sky;
-  const wound = windDownOf(f); // #10989: whether this Soul has wound down, also for a page that opens later
-  if (wound) rec.windDown = wound;
   const family = defaultFamilyOf(f); // #5068: what the world's default body is made of (the world node's field 146)
   if (family) rec.family = family;
   return rec;

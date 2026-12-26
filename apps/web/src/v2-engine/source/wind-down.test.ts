@@ -57,3 +57,14 @@ test('a world that writes no such field: the page goes by the events, also after
   p.picture(body()); p.part(120); p.part(125);
   assert.equal(p.state(), 'asleep');
 });
+
+test('from one word to the next nobody stands up in between: the picture is behind the world, and shows the word of its own moment', () => {
+  const p = page(), seen: string[] = [];
+  p.picture(body()); p.part(100);
+  p.part(110, [body({ at: 109 * S, word: 'idle' })], [word('souls:idle', 109)]);
+  for (let to = 111; to <= 140; to++) {
+    p.part(to, to === 120 ? [body({ at: 119.9 * S, word: 'zombie' })] : [], to === 120 ? [word('souls:zombie', 119.9)] : to === 130 ? [word('souls:asleep', 129.9)] : []);
+    if (seen.at(-1) !== p.state()) seen.push(p.state());
+  }
+  assert.deepEqual(seen, ['idle', 'zombie', 'asleep']);
+});

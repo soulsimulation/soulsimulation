@@ -12,7 +12,6 @@ import {publicSoul,type NodeRec} from './source/source.ts';
 import {gestureEvent,type Gestures} from './source/move-record.ts';
 import {courseOf} from './course-samples.ts';
 import {ifRead,roamOf,type RoamAt} from './source/moving.ts';
-import {windDownOf} from './source/wind-down.ts';
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -48,8 +47,6 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   // the world node's calendar, zone and weather, as the live reader reads them (#10225: without the zone the past was lit at UTC)
   const sky = skyFields(f);
   if (sky) rec.sky = sky;
-  const wound = windDownOf(f); // #10989: as the live reader reads it
-  if (wound) rec.windDown = wound;
   const family = defaultFamilyOf(f); // #5068: which slot of a default body is which hand, as the live reader reads it
   if (family) rec.family = family;
   return rec;
