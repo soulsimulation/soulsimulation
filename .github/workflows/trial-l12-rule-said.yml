@@ -1,0 +1,101 @@
+# Trial, never merged (#11040): the page's line about a weather rule, and what a copy says of it.
+name: trial l12 rule said
+on: { push: { branches: [trial/l12-rule-said] } }
+permissions: { contents: read }
+concurrency: { group: trial-l12-rule-said, cancel-in-progress: true }
+defaults: { run: { shell: 'bash {0}' } }
+env: { BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0', RUST_BACKTRACE: '0' }
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    strategy: { fail-fast: false, matrix: { of: [own, joined] } }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+      - if: matrix.of == 'joined'
+        run: git -c user.name=trial -c user.email=trial@example.invalid merge --no-edit origin/agent/10896-hand-in && git log --oneline -1
+      - run: |
+          set -o pipefail
+          (cd v2 && cargo fmt --all --check > /dev/null 2>&1) && echo "layout: right" || { (cd v2 && cargo fmt --all); echo "PATCH-BEGIN"; git diff -- '*.rs'; echo "PATCH-END"; }
+          ask() {
+            local name=$1 rc; shift
+            "$@" > "$RUNNER_TEMP/$name.log" 2>&1; rc=$?
+            echo "::group::$name"
+            if [ $rc = 0 ]; then grep -E "^test result|^# (pass|fail)|^test .*ok$|left off" "$RUNNER_TEMP/$name.log" | cut -c1-400 | head -80
+            else grep -E "^error|^warning|panicked|FAILED|^ *-->|not ok" -A14 "$RUNNER_TEMP/$name.log" | cut -c1-400 | head -300; tail -40 "$RUNNER_TEMP/$name.log" | cut -c1-300; fi
+            echo "::endgroup::"
+            echo "EXIT $name=$rc" | tee -a "$RUNNER_TEMP/exits"
+          }
+          cd v2
+          ask arch node tools/arch/check.mjs
+          ask clippy cargo clippy -p worldd --all-targets --locked -- -D warnings
+          ask unit cargo test -p worldd --locked --lib addons
+          ask sky cargo test -p worldd --locked --test heard_sky
+          ask served cargo test -p worldd --locked --test edit_served -- --nocapture --test-threads=3 addons fork paces
+          if [ "${{ matrix.of }}" = own ]; then
+            # Must be red: the new test with the engine as #10971 has it.
+            git checkout -q 70a15fda4f8e153512e6dee2945c62da1b1c0f61 -- crates/worldd/src/addons.rs crates/worldd/src/addons crates/worldd/src/serve.rs
+            cargo test -p worldd --locked --test edit_served -- --nocapture a_fork_leaves > "$RUNNER_TEMP/red.log" 2>&1; rc=$?
+            grep -E "panicked|^test " -A3 "$RUNNER_TEMP/red.log" | cut -c1-400; echo "MUST BE RED: exit $rc"
+            [ $rc != 0 ] && grep -q "a_fork_leaves.*FAILED" "$RUNNER_TEMP/red.log"; echo "EXIT old-engine-is-red=$?" | tee -a "$RUNNER_TEMP/exits"
+          fi
+          cat "$RUNNER_TEMP/exits"
+          ! grep -E "^EXIT .*=[1-9]" "$RUNNER_TEMP/exits"
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > /dev/null
+      - run: |
+          rc=0
+          for p in . ; do (cd apps/web && npx tsc --noEmit -p .) || rc=1; done; echo "EXIT typecheck=$rc"
+          node --test apps/web/src/v2-engine/*.test.ts apps/web/src/v2-engine/source/*.test.ts apps/web/src/time*.test.ts > /tmp/page.log 2>&1; a=$?; grep -E "^not ok|^    not ok" -A12 /tmp/page.log | head -80; tail -9 /tmp/page.log; echo "EXIT page=$a"
+          node --test v2/tools/dev/copy.test.mjs tools/test-harness/docs-names.test.mjs > /tmp/tools.log 2>&1; b=$?; grep -E "^not ok" -A14 /tmp/tools.log | head -80; tail -9 /tmp/tools.log; echo "EXIT tools=$b"
+          node tools/changelog/compile.mjs --check; c=$?; echo "EXIT changes=$c"
+          [ $rc$a$b$c = 0000 ]
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env: { PLAYWRIGHT_BROWSERS_PATH: '${{ github.workspace }}/.e2e/browsers', GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: agent/11040-rule-said, path: .local/soul-src }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: set -e; pnpm install --frozen-lockfile > /dev/null; pnpm assets:pull --quiet --set web,runtime | tail -2; pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium > /tmp/pw.log 2>&1 || { tail -20 /tmp/pw.log; exit 1; }
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - run: |
+          set -e; cd v2
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld 2>&1 | tail -2
+          cargo build --locked -p assets --bin assets-check 2>&1 | tail -1
+          cargo build --locked -p directoryd --bin register-world 2>&1 | tail -1
+          cargo install wasm-bindgen-cli --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors 2>&1 | tail -1
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: |
+          set -e; cd .local/soul-src; npm install --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch | tail -1
+          node tools/test.mjs src/creator/genesis.test.mjs src/daemon/ops-creator.test.mjs src/cli/commands.test.mjs src/cli/shape.test.mjs > /tmp/client.log 2>&1 || { grep -E "not ok" -A14 /tmp/client.log | head -80; tail -20 /tmp/client.log; exit 1; }
+          tail -8 /tmp/client.log
+          node served/build.mjs --out "$RUNNER_TEMP/client" --version 0.6.99 --pkg "$V2_REPLICA_PKG"
+      - run: CLIENT="$RUNNER_TEMP/client" node trial-rule/look.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: look, path: trial-rule/out, retention-days: 30, if-no-files-found: warn }
