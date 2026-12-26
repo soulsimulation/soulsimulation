@@ -25,7 +25,7 @@ process.on('exit', () => { for (const p of started) if (p.exitCode === null && p
 const RUN = join(import.meta.dirname, 'run.sh');
 async function copy(...of) {
   const port = await freePorts(undefined, undefined, 5);
-  const c = await begin(['--copy', ...(of.length ? of : ['pond-village']), '--port', String(port)]);
+  const c = await begin(['--copy', ...(of.length ? of : ['pond-village']), '--port', String(port), ...(process.env.L10_CLIENT ? ['--client', process.env.L10_CLIENT] : [])]);
   console.log(`a copy of ${/\.json$/.test(of[0]) ? 'an export' : 'pond-village'} in ${c.took} s, ${c.ids.length} processes`);
   return Object.assign(c, { port });
 }
@@ -185,6 +185,7 @@ const shape = await glb(c);
   ok(e('together', 'offer', 'bow-to-each-other', B, '--wait'));
 }
 const first = exported(c, join(files, 'mine.souls.json'));
+if (process.env.L10_KEEP) writeFileSync(process.env.L10_KEEP, JSON.stringify(first));
 const doing = first.nodes.filter((n) => n.links?.some((l) => l.type.split('@')[0] === 'souls:member'));
 assert.ok(doing.length === 3 && first.nodes.some((n) => doing.includes(first.nodes.find((x) => x.id === n.parent))), `a talk, an offer and a carry with its load: ${doing.map((n) => n.kind)}`);
 assert.ok(JSON.stringify([first.names, first.words]).includes(letter), 'the creator sees what is in the chest');
@@ -197,6 +198,7 @@ first.nodes = first.nodes.map((n) => ({ ...n, kind: `${n.kind.split('@')[0]}@122
 // A release that brings a kind to a running world defines it there by its name alone.
 const zone = first.nodes.find((n) => n.parent === null).id;
 first.nodes.push({ id: `${zone.split('-')[0]}-999999999`, kind: `souls:kind@1220${'0'.repeat(64)}`, parent: zone, fields: { 1: `eden:bench@1220${'1'.repeat(64)}`, 2: { hex: '' } } });
+if (process.env.L10_CLIENT) assert.equal(first.models?.length, 1, 'the new client writes the model');
 first.models ??= [{ hash: chair.hash, base64: shape.toString('base64') }];   // a client before #10891 writes none
 writeFileSync(join(files, 'mine.souls.json'), JSON.stringify(first));
 c = await copy(join(files, 'mine.souls.json'));

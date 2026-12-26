@@ -1,0 +1,40 @@
+# Trial, never merged (#10891): the whole smoke of a copy, with the pinned client and with the branch's, then an import.
+name: trial-l10-world-home
+on: { push: { branches: [trial/l10-world-home] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: trial-l10-world-home, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  smoke:
+    strategy: { fail-fast: false, matrix: { client: [pinned, branch] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile
+      - name: Pull media (web, runtime)
+        run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - name: The engine's programs of run 51916345244, main's replica, caddy
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 51916345244 -R "$GITHUB_REPOSITORY" -n programs-ubuntu-24.04 -D "$RUNNER_TEMP/p"
+          tar -xzf "$RUNNER_TEMP/p/programs.tar.gz" -C "$RUNNER_TEMP/p"
+          mkdir "$RUNNER_TEMP/k" && gh release download kit-2.51 -R "$GITHUB_REPOSITORY" -p '*.tar.gz' -D "$RUNNER_TEMP/k" && tar -xzf "$RUNNER_TEMP"/k/*.tar.gz -C "$RUNNER_TEMP/k"
+          { echo "V2_BIN=$RUNNER_TEMP/p/bin"; echo "V2_REPLICA_PKG=$RUNNER_TEMP/k/lib"; } >> "$GITHUB_ENV"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The branch's client
+        if: matrix.client == 'branch'
+        run: |
+          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet 4d0e8d8519d74f2bdfdab9f8dcc483d5d380a10d
+          npm ci --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.99 --out dist
+          { echo "L10_CLIENT=$PWD/dist/client"; echo "L10_KEEP=$RUNNER_TEMP/first.souls.json"; } >> "$GITHUB_ENV"
+      - run: npm ci --prefix v2/web --no-audit --no-fund
+      - name: The smoke
+        run: node v2/tools/dev/copy.smoke.mjs
+      - name: An import into another world
+        if: always() && matrix.client == 'branch'
+        run: node v2/tools/dev/l10-import.mjs "$L10_CLIENT" "$RUNNER_TEMP/first.souls.json" 7900
