@@ -5,85 +5,111 @@
 // once. Nobody writes down what a world needs: three keeps a program under a key of all that goes into it, so the first picture finds each
 // early one that is still right. Where a thing has changed meanwhile (its picture came, it was merged, there is a light more) the early one
 // was made in vain and the draw asks for its own, as ever. Too much or too little, never wrong.
+//
+// #10877: and on until the first picture is whole. A frame asks for all it sees, but behind the cover there is none for as long as the driver is at
+// the programs of the last one, seconds on a first visit: a model that came meanwhile asked for its own only after that.
 import * as THREE from 'three';
 import { kindOf } from './first-picture.ts';
 
 type Program = { isReady?(): boolean };
-/** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. */
-const AT_ONCE = 6;
+/** So many programs at most are with the driver at a time: the world's own pictures and shapes still go through the same hands. The page is busy with
+ *  the building, seconds can lie between two turns here, and with six Eden's driver had nothing to do for most of them. */
+const AT_ONCE = 16;
 /** So long a turn may ask, and so long it then leaves the page to the building of the world. */
-const TURN_MS = 4, EVERY_MS = 50;
+const TURN_MS = 10, EVERY_MS = 50;
 /** So many corners of a shape say roughly how large it is; and a thing so far beside the picture still counts as in it. */
 const CORNERS = 64, MARGIN_M = 2;
 
 export type Ahead = { renderer: THREE.WebGLRenderer; scene: THREE.Scene;
-  /** Where the first picture will be seen from; null: nobody knows yet, and nothing is asked for. */
+  /** Where the first picture is or will be seen from; null: nobody knows yet, and nothing is asked for. */
   view: () => THREE.Camera | null;
   dress: (m: THREE.Material, o: THREE.Object3D) => void;
   /** What the look will put on this thing in place of its own material with the first frame; null: nothing. */
   instead?: (m: THREE.Material, o: THREE.Object3D) => THREE.Material | null;
+  /** Models that do not stand yet: those that will be in the picture are dressed as if they stood there. `forget` afterwards, for the look decides about them when they do. */
+  coming?: () => readonly { root: THREE.Object3D; places: readonly { at: THREE.Object3D; box: readonly number[] }[]; pool: boolean }[];
+  forget?: (m: THREE.Material) => void;
   /** Another number: the world has come to stand, and what was out of the picture before is looked at once more. */
   round?: () => number;
-  /** False once the first frame begins: from then on the frames ask for themselves. */
+  /** False once the first picture is whole. */
   going: () => boolean };
 
-export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, round = () => 0 }: Ahead): Promise<void> {
-  const programs = renderer.info.programs as unknown as Program[] | null; if (!programs) return;
-  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round();
+export async function askAhead({ renderer, scene, view, dress, going, instead = () => null, coming = () => [], forget = () => {}, round = () => 0 }: Ahead): Promise<void> {
+  const programs = renderer.info.programs as unknown as Program[] | null, { properties } = renderer as unknown as { properties?: { get(m: object): { currentProgram?: Program; __version?: number } } }; if (!programs) return;
+  /** A frame has asked for it as it is now: not once more. */
+  const drawnWith = (m: THREE.Material) => { const p = properties?.get(m); return !!p?.currentProgram && p.__version === m.version; };
+  let asked = new WeakMap<THREE.Material, { version: number; kinds: Set<string> }>(), known = new WeakMap<THREE.Object3D, Known>(), under = '', making: Program[] = [], stood = round(), lastSeen: Picture | null = null;
   for (;;) {
     await new Promise((r) => { setTimeout(r, EVERY_MS); }); if (!going()) return;
     making = making.filter((p) => programs.includes(p) && p.isReady?.() === false); if (making.length >= AT_ONCE) continue;
     const from = view(); if (!from) continue;
     if (stood !== round()) { stood = round(); known = new WeakMap(); }
-    const seen = picture(from), todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number }[] = [];
+    const seen = picture(from); if (!lastSeen || elsewhere(seen, lastSeen)) { lastSeen = seen; known = new WeakMap(); }
+    const todo: { material: THREE.Material; object: THREE.Object3D; kind: string; away: number; comes?: { root: THREE.Object3D; at: THREE.Object3D } }[] = [];
     let now = `${renderer.toneMapping} ${renderer.shadowMap.enabled} ${renderer.shadowMap.type} ${!!scene.fog} ${scene.environment?.id} `;
+    const want = (material: THREE.Material | THREE.Material[], object: THREE.Object3D, kind: string, away: number, comes?: (typeof todo)[number]['comes']) => {
+      for (const m of Array.isArray(material) ? material : [material]) { let had = asked.get(m); if (had?.version !== m.version && drawnWith(m)) asked.set(m, had = { version: m.version, kinds: new Set([kind]) }); if (had?.version !== m.version || !had.kinds.has(kind)) todo.push({ material: m, object, kind, away, comes }); }
+    };
     const look = (object: THREE.Object3D) => {
       if (!object.visible) return;
       if ((object as THREE.Light).isLight) now += object.type + (object.castShadow ? '! ' : ' ');
       const { material, count = 0, instanceMatrix } = object as THREE.InstancedMesh, { version = 0 } = instanceMatrix ?? {};
       if (material && !object.userData.shadowProxy) {
         let k = known.get(object); if (!k || k.material !== material || k.count !== count || k.away === null && k.version !== version) known.set(object, k = { material, count, version, kind: kindOf(object), away: awayFrom(object, seen) });
-        if (k.away !== null) for (const m of Array.isArray(material) ? material : [material]) { const had = asked.get(m); if (had?.version !== m.version || !had.kinds.has(k.kind)) todo.push({ material: m, object, kind: k.kind, away: k.away }); }
+        if (k.away !== null) want(material, object, k.kind, k.away);
       }
       for (const c of object.children) look(c);
     };
     look(scene);
+    for (const { root, places, pool } of coming()) {
+      let away: number | null = null; for (const p of places) if ((away = awayAt(p.at, p.box, seen)) !== null) break; if (away === null) continue;
+      root.traverse((o) => { const { material } = o as THREE.Mesh; if (!material || o.userData.shadowProxy) return; const object = pool ? inPool(o) : o; want(material, object, kindOf(object), away!, pool ? undefined : { root, at: places[0].at }); });
+    }
     // the lights and the rest of the scene go into every program: only when they were the same twice running is anything asked for
     if (now !== under) { under = now; asked = new WeakMap(); continue; }
     todo.sort((a, b) => a.away - b.away); const until = performance.now() + TURN_MS;
-    for (const { material, object, kind } of todo) {
+    for (const { material, object, kind, comes } of todo) {
       if (making.length >= AT_ONCE || performance.now() >= until) break;
       let had = asked.get(material); if (had?.version === material.version && had.kinds.has(kind)) continue; // by the thing before it
-      const { length } = programs, worn = instead(material, object) ?? material; dress(worn, object);
+      const { length } = programs, parent = comes?.root.parent ?? null; if (comes) comes.root.parent = comes.at; // for as long as it is asked by name
+      let worn = material; try { worn = instead(material, object) ?? material; dress(worn, object); } finally { if (comes) comes.root.parent = parent; }
       try { renderer.compile(Object.create(object, { children: { value: [] }, material: { value: worn } }) as THREE.Object3D, from, scene); } catch { /* the draw asks */ }
       if (had?.version !== material.version) asked.set(material, had = { version: 0, kinds: new Set() });
-      had.kinds.add(kind); had.version = material.version; // dressing it and three itself count it up
+      had.kinds.add(kind); had.version = material.version; if (comes || object.name === POOL) forget(worn); // dressing it and three itself count it up
       making.push(...programs.slice(length));
     }
   }
 }
 
+/** A part of a model as the pool of its equals will draw it (../../gen-mesh/glb-instances.ts): it hangs under no thing's name. */
+const POOL = 'glb-instances', inPool = (o: THREE.Object3D) => Object.create(o, { name: { value: POOL }, parent: { value: null }, isInstancedMesh: { value: true }, instanceColor: { value: null }, morphTexture: { value: null } }) as THREE.Object3D;
 /** A thing as it was looked at; and how far from the eye, null: not in the picture. A pool of equal things is there before their places are. */
 type Known = { material: THREE.Material | THREE.Material[]; count: number; version: number; kind: string; away: number | null };
 type Picture = { sides: THREE.Plane[]; eye: THREE.Vector3 };
 function picture(camera: THREE.Camera): Picture {
+  camera.updateMatrixWorld();
   const f = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
   return { sides: f.planes.slice(0, 4), eye: new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld) };
 }
 
+/** The camera has gone on or turned so far that what was out of the picture may be in it: it begins to follow a Soul, say. */
+const elsewhere = (a: Picture, b: Picture) => a.eye.distanceTo(b.eye) > MARGIN_M / 2 || a.sides.some((p, i) => p.normal.dot(b.sides[i].normal) < 0.999);
+
 const ball = new THREE.Sphere(), at = new THREE.Vector3(), one = new THREE.Matrix4();
 /** Read only. three's own way to ask for a thing's size keeps the answer for good, and this one is still being built: it would be left out of a
  *  picture later. And what three last worked out for the place of a thing that was moved while frozen is out of date. */
-function awayFrom(object: THREE.Object3D, { sides, eye }: Picture): number | null {
+function awayFrom(object: THREE.Object3D, seen: Picture): number | null {
   const { isInstancedMesh, count, instanceMatrix, geometry, frustumCulled } = object as THREE.InstancedMesh, size = geometry && sizeOf(geometry); if (!size) return null;
-  const place = placeOf(object), here = () => {
-    if (!(ball.radius > 0) || !sides.every((p) => p.distanceToPoint(ball.center) >= -ball.radius - MARGIN_M)) return null;
-    return Math.max(0, ball.center.distanceTo(eye) - ball.radius);
-  };
+  const place = placeOf(object), here = () => awayOf(ball, seen);
   if (!isInstancedMesh) { ball.copy(size).applyMatrix4(place); return frustumCulled ? here() : 0; }
   for (let i = 0; i < count; i++) { ball.copy(size).applyMatrix4(one.fromArray(instanceMatrix.array, i * 16).premultiply(place)); const away = here(); if (away !== null) return away; }
   return null;
 }
+function awayOf({ center, radius }: THREE.Sphere, { sides, eye }: Picture): number | null {
+  return radius > 0 && sides.every((p) => p.distanceToPoint(center) >= -radius - MARGIN_M) ? Math.max(0, center.distanceTo(eye) - radius) : null;
+}
+/** A box that will stand here, on its base. */
+const awayAt = (where: THREE.Object3D, [w, h, d]: readonly number[], seen: Picture) => awayOf(ball.set(at.set(0, h / 2, 0), Math.hypot(w, h, d) / 2).applyMatrix4(placeOf(where)), seen);
 function placeOf(object: THREE.Object3D): THREE.Matrix4 {
   const m = new THREE.Matrix4(); for (let o: THREE.Object3D | null = object; o; o = o.parent) m.premultiply(o.matrixAutoUpdate ? one.compose(o.position, o.quaternion, o.scale) : o.matrix); return m;
 }

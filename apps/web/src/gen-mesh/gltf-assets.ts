@@ -19,6 +19,7 @@ import { mergeStatic } from './static-merge.ts';
 import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
+import { modelRead } from './lazy-assets.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { levelSource, placeModel, type PlacedModel } from './placed-models.ts';
 
@@ -62,7 +63,7 @@ function load(sha: string, prepare: (g: GLTF) => void, ready?: Promise<unknown>)
   // A download/resize may outlive its view. It may populate the shared asset cache, but must not prepare GPU work in
   // whichever unrelated world happens to be current when it finishes.
   const preparation = captureTexturePreparation();
-  const entry: { p: Promise<GLTF>; by: object | null; settled: boolean } = { p: download(r, assetUrl(sha), ready).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: r.key, settled: false };
+  const entry: { p: Promise<GLTF>; by: object | null; settled: boolean } = { p: download(r, assetUrl(sha), ready).then(async (g) => { stage('fit'); await fitTextures(g); stage('prepare'); prepare(g); stage('compile'); modelRead(sha, g.scene, !g.animations.length && !g.scene.getObjectByName('roof')); await compileModel(g, preparation); stage('upload'); await uploadTextures(g, preparation); stage('done'); return g; }), by: r.key, settled: false };
   cache.set(sha, entry);
   // Only pending requests need their loader identity. A settled cache entry must not retain the old view through
   // GLTFLoader.manager's progress callbacks; the shared parsed asset itself remains reusable.
