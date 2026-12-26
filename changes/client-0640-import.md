@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-For creators: an import says first what the world lacks, keeps the looks and the things the world has, and after a stop goes on with the same command. A large edit whose answer is lost is no longer built twice.
+For creators: an import keeps everything the world's owner has as it is. What has no room stays away and is named, and the answer says how many undos take it all back. After a stop it goes on with the same command. A large edit whose answer is lost is no longer built twice.
