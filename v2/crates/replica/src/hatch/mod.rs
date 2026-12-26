@@ -6,7 +6,8 @@
 //! - **Load** ([`Loaded::load`]) refuses by name: `hatch-module-hash-differs` (the bytes are not the named module),
 //!   `hatch-module-invalid`, `hatch-module-float` (any `f32` or `f64` instruction or type: WASM's one difference
 //!   between machines is a not-a-number's bits), `hatch-module-imports` (any import: it is pure), `hatch-module-memory`
-//!   (more than [`MEMORY_MOST`]) and `hatch-module-shape` (not the calling convention below, or a start function).
+//!   (more than [`MEMORY_MOST`]), `hatch-module-tables` (more than one table, or one of more than [`TABLE_MOST`]
+//!   entries) and `hatch-module-shape` (not the calling convention below, or a start function).
 //! - **The calling convention.** The module exports `memory`, an `i32` global `input` (where the host writes) and
 //!   `run: (i32) -> i64`. The host writes the declared reads at `input`, each as a count of little-endian i64 words
 //!   and then the words, and calls `run` with the number of bytes written. It answers 1 or 0 (a verdict), or a
@@ -23,6 +24,7 @@
 use crate::effects::Refusal;
 use crate::ids::{SHA2_256, sha256};
 use wasmi::core::{TrapCode, ValueType};
+use wasmi::errors::InstantiationError;
 use wasmi::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder};
 
 #[cfg(all(target_arch = "wasm32", feature = "vectors"))]
@@ -39,6 +41,10 @@ fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
 
 /// The most linear memory a hatch may have or grow to, in bytes: 16 pages.
 pub const MEMORY_MOST: u64 = 16 * 65_536;
+
+/// The most entries a hatch's one table may have or grow to: a table is made before the first counted step, so it is
+/// limited as the memory is.
+pub const TABLE_MOST: u32 = 10_000;
 
 /// The most words a hatch may write for one answered field: a list of 100 records of eight fields, and room.
 pub const OUTPUT_WORDS_MOST: u64 = 1024;
@@ -65,6 +71,8 @@ fn engine(floats: bool) -> Engine {
 fn store(engine: &Engine) -> Store<StoreLimits> {
     let limits = StoreLimitsBuilder::new()
         .memory_size(MEMORY_MOST as usize)
+        .tables(1)
+        .table_elements(TABLE_MOST)
         .instances(1)
         .build();
     let mut store = Store::new(engine, limits);
@@ -137,8 +145,15 @@ impl Loaded {
         let started = Linker::new(&engine)
             .instantiate(&mut s, &module)
             .and_then(|pre| pre.ensure_no_start(&mut s).map_err(wasmi::Error::from));
-        if let Err(e) = started {
-            return refuse("hatch-module-shape", format!("no start function: {e}"));
+        match started {
+            Ok(_) => {}
+            Err(wasmi::Error::Instantiation(InstantiationError::Table(e))) => {
+                return refuse(
+                    "hatch-module-tables",
+                    format!("one table of at most {TABLE_MOST} entries: {e}"),
+                );
+            }
+            Err(e) => return refuse("hatch-module-shape", format!("no start function: {e}")),
         }
         Ok(Loaded { engine, module })
     }

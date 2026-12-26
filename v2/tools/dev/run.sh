@@ -394,7 +394,8 @@ CREATOR_NAME=$(cat creator-name 2> /dev/null || echo Ada)
 # world's creator stands in it before the world first asks (register-world), else every edit is `edit.not-the-creator`.
 # It is made once, at the world's birth, and never again: an empty one beside an older world knows no creator, and a
 # world whose log no longer begins at its start would not start with it (`restart-gap`).
-SERVE=("$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock")
+# --addons: a rule of the world's own runs, if `worldd addon` set one: this is its owner's machine (#10895).
+SERVE=("$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" --addons)
 if [ -n "$COPY" ]; then
   if [ -z "$BORN" ]; then
     mkdir -p store
