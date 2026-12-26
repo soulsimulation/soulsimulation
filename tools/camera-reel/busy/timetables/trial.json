@@ -1,0 +1,23 @@
+{
+ "name": "trial",
+ "seed": 1,
+ "note": "Four Souls for three minutes: the small check that the tool works.",
+ "template": "worlds/templates/eden-2026.json",
+ "length": "3:00",
+ "cast": [
+  {"name": "Ada", "home": [14, -3], "yours": true},
+  {"name": "Bo", "home": [17, 2]},
+  {"name": "Cass", "home": [-6, 12]},
+  {"name": "Dov", "home": [4, 22]}
+ ],
+ "loads": [
+  {"name": "long beam", "at": [-6, 20]}
+ ],
+ "scenes": [
+  {"id": "fire", "play": "sit", "from": "0:03", "to": "1:00", "who": ["Ada", "Bo"], "seats": ["social-eden-fire", "social-eden-fire"], "every": 10, "lines": [["Ada", "The kettle takes its time out here."], ["Bo", "So do you. I was here at sunrise."], ["Ada", "I brought the good cups, at least."]]},
+  {"id": "beam", "play": "carry", "from": "0:03", "to": "1:25", "who": ["Cass", "Dov"], "load": "long beam", "bring": [-2, 28]},
+  {"id": "high-five", "play": "together", "activity": "high-five", "short": true, "from": "1:05", "to": "1:35", "who": ["Ada", "Bo"], "at": [13, -1]},
+  {"id": "dance", "play": "together", "activity": "dance-together", "from": "1:40", "to": "2:50", "who": ["Dov", "Cass", "Bo"], "at": [4, 18], "joinAt": ["0:00", "0:20"]},
+  {"id": "painting", "play": "solo", "from": "1:40", "to": "2:55", "who": ["Ada"], "acts": ["paint:@street-easel-1 picture=boats-at-low-tide title=low-tide"]}
+ ]
+}

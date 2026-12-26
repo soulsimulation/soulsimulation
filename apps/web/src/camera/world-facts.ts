@@ -16,6 +16,7 @@
 //   facts.roomAt(floor, x, z)       // the room of `floor` that holds the point (mm, the floor's frame), or null
 //   facts.version                   // goes up whenever anything changed: a planner can skip work while it stands
 //   facts.changesSince(version)     // #6510: things added, removed or with a published state field changed since then
+//   facts.happenings                // #10941: what goes on, when it started and ends, what is announced (happenings.ts)
 //
 // What each answer is read from (all of it public, at the page's audience):
 //
@@ -49,6 +50,11 @@ import { kindState, type Fields, type StateDef } from '../v2-engine/source/kinds
 import { kindEntriesGeneration, kindEntry } from '../v2-engine/kind-entries.ts';
 import type { LookRow } from '../../../../packages/form-rules/src/looks.ts';
 import { strikesOf, type Strike, type Struck } from '../gen-mesh/struck.ts';
+import { Happenings } from './happenings.ts';
+
+/** Whom a line said aloud reaches (v2/crates/worldd/src/words.rs): a `say`, mm, by one in an activity with others reaches its members
+ *  so far, mm, and nobody else. */
+const SAY_REACH_MM = 5_000, CIRCLE_REACH_MM = 30_000;
 
 export type Member = { body: string; role: string | null; soul: string | null };
 export type Activity = {
@@ -96,7 +102,7 @@ type Node = {
   id: string; kind: string; plain: string; parent: string | null; slot: number | null;
   pos: [number, number, number]; rot: [number, number, number, number]; at: number;
   soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number; origin?: string;
-  solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
+  solids?: number[][]; slots?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
   /** #6510: its published state, as text: its plain fields, and its texts whose words are known. */
   sig?: string; texts?: Record<number, string>;
   /** #6832: its plain fields (the same record the stream gave), from which a thing's state is read (`looks`). */
@@ -131,6 +137,7 @@ function slim(n: NodeRec): Node {
     ...(n.crewMembers ? { crew: n.crewMembers.map((m) => ({ body: m.body, role: m.role, soul: m.soul })) } : {}),
     ...(typeof state === 'number' ? { state } : {}),
     ...(n.solids ? { solids: n.solids } : {}),
+    ...(n.slots ? { slots: n.slots } : {}),
     ...(n.scale ? { scale: n.scale } : {}),
     moving: !!(n.course || n.seats), course: !!n.course,
     ...(n.seats ? { seats: Object.keys(n.seats).map(Number) } : {}),
@@ -204,6 +211,8 @@ function intoFrame(pos: [number, number, number], rot: [number, number, number, 
 export class WorldFacts {
   /** Goes up whenever a snapshot or part changed anything this module answers from. */
   version = 0;
+  /** #10941: what each Soul and group is doing, since when, and when it ends. It has a `version` of its own. */
+  readonly happenings = new Happenings((speaker, reach, to) => this.hears(speaker, reach, to));
   private nodes = new Map<string, Node>();
   /** Nodes holding links of either type, and activity nodes (those with members): the few the indexes are built from. */
   private linked = new Set<string>();
@@ -237,9 +246,13 @@ export class WorldFacts {
   private looked = false;
 
   /** A baseline (a first look, a catch-up): what it holds is no change. */
-  snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); }
+  snapshot(s: SnapshotRec): void { this.looked = true; this.apply(s.nodes, s.removed, [], [], null); this.hear(() => this.happenings.snapshot(s)); }
 
-  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); }
+  part(p: PartRec): void { const first = !this.looked; this.looked = true; this.apply(p.nodes, p.removed, p.samples, p.said ?? [], first ? null : p.to, p.happened); this.hear(() => this.happenings.part(p)); }
+
+  /** #10941: a fault in what goes on is said once and stops nothing else the camera reads. */
+  private hear(f: () => void): void { try { f(); } catch (e) { if (!this.unheard) console.error(e); this.unheard = true; } }
+  private unheard = false;
 
   /** #6510: the changes told after `version` (a `version` read earlier; -1 or less for every one kept), oldest first.
    *  The first look is no change: nothing is told until a part has been read after it. */
@@ -515,6 +528,33 @@ export class WorldFacts {
       n = this.nodes.get(n.parent);
     }
     return { p, q };
+  }
+
+  /** #10941: where a body is, one in a seat at that seat's own point: its record says only which seat (worldd views/interest.rs `on_floor`). */
+  private feet(id: string): Pose['p'] | null {
+    const n = this.nodes.get(id), up = n && n.slot !== null && n.parent ? this.nodes.get(n.parent) : undefined;
+    const seat = up?.slots?.find((s) => s[0] === n!.slot), on = seat ? this.pose(up!.id, true) : null;
+    if (!seat || !on) return this.pose(id, true)?.p ?? null;
+    const r = rotate(on.q, [n!.pos[0] / 1e6 + seat[1] / 1e3, n!.pos[1] / 1e6 + seat[2] / 1e3, n!.pos[2] / 1e6 + seat[3] / 1e3]);
+    return [on.p[0] + r[0], on.p[1] + r[1], on.p[2] + r[2]];
+  }
+
+  /** #10941: the bodies that a line `speaker` says aloud now reaches, `reach` mm far. The stream's line names no hearers; the world's
+   *  view tier works them out for its Souls, and so does this, by its rule (worldd views/subscription.rs `circle_of`, `within_reach`, `reaches`):
+   *  over the floor they share; a `say` by a member of an activity with others reaches those members and nobody else, but
+   *  for `to`, the Soul it is said to, when that one is within the line's own reach. */
+  hears(speaker: string, reach: number, to: string | null = null): string[] {
+    this.build();
+    const me = this.nodes.get(speaker), p = me && this.feet(speaker), floor = this.place(me).floor;
+    if (!p) return [];
+    const within = (id: string, mm: number) => {
+      const q = id === speaker ? null : this.feet(id);
+      return !!q && Math.hypot(q[0] - p[0], q[2] - p[2]) <= mm / 1000 && this.place(this.nodes.get(id)).floor === floor;
+    };
+    const circle = new Set(reach === SAY_REACH_MM ? this.activitiesOf.get(speaker)?.flatMap((a) => a.members.map((m) => m.body)) : []);
+    circle.delete(speaker);
+    const out = [...(circle.size ? circle : this.bodyBySoul.values())].filter((id) => within(id, circle.size ? CIRCLE_REACH_MM : reach));
+    return to && !out.includes(to) && this.nodes.get(to)?.soul && within(to, reach) ? [...out, to] : out;
   }
 
   private place(n: Node | undefined): Place {
