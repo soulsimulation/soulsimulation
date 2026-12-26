@@ -71,6 +71,9 @@ v2 adapter turns the engine's public stream into that frame's input.
    carry node as its native parent, in nobody's hand slot (`v2/crates/sim/src/activity/carry/mod.rs`).
    `take-parts.ts` draws that load separately; `chunkOf` does not yet feed the carriers' hand targets or grip frames.
    Neither parenting relationship alone proves final-draw contact.
+   An empty boat drifts a little about its mooring on the page alone. When the world begins to move it, the page draws it
+   and its riders beside the world's place by that drift (up to 6 m on open water) and lets it go over two seconds, or a
+   second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
@@ -106,7 +109,8 @@ layer's snapshot from the stream's first copy of the world (the open ground's te
 Mars camp's floor is desert and not the default grass; waters; and each imported
 thing at its world pose with its library def, or the world's own def, which the open ground keeps once (import-eden's field 102),
 and its def's params, field 19), and the layer takes it through `scene-offer.ts`. A rowing punt (on a course, no library
-def) is drawn by the takes as today's `rowing-punt` fixture (`takes.ts`). The page's layout then falls back to a plain
+def) is drawn by the takes as today's `rowing-punt` fixture (`takes.ts`). A floating boat is drawn lower than the world
+has it, by a third of its own hull (`gen-mesh/afloat.ts`): a stand-in, as the world has no draught. The page's layout then falls back to a plain
 field (`LiveWorld.tsx`, a 404 from `/v1/scene` on a v2 page). What the stream does not carry is drawn plain: from a world
 imported before W3 (no field 19), a def's params beyond a building's size and storeys take the def's defaults; a def
 neither the library nor the stream has (a world imported before field 102) is drawn from the thing's solids as boxes, and
