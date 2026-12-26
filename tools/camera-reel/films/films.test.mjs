@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
-import { flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
-import { arrange, lot, set } from './set.mjs';
+import { factsOf, flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
+import { account, arrange, lot, set } from './set.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
 const T0 = 1_700_000_000_000_000, HALF = 500_000, sha = (b) => createHash('sha256').update(b).digest();
@@ -147,7 +147,7 @@ test('a pair differs in its director only, and the second round has the letters 
 test('a take that is not whole makes no pair, and the reason is said', () => {
   assert.deepEqual(flaws(run), []);
   for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ past: true }, /replay/],
-    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ build: { page: 'p', commit: null, main: null } }, /which commit its page was built from is not known.*no commit of main/],
+    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ hour: null }, /y: its light is not set/], [{ build: { page: 'p', commit: null, main: null } }, /which commit its page was built from is not known.*no commit of main/],
     [{ query: 'x=1&director=storys' }, /its page ran today, and was asked for storys/], [{ director: undefined }, /a director it did not name/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
   assert.match(both(null), /only one has its settings/);
   const bare = { name: 'x', probe, run: null };
@@ -182,6 +182,35 @@ test('a set has every two of a span\'s films a pair, and a span with two alike i
   assert.throws(() => arrange([one, [...two.slice(0, 2), { ...two[2], run: { ...two[2].run, parts_late: 1 } }]]), /100 to 130 s, today and plain: plain: 1 parts of the stream came late/);
   assert.throws(() => arrange([one, one]), /a span is there twice/);
   assert.throws(() => arrange([[{ file: 'x.mp4', run: null }, one[0]]]), /no settings beside it/);
+});
+
+test('a film whose settings are another\'s, or name no sum, is refused', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const film = (n) => join(dir, `${n}.mp4`), put = (n, settings) => writeFileSync(`${film(n)}.run.json`, JSON.stringify(settings));
+  const settings = ['x', 'y'].map((n) => { writeFileSync(film(n), n); for (const k of ['list', 'track']) writeFileSync(`${film(n)}.${k}.json`, `["${n}${k}"]`); return { ...run, sha256: sumOf(film(n)), beside: { list: sumOf(`${film(n)}.list.json`), track: sumOf(`${film(n)}.track.json`) } }; });
+  put('x', settings[1]); put('y', settings[0]);
+  for (const n of ['x', 'y']) assert.throws(() => factsOf('', film(n)), /are of another film/);
+  put('x', { ...settings[0], beside: settings[1].beside }); assert.throws(() => factsOf('', film('x')), /are of another list/);
+  put('x', { ...settings[0], beside: { ...settings[0].beside, track: undefined } }); assert.throws(() => factsOf('', film('x')), /no sum of its track/);
+  put('x', run); assert.throws(() => factsOf('', film('x')), /no sum of its film/);
+  put('x', settings[0]); assert.throws(() => factsOf('', film('x')), (e) => !/settings/.test(e.message), 'its own are let through, to where the picture is read');
+});
+
+test('every take leaves a word, and what nobody is shown is in the key and in the count, whoever failed', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'films-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'takes.jsonl'), what = (from, director) => ({ recording: 'r', from, to: from + 30, director }), read = () => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const [one, two, alike, spare] = [span(0), span(100), span(200, undefined, [0, 3, 3]), span(300)], given = [one, two, alike, spare];
+  for (const films of given) for (const f of films) await noted(file, what(f.run.from, f.name), async () => ({ run: { ...f.run, sha256: f.sha256 } }));
+  assert.deepEqual(account(read(), [one, two], arrange([one, two])).lost.length, 6, 'films that were not given');
+  const chosen = arrange([one, alike], [two, spare]);
+  assert.deepEqual([account(read(), given, chosen).dropped, account(read(), given, chosen).again], [1, 0]);
+  await assert.rejects(noted(file, what(0, 'new'), async () => { throw Error('Broadcast did not choose the picture for 4 of 30 s'); }), /did not choose/);
+  await noted(file, what(100, 'plain'), async () => ({ run: { ...run, parts_late: 2, sha256: 'late' } }));
+  writeFileSync(file, `${JSON.stringify({ take: 'cut', began: 'x', ...what(400, 'new') })}\n`, { flag: 'a' });
+  const got = account(read(), given, chosen);
+  assert.deepEqual([got.dropped, got.again], [2, 2]);
+  assert.deepEqual(got.lost.map((l) => [l.span.from, l.director, l.why]), [[200, undefined, 'new and plain: they show the same from the same places all through'], [0, 'new', 'Broadcast did not choose the picture for 4 of 30 s'], [100, 'plain', '2 parts of the stream came late'], [400, 'new', 'it ended without a word: its turn was over, or it was stopped']]);
+  assert.throws(() => account(read().slice(2), given, chosen), /0-today.mp4 is not among the takes/);
 });
 
 test('the letters are drawn by lot, every order as likely, and the key is never in what is handed out', () => {

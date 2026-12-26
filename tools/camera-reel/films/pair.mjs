@@ -19,14 +19,14 @@
 // director it was asked for, each picture is the same moment of the world, and both are whole takes: no part of the stream
 // late, no error in the page, no file missing, every picture there. And the two sides must differ.
 // What a file could tell (its name, metadata, size, how often it cuts) is left behind.
-import { createHash, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isMain } from '../../lib/is-main.mjs';
 import { minutesOf, probe, sheets } from './sheets.mjs';
 import { brief } from './reader.mjs';
-import { askedOf, TICK_US } from './film.mjs';
+import { askedOf, sumOf, TICK_US } from './film.mjs';
 
 const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, video: (r) => r.video, gl: (r) => r.gl, browser: (r) => r.browser,
   page: (r) => r.build?.page, commit: (r) => r.build?.commit, main: (r) => r.build?.main, 'the query besides the director': (r) => JSON.stringify([...new URLSearchParams(r.query ?? '')].filter(([k]) => k !== 'director').sort()) };
@@ -67,6 +67,7 @@ export function flaws(run) {
   for (const k of ['recording', 'build']) if (!run[k]) out.push(`its settings name no ${k}`);
   for (const k of ['commit', 'main']) if (run.build && !run.build[k]) out.push(k === 'main' ? 'its page\'s build names no commit of main' : 'which commit its page was built from is not known');
   if (run.director !== askedOf(run.query)) out.push(`its page ran ${run.director ?? 'a director it did not name'}, and was asked for ${askedOf(run.query)}`);
+  if (!run.hour) out.push('its light is not set (--hour)');
   if (run.past) out.push('it was filmed in the page\'s replay (--past)');
   if (run.parts_late !== 0) out.push(`${run.parts_late ?? 'unknown'} parts of the stream came late`);
   if (run.errors?.length !== 0) out.push(`the page had errors: ${run.errors?.[0] ?? 'unknown'}`);
@@ -106,10 +107,14 @@ export function unlike(a, b, { known = false } = {}) {
 /** Which film has which letter in each round. */
 export const rounds = (names, coin = randomInt(2)) => { const [x, y] = coin ? [names[1], names[0]] : names; return [{ A: x, B: y }, { A: y, B: x }]; };
 
-/** A film and what film.mjs left beside it. */
+/** A film and what film.mjs left beside it, or the reason why the two do not belong together. */
 export function factsOf(name, file) {
-  const f = resolve(file), beside = (what) => (existsSync(`${f}.${what}.json`) ? JSON.parse(readFileSync(`${f}.${what}.json`, 'utf8')) : null), track = beside('track');
-  return { name, file: f, sha256: createHash('sha256').update(readFileSync(f)).digest('hex'), track, probe: probe(f), run: beside('run'), list: beside('list'), ticks: track?.map((t) => t[0]) };
+  const f = resolve(file), sha256 = sumOf(f), beside = (what) => (existsSync(`${f}.${what}.json`) ? JSON.parse(readFileSync(`${f}.${what}.json`, 'utf8')) : null), track = beside('track'), run = beside('run');
+  if (run) for (const [what, was, is] of [['film', run.sha256, sha256], ...['list', 'track'].map((k) => [k, run.beside?.[k], existsSync(`${f}.${k}.json`) ? sumOf(`${f}.${k}.json`) : null])]) {
+    if (!was) throw Error(`${file}: its settings name no sum of its ${what}: film it again`);
+    if (was !== is) throw Error(`${file}: its settings (<film>.run.json) are of another ${what}`);
+  }
+  return { name, file: f, sha256, track, probe: probe(f), run, list: beside('list'), ticks: track?.map((t) => t[0]) };
 }
 /** A film's picture alone, as it was encoded, with nothing in the file that says what it is. */
 export function bare(film, to) {

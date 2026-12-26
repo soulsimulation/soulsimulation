@@ -3,7 +3,7 @@
 //
 //   node tools/camera-reel/films/film.mjs --recording <folder> --from <s> --to <s> --out <file.mp4>
 //        [--query director=stories] [--seed 1] [--build <built page>] [--lead 110] [--hour 12:00]
-//        [--size 1280x720] [--fps 30] [--past] [--gpu gl-egl] [--deadline <s>] [--eye <x,y,z>] [--at <x,y,z>] [--hold <s>]
+//        [--size 1280x720] [--fps 30] [--past] [--gpu gl-egl] [--deadline <s>] [--eye <x,y,z>] [--at <x,y,z>] [--hold <s>] [--takes <file>]
 //
 // --recording  a folder with the world's folder in `world/` and, if there, `cast.json` (`from_us`: where the seconds
 //              count from; without it from the recorded stream's first part).
@@ -18,6 +18,8 @@
 //              Broadcast of its own before, seeded by the moment it loaded, and what that one showed last steers the next.
 // --hold       the page is answered so many seconds late: to see that a film does not hang on how fast a page loads.
 // --deadline   when the whole take is given up, nothing kept (default: three minutes, the lead and ten times the span).
+// --takes      a file that gets a line when a take begins and one when it ends, whole or not: a take that fails leaves
+//              nothing else, and set.mjs counts by it. One whose turn was over has no second line. The same file for all of a set.
 //
 // No server and no port, under a name that cannot exist: the page, the media and the recorded stream are answered
 // through the browser's own request interception, and nothing is sent anywhere. The page is a live page of that time: its clock stands at the recorded
@@ -27,10 +29,11 @@
 // The page then draws 30 times a second, as on a middling laptop: Broadcast's choices hang on that too.
 //
 // Beside the film: <out>.list.json (each shot: when, of whom, cut or not; when Broadcast chose nothing, and the picture stands) and <out>.run.json (all settings, and
-// the director the page said it runs: a film for which that is not the one asked for is not made).
+// the director the page said it runs: a film for which that is not the one asked for is not made; and the sums of the film and
+// of the other two, so that no film is taken for another).
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
@@ -201,6 +204,17 @@ export function momentsOf(ticks, fps = 30) {
   return { moments: new Set(world).size, world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, step_ms: steps.length ? [Math.min(...steps), Math.max(...steps)].map((v) => +v.toFixed(1)) : null, uneven: steps.filter((v) => !(v > .75 * 1000 / fps && v < 1.25 * 1000 / fps)).length };
 }
 
+export const sumOf = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+
+/** `make()` with a line in the file `to` before it and one after, `{take, ...what}` and `{take, sha256, flaws}` or `{take, failed}`. */
+export async function noted(to, what, make) {
+  if (!to) return make();
+  const take = randomBytes(6).toString('hex'), line = (l) => appendFileSync(to, `${JSON.stringify({ take, ...l })}\n`);
+  mkdirSync(dirname(resolve(to)), { recursive: true }); line({ began: new Date().toISOString(), ...what });
+  try { const made = await make(), { flaws } = await import('./pair.mjs'); line({ sha256: made.run.sha256, flaws: flaws(made.run) }); return made; }
+  catch (e) { line({ failed: String(e?.message ?? e).slice(0, 400) }); throw e; }
+}
+
 /** Films, or fails within the deadline with nothing left where the film should be. */
 export async function film(o) {
   const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? LEAD_S) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`, `${out}.track.json`]) rmSync(f, { force: true }); };
@@ -348,6 +362,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     run.pictures = pictures(out, track, fps); run.souls = souls; run.names = names;
     writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), nothing_chosen: idle, shots: list }, null, 1));
     writeFileSync(`${out}.track.json`, JSON.stringify(track));
+    run.sha256 = sumOf(out); run.beside = { list: sumOf(`${out}.list.json`), track: sumOf(`${out}.track.json`) };
     writeFileSync(`${out}.run.json`, JSON.stringify(run, null, 1));
     return { run, list };
   } finally { await browser.close(); }
@@ -356,6 +371,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : d; };
   if (!opt('recording') || !opt('out') || opt('to') === null) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
-  const { run, list } = await film({ recording: opt('recording'), from: Number(opt('from', 0)), to: Number(opt('to')), out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', LEAD_S)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) });
+  const span = { from: Number(opt('from', 0)), to: Number(opt('to')) };
+  const { run, list } = await noted(opt('takes'), { recording: basename(resolve(opt('recording'))), ...span, director: askedOf(opt('query', '')) }, () => film({ recording: opt('recording'), ...span, out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', LEAD_S)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) }));
   console.log(JSON.stringify({ out: opt('out'), pictures: run.pictures, ms_a_picture: run.ms_a_picture, filmed_in_s: run.filmed_in_s, parts_late: run.parts_late, shots: list.length, cuts: cutsOf(list), errors: run.errors.length }));
 }

@@ -2,21 +2,24 @@
 // camera-reel/films/set.mjs: several directors over several spans, for a person to choose among without knowing which is which (#10944).
 //
 //   node tools/camera-reel/films/set.mjs --span <a.mp4,b.mp4,c.mp4> --span ... [--reserve <a.mp4,b.mp4,c.mp4> ...]
-//        --out <folder> --key <file outside it>
+//        --takes <film.mjs's file of takes> --out <folder> --key <file outside it>
 //
 // <out>/span-1/  A.mp4, B.mp4, C.mp4: that span by each director, which is which by a lot of its own for every span. Nothing
 //                else is in the folder: it is what the person gets, whole. Every file in it has the same size and time.
-// <key>          which letter is whose, each film's settings whole, and which spans were passed over and why. The person
-//                gets it after choosing.
+// <key>          which letter is whose, the sum of every file handed out (so the key of another run is told from this one's),
+//                each film's settings whole, and every span dropped or filmed again, with the director and the reason: two
+//                equal films, a take that failed, was not whole or ran out of its turn. The person gets it after choosing.
 //
 // The films are film.mjs's, with their settings beside them: whose a film is stands there, not on the command line. The same
 // directors in every span, seed 1, and each two films of a span are a pair by every rule of pair.mjs. Between spans only the
 // recording and the seconds differ. A span in which two directors made the same film is passed over for the next reserve.
-// Anything else that is wrong ends it, with the reason, and nothing is written.
+// Anything else that is wrong ends it, with the reason, and nothing is written. How many spans were dropped or filmed again
+// is printed, without a name, for the person to be told with the films.
 import { randomInt } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
+import { sumOf } from './film.mjs';
 import { bare, differ, factsOf, kept, sameSize, twins, unlike } from './pair.mjs';
 
 const SEED = 1, LETTERS = 'ABCDEFGH';
@@ -60,13 +63,28 @@ export function arrange(spans, reserves = []) {
   return { spans: shown, passed_over: passed };
 }
 
-export function set({ spans, reserves = [], out, key }) {
+/** What became of the takes nobody is shown: `{lost, dropped, again}`. `takes`: the lines
+ *  film.mjs wrote (`--takes`); every film given must be among them, or the file is not this set's. `lost`: every take not given
+ *  and every span passed over, `[{span, director?, why}]`; `dropped`: how many spans were tried and given up; `again`: how
+ *  many were filmed again and then given. */
+export function account(takes, given, { passed_over }) {
+  const by = new Map(); for (const l of takes) by.set(l.take, { ...by.get(l.take), ...l });
+  const all = [...by.values()], sums = new Set(all.map((t) => t.sha256)), unknown = given.flat().find((f) => !sums.has(f.sha256));
+  if (unknown) throw Error(`no set: ${basename(unknown.file)} is not among the takes (--takes): they are another set's, or not all`);
+  const at = (s) => `${s.recording} ${s.from}`, sumsOf = (l) => new Set(l.flat().map((f) => f.sha256)), theirs = sumsOf(given), over = new Set(passed_over.map((p) => at(p.span))), had = new Set(given.map((films) => at(where(films[0]))));
+  const lost = [...passed_over, ...all.filter((t) => !theirs.has(t.sha256)).map((t) => ({ span: { recording: t.recording, from: t.from, to: t.to }, director: t.director, why: t.failed ?? (!t.sha256 ? 'it ended without a word: its turn was over, or it was stopped' : t.flaws?.length ? t.flaws.join('; ') : 'a whole film that was not given to the set') }))];
+  const of = [...new Set(lost.map((x) => at(x.span)))], dropped = of.filter((s) => over.has(s) || !had.has(s)).length;
+  return { lost, dropped, again: of.length - dropped };
+}
+
+export function set({ spans, reserves = [], takes, out, key }) {
   out = resolve(out); key = resolve(key);
   if (!relative(out, key).startsWith('..')) throw Error('the key lies in the folder that is handed out');
   for (const f of [out, key]) if (existsSync(f)) throw Error(`${f} is there already`);
   const facts = (files) => files.map((f) => { const x = factsOf('', f); return { ...x, name: x.run?.director ?? '' }; });
-  const chosen = arrange(spans.map(facts), reserves.map(facts)), told = chosen.spans[0].find((f) => out.toLowerCase().split(/[^a-z0-9]+/).includes(f.name.toLowerCase()));
-  if (told) throw Error(`the path ${out} names a director, "${told.name}"`);
+  const [main, rest] = [spans.map(facts), reserves.map(facts)], chosen = arrange(main, rest), count = account(readFileSync(takes, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)), [...main, ...rest], chosen);
+  const named = chosen.spans[0].find((f) => out.toLowerCase().split(/[^a-z0-9]+/).includes(f.name.toLowerCase()));
+  if (named) throw Error(`the path ${out} names a director, "${named.name}"`);
   const made = [], part = `${out}.part`; rmSync(part, { recursive: true, force: true });
   try {
     const listed = chosen.spans.map((films, i) => {
@@ -75,16 +93,17 @@ export function set({ spans, reserves = [], out, key }) {
       return { folder: `span-${i + 1}`, span: where(films[0]), seconds: films[0].probe.seconds, letters: Object.fromEntries(Object.entries(letters).map(([l, f]) => [l, f.name])), films: Object.fromEntries(films.map((f) => [f.name, kept(f)])) };
     });
     sameSize(made); const now = new Date(); for (const f of made) utimesSync(f, now, now);
+    for (const s of listed) s.files = Object.fromEntries(Object.keys(s.letters).map((l) => [`${l}.mp4`, sumOf(join(part, s.folder, `${l}.mp4`))]));
     mkdirSync(dirname(key), { recursive: true });
-    writeFileSync(key, JSON.stringify({ schema: 'souls-film-set/1', spans: listed, passed_over: chosen.passed_over }, null, 1), { flag: 'wx' });
+    writeFileSync(key, JSON.stringify({ schema: 'souls-film-set/1', spans: listed, ...count }, null, 1), { flag: 'wx' });
     renameSync(part, out);
   } catch (e) { rmSync(part, { recursive: true, force: true }); throw e; }
-  return { out, spans: chosen.spans.length, films: made.length, passed_over: chosen.passed_over.length };
+  return { out, spans: chosen.spans.length, films: made.length, dropped: count.dropped, filmed_again: count.again };
 }
 
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : null; }, lists = (k) => a.flatMap((x, i) => (x === `--${k}` ? [String(a[i + 1] ?? '').split(',')] : []));
-  if (!lists('span').length || !opt('out') || !opt('key')) { console.error('set.mjs --span <a.mp4,b.mp4,c.mp4> [--span ...] [--reserve <a.mp4,b.mp4,c.mp4> ...] --out <folder> --key <file outside it>'); process.exit(2); }
+  if (!lists('span').length || !opt('takes') || !opt('out') || !opt('key')) { console.error('set.mjs --span <a.mp4,b.mp4,c.mp4> [--span ...] [--reserve <a.mp4,b.mp4,c.mp4> ...] --takes <file> --out <folder> --key <file outside it>'); process.exit(2); }
   // which letter is whose stays in the key: whoever hands the folder over need not know it
-  console.log(JSON.stringify(set({ spans: lists('span'), reserves: lists('reserve'), out: opt('out'), key: opt('key') })));
+  console.log(JSON.stringify(set({ spans: lists('span'), reserves: lists('reserve'), takes: opt('takes'), out: opt('out'), key: opt('key') })));
 }
