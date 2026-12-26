@@ -308,6 +308,7 @@ try {
   if (job.mends) { const m = await import('./l17-look.mjs'); await m.mends({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, openGod, glide, room, ground, A, facts, save }); }
   if (job.all) { const m = await import('./l17-own.mjs'); await m.all({ page, fly, sleep, say, shot, out, join, facts, save }); }
   if (job.doors) { const m = await import('./l17-doors.mjs'); await m.doors({ page, god, sleep, say, shot, out, join, facts, save, waitLive }); }
+  if (job.doors2) { const m = await import('./l17-doors.mjs'); await m.doors2({ page, god, sleep, say, shot, out, join, facts, save, waitLive, ground, A }); }
   if (job.own) { const m = await import('./l17-own.mjs'); await m.own({ page, god, fly, sleep, say, shot, out, join, ground, A, facts, save, waitLive }); }
   facts.errors.push(...con.errors.slice(0, 20));
   say('page errors', facts.errors.length, JSON.stringify(facts.errors.slice(0, 3)).slice(0, 500));

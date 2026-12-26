@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: doors-before, ref: 6a483de9eed2e4307cd61c4b54ad386d00b8a3e3, worlds: 'hello-hamlet:doors:12' }
-          - { name: doors-after, ref: 78d467036a64e51ba86b04cf1105da197296d4f8, worlds: 'hello-hamlet:doors:12' }
+          - { name: doors-before, ref: 6a483de9eed2e4307cd61c4b54ad386d00b8a3e3, worlds: 'hello-hamlet:doors2:12' }
+          - { name: doors-after, ref: 78d467036a64e51ba86b04cf1105da197296d4f8, worlds: 'hello-hamlet:doors2:12' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
