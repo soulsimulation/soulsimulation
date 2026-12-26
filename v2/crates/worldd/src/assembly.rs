@@ -6545,7 +6545,15 @@ impl Assembly {
     /// Keep the load, hold transitions and scheduled return of the second
     /// carrier on one sample until the controller can move both again.
     fn keep_returns(&mut self, now: Micros) {
-        for (s, end, _, start) in self.returning.values_mut() {
+        for (id, (s, end, _, start)) in self.returning.iter_mut() {
+            if s.paused.is_some() || s.blocked.is_some() {
+                crate::engine::hand_down::say_once(format!(
+                    "stopped on the way out: crew {} part {} explicit {} handed {} paused {} by {:?} walks {:?} blocked {:?}",
+                    show(*id), show(s.part), s.explicit, s.handed(), s.paused.is_some(), s.paused_by.map(show),
+                    s.paused.as_ref().map(|(_, v)| v.iter().map(|w| (show(w.body), [w.from.x / 1000, w.from.y / 1000, w.from.z / 1000], [w.to.x / 1000, w.to.y / 1000, w.to.z / 1000])).collect::<Vec<_>>()),
+                    s.blocked.as_ref().map(|b| format!("{b:?}")),
+                ));
+            }
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
             if s.explicit || s.handed() {

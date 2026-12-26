@@ -2944,6 +2944,11 @@ impl Engine {
             if let Some(p) = self.hand_ups.get(&activity)
                 && !p.first(&mut free)
             {
+                hand_down::say_once(format!("dropped at {now} the plan for slot {}: {:?}", p.slot(), members.iter().filter(|m| !free.iter().any(|f| f.body == m.body)).map(|m| {
+                    (show(m.body), format!("holder {} carried {} climbs {} asking {} moving {:?} own {} busy {} assigned {} stepping {}",
+                        self.activities.holder(m.body).is_some(), c.carried(m.body), climbs(m.body), b.asking(m.body), b.moving(m.body).map(show), show(m.intent),
+                        busy(activity, m.body), assigned.contains(&m.body), self.step_clears.contains_key(&m.body)))
+                }).collect::<Vec<_>>()));
                 self.hand_ups.remove(&activity);
             }
             let stepping = members
@@ -3288,6 +3293,7 @@ impl Engine {
                                 }
                                 if let Some(planned) = self.hand_ups.get_mut(&activity) {
                                     planned.trade(free[k].body, free[j].body);
+                                    hand_down::say_once(format!("trade at {now} {} and {}", show(free[k].body), show(free[j].body)));
                                 }
                                 (work, free) = (Ok(other), order);
                                 break;
@@ -6368,6 +6374,7 @@ impl Engine {
                 let ends = (2, [front, back]);
                 let got =
                     self.hand_down((tree, b), (plan, slot), &goes, ends, (&who, members), now);
+                hand_down::say_once(format!("plan slot {slot} {} free {:?} -> {:?}", show(part), free.iter().map(|m| show(m.body)).collect::<Vec<_>>(), got.as_ref().map(|p| p.iter().map(|(n, p, _)| (show(*n), [p.x / 1000, p.y / 1000, p.z / 1000])).collect::<Vec<_>>())));
                 let places = got.map_err(|in_way| match in_way {
                     Some(who) => part_blocked(tree, &self.closed, who, part, "handed down"),
                     None => refusal(
@@ -6476,7 +6483,16 @@ impl Engine {
                         sim::activity::carry::yaw_toward([center.x - point.x, center.z - point.z])?;
                     Ok((ground, point, face))
                 })
-                .collect::<R<_>>()?;
+                .collect::<R<Vec<(Id, Vec3, Quat)>>>()?;
+            let mm = |p: Vec3| [p.x / 1000 - 65_000, p.y / 1000, p.z / 1000 + 24_000];
+            hand_down::say_once(format!(
+                "take slot {slot} {} side {side:?} places {:?} hands {:?} tried {:?} all {:?}",
+                show(part),
+                places.iter().map(|p| mm(p.1)).collect::<Vec<_>>(),
+                hands.iter().map(|m| (show(m.body), stands(c, m.body).ok().map(|(_, p)| mm(p)))).collect::<Vec<_>>(),
+                [0, 100_000, -100_000, 200_000, -200_000, 300_000, -300_000, 400_000, -400_000, 500_000, -500_000].map(|a: i64| (a / 1000, both(a).is_some())),
+                members.iter().map(|m| (show(m.body), self.activities.holder(m.body).is_some(), stands(c, m.body).ok().map(|(_, p)| mm(p)))).collect::<Vec<_>>(),
+            ));
             Ok((Some((part, slot)), places))
         };
         // While somebody who holds a part waits to leave, only that part comes out, and first what hangs in it.

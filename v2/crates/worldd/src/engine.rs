@@ -73,7 +73,7 @@ mod contact;
 pub mod driven;
 mod fit_return;
 mod fit_room;
-mod hand_down;
+pub(crate) mod hand_down;
 mod hand_up;
 mod handed;
 mod holder_there;
@@ -2466,6 +2466,12 @@ pub(crate) fn guard_wide_passes(
         let Some((walk, level, from, in_way)) = blocked else {
             continue;
         };
+        hand_down::say_once(format!(
+            "guard back {back} crew {} body {} level {level} from {:?} to {:?} in way {:?} at {:?} pair {:?}",
+            show(activity), show(walk.body), from.map(|p| [p.x / 1000, p.y / 1000, p.z / 1000]), [walk.to.x / 1000, walk.to.y / 1000, walk.to.z / 1000],
+            in_way.map(show), in_way.and_then(|b| c.body(b)).and_then(feet).map(|p| [p.x / 1000, p.y / 1000, p.z / 1000]),
+            pair.iter().map(|w| (show(w.body), [w.from.x / 1000, w.from.z / 1000], [w.to.x / 1000, w.to.z / 1000])).collect::<Vec<_>>(),
+        ));
         let mut stopped = Vec::new();
         for w in pair {
             let size = body_class(c, w.body);
