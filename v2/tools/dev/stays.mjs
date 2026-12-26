@@ -25,7 +25,7 @@ import { began, canTell, endAll, holder, owner } from './copy.mjs';
 /** The Soul's socket lies in the folder, and a socket's path has at most 104 bytes (macOS). */
 const LONGEST = 68;
 /** What the first start makes, by name: a start broken off before the world was whole begins anew without it. */
-const MADE = ['world', 'store', 'seed', 'facts.json', 'kinds', 'at', 'left', 'creator', 'creator-name', 'view.key', 'mailbox.key', 'home', 'logs', 'public', 'slugs', 'routes.json',
+const MADE = ['world', 'store', 'seed', 'facts.json', 'uploads', 'at', 'left', 'creator', 'creator-name', 'view.key', 'mailbox.key', 'home', 'logs', 'public', 'slugs', 'routes.json',
   'Caddyfile', 'caddy', 'soul', 'god', 'soul.paired', 'god.paired', ...['accounts', 'pairing'].flatMap((n) => ['', '-wal', '-shm'].map((e) => `${n}.sqlite${e}`))];
 /** What is of one run only. */
 const RUNS = ['pids', 'tmp', 'page', 'w.sock', 'w.views', 'god.up'];
