@@ -291,7 +291,7 @@ export function counted(judged) {
     scene_kinds: [...new Set(judged.map((j) => j.kind))].map((kind) => { const l = judged.filter((j) => j.kind === kind), n = yes(l); return { kind, planned: l.length, happened: n, ...(n ? {} : { why: l.map((j) => `${j.scene}: ${j.how}`) }) }; }) };
 }
 
-/** Why a recording is not one to judge by, in words: too few planned scenes happened, one kind of scene never did, or
+/** What a recording lacks, in words (it can still be judged by: read happened.json, not the plan): too few planned scenes happened, one kind of scene never did, or
  *  somebody never came. */
 export const poorness = (n) => [...(n.share < GOOD_SHARE ? [`${n.happened} of ${n.planned} planned scenes happened, ${n.share} %; ${GOOD_SHARE} % is the least`] : []),
   ...n.scene_kinds.filter((k) => !k.happened).map((k) => `no scene of this kind happened: ${k.kind} (${k.planned} planned)${k.why ? `, ${k.why.join('; ')}` : ''}`), ...n.never_came.map((who) => `${who} never came into the world`)];

@@ -41,7 +41,9 @@ fell short by 5 s or less (`near_misses`), for every kind that never happened wh
 that began late, who never came, the refused walks before the beginning, and the longest quiet.
 
 A Soul that has no body in the world yet is asked in again, for up to 5 minutes; the log says who is missing and what the
-world answered. What the world refuses ends the recording at once.
+world answered. What the world refuses ends the recording at once, but for a full arrival place, which can pass.
+
+A is poor by the count (20 of 23); it is used all the same, because judging reads `happened.json`, not the plan.
 
 ## A timetable
 

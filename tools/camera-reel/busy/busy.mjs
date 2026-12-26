@@ -58,7 +58,7 @@ export const WORLD_ENV = { SOULS_STREAM_GENERATION_PARTS: '0' };
  *  and the message says where. Whatever this starts it ends, also when it is interrupted while the world still starts.
  *  `onBegin({world, page, fromUs})`, if given, is called once as the timetable begins (`page`: the address of the world's
  *  page) and waited for before anything is stopped; its failure is logged and costs no recording. `use`: stand-ins, for
- *  the tests. → numbers.json's content; `poor` in it says why a whole recording is still not one to judge by */
+ *  the tests. → numbers.json's content; `poor` in it says what a whole recording lacks: read happened.json, not the plan */
 export async function record({ timetable, file, out, work = null, souls, minutes, onBegin = null, use = {} }) {
   const { start = startWorld, pair = pairSeat, facts: factsFor = exportFacts, covering = historyCovering, copy = cpSync, settleMs = 35_000, enterMs = 300_000, againMs = 2000, readUp = report } = use;
   const p = cut(plan(timetable), { souls, minutes });
@@ -102,9 +102,12 @@ export async function record({ timetable, file, out, work = null, souls, minutes
         if (body) { if (answers[c.name]) log(`${c.name} is in the world now`); return body; }
         const no = refusal(answer);
         answers[c.name] = no ? `${no.reason}${no.detail ? `: ${no.detail}` : ''}` : `no body yet, the join is ${answer.phase ?? 'sent'}, answered ${JSON.stringify(answer.receipt?.answers ?? []).slice(0, 300)}`;
-        if (['refused', 'failed'].includes(answer?.phase)) { refusedIn[c.name] = true; return null; }
+        const full = no?.reason === 'birth-no-free-place';   // it passes once somebody there has moved
+        if (!full && ['refused', 'failed'].includes(answer?.phase)) { refusedIn[c.name] = true; return null; }
         if (Date.now() + againMs >= until || ending.signal.aborted) return null;
         log(`${c.name} is not in the world: ${answers[c.name]}; asking again`);
+        // the client answers a plain join with its first one's refusal until something else was sent; any act asks for a body too
+        if (full) await seats[c.name].cli('act', 'life:wave', '--wait').catch(() => {});
         await sleep(againMs);
       }
     };

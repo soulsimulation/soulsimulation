@@ -94,14 +94,17 @@ test('a recording takes its name only when it is whole; until then the world is 
 test('a Soul with no body yet is asked in again, and what the world refuses ends it at once with its reason', async (t) => {
   const dir = standIn({ ready: true }); t.after(() => { for (const x of pidsIn(dir)) if (alive(x)) process.kill(x, 'SIGKILL'); rmSync(dir, { recursive: true, force: true }); });
   const said = []; for (const to of ['log', 'error']) t.mock.method(console, to, (...a) => said.push(a.join(' ')));
-  let asked = 0; const sent = { ok: true, phase: 'running', arriving: true }, refused = { ok: false, phase: 'refused', receipt: { answers: [{ reason: 'birth-off-surface', detail: 'no ground here' }] } };
+  let asked = 0; const sent_ = [], sent = { ok: true, phase: 'running', arriving: true }, refused = { ok: false, phase: 'refused', receipt: { answers: [{ reason: 'birth-off-surface', detail: 'no ground here' }] } };
   const run = (join_, more) => { asked = 0; return record({ timetable, file: 'x.json', out: join(dir, 'out'), work: join(dir, 'work'),
-    use: using(dir, { againMs: 10, pair: async () => ({ join: async () => { asked++; return join_(); }, cli: async () => ({ ok: true }), stop: async () => {} }), ...more }),
+    use: using(dir, { againMs: 10, pair: async () => ({ join: async () => { asked++; return join_(); }, cli: async (...w) => { sent_.push(w.join(' ')); return { ok: true }; }, stop: async () => {} }), ...more }),
     onBegin: ({ world, fromUs }) => { mkdirSync(join(world.dir, 'world'), { recursive: true }); stream(world.dir, [[[fromUs - 1e6, fromUs + 5e6]]]); } }); };
   await assert.rejects(run(() => ({ answer: refused, body: null })), /not in the world: Ada \(birth-off-surface: no ground here\)/);
   assert.equal(asked, 1);
   await assert.rejects(run(() => ({ answer: sent, body: null }), { enterMs: 200 }), /not in the world: Ada \(no body yet, the join is running/);
-  assert.ok(asked > 2);
+  assert.ok(asked > 2); assert.ok(!sent_.some((w) => /wave/.test(w)));
+  const full = { ok: false, phase: 'refused', receipt: { answers: [{ reason: 'birth-no-free-place', detail: 'act life:join again' }] } };
+  assert.deepEqual(await run(() => (sent_.includes('act life:wave --wait') ? { answer: sent, body: 'b-1' } : { answer: full, body: null })), { poor: [] }, 'a full arrival place can pass');
+  rmSync(join(dir, 'out'), { recursive: true });
   assert.deepEqual(await run(() => ({ answer: sent, body: asked > 2 ? 'b-1' : null })), { poor: [] });
   assert.equal(asked, 3); assert.ok(said.some((l) => /Ada is not in the world: no body yet.*asking again/.test(l)), said.join('\n'));
 });
