@@ -6,10 +6,32 @@ use std::path::Path;
 /// Where Linux tells a program its groups, and where the groups' numbers are (cgroup v2).
 const MINE: &str = "/proc/self/cgroup";
 const GROUPS: &str = "/sys/fs/cgroup";
+/// Where Linux tells a program what it takes now, and the most it has taken since its start.
+const STATUS: &str = "/proc/self/status";
 
 /// The bytes left; none where no limit is set or none can be read (a laptop, a test, cgroup v1).
 pub fn left() -> Option<u64> {
     left_in(&std::fs::read_to_string(MINE).ok()?, Path::new(GROUPS))
+}
+
+/// The bytes that would be left if this program took again as much as it ever has since its start, as a start, a
+/// checkpoint or a copy of the world makes it do for a moment: what other work may take without standing in the way of
+/// that. None as in [`left`].
+pub fn left_at_its_highest() -> Option<u64> {
+    let status = std::fs::read_to_string(STATUS).unwrap_or_default();
+    Some(left()?.saturating_sub(below_its_highest(&status)))
+}
+
+/// How many bytes less a program takes now than at its highest, by its `status`; 0 where that isn't told.
+fn below_its_highest(status: &str) -> u64 {
+    let kb = |name: &str| {
+        let line = status.lines().find_map(|l| l.strip_prefix(name))?;
+        line.split_whitespace().next()?.parse::<u64>().ok()
+    };
+    match (kb("VmHWM:"), kb("VmRSS:")) {
+        (Some(highest), Some(now)) => highest.saturating_sub(now) << 10,
+        _ => 0,
+    }
 }
 
 /// The bytes left to a program whose groups `mine` tells (`0::/a/b`), their folders under `groups`.
@@ -37,6 +59,15 @@ fn left_to(g: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_program_once_took_is_kept_free_for_it() {
+        let status = "Name:\tworldd\nVmPeak:\t9000 kB\nVmHWM:\t    1035 kB\nVmRSS:\t     512 kB\n";
+        assert_eq!(below_its_highest(status), 523 << 10);
+        assert_eq!(below_its_highest("VmHWM:\t5 kB\nVmRSS:\t5 kB\n"), 0);
+        assert_eq!(below_its_highest("VmHWM:\t5 kB\nVmRSS:\t6 kB\n"), 0);
+        assert_eq!(below_its_highest(""), 0, "not told");
+    }
 
     #[test]
     fn what_is_left_is_the_least_under_any_limit_above() {

@@ -9,9 +9,10 @@
 //! and compared on a thread of its own, behind every other thread of the world, one body size at a time, in pieces with
 //! rests between them ([`rest`]). The worlds of one machine take turns: one looks at a time ([`Turn`]).
 //!
-//! A look holds one whole ground more than the world does, so none is begun with less than [`ROOM`] left under the
-//! world's memory limit, and one under way is given up when less than [`FLOOR`] is: the world comes first. Either is
-//! said (`edit-check.town-not-compared: …`) and tried again later.
+//! A look holds one whole ground more than the world does, so none is begun unless [`ROOM`] would be left under the
+//! world's memory limit even if the world took as much again as it ever has since its start, and one under way is given
+//! up when less than [`FLOOR`] is left: the world comes first. Either is said (`edit-check.town-not-compared: …`) and
+//! tried again later.
 //!
 //! `WORLDD_TOWN_COMPARE_S` sets the seconds between two looks (0: never).
 use crate::measures::EDIT_CHECKS;
@@ -37,8 +38,8 @@ const WORK: Duration = Duration::from_millis(50);
 const RESTS: u32 = 4;
 /// The file whose lock is the machine's one look, in the folder its worlds share.
 const LOCK: &str = "ground-look.lock";
-/// The memory that must be left to begin a look, and to go on with it, bytes ([`memory_room::left`]). The largest one
-/// measured took 104 MB.
+/// The memory that must be left to begin a look, the world at its highest ([`memory_room::left_at_its_highest`]), and
+/// to go on with it ([`memory_room::left`]), bytes. The largest one measured took 104 MB.
 const ROOM: u64 = 150 << 20;
 const FLOOR: u64 = 75 << 20;
 
@@ -228,7 +229,7 @@ impl Looks {
         if !self.when.due(now, parts, cut) {
             return;
         }
-        if let Err(line) = self.room(memory_room::left()) {
+        if let Err(line) = self.room(memory_room::left_at_its_highest()) {
             if let Some(line) = line {
                 eprintln!("{line}");
             }
@@ -271,7 +272,8 @@ impl Looks {
         }
     }
 
-    /// Whether the memory `left` is enough to begin a look; if not, the line that says so, the first time.
+    /// Whether the memory `left`, the world at its highest, is enough to begin a look; if not, the line that says so,
+    /// the first time.
     fn room(&mut self, left: Option<u64>) -> Result<(), Option<String>> {
         let Some(left) = left.filter(|l| *l < ROOM) else {
             return Ok(());
@@ -280,8 +282,8 @@ impl Looks {
         Err((!said).then(|| {
             let (left, room) = (left >> 20, ROOM >> 20);
             format!(
-                "worldd: edit-check.town-not-compared: {left} MB left under the world's memory limit and {room} \
-                 needed: asked again every minute, said once"
+                "worldd: edit-check.town-not-compared: {left} MB left under the world's memory limit when it takes \
+                 the most it has since its start, and {room} needed: asked again every minute, said once"
             )
         }))
     }
