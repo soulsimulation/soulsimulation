@@ -460,17 +460,13 @@ fn i10926_one_back_in_time_after_a_restart_is_where_they_were() {
     }
 }
 
-/// #10926: the same of a world that was down for a minute by the machine's clock: it runs the ticks it owes back to back,
-/// so its own time passes the ten seconds long before anybody could be back.
+/// #10926: the same of a world that was down for a minute by the machine's clock. It runs the ticks it owes back to back,
+/// so its own time passes the ten seconds long before anybody could be back: whoever is back within ten real seconds is
+/// at the wheel still, and whoever stays away is let go after them, not before.
 // The waits are real: the world runs on the machine's clock.
 #[allow(clippy::disallowed_methods)]
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "the machine-clock step (WORLDD_TEST_CLOCK_STEP) is a debug build's only"
-)]
-fn i10926_the_ticks_a_world_owes_after_a_stop_count_for_nobody() {
-    let (l, body) = stopped_with_a_driver("line-back-owed", true);
+fn after_a_minute_down(name: &str, back: bool) {
+    let (l, body) = stopped_with_a_driver(name, true);
     let stopped = l.now();
     let real = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -484,11 +480,11 @@ fn i10926_the_ticks_a_world_owes_after_a_stop_count_for_nobody() {
         ("WORLDD_TEST_MAP", "1"),
         ("WORLDD_GONE_AFTER_MS", "10000"),
     ];
+    let began = std::time::Instant::now();
     let server = serve_args(&l.w, &l.socket, None, &[], &envs);
     server.line("listening ", 120);
     let mut gate = Gate(connect_socket(&l.socket));
     gate.says(&l, &l.w.souls, true);
-    let began = std::time::Instant::now();
     // What it has written says how far it is: past the time by its own clock.
     let at = || {
         let parts = logged_all(&l.w);
@@ -496,13 +492,44 @@ fn i10926_the_ticks_a_world_owes_after_a_stop_count_for_nobody() {
         times.map(|e| e.envelope.at).max().unwrap()
     };
     while at() < stopped + 12 * M {
-        assert!(began.elapsed() < Duration::from_secs(60), "SETUP: it runs");
         std::thread::sleep(Duration::from_millis(100));
+        assert!(began.elapsed() < Duration::from_secs(60), "SETUP: it runs");
     }
     let real = began.elapsed();
-    assert!(real < Duration::from_secs(10), "SETUP: back to back: {real:?}");
+    println!("#10926 {name}: 12 s of its time in {real:?}");
+    assert!(real < Duration::from_secs(9), "SETUP: back to back: {real:?}");
     drives(&l, body, "the ticks it owes are not counted");
-    gate.says(&l, &[], false);
-    std::thread::sleep(Duration::from_secs(12));
-    drives(&l, body, "back in time");
+    if back {
+        gate.says(&l, &[], false);
+        std::thread::sleep(Duration::from_secs(12));
+        drives(&l, body, "back in time");
+        return;
+    }
+    while began.elapsed() < Duration::from_millis(9_500) {
+        drives(&l, body, "ten seconds are ten seconds");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    while l.says().alone.is_none() {
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(began.elapsed() < Duration::from_secs(60), "let go");
+    }
+    println!("#10926 {name}: let go after {:?}", began.elapsed());
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the machine-clock step (WORLDD_TEST_CLOCK_STEP) is a debug build's only"
+)]
+fn i10926_the_ticks_a_world_owes_after_a_stop_count_for_nobody_back_in_time() {
+    after_a_minute_down("line-owed-back", true);
+}
+
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the machine-clock step (WORLDD_TEST_CLOCK_STEP) is a debug build's only"
+)]
+fn i10926_one_who_stays_away_after_a_stop_is_let_go_after_the_whole_time() {
+    after_a_minute_down("line-owed-away", false);
 }
