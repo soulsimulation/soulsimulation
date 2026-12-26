@@ -1541,6 +1541,9 @@ pub struct TownCopy {
     classes: BTreeSet<Size>,
     /// Whether the town is another than when [`TownCopy::if_changed`] was last asked.
     changed: bool,
+    /// How many parts have been put on it, and the looks now and then whether they left it as one built whole.
+    parts: u64,
+    looks: crate::town_compare::Looks,
     /// The world's entry as the walkers' town took it ([`Town::entry`]). The town above keeps none: only the copy places
     /// are filed on is given it ([`crate::edit_places::Projection::stands_after`], #10384).
     pub entry: Option<(Id, Vec3)>,
@@ -1563,6 +1566,8 @@ impl TownCopy {
             pending: Vec::new(),
             classes: BTreeSet::new(),
             changed: false,
+            parts: 0,
+            looks: Default::default(),
             entry: None,
         }
     }
@@ -1619,6 +1624,7 @@ impl TownCopy {
                     continue;
                 }
                 self.changed = true;
+                self.parts += 1;
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
@@ -1667,7 +1673,11 @@ impl TownCopy {
             self.changed = true;
         }
         crate::measures::EDIT_CHECKS.cuts(sim::edit::safety::cuts());
-        self.built.as_mut().and_then(|(_, _, t)| t.as_mut())
+        let town = self.built.as_mut().and_then(|(_, _, t)| t.as_mut());
+        if let Some(town) = town.as_deref().filter(|_| idle) {
+            self.looks.idle(town, self.parts);
+        }
+        town
     }
 }
 /// #8844: where a Soul's body is, as a node and a point in its frame: its pose's place; in a slot, where
@@ -2137,6 +2147,29 @@ mod checker_town_tests {
         ])))
         .unwrap();
         Part::read(&bytes).unwrap()
+    }
+
+    /// #10130: nothing is said of a ground that is as one built whole; one that was not cut for what its tree holds is
+    /// said in one line.
+    #[test]
+    fn a_ground_not_renewed_is_said_in_one_line() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let im = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (im.nodes["world"], im.nodes["ground"]);
+        let building = im.nodes["building"];
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let next = im.tree.to_state().next;
+        let doors = Doors::new(header.clone(), im.rules, next);
+        let mut town = Town::new(im.tree, ground, doors).unwrap();
+        assert_eq!(crate::town_compare::said(&town.kept(), 1), None);
+        let mut tree = town.tree.frozen();
+        tree.apply(&header, &set_solids(&header, building, next, Vec::new()))
+            .unwrap();
+        town.tree = tree;
+        let line = crate::town_compare::said(&town.kept(), 2).expect("a line");
+        assert!(line.starts_with("worldd: edit-check.town-differs: "), "{line}");
+        assert!(line.contains(" from the ground built whole, after 2 parts, "), "{line}");
+        assert!(!line.contains('\n'), "{line}");
     }
 
     /// #9127: the list of the crossings kept open with no room for a whole body follows the edits: a box across the

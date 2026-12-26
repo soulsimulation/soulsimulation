@@ -500,18 +500,6 @@ fn route_key(m: &Map, r: &Route) -> String {
     format!("{hops:?} {:?} {:?} {}", r.first_line, r.waypoints, r.length)
 }
 
-fn building_key(b: &Building) -> String {
-    let floors: Vec<String> = b
-        .floors
-        .iter()
-        .map(|(f, (level, patch))| format!("{f:?} {level} {:?}", patch.pieces))
-        .collect();
-    format!(
-        "{:?} {:?} {floors:?} {:?} {:?} {:?}",
-        b.thing, b.links, b.place, b.loose, b.feet
-    )
-}
-
 /// One class's geometry in a town, as [`differences`] compares it.
 struct Class<'a> {
     tree: &'a Tree,
@@ -568,93 +556,15 @@ fn differences(t: &mut Town, w: &mut Town, routes: usize) -> Vec<String> {
 
 /// Each difference between class geometry `t` as installed and `w`, built whole from the same tree.
 fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let (a, b) = (t.basis, w.basis);
-    let sq: BTreeSet<_> = a.open.squares.keys().chain(b.open.squares.keys()).collect();
-    for s in sq {
-        if format!("{:?}", a.square(*s)) != format!("{:?}", b.square(*s)) {
-            out.push(format!("square {s:?}"));
+    fn parts<'a>(x: &Class<'a>) -> super::compared::Parts<'a> {
+        super::compared::Parts {
+            ground: x.ground,
+            basis: x.basis,
+            surfaces: x.surfaces,
+            buildings: x.buildings,
         }
     }
-    if format!("{:?}", a.open.meets) != format!("{:?}", b.open.meets) {
-        out.push("the open ground's meets".into());
-    }
-    // #8713: the limits a higher head is checked against on each square, which the squares' cut reads too.
-    if format!("{:?}", a.open.headroom) != format!("{:?}", b.open.headroom) {
-        out.push("the open ground's headroom".into());
-    }
-    if a.known != b.known {
-        out.push("known".into());
-    }
-    if a.reach != b.reach {
-        out.push("reach".into());
-    }
-    if a.joined != b.joined {
-        out.push("joined".into());
-    }
-    if a.asked != b.asked {
-        out.push("what the buildings asked of the pieces".into());
-    }
-    // #8213: what the next edit reads besides, so a stale one shows at this edit, not the next.
-    if a.ends != b.ends {
-        out.push("ends".into());
-    }
-    if a.steps != b.steps {
-        out.push("loose steps".into());
-    }
-    if a.open.doors != b.open.doors {
-        out.push("the open ground's doors".into());
-    }
-    if a.index.gates() != b.index.gates() {
-        out.push("the index's gates".into());
-    }
-    let (x, y) = (a.index.parts(), b.index.parts());
-    if let Some(k) = (x.keys().chain(y.keys())).find(|k| x.get(*k) != y.get(*k)) {
-        let of = |m: &BTreeMap<Id, String>| m.get(k).cloned().unwrap_or_default();
-        let (p, q) = (of(&x), of(&y));
-        let same = p.bytes().zip(q.bytes()).take_while(|(a, b)| a == b).count();
-        let from = |s: &str| {
-            s.chars()
-                .skip(same.saturating_sub(60))
-                .take(200)
-                .collect::<String>()
-        };
-        out.push(format!(
-            "the index's parts: {k:?} {} or {}",
-            from(&p),
-            from(&q)
-        ));
-    }
-    // #9584: a floor whose plan is not kept, or too narrow, misses the next change beside it.
-    let unwatched = a.index.unwatched(&b.index);
-    if !unwatched.is_empty() {
-        out.push(format!("not watched from beside: {unwatched:?}"));
-    }
-    if a.flags != b.flags {
-        out.push("flags".into());
-    }
-    let floors = |x: &Class<'_>| -> BTreeMap<Id, String> {
-        x.surfaces
-            .iter()
-            .filter(|(n, _)| **n != x.ground)
-            .map(|(n, s)| (*n, format!("{:?}", s.pieces())))
-            .collect()
-    };
-    if floors(&t) != floors(&w) {
-        out.push("a floor's surface".into());
-    }
-    let buildings = |x: &Class<'_>| -> BTreeMap<Id, String> {
-        x.buildings
-            .iter()
-            .map(|b| (b.thing, building_key(b)))
-            .collect()
-    };
-    let (bt, bw) = (buildings(&t), buildings(&w));
-    for thing in bt.keys().chain(bw.keys()).collect::<BTreeSet<_>>() {
-        if bt.get(thing) != bw.get(thing) {
-            out.push(format!("building {thing:?}"));
-        }
-    }
+    let mut out = super::compared::differ(&parts(&t), &parts(&w));
     let links: BTreeSet<Id> = t.link_at.keys().chain(w.link_at.keys()).copied().collect();
     for l in links {
         let of = |x: &Class<'_>| find_link(x.link_at, x.buildings, l).map(|k| format!("{k:?}"));
@@ -2608,6 +2518,69 @@ enum Shape {
 /// some of the edits taken back. Each is judged and put on as on a ground built whole ([`judged_and_put_on`]).
 /// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
 fn random_edits_of_many_things(seed: u64, edits: u64) {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
+    random_edits_in(&text, seed, edits);
+}
+
+/// What the things on the open ground of a whole world are beside each other for: a few of each sort, drawn by `draw`,
+/// each with a place of it (a corner of a road or a shore, where it stands else): rooms, roads, waters, small things.
+fn some_of_each_sort(t: &Town, draw: &mut dyn FnMut(i64) -> i64) -> Vec<(Id, Vec3)> {
+    const OF_EACH: usize = 9;
+    let gh = t.tree.handle(t.ground).unwrap();
+    let terrain = t.basis.open.terrain.clone();
+    let mut sorts: BTreeMap<&str, Vec<(Id, Vec<[i64; 2]>)>> = BTreeMap::new();
+    for &c in t.tree.children(gh).unwrap() {
+        let n = t.tree.node(c).unwrap();
+        let Ok(s) = crate::ground::Scene::of_child(&t.tree, gh, c, terrain.as_deref()) else {
+            continue;
+        };
+        let rings = |all: &[crate::ground::scene::Surface]| -> Vec<[i64; 2]> {
+            all.iter().flat_map(|s| s.ring.clone()).collect()
+        };
+        let place = n.place().map(|p| [p.position.x / 1000, p.position.z / 1000]);
+        let (sort, at) = if let Some(w) = s.waters.first() {
+            ("water", [w.ring.clone(), w.line.clone()].concat())
+        } else if !s.areas.is_empty() {
+            continue;
+        } else if !s.footprints.is_empty() {
+            ("rooms", place.into_iter().collect())
+        } else if !s.covers.is_empty() {
+            ("road", rings(&s.covers))
+        } else if !s.solids.is_empty() {
+            ("thing", place.into_iter().collect())
+        } else {
+            continue;
+        };
+        if !at.is_empty() {
+            sorts.entry(sort).or_default().push((n.id(), at));
+        }
+    }
+    let mut some = Vec::new();
+    for (sort, mut all) in sorts {
+        let of = all.len();
+        for _ in 0..OF_EACH.min(of) {
+            let (id, at) = all.swap_remove(draw(all.len() as i64) as usize);
+            let [x, z] = at[draw(at.len() as i64) as usize];
+            some.push((id, Vec3::new(x * 1000, 0, z * 1000)));
+        }
+        println!("{sort}: {} of {of}", OF_EACH.min(of));
+    }
+    some
+}
+
+/// A box that comes and goes on a floor.
+struct Boxed {
+    floor: Id,
+    /// Where on the floor (mm, in its frame), and where the floor's thing stands on the open ground.
+    on: [i64; 3],
+    at: Vec3,
+    there: bool,
+}
+
+/// [`random_edits_of_many_things`] in the world `text`. In a whole one, with hundreds of things on its ground, they
+/// stand beside a few of each sort of them ([`some_of_each_sort`]), which come and go too, and boxes come and go in rooms.
+fn random_edits_in(text: &str, seed: u64, edits: u64) {
     const THINGS: usize = 24;
     let number = |name: &str, or: u64| {
         let v = std::env::var(name).ok();
@@ -2621,9 +2594,7 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
             .wrapping_add(1_442_695_040_888_963_407);
         ((seed >> 33) as i64).rem_euclid(n)
     };
-    let w = testworld::generate(1, 0).expect("the test world");
-    let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
-    let mut t = town_of(&text);
+    let mut t = town_of(text);
     let classes = [Size::Small, Size::Medium, Size::Large, Size::Giant];
     t.prepare_classes(classes).unwrap();
     let row0 = clear_row(&t);
@@ -2634,16 +2605,43 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
     let mut beside: Vec<Vec3> = Vec::new();
     // Those of them that go alone and come back, each with what brings it back, and whether it is away.
     let mut own: Vec<(Id, Vec3, Vec<Change>, bool)> = Vec::new();
-    for &c in t.tree.children(gh).unwrap() {
-        let n = t.tree.node(c).unwrap();
-        let Some(at) = n.place().map(|p| p.position) else {
-            continue;
-        };
+    let kids = t.tree.children(gh).unwrap();
+    let whole_world = kids.len() > 200;
+    let some: Vec<(Id, Vec3)> = match whole_world {
+        true => some_of_each_sort(&t, &mut draw),
+        false => (kids.iter().map(|&c| t.tree.node(c).unwrap()))
+            .filter_map(|n| Some((n.id(), n.place()?.position)))
+            .collect(),
+    };
+    let mut boxes: Vec<Boxed> = Vec::new();
+    if whole_world {
+        let floors: Vec<(Id, [i64; 3])> = (0..t.map.counts().0 as u32)
+            .filter(|&q| t.map.patch_of(q).node != t.ground)
+            .filter_map(|q| Some((t.map.patch_of(q).node, *t.map.standing(q).first()?)))
+            .collect();
+        while !floors.is_empty() && boxes.len() < 9.min(floors.len()) {
+            let (floor, on) = floors[draw(floors.len() as i64) as usize];
+            let of = t.buildings.iter().find(|b| b.floors.contains_key(&floor));
+            let thing = of.expect("the floor's building").thing;
+            let place = t.tree.node(t.tree.handle(thing).unwrap()).unwrap().place();
+            let at = place.expect("where it stands").position;
+            boxes.push(Boxed {
+                floor,
+                on,
+                at,
+                there: false,
+            });
+        }
+    }
+    let roomed: BTreeSet<Id> = (t.buildings.iter())
+        .filter(|b| boxes.iter().any(|x| b.floors.contains_key(&x.floor)))
+        .map(|b| b.thing)
+        .collect();
+    for (node, at) in some {
         if rebuilt(&t, &boxes_at(&t, 900, &[(at, 100, 100)])).0.whole() {
             continue;
         }
         beside.push(at);
-        let node = n.id();
         let back = placed_again(&t, node);
         let made = |id: &Id| {
             let one = |c: &Change| matches!(c, Change::Create { node, .. } if node == id);
@@ -2653,7 +2651,8 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
             .all(|c| !matches!(c, Change::Link { ends, .. } if !ends.iter().all(made)));
         let gone = part_on(&t, node, vec![Change::Remove { node }]);
         // The building stays: the floors' kinds are read from one that has rooms ([`building_kinds`]).
-        if alone && node != new_id(&t, 1) && !rebuilt(&t, &gone).0.whole() {
+        let stays = node == new_id(&t, 1) || roomed.contains(&node);
+        if alone && !stays && !rebuilt(&t, &gone).0.whole() {
             own.push((node, at, back, false));
         }
     }
@@ -2755,6 +2754,12 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
         for _ in 0..draw(4) {
             swapped.insert(draw(own.len() as i64) as usize);
         }
+        let mut in_rooms = BTreeSet::new();
+        if !boxes.is_empty() {
+            for _ in 0..draw(4) {
+                in_rooms.insert(draw(boxes.len() as i64) as usize);
+            }
+        }
         let back = draw(3) == 0;
         for undo in [false, true] {
             if undo && !back {
@@ -2780,6 +2785,17 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
                 at.push(*place);
                 *away = !*away;
             }
+            for &k in &in_rooms {
+                let node = new_id(&t, 3_000 + k as u64);
+                let b = &mut boxes[k];
+                let [x, y, z] = b.on;
+                parts.push(match b.there {
+                    true => part_on(&t, node, vec![Change::Remove { node }]),
+                    false => crate_held(&t, node, b.floor, (x, y, z, 300)),
+                });
+                at.push(b.at);
+                b.there = !b.there;
+            }
             if parts.is_empty() {
                 continue;
             }
@@ -2787,7 +2803,7 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
             let j = judged_and_put_on(&mut t, &p, &at, &classes, 40);
             println!(
                 "edit {n} of {} things, undone {undo}: {}",
-                touched.len() + swapped.len(),
+                touched.len() + swapped.len() + in_rooms.len(),
                 j.said
             );
             assert!(
@@ -2804,6 +2820,15 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
         if back {
             there = was;
         }
+    }
+    if whole_world {
+        let t0 = Instant::now();
+        let kept = t.kept();
+        let (taken, t0) = (t0.elapsed(), Instant::now());
+        let found = kept.differences().expect("the ground built whole");
+        let whole = t0.elapsed();
+        println!("a running world's look: handed over in {taken:.1?}, compared in {whole:.1?}");
+        assert!(found.is_empty(), "its look finds {found:#?}");
     }
     println!("{local} edits cut alone, {whole} built whole, {refused} bodies in the way");
     assert!(local > whole, "most are cut alone: {local} and {whole}");
@@ -2860,6 +2885,39 @@ fn groups_of_things_taken_away_and_brought_back_equal_the_whole() {
     let w = testworld::generate(1, 0).expect("the test world");
     let wrong = groups_away_and_back(("the test world", &w.text), (4, 1), &[3, 8]);
     assert!(wrong.is_empty(), "the towns equal the whole: {wrong:#?}");
+}
+
+/// #10130: the random edits on whole worlds: beside their roads, rooms, waters and small things, which come and go too,
+/// and in their rooms. `WORLD_FACTS` names the exported worlds, comma-separated (without it, those the full checks
+/// export); `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
+#[test]
+#[ignore = "needs exported facts files (WORLD_FACTS); release build"]
+fn random_edits_of_many_things_in_whole_worlds_are_as_on_a_whole_build() {
+    let var = |name: &str| std::env::var(name).ok();
+    let files = var("WORLD_FACTS").or_else(|| var("COVER_FACTS"));
+    for path in files.expect("WORLD_FACTS names the files").split(',') {
+        println!("{}", path.rsplit('/').next().unwrap_or(path));
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        random_edits_in(&text, 7, 3);
+    }
+}
+
+/// #10130: what a running world looks at now and then ([`Town::kept`]): the same after an edit put on part by part, and
+/// what differs once the tree holds what the ground was not cut for.
+#[test]
+fn a_part_not_renewed_shows_against_the_ground_built_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let before = t.tree.frozen();
+    let row = clear_row(&t);
+    let p = wall(&t, row);
+    assert!(!apply(&mut t, &p).0, "cut alone");
+    assert_eq!(t.kept().differences(), Ok(Vec::new()));
+    t.tree = before;
+    let found = t.kept().differences().expect("the ground");
+    assert!(found.iter().any(|d| d.starts_with("Standard: square ")), "{found:?}");
+    assert!(found.iter().any(|d| d.starts_with("Giant: square ")), "{found:?}");
 }
 
 /// `WORLD_FACTS` names the exported worlds, comma-separated (without it, those the full checks export: `COVER_FACTS`,

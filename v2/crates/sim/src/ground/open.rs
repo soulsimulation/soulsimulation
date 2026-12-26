@@ -243,16 +243,14 @@ impl Index {
             .map(|(k, _)| *k)
     }
 
-    /// The open ground's own doorways (its gates), as the index holds them: for tests.
-    #[cfg(test)]
+    /// The open ground's own doorways (its gates), as the index holds them.
     pub fn gates(&self) -> &[Doorway] {
         &self.gates
     }
 
-    /// Each child's part of the scene, by child, as text: for tests, which hold an index cut alone against a whole one.
+    /// Each child's part of the scene, by child, as text: what holds an index cut alone against a whole one reads them.
     /// Without those that give the scene nothing: such a thing placed is no change of the ground, and no index lists it
     /// before the next whole one.
-    #[cfg(test)]
     pub fn parts(&self) -> BTreeMap<Id, String> {
         let text = |p: &Part| format!("{:?} {:?}", p.bb, p.scene);
         let nothing = Part {
@@ -270,8 +268,7 @@ impl Index {
     }
 
     /// The children whose floors that may depend on what stands about them, as `whole` has them, reach past what is
-    /// kept of them here ([`Part::about`]): a change beside one of those would not be seen (#9584). For tests.
-    #[cfg(test)]
+    /// kept of them here ([`Part::about`]): a change beside one of those would not be seen (#9584).
     pub fn unwatched(&self, whole: &Index) -> Vec<Id> {
         let kept = |k: &Id| self.parts.get(k).and_then(|p| p.about);
         let within =
