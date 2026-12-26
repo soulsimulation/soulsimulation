@@ -15,7 +15,7 @@
 #               5 route     its row in the routes table, then souls-routes.service: /w/<slug>/
 #               6 look      changes nothing: what stands, and that no other unit started again
 #     all       check, then 1 to 6, stopping at the first that fails
-#     back      after 1, 2 or 3: its units stopped, its files set aside (nothing deleted). After 4: prints the archive command
+#     back      after 1, 2 or 3: its units stopped, its files set aside (nothing deleted). After 4: prints the archive command (which needs step 5)
 #     state     the steps done and the memory limit in force
 # Run again, a step that is done says so and changes nothing. Root.
 set -euo pipefail
@@ -243,6 +243,8 @@ step() {
 back() {
   local to f
   if done_ 4 || [ -n "$(instance_of "$SLUG")" ]; then
+    # archive refuses a world without a route (archive-address-missing), so between 4 and 5 the way out is on, then back
+    done_ 5 || say "it is listed and has no route yet: do step 5 first, archive refuses it until then"
     say "it is listed: take it away with"; echo "  node $OPS/archive-world.mjs archive $SLUG"; echo "  (then the line that prints, and to have it back: node $OPS/archive-world.mjs restore $SLUG)"
     return 0
   fi

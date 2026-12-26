@@ -84,10 +84,11 @@ if [ "${BB1_PART:-}" = after4 ]; then
   away() { $A archive bombay-beach > /tmp/out 2>&1; local n; n=$(grep -oE -- '--souls [0-9]+' /tmp/out | tail -1 | cut -d' ' -f2); expect ok "$1: archive --souls ${n:-?}" $A archive bombay-beach --confirm bombay-beach --souls "${n:-0}"; }
   say "STEP 4 DONE, STEP 5 NOT: taken away"
   for k in 1 2 3 4; do expect ok "step $k" bring $k; done; W=$(sudo cat $D/bring-in/bombay-beach/name); how "after step 4"
-  expect ok "back says how" bring back; away "after step 4"; how "archived after step 4"
-  say "AND ON FROM THERE"
-  expect ok "restore" $A restore bombay-beach; how "restored after step 4"
-  expect ok "step 5" bring 5; expect ok "step 6" bring 6; how "after step 6"
+  expect ok "back says how" bring back; grep -q "do step 5 first" /tmp/out && yes "back says that step 5 comes first" || nay "back does not say that step 5 comes first"
+  refuses "archive-address-missing" "archive while it has no route" $A archive bombay-beach; how "still there after the refusal"
+  say "STEP 5, THEN TAKEN AWAY, AND ON FROM THERE"
+  expect ok "step 5" bring 5; how "after step 5"; away "after step 5"; how "archived after step 5"
+  expect ok "restore" $A restore bombay-beach; how "restored after step 5"; expect ok "step 6" bring 6
   away "after step 6"; how "archived after step 6"; expect ok "restore" $A restore bombay-beach; how "restored after step 6"
   kill $launcher 2> /dev/null; say "$([ $bad = 0 ] && echo "ALL AS IT SHOULD BE" || echo "$bad THINGS ARE NOT AS THEY SHOULD BE")"; exit $((bad > 0))
 fi
