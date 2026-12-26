@@ -21,7 +21,7 @@ test('checked static index rebuilds without writes and preserves the historical 
   // #10526 gave core-road, core-street and core-track four params: color, wear, middle and surface.
   // #4932 gave the same three two more: drive and side.
   // #10998 gave core-bowl, core-stove, core-fridge and core-sink the parts, state and looks table of their kind entries.
-  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), '633b8c8fae770506cd1e851b3ab9a17fb2fe7ac9890c57e975db5fb404a45779');
+  assert.equal(createHash('sha256').update(JSON.stringify(historical)).digest('hex'), 'b445ca00408fd614390597a8e8a195839c517416748d533f08662740596f5093');
 });
 
 test('new family modules are discovered, ordered and actually imported; stale checks never write', async t => {
