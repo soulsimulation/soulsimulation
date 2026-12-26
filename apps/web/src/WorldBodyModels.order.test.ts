@@ -18,9 +18,9 @@ function crowd(n: number) {
   return { records, entities: entities as Sync[1], who };
 }
 function kit(t: import('node:test').TestContext, who: Map<string, string>) {
-  const loader = {} as GLTFLoader, started: string[] = [], done = new Map<string, () => void>();
-  t.mock.method(humanoidKit(loader), 'template', (look: unknown) => new Promise((r) => { const id = who.get(JSON.stringify(look))!; started.push(id); done.set(id, () => r({ name: id, gltf: { scene: new THREE.Group() } })); }));
-  return { loader, started, done };
+  const loader = {} as GLTFLoader, started: string[] = [], done = new Map<string, () => void>(), fail = new Map<string, () => void>();
+  t.mock.method(humanoidKit(loader), 'template', (look: unknown) => new Promise((r, no) => { const id = who.get(JSON.stringify(look))!; started.push(id); fail.set(id, () => no(new Error('no'))); done.set(id, () => r({ name: id, gltf: { scene: new THREE.Group() } })); }));
+  return { loader, started, done, fail };
 }
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>((r) => setImmediate(r)); };
 
@@ -58,5 +58,31 @@ test('held on a phone: one look all the same, of whom the page shows, else the n
   await frame(); assert.deepEqual(k.started, [], 'nothing before its time');
   m.first = true; await frame(); await frame(); assert.deepEqual(k.started, ['s0'], 'the nearest, alone');
   m.viewer = viewer('s9'); await frame(); assert.deepEqual(k.started, ['s0', 's9'], 'whom the page shows does not wait for it');
-  for (const f of k.done.values()) f(); await settle(); m.held = false; await frame(); await frame(); assert.deepEqual(k.started.slice(2), ['s1', 's2'], 'then two at a time');
+  for (const f of k.done.values()) f(); await settle(); await frame(); await frame(); assert.deepEqual(k.started, ['s0', 's9'], 'both are done, the card is still up: nobody further');
+  m.viewer = viewer('s7'); await frame(); assert.equal(k.started.length, 2, 'nor a third whom the page shows'); m.viewer = viewer(null);
+  m.held = false; await frame(); await frame(); assert.deepEqual(k.started.slice(2), ['s1', 's2'], 'then two at a time');
+});
+test('held on a phone, nobody shown: the one look is done and nobody further begins', async (t) => {
+  const c = crowd(6), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => assert.fail('no look failed'));
+  m.held = m.first = true; m.atOnce = 2; m.viewer = viewer(null); const frame = async () => { m.sync(c.records, c.entities); await settle(); };
+  await frame(); k.done.get('s0')!(); await settle(); for (let i = 0; i < 5; i++) await frame(); assert.deepEqual(k.started, ['s0']);
+});
+test('a page opened on a chosen Soul: that one alone from the first frame on', async (t) => {
+  const c = crowd(40), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => assert.fail('no look failed'));
+  m.viewer = viewer('s39'); m.shown = ['s39', 's38']; const frame = async () => { m.sync(c.records, c.entities); await settle(); };
+  await frame(); await frame(); assert.deepEqual(k.started, ['s39']);
+  k.done.get('s39')!(); await settle(); await frame(); assert.deepEqual(k.started.slice(1, 4), ['s38', 's0', 's1'], 'then the other one shown, with the nearest'); assert.equal(k.started.length, 1 + LOOKS_AT_ONCE);
+});
+test('five wanted, two at a time: the first alone, the other four before anybody near', async (t) => {
+  const c = crowd(40), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => assert.fail('no look failed')), five = ['s30', 's34', 's31', 's33', 's32'];
+  m.atOnce = 2; m.viewer = viewer('s30'); m.shown = five; const frame = async () => { m.sync(c.records, c.entities); await settle(); };
+  await frame(); await frame(); assert.deepEqual(k.started, ['s30']);
+  for (let i = 0; i < 6; i++) { k.done.get(k.started[i])!(); await settle(); await frame(); await frame(); assert.ok(k.started.length <= i + 3, 'two at a time'); }
+  assert.deepEqual(k.started.slice(0, 7), [...five, 's0', 's1']);
+});
+test('the first one wanted has a body that fails: the next one takes its place', async (t) => {
+  const c = crowd(40), k = kit(t, c.who), m = new WorldBodyModels(k.loader, () => {});
+  m.atOnce = 2; m.viewer = viewer('s30'); m.shown = ['s30', 's34', 's31']; const frame = async () => { m.sync(c.records, c.entities); await settle(); };
+  await frame(); k.fail.get('s30')!(); await settle(); await frame(); await frame(); assert.deepEqual(k.started, ['s30', 's34'], 'alone, as the first was');
+  k.done.get('s34')!(); await settle(); await frame(); assert.deepEqual(k.started.slice(2), ['s31', 's0']);
 });
