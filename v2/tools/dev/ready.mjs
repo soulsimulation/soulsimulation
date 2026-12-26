@@ -116,7 +116,7 @@ export async function kitFor({ checkout, trees, host = hostPlatform(), from = KI
     : `no published programs were built from these sources (the newest, kit ${near.version}, are of other ones); to start without a build, clone the newest release: git clone --depth 1 --branch v<its number> ${from}` };
   if (none) return { why: `kit ${kit.version} is built from these sources and has programs for ${none}` };
   const kept = list.files.filter((f) => f.name.startsWith('lib/') || f.name.startsWith(`bin/${host}/`));
-  return { ...kit, files, bytes: files.reduce((n, f) => n + f.bytes, 0), unpacked: kept.reduce((n, f) => n + f.bytes, 0) };
+  return { ...kit, files, bytes: files.reduce((n, f) => n + f.bytes, 0), unpacked: files.length > 1 ? null : kept.reduce((n, f) => n + f.bytes, 0) };   // kit.json does not list what the second file holds
 }
 
 /** Fetches `kit`, checks it and shares its programs as this engine version's build. Throws, in words, when it is not whole. */
@@ -136,7 +136,7 @@ export async function fetchKit(kit, { root, key, host = hostPlatform() }) {
     if (wrong.length) throw new Error(`kit ${kit.version} is not whole: ${wrong.join('; ')}`);
     // The programs are built on one system and may not start on an older one: found out here, not in the world's log.
     const runs = run(join(bin, 'worldd'), ['schemas'], { timeout: 20_000 });
-    if (runs.status !== 0) throw new Error(`the programs of kit ${kit.version} do not start on this machine (${runs.error?.code ?? (runs.stderr.trim().split('\n')[0].replaceAll(`${bin}/`, '') || `exit ${runs.status}`)})`);
+    if (runs.status !== 0) throw new Error(`the programs of kit ${kit.version} do not start on this machine (${runs.error?.code ?? (runs.stderr.trim().split('\n')[0].replaceAll(`${bin}/`, '') || (runs.signal ? `the system ended worldd: ${runs.signal}` : `exit ${runs.status}`))})`);
     publish(root, key, bin, join(dir, 'lib'), { kit: kit.version, fetched: new Date().toISOString() });
   });
 }
@@ -225,7 +225,7 @@ const COST = (again) => (again ? '2 to 8 minutes' : '4 to 14 minutes and about 3
 /** The plan in lines. */
 export function words({ host, engine, caddy, client, npm, stops }, pinned = CADDY) {
   const fetches = [
-    engine.kit && `the engine's programs, kit ${engine.kit.version}, built from these same sources: ${MB(engine.kit.bytes)}, ${MB(engine.kit.unpacked)} unpacked`,
+    engine.kit && `the engine's programs, kit ${engine.kit.version}, built from these same sources: ${MB(engine.kit.bytes)}${engine.kit.unpacked ? `, ${MB(engine.kit.unpacked)} unpacked` : ''}`,
     caddy.fetch && `caddy ${pinned.version}: ${MB(caddy.fetch.bytes)} (${caddy.why})`,
     client && `the Soul client ${client.version}: ${MB(client.bytes)}`,
     npm && 'the npm packages of v2/web: about 126 MB unpacked',
