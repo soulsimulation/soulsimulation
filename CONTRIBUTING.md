@@ -61,7 +61,8 @@ yours in a world of your own first. Handed in and accepted, it is part of the of
 
 Send a pull request that adds one folder, `v2/addons/<name>/`, and changes nothing else: `rule.rs`; the module that
 `v2/addons/build.sh <name>` makes of it; and `days.json`, its own test, some days and the weather you expect of them.
-`worldd addon --check v2/addons/<name>` says at home what the first step will say. Four steps follow:
+`worldd addon --check v2/addons/<name>` says at home what the first step will say. No recording is needed: a weather rule
+only chooses among kinds of weather the page already draws. Four steps follow:
 
 1. **A program looks.** Only its own folder changed. The module, built again from `rule.rs`, is the same byte for byte. A
    world takes it: it imports nothing, so it has no file, network, clock or chance; it uses no floating-point numbers;
