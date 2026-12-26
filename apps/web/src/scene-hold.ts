@@ -40,9 +40,11 @@ export type HoldFrame = {
 };
 const ease = (k: number) => k * k * (3 - 2 * k), turn = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const polar = (p: readonly number[], c: readonly number[]) => ({ a: Math.atan2(p[2]! - c[2]!, p[0]! - c[0]!), r: Math.hypot(p[0]! - c[0]!, p[2]! - c[2]!), y: p[1]! - c[1]! });
+/** How far round `c` it is from `a` to `b` (radians): the shorter way; `was`: on from there, also past half a turn. */
+const roundOf = (a: readonly number[], b: readonly number[], c: readonly number[], was = 0) => was + turn(polar(b, c).a - polar(a, c).a - was);
 /** The place a share `k` of the way round `c` from `a` to `b`. */
-const between = (a: readonly number[], b: readonly number[], c: readonly number[], k: number): V3 => {
-  const p = polar(a, c), q = polar(b, c), w = p.a + turn(q.a - p.a) * k, r = p.r + (q.r - p.r) * k;
+const between = (a: readonly number[], b: readonly number[], c: readonly number[], k: number, by = roundOf(a, b, c)): V3 => {
+  const p = polar(a, c), q = polar(b, c), w = p.a + by * k, r = p.r + (q.r - p.r) * k;
   return [c[0]! + Math.cos(w) * r, c[1]! + p.y + (q.y - p.y) * k, c[2]! + Math.sin(w) * r];
 };
 const mix = (a: readonly number[], b: readonly number[], k: number) => [0, 1, 2].map((i) => a[i]! + (b[i]! - a[i]!) * k) as V3;
@@ -52,6 +54,8 @@ export class SceneHold {
   private mode: 'with' | 'hold' | 'move' = 'with'; private since: number | null = null; private view: HeldView | null = null;
   private at: V3 = [0, 0, 0]; private far = 1; private asked = -Infinity; private lostAt: number | null = null; private awayAt: number | null = null; private turnedAt = -Infinity; private gone = false;
   private from: HeldView | null = null; private began = 0; private lasts = 0;
+  /** How far round them the move goes: who walks through between its two ends does not turn it about. */
+  private round = 0;
   /** The view this shot began with; how fast the camera goes, m/s (it is slowed, never stopped dead). */
   private first: HeldView | null = null; private speed: { eye: V3; look: V3 } = { eye: [0, 0, 0], look: [0, 0, 0] };
   /** The camera stands (it is not moving over to Broadcast's view). */
@@ -72,14 +76,17 @@ export class SceneHold {
       if (passes && !this.gone) { if (f.change) this.since = f.now; if (f.change || f.walks || f.fast) this.first = f.view; this.went(f.view, f.dt); this.view = f.view; return { view: f.view, own: false, cut: f.change === 'cut' }; }
       this.stand(f);
     } else if (this.mode === 'move') {
-      if (f.change === 'cut' || dark && !this.gone && this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) this.stand(f);
+      // (they walk through a place at either end: there is no way round them from there)
+      const near = Math.min(polar(this.from!.position, f.at).r, polar(f.view.position, f.at).r) < 1;
+      if (near || f.change === 'cut' || dark && !this.gone && this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) this.stand(f);
       else {
         // (what the way was clear of may have come since: a door, somebody)
         if (f.sees(this.view)) this.lostAt = null; else this.lostAt ??= f.now;
         if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) return this.take(f, true);
         const k = (f.now - this.began) / this.lasts, e = ease(Math.min(1, k)), a = this.from = this.slow(this.from!, f.dt);
         if (k >= 1) return this.take(f, false);
-        this.view = { position: between(a.position, f.view.position, f.at, e), target: mix(a.target, f.view.target, e), fov: a.fov + (f.view.fov - a.fov) * e };
+        this.round = roundOf(a.position, f.view.position, f.at, this.round);
+        this.view = { position: between(a.position, f.view.position, f.at, e, this.round), target: mix(a.target, f.view.target, e), fov: a.fov + (f.view.fov - a.fov) * e };
         return { view: this.view, own: true, cut: false };
       }
     }
@@ -100,7 +107,7 @@ export class SceneHold {
       if (free === null) return { view: v, own: true, cut: false };
       this.asked = f.now;
       if (free) {
-        this.mode = 'move'; this.from = v; this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null; if (back) this.turnedAt = f.now;
+        this.mode = 'move'; this.from = v; this.round = turn(q.a - p.a); this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null; if (back) this.turnedAt = f.now;
       } else if (round >= HOLD.side || age >= HOLD.long) { if (back) this.turnedAt = f.now; return this.take(f, true); }
     }
     return { view: v, own: true, cut: false };
