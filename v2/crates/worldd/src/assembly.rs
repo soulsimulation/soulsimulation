@@ -530,7 +530,7 @@ fn within_reach(above: i64, reach: i64) -> R<()> {
 
 /// #9142: how far over its crew's feet a part may be seated, µm: as high as the crew reaches (`crew`), or as the
 /// highest of those apart from it who hold the part there (`above`, each its own). Nobody above holds it: the crew's.
-fn reach_of(crew: i64, above: &[(Id, i64)]) -> i64 {
+pub(crate) fn reach_of(crew: i64, above: &[(Id, i64)]) -> i64 {
     above.iter().map(|a| a.1).fold(crew, i64::max)
 }
 
@@ -7303,6 +7303,10 @@ impl Assembly {
                 pre: f.before.iter().map(|(p, t)| (*p, now + t)).collect(),
                 via: Some((f.via, slid)),
                 fed: f.lets.iter().map(|(b, t)| (*b, slid + t)).collect(),
+                // #9142: those above who hand it down have it in its place and until its crew does.
+                taken: (f.takes.iter())
+                    .map(|(b, grip, t, until)| (*b, *grip, slid + t, until.map(|u| slid + u)))
+                    .collect(),
                 asides,
                 walks: f.walks.clone(),
                 ..Setting::out(&w, (hands, now), due, holding)

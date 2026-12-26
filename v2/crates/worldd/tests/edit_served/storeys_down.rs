@@ -6,6 +6,8 @@
 //!
 //! The row of two bays and two storeys whole, its lower storey alone (nothing of it goes past a floor), and a long
 //! chest on a post over a stage, which is no rack: two on the ground do not reach it, and one on the stage does.
+use super::hand_up::bears;
+use super::held_unstuck::carried_pose;
 use super::member_bay::{field, place, slot_kind};
 use super::member_storeys::{LOWER, lies};
 use super::member_wait::edit_more;
@@ -13,7 +15,9 @@ use super::*;
 use replica::effects::{Change, Part, read_id};
 use replica::rules::json::Value as J;
 use replica::world_model::{plain, show};
+use sim::activity::carry::grips::RETURN;
 use sim::activity::carry::{F_ORIGIN, origin_taken};
+use sim::ground::scene::xform_to;
 use worldd::assembly::in_slot;
 use worldd::engine::holds_on;
 
@@ -358,7 +362,86 @@ impl Down {
             began.elapsed(),
             super::teardown::says_in(t, self.apart),
         );
+        let handed = self.handed_down();
+        println!("HANDED {handed} of {n} from a floor above");
         assert!(stopped.is_none(), "{} of {n} out: {why}", away.len());
+    }
+
+    /// Read from the log, at every tick that a part comes out of its place in its crew's hands: where one of them stands
+    /// on a floor above the ground, at least two hold it, or one while it bears on what is under it, each within reach
+    /// of its hold from where it stands then. Returns how many parts were handed down so.
+    fn handed_down(&self) -> usize {
+        // How far from its feet anybody holds a part, on the plan, µm.
+        const FAR: i64 = 700_000;
+        let entries = J::Obj(seeded_entries(&self.w));
+        let mut feet: BTreeMap<Id, Vec3> = BTreeMap::new();
+        // By place: ticks, the fewest who hold it, the farthest hold.
+        let mut seen: BTreeMap<u64, (usize, usize, i64)> = BTreeMap::new();
+        let mut bad = Vec::new();
+        served_copy_by(&self.w, &mut |copy, p| {
+            let t = copy.tree();
+            let Some(ground) = t.handle(self.w.ground) else {
+                return;
+            };
+            for (k, (id, label)) in &self.parts {
+                let Some(n) = t.handle(*id).and_then(|h| t.node(h)) else {
+                    continue;
+                };
+                let crew = n.parent().filter(|p| *p != self.site);
+                let holds = crew.and_then(|c| holds_on(t, c));
+                let Some(on) = holds.filter(|h| h.load == *id && h.phase == RETURN) else {
+                    continue;
+                };
+                let Ok(pose) = carried_pose(t, *id, self.w.ground) else {
+                    continue;
+                };
+                let high = |b: &Id| feet.get(b).is_some_and(|f| f.y > 500_000);
+                if !on.holds.iter().any(|h| high(&h.body)) && !seen.contains_key(k) {
+                    continue;
+                }
+                let (ticks, least, far) = seen.entry(*k).or_insert((0, usize::MAX, 0));
+                *ticks += 1;
+                *least = on.holds.len().min(*least);
+                let bounds = entries
+                    .get(plain(n.kind().as_str()))
+                    .and_then(|e| e.get("geometry")?.get("bounds_mm")?.arr())
+                    .expect("its bounds");
+                let half = |k: usize| bounds[k].to_json().parse::<i64>().unwrap() * 500;
+                if on.holds.is_empty()
+                    || on.holds.len() < 2
+                        && !bears(t, self.w.ground, &pose, [half(0), half(2)])
+                {
+                    bad.push(format!("{label}: {} hold it in the air", on.holds.len()));
+                }
+                for h in &on.holds {
+                    let (at, f) = (pose.point(h.middle()).unwrap(), feet[&h.body]);
+                    let off = ((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt();
+                    *far = off.max(*far);
+                    if off > FAR {
+                        bad.push(format!("{label}: held from {off} µm away"));
+                    }
+                }
+            }
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(h) = t.handle(pose.frame.node)
+                        && let Ok(x) = xform_to(t, h, ground)
+                    {
+                        feet.insert(b, x.point(pose.position).unwrap());
+                    }
+                }
+            }
+        });
+        for (k, (ticks, least, far)) in &seen {
+            println!(
+                "HANDED DOWN {}: {ticks} ticks, at least {least} hold it, from {} mm at most",
+                self.parts[k].1,
+                far / 1000
+            );
+        }
+        bad.dedup();
+        assert!(bad.is_empty(), "{} times: {:#?}", bad.len(), &bad[..bad.len().min(20)]);
+        seen.len()
     }
 
     /// Where everybody stands: the floor's thing, and mm from the site.

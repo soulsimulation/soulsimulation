@@ -41,10 +41,11 @@ pub(super) type Frame = (Size, i64);
 /// The most who go up to take one part over.
 pub(super) const MOST_ABOVE: usize = 4;
 
-/// A part and the place it goes into.
+/// A part and the place it goes into, or is in and comes out of.
 pub(super) struct Goes<'a> {
     plan: Id,
     ground: Id,
+    part: Id,
     kind: String,
     load: &'a Load,
     /// Its node there, on the plan's ground.
@@ -87,6 +88,17 @@ impl Planned {
         }
     }
 
+    /// The part a crew is to hand down out of its place on `ground`, and who goes where for it.
+    pub(super) fn out(
+        job: (Id, u64),
+        (tree, ground): (&Tree, Id),
+        who: Vec<Id>,
+        places: &Stations,
+    ) -> Option<Self> {
+        let lies = lies(tree, job.0, ground)?;
+        Some(Planned::new(job, lies, who, places.clone()))
+    }
+
     pub(super) fn slot(&self) -> u64 {
         self.job.1
     }
@@ -110,14 +122,29 @@ impl Planned {
         self.who.len()
     }
 
-    /// The places, for the same work by the same members while the part lies where it lay.
-    pub(super) fn places(&self, job: (Id, u64), tree: &Tree, who: &[Id]) -> Option<Stations> {
-        let lies = tree.node(tree.handle(job.0)?)?.place()?;
+    /// The places, for the same work by the same members while the part is where it was, on `ground`.
+    pub(super) fn places(
+        &self,
+        job: (Id, u64),
+        (tree, ground): (&Tree, Id),
+        who: &[Id],
+    ) -> Option<Stations> {
         let same = self.is(job)
             && who.starts_with(&self.who)
-            && self.lies == (lies.position, lies.orientation);
+            && Some(self.lies) == lies(tree, job.0, ground);
         same.then(|| self.places.clone())
     }
+}
+
+/// Where `part` is on `ground`: as it lies there, or in the place it is seated in.
+fn lies(tree: &Tree, part: Id, ground: Id) -> Option<(Vec3, Quat)> {
+    let h = tree.handle(part)?;
+    let n = tree.node(h)?;
+    if n.slot().is_none() {
+        return n.place().map(|p| (p.position, p.orientation));
+    }
+    let x = xform_to(tree, h, tree.handle(ground)?).ok()?;
+    Some((x.pos, x.rot))
 }
 
 /// A floor of a part that stands in the plan: its node, the way from its frame to the ground's, and its surfaces there.
@@ -586,8 +613,12 @@ struct Plan {
     asked: Asked,
     floors: Vec<u64>,
     made: Micros,
-    stands: Option<Stations>,
+    stands: Option<Over>,
 }
+
+/// Where a part is handed over: how far beside its place those below raise it or get it back, and where those above
+/// stand.
+type Over = (Vec3, Stations);
 
 /// Once something else has moved on its ground, a plan is made anew this long after it was made: what is moved elsewhere
 /// voids none, and what is in the way of the part is seen as it is raised.
@@ -717,8 +748,8 @@ impl Plans {
         at: Place,
         asked: Asked,
         (floors, now): (Vec<u64>, Micros),
-        make: impl FnOnce() -> Option<Stations>,
-    ) -> Option<Stations> {
+        make: impl FnOnce() -> Option<Over>,
+    ) -> Option<Over> {
         let Ok(mut kept) = self.0.lock() else {
             return make();
         };
@@ -834,7 +865,34 @@ impl Engine {
         if lies_above(tree, part, (plan, ground)) {
             return None;
         }
-        let turned = tree.node(tree.handle(part)?)?.place()?.orientation;
+        self.handed_over(tree, b, (plan, slot), part, (carry, who))
+    }
+
+    /// Part `part`, seated in place `slot` of `plan`, as it comes out of it, when it is handed down from there: the way
+    /// it was handed up, run backwards. None where the first `carry` of `who` reach it from the ground, or no other floor
+    /// of the build is there to stand on.
+    pub(super) fn handed_down<'a>(
+        &'a self,
+        tree: &Tree,
+        b: &Bodies,
+        (plan, slot): (Id, u64),
+        part: Id,
+        (carry, who): (usize, &[Id]),
+    ) -> Option<Goes<'a>> {
+        tree.node(tree.handle(part)?)?.slot()?;
+        self.handed_over(tree, b, (plan, slot), part, (carry, who))
+    }
+
+    fn handed_over<'a>(
+        &'a self,
+        tree: &Tree,
+        b: &Bodies,
+        (plan, slot): (Id, u64),
+        part: Id,
+        (carry, who): (usize, &[Id]),
+    ) -> Option<Goes<'a>> {
+        let ground = tree.node(tree.handle(plan)?)?.parent()?;
+        let turned = lies(tree, part, ground)?.1;
         let mut goes = self.goes_in(tree, (plan, slot), (part, turned))?;
         let (hands, above) = who.split_at_checked(carry)?;
         goes.decks = self.decks(tree, b, &goes, (hands, above));
@@ -854,7 +912,7 @@ impl Engine {
         let stands = parent.place()?;
         let world = xform_to(tree, ph, tree.handle(ground)?).ok()?;
         let kind = node.kind().as_str().to_owned();
-        let lies = node.place()?;
+        let lies = lies(tree, part, ground)?;
         let turn = self.asm.as_ref()?.seating_turn(
             &kind,
             parent.kind().as_str(),
@@ -866,11 +924,12 @@ impl Engine {
         let mut goes = Goes {
             plan,
             ground,
+            part,
             load: self.loads.get(plain(&kind))?,
             kind,
             at: (at, world.rot.then(turn.ok()?).ok()?),
             level: stands.position.y,
-            lies: (lies.position, lies.orientation),
+            lies,
             decks: Vec::new(),
             high: i64::MIN,
         };
@@ -923,7 +982,9 @@ impl Engine {
         };
         let mut out = Vec::new();
         for part in tree.children(ph).unwrap_or(&[]) {
-            let Some(thing) = tree.node(*part).filter(|n| n.slot().is_some()) else {
+            // A part that comes out of its place is no floor to stand on for that.
+            let thing = tree.node(*part);
+            let Some(thing) = thing.filter(|n| n.slot().is_some() && n.id() != goes.part) else {
                 continue;
             };
             let mut tops = floors_held(tree, thing.id(), goes.ground);
@@ -978,7 +1039,7 @@ impl Engine {
             &self.loads,
             goes.ground,
             goes.plan,
-            goes.plan,
+            goes.part,
             goes.level,
         )?;
         let beside = |d: Vec3, y: i64| (Vec3::new(node.0.x + d.x, y, node.0.z + d.z), node.1);
@@ -1110,6 +1171,49 @@ impl Engine {
         (who, members): (&[Id], &[Member]),
         now: Micros,
     ) -> Result<Stations, Option<Id>> {
+        self.hand_over((tree, b), (plan, slot), goes, (crew, ends), (who, members), now)
+            .map(|(_, above)| above)
+    }
+
+    /// Where the crew and those above stand to hand a part down out of its place, the crew first: the places it was, or
+    /// would have been, handed up from ([`Engine::hand_up`]). The part is in the hands of those above from its place to
+    /// where it is over those of the crew.
+    pub(super) fn hand_down(
+        &self,
+        (tree, b): (&Tree, &Bodies),
+        (plan, slot): (Id, u64),
+        goes: &Goes,
+        (crew, ends): (usize, [i64; 2]),
+        (who, members): (&[Id], &[Member]),
+        now: Micros,
+    ) -> Result<Stations, Option<Id>> {
+        let (beside, above) =
+            self.hand_over((tree, b), (plan, slot), goes, (crew, ends), (who, members), now)?;
+        let below = || -> Option<Stations> {
+            let axis = goes.load.lies_along(goes.at.1).ok()??;
+            let middle = goes.at.0.plus(goes.at.1.rotate(goes.load.middle).ok()?);
+            let middle = middle.ok()?.plus(beside).ok()?;
+            let at = |along: i64| {
+                let [x, z] = Load::stand_at([middle.x, middle.z], axis, [along, 0]);
+                let look = yaw_toward([middle.x - x, middle.z - z]).ok()?;
+                Some((goes.ground, Vec3::new(x, goes.level, z), look))
+            };
+            ends.into_iter().map(at).collect()
+        };
+        let mut places = below().ok_or(None::<Id>)?;
+        places.extend(above);
+        Ok(places)
+    }
+
+    fn hand_over(
+        &self,
+        (tree, b): (&Tree, &Bodies),
+        (plan, slot): (Id, u64),
+        goes: &Goes,
+        (crew, ends): (usize, [i64; 2]),
+        (who, members): (&[Id], &[Member]),
+        now: Micros,
+    ) -> Result<Over, Option<Id>> {
         let c = &b.runner.controller;
         let parts = (tree.handle(plan)).and_then(|h| tree.children(h));
         let parts = parts.unwrap_or(&[]).iter();
@@ -1146,8 +1250,9 @@ impl Engine {
                 make,
             )
         };
-        let Some(places) = plan(&near, false) else {
+        let Some((beside, places)) = plan(&near, false) else {
             let places = (!others.is_empty()).then(|| plan(&[], true)).flatten();
+            let places = places.map(|p| p.1);
             let there = |(floor, p, _): &(Id, Vec3, Quat)| {
                 let to = xform_to(tree, tree.handle(*floor)?, tree.handle(goes.ground)?).ok()?;
                 to.point(*p).ok()
@@ -1160,12 +1265,11 @@ impl Engine {
             return Err(in_way.min().map(|(_, who)| who));
         };
         let above = who.get(crew..).unwrap_or(&[]);
-        Ok(self
-            .in_turn_above(tree, b, goes, above, &places)
-            .unwrap_or(places))
+        let turns = self.in_turn_above(tree, b, goes, above, &places);
+        Ok((beside, turns.unwrap_or(places)))
     }
 
-    /// [`Engine::hand_up`] thought out: with `near`, where others stand.
+    /// [`Engine::hand_over`] thought out: with `near`, where others stand.
     fn taken_over(
         &self,
         (tree, b): (&Tree, &Bodies),
@@ -1173,7 +1277,7 @@ impl Engine {
         (crew, ends): (usize, [i64; 2]),
         who: &[Id],
         near: &[Vec3],
-    ) -> Option<Stations> {
+    ) -> Option<Over> {
         let axis = goes.load.lies_along(goes.at.1).ok()??;
         let under = ends.map(|along| {
             let [x, z] = Load::stand_at([0, 0], axis, [along, 0]);
@@ -1194,11 +1298,10 @@ impl Engine {
             let mut grips = grips.iter().map(there);
             grips.any(|g| open.any_about(g, far))
         };
-        let (_, got) = self.ways_in((tree, b), goes, (hands, under), reached, |way| {
+        self.ways_in((tree, b), goes, (hands, under), reached, |way| {
             let mut all = stands.iter();
             all.find_map(|s| s.over(way, (&grips, &theirs), crew, above))
-        })?;
-        Some(got)
+        })
     }
 
     /// `places` for those of `above` who go there, each its own ([`one_behind_another`]). None, and they stay as they are,
