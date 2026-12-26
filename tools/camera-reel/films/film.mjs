@@ -128,14 +128,14 @@ function coreModels() {
 }
 
 /** What the file holds, and of its pictures: how many are a moment of their own, and how far the world goes on from one to
- *  the next (`step_ms`; at 30 a second it is 33.3 all through when the film is even). `track`: `[tick, camera...]` of each. */
-export function pictures(file, track) {
+ *  the next (`step_ms`, least and most; at 30 a second 33.3 when it is even), and how often a quarter more or less (`uneven`). `track`: `[tick, camera...]` of each. */
+export function pictures(file, track, fps) {
   const p = JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate,nb_read_frames', '-of', 'json', file], { encoding: 'utf8', timeout: 120_000 }).stdout || '{}').streams?.[0] ?? {};
-  return { file: Number(p.nb_read_frames), rate: p.avg_frame_rate, ...momentsOf(track.map((t) => t[0])), black: blackFrames(file).black };
+  return { file: Number(p.nb_read_frames), rate: p.avg_frame_rate, ...momentsOf(track.map((t) => t[0]), fps), black: blackFrames(file).black };
 }
-export function momentsOf(ticks) {
+export function momentsOf(ticks, fps = 30) {
   const world = ticks.filter((t) => t !== null), steps = world.slice(1).map((t, i) => (t - world[i]) * TICK_US / 1000);
-  return { moments: new Set(world).size, playhead: createHash('sha256').update(JSON.stringify(world)).digest('hex').slice(0, 16), world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, step_ms: steps.length ? [Math.min(...steps), Math.max(...steps)].map((v) => +v.toFixed(1)) : null };
+  return { moments: new Set(world).size, playhead: createHash('sha256').update(JSON.stringify(world)).digest('hex').slice(0, 16), world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, step_ms: steps.length ? [Math.min(...steps), Math.max(...steps)].map((v) => +v.toFixed(1)) : null, uneven: steps.filter((v) => !(v > .75 * 1000 / fps && v < 1.25 * 1000 / fps)).length };
 }
 
 /** Films, or fails within the deadline with nothing left where the film should be. */
@@ -284,7 +284,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       run.parts_late += before.run.parts_late; errors.unshift(...before.run.errors); run.missing = [...new Set([...before.run.missing, ...run.missing])];
       run.takes = [...(before.run.takes ?? []), { goes_on_at_s: +(begin / fps).toFixed(2), checked_pictures: before.track.length - begin }];
     }
-    run.pictures = pictures(out, track);
+    run.pictures = pictures(out, track, fps);
     writeFileSync(`${out}.list.json`, JSON.stringify(shots, null, 1));
     writeFileSync(`${out}.track.json`, JSON.stringify(track));
     writeFileSync(`${out}.run.json`, JSON.stringify(run, null, 1));

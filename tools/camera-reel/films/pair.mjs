@@ -27,8 +27,8 @@ import { brief } from './reader.mjs';
 const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, playhead: (r) => r.pictures?.playhead, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
 /** So many of a film's pictures must be moments of their own (the first films made: 99.5 % and more). */
 const MOMENTS = 0.98;
-/** How much of the world's time may lie between two pictures of a film at 30 a second, ms: outside it, jerks are seen. */
-const EVEN = [25, 42];
+/** So many of its steps from picture to picture may be uneven: seen as jerks, not as the camera (the first ones made: none, or one in 2,700). */
+const UNEVEN = 0.002;
 
 /** What is wrong with a take by its settings (`<film>.run.json`), `[]` when it is whole. */
 export function flaws(run) {
@@ -41,7 +41,7 @@ export function flaws(run) {
   if (run.missing?.length !== 0) out.push(`files were missing: ${run.missing?.slice(0, 3).join(', ') ?? 'unknown'}`);
   if (p.file !== want) out.push(`${p.file} pictures for ${want}`);
   if (!(p.moments >= MOMENTS * want)) out.push(`only ${p.moments} of ${want} pictures are a moment of their own`);
-  if (!(p.step_ms?.[0] >= EVEN[0] * 30 / run.fps && p.step_ms[1] <= EVEN[1] * 30 / run.fps)) out.push(`the world goes on unevenly, ${p.step_ms?.join(' to ') ?? 'unknown'} ms from picture to picture`);
+  if (!(p.uneven <= UNEVEN * want)) out.push(`the world goes on unevenly ${p.uneven ?? 'an unknown number of'} times (${p.step_ms?.join(' to ') ?? '?'} ms from picture to picture)`);
   if (p.black !== 0) out.push(`${p.black ?? 'unknown'} pictures are black`);
   return out;
 }

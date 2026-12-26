@@ -13,13 +13,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 
-/** How long after its half second a part can be read: a tick of the world and the writing of it. */
-export const PART_LAG_MS = 100;
+/** How long after its half second each part is given out. The world writes them after about 100 ms, but one in fourteen
+ *  tells of something up to 150 ms after its half second and is as much later, and the page's playhead then stands for a
+ *  picture. With one time for all, it goes on evenly. A part that tells of something later still comes 100 ms after that. */
+export const PART_LAG_MS = 250;
+const WRITTEN_MS = 100;
 const PERIOD_US = 500_000;
 /** A still world says so all the time (view_out PUBLIC_QUIET_EVERY_US), and which of those words a page reads hangs on when it
  *  was loaded. Here it is given every half second, as parts are, so each film has it at the same moments and its playhead
- *  never waits for it; and once more where the still stretch ends. And how long the world waits for its last records first. */
-const QUIET_EVERY_US = 500_000, SETTLE_US = 100_000;
+ *  never waits for it; and once more where the still stretch ends. It comes as long after its time as a part does. */
+const QUIET_EVERY_US = 500_000, SETTLE_US = PART_LAG_MS * 1000;
 const hex = (b) => Buffer.from(b).toString('hex'), num = (v) => Number(v);
 
 /** Canonical CBOR of `{<small number>: whole number | bytes}`, all a pointer holds. */
@@ -79,11 +82,13 @@ export function generationFor(gens, fromUs, toUs) {
   throw Error(`no generation of the recorded stream holds the ${s(toUs)} s asked for (with the lead): ${gens.map((x) => `one from ${s(x.parts[0].from)} to ${s(x.parts.at(-1).to)} s`).join(', ')}, counted from its start. Record with SOULS_STREAM_GENERATION_PARTS=0`);
 }
 
+/** When a part is given out, ms. */
+export const givenOut = (p) => Math.max((Math.floor(p.from / PERIOD_US) + 1) * PERIOD_US / 1000 + PART_LAG_MS, p.to / 1000 + WRITTEN_MS);
 /** One generation as the viewers' origin has it at a wall time (ms; the world's time is the wall's). */
 export class Live {
   constructor(generation) { this.g = generation; }
   /** How many parts are out at `ms`. */
-  out(ms) { let n = 0; while (n < this.g.parts.length && this.g.parts[n].to / 1000 + PART_LAG_MS <= ms) n++; return n; }
+  out(ms) { let n = 0; while (n < this.g.parts.length && givenOut(this.g.parts[n]) <= ms) n++; return n; }
   /** Where the newest part out at `ms` ends, world µs, or null: how far a page knows the world by then. */
   known(ms) { return this.quiet(ms) ?? this.g.parts[this.out(ms) - 1]?.to ?? null; }
   /** Until when the world has said by `ms` that it stood still, world µs, or null: a stretch in which nothing happened wrote

@@ -46,7 +46,7 @@ part by part as each was written, and its clock says it is then. It knows nothin
 
 - Nobody is signed in, so no Soul is the viewer's own, and Broadcast does not lean to one.
 - The weather is clear unless `--query weather=...` says otherwise, and the light is `--hour`'s, not the world's.
-- Every part of the stream comes a tenth of a second after its time, never late and never lost, and a still world's word
+- Every part of the stream comes a quarter of a second after its time (a world gives it out after about a tenth), never late and never lost, and a still world's word
   every half second. A visitor's connection has delays, and Broadcast then learns of things later than here. The picture stays
   a fixed time behind the stream, where a visitor's page falls further back on a poor connection.
 - The page draws exactly 30 times a second, however slow the machine is.

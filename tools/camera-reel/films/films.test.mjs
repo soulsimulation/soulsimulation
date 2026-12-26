@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
-import { cborMap, generationFor, Live, PART_LAG_MS, readStream } from './stream.mjs';
+import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
 import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, workerClock, nothingChosen, unexplained } from './film.mjs';
 import { apart, goesOnAt } from './parts.mjs';
 import { cutPictures, minutesOf } from './sheets.mjs';
@@ -110,7 +110,7 @@ test('only what a recording cannot answer is let pass as missing', () => {
 });
 
 const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
-const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, playhead: 'p1', step_ms: [33.3, 33.3] }, parts_late: 0, errors: [], missing: [] };
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, playhead: 'p1', step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [] };
 const both = (b, more) => unlike({ name: 'x', probe, run }, { name: 'y', probe, run: b === null ? null : { ...run, ...b } }, more).join('; ');
 
 test('a pair differs in build and query only, and the second round has the letters the other way round', () => {
@@ -128,7 +128,7 @@ test('a pair differs in build and query only, and the second round has the lette
 test('a take that is not whole makes no pair, and the reason is said', () => {
   assert.deepEqual(flaws(run), []);
   for (const [b, why] of [[{ parts_late: 2 }, /y: 2 parts of the stream came late/], [{ errors: ['TypeError'] }, /y: the page had errors: TypeError/], [{ missing: ['/m.glb'] }, /y: files were missing: .m.glb/], [{ past: true }, /replay/],
-    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7] } }, /unevenly, 0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
+    [{ pictures: { file: 900, moments: 600, black: 0 } }, /only 600 of 900/], [{ pictures: { file: 880, moments: 880, black: 0 } }, /880 pictures for 900/], [{ pictures: { file: 900, moments: 900, black: 3 } }, /3 pictures are black/], [{ pictures: { ...run.pictures, step_ms: [0, 66.7], uneven: 9 } }, /unevenly 9 times .0 to 66.7 ms/], [{ build: undefined }, /name no build/], [{ schema: 'x' }, /not film.mjs's/]]) assert.match(both(b), why);
   assert.match(both(null), /only one has its settings/);
   const bare = { name: 'x', probe, run: null };
   assert.match(unlike(bare, bare).join(), /only a pair chosen earlier may do without/);
@@ -223,5 +223,12 @@ test('a film in two takes goes on at the last cut, and only where both takes agr
 
 test('how evenly the world goes on from picture to picture is measured', () => {
   assert.deepEqual(momentsOf([0, 2 / 3, 4 / 3, 2]).step_ms, [33.3, 33.3]);
-  assert.deepEqual([momentsOf([0, 1, 1, 3]).step_ms, momentsOf([0, 1, 1, 3]).moments], [[0, 100], 3]);
+  assert.deepEqual([momentsOf([0, 1, 1, 3]).step_ms, momentsOf([0, 1, 1, 3]).moments, momentsOf([0, 1, 1, 3]).uneven], [[0, 100], 3, 3]);
+});
+
+test('every part is given out as long after its half second, unless it tells of something later', () => {
+  const ms = (us) => (T0 + us) / 1000, part = (from, to) => ({ from: T0 + from, to: T0 + to });
+  assert.equal(givenOut(part(0, HALF)), ms(HALF) + PART_LAG_MS);
+  assert.equal(givenOut(part(0, HALF + 150_000)), ms(HALF) + PART_LAG_MS);
+  assert.equal(givenOut(part(0, HALF + 850_000)), ms(HALF + 850_000) + 100, 'never before it could be known');
 });
