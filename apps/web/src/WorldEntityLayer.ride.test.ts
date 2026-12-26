@@ -88,3 +88,12 @@ test('#4932: the wheels of a thing the take drives turn by the way it goes, and 
   for (let f = 0; f < 30; f++) assert.equal(to(-19.8), +(0.2 / 0.33).toFixed(3), 'it stands: no clock turns them');
   assert.equal(to(-20), 0, 'pushed back');
 });
+
+test('#10758: a boat that is rowed is drawn on its water, as deep as its bed may lie', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('boat'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { to: { p: THREE.Vector3 } }>; groundAt: () => number };
+  inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  inner.drawn.get('e1')!.to.p.set(16, -.55, 166); inner.groundAt = () => -4;
+  isDriven('e1');
+  for (let f = 0; f < 3; f++) { layer.poseOverride('e1', [16, -.55, 170], 0); frame(); }
+  assert.deepEqual(obj.position.toArray().map((v) => +v.toFixed(3)), [16, -.55, 170]);
+});

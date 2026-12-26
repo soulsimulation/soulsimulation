@@ -46,6 +46,9 @@ pub const CODES: [&str; 14] = [
     "upload.compressed-mesh",
 ];
 
+/// The one argument that has `assets-check` check a file by the default limits, within [`MEMORY`]: a program without
+/// the numbers asks so (`v2/tools/dev/export-file.mjs`, #10891).
+pub const WHOLE_MODE: &str = "whole";
 /// The first argument that puts `assets-check` in its tops mode.
 pub const TOPS_MODE: &str = "tops";
 /// A tops measurement the child did not finish within its bounds (or whose answer did not read).
