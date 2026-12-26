@@ -3127,7 +3127,9 @@ impl Engine {
                         continue;
                     }
                     match &work {
-                        Ok((Some((part, slot)), places)) if below(&(None, places.clone())).is_some() => {
+                        Ok((Some((part, slot)), places))
+                            if below(&(None, places.clone())).is_some() =>
+                        {
                             let who = free.iter().take(places.len()).map(|m| m.body).collect();
                             let was = self.hand_ups.remove(&activity);
                             let planned = ground.and_then(|ground| {
@@ -6033,7 +6035,14 @@ impl Engine {
         self.take_round
             .retain(|_, (_, _, at)| now - *at <= TAKE_ROUND_KEPT);
         let read = std::cell::Cell::new(None);
-        let work = self.take_work(tree, (b, now), (activity, plan), kind, (members, free), &read);
+        let work = self.take_work(
+            tree,
+            (b, now),
+            (activity, plan),
+            kind,
+            (members, free),
+            &read,
+        );
         if let Some((part, fixed)) = read.take() {
             self.take_round.insert(activity, (part, fixed, now));
         }
@@ -6525,12 +6534,15 @@ impl Engine {
         free: &[&Member],
     ) -> R<Work> {
         let needs = self.standing_crew(tree, part).ok_or_else(invalid_station)?;
-        let kind = |id| Some(plain(tree.node(tree.handle(id)?)?.kind().as_str()));
-        if needs > 2 && !kind(part).is_some_and(|k| self.raise_specs.contains_key(k)) {
+        let node = tree.handle(part).and_then(|h| tree.node(h));
+        let turned = |k: &str| self.raise_specs.contains_key(plain(k));
+        if needs > 2 && !node.is_some_and(|n| turned(n.kind().as_str())) {
             let part = show(part);
             return Err(refusal(
                 "member.part-by-more",
-                format!("{part} is carried out standing by {needs}, and nothing says where each holds it"),
+                format!(
+                    "{part} is carried out standing by {needs}, and nothing says where each holds it"
+                ),
             ));
         }
         let formed = self.holding_crew(tree, activity, part);
@@ -6562,7 +6574,9 @@ impl Engine {
             let (part, with, more) = (show(part), free.len(), least - free.len());
             return Err(refusal(
                 CREW_MISSING,
-                format!("{part} is taken down by {needs} together, {joined} have hold of it and {with} more have free hands; next: {more} more join, or who holds it leaves"),
+                format!(
+                    "{part} is taken down by {needs} together, {joined} have hold of it and {with} more have free hands; next: {more} more join, or who holds it leaves"
+                ),
             ));
         };
         let at = (ground, plan);
@@ -6602,7 +6616,8 @@ impl Engine {
         part: Id,
     ) -> R<(Spec, [i64; 2])> {
         let node = tree.handle(part).and_then(|h| tree.node(h));
-        let kind = plain(node.ok_or_else(invalid_station)?.kind().as_str());
+        let node = node.ok_or_else(invalid_station)?;
+        let kind = plain(node.kind().as_str());
         let spec = *self.raise_specs.get(kind).ok_or_else(invalid_station)?;
         let load = self.loads.get(kind).ok_or_else(invalid_station)?;
         let ((_, lie), ..) = self.member_raise_lay(tree, ground, (plan, slot), kind, spec, load)?;
@@ -6647,8 +6662,8 @@ impl Engine {
             check_delta(feet, world.pos)?;
             who.push((body_class(c, body), feet, holds));
         }
-        let kind = tree.node(ph).ok_or_else(invalid_station)?.kind();
-        let grips = self.grips.get(plain(kind.as_str()));
+        let node = tree.node(ph).ok_or_else(invalid_station)?;
+        let grips = self.grips.get(plain(node.kind().as_str()));
         let stations = raise::down_stations(
             (spec, grips.map_or(&[][..], Vec::as_slice)),
             (part, world.pos, world.rot),
@@ -10845,12 +10860,12 @@ impl Engine {
         let (why, places) = refused.swap_remove(way);
         // Whoever is farthest from its place goes there first.
         let c = &b.runner.controller;
-        let mut last = None;
+        let mut last: Option<(i64, usize, Vec3, Vec3)> = None;
         for (k, to) in places {
             let here = stands(c, hands[k].body)?.1;
             let point = Vec3::new(to.x, here.y, to.z);
             let far = apart(here, point);
-            if last.as_ref().is_none_or(|(most, ..)| far > *most) {
+            if last.is_none_or(|(most, ..)| far > most) {
                 last = Some((far, k, here, point));
             }
         }
@@ -10863,7 +10878,12 @@ impl Engine {
             return Err(why);
         }
         let face = sim::activity::carry::yaw_toward([at.pos.x - point.x, at.pos.z - point.z])?;
-        Ok(Some(ApproachWalk::Lead(hands[k].clone(), ground, point, face)))
+        Ok(Some(ApproachWalk::Lead(
+            hands[k].clone(),
+            ground,
+            point,
+            face,
+        )))
     }
 
     /// #7793, a take-apart crew's next step, asked as its members would ask it. Its part still seated: the unseat,

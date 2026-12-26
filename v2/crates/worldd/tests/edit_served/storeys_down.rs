@@ -223,7 +223,10 @@ fn set_up(
         let t = read.copy.tree();
         let part = t.handle(in_slot(t, site, k).expect(up)).unwrap();
         let mut on = t.children(part).unwrap().iter().filter_map(|h| t.node(*h));
-        let floor = on.find(|n| plain(n.kind().as_str()) == FLOOR).expect("a floor").id();
+        let floor = on
+            .find(|n| plain(n.kind().as_str()) == FLOOR)
+            .expect("a floor")
+            .id();
         for (k, h) in (0i64..).zip(&mut hands) {
             h.walk_to(floor, v3(500_000, 0, 1_600_000 - k * 900_000));
             let got = socket_end(&mut h.s);
@@ -280,11 +283,7 @@ impl Down {
             let who: Vec<_> = (on.holds.iter())
                 .map(|o| self.bodies.iter().position(|b| *b == o.body))
                 .collect();
-            out.push(format!(
-                "{} {} by {who:?}",
-                self.name(t, on.load),
-                on.phase
-            ));
+            out.push(format!("{} {} by {who:?}", self.name(t, on.load), on.phase));
         }
         out
     }
@@ -372,7 +371,10 @@ impl Down {
                         self.holds(t)
                     );
                 }
-                let on = t.handle(*id).and_then(|h| t.node(h)).and_then(|n| n.parent());
+                let on = t
+                    .handle(*id)
+                    .and_then(|h| t.node(h))
+                    .and_then(|n| n.parent());
                 if on != Some(self.w.ground) {
                     lain.remove(k);
                 } else if lain.insert(*k, at).is_none() {
@@ -403,9 +405,15 @@ impl Down {
             .filter(|k| !away.contains_key(k))
             .map(|k| self.parts[k].1.as_str())
             .collect();
-        for k in wanted.iter().filter(|k| away.contains_key(k) && !lain.contains_key(k)) {
+        for k in wanted
+            .iter()
+            .filter(|k| away.contains_key(k) && !lain.contains_key(k))
+        {
             let (id, label) = &self.parts[k];
-            let on = t.handle(*id).and_then(|h| t.node(h)).and_then(|n| n.parent());
+            let on = t
+                .handle(*id)
+                .and_then(|h| t.node(h))
+                .and_then(|n| n.parent());
             println!("NOT DOWN {label}: in {:?}", on.map(|p| self.name(t, p)));
         }
         println!("HOLDS {:?}", self.holds(t));
@@ -470,8 +478,7 @@ impl Down {
                     .expect("its bounds");
                 let half = |k: usize| bounds[k].to_json().parse::<i64>().unwrap() * 500;
                 if on.holds.is_empty()
-                    || on.holds.len() < 2
-                        && !bears(t, self.w.ground, &pose, [half(0), half(2)])
+                    || on.holds.len() < 2 && !bears(t, self.w.ground, &pose, [half(0), half(2)])
                 {
                     bad.push(format!("{label}: {} hold it in the air", on.holds.len()));
                 }
@@ -502,7 +509,12 @@ impl Down {
             );
         }
         bad.dedup();
-        assert!(bad.is_empty(), "{} times: {:#?}", bad.len(), &bad[..bad.len().min(20)]);
+        assert!(
+            bad.is_empty(),
+            "{} times: {:#?}",
+            bad.len(),
+            &bad[..bad.len().min(20)]
+        );
         seen.len()
     }
 
@@ -560,7 +572,11 @@ impl Down {
                         let of = self.parts.values().find(|p| p.0 == id);
                         of.map_or_else(|| show(id), |p| p.1.clone())
                     };
-                    println!("tick {at} {} {}", text(3), load.map(name).unwrap_or_default());
+                    println!(
+                        "tick {at} {} {}",
+                        text(3),
+                        load.map(name).unwrap_or_default()
+                    );
                 }
                 _ => {}
             }

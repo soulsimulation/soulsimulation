@@ -1171,8 +1171,15 @@ impl Engine {
         (who, members): (&[Id], &[Member]),
         now: Micros,
     ) -> Result<Stations, Option<Id>> {
-        self.hand_over((tree, b), (plan, slot), goes, (crew, ends), (who, members), now)
-            .map(|(_, above)| above)
+        self.pass_on(
+            (tree, b),
+            (plan, slot),
+            goes,
+            (crew, ends),
+            (who, members),
+            now,
+        )
+        .map(|(_, above)| above)
     }
 
     /// Where the crew and those above stand to hand a part down out of its place, the crew first: the places it was, or
@@ -1187,8 +1194,14 @@ impl Engine {
         (who, members): (&[Id], &[Member]),
         now: Micros,
     ) -> Result<Stations, Option<Id>> {
-        let (beside, above) =
-            self.hand_over((tree, b), (plan, slot), goes, (crew, ends), (who, members), now)?;
+        let (beside, above) = self.pass_on(
+            (tree, b),
+            (plan, slot),
+            goes,
+            (crew, ends),
+            (who, members),
+            now,
+        )?;
         let below = || -> Option<Stations> {
             let axis = goes.load.lies_along(goes.at.1).ok()??;
             let middle = goes.at.0.plus(goes.at.1.rotate(goes.load.middle).ok()?);
@@ -1205,7 +1218,7 @@ impl Engine {
         Ok(places)
     }
 
-    fn hand_over(
+    fn pass_on(
         &self,
         (tree, b): (&Tree, &Bodies),
         (plan, slot): (Id, u64),

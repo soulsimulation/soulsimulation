@@ -170,7 +170,10 @@ pub(super) fn down_stations(
                 }
             };
             let to = Vec3::new(to.x, feet.y, to.z);
-            Some((apart(feet, to).saturating_mul(if holds { 4 } else { 1 }), to))
+            Some((
+                apart(feet, to).saturating_mul(if holds { 4 } else { 1 }),
+                to,
+            ))
         };
         share_out(crew.len(), &goes, (&mut Vec::new(), 0), &mut best);
     }
@@ -3620,10 +3623,7 @@ pub(super) mod contact_tests {
             (Standard, at(M, M), false),
             (Giant, at(0, M), false),
         ];
-        assert_eq!(
-            share(M, &giant).unwrap_err().name,
-            "part.grip-out-of-reach"
-        );
+        assert_eq!(share(M, &giant).unwrap_err().name, "part.grip-out-of-reach");
         // Two are placed as they always were, five have no places.
         near(&share(M, &[minus, plus]).unwrap(), &[[-end, 0], [end, 0]]);
         let five = [minus, plus, minus, plus, minus];

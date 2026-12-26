@@ -6699,7 +6699,9 @@ impl Engine {
                     let stays = hand_down::stand_apart(
                         (&tree, bodies, &*slots, &self.rules),
                         (ground, on),
-                        all.iter().map(|m| m.body).filter(|b| !members.iter().any(|k| k.body == *b)),
+                        all.iter()
+                            .map(|m| m.body)
+                            .filter(|b| !members.iter().any(|k| k.body == *b)),
                     );
                     let grips_held = Self::grips_held(
                         [&self.grips, &self.hand_overs],
@@ -6978,7 +6980,9 @@ impl Engine {
                     // #9142: a part that those who carry it do not reach in its place is handed down to them by the
                     // members apart from them who do, on another level. It leaves its place from as high as those reach.
                     let above = match (a.verb, tree.handle(part).zip(tree.handle(ground))) {
-                        (Verb::Unseat, Some((ph, gh))) if fetched.is_none() && beside.is_empty() => {
+                        (Verb::Unseat, Some((ph, gh)))
+                            if fetched.is_none() && beside.is_empty() =>
+                        {
                             let at = sim::ground::scene::xform_to(&tree, ph, gh);
                             let feet = (f.y + k.y) / 2;
                             let all = self.activities.everyone(activity).unwrap_or_default();
@@ -6988,9 +6992,8 @@ impl Engine {
                             let grips: Vec<Vec3> = at.map_or_else(
                                 |_| Vec::new(),
                                 |at| {
-                                    let there = |g: &Grip| {
-                                        at.pos.plus(at.rot.rotate(g.at).ok()?).ok()
-                                    };
+                                    let there =
+                                        |g: &Grip| at.pos.plus(at.rot.rotate(g.at).ok()?).ok();
                                     own.into_iter().flatten().filter_map(there).collect()
                                 },
                             );
@@ -7179,19 +7182,24 @@ impl Engine {
                         && let (Some(l), Some(kind)) = (admitted.as_ref(), kind.as_deref())
                     {
                         let points = |slot| -> Vec<crate::held_way::Grip> {
-                            let held = self.grips.for_kind(kind).and_then(|g| {
-                                grips::assign(g, l, slot, front, back, &[]).ok()
-                            });
+                            let held = self
+                                .grips
+                                .for_kind(kind)
+                                .and_then(|g| grips::assign(g, l, slot, front, back, &[]).ok());
                             let held = held.unwrap_or_default();
                             let grips = [&self.grips, &self.hand_overs];
                             let points = grip_points(grips, (kind, l), (part, slot), &held);
                             points.into_iter().map(|g| g.0).collect()
                         };
-                        let read = (&tree, &self.loads, &*c, town);
+                        let read = (&tree, &self.loads, &*c);
                         let ends = [f, k];
                         let parts = (ground, part, l);
                         fed_out = Some(hand_down::handed_out(
-                            read, parts, ends, (&above, &points), &take_from,
+                            read,
+                            parts,
+                            ends,
+                            (&above, &points),
+                            &take_from,
                         )?);
                     }
                     if feeds_out

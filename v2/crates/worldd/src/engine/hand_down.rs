@@ -9,7 +9,6 @@ use super::*;
 use crate::assembly::{Carrier, Feed, reach_of};
 use crate::held_way::{Grip as Point, Stands};
 use replica::pose::Quat;
-use sim::walk::town::Town;
 
 /// How near two grips' points lie that are the same one, µm.
 const SAME: i64 = 1_000;
@@ -34,12 +33,7 @@ pub(super) fn stand_apart(
 }
 
 /// How high its node is, held at `turn`, once `load` is over the heads of all of `crew`, µm in their ground's frame.
-pub(super) fn over_heads(
-    c: &Controller,
-    load: &Load,
-    crew: &[Carrier],
-    turn: Quat,
-) -> Option<i64> {
+pub(super) fn over_heads(c: &Controller, load: &Load, crew: &[Carrier], turn: Quat) -> Option<i64> {
     let (_, band) = sim::activity::carry::outline_at(load, (Vec3::ZERO, turn), 0).ok()?;
     let head = |k: &Carrier| k.feet.y + body_room(c, k.body).high * 1000;
     Some(crew.iter().map(head).max()? - band[0])
@@ -53,7 +47,12 @@ pub(super) fn beyond(grips: &[Vec3], to: i64) -> bool {
 
 /// How far over a crew's `feet` a part is reached that the crew reaches to `reach`, or the highest of those `above`.
 pub(super) fn reach_with(reach: i64, feet: i64, above: &[Stands]) -> i64 {
-    let own = |s: &Stands| (s.body, s.reach.saturating_add(s.feet.y.saturating_sub(feet)));
+    let own = |s: &Stands| {
+        (
+            s.body,
+            s.reach.saturating_add(s.feet.y.saturating_sub(feet)),
+        )
+    };
     let above: Vec<(Id, i64)> = above.iter().map(own).collect();
     reach_of(reach, &above)
 }
@@ -81,14 +80,17 @@ fn pose(e: impl std::fmt::Debug) -> Refusal {
 /// `above` the members apart from them and `points` its grips in the crew's slot. `check` is what the take would be from
 /// two places, asked for those the two have when the part is over their hands, moved to its place.
 pub(super) fn handed_out(
-    (tree, loads, c, town): (&Tree, &BTreeMap<String, Load>, &Controller, &Town),
+    (tree, loads, c): (&Tree, &BTreeMap<String, Load>, &Controller),
     (ground, part, load): (Id, Id, &Load),
     ends: [Vec3; 2],
     (above, points): (&[Stands], &dyn Fn((Vec3, Quat)) -> Vec<Point>),
     check: &TakeFrom,
 ) -> R<FedOut> {
     let unread = || refusal("carry-geometry", show(ground));
-    let (ph, gh) = tree.handle(part).zip(tree.handle(ground)).ok_or_else(unread)?;
+    let (ph, gh) = tree
+        .handle(part)
+        .zip(tree.handle(ground))
+        .ok_or_else(unread)?;
     let bay = tree.node(ph).and_then(|n| n.parent()).ok_or_else(unread)?;
     let at = sim::ground::scene::xform_to(tree, ph, gh).map_err(|_| unread())?;
     // As a take measures it: one that lies by its middle, any other by its origin.
