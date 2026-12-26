@@ -173,7 +173,7 @@ test('#10989: a look back says who was a zombie or asleep then, as its body\'s r
     queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
   }, terminate() {} };
   const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }, undefined, new CarriedParts({ apply: () => {} })), from = T0 / TICK_US;
-  const chunks = await h.chunks(from, from + (END - 2 * S) / TICK_US, 20), ids = new Set(chunks.flatMap((c) => Object.keys(c.take.tracks)));
+  const chunks = await h.chunks(from, from + (END - 2 * S) / TICK_US, 20), ids = new Set(chunks.flatMap((c) => Object.keys((c.take as { tracks: object }).tracks)));
   const says = (b: string, t: number) => pastDoing(h, { id: `s_${b}`, entityId: [...ids].find((e) => e.startsWith(`v2_${b}`))! }, 'idle', from + t / DT, DT);
   assert.deepEqual([1, 5, 7].map((t) => says('b_1', t)), ['Asleep', 'Asleep', 'Standing around'], 'asleep since before the bundle, awake at 6 s');
   assert.deepEqual([1, 5, 7].map((t) => says('b_3', t)), ['Standing around', 'Zombie', 'Zombie'], 'a zombie from 3 s on');

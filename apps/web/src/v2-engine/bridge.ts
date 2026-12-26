@@ -64,6 +64,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   turns?: true;
   /** #10179: the walk of a thing the world itself moves; the page draws such a thing by its rows (moved-bodies.ts). */
   roam?: Roam;
+  /** #10989: how far a Soul's body has wound down, as it says itself (source/wind-down.ts). */
+  windDown?: WindDown;
   /** N14: the courses of a ride's seats that move with their cabins (field 88), by slot, for `courseAt`. */
   seats?: Record<number, Uint8Array> };
 export type { CourseAt };
