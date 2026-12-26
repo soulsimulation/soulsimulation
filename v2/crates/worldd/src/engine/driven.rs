@@ -237,6 +237,12 @@ impl Order {
         let stands = poses.last().map(|p| p.at).filter(|_| self.near > 0);
         Order { stands, ..self }
     }
+
+    /// Whether `at` is another place that will do.
+    fn there(&self, at: Xz) -> bool {
+        let [x, z] = [0, 1].map(|k| at[k] - self.to[k]);
+        self.near > 0 && sq(x) + sq(z) <= sq(self.near)
+    }
 }
 
 /// Who drives the thing with these `fields`, and where to, while it is on its way.
@@ -1848,8 +1854,9 @@ impl Engine {
         let world = (Cause::World, Actor::World);
         let mut out =
             crate::carrier::put_down(live, &self.header, transfer, id, at, pose.yaw, now, world)?;
-        // Short of where it was steered it says so: where to, and who or what was in the way.
-        let short = phase < d.course.within;
+        // Short of where it was steered it says so: where to, and who or what was in the way. As near to it as its steer
+        // allows it is there, whatever kept it from the place it was to come to.
+        let short = phase < d.course.within && !d.order.there(pose.at);
         let mut why = BTreeMap::from([
             (5, Value::Array(d.order.to.map(int).to_vec())),
             (6, Value::Uint(3)),
