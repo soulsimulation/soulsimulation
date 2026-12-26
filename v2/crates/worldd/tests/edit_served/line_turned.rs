@@ -109,10 +109,9 @@ fn i11232_one_is_turned_round_step_by_step() {
     let (_server, _) = l.serve(&[]);
     l.at("stop_1");
     // Beside a stop it would swing into the shelter, which the world refuses.
-    let stood = v3(EDGES[1] * 1_000, 0, -84_000_000);
     let at = Spot {
         slot: None,
-        position: stood,
+        position: v3(EDGES[1] * 1_000, 0, -84_000_000),
         orientation: Quat::from_yaw_mdeg(180_000).unwrap(),
         support: Support::Surface {
             surface: l.w.ground,
@@ -122,6 +121,7 @@ fn i11232_one_is_turned_round_step_by_step() {
     let node = Ref::Node(l.bus);
     l.edit(1, Op::Move { node, at });
     l.between(300);
+    let stood = where_is(&l.w, l.bus).2;
     let round = clicks(&l, 50, l.bus, 12);
     println!("#11232 clicked: {round:?}");
     let (fault, goes) = then(&l, "clicked round");
