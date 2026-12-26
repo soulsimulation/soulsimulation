@@ -688,6 +688,9 @@ pub enum Found {
     /// place as near as the steer allows will do; and the nearest where it has room, if there is one close by: farther
     /// off, or behind a wall or on a road, where it is not stood unasked.
     Taken(Option<Xz>),
+    /// The same, there being such places and no way to any that was tried; and the nearest to the point that a way was
+    /// found to, where it has room beside all that.
+    Kept(Xz),
 }
 
 mod blocks;
