@@ -1,7 +1,7 @@
 // #10212: the page's first picture, behind its cover. three asks for a program in the draw that needs it and holds the page until
 // the driver has it, one after another: on a first visit, when the browser has none of them, seconds in one piece.
 import * as THREE from 'three';
-import { isNew, wasDrawn } from '../newly-come.ts';
+import { isNew, standsIn, wasDrawn } from '../newly-come.ts';
 
 type Program = { getUniforms(): unknown; isReady?(): boolean; /** What three made it for: 'ShaderMaterial', 'MeshStandardMaterial' … */ type?: string };
 const NOT_YET = new Error('look: this program is not ready');
@@ -18,6 +18,9 @@ const FIRST = 4, SHARE_MS = 1000, BEHIND_MS = 3000;
 const SHORT = 0.25, SHORT_SEEN = 0.5;
 /** A thing that came after the cover is left out of the page's picture for so long at most; then the page waits for its program. */
 const LEFT_OUT_MS = 3000;
+/** So long after a cut (`cut`) whatever was never in the page's picture is left out like a thing that comes new. A place seen for the first time asks for
+ *  a dozen programs or more in one frame; drawn one after another they take a weak device some seconds. */
+const CUT_MS = 6000;
 /** After this long nothing is left out any more: the page waits for what is missing, as it does without all this, and the cover goes with that
  *  picture, never with the one before it. So too when the page comes back after a while in the background. */
 const LONGEST_MS = 15_000;
@@ -56,6 +59,7 @@ export class FirstPicture {
   private kept = false; private rough = false; private lacks = false; private inside = false; private missed = 0; private needed = 0; private begun = 0; private most = FIRST; private last = 0; private turn = 0;
   /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
   private from = 0; private frameAt = 0; private marked = 0;
+  /** Until when the last cut counts. */ private cutTill = 0;
   private readonly shade = { missed: 0, drawn: 0, /** The last time one was left out (-Infinity: not looked at yet); 0: they are whole. */ since: 0, /** A pass was asked for. */ asked: false, whole: 0 };
   private late = false; private waited = false; /** The time is up. */ private out = false;
   private left = false; /** In the last frame something that is kept, or that the look lays on the ground, was still without its program or its turn. */ unfinished = false;
@@ -88,7 +92,7 @@ export class FirstPicture {
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
       // (the empty hook a thing hangs up while its model is on the way is no picture of it: gen-mesh/gltf-assets.ts, frameHook)
-      const mine = !!scene && !this.kept && this.page === scene && geometry.drawRange.count !== 0, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && isNew(object, this.frameAt, LEFT_OUT_MS), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
+      const mine = !!scene && !this.kept && this.page === scene && geometry.drawRange.count !== 0, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && (isNew(object, this.frameAt, LEFT_OUT_MS) || this.cutNew(object)), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
       if (this.out || (shade ? !this.waiting && !dim : !this.kept && !later && !fresh && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (first) this.comes(object); return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
@@ -109,7 +113,7 @@ export class FirstPicture {
   private comes(o: THREE.Object3D) { if (!this.there.has(o)) this.there.set(o, this.turn); wasDrawn(o); }
   /** May its shadow come later? Not if it had one. */
   private casts(object: THREE.Object3D): boolean {
-    if (this.threw.has(object)) return false; if (!object.userData.lookLater) return isNew(object, this.frameAt, LEFT_OUT_MS);
+    if (this.threw.has(object)) return false; if (!object.userData.lookLater) return isNew(object, this.frameAt, LEFT_OUT_MS) || this.cutNew(object);
     const since = this.noShade.get(object); if (since === undefined) this.noShade.set(object, this.frameAt); return since === undefined || this.frameAt - since < LEFT_OUT_MS;
   }
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
@@ -129,6 +133,10 @@ export class FirstPicture {
   /** The kind of what is drawn into now. */
   private into(): string { const to = this.renderer!.getRenderTarget(); if (to !== this.kindOf || !this.kind) { this.kindOf = to; this.kind = kindOfTarget(to); this.lastUsed = null; } return this.kind; }
   private drawnWith(p: Program) { const kind = this.into(); let had = this.drawnInto.get(p); if (!had) this.drawnInto.set(p, had = new Set()); had.add(kind); }
+  /** After a cut: nobody saw this, and it does not take the place of something that was seen. */
+  private cutNew(object: THREE.Object3D): boolean { return this.frameAt < this.cutTill && !standsIn(object); }
+  /** After `frame`: the picture is of another place than the last one, so what was never drawn can leave no hole in what somebody saw. */
+  cut() { this.cutTill = this.frameAt + CUT_MS; }
   /** Is the graphics process still at the programs it was given last? */
   private behind(): boolean {
     if (!this.marked) return false; const took = performance.now() - this.marked; if (this.busy() && took < BEHIND_MS) return this.waited = true;

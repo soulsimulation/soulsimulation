@@ -1,7 +1,7 @@
 // #11010: a phone's pictures do not wait for shader programs. three holds the page in the first draw with each new one, on a phone 0.2 to
 // 0.7 s a program. The new look keeps that away from desktops (first-picture.ts); this does it for a phone, whose look is off: behind the
 // card a draw whose program is not ready is left out and the driver makes them side by side, the card goes with the first whole picture,
-// and what comes new after it appears when its program is there. A chunk of its own: page code imports it with `import()`, on phones only.
+// and what comes new after it, or is seen for the first time after a cut, appears when its program is there. A chunk of its own: page code imports it with `import()`, on phones only.
 import * as THREE from 'three';
 import { whenMarked } from '../../arrival-marks.ts';
 import { FirstPicture, linkRest } from './first-picture.ts';
@@ -9,11 +9,13 @@ import { FirstPicture, linkRest } from './first-picture.ts';
 /** So long at most the card waits for programs, as long as it waited for the linking of the whole scene (`compileSceneAsync`). Then the page
  *  waits for what is missing, as three does, and the card goes with that picture. */
 export const CARD_WAITS_MS = 3000;
+/** The camera cut when it is so far away in the next frame, or looks more than 60° elsewhere: nobody flies like that. */
+const CUT_M = 8, CUT_COS = 0.5;
 
 export class PhonePrograms {
   private readonly first = new FirstPicture(CARD_WAITS_MS);
   private readonly renderer: THREE.WebGLRenderer; private readonly scene: THREE.Scene; private readonly camera: THREE.Camera; private readonly sun: () => THREE.Object3D | null | undefined;
-  private on = false;
+  private on = false; private readonly was = new THREE.Vector3(NaN); private readonly wasTo = new THREE.Vector3(); private readonly to = new THREE.Vector3();
   /** `sun`: whose shadow map of still things is kept between frames (SunShadowCache.ts). */
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, sun: () => THREE.Object3D | null | undefined = () => null) { this.renderer = renderer; this.scene = scene; this.camera = camera; this.sun = sun; }
 
@@ -27,8 +29,12 @@ export class PhonePrograms {
   get waiting(): boolean { return this.on && this.first.waiting; }
   /** Before a frame is drawn. True: do not draw it, the graphics card is still at the last programs and the card covers the page. */
   before(): boolean {
-    if (!this.on) return false; this.first.frame(); if (this.first.rest()) return true;
+    if (!this.on) return false; this.first.frame(); if (this.jumped()) this.first.cut(); if (this.first.rest()) return true;
     this.first.drawing(this.scene); return false;
+  }
+  private jumped(): boolean {
+    const { camera, was, wasTo, to } = this; to.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    const cut = was.distanceTo(camera.position) > CUT_M || to.dot(wasTo) < CUT_COS && !Number.isNaN(was.x); was.copy(camera.position); wasTo.copy(to); return cut;
   }
   /** After a frame that was drawn. */
   after() { if (this.on && this.first.over(this.again)) this.rest(); }

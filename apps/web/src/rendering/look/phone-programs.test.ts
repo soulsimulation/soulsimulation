@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { arrivalMark } from '../../arrival-marks.ts';
-import { comesNew } from '../newly-come.ts';
+import { comesNew, takesPlace } from '../newly-come.ts';
 import { CARD_WAITS_MS, PhonePrograms } from './phone-programs.ts';
 
 /** three's own renderer over a canvas that only keeps count: programs linked, how often the page was held for one that was not ready, draws. */
@@ -54,6 +54,26 @@ void test('after the card a thing that comes new appears when its program is the
   seen.ready = false; seen.drawn = 0; frame(); const before = seen.drawn; assert.ok(before > 0);
   const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); comesNew(o); scene.add(o); seen.drawn = 0; frame(); assert.deepEqual([seen.drawn, seen.held], [before, 0], 'the others are drawn, it is not');
   seen.ready = true; let most = 0; for (let i = 0; i < 6; i++) { seen.drawn = 0; frame(); most = Math.max(most, seen.drawn); } assert.equal(most, before + 1); assert.equal(seen.held, 0); p.dispose();
+});
+
+/** A second place, 60 m on, with things of six makes that nobody marked. */
+function second(scene: THREE.Scene) {
+  const make = [THREE.MeshPhongMaterial, THREE.MeshToonMaterial, THREE.MeshMatcapMaterial, THREE.MeshNormalMaterial, THREE.MeshBasicMaterial, THREE.MeshPhysicalMaterial], all = make.map((M) => new THREE.Mesh(new THREE.BoxGeometry(), new M()));
+  for (const o of all) { o.position.z = 60; scene.add(o); } return all;
+}
+void test('a cut to a place never seen: no frame waits for a program, one at most begins in each, and all of it comes', (t) => {
+  let now = 1000; t.mock.method(performance, 'now', () => now);
+  const { seen, renderer } = canvas(), { scene, camera } = world(), all = second(scene), p = new PhonePrograms(renderer, scene, camera), draw = framesOf(p, renderer, scene, camera), frame = () => { draw(); now += 50; };
+  camera.far = 20; (camera as THREE.PerspectiveCamera).updateProjectionMatrix(); p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame(); assert.equal(p.waiting, false);
+  seen.ready = false; camera.position.z = 65; seen.drawn = 0; for (let i = 0; i < 10; i++) frame(); assert.deepEqual([seen.drawn, seen.held], [0, 0], 'left out while their programs are made');
+  seen.ready = true; let had = 0; for (let i = 0; i < 40 && had < all.length; i++) { seen.drawn = 0; frame(); assert.ok(seen.drawn - had <= 2, `${seen.drawn - had} came in one frame`); had = seen.drawn; } assert.equal(had, all.length); assert.equal(seen.held, 0);
+  seen.ready = false; all[0].material = new THREE.MeshLambertMaterial({ fog: false, flatShading: true, side: THREE.BackSide }) as never; seen.drawn = 0; frame(); assert.equal(seen.held, 1, 'what was seen there is never left out'); p.dispose();
+});
+void test('without a cut the page waits for what nobody marked, and after one for what takes the place of something seen', () => {
+  for (const cut of [false, true]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(), p = new PhonePrograms(renderer, scene, camera), frame = framesOf(p, renderer, scene, camera); p.start(); seen.ready = true; for (let i = 0; i < 12 && p.waiting; i++) frame();
+    seen.ready = false; const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshPhongMaterial()); if (cut) { takesPlace(o); camera.position.z = 14; } scene.add(o); frame(); assert.equal(seen.held, 1); p.dispose();
+  }
 });
 
 void test('once the card is gone what was out of the picture is linked beside the page, until the page ends', async () => {
