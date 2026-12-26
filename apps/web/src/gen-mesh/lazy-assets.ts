@@ -46,7 +46,8 @@ const BY_SIZE = qs.get('loadorder') !== 'near';
 /** #10877: the two places are for unpacking and adding; the small files among the next ones in the same order are downloaded meanwhile, unopened. For a small
  *  file waits for nearly nothing but the server's answer: 90 models of a camp (5 kB the middle one) took 0.2 s each and 9.5 s in all, 0.18 of each that answer.
  *  A larger one waits for its place without its bytes: it would share the line with what is in view, and that stood later (a world of 60 MB: the
- *  third model after 8 to 11 s instead of 2 to 3). A phone's thin line stays with the two. `?loadahead=0`: none (comparison). */
+ *  third model after 8 to 11 s instead of 2 to 3). Nothing before the arrival card is gone: the line belongs to the opening. A phone's thin line stays
+ *  with the two. `?loadahead=0`: none (comparison). */
 const AHEAD = PHONE ? 0 : Math.max(0, Number(qs.get('loadahead') ?? 6)), SMALL_BYTES = 128e3;
 /** Downloads a file that has to wait for its place, and says how large it is as soon as it knows. The undo lets go of it (nothing, once its load has taken
  *  it); null when there is nothing to download. */
@@ -89,9 +90,11 @@ export class DeferredLoadQueue {
     }
     return list.sort(([, a], [, b]) => a[0] - b[0] || a[1] - b[1]).map(([sha]) => sha);
   }
-  /** `next`: what waits after the places are given out. A file goes again only when it is far from its turn (the camera has moved on), not when two
-   *  neighbours change places. */
-  private fetchAhead(next: string[]) {
+  /** Downloads what comes next. `next`: what waits after the places are given out. A file goes again only when it is far from its turn (the camera has
+   *  moved on), not when two neighbours change places. */
+  lookAhead(next?: string[]) {
+    if (!this.files) return;
+    next ??= this.next();
     const soon = new Set(next.slice(0, 2 * this.files));
     for (const sha of [...this.ahead.keys()]) if (!soon.has(sha)) this.drop(sha);
     for (const sha of next.slice(0, this.files)) {
@@ -119,11 +122,11 @@ export class DeferredLoadQueue {
           this.active.delete(sha); this.pump();
         });
       }
-      this.fetchAhead(next);
+      this.lookAhead(next);
     });
   }
 }
-const loadQueue = new DeferredLoadQueue(BACKGROUND_PARALLEL, AHEAD, (sha, size) => early.fetch?.(sha, size) ?? null);
+const loadQueue = new DeferredLoadQueue(BACKGROUND_PARALLEL, AHEAD, (sha, size) => cardGone && early.fetch?.(sha, size) || null);
 let backgroundReady = false;
 const inFlight = new Set<Promise<unknown>>();
 
@@ -192,7 +195,7 @@ const eagerLeft = new Set<string>(); let gateUntil = 0;
  *  the frame that takes the card away). How large their files are nobody has said: each counts as UNKNOWN_BYTES of the plan. */
 const LATE_MS = 1_900, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
 const lateLeft = new Set<string>(); let lateUntil = Infinity, plannedBytes = 0, cardGone = false;
-void whenMarked('card-done').then(() => { cardGone = true; });
+void whenMarked('card-done').then(() => { cardGone = true; loadQueue.lookAhead(); });
 const gateListeners = new Set<() => void>();
 function notifyGate() { for (const f of gateListeners) f(); }
 export const arrivalGate = {
