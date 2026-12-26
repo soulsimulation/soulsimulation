@@ -173,6 +173,30 @@ test('outdoors: somebody steps before one of them and stays: after 3 to 4 s one 
 test('outdoors: one of the group goes to work 12 m off: the picture stays by those who are together, and near', async () => {
   const w = await stay(LAWN, [30.8, 1.6, 40]); w.play(12); w.put('cy', [30.8, 43], [30.8, 60], 'paint'); w.play(12); const p = w.at(); for (const id of ['ada', 'bo']) assert.ok(w.sees(p, id), id); assert.ok(Math.hypot(p[0]! - 30.8, p[2]! - 30) < 7, `${p}`); w.close();
 });
+/** How much of a body shows past the others (0 to 1): points up and across it; a body is .15 m round at the head, .24 at the trunk, .17 at the legs. */
+const shown = (w: Awaited<ReturnType<typeof stay>>, p: V, id: string) => {
+  const wide = (y: number) => y > 1.45 ? .15 : y > .85 ? .24 : .17, e = w.frame[id]!.p, dx = e[0]! - p[0]!, dz = e[2]! - p[2]!, L = dx * dx + dz * dz, l = Math.sqrt(L); let n = 0, free = 0;
+  for (let y = .1; y < 1.75; y += .1) for (const x of [-.9, -.45, 0, .45, .9]) {
+    const qx = dx - dz / l * wide(y) * x, qz = dz + dx / l * wide(y) * x;
+    n++; free += +!Object.entries(w.frame).some(([o, { p: b }]) => { const bx = b[0]! - p[0]!, bz = b[2]! - p[2]!, k = (bx * qx + bz * qz) / L, h = p[1]! + (y - p[1]!) * k; return o !== id && k > 0 && k < 1 && h > 0 && h < 1.75 && Math.hypot(qx * k - bx, qz * k - bz) < wide(h); });
+  }
+  return free / n;
+};
+/** A dance as it was: four in a square, each turned to its middle. */
+const SQUARE: Who = { ada: { at: [18.13, 45.98], to: [17.53, 45.77] }, bo: { at: [17.74, 45.17], to: [17.53, 45.77] }, cy: { at: [16.93, 45.56], to: [17.53, 45.77] }, dov: { at: [17.32, 46.37], to: [17.53, 45.77] } };
+test('outdoors: four in a square, each of them shows, at least three quarters of the body', async () => {
+  const w = await stay(SQUARE, [17.5, 1.6, 56]), p = w.at(); for (const id of Object.keys(SQUARE)) assert.ok(w.sees(p, id) && shown(w, p, id) >= .75, `${id} ${shown(w, p, id).toFixed(2)}`); w.close();
+});
+test('outdoors: two at a table and a row of four are shown no worse than from half as many places', async () => {
+  const ROW: Who = Object.fromEntries(['ada', 'bo', 'cy', 'dov'].map((id, i) => [id, { at: [30 + i * .8, 30], to: [30 + i * .8, 33] }])), TABLE: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
+  for (const [who, activity] of [[TABLE, 'sit'], [ROW, 'paint']] as const) {
+    const w = await stay(who, [30.8, 1.6, 40]); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity);
+    const s = w.inner.stay as unknown as { places(...a: unknown[]): Generator<undefined, unknown[]>; staying: { room: { seen: number; worth: number } } }, all = s.places;
+    w.again(); const is = { ...s.staying.room }, p = w.at(), least = Math.min(...Object.keys(who).map((id) => shown(w, p, id)));
+    s.places = function* (...a) { return (yield* all.apply(s, a)).filter((_, i) => i % 2 === 0); }; w.again(); const was = s.staying.room, q = w.at();
+    assert.equal(is.seen, Object.keys(who).length); assert.ok(is.seen >= was.seen && is.worth >= was.worth); assert.ok(least >= Math.min(...Object.keys(who).map((id) => shown(w, q, id))) - .01, `${least}`); w.close();
+  }
+});
 test('outdoors: behind a wall is no place', async () => {
   const w = await stay({ ada: LAWN.ada!, bo: LAWN.bo! }, [30.8, 1.6, 40]); w.boxes.push([20, 0, 31, 42, 3, 31.2]); w.again(); const p = w.at(); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'), `${p}`); assert.ok(p[2]! < 31, `${p}`); w.close();
 });

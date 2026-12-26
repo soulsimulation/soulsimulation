@@ -271,11 +271,11 @@ export class SceneStay {
   private *places(room: number, ids: readonly string[], aspect: number): Generator<undefined, CameraPose[]> {
     const plans = this.rooms!, f = this.frame, me = f[ids[0]], heads = ids.map(id => headOf(f[id])), p = (id: string) => f[id].p as [number, number, number];
     const mid = [0, 1, 2].map(i => heads.reduce((a, h) => a + h[i], 0) / heads.length), aim: [number, number, number] = [mid[0], mid[1] - .2, mid[2]];
-    const ring = (y: number, far: readonly number[]) => far.flatMap(r => Array.from({ length: 12 }, (_, i): V3 => [aim[0] + Math.cos(me.yaw + i * Math.PI / 6) * r, y, aim[2] + Math.sin(me.yaw + i * Math.PI / 6) * r])).filter(q => plans.map.roomAt(q[0], q[1], q[2]) === Math.max(0, room));
+    const ring = (y: number, far: readonly number[], n = 12) => far.flatMap(r => Array.from({ length: n }, (_, i): V3 => [aim[0] + Math.cos(me.yaw + i * 2 * Math.PI / n) * r, y, aim[2] + Math.sin(me.yaw + i * 2 * Math.PI / n) * r])).filter(q => plans.map.roomAt(q[0], q[1], q[2]) === Math.max(0, room));
     const lens = (at: readonly V3[], to = aim) => at.map(q => ({ position: [...q], target: to, fov: Math.min(LENS[1], Math.max(LENS[0], holds(q, to, heads, aspect) + 6, 360 / Math.PI * Math.atan(ROOM / off(q, to) / aspect))) }) as unknown as CameraPose);
     if (room === OPEN) {
-      const wide = Math.max(...heads.map(h => Math.hypot(h[0] - aim[0], h[2] - aim[2]))); // (aimed at their middle, so that they are seen from head to foot: there is room, and the names stand by the feet)
-      return lens(ring(Math.min(...ids.map(id => f[id].p[1])) + 1.6, [2.6, 3.6, 5].map(r => r + wide)), [mid[0], mid[1] - .75, mid[2]]); }
+      const wide = Math.max(...heads.map(h => Math.hypot(h[0] - aim[0], h[2] - aim[2]))); // (aimed at their middle, so that they are seen from head to foot: there is room, and the names stand by the feet; twice as many places as in a room: of four in a square every twelfth of the way round hides one)
+      return lens(ring(Math.min(...ids.map(id => f[id].p[1])) + 1.6, [2.6, 3.6, 5].map(r => r + wide), 24), [mid[0], mid[1] - .75, mid[2]]); }
     const plan = plans.of(room)!, middle: [number, number, number] = [plan.cx, plan.y0, plan.cz];
     const out: { best: Vantage | null } = { best: null }, found: (Vantage | null)[] = [], one = ids[0];
     for (const _ of plans.bodyView(room, ids.map(p), null, me.yaw, [], this.b.people.filter(x => f[x] && !ids.includes(x)).flatMap(x => [...f[x].p]), out, null, null, aspect)) yield; found.push(out.best);
