@@ -181,7 +181,9 @@ impl Looks {
         };
         self.when.begun(now);
         town.take_recut();
+        let from = Instant::now();
         let kept = town.kept();
+        let handed = from.elapsed();
         let out = Arc::clone(&self.out);
         out.store(true, Ordering::Release);
         let begun = std::thread::Builder::new()
@@ -189,7 +191,7 @@ impl Looks {
             .spawn(move || {
                 let _turn = turn;
                 behind_all_others();
-                let look = std::panic::AssertUnwindSafe(|| said(&kept, parts));
+                let look = std::panic::AssertUnwindSafe(|| said(&kept, parts, handed));
                 match std::panic::catch_unwind(look) {
                     Ok(line) => {
                         eprintln!("{line}");
@@ -209,7 +211,7 @@ impl Looks {
 
 /// Compares, counts it, and gives the line for the log: how long it took, and what differs, where, if anything does.
 #[allow(clippy::disallowed_methods)] // A measure of this process, never in the world.
-pub(crate) fn said(kept: &Kept, parts: u64) -> String {
+pub(crate) fn said(kept: &Kept, parts: u64, handed: Duration) -> String {
     let from = Instant::now();
     let before = WORKED.load(Ordering::Relaxed);
     RESTED.set(taken());
@@ -219,7 +221,10 @@ pub(crate) fn said(kept: &Kept, parts: u64) -> String {
     let work = (WORKED.load(Ordering::Relaxed) - before) / 1000;
     let differs = !matches!(&found, Ok(d) if d.is_empty());
     EDIT_CHECKS.compared(ms, differs);
-    let after = format!("after {parts} parts, compared in {ms} ms, {work} of them at work");
+    let handed = handed.as_micros();
+    let after = format!(
+        "after {parts} parts, handed over in {handed} µs, compared in {ms} ms, {work} of them at work"
+    );
     match found {
         Ok(d) => {
             // One that names a place says most.
