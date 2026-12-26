@@ -199,7 +199,9 @@ const shown = (w: Awaited<ReturnType<typeof stay>>, p: V, id: string) => {
 /** A dance as it was: four in a square, each turned to its middle. */
 const SQUARE: Who = { ada: { at: [18.13, 45.98], to: [17.53, 45.77] }, bo: { at: [17.74, 45.17], to: [17.53, 45.77] }, cy: { at: [16.93, 45.56], to: [17.53, 45.77] }, dov: { at: [17.32, 46.37], to: [17.53, 45.77] } };
 test('outdoors: four in a square, each of them shows, at least three quarters of the body', async () => {
-  const w = await stay(SQUARE, [17.5, 1.6, 56]), p = w.at(); for (const id of Object.keys(SQUARE)) assert.ok(w.sees(p, id) && shown(w, p, id) >= .75, `${id} ${shown(w, p, id).toFixed(2)}`); w.close();
+  const w = await stay(SQUARE, [17.5, 1.6, 56]), p = w.at(); for (const id of Object.keys(SQUARE)) assert.ok(w.sees(p, id) && shown(w, p, id) >= .75, `${id} ${shown(w, p, id).toFixed(2)}`);
+  // (of all those places only the likeliest are looked at: three lines of sight for each of them, here from one place)
+  let lines = 0; const r = w.inner.rendered, ray = r.reach; r.reach = (a, c) => { lines++; return ray(a, c); }; for (const _ of (w.inner.stay as unknown as { find(...a: unknown[]): Generator }).find(-1, Object.keys(SQUARE), 16 / 9)); assert.ok(lines > 0 && lines <= 36, `${lines} lines of sight`); w.close();
 });
 test('outdoors: two at a table and a row of four are shown no worse than from half as many places', async () => {
   const ROW: Who = Object.fromEntries(['ada', 'bo', 'cy', 'dov'].map((id, i) => [id, { at: [30 + i * .8, 30], to: [30 + i * .8, 33] }])), TABLE: Who = { ada: { at: [30, 30], to: [31.4, 30] }, bo: { at: [31.4, 30], to: [30, 30] } };
