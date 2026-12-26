@@ -134,9 +134,14 @@ fn full(record: &str) -> String {
 
 /// The world of `w`, which nobody serves, with each second of `swaps` in every record of its log where the first was.
 fn rewritten(w: &Seeded, swaps: &[(String, String)]) {
-    let checkpoints = w.dir.join("checkpoints");
-    let kept = std::fs::read_dir(&checkpoints).map_or(0, |d| d.count());
-    assert_eq!(kept, 0, "the whole world is in its log");
+    // The checkpoint a first start takes is of the world before these kinds: what is rewritten is in the log alone.
+    for kept in std::fs::read_dir(w.dir.join("checkpoints")).unwrap() {
+        let kept = std::fs::read(kept.unwrap().path()).unwrap();
+        for (from, _) in swaps {
+            let held = kept.windows(from.len()).any(|x| x == from.as_bytes());
+            assert!(!held, "a checkpoint holds {from}");
+        }
+    }
     let path = w.dir.join("log");
     let log = sim::log::recover(&std::fs::read(&path).unwrap()).unwrap();
     let header = log.header.unwrap();
