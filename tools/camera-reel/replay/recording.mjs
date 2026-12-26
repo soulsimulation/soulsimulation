@@ -20,15 +20,15 @@ import { isMain } from '../../lib/is-main.mjs';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { nativeId } from '../../../apps/web/src/v2-engine/source/carry-fields.ts';
 import { ToldRows, toldIn } from '../../../apps/web/src/v2-engine/source/told-record.ts';
-import { publicLinks } from '../../../apps/web/src/v2-engine/source/source.ts';
-import { DAY_US, dayIndexKey, dayIndexOf } from '../../../apps/web/src/v2-engine/history-keys.ts';
+import { publicLinks, wayRows } from '../../../apps/web/src/v2-engine/source/source.ts';
+import { DAY_US, dayIndexKey, dayIndexOf, headerKey } from '../../../apps/web/src/v2-engine/history-keys.ts';
 import { TICK_US } from '../../../apps/web/src/v2-engine/tick.ts';
 import { hookOnce } from '../../playtest/observer/new-engine/stream.mjs';
 import { REPLICA_PKG } from '../../playtest/arena/new-engine/seat.mjs';
 import { needed } from './keep.mjs';
 import { pageAt } from './env.mjs';
 
-export const FORMAT = 'broadcast-recording/1';
+export const FORMAT = 'broadcast-recording/2';
 /** A part of the live stream is half a second (v2-engine/source/clock.ts). */
 export const PART_US = 500_000;
 const num = (v) => (typeof v === 'bigint' ? Number(v) : v), isMap = (v) => v instanceof Map;
@@ -68,9 +68,32 @@ async function bundles(base, fromUs, toUs) {
   const out = [];
   for (let day = Math.floor(fromUs / DAY_US); day <= Math.floor(toUs / DAY_US); day++) {
     const ix = await get(dayIndexKey(day));
-    if (ix) for (const [start, key] of needed(dayIndexOf(decode(ix)), fromUs, toUs)) { const b = await get(key); if (b) out.push({ start, b: decode(new Uint8Array(inflateRawSync(b))) }); }
+    if (ix) for (const [start, key, sha] of needed(dayIndexOf(decode(ix)), fromUs, toUs)) { const b = await get(key); if (b) { const bytes = new Uint8Array(inflateRawSync(b)); out.push({ start, sha, bytes, b: decode(bytes) }); } }
   }
-  return out;
+  return { bundles: out, header: await get(headerKey()) };
+}
+
+/** What the live reader (v2-engine/source/worker.ts) reads of a thing for the camera's map and the page's reader of the past leaves
+ *  out: its solids, doorways, stairs, whether it is the world's bounds, the ground's heights. Without them no wall stands. */
+export function standing(f) {
+  const rows = (v) => v.map((r) => r.map(num)), o = {};
+  if (Array.isArray(f.get(12))) o.solids = rows(f.get(12));
+  const ways = wayRows(f.get(21), nativeId); if (ways) o.ways = ways;
+  if (Array.isArray(f.get(22))) o.doorways = f.get(22).flatMap((r) => Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []);
+  if (f.get(20) === 'eden:extent') o.bounds = true;
+  if (f.has(24)) o.tileSize = num(f.get(24));
+  const t = f.get(25);
+  if (Array.isArray(t)) o.tiles = t.map((x) => [num(x[0]), num(x[1]), x[2], x[3]]);
+  else if (isMap(t) && t.get(1) === 1 && Array.isArray(t.get(3))) o.farBox = t.get(3).map(num);
+  return o;
+}
+/** Puts that on every thing of a bundle as the page read it (`seek`), from the replica's own timeline of the same bundle. */
+function stand(seek, timeline) {
+  const of = (v) => standing(v.get(6) ?? new Map()), first = new Map((timeline.get(2) ?? []).map((v) => [nativeId(v.get(1)), v])), later = new Map();
+  for (const t of timeline.get(3) ?? []) for (const v of t.get(2)) later.set(`${num(t.get(1))} ${nativeId(v.get(1))}`, v);
+  const put = (n, v) => { if (!v) throw new Error(`the page read ${n.id}, and the replica's timeline does not have it`); Object.assign(n, of(v)); };
+  for (const n of seek.nodes) put(n, first.get(n.id));
+  for (const t of seek.timeline?.transitions ?? []) for (const n of t.nodes) put(n, later.get(`${t.at} ${n.id}`));
 }
 
 /** The page's worker for the past, in this process. */
@@ -136,8 +159,11 @@ export async function readRecording({ history, fromUs, toUs, pkg = REPLICA_PKG, 
   if (base.startsWith('file:') && !existsSync(new URL('header', base))) throw new Error(`no history at ${history}`);
   const worker = await reader(), { V2History } = await import('../../../apps/web/src/v2-engine/history.ts');
   // the bundles, as the page's worker reads them and as they are written
-  const raw = await bundles(base, fromUs, toUs), seeks = [], ask = (at, seq) => new Promise((ok, no) => { worker.onmessage = ({ data: m }) => m.t === 'seeked' ? ok(m.s) : no(new Error(m.message)); worker.postMessage({ base, seq, at, now: toUs, until: toUs }); });
-  for (const { start } of raw) seeks.push(await ask(start, seeks.length + 1));
+  const { bundles: raw, header } = await bundles(base, fromUs, toUs), { historyTimeline } = await import('replica'), seeks = [], ask = (at, seq) => new Promise((ok, no) => { worker.onmessage = ({ data: m }) => m.t === 'seeked' ? ok(m.s) : no(new Error(m.message)); worker.postMessage({ base, seq, at, now: toUs, until: toUs }); });
+  for (const { start, sha, bytes, b } of raw) {
+    const s = await ask(start, seeks.length + 1), at = num(b.get(3)); seeks.push(s);
+    stand(s, decode(historyTimeline(header, bytes, sha, BigInt(at), BigInt(at + num(b.get(4))))));
+  }
   const world = partsOf(seeks, raw, fromUs, toUs);
   // the pictures' data, a minute at a time
   const past = new V2History(base, () => worker, { rulesVersion: 'souls-v2/1' });
@@ -152,15 +178,17 @@ export async function readRecording({ history, fromUs, toUs, pkg = REPLICA_PKG, 
   return { format: FORMAT, name, fromUs, toUs, chunks, records, ...world };
 }
 
+/** Refuses a recording without a single solid: the camera would go through everything there. */
+export function solid(r, what = 'the recording') { if (!r.first.nodes.some((n) => n.solids?.length)) throw new Error(`${what}: none of its ${r.first.nodes.length} things has solids, so no wall would stand in the camera's way`); return r; }
 export const save = (file, r) => writeFileSync(file, gzipSync(serialize(r), { level: 1 }));
-export function load(file) { const r = deserialize(gunzipSync(readFileSync(file))); if (r.format !== FORMAT) throw new Error(`${file} is not a ${FORMAT}`); return r; }
+export function load(file) { const r = deserialize(gunzipSync(readFileSync(file))); if (r.format === 'broadcast-recording/1') throw new Error(`${file} has no solids, so no wall would stand in the camera's way: make it anew from the world's history (recording.mjs)`); if (r.format !== FORMAT) throw new Error(`${file} is not a ${FORMAT}`); solid(r, file); return r; }
 
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2), opt = (k) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : undefined; };
   const from = opt('from'), fromUs = /^\d+(\.\d+)?$/.test(from ?? '') ? Number(from) * 1e6 : Date.parse(from ?? '') * 1000, minutes = Number(opt('minutes') ?? 10);
   if (!opt('history') || !opt('out') || !Number.isFinite(fromUs)) { console.error('usage: recording.mjs --history <folder or address> --from <ISO time | world seconds> [--minutes 10] [--pkg <dir>] [--bodies <bodies.json>] --out <file>'); process.exit(2); }
   const r = await readRecording({ history: opt('history'), fromUs, toUs: fromUs + minutes * 60e6, pkg: opt('pkg') ?? REPLICA_PKG, bodies: opt('bodies') ?? null, name: opt('name') ?? '' });
-  save(opt('out'), r);
+  solid(r); save(opt('out'), r);
   const people = Object.values(r.records.at(-1)?.records ?? {}).filter((x) => x.kind === 'human');
   console.log(`${r.chunks.length} s of picture, ${r.parts.length} parts, ${r.told.length} named events, ${people.length} bodies (${people.filter((p) => p.human?.soul).length} with a Soul)`);
   process.exit(0);

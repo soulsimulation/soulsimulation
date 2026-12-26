@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, plainDirector, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
-import { against, different, duel, listNumbers, ranIn, verdict } from './contest.mjs';
+import { against, countedApart, different, duel, listNumbers, ranIn, verdict } from './contest.mjs';
 import { changedSince, codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
 import { Lens } from './box.mjs';
+import { FORMAT, load, save, solid, standing } from './recording.mjs';
 
 const item = (what, who, since, end, more = {}) => ({ what, name: null, who: new Set(who), target: null, since, begun: what === 'walk' ? null : since, end, ended: true, lines: [], ...more });
 const line = (who, at, end) => item('line', [who], at, end);
@@ -266,6 +267,18 @@ test('a glide to a new choice ends no shot', () => {
   const list = (cut) => [shot(0, 20, 'x', 'a'), { ...shot(20, 24, 'y', 'b'), cut }, { ...shot(24, 44, 'z', 'c'), cut }, { ...shot(44, 60, 'x', 'a'), cut: true }], w = in6(far, 'abc'.split('').map((k) => item('act', [k], 0, 600)));
   const cut = score(list(true), w), glided = score(list(false), w); assert.deepEqual([cut.short > 0, cut.length], [true, 20]); assert.deepEqual([glided.short, glided.length], [0, 44]);
   for (const q of ['best', 'groups', 'rhythm', 'stays', 'ends', 'changes', 'returns', 'view']) assert.equal(glided[q], cut[q], q);
+});
+test('what stands in the way is kept, and a recording without it is refused', () => {
+  const box = [1000n, 0, 500, 100, 90000, 0, 2600, 'wall', 1], f = new Map([[12, [box.slice(0, 7)]], [22, [[1, 'souls:way', 0, 0, 90000, 900, 2000]]], [24, 32000], [25, [[0, -1, new Uint8Array(16), new Uint8Array(4)]]]]);
+  const o = standing(f); assert.deepEqual([o.solids, o.doorways, o.tileSize, o.tiles[0].slice(0, 2), 'ways' in o, 'bounds' in o], [[[1000, 0, 500, 100, 90000, 0, 2600]], [[0, 0, 90000, 900, 2000]], 32000, [0, -1], false, false]);
+  assert.deepEqual([standing(new Map()), standing(new Map([[20, 'eden:extent']]))], [{}, { bounds: true }]);
+  const rec = (n) => ({ first: { nodes: [{ id: 'a' }, n] } }); assert.doesNotThrow(() => solid(rec({ id: 'b', ...o }))); assert.throws(() => solid(rec({ id: 'b', solids: [] }), 'x.rec'), /x\.rec: none of its 2 things has solids/);
+  const dir = mkdtempSync(join(tmpdir(), 'rec-')), put = (r) => { save(join(dir, 'r'), r); return join(dir, 'r'); };
+  assert.throws(() => load(put({ format: 'broadcast-recording/1' })), /no wall would stand/); assert.throws(() => load(put({ format: FORMAT, ...rec({ id: 'b' }) })), /none of its 2/); assert.doesNotThrow(() => load(put({ format: FORMAT, ...rec({ id: 'b', ...o }) })));
+});
+test('a verdict only over contests counted by one and the same sum', () => {
+  assert.equal(countedApart([{ name: 'A', counted: 'x' }, { name: 'B', counted: 'x' }], 'x'), null);
+  for (const l of [[{ name: 'A', counted: 'x' }, { name: 'B', counted: 'y' }], [{ name: 'A', counted: 'y' }], [{ name: 'A' }]]) assert.match(countedApart(l, 'x'), /--again/);
 });
 test('the plain opponent holds one who does something for 60 s, then another', () => {
   const w = in6(far, [item('act', ['a'], 0, 600), item('act', ['b'], 0, 600), item('act', ['c'], 300, 600)]), lists = Array.from({ length: 20 }, (_, s) => plainDirector(w, s + 1));

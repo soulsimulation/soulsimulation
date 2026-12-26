@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AHEAD, MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, WINNER, SHARE, VIEW_S, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, plainDirector, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
 import { GRID } from './truth.mjs';
-import { changedSince, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
+import { COUNTS, changedSince, codeOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 
 const HERE = fileURLToPath(import.meta.url), RATES = [10, 20, 30, 60];
 
@@ -112,9 +112,14 @@ const ranLine = (r) => r ? `${r.commit}${r.query ? ` ?${r.query}` : ', no query'
 /** What a director ran with over several contests, and whether that is one director: the same code and query everywhere, switched on. */
 export const ranIn = (contests, d) => ({ line: [...new Set(contests.map((c) => ranLine(c.ran?.[d])))].join(' / '), one: new Set(contests.map((c) => c.ran?.[d] ? `${c.ran[d].code} ${c.ran[d].query}` : 'unknown')).size === 1 && !!contests[0].ran?.[d] && !contests.some((c) => c.like?.includes(d)) });
 
+/** Why these contests can't be compared, or null: counted by other sums, or by an unknown one. `now`: this checkout's. */
+export const countedApart = (contests, now) => contests.every((c) => c.counted === now) ? null : `not all of these were counted by this checkout's rules (${now}): ${contests.map((c) => `${c.name} by ${c.counted ?? 'nobody knows which'}`).join(', ')}. Count their lists anew with --again, then ask for the verdict`;
+
 async function main() {
+  const counted = codeOf(resolve(HERE, '../../../..'), COUNTS).sum; // (now: what this process has loaded)
   if (process.argv.includes('--verdict')) {
     const files = process.argv.slice(process.argv.indexOf('--verdict') + 1), contests = files.map((x) => JSON.parse(readFileSync(x, 'utf8'))), names = Object.keys(contests[0].table).filter((d) => contests.every((c) => c.table[d]));
+    const apart = countedApart(contests, counted); if (apart) throw new Error(apart);
     for (const a of names.filter((d) => !d.startsWith('random'))) for (const b of names) if (a !== b) { for (const d of [a, b]) if (!d.startsWith('random')) { const r = ranIn(contests, d); console.log(`${r.one ? '' : 'NOT THE SAME CODE IN ALL OF THESE, or not switched on: '}${d}: ${r.line}`); } const v = verdict(contests, a, b); console.log(`${a} against ${b}: ${v.better ? 'BETTER' : v.holds ? `ahead everywhere, but in ${v.apart} independent recordings, ${v.judged} of them with every question judged, not 6` : 'not better, which is not to say worse'}${v.barred.length ? `. What bars it:\n${v.barred.map((x) => `  - ${x}`).join('\n')}` : ''}\n${v.each.map((e) => `  ${e.name}: ${duelLine(e)}`).join('\n')}`); }
     return;
   }
@@ -187,7 +192,7 @@ async function main() {
     `The whole is a hint and decides nothing. Best to worst on it: ${main_.map((c) => `${c} ${(mean(table[c].whole) * 100).toFixed(1)}`).join(', ')} (means). With other weights:`, ...turns,
     ...(beaten.length ? [`**The reference is not the best path**: a seed of ${beaten.join(' and ')} keeps the hard rules and beats it.`] : []), '',
     `Openings at ${at.most ? `${at.most.at} s, ${at.most.scenes} scenes` : 'no moment'}; ${at.tie.length} moments with two equal scenes, ${at.worse.length} with one clearly better. Random draws from ${lengths.length} shot lengths of today's, and from its framings of ${mean(sizes).toFixed(1)} bodies on average.`].join('\n');
-  writeFileSync(join(out_, 'table.md'), text + '\n'); writeFileSync(join(out_, 'scores.json'), JSON.stringify({ name, of: opt('of') ?? name, seconds, seeds, fps, ran, like, reference: { whole: ref.whole, ...ref.s }, reach, aims, goal, out: [...out], distinct, table }));
+  writeFileSync(join(out_, 'table.md'), text + '\n'); writeFileSync(join(out_, 'scores.json'), JSON.stringify({ name, of: opt('of') ?? name, seconds, seeds, fps, counted, ran, like, reference: { whole: ref.whole, ...ref.s }, reach, aims, goal, out: [...out], distinct, table }));
   keep(ref.shots);
   console.log(text);
 }
