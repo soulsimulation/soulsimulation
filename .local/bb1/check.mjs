@@ -64,7 +64,9 @@ async function page(tag, ask, ctx = { viewport: { width: 1600, height: 900 }, de
 }
 const info = (p) => p.evaluate(() => { const s = window.__soulsEntity, r = s?.renderer?.info; return { calls: r?.render.calls, tris: r?.render.triangles, geometries: r?.memory.geometries, textures: r?.memory.textures, drawn: s?.layer?.drawn?.size }; });
 /** The page's memory: its own heap, and what its browser processes hold (each shared page counted once). */
-async function weight(p) { const heap = await p.evaluate(() => Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1048576)); let pss = 0, big = 0; for (const d of readdirSync('/proc')) if (/^\d+$/.test(d) && /chrom|headless/i.test(read(`/proc/${d}/comm`)) && read(`/proc/${d}/environ`).includes(scratchMark)) { const k = Number(/^Pss:\s+(\d+)/m.exec(read(`/proc/${d}/smaps_rollup`))?.[1] ?? 0) / 1024; pss += k; big = Math.max(big, k); } return { heapMB: heap, browserMB: Math.round(pss), largestProcessMB: Math.round(big), ...(await info(p)) }; }
+async function weight(p) { const heap = await p.evaluate(() => Math.round((performance.memory?.usedJSHeapSize ?? 0) / 1048576)); let pss = 0, big = 0, n = 0; const up = new Map(), marked = (d) => { for (let i = 0; i < 12 && d > 1; i++) { if (read(`/proc/${d}/environ`).includes(scratchMark) && /chrom|headless/i.test(read(`/proc/${d}/comm`))) return true; d = up.get(d) ?? 0; } return false; };
+  for (const d of readdirSync('/proc')) if (/^\d+$/.test(d)) { const q = read(`/proc/${d}/stat`), k = q.lastIndexOf(') '); if (k > 0) up.set(+d, +q.slice(k + 2).split(' ')[1]); }
+  for (const d of up.keys()) if (/chrom|headless/i.test(read(`/proc/${d}/comm`)) && marked(d)) { const k = Number(/^Pss:\s+(\d+)/m.exec(read(`/proc/${d}/smaps_rollup`))?.[1] ?? 0) / 1024; pss += k; n += k > 0; big = Math.max(big, k); } return { heapMB: heap, browserMB: Math.round(pss), largestProcessMB: Math.round(big), processes: n, ...(await info(p)) }; }
 const scratchMark = `BB1_MARK=${scratch}`; process.env.BB1_MARK = scratch;
 async function settle(p, ms, still = 3000, from = Date.now()) { const t = Date.now(); let was = '', since = t, i = {}; while (Date.now() - t < ms) { i = await info(p).catch(() => ({})); const n = `${i.drawn} ${i.geometries} ${i.textures}`; if (n !== was) { was = n; since = Date.now(); } if (Date.now() - since > still && i.geometries) break; await sleep(120); } return { wholeMs: since - from, stood: Date.now() - since > still, ...i }; }
 const free = async (p) => { const b = p.locator('button.camera-main'); if (await p.locator('.viewer-camera-chip').getAttribute('data-camera').catch(() => '') === 'broadcast') await b.click({ timeout: 5000 }).catch(() => {}); await sleep(200); };
@@ -87,7 +89,14 @@ async function drive(who, to) { const t = Date.now(); for (let k = 0; k < 8 && g
 const where = async (who) => { const a = await seats[who].cli('look').catch(() => null), p = a?.at ?? a?.you?.at ?? a?.self?.at ?? null; return p ? JSON.stringify(p).slice(0, 80) : plain(JSON.stringify(a)).slice(0, 160); };
 
 // ------------------------------------------------------------ pictures
-const VIEWS = [['above', [-1100, 900, 1900], [-900, 0, 350], 6000], ['camp', [40, 14, 34], [-20, 1, -20]], ['camp-car', [-88, 3, 50], [-104, 0.8, 44]], ['highway', [-780, 9, -600], [-900, 0, -640], 4000], ['road-to-town', [-985, 6, 760], [-1100, 0, 830], 4000], ['town-above', [-1290, 95, 1330], [-1540, 0, 1060], 4000], ['town-street', [-1570, 1.8, 980], [-1570, 1.6, 1100]], ['the-inn', [-1874, 1.8, 846], [-1842, 2.8, 861]], ['the-drive-in', [-1466, 1.8, 1084], [-1530, 3, 1110]], ['beach', [-1580, 5, 1660], [-1520, 0, 1800], 4000], ['the-sea', [-1500, 2, 1740], [-1700, 0, 1900], 4000]];
+const VIEWS = [['above', [-1100, 900, 1900], [-900, 0, 350], 6000], ['camp', [40, 14, 34], [-20, 1, -20]], ['camp-car', [-88.2, 1.9, 34.6], [-93.2, 0.7, 29]], ['highway', [-1098, 2.4, -112], [-980, 0.5, -209], 4000], ['highway-above', [-1040, 60, -40], [-1000, 0, -190], 4000], ['road-to-town', [-985, 6, 760], [-1100, 0, 830], 4000], ['town-above', [-1290, 95, 1330], [-1540, 0, 1060], 4000], ['town-street', [-1570, 1.8, 980], [-1570, 1.6, 1100]], ['the-inn', [-1874, 1.8, 846], [-1842, 2.8, 861]], ['the-drive-in', [-1466, 1.8, 1084], [-1530, 3, 1110]], ['beach', [-1580, 5, 1660], [-1520, 0, 1800], 4000], ['the-sea', [-1500, 2, 1740], [-1700, 0, 1900], 4000]];
+async function again() {
+  await start(); for (const n of ['Ada', 'Bo', 'Cy']) await soul(n); const car = (await seats.Ada.cli('find', 'car')).found?.find((f) => /open.car/.test(`${f.kind} ${f.name}`))?.id;
+  await place(); const v = await page('second', 'hour=15:00'); await free(v.p); const see = async (n, eye, at, far) => { await go(v.p, eye, at, far); await settle(v.p, 12_000, 2000); await go(v.p, eye, at, far); await sleep(500); await v.shot(n); };
+  for (const [n, eye, at, far] of VIEWS.filter(([n]) => /camp-car|highway/.test(n))) await see(n, eye, at, far);
+  const a = await act('Ada', 'act', `ride:${car}`, '--wait'), b = await act('Bo', 'act', `board:${car}`, '--wait'); step('two get into the car', a.ok === true && b.ok === true, { answers: [did(a), did(b)] }); await see('in-the-car', [-88.2, 1.9, 34.6], [-93.2, 0.7, 29]);
+  await v.end(); await shut();
+}
 async function pictures() {
   await start(); for (const n of NAMES.slice(0, 3)) await soul(n); step('three Souls are in it', true);
   await place();
@@ -131,5 +140,5 @@ async function stay() {
 
 let code = 0; const down = async () => { going = false; clearInterval(sampler); await shut(); for (const s of Object.values(seats)) await s.stop().catch(() => {}); const g = group; await world?.stop().catch((e) => say('stop', plain(e))); try { if (world) spawnSync('cp', ['-R', join(world.world.dir, 'logs'), join(out, 'world-logs')]); } catch { /* none */ } if (g && existsSync(`/sys/fs/cgroup${g}`)) spawnSync('systemctl', ['--user', 'stop', g.split('/').pop()]); spawnSync('rm', ['-rf', scratch]); };
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
-try { await ({ pictures, stay })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
+try { await ({ pictures, again, stay })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
 process.exit(code || Number(facts.steps.some((s) => !s.ok)));
