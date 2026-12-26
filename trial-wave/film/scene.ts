@@ -16,6 +16,7 @@ const facing = (deg: number) => { const a = deg * Math.PI / 180; return [Math.ro
 type B = { x: number; z: number; to: number; size?: string; look?: number; seated?: boolean; holds?: 1 | 2; moves?: [string, number, number, (1 | 2)?, number?][]; walk?: [number, number, number] };
 export type Scene = { bodies: B[]; camera: [number, number, number, number, number, number, number]; from: number; until: number };
 let templates: any[] = []; const looks = new Map<string, any>();
+export function use(t: any[], l: Map<string, any>) { templates = t; for (const [k, v] of l) looks.set(k, v); }
 export async function load() {
   await seededLooksReady(); setHumanGround(() => 0); const loader = new GLTFLoader();
   templates = await Promise.all(Object.keys(CHARACTER_WIRE).map(async (name) => { const w = (CHARACTER_WIRE as any)[name], m: any = await loader.loadAsync('/rig/' + w.mesh); m.animations = (await loader.loadAsync('/rig/' + w.clips)).animations; return templateFromGltf(name, m); }));
@@ -38,7 +39,10 @@ export function stage(renderer: THREE.WebGLRenderer, s: Scene, w: number, h: num
   const chunks = (b as any).view.takes.chunks.slice().sort((x: any, y: any) => x.take.startTick - y.take.startTick), gait = new RecordedGaitContinuity(), takes = chunks.map((c: any) => ({ take: c.take, walked: gait.offsets(chunks as never, c as never) }));
   const picture = () => { const object = new THREE.Mesh(new THREE.CylinderGeometry(.035, .03, .09, 16), new THREE.MeshStandardMaterial({ color: '#b8452e' })); object.geometry.translate(0, .045, 0); return { object, grip: [0, .04, 0], bounds: { min: [-.04, 0, -.04], max: [.04, .09, .04] }, dispose() {} }; };
   const people = new TakePeople(takes[0].take, { heldPicture: picture as never }); people.setTemplates(templates); people.setBodyTemplates(looks);
-  const humans = (people as any).humans, setFrame = humans.setFrame.bind(humans); humans.setFrame = (all: any[], ...more: any[]) => setFrame(all.map((p) => { const i = ids.findIndex((id) => p.id === id || p.id.endsWith(id)), look = s.bodies[i]?.look; return look === undefined ? p : { ...p, bodyModel: 'look' + look }; }), ...more);
+  const humans = (people as any).humans, setFrame = humans.setFrame.bind(humans); const wear = (p: any, look: string): any => { const o = { ...p, bodyModel: look }; // the look in the poses it comes from too: a pose of another look is none to come from
+    for (const k of ['seatOrigin', 'clipOrigin', 'heldArmOrigin']) if (o[k]) o[k] = { ...o[k], ...(o[k].sample ? { sample: wear(o[k].sample, look) } : {}), ...(o[k].history ? { history: o[k].history.map((h: any) => ({ ...h, sample: wear(h.sample, look) })) } : {}) };
+    if (o.seatGlide?.startSample) o.seatGlide = { ...o.seatGlide, startSample: wear(o.seatGlide.startSample, look) }; return o; };
+  humans.setFrame = (all: any[], ...more: any[]) => setFrame(all.map((p) => { const look = s.bodies[Number(/b[._](\d+)$/.exec(p.id)![1]) - 7].look; return look === undefined ? p : wear(p, 'look' + look); }), ...more);
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#b9d2e6'); scene.fog = new THREE.Fog('#b9d2e6', 30, 90);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#cfae7c' })); ground.receiveShadow = true; scene.add(ground, new THREE.HemisphereLight('#dfeaf5', '#a88a60', 1.6), people.group);
   const sun = new THREE.DirectionalLight('#fff3dd', 2.4); sun.position.set(6, 9, 5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, far: 40 }); scene.add(sun);
@@ -49,6 +53,6 @@ export function stage(renderer: THREE.WebGLRenderer, s: Scene, w: number, h: num
     people.setTake(take, walked); people.setWaterHistory(takes.map((x: any) => x.take).filter((x: any) => x.startTick <= take.startTick + take.ticks && x.startTick + x.ticks >= tick - 80));
     people.show((tick - take.startTick) * .05, t / 1e6 + 5); people.heldAgain(); people.group.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
     renderer.render(scene, camera);
-  }, dispose() { people.dispose(); } };
+  }, people, dispose() { people.dispose(); } };
 }
 export function renderer(canvas: HTMLCanvasElement, w: number, h: number) { const r = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true }); r.setSize(w, h, false); r.shadowMap.enabled = true; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = .9; return r; }
