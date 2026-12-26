@@ -15,7 +15,7 @@ import { catalogueOf, pinnedKinds, searchKinds } from '../v2-engine/creator-cata
 import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
-import { EditPreview, floorUnder, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, floorUnder, kindSize, previewBoxes, refusedPlainly, roomRound, thingIn, type Box, type DrawnThing } from './edit-preview.ts';
 
 type Entity = { layer?: { group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
   renderer?: { domElement: HTMLCanvasElement; compile?(o: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): unknown }; controls?: { enabled: boolean } };
@@ -136,6 +136,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     const pick = (x: number, y: number): string | null => {
       const nodes = buildNodes(); if (!nodes) return null;
       aim(x, y);
+      const here = boxed && roomRound(nodes, ray.ray.origin);
+      if (here) return thingIn(nodes, here.room, ray.ray, (k) => kindSize(k, live.current.entries));
       const hits = w.layer?.group ? ray.intersectObject(w.layer.group, true) : [];
       for (const h of hits) for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { const e = o.userData.entity; const id = typeof e === 'string' ? thingOf(nodes, e) : null; if (id) return id; }
       const at = hits[0]?.point ?? groundAt(x, y);
@@ -217,6 +219,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
 
     // the box under the pointer, once a picture: the kind to be placed, or the selected thing while it is dragged
     let over: { x: number; y: number } | null = null, aiming = 0;
+    let placed: { x: number; y: number } | null = null; // where one was just placed: no box for the next before the pointer leaves it
     const follows = () => {
       aiming = requestAnimationFrame(follows);
       const { mode: m, kind: k, selected: s, busy: b, entries: list } = live.current;
@@ -243,7 +246,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       }
     };
     const onMove = (e: PointerEvent) => {
-      if (boxed) over = e.target === canvas ? { x: e.clientX, y: e.clientY } : null;
+      if (placed && Math.hypot(e.clientX - placed.x, e.clientY - placed.y) > 12) placed = null;
+      if (boxed) over = e.target === canvas && !placed ? { x: e.clientX, y: e.clientY } : null;
       if (!press?.drag) return;
       e.stopPropagation();
       const g = press.from ? groundAt(e.clientX, e.clientY) : spotAt(e.clientX, e.clientY)?.at; if (!g) return;
@@ -278,6 +282,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         const op = placeOp(nodes, k, [g.x, g.y, g.z], stands.room);
         if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
         const size = kindSize(k, live.current.entries);
+        if (boxed) { placed = { x: e.clientX, y: e.clientY }; over = null; }
         void shown(size && { at: g.toArray(), yaw: stands.yaw, size }, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
         return;
       }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { EditPreview, floorUnder, kindSize, previewBoxes, refusedPlainly, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, floorUnder, kindSize, previewBoxes, refusedPlainly, thingIn, type Box, type DrawnThing } from './edit-preview.ts';
 import type { BuildNode } from '../v2-engine/creator-build.ts';
 import { previewedAt } from '../v2-engine/previewed.ts';
 
@@ -76,4 +76,8 @@ test('in a room a thing stands on its floor, turned as the room is; outside it, 
   assert.equal(f.room, 'r'); assert.ok(Math.abs(f.yaw - Math.PI / 2) < 1e-6); assert.ok(f.at.distanceTo(new THREE.Vector3(10.5, 1.1, -3)) < 1e-6);
   assert.equal(look([10, 5.7, 3], [10, 4.1, 0])!.room, 'up', 'the nearest floor below');
   assert.equal(look([10, 2.7, 3], [13, 1.1, 3]), null); assert.equal(look([20, 2.7, 0], [10, 1.1, 0]), null); assert.equal(look([10, 2.7, 3], [10, 2.7, -3]), null);
+  // what stands in it is picked by its box, turned as it stands; the house round it never is
+  nodes.set(...node('b1', 'x:bench', 'r', [3, 0, 0])); nodes.set(...node('b2', 'x:bench', 'r', [-3, 0, 0])); nodes.set(...node('b3', 'x:bench', 'up', [3, 0, 0]));
+  const at = (to: number[]) => { const e = new THREE.Vector3(10, 2.7, 1); return thingIn(nodes, 'r', new THREE.Ray(e, new THREE.Vector3(...to as [number, number, number]).sub(e).normalize()), () => [1.6, 0.9, 0.5]); };
+  assert.equal(at([10, 1.5, -3]), 'b1'); assert.equal(at([10, 1.5, 3]), 'b2'); assert.equal(at([10, 1.5, -2.3]), 'b1', 'long the way it is turned'); assert.equal(at([11, 1.5, -3]), null); assert.equal(at([10, 1.1, 1.2]), null);
 });

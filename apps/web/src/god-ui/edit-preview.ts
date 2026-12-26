@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { KIND_BOUNDS } from '../v2-engine/source/kind-bounds.ts';
 import { setPreviewed } from '../v2-engine/previewed.ts';
-import { isPlace, type BuildNode } from '../v2-engine/creator-build.ts';
+import { isPlace, isThing, type BuildNode } from '../v2-engine/creator-build.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
 
 /** Whether this page shows the boxes. Off for everybody until they are approved; `?boxes=1` shows them. */
@@ -24,20 +24,40 @@ export function kindSize(kind: string, entries: readonly unknown[] | null = null
   return sizeOf(bounds[k]) ?? sizeOf(e?.geometry?.bounds_mm);
 }
 
-/** The floor under the pointer of the room `eye` is in (its nearest one below), looking along `along`: where a thing would
- *  stand, how the room is turned, and the room. Null outside every room, or where the ray meets no floor of it. */
-export function floorUnder(nodes: ReadonlyMap<string, BuildNode>, eye: THREE.Vector3, along: THREE.Vector3): { at: THREE.Vector3; yaw: number; room: string } | null {
-  let best: { at: THREE.Vector3; yaw: number; room: string; up: number } | null = null;
+type Room = { room: string; floor: number; yaw: number; holds(x: number, z: number): boolean };
+/** The room `eye` is in: the one with the nearest floor below it. Null outside every room. */
+export function roomRound(nodes: ReadonlyMap<string, BuildNode>, eye: THREE.Vector3): Room | null {
+  let best: Room | null = null;
   for (const n of nodes.values()) {
     if (!n.outline?.length || n.parent === null || isPlace(nodes, n)) continue;
     const f = placedOf(nodes, n.id), up = f ? eye.y - f.p[1] : -1;
-    if (!f || up <= 0 || up > STOREY_M || (best && best.up <= up)) continue;
-    const holds = (x: number, z: number) => { const dx = x - f.p[0], dz = z - f.p[2], c = Math.cos(f.yaw), s = Math.sin(f.yaw); return inside(n.outline!, (dx * c - dz * s) * 1000, (dx * s + dz * c) * 1000); };
-    if (!holds(eye.x, eye.z) || along.y >= -1e-4) continue;
-    const at = eye.clone().addScaledVector(along, up / -along.y);
-    if (holds(at.x, at.z)) best = { at, yaw: f.yaw, room: n.id, up };
+    if (!f || up <= 0 || up > STOREY_M || (best && best.floor >= f.p[1])) continue;
+    const c = Math.cos(f.yaw), s = Math.sin(f.yaw);
+    const holds = (x: number, z: number) => { const dx = x - f.p[0], dz = z - f.p[2]; return inside(n.outline!, (dx * c - dz * s) * 1000, (dx * s + dz * c) * 1000); };
+    if (holds(eye.x, eye.z)) best = { room: n.id, floor: f.p[1], yaw: f.yaw, holds };
   }
-  return best && { at: best.at, yaw: best.yaw, room: best.room };
+  return best;
+}
+/** Where a thing would stand in the room `eye` is in, looking along `along`; null: not in a room, or no floor of it there. */
+export function floorUnder(nodes: ReadonlyMap<string, BuildNode>, eye: THREE.Vector3, along: THREE.Vector3): { at: THREE.Vector3; yaw: number; room: string } | null {
+  const r = along.y < -1e-4 ? roomRound(nodes, eye) : null; if (!r) return null;
+  const at = eye.clone().addScaledVector(along, (eye.y - r.floor) / -along.y);
+  return r.holds(at.x, at.z) ? { at, yaw: r.yaw, room: r.room } : null;
+}
+/** The first thing of `room` whose box the ray meets: in a room a click means what stands in it, never the house round it. */
+export function thingIn(nodes: ReadonlyMap<string, BuildNode>, room: string, ray: THREE.Ray, size: (kind: string) => Size | null): string | null {
+  let best: string | null = null, near = Infinity;
+  const up = new THREE.Vector3(0, 1, 0), box = new THREE.Box3(), own = new THREE.Ray(), hit = new THREE.Vector3();
+  for (const n of nodes.values()) {
+    if (n.parent !== room || !isThing(n)) continue;
+    const at = placedOf(nodes, n.id), s = at && size(n.kind); if (!s) continue;
+    const foot = new THREE.Vector3(...at.p);
+    own.origin.copy(ray.origin).sub(foot).applyAxisAngle(up, -at.yaw); own.direction.copy(ray.direction).applyAxisAngle(up, -at.yaw);
+    box.min.set(-s[0] / 2, 0, -s[2] / 2); box.max.set(s[0] / 2, s[1], s[2] / 2);
+    const d = own.intersectBox(box, hit)?.distanceTo(own.origin) ?? Infinity;
+    if (d < near) { near = d; best = n.id; }
+  }
+  return best;
 }
 /** Higher over a floor than this is not in its room. */
 const STOREY_M = 5;
@@ -104,7 +124,7 @@ class BoxPicture {
         transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, ...(behind ? { depthFunc: THREE.GreaterDepth } : {}) });
       return { m, share };
     };
-    const seen = mat(false, 0.2, 1.6, 1), hidden = mat(true, 0.12, 1, 0.3), arrow = mat(false, 1, 0, 0.9);
+    const seen = mat(false, 0.2, 1.6, 1), hidden = mat(true, 0.12, 1, 0.3), arrow = mat(false, 1, 0, 0.9); arrow.m.depthTest = false; // seen through grass and through the box itself
     this.mats = [seen, hidden, arrow];
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, order: number) => { const o = new THREE.Mesh(g, m); o.renderOrder = order; o.castShadow = o.receiveShadow = false; o.raycast = () => {}; return o; };
     this.body.add(mesh(geometry, hidden.m, 990), mesh(geometry, seen.m, 991));
@@ -113,7 +133,7 @@ class BoxPicture {
     this.group.visible = false;
   }
   put(b: Box): void {
-    const [w, h, d] = b.size.map((v) => Math.max(v, LEAST)) as Size, tip = Math.min(0.6, Math.max(0.16, Math.min(w, d) * 0.4));
+    const [w, h, d] = b.size.map((v) => Math.max(v, LEAST)) as Size, tip = Math.min(1.2, Math.max(0.22, Math.max(w, d) * 0.16));
     this.group.position.set(...b.at); this.group.rotation.set(0, b.yaw, 0);
     this.body.scale.set(w, h, d);
     this.front.position.set(0, 0.04, d / 2 + tip * 0.35); this.front.scale.set(tip, 1, tip);
