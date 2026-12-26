@@ -21,6 +21,8 @@
 //!   - a low thing: one whose own boxes, from the lowest foot to the highest top as it stands, are under [`LOW`] tall
 //!     (an area marked on the ground, a sheet lying flat) is no solid here, whichever of the two is new. A thing
 //!     with one low box and a tall one is not low;
+//!   - the boxes the world laid along a thing's line (a fence, a hedge: [`crate::borders`]), whichever of the two is new:
+//!     one ends at a house's wall and meets another's end there. A box of a thing's own is judged as ever;
 //!   - a pair that stood through each other before the change: it made no new overlap, so either may be moved, also to
 //!     where they still overlap;
 //!   - parts joined in one assembly: two things in slots of the same parent (an assembly's places) linked to each
@@ -489,7 +491,7 @@ pub(crate) fn untouched(before: &Tree, after: &Tree, ground: Id, part: &Part) ->
 }
 
 /// Each node whose boxes may reach the plan `bb` (`[x0, z0, x1, z1]`) in the frame of the open ground `ga`, with its
-/// own boxes there (none for a low thing, [`solid_boxes`]) and its top on legs ([`top_of`]), in one pass down from the
+/// own boxes there (none for a low thing or a laid one, [`solid_boxes`]) and its top on legs ([`top_of`]), in one pass down from the
 /// ground carrying each node's place. A node whose boxes cannot reach `bb` (its origin farther off than its rows'
 /// extent) is not read, and a carried thing (in a slot with no point, a hand's) is left out with what it holds.
 fn near(
@@ -528,7 +530,10 @@ fn near(
             stack.push((c, cpos, rot, p.orientation));
         }
         if near {
-            let own = unless_low(solid::now(n.fields(), x.pos, x.rot).unwrap_or_default());
+            let own = match crate::borders::laid(&n) {
+                true => Vec::new(),
+                false => unless_low(solid::now(n.fields(), x.pos, x.rot).unwrap_or_default()),
+            };
             each(n.id(), &own, top_of(tree, at, &x).as_ref());
         }
     }
@@ -741,9 +746,12 @@ fn boxes(tree: &Tree, h: Handle, frame: Handle) -> Vec<Solid> {
     solid::now(n.fields(), x.pos, x.rot).unwrap_or_default()
 }
 
-/// [`boxes`], none for a low thing.
+/// [`boxes`], none for a low thing or one whose boxes the world laid along its line.
 fn solid_boxes(tree: &Tree, h: Handle, frame: Handle) -> Vec<Solid> {
-    unless_low(boxes(tree, h, frame))
+    match tree.node(h) {
+        Some(n) if !crate::borders::laid(&n) => unless_low(boxes(tree, h, frame)),
+        _ => Vec::new(),
+    }
 }
 
 /// A thing's own boxes, or none when all of them together span less than [`LOW`] in height: it is no solid here.
