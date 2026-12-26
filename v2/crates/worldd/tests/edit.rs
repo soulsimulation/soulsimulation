@@ -2280,6 +2280,145 @@ fn course_of(stations: &[[i64; 2]], yaws: &[i64]) -> replica::schedule::course::
 }
 
 #[test]
+fn a_helper_furnishes_what_its_area_holds_and_the_lead_takes_anything_away() {
+    const FAR: i64 = 3_000_000;
+    let mut g = Grounds::new([FAR, -5_000, FAR + 10_000, 5_000]);
+    let (thing, ground) = (g.kind("testworld:box"), Ref::Node(g.ground));
+    // A box `half` each way about its spot, `x` mm along in what it is in.
+    let built = |name: u64, on: Ref, x: i64, half: i64| {
+        let boxes = numbers(&[&[0, 0, half, half, 0, 0, 1_000, 0, 0]]);
+        with(
+            place(name, &thing, on, spot(x * 1000, None)),
+            0,
+            vec![(12, boxes)],
+        )
+    };
+    let mut wrong = Vec::new();
+    // The lead's houses: one all inside the area, one 100 mm over its edge, one 101 mm, and a hall far over, with a
+    // table in it that is inside.
+    let mut house = |x: i64, half: i64| {
+        let lay = built(1, ground, FAR + x, half);
+        // One that stands in the area is laid under it.
+        let under = (0..=10_000).contains(&x).then_some("c:house");
+        g.edit(g.lead, under, vec![lay]).expect("a house").names[&1]
+    };
+    let [held, edge, over] =
+        [(5_000, 4_000), (9_000, 1_100), (9_000, 1_101)].map(|(x, h)| house(x, h));
+    let hall = house(14_000, 9_000);
+    let lay = vec![built(1, Ref::Node(hall), -8_000, 500)];
+    let table = g.edit(g.lead, Some("c:house"), lay).expect("a table").names[&1];
+    for (what, on, x, fits) in [
+        ("in a house it holds", held, 1_000, true),
+        ("in one at its edge", edge, 0, true),
+        ("in one over its edge", over, 0, false),
+        ("in the hall", hall, -8_000, false),
+        ("on a table in the hall", table, 0, false),
+    ] {
+        match g.help(vec![built(1, Ref::Node(on), x, 100)]) {
+            Ok(_) if fits => {}
+            Err(r)
+                if !fits
+                    && r.name == "edit.outside-claim"
+                    && r.detail.contains("not all inside") =>
+            {
+                assert_eq!(r.op, Some(0), "{what}: {r:?}");
+            }
+            r => wrong.push(format!("{what}: {:?}", r.map(|_| ()))),
+        }
+    }
+    // What it puts there in one edit is its own; and so is what stands on that, or in it.
+    let own = |on: Ref| {
+        let shelf = built(2, on, 100, 200);
+        vec![shelf, built(3, Ref::New(2), 0, 50)]
+    };
+    g.help(own(Ref::Node(held))).expect("a shelf and a cup");
+    let mut new = own(Ref::New(1));
+    new.insert(0, built(1, ground, FAR + 2_000, 1_000));
+    g.help(new).expect("a hut of its own, furnished");
+    match g.help(own(Ref::Node(hall))) {
+        Err(r) if r.name == "edit.outside-claim" => {}
+        r => wrong.push(format!("a shelf in the hall: {:?}", r.map(|_| ()))),
+    }
+    // What the lead put in the hall it may still paint and take away: that stands in its area.
+    let paint = Op::Set {
+        node: Ref::Node(table),
+        field: 12,
+        to: numbers(&[&[0, 0, 400, 400, 0, 0, 900, 0, 0]]),
+    };
+    g.help(vec![paint]).expect("the table, smaller");
+
+    // The lead takes the hall away, naming no area: it stands outside, whatever is in it. A helper cannot.
+    let gone = |id: Id| {
+        vec![Op::Remove {
+            node: Ref::Node(id),
+        }]
+    };
+    let r = g
+        .help(gone(hall))
+        .map(|_| ())
+        .expect_err("not the helper's");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    let lead = g.lead;
+    if let Err(r) = g.edit(lead, None, gone(hall)) {
+        wrong.push(format!("the hall, by the lead: {r:?}"));
+    }
+    // One that stands in the area it takes away under it, though something in it stands outside.
+    let lay = vec![built(1, Ref::Node(over), 2_000, 100)];
+    g.edit(lead, None, lay).expect("a step outside");
+    let r = g
+        .edit(lead, None, gone(over))
+        .map(|_| ())
+        .expect_err("in the area");
+    assert_eq!(r.name, "edit.claimed", "{r:?}");
+    let r = g
+        .help(gone(over))
+        .map(|_| ())
+        .expect_err("the step is outside");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    if let Err(r) = g.edit(lead, Some("c:house"), gone(over)) {
+        wrong.push(format!("a house with a step outside: {r:?}"));
+    }
+    // And what crosses the edge itself: a path laid before there was an area.
+    let areas = |g: &mut Grounds, some: bool| {
+        let area = [FAR, -5_000, FAR + 10_000, 5_000];
+        let row = helpers_row("c:house", "part:house", area, helper_id(7));
+        g.areas(if some { vec![row] } else { vec![] });
+    };
+    areas(&mut g, false);
+    let path = road(
+        1,
+        &thing,
+        ground,
+        &[[FAR - 9_000, 0], [FAR + 9_000, 0]],
+        2_000,
+    );
+    let path = g.edit(lead, None, vec![path]).expect("a path").names[&1];
+    areas(&mut g, true);
+    let r = g
+        .edit(lead, None, gone(path))
+        .map(|_| ())
+        .expect_err("in the area too");
+    assert_eq!(r.name, "edit.claimed", "{r:?}");
+    let r = g
+        .help(gone(path))
+        .map(|_| ())
+        .expect_err("it goes on outside");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    if let Err(r) = g.edit(lead, Some("c:house"), gone(path)) {
+        wrong.push(format!("a path across the edge: {r:?}"));
+    }
+    // A thing all outside is not taken away under the area.
+    let far = g.edit(lead, None, vec![built(1, ground, FAR - 9_000, 500)]);
+    let far = far.expect("a box far off").names[&1];
+    let r = g
+        .edit(lead, Some("c:house"), gone(far))
+        .map(|_| ())
+        .expect_err("outside");
+    assert_eq!(r.name, "edit.outside-claim", "{r:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn a_thing_a_helper_sends_on_a_course_stays_in_its_area_all_the_way() {
     use replica::schedule::calls::{Call, Calls, F_CALLS};
     use replica::schedule::{F_COURSE, F_SEAT_COURSES, F_STEER, course::pose_at};

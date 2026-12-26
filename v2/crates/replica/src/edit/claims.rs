@@ -21,9 +21,9 @@
 //! (`edit.outside-claim`); an edit sent under no claim does not touch anything inside a live claim (`edit.claimed`);
 //! an edit naming a claim that is not live is refused `edit.claim-unknown`. Where a thing is: the points of its
 //! outline (field 11) and line (16) when it has a shape, a road or a lawn standing at its parent's origin (#3962),
-//! else its origin, in the root's frame; a removal tests the whole subtree, a move each node before and after; a place
-//! tests its spot in its parent (a slot's offset aside); a set of an outline or line tests the old and the new shape;
-//! a removal also tests the owning end of the doorway its field 7 names, whose rows the unlink rewrites.
+//! else its origin, in the root's frame; a removal tests the thing, and a helper's the whole subtree; a move tests each
+//! node before and after; a place its spot in its parent (a slot's offset aside); a set of an outline or line the old
+//! and the new shape; a removal also the owning end of the doorway its field 7 names, whose rows the unlink rewrites.
 //!
 //! A helper's edit (#3727) keeps what it builds inside the area too, up to [`EDGE_MM`] past its edge (half a wall drawn
 //! along it): the boxes, floors, stairs, doorways, outline and line, as wide as it is, of each thing it places, moves
@@ -33,7 +33,10 @@
 //! what the world writes of one under way (who drives it, where its seats run, the stops it makes) is not a helper's to
 //! write. A door it places or changes is of a doorway inside the area. Of the open ground a helper changes the land
 //! alone, cell by cell inside its area ([`on_the_ground`]), and only where the area holds the ground's own origin,
-//! where any edit of the ground is asked. The world's creator is not bound by this, under a claim or none.
+//! where any edit of the ground is asked. It puts nothing into a thing that is not all inside its area
+//! ([`Left::in_another`]). The world's creator is not bound by this, under a claim or none; and it can always take a
+//! thing away with all that is in it: under no claim one that is in none itself, else under the claim that it stands in
+//! or reaches into. Only a door of a doorway that another claim holds waits for that one.
 
 use super::{Edit, Op, Ref, Refused, reach, refuse};
 use crate::apply::Replica;
@@ -937,6 +940,41 @@ impl Left<'_> {
         Value::Array(rows)
     }
 
+    /// The first thing of the world's that `r`, one this edit places, is in and that `c` does not hold all of, up to
+    /// [`EDGE_MM`] past its edge: another's house, whose inside is not a helper's to furnish. The open ground and the
+    /// world itself are everybody's to build on, and in a world with no open ground what stands right in the world: its
+    /// rooms are its floor. `known` keeps the answer for each thing asked before.
+    fn in_another(&self, c: &Claim, r: Ref, known: &mut BTreeMap<Ref, bool>) -> Option<Ref> {
+        let mut at = r;
+        while let Some(up) = self.parent(at)? {
+            let above = self.parent(up)??;
+            if self.is_ground(up) || self.parent(above)?.is_none() && !self.has_ground() {
+                return None;
+            }
+            let held = matches!(up, Ref::New(_))
+                || *known.entry(up).or_insert_with(|| {
+                    self.pieces(up).is_some_and(|own| {
+                        let mut corners = own.iter().flat_map(|(_, _, at)| at);
+                        corners.all(|&p| c.past(p) <= EDGE_MM)
+                    })
+                });
+            if !held {
+                return Some(up);
+            }
+            at = up;
+        }
+        None
+    }
+
+    /// Whether the world has an open ground: a thing of that kind right in it.
+    fn has_ground(&self) -> bool {
+        let tree = self.tree;
+        let in_it = tree.children(tree.root()).into_iter().flatten();
+        in_it
+            .filter_map(|&h| tree.node(h))
+            .any(|n| self.is_ground(Ref::Node(n.id())))
+    }
+
     fn is_ground(&self, r: Ref) -> bool {
         self.kind(r)
             .is_some_and(|k| crate::arrival::is_ground(k.as_str()))
@@ -1021,7 +1059,19 @@ fn inside(c: &Claim, left: &Left<'_>, things: &BTreeMap<Ref, usize>) -> Result<(
         shapes: &same,
     };
     let (mut goes, mut went) = (Goings::new(), Goings::new());
+    let mut covered = BTreeMap::new();
     for (&r, &op) in things {
+        if matches!(r, Ref::New(_))
+            && let Some(house) = left.in_another(c, r, &mut covered)
+        {
+            let why = format!(
+                "{} would be in {}, which is not all inside {}; next: put it into something that is, or on the ground",
+                super::ref_text(r),
+                super::ref_text(house),
+                c.show()
+            );
+            return refuse(Some(op), "edit.outside-claim", why);
+        }
         for field in [F_STEER, F_SEAT_COURSES, F_CALLS] {
             let says = left.field(r, field).filter(|v| !is_empty(v));
             if says.is_some() && says != before.field(r, field) {
@@ -1658,9 +1708,17 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                         things.insert(wall, i);
                     }
                 }
+                // The lead takes a thing away with all that is in it, a helper's things too, and under a claim also one
+                // that only reaches into it: under none that is inside a claim. A helper takes what is all in its area.
+                let reaches = mine.filter(|_| helped.is_none()).is_some_and(|c| {
+                    let mut own = points_of(tree, &placed, *node).into_iter().flatten();
+                    own.any(|p| c.holds(p))
+                });
                 let mut stack = vec![*node];
                 while let Some(r) = stack.pop() {
-                    add(&mut t, points_of(tree, &placed, r));
+                    if helped.is_some() || r == *node && !reaches {
+                        add(&mut t, points_of(tree, &placed, r));
+                    }
                     things.remove(&r);
                     if let Ref::Node(id) = r
                         && let Some(cs) = tree.handle(id).and_then(|h| tree.children(h))
