@@ -28,13 +28,10 @@ const gust = (shader: LookShader) => {
 };
 /** three's own beginning of a normal: flat, or the corners', turned over on the far side of a surface with two. */
 const BEGIN = /#ifdef FLAT_SHADED\s+vec3 fdx[\s\S]+?#else\s+vec3 normal = normalize\( vNormal \);\s+#ifdef DOUBLE_SIDED\s+normal \*= faceDirection;\s+#endif\s+#endif/;
-/** A flat surface's corners have no normal: that is how the card knows it. And one with a single side is only ever seen from its front. */
+/** A flat surface's corners have no normal: that is how the card knows it. And of a surface with a single side, or turned inside out, only
+ *  what counts as its front is ever drawn. */
 const NORMAL = /* glsl */`vec3 flatX = dFdx( vViewPosition ), flatY = dFdy( vViewPosition );
-#ifdef FLIP_SIDED
-vec3 normal = dot( vNormal, vNormal ) > 0.0 ? normalize( vNormal ) : normalize( cross( flatX, flatY ) );
-#else
-vec3 normal = dot( vNormal, vNormal ) > 0.0 ? normalize( vNormal ) * faceDirection : normalize( cross( flatX, flatY ) );
-#endif`;
+vec3 normal = dot( vNormal, vNormal ) > 0.0 ? normalize( vNormal ) * faceDirection : normalize( cross( flatX, flatY ) );`;
 const FLAT = (text: string) => `\n#ifdef FLAT_SHADED\n${text}\n#endif`;
 const normals: readonly Swap[] = [
   ['vertexShader', '#include <normal_pars_vertex>', (s) => s + FLAT('varying vec3 vNormal;')],
