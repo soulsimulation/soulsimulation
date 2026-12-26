@@ -11,6 +11,16 @@ use replica::kinds::defined;
 
 const M: i64 = 1_000_000;
 
+fn all_parts(w: &Seeded) -> Vec<replica::effects::Part> {
+    sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records
+        .into_iter()
+        .filter(|r| !sim::recorder::is_input(r))
+        .map(|r| replica::effects::Part::read(&r).unwrap())
+        .collect()
+}
+
 /// A thing of kind `kind` that one hand holds, with the state fields `state`.
 fn small(kind: &str, state: &str) -> String {
     format!(
