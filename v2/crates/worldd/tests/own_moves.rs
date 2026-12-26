@@ -140,17 +140,26 @@ impl God {
 
     /// One of `kind` on the open ground, `x` µm along.
     async fn places(&mut self, w: &Seeded, kind: &str, x: i64) -> Id {
+        self.places_at(w, kind, x, 0).await
+    }
+
+    /// The same `up` over the ground, um, hanging there when that is not 0.
+    async fn places_at(&mut self, w: &Seeded, kind: &str, x: i64, up: i64) -> Id {
         let op = Op::Place {
             name: 1,
             kind: Name::new(kind).unwrap(),
             parent: Ref::Node(w.ground),
             at: Spot {
                 slot: None,
-                position: v3(x, 0, 6 * M),
+                position: v3(x, up, 6 * M),
                 orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: w.ground,
-                    height: 0,
+                support: if up == 0 {
+                    Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    }
+                } else {
+                    Support::None
                 },
             },
             audience: Audience::Everyone,
@@ -348,7 +357,7 @@ fn to_the_point(there: u32) -> String {
 
 /// #11060: a creator's movement whose hand goes to a point of the thing, of two kinds that have nothing in common but the
 /// key: a bell with its rim before the chest and a stone with a mark above the shoulder. The Soul walks up to each, as for a
-/// common move. A lamp whose point no arm reaches is refused, and nobody moves a hand.
+/// common move. At a lamp that hangs beyond an arm's reach it is refused, and nobody moves a hand.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_beyond_reach_not_at_all() {
     let (w, socket, process, scope, mut god) = opened("ownpt", 1).await;
@@ -402,12 +411,12 @@ async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_beyond_re
         assert_eq!(text(&r[&2]), format!("{full}/ring_wide"));
         assert_eq!(text(&r[&6]), point, "the point its step names");
     }
-    let lamp = tall("mine:lamp", "bulb", 3400, 400, &at("bulb"));
+    let lamp = tall("mine:lamp", "bulb", 100, 400, &at("bulb"));
     let full = god.defines(&w, &lamp).await;
-    let thing = god.places(&w, &full, 12 * M).await;
+    let thing = god.places_at(&w, &full, 12 * M, 4 * M).await;
     let before = told(&w, body).len();
     let got = does(&mut h, "mine:greet", thing);
-    println!("a point 3.4 m up: {got:?}");
+    println!("a lamp 4 m up: {got:?}");
     refused_as(&got, "out-of-reach", "mine:lamp");
     assert_eq!(told(&w, body).len(), before, "no hand moves");
     drop(process);
