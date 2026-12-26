@@ -1,5 +1,5 @@
 //! A played thing whose player stands at it by a link alone (a music stand; `within_mm`): it is its player's while that
-//! Soul is there, and once it has gone (to another stand, away over the ground, its client away, retired) the world ends
+//! Soul is there, and once it has gone (to another stand, away over the ground, its client away) the world ends
 //! the link and leaves the thing as its own `stop` would, silent, so the next player can play.
 //!
 //! `cargo test -p worldd --test acts player_gone -- --nocapture`.
@@ -97,24 +97,24 @@ fn a_stand_is_free_and_silent_when_its_player_has_gone() {
     world.stop();
 }
 
-/// A player from before a restart keeps the stand while it is there, and frees it by walking off.
+/// The world stops while its player plays, and this test's bodies start again where they first stood, 14 m off: the
+/// stand held in the log is free and silent soon after the start.
 #[test]
-fn a_player_from_before_a_restart_frees_its_stand_when_it_goes() {
+fn a_stand_played_before_a_restart_is_free_when_its_player_is_elsewhere() {
     let (world, store, initial, _) = hall("player-restart", true);
     let (played, _) = send(&world, 0, at(w1(), 1, "eden:play", near()));
     played.expect("plays");
-    world.stop();
-    let (world, store, _, _) = hall_on("player-restart", true, store);
-    let (_, now, _) = run_to(&world, 0, None);
-    let (_, now, _) = run_to(&world, now + 20, None);
     assert_eq!(
         shown(&replay(&initial, &store), near()),
         plays(w1(), "calm")
     );
-    let walk = intent_bytes(w1(), 2, "eden:walk", Some(ground()), point(south(5_000_000)));
-    let (walked, _, _) = run_to(&world, now + 2_000, Some((now + 5, walk)));
-    assert!(matches!(walked, Some(Ok(_))), "walked off: {walked:?}");
+    world.stop();
+    let (world, store, _, _) = hall_on("player-restart", true, store);
+    let (_, now, _) = run_to(&world, 0, None);
+    let (_, now, _) = run_to(&world, now + 20, None);
     assert_eq!(shown(&replay(&initial, &store), near()), silent());
+    let (played, _) = send(&world, now, at(w2(), 1, "eden:play", near()));
+    played.expect("the next player");
     world.stop();
 }
 
@@ -140,21 +140,6 @@ fn a_stand_is_free_when_its_players_client_is_away_too_long() {
     assert_eq!(shown(&replay(&initial, &store), near()), silent());
     let why = Some(Value::Text(name("souls:away")));
     assert_eq!(told(&store, near()), vec![why]);
-    let (played, _) = send(&world, t, at(w2(), 1, "eden:play", near()));
-    played.expect("the next player");
-    world.stop();
-}
-
-/// A player taken out of the world for good leaves the stand free and silent too.
-#[test]
-fn a_stand_is_free_when_its_player_leaves_the_world() {
-    let (world, store, initial, _) = hall("player-retired", true);
-    let (played, t) = send(&world, 0, at(w1(), 1, "eden:play", near()));
-    played.expect("plays");
-    let leave = intent_bytes(w1(), 2, answers::LEAVE, None, BTreeMap::new());
-    let (left, t) = send(&world, t, leave);
-    left.expect("left the world");
-    assert_eq!(shown(&replay(&initial, &store), near()), silent());
     let (played, _) = send(&world, t, at(w2(), 1, "eden:play", near()));
     played.expect("the next player");
     world.stop();

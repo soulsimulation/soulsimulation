@@ -4351,23 +4351,26 @@ impl Leave {
     /// down; `None` while another holds one. In the thing's own audience, as its own leave writes it (a set in another
     /// is refused).
     pub fn written(self, tree: &Tree, gone: &BTreeSet<Id>, at: Micros) -> Option<Effect> {
-        if tree.links_at(self.node).iter().any(|e| {
-            !gone.contains(&e.link) && self.links.iter().any(|t| t == tree.ty(e).as_str())
-        }) {
+        if tree
+            .links_at(self.node)
+            .iter()
+            .any(|e| !gone.contains(&e.link) && self.links.iter().any(|t| t == tree.ty(e).as_str()))
+        {
             return None;
         }
         let audience = tree
             .handle(self.node)
             .and_then(|h| tree.node(h))?
             .audience();
-        let sets = self.sets.into_iter().map(|(field, to)| {
-            replica::effects::Change::Set {
+        let sets = self
+            .sets
+            .into_iter()
+            .map(|(field, to)| replica::effects::Change::Set {
                 node: self.node,
                 field,
                 to,
                 by: None,
-            }
-        });
+            });
         Some(by_world(self.node, audience, sets.collect(), at))
     }
 }

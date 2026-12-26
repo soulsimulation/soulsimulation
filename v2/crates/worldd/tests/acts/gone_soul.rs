@@ -174,6 +174,28 @@ fn top(r: &Replica) -> bool {
     links.iter().any(|l| t.ty(l).as_str().ends_with(":top"))
 }
 
+/// A link its Soul keeps only while about the table goes with it, and the table is left as that link's own leave leaves
+/// it (the count cleared): the next Soul takes it up. Before, a Soul's link stayed with a Soul that had gone.
+#[test]
+fn a_soul_gone_with_a_link_held_about_a_thing_leaves_it_free_as_its_own_leave_would() {
+    let tally = |r: &Replica| {
+        let t = r.tree();
+        let held = t.links_at(wheel()).iter();
+        let held = held.filter(|l| t.ty(l).as_str().ends_with(":tallier")).count();
+        let n = t.node(t.handle(wheel()).unwrap()).unwrap();
+        (held, n.fields().get(&30).cloned())
+    };
+    let mut g = game();
+    g.ok(0, "test:keep_tally", 5);
+    assert_eq!(tally(&g.now()), (1, Some(Value::Uint(2))));
+    let a = g.each_at(vec![(0, (0, answers::LEAVE, None, BTreeMap::new()))], 2);
+    assert!(!there(&g.now(), 0), "it is gone: {a:?}");
+    assert_eq!(tally(&g.now()), (0, Some(Value::Uint(0))));
+    g.ok(1, "test:keep_tally", 5);
+    assert_eq!(tally(&g.now()), (1, Some(Value::Uint(2))));
+    g.world.stop();
+}
+
 /// It leaves the table and asks for a seat again while it still rises, so that act waits. Gone then, neither is left:
 /// both seats are free, and the act that waited never begins.
 #[test]

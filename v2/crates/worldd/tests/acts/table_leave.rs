@@ -265,6 +265,7 @@ fn sit_and_count() -> String {
 /// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
 /// the table out of the world; `tidy_up` sets the pile after 15 s where the actor stands, and needs nobody's card on
 /// top; `leave_if_clear` is a leave with that need. `keep_shuffling` is a move that repeats for a minute, as a dance does.
+/// `keep_tally` ties the actor by a link it keeps only while near ([`TALLIER`]), and `drop_tally` is that link's leave.
 fn walkers_forms() -> String {
     let sit = |name: &str, need: &str, link: &str| {
         format!(
@@ -309,6 +310,20 @@ fn walkers_forms() -> String {
       "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "move", "move": "play_card", "for_s": 60 }],
       "effects": [{ "change": "set", "field": "pile", "to": 1, "event": "shuffled" }]
     },
+    "keep_tally": {
+      "who": "anyone", "starts": "act", "needs": [{ "need": "unlinked", "link": "tallier" }], "steps": [],
+      "effects": [
+        { "change": "link", "link": "tallier", "from": "actor", "event": "took_up_the_tally" },
+        { "change": "set", "field": "pile", "to": 2, "event": "tallied" }
+      ]
+    },
+    "drop_tally": {
+      "who": { "link": "tallier" }, "starts": "act", "needs": [], "steps": [],
+      "effects": [
+        { "change": "set", "field": "pile", "to": 0, "event": "tally_cleared" },
+        { "change": "unlink", "link": "tallier", "from": "actor", "event": "dropped_the_tally" }
+      ]
+    },
 "#;
     [
         tidy,
@@ -319,6 +334,11 @@ fn walkers_forms() -> String {
     ]
     .concat()
 }
+
+/// The link of `keep_tally` ([`walkers_forms`]).
+const TALLIER: &str = r#"  "links": {
+    "tallier": {"n": 9, "from": "soul", "most": 1, "within_mm": 8000, "audience": {"rule": "everyone"}},
+"#;
 
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
 /// locker's entry when `locker`.
@@ -357,6 +377,13 @@ fn opened(
                 match more {
                     More::Ballot => VOTES,
                     _ => "  \"state\": {\n",
+                },
+            )
+            .replace(
+                "  \"links\": {\n",
+                match more {
+                    More::Shipped => "  \"links\": {\n",
+                    _ => TALLIER,
                 },
             )
             .replace(
