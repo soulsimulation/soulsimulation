@@ -662,6 +662,26 @@ impl Tree {
             .filter(|(_, len)| len.is_none() || self.keeps_in_blocks(n, now))
     }
 
+    /// The changes of rows, each with the length it leaves where it changes one, that make `to` of the field `n`, now
+    /// `now`: one ([`Tree::changed_to`]), or where rows go from among others or come back between them, the field cut to
+    /// the rows before the first of those and what follows laid on again. None when it is to be set whole.
+    #[allow(clippy::type_complexity)]
+    pub fn rows_to(
+        &self,
+        n: u64,
+        now: &Value,
+        to: &Value,
+    ) -> Option<Vec<(Vec<Value>, Option<u64>)>> {
+        if let Some(one) = self.changed_to(n, now, to) {
+            return Some(vec![one]);
+        }
+        let (first, rest) = crate::edit::rows_shared(now, to)
+            .filter(|(_, rest)| !rest.is_empty() && self.keeps_in_blocks(n, now))?;
+        let len = (first + rest.len()) as u64;
+        let cut = (Vec::new(), Some(first as u64));
+        Some(vec![cut, (rest.to_vec(), Some(len))])
+    }
+
     /// Nodes [`Tree::state_hashes`] has hashed again since the tree was built: a measure of its work.
     pub fn rehashed(&self) -> u64 {
         self.rehashed

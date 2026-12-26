@@ -430,10 +430,10 @@ fn a_part_on_something_carried_is_in_nobodys_way() {
     }
 }
 
-/// A deck that more things' flights land on than are read again as one: the whole ground is built for a thing set on
-/// it and moved there, and the rebuild says why. With a few flights it is not.
+/// A deck that very many things' flights land on: a thing set on it and moved there reads all of those again together,
+/// never the whole ground (#10130), and they are as built whole.
 #[test]
-fn a_whole_build_for_a_deck_very_many_flights_land_on_says_why() {
+fn a_deck_very_many_flights_land_on_is_read_again_with_them_and_equals_the_whole() {
     // Each flight's thing stands beside the deck, half on either side, with a floor of its own out of the way.
     let flight = |k: i64| {
         let (side, z) = (k % 2, -26_000 + 1500 * (k / 2));
@@ -455,8 +455,7 @@ fn a_whole_build_for_a_deck_very_many_flights_land_on_says_why() {
         floors: vec![(1, 3000, [0, 8000], [-28_000, 28_000])],
         ..Thing::default()
     };
-    let many = Some("buildings that share steps with more than 64 others");
-    for (flights, why) in [(70, many), (10, None)] {
+    for flights in [70, 10] {
         let mut things: Vec<Thing> = (0..flights).map(flight).collect();
         things.push(deck.clone());
         let block = "[0, 0, 200, 200, 0, 0, 500]";
@@ -469,9 +468,10 @@ fn a_whole_build_for_a_deck_very_many_flights_land_on_says_why() {
             for at in [[4000, 3000, 0], [3900, 3000, 0]] {
                 let p = moved(&t, nodes["box"], standing(floor, at));
                 let r = rebuilt(&t, &p);
-                assert_eq!((r.whole(), r.why), (why.is_some(), why), "{flights} {room}");
+                assert_eq!((r.whole(), r.why), (false, None), "{flights} {room}");
                 t.install(r, &p)
                     .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+                assert_eq!(crossings(&t), crossings(&anew(&t)), "{flights} {room}");
             }
         }
     }

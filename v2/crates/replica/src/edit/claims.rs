@@ -1021,20 +1021,25 @@ fn cells_changed(was: Option<&[Value]>, now: Option<&[Value]>, side: i64) -> Opt
 }
 
 /// What a helper may do to the open ground itself: change its land (the height and the paint of its cells) where the
-/// cells lie in the helper's area, `op` being a set or rows of its tiles; `land` holds what the edit wrote before. Its
-/// other fields, its place and the ground as a whole are the whole world's, and so the lead's.
+/// cells lie in the helper's area, `op` being a set or rows of its tiles, laid or taken out; `land` holds what the edit
+/// wrote before. Its other fields, its place and the ground as a whole are the whole world's, and so the lead's.
 fn on_the_ground(c: &Claim, left: &Left<'_>, land: &mut Land, op: &Op) -> Result<(), String> {
-    let (ground, rows, all) = match op {
+    let (ground, rows, all, out) = match op {
         Op::Set {
             node,
             field: F_TILES,
             to: Value::Array(rows),
-        } => (*node, rows, true),
+        } => (*node, rows, true, false),
         Op::Rows {
             node,
             field: F_TILES,
             rows,
-        } => (*node, rows, false),
+        } => (*node, rows, false, false),
+        Op::RowsOut {
+            node,
+            field: F_TILES,
+            rows,
+        } => (*node, rows, false, true),
         _ => {
             let whose = "the open ground is the whole world's: all but its land inside the area is the lead's, not";
             return Err(format!("{whose} {}'s", c.show()));
@@ -1074,6 +1079,8 @@ fn on_the_ground(c: &Claim, left: &Left<'_>, land: &mut Land, op: &Op) -> Result
         let patched;
         let after = match now.get(&k) {
             None => None,
+            // Named to be taken out: the whole tile goes.
+            Some(_) if out => None,
             Some(Value::Array(row)) => Some(row.as_slice()),
             Some(cells) => {
                 let before = before.ok_or_else(unread)?;
@@ -1141,6 +1148,17 @@ fn laid_by(tree: &Tree, placed: &BTreeMap<u64, Placed>, node: Ref, field: u64) -
     }
 }
 
+/// The field `now` with the `rows` of `op` laid in it, or without those that they name; `None` when it cannot be read.
+fn rows_made(op: &Op, now: Option<&Value>, rows: &[Value]) -> Option<Value> {
+    match op {
+        Op::RowsOut { .. } => {
+            let left = super::rows_out(now, rows).ok()?;
+            Some(super::rows_left(now, &left))
+        }
+        _ => super::merged_rows(now, rows),
+    }
+}
+
 /// The claim check (see the module's notes). Runs after the structure checks, so every node it names is there.
 pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
     let tree = copy.tree();
@@ -1177,6 +1195,11 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 node: Ref::Node(id),
                 field,
                 ..
+            }
+            | Op::RowsOut {
+                node: Ref::Node(id),
+                field,
+                ..
             } if Some(*id) == root && [F_CLAIMS, F_DISTRICTS, F_ZONES].contains(field) => {
                 (*id, *field)
             }
@@ -1185,13 +1208,13 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
         let merged;
         let to = match op {
             Op::Set { to, .. } => to,
-            Op::Rows { rows, .. } => {
+            Op::Rows { rows, .. } | Op::RowsOut { rows, .. } => {
                 let now = tree
                     .handle(id)
                     .and_then(|h| tree.node(h))
                     .and_then(|n| n.fields().get(&field).cloned());
                 // Not a field of rows: the structure check has refused it already.
-                let Some(m) = super::merged_rows(now.as_ref(), rows) else {
+                let Some(m) = rows_made(op, now.as_ref(), rows) else {
                     continue;
                 };
                 merged = m;
@@ -1295,6 +1318,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 Op::Place { kind, .. } => crate::arrival::is_ground(kind.as_str()),
                 Op::Set { node, .. }
                 | Op::Rows { node, .. }
+                | Op::RowsOut { node, .. }
                 | Op::Move { node, .. }
                 | Op::Remove { node } => left.is_ground(*node),
                 // Gates and stairs that lead off the ground have their rows on it.
@@ -1428,7 +1452,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                 }
             }
             // A rows edit (#3956) touches the thing where it is, as a set does.
-            Op::Rows { node, field, rows } => {
+            Op::Rows { node, field, rows } | Op::RowsOut { node, field, rows } => {
                 if *node == root.map_or(Ref::New(u64::MAX), Ref::Node) {
                     t.root = true;
                 } else {
@@ -1441,7 +1465,7 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
                             shapes: &shapes,
                         }
                         .field(*node, *field)
-                        .and_then(|now| super::merged_rows(Some(now), rows));
+                        .and_then(|now| rows_made(op, Some(now), rows));
                         // Not a field of rows: the structure check has refused it already.
                         if let Some(to) = to {
                             write(&mut placed, &mut shapes, *node, *field, to);
