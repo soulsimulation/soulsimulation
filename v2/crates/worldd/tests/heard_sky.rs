@@ -24,6 +24,8 @@ use worldd::answers::{self, Config, Event, Ran, World};
 use worldd::bodies::{Bodies, Placed};
 use worldd::checkers::toggles;
 
+#[path = "heard_sky/handed_in.rs"]
+mod handed_in;
 #[path = "heard_sky/own_rule.rs"]
 mod own_rule;
 #[path = "heard_sky/rule_module.rs"]

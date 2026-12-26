@@ -12,13 +12,11 @@ use worldd::addons::{FOLDER, Start};
 
 /// Rain from 18:00 to 20:00, clear otherwise.
 const EVENING: [i64; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
-/// The example a player starts from: the same weather.
-const EXAMPLE: &[u8] = include_bytes!("../../../../addons/evening-rain/evening_rain.wasm");
 /// An hour of one-second ticks.
 const HOURS: i64 = 3_600;
 
 /// An empty world folder of the test `of`.
-fn folder(of: &str) -> PathBuf {
+pub(super) fn folder(of: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("own-rule-{of}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(FOLDER)).unwrap();
@@ -26,7 +24,7 @@ fn folder(of: &str) -> PathBuf {
 }
 
 /// `bytes` kept in the world folder `dir` as `worldd addon` keeps a rule called `called`.
-fn kept(dir: &Path, called: &str, bytes: &[u8]) -> Named {
+pub(super) fn kept(dir: &Path, called: &str, bytes: &[u8]) -> Named {
     let mut module = vec![0x12, 32];
     module.extend(sha256(bytes));
     let file = format!("{}.wasm", replica::encode::to_hex(&module));
@@ -50,7 +48,7 @@ fn world(store: Mem, start: Option<Start>) -> World {
 }
 
 /// The log of a world gone on from `log` to the tick `end`.
-fn ran(log: Vec<u8>, start: Option<Start>, end: i64) -> Vec<u8> {
+pub(super) fn ran(log: Vec<u8>, start: Option<Start>, end: i64) -> Vec<u8> {
     let store = Mem::with(log);
     let w = world(store.clone(), start);
     run_to(&w, end);
@@ -58,7 +56,7 @@ fn ran(log: Vec<u8>, start: Option<Start>, end: i64) -> Vec<u8> {
     store.0.lock().unwrap().bytes.clone()
 }
 
-fn asks(dir: &Path, asked: Option<Option<&Named>>) -> Option<Start> {
+pub(super) fn asks(dir: &Path, asked: Option<Option<&Named>>) -> Option<Start> {
     Some(Start {
         dir: dir.to_owned(),
         asked: asked.map(|a| a.cloned()),
@@ -105,7 +103,7 @@ fn evenings(days: std::ops::Range<i64>) -> Vec<(i64, String)> {
 #[test]
 fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its_own_sky() {
     let dir = folder("evening");
-    let rule = kept(&dir, "evening_rain", EXAMPLE);
+    let rule = kept(&dir, "evening_rain", &module(EVENING, ANSWERS));
     let set = || asks(&dir, Some(Some(&rule)));
 
     let log = ran(Vec::new(), set(), 72 * HOURS);

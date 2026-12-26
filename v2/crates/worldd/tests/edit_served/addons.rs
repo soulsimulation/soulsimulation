@@ -139,6 +139,16 @@ fn a_worlds_own_rule_runs_where_the_server_is_started_for_it_and_nowhere_else() 
     .unwrap_err();
     assert!(e.contains("no such file"), "{e}");
     addon(&w.dir, &[]).expect_err("one of the three");
+    // An add-on's folder as it is handed in needs no world.
+    let handed = d.join("some-rain");
+    std::fs::create_dir_all(&handed).unwrap();
+    std::fs::write(handed.join("some_rain.wasm"), module(EVENING, ANSWERS)).unwrap();
+    let days = "{\"2027-03-04\": [0,0,0,0,0,0,0,0,0,2,0,0]}";
+    std::fs::write(handed.join("days.json"), days).unwrap();
+    let line = addon(&w.dir, &["--check", &handed.display().to_string()]).unwrap();
+    println!("{line}");
+    assert!(line.starts_with("some_rain: a world takes it."), "{line}");
+    assert!(line.starts_with("evening_rain: a world takes it."), "{line}");
     assert_eq!(std::fs::read_to_string(&meta).unwrap(), plain);
     assert!(!w.dir.join("addons").exists());
 
