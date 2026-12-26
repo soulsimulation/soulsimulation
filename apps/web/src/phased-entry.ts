@@ -17,9 +17,10 @@
 // #4986 review: the same once-only reload covers a CDN that hangs (no file of it has arrived APP_CDN_HANG_MS after the
 // loader asked, and the early entry has not loaded) and a failure after the entry has loaded: a lazy chunk or style
 // (Vite's `vite:preloadError`) or a worker started from the CDN that does not load. `?appcdn=0` turns all of it off, so
-// it can never loop. Data files fetched by the app's own code keep their own handling.
+// it can never loop. A part fetched before anybody asked for it, or that says itself that it did not come, is left out of
+// this (quietly.ts `loadAlone`, #11049). Data files fetched by the app's own code keep their own handling.
 // No imports but one as plain as this file: vite.config.ts loads this file in node.
-import { appCdn } from './app-cdn.ts';
+import { ALONE, appCdn } from './app-cdn.ts';
 
 /** The window function that starts phase two (idempotent; `(true)`: its downloads, not yet its entry; `('fill')`: its
  *  downloads, its entry's download and the socket; `()`: everything, the entry run). */
@@ -86,7 +87,8 @@ export function phasedLoaderScript(early: Phase, main: Phase): string {
     + `E.preloads.forEach(function(u){add(u);});var ee=add(E.entry,true);ee.onerror=two;if(ph){ee.onload=function(){setTimeout(function(){if(!si)so();},${SOCKET_FALLBACK_MS});};setTimeout(two,${PHASE2_FALLBACK_MS});}`
     // #4986 review: a hung CDN (nothing of it arrived, the early entry not in) and a lazy chunk or style that fails later
     + `if(C){var eo=false;ee.addEventListener('load',function(){eo=true;});setTimeout(function(){if(eo)return;try{var es=performance.getEntriesByType('resource');for(var i=0;i<es.length;i++)if(es[i].name.indexOf(C)===0)return;}catch(e){return;}back();},${APP_CDN_HANG_MS});`
-    + `W.addEventListener('vite:preloadError',back);}})();`;
+    // #11049: but not for one loaded alone (quietly.ts): its asker notes the error it is handed, the event's payload, before a timer runs
+    + `W.addEventListener('vite:preloadError',function(e){setTimeout(function(){var a=W.${ALONE},p=e&&e.payload;if(!(a&&p&&a.has(p)))back();},0);});}})();`;
 }
 
 const MODULE_SCRIPT = /[ \t]*<script type="module" crossorigin src="([^"]+)"><\/script>\n?/g;

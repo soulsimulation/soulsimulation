@@ -10,6 +10,9 @@
 /** The one directory, besides the page's origin, the page's code may be loaded from. */
 export const APP_CDN = 'https://cdn.soul.game/assets/app/';
 
+/** The window's set of errors of parts loaded alone (quietly.ts `loadAlone`): the page is not loaded anew for one of them. */
+export const ALONE = '__soulsAlone';
+
 /** The CDN directory holding this build's files when the config names exactly it, else '' (the origin). Self-contained
  *  and plain: the loader carries its text. */
 export function appCdn(config: { appCdn?: unknown } | undefined | null, search: string): string {
