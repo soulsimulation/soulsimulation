@@ -2579,7 +2579,8 @@ fn holders_stand<'a>(
 }
 
 /// Whether `load`, its carry's node going straight between two poses, goes into the body of `holder`, its feet staying
-/// where they are (#9142, [`sim::activity::carry::clear::enters`]). Over its head it does not.
+/// where they are (#9142, [`sim::activity::carry::clear::enters`]). Over its head it does not; and what a part that is
+/// tilted on its way (a flight hooked on by its top) does at its ends is not judged here, as its walks do not judge it.
 fn goes_into(
     c: &Controller,
     load: &Load,
@@ -2587,6 +2588,14 @@ fn goes_into(
     way: [(Vec3, replica::pose::Quat); 2],
 ) -> bool {
     use sim::activity::carry::clear;
+    let up = |q: replica::pose::Quat| q.rotate(Vec3::new(0, 1_000_000, 0));
+    let level = match (up(way[0].1), up(way[1].1)) {
+        (Ok(a), Ok(b)) => apart(a, b).max((a.y - b.y).abs()) <= 20_000,
+        _ => false,
+    };
+    if !level {
+        return false;
+    }
     let room = body_room(c, holder);
     let stands = clear::Stands {
         body: holder,
