@@ -416,3 +416,40 @@ test('#11099: by day, everybody asleep: a sleeper first and again now and then, 
   // the one on screen wakes: it stays on screen
   const e=new WorldDirector(1,{cast:true}),self=run(e,by(far),0,8)[0];assert.deepEqual(run(e,by(far.map(b=>'soul:'+b.id===self?{...b,activity:'idle'}:b),all.filter(k=>'soul:'+k!==self)),8,16),[self]);
 });
+
+// #11098: a Soul filmed for its walk came to rest and the director chose nothing: the page kept a dead picture until somebody moved.
+test('#11098: while somebody awake is there the director always has something to show, and holding on is no new cut', () => {
+  const legs=(k:number,t:number,n:number)=>{const u=t%n<n*.4?t%n:n*.4;return [k*30+u,k*10] as const;};
+  for(const stories of [false,true])for(const landmarks of [L,[]])for(let seed=1;seed<=20;seed++){
+    const d=new WorldDirector(seed,{cast:true,stories}),say=`seed ${seed}, stories ${stories}, ${landmarks.length} views`;let empty=0,last:string|undefined;
+    for(let t=0;t<240;t+=.25){
+      const [ax,az]=legs(0,t,40),[bx,bz]=legs(1,t+13,54),c=d.choose({bodies:[body('a',ax,az,t%40<16?'walk':'sit'),body('b',bx,bz,(t+13)%54<21.6?'walk':'idle'),body('p',9,4,'play-piano')],speaking:new Map(),now:t,landmarks,daylight:.8,...(stories?{stories:[]}:{})});
+      if(!c)empty++;last=c?.key??last;
+    }
+    assert.equal(empty,0,`${say}: ${empty*.25} s of nothing`);assert.ok(last);
+  }
+});
+
+test('#11098: a walker alone whom the page refuses: a view for the 40 s, not the walker again; with no view the walker, some seconds on, not in each picture', () => {
+  for(const stories of [false,true])for(let seed=1;seed<=10;seed++)for(const landmarks of [L3,[]]){
+    const d=new WorldDirector(seed,{cast:true,stories}),say=`seed ${seed}, stories ${stories}, ${landmarks.length} views`,input=(t:number):DirectorInput=>({bodies:[body('w',t*1.2,0,'walk')],speaking:new Map(),now:t,landmarks,daylight:.8,...(stories?{stories:[]}:{})});
+    let t=0,refusedAt=-1,offered:number[]=[],before:string|undefined;const after:(string|undefined)[]=[];
+    for(;t<200&&refusedAt<0;t+=.25){const c=d.choose(input(t));if(c?.kind==='subjects'){d.reject(c.key,t,true);refusedAt=t;before=c.key;}}
+    assert.ok(refusedAt>=0,say+': the walker is filmed at all');
+    for(;t<refusedAt+30;t+=.25){const c=d.choose(input(t));after.push(c?.key);if(c?.kind==='subjects'){offered.push(t-refusedAt);d.reject(c.key,t,true);}}
+    if(landmarks.length)assert.ok(after.every(k=>k?.startsWith('landmark:')),`${say}: after ${before}: ${[...new Set(after)]}`);
+    else{assert.ok(offered.length>=3&&offered.length<=5,`${say}: tried again at ${offered}`);offered.forEach((x,i)=>assert.ok(x-(offered[i-1]??0)>=5.9,`${say}: ${offered}`));}
+  }
+});
+
+test('#11098: whichever rule keeps the choice on screen, one the page has refused is left as soon as a cut may come, and not taken again for its 40 s', () => {
+  for(let seed=1;seed<=10;seed++)for(const other of ['idle','asleep on a chair',null]){
+    const o=other?[body('o',-40,20,other==='idle'?'idle':'sit')]:[],asleep=new Set(other==='asleep on a chair'?['o']:[]),seen=new Set<string>();
+    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`seed ${seed}, ${other??'alone'}`,input=(t:number):DirectorInput=>({bodies:[body('w',t*1.2,0,'walk'),...o],asleep,speaking:new Map(),now:t,landmarks:L3,daylight:.8,stories:[]});let t=0;
+    for(;d.current?.key!=='cast:w'&&t<200;t+=.25)d.choose(input(t));
+    for(const end=t+9;t<end;t+=.25)d.choose(input(t));
+    assert.equal(d.current?.key,'cast:w',say);const kept=d.current!,at=t;d.reject('cast:w',t);(d as unknown as {decide:()=>unknown}).decide=()=>kept;
+    for(;t<at+39;t+=.25){const c=d.choose(input(t));assert.ok(c&&c.key!=='cast:w'&&c.key!=='soul:w',`${say}: ${c?.key} after ${t-at} s`);seen.add(c.key);}
+    assert.deepEqual(seen.has('soul:o'),other==='idle',`${say}: the other Soul if awake, idle or not, else a view: ${[...seen]}`);
+  }
+});
