@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { drawOrder } from './draw-order.ts';
 import type { InstanceOrder } from './InstanceOrder.ts';
+import { handOn, standsIn } from './rendering/stand-ins.ts';
 import { isShadowProxyMaterial, markShadowProxy } from './gen-mesh/shadow-proxy.ts';
 
 type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string; name: string };
@@ -51,6 +52,8 @@ export class EntityInstancer {
     this.grow(pool, 8);
   }
   has(key: string) { return this.pools.has(key); }
+  /** Something of `key` takes the place of one that was seen (rendering/stand-ins.ts). */
+  standsIn(key: string) { for (const m of this.pools.get(key)?.meshes ?? []) standsIn.add(m); }
   /** How far from its place an instance of `key` reaches, at scale 1. */
   radius(key: string) { return this.pools.get(key)?.radius ?? 0; }
 
@@ -120,7 +123,7 @@ export class EntityInstancer {
       m.frustumCulled = false;  // instances spread across the world; per-instance culling is not worth it at this scale
       if (isShadowProxyMaterial(part.material)) markShadowProxy(m);   // a prototype's shadow proxy: drawn only in the shadow pass
       for (let i = 0; i < capacity; i++) m.setMatrixAt(i, ZERO);
-      if (old[k]) { for (let i = 0; i < pool.capacity; i++) { old[k].getMatrixAt(i, tmp); m.setMatrixAt(i, tmp); } this.group.remove(old[k]); old[k].dispose(); }
+      if (old[k]) { for (let i = 0; i < pool.capacity; i++) { old[k].getMatrixAt(i, tmp); m.setMatrixAt(i, tmp); } handOn(old[k], m); this.group.remove(old[k]); old[k].dispose(); }
       pool.dirty = true;
       m.count = pool.count;
       this.group.add(m);

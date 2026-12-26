@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { MotionInstancer, NEVER_DRAWN, motionInstanceable } from './MotionInstancer.ts';
-import { comesNew } from './rendering/stand-ins.ts';
+import { comesNew, standsIn } from './rendering/stand-ins.ts';
 import { FixtureViews } from '../../../mars/viewer/app/engine-view/fixtures.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 
@@ -91,9 +91,11 @@ test('real FixtureViews stock updates release detached nested meshes and instanc
   inst.dispose(); views.dispose();
 });
 
-test('a pool begun for a root that has just come says so; one that grew, or was begun for a changed part, does not', () => {
+test('a pool begun for a root that has just come says so, also when it grows; one that something seen went into does not', () => {
   const scene = new THREE.Scene(), inst = new MotionInstancer(); scene.add(inst.group); const geo = new THREE.BoxGeometry(), mat = new THREE.MeshStandardMaterial(), pools = () => inst.group.children;
   const a = duck(geo, mat, 1); scene.add(a.g); inst.track(a.g); assert.ok(comesNew.has(pools()[0]));
-  a.head.material = new THREE.MeshStandardMaterial(); inst.sync(); assert.equal(pools().length, 2); assert.equal(comesNew.has(pools()[1]), false);
-  for (let i = 0; i < 9; i++) { const d = duck(geo, mat, i); scene.add(d.g); inst.track(d.g); } assert.equal(pools().filter((p) => comesNew.has(p)).length, 0);
+  a.head.material = new THREE.MeshStandardMaterial(); inst.sync(); assert.equal(pools().length, 2); assert.ok(standsIn.has(pools()[1]) && !comesNew.has(pools()[1]));
+  for (let i = 0; i < 9; i++) { const d = duck(geo, mat, i); scene.add(d.g); inst.track(d.g); }
+  const grown = pools().find((p) => (p as THREE.InstancedMesh).instanceMatrix.count > 8)!; assert.ok(comesNew.has(grown) && !standsIn.has(grown));
+  const again = duck(geo, mat, 3); scene.add(again.g); inst.track(again.g, false); assert.ok(standsIn.has(grown));
 });

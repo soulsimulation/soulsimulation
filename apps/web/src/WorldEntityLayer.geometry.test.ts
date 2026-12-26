@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary, type Entity } from '@souls/world-compiler';
 import { StreamRing } from './StreamRing.ts';
+import { standsIn } from './rendering/stand-ins.ts';
 
 type Drawn = { obj: THREE.Object3D; world: boolean; inst?: string; frozen?: unknown };
 type Inner = { model: WorldModel; ring: StreamRing; now: number; drawn: Map<string, Drawn>; geoRefs: Map<THREE.BufferGeometry, number>; geometryOwners: Map<THREE.Object3D, unknown>;
@@ -96,4 +97,15 @@ test('lazy children are retained, shared between owners and detached from listen
   f.inner.unload(f.a.id); assert.equal(f.disposals(), 0);
   f.inner.unload(f.b.id); assert.equal(f.disposals(), 1);
   a.add(new THREE.Mesh(f.geometry, f.material)); assert.equal(f.inner.geometryOwners.size, 0, 'a detached abandoned load cannot re-register ownership');
+});
+
+test('a thing built anew where one stood stands in for it, by itself, in a pool of still things and in one of moving things; a new one does not', async t => {
+  const f = await fixture(); t.after(() => { f.layer.dispose(); f.material.dispose(); });
+  const mesh = (id: string) => f.inner.drawn.get(id)!.obj.children[0], pool = (key: string) => f.layer.instancer.group.children.find((o) => o.name.startsWith(`instances:${key}:`))!;
+  f.inner.draw(f.a, false); assert.equal(standsIn.has(mesh('a')), false); f.inner.draw(f.a, false, true); assert.ok(standsIn.has(mesh('a')));
+  let key = 'one'; f.inner.build = () => { const root = f.object(); root.userData.instanceKey = key; return root; };
+  f.inner.draw(f.b, false); assert.equal(standsIn.has(pool('one')), false); key = 'other'; f.inner.draw(f.b, false, true); assert.ok(standsIn.has(pool('other')));
+  f.layer.motionInstancing = true; f.inner.build = () => f.object(); const moving = f.layer.motionInstancer.group;
+  const c = { ...f.a, id: 'c', name: 'c', def: 'core/banner@1' } as Entity; f.model.insert(c); f.inner.draw(c, false); assert.ok(moving.children.length); assert.equal(moving.children.some((o) => standsIn.has(o)), false);
+  f.inner.draw(c, false, true); assert.ok(moving.children.some((o) => standsIn.has(o)));
 });

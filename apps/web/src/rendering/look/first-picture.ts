@@ -103,7 +103,7 @@ export class FirstPicture {
   }
   /** Was it there before this picture? What is drawn in two halves can lack the second. */
   private stands(what: object): boolean { const at = this.there.get(what); return at !== undefined && at !== this.turn; }
-  private comes(...both: object[]) { for (const o of both) if (!this.there.has(o)) this.there.set(o, this.turn); }
+  private comes(...both: object[]) { for (const o of both) comesNew.delete(o); for (const o of both) if (!this.there.has(o)) this.there.set(o, this.turn); }
   /** May its shadow come later? Not if it had one. */
   private casts(object: THREE.Object3D): boolean {
     if (this.threw.has(object)) return false; const since = this.noShade.get(object); if (since !== undefined) return this.frameAt - since < LEFT_OUT_MS;

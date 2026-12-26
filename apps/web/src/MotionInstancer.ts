@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { drawOrder } from './draw-order.ts';
 import type { InstanceOrder } from './InstanceOrder.ts';
-import { comesNew } from './rendering/stand-ins.ts';
+import { comesNew, handOn, standsIn } from './rendering/stand-ins.ts';
 
 type Pool = { key: string; mesh: THREE.InstancedMesh; capacity: number; count: number; free: number[]; live: number; dirty: boolean; /** Only while its material asks to be drawn back to front (InstanceOrder.ts). */ order: InstanceOrder | null };
 type Entry = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material; pool: Pool; i: number; shown: boolean; frustum: boolean };
@@ -39,11 +39,12 @@ export class MotionInstancer {
   private nested: (Pool & { order: InstanceOrder })[] = [];
   constructor() { this.group.name = 'motion pools'; }
 
-  /** Instance every eligible mesh under `root` from now on; the meshes hide. A root already tracked is left as it is. */
-  track(root: THREE.Object3D): number {
+  /** Instance every eligible mesh under `root` from now on; the meshes hide. A root already tracked is left as it is. `comes`: false where it
+   *  takes the place of one that was seen. */
+  track(root: THREE.Object3D, comes = true): number {
     if (this.tracked.has(root)) return this.tracked.get(root)!.entries.length;
     const tracked: Tracked = { root, entries: [], watched: [], dirty: false, changed: () => { tracked.dirty = true; } };
-    this.refresh(tracked, true);
+    this.refresh(tracked, comes);
     this.tracked.set(root, tracked);
     return tracked.entries.length;
   }
@@ -77,6 +78,7 @@ export class MotionInstancer {
     const key = `${mesh.geometry.uuid}|${material.uuid}|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}|${mesh.renderOrder}|${mesh.layers.mask}`;
     let pool = this.pools.get(key);
     if (!pool) { pool = { key, mesh: null as unknown as THREE.InstancedMesh, capacity: 0, count: 0, free: [], live: 0, dirty: true, order: null }; this.pools.set(key, pool); this.grow(pool, 8, mesh); if (first) comesNew.add(pool.mesh); }
+    if (!first) standsIn.add(pool.mesh);
     let i = pool.free.pop(); if (i === undefined) { i = pool.count++; if (i >= pool.capacity) this.grow(pool, pool.capacity * 2); }
     pool.live++; pool.dirty = true; pool.mesh.count = pool.count;
     const frustum = mesh.frustumCulled; mesh.frustumCulled = true; (mesh as Culled).boundingSphere = NEVER_DRAWN;
@@ -94,7 +96,7 @@ export class MotionInstancer {
     if (like) { for (const k of ['cameraTransparent', 'edenWindMode', 'kind'] as const) if (like.userData[k] !== undefined) mesh.userData[k] = like.userData[k]; } else Object.assign(mesh.userData, old!.userData);
     mesh.frustumCulled = false;
     for (let i = 0; i < capacity; i++) mesh.setMatrixAt(i, ZERO);
-    if (old) { const gm = new THREE.Matrix4(); for (let i = 0; i < pool.capacity; i++) { old.getMatrixAt(i, gm); mesh.setMatrixAt(i, gm); } this.group.remove(old); old.dispose(); }
+    if (old) { const gm = new THREE.Matrix4(); for (let i = 0; i < pool.capacity; i++) { old.getMatrixAt(i, gm); mesh.setMatrixAt(i, gm); } handOn(old, mesh); this.group.remove(old); old.dispose(); }
     mesh.count = pool.count; pool.mesh = mesh; pool.capacity = capacity; pool.dirty = true;
     pool.order?.grow(capacity);
     this.group.add(mesh);

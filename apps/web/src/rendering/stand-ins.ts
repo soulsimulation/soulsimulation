@@ -5,3 +5,5 @@
 export const standsIn = new WeakSet<object>();
 /** Holds only what has just come, whatever material it wears: it may wait. */
 export const comesNew = new WeakSet<object>();
+/** What is marked on `from` holds for `to` too, which takes its place. */
+export function handOn(from: object, to: object) { if (standsIn.has(from)) standsIn.add(to); if (comesNew.has(from)) comesNew.add(to); }
