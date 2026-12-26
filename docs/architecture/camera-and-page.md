@@ -93,6 +93,11 @@ v2 adapter turns the engine's public stream into that frame's input.
    the entry draws which way it runs there and how thick it is, and `hand-round.ts` lays the hand across it and closes the
    fingers until they touch it. **A stand-in:** the world names the point, not the hand; how the hand is turned about the
    thing (thumb up or toward the body's middle, the wrist at most 30 degrees to the side) is the page's.
+   A place that hangs (a swing, a hammock) goes to and fro with whoever is in it (`mars/viewer/app/engine-view/hanging.ts`).
+   The entry says which: a part of its shape over the place, with the role `hang` and a `pivot`, the height it is hung at.
+   Two `contact` points on what it hangs by are where the hands hold on. **A stand-in:** the world says who is in the place
+   from when to when, not that it moves. The beat is that of a pendulum as long as the part hangs, by the world's clock, so a
+   live page, a page opened late and a replay have the same angle. It goes less far where a thing or a body is in its way.
 5. **The frame.** `LiveWorld.tsx` reads the chunks (`liveChunks`, line 763) and samples them at the depicted
    tick (`sampleTake` in `mars/viewer/engine/take/replay.ts`). It keeps the result as
    `shown.current.entities` (line 951): a position `p` and heading `yaw` for each take entity.
