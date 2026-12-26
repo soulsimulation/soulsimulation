@@ -216,8 +216,9 @@ prove interrupted pending operations or crash replay.
    length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
    A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
    step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
-   do next (4) are the world's words, 2 is the kind's own (its `says`). A reader takes the step
-   from 4; 8 says the four in one, for a reader that knows no parts.
+   do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
+   names the kind gave its fields, values, places and forms. A reader takes the step from 4; 8 says the four in
+   one, for a reader that knows no parts.
    Today the refusals of a kind's needs (`worldd::needs`) carry one, and those of a thing the act chooses by itself
    and finds none of (`thing.none-selected`).
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
