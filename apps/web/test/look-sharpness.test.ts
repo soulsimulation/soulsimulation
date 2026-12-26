@@ -58,6 +58,10 @@ test('pictures that hold a first draw, one in two of the first seconds, are not 
   let n = 0; const { log } = visit([[3, () => n++ % 2 ? 60 : 17], [120, () => 17]]);
   assert.deepEqual(log, []);
 });
+test('after the first step four seconds of an easy view do not bring it back up, only to go down again', () => {
+  const { log } = visit([[12, (r) => costs(MARTIANS, r)], [4, (r) => costs(EASY, r)], [30, (r) => costs(MARTIANS, r)]], { hz: 60 });
+  assert.equal(log.length, 1, JSON.stringify(log));
+});
 test('a machine that was only busy with the opening is back at full sharpness soon', () => {
   const { ratio, log } = visit([[12, (r) => costs(MARTIANS, r)], [60, (r) => costs(EASY, r)]]);
   assert.equal(ratio, 2); assert.ok(log.length <= 3 && log.at(-1)!.t < 24, JSON.stringify(log)); assert.ok(changes(log, 10));
