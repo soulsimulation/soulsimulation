@@ -443,12 +443,12 @@ test('#11098: a walker alone whom the page refuses: a view for the 40 s, not the
 });
 
 test('#11098: when the rules find nothing for a walker come to rest, it stays HOLD_LIMIT at most without a cut, then the other Soul, idle or not, else a view, else it stays', () => {
-  for(let seed=1;seed<=10;seed++)for(const [other,landmarks,then] of [[true,L3,/^soul:o$/],[false,L3,/^landmark:/],[false,[],/^cast:w$/]] as const){
-    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`seed ${seed}, ${other?'two Souls':'alone'}, ${landmarks.length} views`;let t=0,x=0;
-    for(;d.current?.key!=='cast:w'&&t<200;t+=.25){x=t*1.2;d.choose({bodies:[body('w',x,0,'walk'),...(other?[body('o',-40,20,'idle')]:[])],speaking:new Map(),now:t,landmarks:L3,daylight:.8,stories:[]});}
+  for(let seed=1;seed<=10;seed++)for(const [other,landmarks,then] of [['idle',L3,/^soul:o$/],['asleep on a chair',L3,/^landmark:/],[null,L3,/^landmark:/],[null,[],/^cast:w$/]] as const){
+    const d=new WorldDirector(seed,{cast:true,stories:true}),say=`seed ${seed}, ${other??'alone'}, ${landmarks.length} views`,o=other?[body('o',-40,20,other==='idle'?'idle':'sit')]:[],asleep=new Set(other==='asleep on a chair'?['o']:[]);let t=0,x=0;
+    for(;d.current?.key!=='cast:w'&&t<200;t+=.25){x=t*1.2;d.choose({bodies:[body('w',x,0,'walk'),...o],asleep,speaking:new Map(),now:t,landmarks:L3,daylight:.8,stories:[]});}
     assert.equal(d.current?.key,'cast:w',say);const from=t;(d as unknown as {decide:()=>null}).decide=()=>null;
     for(;t<from+HOLD_LIMIT+2;t+=.25){
-      const c=d.choose({bodies:[body('w',x,0,'sit'),...(other?[body('o',-40,20,'idle')]:[])],speaking:new Map(),now:t,landmarks,daylight:.8,stories:[]});
+      const c=d.choose({bodies:[body('w',x,0,'sit'),...o],asleep,speaking:new Map(),now:t,landmarks,daylight:.8,stories:[]});
       if(t<from+HOLD_LIMIT-1)assert.equal(c?.key,'cast:w',`${say}, after ${t-from} s`);
     }
     assert.match(d.current!.key,then,say);

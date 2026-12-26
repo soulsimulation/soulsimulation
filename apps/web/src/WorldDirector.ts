@@ -650,7 +650,7 @@ export class WorldDirector {
    *  one awake, idle or not, else the view shown longest ago; with none of these the one refused longest ago, REFUSED_AGAIN s on. */
   private always(input: DirectorInput, raw: readonly SubjectChoice[]): DirectorChoice | null {
     const now = input.now, cur = this.current, until = (c: SubjectChoice) => this.refusedUntil(c.key, c.focus);
-    const bodies = input.bodies.filter(b => !b.inWater && !/sleeping|swimming/.test(activityScore(b.activity).label)), up = new Set(bodies.map(b => b.id));
+    const bodies = input.bodies.filter(b => !b.inWater && !input.asleep?.has(b.id) && !/sleeping|swimming/.test(activityScore(b.activity).label)), up = new Set(bodies.map(b => b.id));
     const on = cur?.kind === 'subjects' && up.has(cur.focus) && until(cur) <= now ? cur : null;
     // (a walker at rest HOLD_LIMIT at most without a cut or a fresh angle, as #5708 has it, while there is anything else)
     if (on && !(on.key.startsWith('cast:') && now - Math.max(this.lastCut, this.freshAt) >= HOLD_LIMIT)) return on;
