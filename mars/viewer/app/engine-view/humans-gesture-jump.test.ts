@@ -77,7 +77,7 @@ test('a bow and a point are drawn the same after a jump in time as played throug
 });
 
 // #6912: every other one-off gesture the take records (a drawn move that does not loop) the same way.
-const ONE_OFF=[...new Set(Object.values(GESTURES))].filter(a=>!LOOPS.has(a)&&a!=='bow'&&a!=='point').sort();
+const ONE_OFF=[...new Set(Object.values(GESTURES))].filter(a=>!LOOPS.has(a)&&a!=='bow'&&a!=='point'&&!a.startsWith('own-')).sort();
 test('every other one-off gesture is drawn the same after a jump in time as played through',async t=>{
   setHumanGround(()=>0);
   const make=async()=>{const source=await template('woman'),v=new HumanViews();v.setTemplates([source]);v.setBodyTemplates(new Map([['woman',source]]));return v;};

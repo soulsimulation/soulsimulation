@@ -39,7 +39,7 @@ use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
 use crate::ids::{Id, sha256};
-use crate::kinds::defined;
+use crate::kinds::{defined, own_moves};
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
@@ -1683,6 +1683,19 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     .map(|(f, _, _, e)| (f.clone(), e.clone())),
             );
         for (by, entry) in kept {
+            if let Some((_, _, movement)) = (own_moves::references(&entry).into_iter())
+                .find(|(_, of, _)| of == full && by != *of)
+            {
+                return refuse(
+                    Some(*i),
+                    "kind.in-use",
+                    format!(
+                        "{} still uses the movement {movement} of {}; remove or change it first",
+                        plain(&by),
+                        plain(full)
+                    ),
+                );
+            }
             if defined::creates(&entry).contains(&full.as_str()) {
                 return refuse(
                     Some(*i),
@@ -1789,6 +1802,21 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
         ]);
         let solids = defined::solids_of(&d.entry);
         made.insert(i, (d.full, d.kind, solids, d.entry));
+    }
+    if made.is_empty() {
+        return Ok(made);
+    }
+    // #10933: a movement of another kind that a new record names is there, and the world's movements are not too many.
+    let before = defined::nodes(tree).into_iter().map(|(_, full, _)| full);
+    let all: Vec<_> = (before.chain(made.values().map(|(full, ..)| full.clone())))
+        .filter_map(|full| defined::stored(&full, there.get(&full)?))
+        .collect();
+    for (i, (_, _, _, entry)) in &made {
+        own_moves::fits(entry, &all).map_err(|(name, detail)| Refused {
+            op: Some(*i),
+            name,
+            detail,
+        })?;
     }
     Ok(made)
 }

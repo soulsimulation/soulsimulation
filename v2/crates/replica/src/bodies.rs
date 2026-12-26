@@ -31,10 +31,12 @@ pub enum Class {
     Voice,
 }
 
-/// A skill's name as a refusal's words say it: without its namespace, its words apart (`souls:seated`: "seated").
+/// A skill's name as a refusal's words say it: without its namespace, or the kind it is of (#10933), its words apart
+/// (`souls:seated`: "seated"; `mine:board@12ab/salute`: "salute").
 fn plain(skill: &Name) -> String {
     let s = skill.as_str();
-    s.rsplit(':').next().unwrap_or(s).replace(['-', '_'], " ")
+    let own = s.rsplit([':', '/']).next();
+    own.unwrap_or(s).replace(['-', '_'], " ")
 }
 
 /// How a refusal says that a running skill of the body's own, `skill`, holds or blocks what was asked for (#8122): in

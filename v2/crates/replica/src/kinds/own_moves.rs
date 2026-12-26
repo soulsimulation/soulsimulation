@@ -1,0 +1,851 @@
+//! A world's own movements (#10933): the `moves` section of a record a creator defines, `{<name>: <movement>}`. A
+//! movement is a `souls-move/1` record without its `format` and `move`, and beside it `draw`, its drawing: made of keys,
+//! or one of the character's clips. It moves one body, where it stands.
+//!
+//! - **Checked where it is defined** ([`check`], asked by [`super::defined::read_new`]), whatever sent the record. The
+//!   author's tool (`tools/entry/own-moves.mjs`) makes the same check in the same words: both are tested against
+//!   `packages/form-rules/cases/words/own-moves.json`, and both read their limits from `content/own-moves.json`.
+//! - **Named by its kind.** A step or a role of the record names it plainly (`salute`); the world reads that as
+//!   `<the kind's full name>/salute` ([`resolve`]), which another record may write. The full name holds the hash of the
+//!   whole record, so a changed movement is another one, and the past keeps its own.
+//! - **Found by that name** ([`find`]) in the definition the world's tree holds, so a definition undone, made again or
+//!   read at a new start takes its movements with it, and nothing keeps a list of them.
+//! - **An old record that does not pass** is still read: a movement in it that is not one ([`movements`]) is left out, and
+//!   the step that names it stays a name no move has, so its act is refused.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+
+use crate::bodies::{Class, Want};
+use crate::encode::Name;
+use crate::moves::Move;
+use crate::rules::json::{Value as Json, parse};
+use crate::tree::Tree;
+use crate::world_model::plain;
+
+use super::defined::{Defined, defined_named};
+
+const RULES: &str = include_str!("../../../../../content/own-moves.json");
+const CLASSES: [&str; 4] = ["locomotion", "manipulator", "gaze", "voice"];
+/// The section's name.
+pub const SECTION: &str = "moves";
+
+/// `content/own-moves.json` as this module reads it.
+struct Rules {
+    moves: usize,
+    world_moves: usize,
+    name: usize,
+    /// The most letters of the name of a kind that brings movements: each record of one made holds it in full.
+    kind: usize,
+    keys: usize,
+    key_gap_us: i128,
+    us: (i128, i128),
+    hand_mm: i128,
+    /// The longest reach by effector.
+    reach_mm: BTreeMap<String, i128>,
+    /// The numbers of a key: its range and the class that moves it, by name.
+    values: BTreeMap<String, (i128, i128, String)>,
+    engine: Vec<String>,
+    common: Vec<String>,
+    clips: Vec<String>,
+}
+
+fn rules() -> &'static Rules {
+    static R: OnceLock<Rules> = OnceLock::new();
+    R.get_or_init(|| read_rules().expect("content/own-moves.json reads"))
+}
+
+fn read_rules() -> Option<Rules> {
+    let doc = parse(RULES).ok()?;
+    let limits = doc.get("limits")?;
+    let int = |v: &Json| match v {
+        Json::Int(n) => Some(*n),
+        _ => None,
+    };
+    let count = |k: &str| usize::try_from(int(limits.get(k)?)?).ok();
+    let range = |v: &Json| {
+        let a = v.arr()?;
+        Some((int(a.first()?)?, int(a.get(1)?)?))
+    };
+    let words = |k: &str| -> Option<Vec<String>> {
+        doc.get(k)?
+            .arr()?
+            .iter()
+            .map(|v| v.str().map(str::to_owned))
+            .collect()
+    };
+    Some(Rules {
+        moves: count("moves")?,
+        world_moves: count("world_moves")?,
+        name: count("name")?,
+        kind: count("kind")?,
+        keys: count("keys")?,
+        key_gap_us: int(limits.get("key_gap_us")?)?,
+        us: range(limits.get("us")?)?,
+        hand_mm: int(limits.get("hand_mm")?)?,
+        reach_mm: (limits.get("reach_mm")?.obj()?.iter())
+            .map(|(k, v)| Some((k.clone(), int(v)?)))
+            .collect::<Option<_>>()?,
+        values: (doc.get("values")?.obj()?.iter())
+            .map(|(k, v)| {
+                let (least, most) = range(v.get("range")?)?;
+                Some((k.clone(), (least, most, v.get("claims")?.str()?.to_owned())))
+            })
+            .collect::<Option<_>>()?,
+        engine: words("engine")?,
+        common: words("common")?,
+        clips: words("clips")?,
+    })
+}
+
+/// The common movements, by name: `content/moves`, which the world's crate holds this list to.
+pub fn common() -> &'static [String] {
+    &rules().common
+}
+
+fn spelled(n: &str) -> bool {
+    n.len() <= rules().name
+        && n.starts_with(|c: char| c.is_ascii_lowercase())
+        && n.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A name as a refusal shows it: its start, in quotes, with nothing in it but what may stand in a name.
+fn shown(n: &str) -> String {
+    let may = |c: char| c.is_ascii_alphanumeric() || "_:@/.-".contains(c);
+    let cut = n.chars().take(rules().name);
+    let clean: String = cut.map(|c| if may(c) { c } else { '?' }).collect();
+    format!("\"{clean}\"")
+}
+
+/// Whether every world has a movement of this plain name: a common one, or one of the engine's own.
+fn known(n: &str) -> bool {
+    let r = rules();
+    r.common.iter().chain(&r.engine).any(|x| x == n)
+}
+
+/// `<a kind's full name>/<movement>` in its two parts, when `n` is written so.
+pub fn parts(n: &str) -> Option<(&str, &str)> {
+    let (full, name) = n.rsplit_once('/')?;
+    let (kind, hash) = full.split_once('@')?;
+    let (ns, plain) = kind.split_once(':')?;
+    let may = |s: &str, more: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || more.contains(c))
+    };
+    let hex = |c: char| c.is_ascii_digit() || ('a'..='f').contains(&c);
+    (may(ns, "_./-")
+        && may(plain, "_.:/-")
+        && !hash.is_empty()
+        && hash.chars().all(hex)
+        && spelled(name))
+    .then_some((full, name))
+}
+
+/// An object's keys and values in the order of the keys.
+fn sorted(v: Option<&Json>) -> Vec<(&str, &Json)> {
+    let all = v.and_then(Json::obj).unwrap_or(&[]).iter();
+    let mut out: Vec<(&str, &Json)> = all.map(|(k, v)| (k.as_str(), v)).collect();
+    out.sort_by_key(|(k, _)| *k);
+    out
+}
+
+fn odd<'a>(v: &'a Json, keys: &[&str]) -> Option<&'a str> {
+    let mut all = sorted(Some(v)).into_iter().map(|(k, _)| k);
+    all.find(|k| !keys.contains(k))
+}
+
+/// The whole number `v` is, when it is one from `least` to `most`.
+fn whole(v: Option<&Json>, least: i128, most: i128) -> Option<i128> {
+    match v {
+        Some(Json::Int(n)) if (least..=most).contains(n) => Some(*n),
+        _ => None,
+    }
+}
+
+fn is_flag(v: Option<&Json>) -> bool {
+    matches!(v, None | Some(Json::Bool(_)))
+}
+
+fn claims(m: &Json, class: &str) -> bool {
+    let all = m.get("claims").and_then(Json::arr).unwrap_or(&[]);
+    all.iter().any(|c| c.str() == Some(class))
+}
+
+/// What is wrong with movement `name`, the first thing, as `path: why`.
+fn movement(name: &str, m: &Json) -> Result<(), String> {
+    let r = rules();
+    if !spelled(name) {
+        return Err(format!(
+            "moves.{}: a name is a small letter, then small letters, digits and _, at most {}",
+            shown(name),
+            r.name
+        ));
+    }
+    let p = format!("moves.{name}");
+    if m.obj().is_none() {
+        return Err(format!(
+            "{p}: a table: how it goes and, in \"draw\", how it looks"
+        ));
+    }
+    if let Some(k) = (["contact", "ground", "round"].iter()).find(|k| m.get(k).is_some()) {
+        return Err(format!(
+            "{p}.{k}: a movement of a world's own moves one body, where it stands: no contact, no round, and none on the ground"
+        ));
+    }
+    const KEYS: [&str; 9] = [
+        "blocks",
+        "cancels_on",
+        "claims",
+        "draw",
+        "effector",
+        "phases",
+        "reach_mm",
+        "seated",
+        "uses_held",
+    ];
+    if let Some(k) = odd(m, &KEYS) {
+        return Err(format!("{p}: {} is not a key it holds", shown(k)));
+    }
+    for k in ["claims", "blocks"] {
+        let l = m.get(k).and_then(Json::arr).unwrap_or(&[]);
+        let class = |(i, c): (usize, &Json)| {
+            c.str().is_some_and(|c| CLASSES.contains(&c))
+                && l.iter().position(|x| x == c) == Some(i)
+        };
+        if l.is_empty() || !l.iter().enumerate().all(class) {
+            return Err(format!(
+                "{p}.{k}: a list of {}, each at most once",
+                CLASSES.join(", ")
+            ));
+        }
+    }
+    let c = m.get("cancels_on").and_then(Json::arr).unwrap_or(&[]);
+    if !c.iter().any(|x| x.str() == Some("claim_taken"))
+        || !(c.iter()).all(|x| matches!(x.str(), Some("claim_taken" | "out_of_reach")))
+    {
+        return Err(format!(
+            "{p}.cancels_on: a list with claim_taken in it: the Soul can always do something else"
+        ));
+    }
+    let effector = m.get("effector").and_then(Json::str);
+    let Some(reach) = effector.and_then(|e| r.reach_mm.get(e)) else {
+        return Err(format!("{p}.effector: hand or aim"));
+    };
+    if whole(m.get("reach_mm"), 1, *reach).is_none() {
+        return Err(format!("{p}.reach_mm: whole millimetres from 1 to {reach}"));
+    }
+    let us = phases(&p, m.get("phases"))?;
+    if let Some(k) = ["seated", "uses_held"].iter().find(|k| !is_flag(m.get(k))) {
+        return Err(format!("{p}.{k}: true or false"));
+    }
+    drawing(&format!("{p}.draw"), m, us)
+}
+
+/// The phases checked, and how long they are in all, µs.
+fn phases(p: &str, v: Option<&Json>) -> Result<i128, String> {
+    let r = rules();
+    const WHICH: &str = "start_up_us, slide_us if it has a middle, and recovery_us";
+    let Some(v) = v.filter(|v| v.obj().is_some()) else {
+        return Err(format!("{p}.phases: {WHICH}"));
+    };
+    if odd(v, &["recovery_us", "slide_us", "start_up_us"]).is_some() {
+        return Err(format!(
+            "{p}.phases: {WHICH}; it ends by itself, so nothing holds"
+        ));
+    }
+    if let Some(k) = ["start_up_us", "recovery_us"]
+        .iter()
+        .find(|k| v.get(k).is_none())
+    {
+        return Err(format!("{p}.phases.{k}: required"));
+    }
+    let (least, most) = r.us;
+    let mut us = 0;
+    for (k, x) in sorted(Some(v)) {
+        us += whole(Some(x), 1, most)
+            .ok_or_else(|| format!("{p}.phases.{k}: whole microseconds from 1 to {most}"))?;
+    }
+    if !(least..=most).contains(&us) {
+        return Err(format!(
+            "{p}.phases: from {least} to {most} microseconds in all"
+        ));
+    }
+    Ok(us)
+}
+
+fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
+    let r = rules();
+    let Some(d) = m.get("draw") else {
+        return Err(format!("{p}: required: what nobody can see is no movement"));
+    };
+    if d.obj().is_none() {
+        return Err(format!("{p}: a table: keys, or a clip"));
+    }
+    if let Some(k) = ["hold", "pair", "pose", "toss"]
+        .iter()
+        .find(|k| d.get(k).is_some())
+    {
+        return Err(format!(
+            "{p}.{k}: it is drawn by keys or by a clip, on one body: no pose, hold, toss or pair"
+        ));
+    }
+    if d.get("keys").is_some() == d.get("clip").is_some() {
+        return Err(format!("{p}: keys or a clip, one of the two"));
+    }
+    let may: &[&str] = match d.get("clip") {
+        Some(_) => &["body", "clip", "fit_us", "mode"],
+        None => &["keys", "loop"],
+    };
+    if let Some(k) = odd(d, may) {
+        return Err(format!("{p}: {} is not a key it holds", shown(k)));
+    }
+    if let Some(clip) = d.get("clip") {
+        if !clip.str().is_some_and(|c| r.clips.iter().any(|x| x == c)) {
+            return Err(format!("{p}.clip: one of {}", r.clips.join(", ")));
+        }
+        let mode = d.get("mode").and_then(Json::str);
+        if !matches!(mode, Some("loop" | "once")) {
+            return Err(format!("{p}.mode: loop or once"));
+        }
+        if d.get("body").and_then(Json::str) != Some("stand") {
+            return Err(format!("{p}.body: stand"));
+        }
+        let fit = d.get("fit_us");
+        if fit.is_some() && (mode != Some("once") || whole(fit, 1, us).is_none()) {
+            return Err(format!(
+                "{p}.fit_us: for a clip played once: whole microseconds from 1 to the movement's {us}"
+            ));
+        }
+        if !["locomotion", "manipulator", "gaze"]
+            .iter()
+            .all(|c| claims(m, c))
+        {
+            return Err(format!(
+                "{p}.clip: a clip moves the whole body, so the movement claims locomotion, manipulator and gaze"
+            ));
+        }
+        return Ok(());
+    }
+    if !is_flag(d.get("loop")) {
+        return Err(format!("{p}.loop: true or false"));
+    }
+    let keys = d.get("keys").and_then(Json::arr).unwrap_or(&[]);
+    if keys.is_empty() || keys.len() > r.keys {
+        return Err(format!("{p}.keys: a list of 1 to {} keys", r.keys));
+    }
+    let gap = |a: i128, b: i128| (b - a) * us >= r.key_gap_us * 1000;
+    let (mut first, mut before, mut shape) = (0, None, None);
+    for (i, key) in keys.iter().enumerate() {
+        let at = format!("{p}.keys.{i}");
+        let (permille, has) = key_of(&at, key, m)?;
+        match before {
+            None => first = permille,
+            Some(b) if !gap(b, permille) => {
+                return Err(format!(
+                    "{at}.at_permille: keys stand in order, at least {} microseconds apart",
+                    r.key_gap_us
+                ));
+            }
+            Some(_) => {}
+        }
+        before = Some(permille);
+        if shape.is_some_and(|s| s != has) {
+            return Err(format!(
+                "{at}.hands: a hand has a place in every key or in none"
+            ));
+        }
+        shape = Some(has);
+    }
+    if d.get("loop") == Some(&Json::Bool(true))
+        && keys.len() > 1
+        && !before.is_some_and(|b| gap(b, first + 1000))
+    {
+        return Err(format!(
+            "{p}.keys: in a loop the last key is at least {} microseconds before the first comes round again",
+            r.key_gap_us
+        ));
+    }
+    Ok(())
+}
+
+/// One key checked by itself: when it is, and which hands have a place in it.
+fn key_of(at: &str, key: &Json, m: &Json) -> Result<(i128, [bool; 2]), String> {
+    let r = rules();
+    if key.obj().is_none() {
+        return Err(format!("{at}: a table"));
+    }
+    let mut may = vec!["at_permille", "curl_permille", "hands"];
+    may.extend(r.values.keys().map(String::as_str));
+    if let Some(k) = odd(key, &may) {
+        return Err(format!("{at}: {} is not a key it holds", shown(k)));
+    }
+    let Some(permille) = whole(key.get("at_permille"), 0, 1000) else {
+        return Err(format!(
+            "{at}.at_permille: a whole thousandth of the movement, from 0 to 1000"
+        ));
+    };
+    // Far past any arm, so that the squares below stay small.
+    let mm = |v: &Json| whole(Some(v), -1_000_000, 1_000_000);
+    let place = |v: &Json| -> Option<Option<[i128; 3]>> {
+        match v {
+            Json::Null => Some(None),
+            Json::Arr(a) => match a.as_slice() {
+                [x, y, z] => Some(Some([mm(x)?, mm(y)?, mm(z)?])),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let hands = match key.get("hands") {
+        Some(Json::Null) => Some([None, None]),
+        Some(Json::Arr(a)) => match a.as_slice() {
+            [l, r] => place(l).zip(place(r)).map(|(l, r)| [l, r]),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(hands) = hands else {
+        return Err(format!(
+            "{at}.hands: null, or [left, right], each null or [forward, outward, up] in whole millimetres from its shoulder"
+        ));
+    };
+    for (j, h) in hands.iter().enumerate() {
+        if h.is_some_and(|h| h.iter().map(|n| n * n).sum::<i128>() > r.hand_mm * r.hand_mm) {
+            return Err(format!(
+                "{at}.hands.{j}: a hand goes at most {} mm from its shoulder",
+                r.hand_mm
+            ));
+        }
+    }
+    let has = hands.map(|h| h.is_some());
+    if has != [false, false] && !claims(m, "manipulator") {
+        return Err(format!(
+            "{at}.hands: it moves a hand, so the movement claims manipulator"
+        ));
+    }
+    if let Some(q) = key.get("curl_permille") {
+        let two = match q.arr() {
+            Some([l, r]) => whole(Some(l), 0, 1000).zip(whole(Some(r), 0, 1000)),
+            _ => None,
+        };
+        let Some((l, r)) = two else {
+            return Err(format!(
+                "{at}.curl_permille: [left, right], how far each hand is closed, from 0 to 1000"
+            ));
+        };
+        if (l > 0 && !has[0]) || (r > 0 && !has[1]) {
+            return Err(format!(
+                "{at}.curl_permille: only a hand that has a place in this key is closed"
+            ));
+        }
+    }
+    for (k, (least, most, class)) in &r.values {
+        let Some(v) = key.get(k) else { continue };
+        if whole(Some(v), *least, *most).is_none() {
+            return Err(format!("{at}.{k}: a whole number from {least} to {most}"));
+        }
+        if !claims(m, class) {
+            let part = if class == "gaze" { "head" } else { "body" };
+            return Err(format!(
+                "{at}.{k}: it moves the {part}, so the movement claims {class}"
+            ));
+        }
+    }
+    Ok((permille, has))
+}
+
+/// How far apart two names are: letters to put in, take out or change.
+fn apart(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut next = vec![i + 1];
+        for (j, y) in b.iter().enumerate() {
+            let changed = row[j] + usize::from(x != *y);
+            next.push(changed.min(next[j] + 1).min(row[j + 1] + 1));
+        }
+        row = next;
+    }
+    row[b.len()]
+}
+
+/// The three known names nearest to `n`: the record's `own` and the common ones.
+fn nearest(n: &str, own: &[&str]) -> String {
+    let cut: String = n.chars().take(rules().name).collect();
+    let common = rules().common.iter().map(String::as_str);
+    let mut all: Vec<(usize, &str)> = (own.iter().copied().chain(common))
+        .map(|x| (apart(&cut, x), x))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    let near: Vec<&str> = all.iter().take(3).map(|(_, x)| *x).collect();
+    near.join(", ")
+}
+
+/// A place of a record that names a movement: where it is, and the step or the role that names it.
+struct Naming<'a> {
+    at: String,
+    of: &'a Json,
+    role: bool,
+}
+
+/// Every place of `entry` that names a movement: its forms' steps, its stages' steps, its roles.
+fn namings(entry: &Json) -> Vec<Naming<'_>> {
+    let mut out = Vec::new();
+    for (form, f) in sorted(entry.get("forms")) {
+        let mut parts = vec![(format!("forms.{form}"), f)];
+        let stages = f.get("stages").and_then(Json::arr).unwrap_or(&[]);
+        for (i, s) in stages.iter().enumerate() {
+            parts.push((format!("forms.{form}.stages.{i}"), s));
+        }
+        for (p, part) in parts {
+            let steps = part.get("steps").and_then(Json::arr).unwrap_or(&[]);
+            for (i, of) in steps.iter().enumerate() {
+                if of.get("move").is_some() {
+                    out.push(Naming {
+                        at: format!("{p}.steps.{i}"),
+                        of,
+                        role: false,
+                    });
+                }
+            }
+        }
+    }
+    for (role, of) in sorted(entry.get("roles")) {
+        if of.get("move").is_some() {
+            out.push(Naming {
+                at: format!("roles.{role}"),
+                of,
+                role: true,
+            });
+        }
+    }
+    out
+}
+
+/// What is wrong with a new record's own movements and with every movement it names, the first thing as `path: why`.
+/// That a movement of another kind is there is asked of the world ([`fits`]): a record alone does not know.
+pub fn check(entry: &Json) -> Result<(), String> {
+    let table = entry.get(SECTION);
+    let own = sorted(table);
+    if let Some(t) = table
+        && (t.obj().is_none() || !(1..=rules().moves).contains(&own.len()))
+    {
+        return Err(format!(
+            "moves: a table of 1 to {} movements",
+            rules().moves
+        ));
+    }
+    let kind = entry.get("kind").and_then(Json::str).unwrap_or("");
+    if table.is_some() && kind.chars().count() > rules().kind {
+        return Err(format!(
+            "kind: a kind with movements of its own has a name of at most {} letters",
+            rules().kind
+        ));
+    }
+    for (name, m) in &own {
+        // Asked of a new record alone: a common movement added later under its word changes nothing for an old one.
+        if known(name) {
+            return Err(format!(
+                "moves.{name}: there is a common movement of that name; give this one another"
+            ));
+        }
+        movement(name, m)?;
+    }
+    let names: Vec<&str> = own.iter().map(|(n, _)| *n).collect();
+    for Naming { at, of, role } in namings(entry) {
+        let Some(n) = of.get("move").and_then(Json::str) else {
+            return Err(format!("{at}.move: names a movement"));
+        };
+        if n.contains(':') {
+            if parts(n).is_none() {
+                if n.strip_prefix("souls:").is_some_and(known) {
+                    continue;
+                }
+                return Err(format!(
+                    "{at}.move: {} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>",
+                    shown(n)
+                ));
+            }
+        } else if !names.contains(&n) {
+            if known(n) {
+                continue;
+            }
+            return Err(format!(
+                "{at}.move: there is no movement {}; nearest: {}",
+                shown(n),
+                nearest(n, &names)
+            ));
+        }
+        if role {
+            continue;
+        }
+        if of.get("step").and_then(Json::str) != Some("move") {
+            return Err(format!(
+                "{at}.move: only a move step is made with a movement of a world's own"
+            ));
+        }
+        if of.get("at").is_some() {
+            return Err(format!(
+                "{at}.at: a movement of a world's own is made where the body stands; leave \"at\" out, or make a common one there (touch, press, stroke)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The movements of other kinds a record names: where it names each, that kind's full name, and the movement.
+pub fn references(entry: &Json) -> Vec<(String, String, String)> {
+    let all = namings(entry).into_iter();
+    all.filter_map(|n| {
+        let (full, name) = parts(n.of.get("move")?.str()?)?;
+        Some((format!("{}.move", n.at), full.to_owned(), name.to_owned()))
+    })
+    .collect()
+}
+
+/// What a new record asks of the world it is defined in, `all` being that world's definitions, oldest first, the new
+/// ones among them: each movement of another kind it names is one of a definition there (`kind.invalid`), and the
+/// movements of all kinds, the newest revision of each counted, are at most `world_moves` (`kind.too-many`).
+pub fn fits(entry: &Json, all: &[Arc<Defined>]) -> Result<(), (&'static str, String)> {
+    for (at, full, name) in references(entry) {
+        let there = all.iter().find(|d| d.full == full);
+        let whole = format!("{full}/{name}");
+        if there.is_some_and(|d| d.moves.iter().any(|m| m.name.as_str() == whole)) {
+            continue;
+        }
+        let own: Vec<&str> = there
+            .map(|d| movements(&d.entry).into_iter().map(|(n, _)| n).collect())
+            .unwrap_or_default();
+        let why = match (there.is_some(), own.is_empty()) {
+            (false, _) => "no kind of that full name is defined in this world".to_owned(),
+            (true, true) => "that kind has no movements of its own".to_owned(),
+            (true, false) => format!("that kind has {}", own.join(", ")),
+        };
+        return Err((
+            "kind.invalid",
+            format!("{at}: there is no movement \"{name}\" of {full}; {why}"),
+        ));
+    }
+    if entry.get(SECTION).is_none() {
+        return Ok(());
+    }
+    let newest: BTreeMap<&str, usize> = (all.iter())
+        .map(|d| (plain(&d.full), d.moves.len()))
+        .collect();
+    let (n, most) = (newest.values().sum::<usize>(), rules().world_moves);
+    if n > most {
+        return Err((
+            "kind.too-many",
+            format!(
+                "moves: the kinds of this world would have {n} movements of their own; at most {most}; next: remove a kind nobody uses, which frees its movements"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The movements of `entry` that are ones, by name: every one of a record defined since the check, and of an older one
+/// those that pass it.
+pub fn movements(entry: &Json) -> Vec<(&str, &Json)> {
+    let mut all = sorted(entry.get(SECTION));
+    all.truncate(rules().moves);
+    all.retain(|(name, m)| movement(name, m).is_ok());
+    all
+}
+
+/// The hands a drawing moves: `[left, right]`. A clip moves both.
+fn hands_drawn(m: &Json) -> [bool; 2] {
+    let draw = m.get("draw");
+    let Some(keys) = draw.and_then(|d| d.get("keys")).and_then(Json::arr) else {
+        return [draw.is_some_and(|d| d.get("clip").is_some()); 2];
+    };
+    let hands = keys.first().and_then(|k| k.get("hands"));
+    let hands = hands.and_then(Json::arr).unwrap_or(&[]);
+    [0, 1].map(|i| hands.get(i).is_some_and(|h| *h != Json::Null))
+}
+
+/// The movements of `entry`, whose full name is `full`, as the engine's moves. Each is read as one of content is
+/// ([`Move::from_entry`]), its phases in the order they go whatever the record's; it claims every leg and is measured to
+/// the nearest surface, as content's are in a served world, and claims both hands when its drawing moves both.
+pub fn moves(entry: &Json, full: &str) -> Vec<Move> {
+    let of = |(bare, m): (&str, &Json)| {
+        let mut e = vec![
+            ("format".to_owned(), Json::s("souls-move/1")),
+            ("move".to_owned(), Json::s(bare)),
+        ];
+        for (k, v) in m.obj()? {
+            if k == "phases" {
+                let of = |k: &str| Some((k.to_owned(), v.get(k)?.clone()));
+                let order = ["start_up_us", "slide_us", "recovery_us"];
+                e.push((
+                    k.clone(),
+                    Json::Obj(order.into_iter().filter_map(of).collect()),
+                ));
+            } else if k != "draw" {
+                e.push((k.clone(), v.clone()));
+            }
+        }
+        let mut mv = Move::from_entry(&Json::Obj(e)).ok()?;
+        mv.name = Name::new(&format!("{full}/{bare}"))?;
+        mv.contact = Name::new("souls:surface")?;
+        let both = hands_drawn(m) == [true, true];
+        for c in &mut mv.claims {
+            *c = match &*c {
+                Want::One(Class::Locomotion) => Want::All(Class::Locomotion),
+                Want::One(Class::Manipulator) if both => Want::All(Class::Manipulator),
+                c => c.clone(),
+            };
+        }
+        Some(mv)
+    };
+    movements(entry).into_iter().filter_map(of).collect()
+}
+
+/// The movement `name`, a kind's full name and its own (`mine:board@12ab/salute`), of a definition `tree` holds; none
+/// for any other name.
+pub fn find(tree: &Tree, name: &Name) -> Option<Move> {
+    let (full, _) = parts(name.as_str())?;
+    let d = defined_named(tree, full)?;
+    d.moves.iter().find(|m| m.name == *name).cloned()
+}
+
+/// The hand that the movement `name` of a definition `tree` holds is written for, when its drawing moves one alone: its
+/// place in `[left, right]`.
+pub fn hand(tree: &Tree, name: &Name) -> Option<usize> {
+    let (full, own) = parts(name.as_str())?;
+    let d = defined_named(tree, full)?;
+    let [left, right] = hands_drawn(d.entry.get(SECTION)?.get(own)?);
+    (left != right).then_some(usize::from(right))
+}
+
+/// Each movement of its own that `entry` names plainly, named in full instead: `<full>/<movement>`.
+pub fn resolve(entry: &mut Json, full: &str) {
+    let own: Vec<String> = (movements(entry).into_iter())
+        .map(|(n, _)| n.to_owned())
+        .collect();
+    if own.is_empty() {
+        return;
+    }
+    fn at<'a>(v: &'a mut Json, key: &str) -> Option<&'a mut Json> {
+        match v {
+            Json::Obj(o) => o.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    let name = |v: &mut Json| {
+        if let Some(Json::Str(n)) = at(v, "move")
+            && own.contains(n)
+        {
+            *n = format!("{full}/{n}");
+        }
+    };
+    let steps = |v: &mut Json| {
+        if let Some(Json::Arr(steps)) = at(v, "steps") {
+            steps.iter_mut().for_each(name);
+        }
+    };
+    if let Some(Json::Obj(forms)) = at(entry, "forms") {
+        for (_, f) in forms {
+            steps(f);
+            if let Some(Json::Arr(stages)) = at(f, "stages") {
+                stages.iter_mut().for_each(steps);
+            }
+        }
+    }
+    if let Some(Json::Obj(roles)) = at(entry, "roles") {
+        roles.iter_mut().for_each(|(_, r)| name(r));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cases() -> Json {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let at = root.join("packages/form-rules/cases/words/own-moves.json");
+        parse(&std::fs::read_to_string(at).unwrap()).unwrap()
+    }
+
+    /// Every case is answered here as the author's tool answers it (`tools/entry/own-moves.test.mjs` runs the same file).
+    #[test]
+    fn each_case_is_answered_in_the_words_the_authors_tool_gives() {
+        let doc = cases();
+        let all = doc.get("cases").and_then(Json::arr).expect("cases");
+        assert!(all.len() > 50, "{}", all.len());
+        for c in all {
+            let what = c.get("case").and_then(Json::str).expect("a name");
+            let said = check(c.get("entry").expect("an entry")).err();
+            assert_eq!(
+                said.as_deref(),
+                c.get("refused").and_then(Json::str),
+                "{what}"
+            );
+        }
+    }
+
+    fn salute() -> Json {
+        let doc = cases();
+        let all = doc.get("cases").and_then(Json::arr).unwrap();
+        all[0].get("entry").unwrap().clone()
+    }
+
+    #[test]
+    fn a_plain_name_of_its_own_becomes_the_full_one_and_a_common_one_stays() {
+        let mut e = salute();
+        resolve(&mut e, "mine:board@12ab");
+        let named: Vec<String> = (namings(&e).iter())
+            .map(|n| n.of.get("move").unwrap().str().unwrap().to_owned())
+            .collect();
+        assert_eq!(named, ["mine:board@12ab/salute", "wave"]);
+        assert_eq!(parts(&named[0]), Some(("mine:board@12ab", "salute")));
+        assert_eq!(
+            references(&e),
+            [(
+                "forms.greet.steps.0.move".to_owned(),
+                "mine:board@12ab".to_owned(),
+                "salute".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_movement_is_the_engines_with_the_hands_its_drawing_moves() {
+        let e = salute();
+        let all = moves(&e, "mine:board@12ab");
+        let [m] = all.as_slice() else {
+            panic!("{all:?}")
+        };
+        assert_eq!(m.name.as_str(), "mine:board@12ab/salute");
+        assert_eq!(m.claims, [Want::One(Class::Manipulator)]);
+        let phases: Vec<_> = m
+            .phases
+            .iter()
+            .map(|p| (p.name.as_str(), p.length))
+            .collect();
+        assert_eq!(
+            phases,
+            [("souls:start-up", 500_000), ("souls:recovery", 900_000)],
+            "in the order they go, though a canonical record has them by letter"
+        );
+        let both = e.to_json().replace("[null,[", "[[60,20,-600],[");
+        let all = moves(&parse(&both).unwrap(), "mine:board@12ab");
+        assert_eq!(all[0].claims, [Want::All(Class::Manipulator)]);
+    }
+
+    #[test]
+    fn a_movement_of_an_old_record_that_does_not_pass_is_left_out_and_its_name_stays_unknown() {
+        let mut e = salute();
+        let text = e.to_json().replace("\"reach_mm\":600", "\"reach_mm\":9000");
+        let mut far = parse(&text).unwrap();
+        assert!(movements(&far).is_empty());
+        resolve(&mut far, "mine:board@12ab");
+        assert!(far.to_json().contains("\"move\":\"salute\""));
+        assert_eq!(movements(&e).len(), 1);
+        resolve(&mut e, "mine:board@12ab");
+        assert!(!e.to_json().contains("\"move\":\"salute\""));
+    }
+}

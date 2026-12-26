@@ -7,6 +7,7 @@
 // Prints one JSON line per file: its kind, its provisional reference `namespace:name@prov-1220<sha-256>`, and any
 // errors, each naming the path of the field at fault. Exits 1 if any entry is refused.
 import { isMain } from '../lib/is-main.mjs';
+import {FULL, ownMovesWrong} from './own-moves.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
@@ -18,7 +19,7 @@ export const FORMAT = 'souls-entry/1';
  *  meaning and are covered by its hash; sections 20 and up sit beside it under their own hash (contract T3, #2640).
  *  Section 10 is Engine v2 T3's table of referenced kinds, written by the encoder, never in a file; 12 is `reactions`. */
 export const SECTIONS = Object.freeze({format: 0, kind: 1, owner: 2, state: 3, links: 4, points: 5, slots: 6, geometry: 7, forms: 8, closed: 9, children: 11, roams: 12, vehicle: 13, ride: 14, stock: 15, areas: 16, roles: 17, motion: 18, loose: 19,
-  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26});
+  looks: 20, text: 21, card: 22, howtos: 23, building: 24, ground: 25, crew: 26, moves: 27});
 export const BESIDE_FROM = 20;
 /** The key naming the short file an entry is written from (#6478): no section, never hashed. */
 export const FROM = 'from';
@@ -553,6 +554,8 @@ export function validateEntry(entry) {
   laid(entry, state, err);
   if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   crew(entry, err);
+  // #10933: its own movements, and every movement it names, as the world checks them (own-moves.mjs).
+  if (entry.moves !== undefined) { const why = ownMovesWrong(entry), at = why?.indexOf(': '); if (why) err(why.slice(0, at), why.slice(at + 2)); }
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {
     const p = `howtos.${name}`;
     if (!isObj(h)) { err(p, 'a how-to is an object'); continue; }
@@ -1348,7 +1351,7 @@ function roles(entry, err) {
     if (r.on_beat !== undefined && r.on_beat !== true) err(`${p}.on_beat`, 'true, or left out');
     if (!ROLE_NEEDS.includes(r.need)) err(`${p}.need`, `one of ${ROLE_NEEDS.join(', ')}`);
     // 0.134 T1: the move (content/moves) a member of this role aims at the other member when the activity starts.
-    if (r.move !== undefined && !(typeof r.move === 'string' && /^[a-z][a-z0-9_]*$/.test(r.move))) err(`${p}.move`, 'a move of content/moves, by name');
+    if (r.move !== undefined && !(typeof r.move === 'string' && (/^[a-z][a-z0-9_]*$/.test(r.move) || FULL.test(r.move)))) err(`${p}.move`, 'a movement by its name, or one of another kind by its full name');
     const pl = r.places, pp = `${p}.places`;
     if (!isObj(pl)) { err(pp, 'an object: {"in", ...}'); continue; }
     if (!PLACES_IN.includes(pl.in)) { err(`${pp}.in`, `one of ${PLACES_IN.join(', ')}`); continue; }
@@ -1684,7 +1687,7 @@ function form(f, path, ctx, err) {
       only(s, ['step', 'move', 'at', 'toward', 'for_s', 'from'], p, err);
       // #5796: made from where the body is: no walk to its point; out of the move's reach it is refused
       if (s.from !== undefined && s.from !== 'here') err(`${p}.from`, '"here": the move is made from where the body is, or leave it out');
-      if (typeof s.move !== 'string' || !IDENT.test(s.move)) err(`${p}.move`, 'names a move (moves are data, SA-D4)');
+      if (typeof s.move !== 'string' || !(IDENT.test(s.move) || FULL.test(s.move))) err(`${p}.move`, 'names a move (moves are data, SA-D4)');
       // 0.135: the move repeats back to back for whole seconds (1 to 3600), written out or a `count` argument with a default
       const secs = (n) => isInt(n) && n >= 1 && n <= 3600;
       if (s.for_s !== undefined && !secs(s.for_s)) {

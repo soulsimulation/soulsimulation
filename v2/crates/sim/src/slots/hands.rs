@@ -44,7 +44,8 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
-use replica::moves::Move;
+use replica::kinds::own_moves;
+use replica::moves::{Effector, Move};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::{Rules, Tree};
@@ -53,7 +54,7 @@ use replica::world_model::{Audience, show};
 use super::Slots;
 use crate::activity::carry::grips::{F_GRIPS, Holds, RELEASED};
 use crate::controller::Controller;
-use crate::moves::{Fired, Instance, Moves, Reach};
+use crate::moves::{Fired, Instance, Moves, Reach, Side};
 use crate::timers::DueList;
 
 type R<T> = Result<T, Refusal>;
@@ -386,6 +387,57 @@ pub fn steer(mv: &Move, hands: &[Name]) -> Move {
     }
     out.claims.extend(left.cloned().map(Want::Named));
     out
+}
+
+/// Whether `mv` is a movement of a creator's kind (#10933) that is made with hands that hold nothing: any but one that
+/// says it is made with what the hand holds (`uses_held`). The world's own moves are not asked.
+pub fn needs_empty(mv: &Move) -> bool {
+    !mv.uses_held && own_moves::parts(mv.name.as_str()).is_some()
+}
+
+/// The empty hands of `body` a movement that needs them ([`needs_empty`]) is made with ([`free_hands`]), none for any
+/// other move. `hands-full` when they are fewer than it moves: nobody salutes with the cup it carries. A body that has
+/// fewer hands than that at all is refused by its claim (`resource-missing`), as for any move: it has none to empty.
+pub fn empty_for(tree: &Tree, rules: &Rules, c: &Controller, body: Id, mv: &Move) -> R<Vec<Name>> {
+    let Some(b) = c.claims(body).filter(|_| needs_empty(mv)) else {
+        return Ok(Vec::new());
+    };
+    let all = hands(b.family());
+    let want = |w: &Want| match w {
+        Want::All(Class::Manipulator) => all.len(),
+        Want::One(Class::Manipulator) => 1,
+        _ => 0,
+    };
+    let wants = mv.claims.iter().map(want).max().unwrap_or(0);
+    let free = free_hands(tree, rules, body, &all);
+    if free.len() >= wants || all.len() < wants {
+        return Ok(free.into_iter().map(|h| h.resource).collect());
+    }
+    refuse(
+        "hands-full",
+        format!(
+            "{} needs {wants} empty of this body's {} hands, empty now: {}; next: put down what it holds",
+            own_moves::parts(mv.name.as_str()).map_or(mv.name.as_str(), |(_, own)| own),
+            all.len(),
+            free.len(),
+        ),
+    )
+}
+
+/// `mv`, a movement of a creator's kind (#10933), made with the one hand it is written for, when that is of `empty` and
+/// in no other move. None for any other, which takes the first free, and for one that is aimed, whose hand is the one on
+/// its target's side.
+pub fn as_written(
+    tree: &Tree,
+    c: &Controller,
+    body: Id,
+    mv: &Move,
+    empty: &[Name],
+) -> Option<Move> {
+    let i = own_moves::hand(tree, &mv.name).filter(|_| mv.effector != Effector::Aim)?;
+    let hand = [Side::Left, Side::Right][i].hand();
+    let free = empty.contains(&hand) && c.claims(body)?.holder(&hand).is_none();
+    free.then(|| one_hand(mv, hand)).flatten()
 }
 
 /// `mv` made with `hand` ([`steer`]), when it claims one manipulator and leaves open which; none for any other.

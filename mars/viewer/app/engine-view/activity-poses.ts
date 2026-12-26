@@ -7,6 +7,7 @@ import {storytellingPose} from './storytelling-pose.ts';
 import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
 import type {ConsumeMove} from './held-entry.ts';
+import { OWN_LOOPS, OWN_ONCE, ownDrawing } from './own-drawings.ts';
 // Body activities (ACTIVITIES-v1, Core `mars:pose_v1`) as a cosmetic, random-access renderer layer: hand goals
 // relative to each shoulder, whole-body layouts (sitting on the ground, lying on the back), procedural cycles for
 // exercise/dance ids, and small hand props. Pure function of (activity, base, prop, seconds, id): canonical
@@ -19,9 +20,10 @@ const keyedIds = (wholeBody: boolean) => [...KEYED].filter(([, d]) => d.whole_bo
 /** #8128: the drawings that name a library clip, by their activity id (`clip:<move>`): clip-library.ts plays the clip,
  *  this layer draws nothing of its own over it. An overlay, so the body keeps its posture (standing, or on its seat). */
 export const CLIPPED: ReadonlySet<string> = new Set(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [d.activity] : []));
-/** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). */
+/** Overlay ids drawn on top of their base posture (sit / idle / sit-ground). #10933: a world's own movements are, all of
+ *  them: a body makes them where it stands or sits. */
 const OVERLAY_POSES: readonly string[] = ['row', 'ride', 'read', 'browse', 'write', 'play-piano', 'play-music', 'paint', 'eat', 'drink', 'cook', 'play-game', 'craft', 'post-letter', 'wave', 'operate', 'use-computer', 'sing', 'listen', 'fish', 'feed', 'garden', 'chalk', 'swing', 'seesaw', 'picnic', 'tell-story', 'bow', 'clap', 'nod', 'shake-head', 'cheer', 'point', 'pick-up', 'put-down', 'hug', 'handshake', 'high-five', 'fist-bump', 'give', 'take', 'shrug', 'look-around', 'slump', 'look', 'touch', 'reach'];
-export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED]);
+export const ACTIVITY_OVERLAYS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...keyedIds(false), ...CLIPPED, ...OWN_ONCE, ...OWN_LOOPS]);
 /** Whole-body ids: the body point stays put and the viewer lays the body out from it along pose.yaw. */
 export const LYING: ReadonlySet<string> = new Set(['lie', 'nap', 'situps', 'bench-press', 'hammock', 'stargaze']);
 export const FACE_DOWN: ReadonlySet<string> = new Set(['pushups']);
@@ -103,7 +105,9 @@ instrument?:string;game?:RecordedGame;gameTick?:number;gameDt?:number;actorId?:s
 /** #6486: one key of a drawing file (`content/draws`): at a thousandth of the move's own length, each hand's goal from
  *  its shoulder in millimetres (as HandGoal; null leaves that arm, or both, to the base posture), the torso lean and
  *  the head pitch in milliradians, the hop in millimetres. */
-export type DrawKey = { at_permille: number; hands: readonly [readonly [number, number, number] | null, readonly [number, number, number] | null] | null; lean_mrad?: number; look_mrad?: number; hop_mm?: number };
+export type DrawKey = { at_permille: number; hands: readonly [readonly [number, number, number] | null, readonly [number, number, number] | null] | null; lean_mrad?: number; look_mrad?: number; hop_mm?: number;
+  /** #10933: the side lean in milliradians (+ to the right), each foot's way out from the middle, and how far each hand closes. */
+  side_mrad?: number; feet_mm?: number; curl_permille?: readonly [number, number] };
 /** A drawing made of keys over the move's own length (`us`, its phases); `loop` repeats it for as long as its record runs. */
 export type KeyedDrawing = { keys: readonly DrawKey[]; us: number; loop: boolean };
 /** #8128: a library clip the rig carries, as a drawing names it: looped or played once (fitted to `fit_us` when given),
@@ -231,6 +235,8 @@ function keyed(f: ActivityFrame, d: KeyedDrawing, since: number): ActivityFrame 
   const hand = (h: 0 | 1): HandGoal | null => { const p = a.hands?.[h], q = b.hands?.[h]; return p && q ? [mix(p[0], q[0]) / 1000, mix(p[1], q[1]) / 1000, mix(p[2], q[2]) / 1000] : null; };
   f.hands = a.hands && b.hands ? [hand(0), hand(1)] : null;
   f.lean = mix(a.lean_mrad, b.lean_mrad) / 1000; f.look = mix(a.look_mrad, b.look_mrad) / 1000; f.hop = mix(a.hop_mm, b.hop_mm) / 1000;
+  f.side = mix(a.side_mrad, b.side_mrad) / 1000; f.feetOut = mix(a.feet_mm, b.feet_mm) / 1000;
+  if (ks.some((key) => key.curl_permille)) f.curl = [0, 1].map((h) => mix(a.curl_permille?.[h], b.curl_permille?.[h]) / 1000) as [number, number];
   return f;
 }
 
@@ -254,9 +260,9 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     out.lean *= w; out.look *= w; out.side *= w; out.handW = [w, w];
     return out;
   }
-  const keys = opts.keys ?? KEYED.get(activity);
+  const own = ownDrawing(activity), keys = opts.keys ?? KEYED.get(activity) ?? (own?.keys ? { keys: own.keys, us: own.us, loop: own.loop } : undefined);
   if (keys) return keyed(f, keys, since);
-  if (CLIPPED.has(activity)) return f;
+  if (own || CLIPPED.has(activity)) return f;
   const down = seated ? -0.36 : -0.34;
   if(opts.game&&['play-frisbee','play-petanque','play-volleyball'].includes(activity)){
     const g=opts.game,shownTick=opts.gameTick??0,tick=g.releaseFrameTick??shownTick,dt=opts.gameDt??.05;
