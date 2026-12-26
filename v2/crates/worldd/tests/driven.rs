@@ -41,6 +41,7 @@ use worldd::engine::driven::{Does, order_of};
 
 mod body_steps;
 use body_steps::{Row, flat, jumps, parts, rows};
+mod one_place;
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -529,6 +530,8 @@ struct Ride {
     legs: Vec<(Micros, Vec3, i64, Option<Table>)>,
     /// What it said of its driver and its waits, each from when on.
     said: Vec<(Micros, Option<Does>)>,
+    /// Its F_STEER as it is now.
+    steer: Value,
     /// The world time of the log's first tick with an effect, and that tick.
     clock: (u64, Micros),
     /// The boxes in its world.
@@ -558,6 +561,7 @@ impl Ride {
             make: make(of),
             legs: Vec::new(),
             said: Vec::new(),
+            steer: Value::Map(BTreeMap::new()),
             clock: (0, 0),
         };
         for p in parts(dir) {
@@ -589,6 +593,7 @@ impl Ride {
                                 Change::Set {
                                     node, field, to, ..
                                 } if node == thing && field == F_STEER => {
+                                    ride.steer = to.clone();
                                     let order = order_of(&BTreeMap::from([(field, to)]));
                                     ride.said.push((at, order.map(|o| o.does)));
                                 }
@@ -610,6 +615,11 @@ impl Ride {
 
     fn stands(&self) -> bool {
         self.legs.last().is_some_and(|l| l.3.is_none())
+    }
+
+    /// Whether it says that it was put down short of where it was steered.
+    fn short(&self) -> bool {
+        matches!(&self.steer, Value::Map(m) if m.get(&6) == Some(&Value::Uint(3)))
     }
 
     /// Where it is at world time `t`.

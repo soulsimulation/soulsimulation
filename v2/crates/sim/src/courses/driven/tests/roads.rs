@@ -5,7 +5,7 @@ use super::*;
 mod lanes;
 mod room;
 
-fn road(line: &[[i64; 2]], wide: i64) -> Road {
+pub(super) fn road(line: &[[i64; 2]], wide: i64) -> Road {
     Road {
         line: line.iter().map(|p| p.map(|v| v * M)).collect(),
         wide: wide * M,
