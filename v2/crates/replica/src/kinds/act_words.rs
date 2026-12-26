@@ -56,6 +56,12 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
                 );
             }
         }
+        if on_a_timer(entry, form, f) {
+            return no(
+                &format!("{at}.stages"),
+                "an act a timer starts has steps and effects, no stages",
+            );
+        }
         let field = f.get("stage").and_then(Json::str).unwrap_or_default();
         let kind = entry.get("state").and_then(|s| s.get(field)?.get("type"));
         if kind.and_then(Json::str) != Some("int") {
@@ -79,6 +85,16 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
         }
     }
     Ok(())
+}
+
+/// Whether a timer starts act `f`, named `form`: it says so, or an act of the entry sets a timer for it.
+fn on_a_timer(entry: &Json, form: &str, f: &Json) -> bool {
+    let is = |v: &Json, k: &str, to: &str| v.get(k).and_then(Json::str) == Some(to);
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let mut effects = (forms.iter())
+        .filter_map(|(_, f)| f.get("effects").and_then(Json::arr))
+        .flatten();
+    is(f, "starts", "timer") || effects.any(|e| is(e, "change", "timer") && is(e, "form", form))
 }
 
 /// Each word of `v`, `what` at `at`, is one of `words`.
@@ -212,6 +228,16 @@ mod tests {
                 "sets a field",
             ),
             (r#"{"stage": "done", "effects": SET}"#, "stage:", "has no"),
+            (
+                r#"{"who": "world", "starts": "timer", "stage": "done", "stages": [{"effects": SET}]}"#,
+                "stages:",
+                "an act a timer starts has steps and effects, no stages",
+            ),
+            (
+                r#"{"stage": "done", "stages": [{"effects": SET}]}, "wind": {"effects": [{"change": "timer", "form": "work", "after_us": 5000000}]}"#,
+                "stages:",
+                "an act a timer starts",
+            ),
         ] {
             let (name, why) = read_new(press(act).as_bytes(), &|_| false).expect_err(act);
             assert_eq!(name, "kind.invalid", "{act}: {why}");

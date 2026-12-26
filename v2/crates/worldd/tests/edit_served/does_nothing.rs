@@ -1,6 +1,7 @@
 //! Served, #11112: an act of a creator's own kind does what it says or is refused as the kind is defined. One with `stages`
 //! runs them with its arguments; one with a word the world does not know, or with nothing to do, is refused, told
-//! which word it was and what to write. A kind a world holds from before stays as it is, and that world starts.
+//! which word it was and what to write. A kind the world starts with isn't asked, nor is one a creator defined before
+//! this rule (that one is `act_words`' own test).
 use super::named_things::{At, Room, room_of};
 use super::*;
 
@@ -85,7 +86,7 @@ async fn i11112_an_act_in_stages_does_them_with_its_argument() {
     let got = r.act(1, "test:work", "press", &[]);
     assert!(got.kind != 1 && got.reason == "arg-missing", "{got:?}");
 
-    // A world that holds a kind with a slip from before starts with it, and its other kinds act as ever.
+    // One of the kinds this world starts with has a slip: it starts again with it, and its other kinds act as ever.
     r.again(|_| {});
     assert_eq!(field(&r, "press", POURED), yes, "kept across a restart");
     r.done(1, "test:work", "jar", &[]);
@@ -122,4 +123,82 @@ async fn i11112_an_act_that_would_do_nothing_is_refused_as_its_kind_is_defined()
     }
     let got = r.define(&press("yard:press", IN_STAGES)).await;
     assert_eq!(got.kind, 1, "{got:?}");
+}
+
+/// A duel for two, a creator's own activity: its one act is the first side's.
+fn duel(act: &str) -> String {
+    let link = |n: u8| {
+        format!(
+            r#"{{ "n": {n}, "from": "body", "most": 1, "audience": {{ "rule": "everyone" }} }}"#
+        )
+    };
+    let role =
+        r#"{ "need": "required", "places": { "in": "here", "within_mm": 12000 } }"#;
+    let more = format!(
+        r#""links": {{ "first": {}, "second": {} }}, "roles": {{ "first": {role}, "second": {role} }}, "forms""#,
+        link(1),
+        link(2)
+    );
+    press("yard:duel", &act.replace(r#""anyone""#, r#"{ "link": "first" }"#))
+        .replace("\"forms\"", &more)
+}
+
+/// The activity kind of `plain` as the world serves it once it is defined, as an intent names it.
+fn own_activity(w: &Seeded, plain: &str) -> Value {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let text = std::fs::read_to_string(w.dir.join("activities.json")).unwrap_or_default();
+        let served = json::parse(&text).ok().and_then(|all| {
+            let mut rows = all.get("activities")?.arr()?.iter();
+            let row = rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))?;
+            row.get("name")?.str().map(str::to_owned)
+        });
+        if let Some(full) = served {
+            let (plain, hex) = full.split_once('@').unwrap();
+            return Value::Array(vec![
+                Value::Text(Name::new(plain).unwrap()),
+                Value::Bytes(from_hex(hex).unwrap()),
+            ]);
+        }
+        assert!(Instant::now() < end, "{plain} is served");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// No thing to work at but an activity of a creator's own, defined as the world runs: its act is held to the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn i11112_an_act_of_a_creators_own_activity_does_what_it_says_too() {
+    let mut r = room_of("own-activity", &[], &[]).await;
+    let got = r.define(&duel(SLIPPED)).await;
+    assert_eq!(got.reason, "kind.invalid", "{got:?}");
+    assert!(got.detail.contains(r#"did you mean "steps"?"#), "{got:?}");
+
+    let (duel, jar) = (
+        duel(IN_STAGES),
+        press("yard:jar", r#"{ "who": "anyone", "effects": PRESSED }"#),
+    );
+    for record in [&duel, &jar] {
+        let got = r.define(record).await;
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    r.place("duel", &duel, -29, 27).await;
+    r.place("jar", &jar, -24, 27).await;
+    let refused = r.act(0, "yard:work", "duel", &[("at", "jar")]);
+    assert_eq!(refused.reason, "not-permitted", "no side yet: {refused:?}");
+
+    let kind = own_activity(&r.w, "yard:duel");
+    let other = body_of(&r.w, r.w.souls[1]);
+    let at = r.made["duel"];
+    let side = Value::Text(Name::new("yard:first").unwrap());
+    let offer = BTreeMap::from([(1, kind), (2, side), (3, Value::Array(vec![other.to_value()]))]);
+    let got = r.hands[0].act("activity:offer", at, offer);
+    assert_eq!(got.kind, 1, "offered: {got:?}");
+    let activity = created_by(&r.w, &got.entries, "yard:duel_activity@");
+    let got = r.hands[1].act("activity:accept", activity, BTreeMap::new());
+    assert_eq!(got.kind, 1, "accepted: {got:?}");
+
+    r.done(0, "yard:work", "duel", &[("at", "jar")]);
+    let yes = Some(Value::Uint(1));
+    assert_eq!(field(&r, "duel", PRESSED), yes, "the first stage's effect");
+    assert_eq!(field(&r, "duel", POURED), yes, "the last stage's effect");
 }

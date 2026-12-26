@@ -124,7 +124,7 @@ pub(super) type Where = (Option<Id>, Option<u64>, Option<Value>);
 pub(super) struct Room {
     pub(super) w: Seeded,
     _s: Served,
-    hands: [Hand; 2],
+    pub(super) hands: [Hand; 2],
     pub(super) made: BTreeMap<&'static str, Id>,
     /// The world's creator: its socket, itself, its last edit's sequence and the version it planned on.
     god: (Ws, Actor, u64, u64),
@@ -356,6 +356,36 @@ impl Room {
         let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
         *version = (*version).max(got.version);
         got
+    }
+
+    /// The world's creator places one of the kind it defined as `record` on the ground at `x` and `z`, m, to be called
+    /// `name`.
+    pub(super) async fn place(&mut self, name: &'static str, record: &str, x: i64, z: i64) {
+        let kind = replica::kinds::defined::read(record.as_bytes(), &|_| false)
+            .unwrap()
+            .full;
+        let op = Op::Place {
+            name: 1,
+            kind: Name::new(&kind).unwrap(),
+            parent: Ref::Node(self.w.ground),
+            at: Spot {
+                slot: None,
+                position: v3(x * M, 0, z * M),
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: self.w.ground,
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let (ws, god, sequence, version) = &mut self.god;
+        *sequence += 1;
+        let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
+        assert_eq!(got.kind, 1, "{name} placed: {got:?}");
+        *version = (*version).max(got.version);
+        self.made.insert(name, got.names[&1]);
     }
 
     pub(super) fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
