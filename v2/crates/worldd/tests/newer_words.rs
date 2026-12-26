@@ -30,8 +30,9 @@ const GAME: &str = "yard:table_activity@";
 fn table() -> String {
     let role = |need: &str, link: &str| {
         format!(
-            r#"{{"need":"{need}","places":{{"in":"here","within_mm":4000}},"turns":{}}}"#,
-            link == "guest"
+            r#"{{"need":"{need}","places":{{"in":"here","within_mm":4000}}{}}}"#,
+            // Said by the host alone, and `false`, the one thing a role may say of it.
+            if link == "host" { r#","turns":false"# } else { "" }
         )
     };
     let lit = |to: bool, needs: &str| {
