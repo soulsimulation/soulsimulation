@@ -5,7 +5,7 @@ import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SpatialScene } from '../../../mars/viewer/engine/spatial/types.ts';
 import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
-import { WorldDirector, MIN_CUT, placeOf, landmarkPose, type DirectorChoice, type Landmark } from './WorldDirector.ts';
+import { WorldDirector, MIN_CUT, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
 import { speakingNow, speaksNow } from './dialogue-speaking.ts';
@@ -45,6 +45,33 @@ export function ridingCarrier(p: readonly number[], carriers: readonly CarrierPo
   const { length, width, height } = BALLOON.basket, reach = Math.hypot(length, width) / 2 + .15;
   for (const c of carriers) if (Math.hypot(p[0] - c.p[0], p[2] - c.p[2]) <= reach && p[1] > c.p[1] - .4 && p[1] < c.p[1] + height) return c;
   return null;
+}
+/** The water at a place: how high it stands and the ground under it (m); null where there is none or the page cannot say. */
+export type WaterAt = (x: number, z: number) => { level: number; ground: number } | null;
+/** The deepest water a body wades in (m), as the world has it; and how far over the water's face its feet may be while it swims. */
+const WADES = .3, AFLOAT = .05;
+/** A body in water too deep to wade: no higher than the water's face. One on a bridge or a pier is over it, and one that sits
+ *  has something under it (a boat). (A hovering body is over water, never in it: asked of no floater.) */
+export function inDeepWater(p: readonly number[], activity: string | undefined, water: WaterAt | undefined): boolean {
+  if (!water || /sit|ride/.test(activity ?? '')) return false;
+  const w = water(p[0], p[2]);
+  return !!w && w.level - w.ground > WADES && p[1] <= w.level + AFLOAT;
+}
+/** Whom Broadcast films: a Soul's body. One that is nobody's (takes.ts `empty`) is part of the scene. */
+const isSoul = (e: Entity | undefined): boolean => e?.kind === 'human' && !e.human?.empty;
+/** The frame without the bodies that are nobody's: one that stands beside a Soul is no company of it, so the planner and
+ *  the director's stories never count, group or film it. (The planner is told where it stands: `PlanFrame.nearby`.) */
+function withSouls(frame: Record<string, SampledEntity>, records: Record<string, Entity>): Record<string, SampledEntity> {
+  let out = frame;
+  for (const id in frame) if (records[id]?.human?.empty) { if (out === frame) out = { ...frame }; delete out[id]; }
+  return out;
+}
+/** A drawn body as the director judges it: what it is doing, whether it rides, whether it is in deep water. */
+export function directed(id: string, e: SampledEntity, record: Entity | undefined, carriers: readonly CarrierPose[], water: WaterAt | undefined): DirectorBody {
+  const floats = record?.body?.family === 'floater';
+  // (one who sits in a boat and reads, eats or waves has that activity: the seat is its base. A swimmer has none under it)
+  const seated = e.state?.baseActivity === 'sit' && !/swim|tread/.test(e.activity ?? '');
+  return { id, p: e.p, activity: e.activity, riding: !floats && !!ridingCarrier(e.p, carriers), inWater: !floats && !seated && inDeepWater(e.p, e.activity, water) };
 }
 /** V1 (3.2 walk): a rider's shot. A ridden carrier gets its own side-on shot: the eye a little above the
  * basket floor (under the envelope mouth), RIDER_DISTANCE out, looking at the basket and lower envelope. It holds for
@@ -276,6 +303,8 @@ export class WorldBroadcast {
    *  keep their spacing from it. And whether the last frame was the planner's (null before any), and the choice it
    *  showed. */
   private cutClock = -Infinity;
+  /** #10939: the shot on screen has been begun again (the director's `anew`). */
+  private begunAnew = false;
   private wasPlanned: boolean | null = null;
   /** The epoch's seconds less Broadcast's clock, taken once: the rundown's records are stamped with their frame's time. */
   private epoch: number | null = null;
@@ -308,6 +337,8 @@ export class WorldBroadcast {
     views?: readonly TourView[];
     /** V1: where the world's ride carriers are this frame (basket floor centre and yaw): Eden's balloon, a god's balloons. */
     carriers?: readonly CarrierPose[];
+    /** The world's water: who swims is told by it. Absent: only a body's activity tells. */
+    water?: WaterAt;
     /** C21: the page's chunks, for the planner's forecast of where bodies are going. */
     chunks?: readonly ChunkLike[];
     /** #5365: the page plays the past: the planner films what is drawn, without the present's facts. */
@@ -515,7 +546,7 @@ export class WorldBroadcast {
     // (nothing found yet, or a seek that drops it: there is nothing old to offer, and the search goes on in pieces)
     if (this.found && tick >= this.lastTick && this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
-    const people = Object.keys(frame).filter(id => records[id]?.kind === 'human').sort(); this.people = people;
+    const people = Object.keys(frame).filter(id => isSoul(records[id])).sort(); this.people = people;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
     if (!people.length) { // nobody here at all: the town tour (Eden), else nothing to direct
@@ -536,9 +567,9 @@ export class WorldBroadcast {
         if (hints) for (const [soulId, sp] of speakingNow) { const id = hints.soulEntity(soulId); if (id && frame[id] && speaksNow(sp, perfNow)) said.set(id, wallSeconds - (perfNow - sp.since) / 1000); }
         this.speaking = said; }
       // #6506: what Souls are doing together, from the world's published facts (none until the stage has loaded)
-      const stories = this.storiesFirst ? this.stage?.stories(frame, tick, dt, speaking, wallSeconds, !!hints?.past) ?? [] : [];
-      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && records[id]?.kind === 'human'));
-      this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => ({ id, p: frame[id].p, activity: frame[id].activity, riding: records[id]?.body?.family !== 'floater' && !!ridingCarrier(frame[id].p, carriers) })), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories,
+      const stories = this.storiesFirst ? this.stage?.stories(withSouls(frame, records), tick, dt, speaking, wallSeconds, !!hints?.past) ?? [] : [];
+      this.mine = new Set((hints?.mine?.() ?? []).filter(id => frame[id] && isSoul(records[id])));
+      this.choice = this.picker.choose({ mine: this.mine, bodies: people.map(id => directed(id, frame[id], records[id], carriers, hints?.water)), speaking, now: wallSeconds, landmarks: this.viewsOf(hints)?.landmarks ?? [], daylight: hints?.daylight ?? null, stories,
         ...(this.stage && this.choice?.kind === 'subjects' && this.stage.closedOn?.(this.choice.key) ? { closed: true } : {}) });
       if (this.choice?.key !== this.refused) this.refused = null;
       if (this.choice?.key !== before) { const cuts = ((globalThis as unknown as { __soulsBroadcastCuts?: { t: number; key: string; label: string }[] }).__soulsBroadcastCuts ??= []); cuts.push({ t: Date.now() / 1000, key: this.choice?.key ?? '', label: this.choice?.label ?? '' }); if (cuts.length > 400) cuts.shift(); }
@@ -582,7 +613,10 @@ export class WorldBroadcast {
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const film = () => this.stage!.shot(choice, { id: focus, entities: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
+      const anew = this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
+      if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
+      const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
       if (out && out !== 'reject' && 'round' in out) {
         // #6577: a move round the story; none clear: refused, and the stage gives its wide this frame
