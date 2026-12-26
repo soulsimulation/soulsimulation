@@ -249,6 +249,8 @@ test('turning to somebody is not getting up, an act the world broke off is told 
   assert.equal(solo(['play:@drums']), false, 'what one goes on with needs its time');
   const at = (list, to) => judge({ play: 'solo', from: 0, to, who: ['p'], least: 1, acts: ['paint:@easel', 'wipe:@table'] }, list.map(([from, till, what, thing]) => ({ kind: 'act', what, thing, who: ['p'], begun: from * 1e6, from: from * 1e6, to: till * 1e6 })), (n) => n, 0);
   assert.deepEqual([at([[50, 71, 'paint', 'easel']], 690).happened, at([[10, 11, 'wipe', 'table'], [360, 361, 'wipe', 'table']], 400).happened], [false, false], 'one painting of 21 s, or two wipes far apart, are no scene of minutes');
+  const still = judge({ play: 'solo', from: 0, to: 100, who: ['p'], least: 1, acts: ['wait:@post'] }, [[10, 40], [55, 75]].map(([from, till]) => ({ kind: 'act', what: 'wait', thing: 'post', who: ['p'], begun: null, ended: 'done', from: from * 1e6, to: till * 1e6 })), (n) => n, 0);
+  assert.deepEqual([still.happened, still.lasted_s], [true, 65], 'an act that is done without a move of its own counts too');
   const painter = at(Array.from({ length: 8 }, (_, i) => [50 + i * 35, 71 + i * 35, 'paint', 'easel']), 400);
   assert.deepEqual([painter.happened, painter.lasted_s, painter.wanted_s], [true, 266, 200], 'one painting after another is one, the short pauses counted in');
   const mat = happenings([{ at: us(10), t: 'act-began', body: 'e', thing: 'mat' }, { at: us(11), t: 'moves', body: 'e' }, { at: us(12), t: 'act', body: 'e', act: 'yoga', how: 'done', thing: 'mat' }, { at: us(80), t: 'rose', body: 'e' }], { fromUs: 0, toUs: us(100) });

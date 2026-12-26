@@ -222,9 +222,9 @@ export function judge(scene, all, bodyOf, t0, nameOf = (thing) => thing) {
   if (scene.play === 'carry') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'carry' && h.moved >= 2 && (h.held ?? h.to) - h.from >= us).map((h) => h.most)), 'carried it 2 m or more');
   if (scene.play === 'solo') {
     // each act counts on the thing it was planned for, and one is still at it in a pause of up to PAUSE s between two of
-    // them. So one is at it for a time, and that has to be half of the scene, with at least half of the different acts done
+    // them; an act without a move of its own (`begun` null, done) counts from when it was asked. So one is at it for a time, and that has to be half of the scene, with at least half of the different acts done
     const acts = new Set(scene.acts.map((a) => { const [, verb, thing] = /^([a-z_]+)(?::@?([^ ]+))?/.exec(a) ?? []; return `${verb} ${thing ?? ''}`; }));
-    const did = mine.filter((h) => !h.failed && (h.kind === 'stay' || (h.kind === 'act' && h.begun))).map((h) => ({ from: h.begun ?? h.from, to: h.to, act: h.what === 'unfinished' ? [...acts].find((a) => a.endsWith(` ${nameOf(h.thing)}`)) : [`${h.what} ${nameOf(h.thing)}`, `${h.what} `].find((a) => acts.has(a)) })).filter((h) => h.act);
+    const did = mine.filter((h) => !h.failed && (h.kind === 'stay' || (h.kind === 'act' && (h.begun || h.ended === 'done')))).map((h) => ({ from: h.begun ?? h.from, to: h.to, act: h.what === 'unfinished' ? [...acts].find((a) => a.endsWith(` ${nameOf(h.thing)}`)) : [`${h.what} ${nameOf(h.thing)}`, `${h.what} `].find((a) => acts.has(a)) })).filter((h) => h.act);
     const done = new Set(did.map((h) => h.act)).size, half = (scene.to - scene.from) * 0.5e6;
     let filled = 0, until = -Infinity;
     for (const h of did.map((x) => ({ from: Math.max(x.from, from), to: Math.min(x.to, to) })).sort((x, y) => x.from - y.from)) { filled += Math.max(0, h.to - (h.from - until <= PAUSE * 1e6 ? until : h.from)); until = Math.max(until, h.to); }
