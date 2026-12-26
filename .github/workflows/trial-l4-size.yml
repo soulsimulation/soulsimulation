@@ -1,0 +1,25 @@
+name: TRIAL what is in one file of the page
+on: { push: { branches: [trial/l4-size] } }
+permissions: { contents: read }
+jobs:
+  size:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { include: [{ n: last, a: 432504daff }, { n: main, a: 69a61ea853b16356a3a39bd71545927ab4086b47 }, { n: change, a: 69a61ea853b16356a3a39bd71545927ab4086b47, b: 1bd6ed65e8f38ac3448936be7af139b1d5b4e454 }] } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          cp .github/trial/size.config.mjs $RUNNER_TEMP/; git -c advice.detachedHead=false checkout -q ${{ matrix.a }}
+          if [ -n "${{ matrix.b }}" ]; then git -c user.name=trial -c user.email=trial@example.invalid merge -q --no-edit ${{ matrix.b }}; fi
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22.18 }
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm --filter @souls/web build > $RUNNER_TEMP/build.txt 2>&1 || { tail -40 $RUNNER_TEMP/build.txt; exit 1; }
+          mkdir -p out; node tools/test-harness/bundle-budget/budget.mjs --check > out/check.txt || true
+          cp tools/test-harness/bundle-budget/baseline.json $RUNNER_TEMP/keep.json; node tools/test-harness/bundle-budget/budget.mjs --write > out/write.txt 2>&1 || true; cp tools/test-harness/bundle-budget/baseline.json out/new-baseline.json
+          cp $RUNNER_TEMP/size.config.mjs apps/web/size.config.mjs; cd apps/web; SIZES=$PWD/../../out/modules.json pnpm exec vite build --config size.config.mjs --outDir $RUNNER_TEMP/d2 > $RUNNER_TEMP/b2.txt 2>&1 || tail -40 $RUNNER_TEMP/b2.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: 'size-${{ matrix.n }}', path: out }
