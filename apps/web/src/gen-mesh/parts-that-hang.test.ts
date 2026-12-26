@@ -9,6 +9,7 @@ import { kitArgs } from '@souls/generators';
 import type { KitShape } from '@souls/generators';
 // @ts-ignore -- a plain script of tools/, with no types
 import { defOf, framesOf } from '../../../../tools/entry/look.mjs';
+import { coreLibrary } from '@souls/world-compiler';
 import { placedDef } from '../v2-engine/source/stream-scene.ts';
 import { hanging } from './parts-that-hang.ts';
 
@@ -56,19 +57,23 @@ test('every kind of the library is one the page draws, with no part in the air i
 test('what the page draws from its own library has no part in the air either', () => {
   const found: Record<string, string> = {}, refused: string[] = []; let drawn = 0;
   for (const file of (readdirSync(KINDS, { recursive: true }) as string[]).filter((f) => f.endsWith('.json')).sort()) {
-    const e = entry(file) as { kind: string }, def = placedDef(e.kind), args = def?.make.args as { shapes?: KitShape[] } | undefined;
-    if (!def || !args?.shapes) continue; drawn++;
-    const taken = kitArgs.safeParse(args); if (!taken.success) refused.push(`${file}, ${taken.error.issues[0].path.join('.')}: ${taken.error.issues[0].message}`);
-    // the states its entry is drawn in, and the library drawing's own switches, each way
-    const own = Object.entries((def.state ?? {}) as Record<string, { type?: string }>).filter(([, f]) => f.type === 'bool');
-    const frames = [...framesOf(e), ...own.flatMap(([k]) => [true, false].map((v) => ({ label: `${k}=${v}`, state: { [k]: v } })))] as { label: string; state: Record<string, unknown> }[];
-    for (const { label, state } of frames) {
-      const [h] = hanging({ ...args, shapes: args.shapes }, state); if (!h || found[file]) continue;
-      const names = h.parts.map((i) => { const s = args.shapes![i]; return `${i} (${s.kind}${s.tint ? ' ' + s.tint : ''})`; });
-      found[file] = `${def.name}, ${label}: shapes ${names.join(', ')} hang ${Math.round(h.above * 1000)} mm up, ${Math.round(h.gap * 1000)} mm from what stands`;
+    const e = entry(file) as { kind: string }, newest = placedDef(e.kind);
+    // every version of it: a world that has things of an older one goes on drawing by that one
+    for (const def of coreLibrary().all().filter((d) => d.name === newest?.name)) {
+      const args = (def.make as { args?: { shapes?: KitShape[] } }).args;
+      if (!args?.shapes) continue; drawn++;
+      const taken = kitArgs.safeParse(args); if (!taken.success) refused.push(`${file}, ${taken.error.issues[0].path.join('.')}: ${taken.error.issues[0].message}`);
+      // the states its entry is drawn in, and the library drawing's own switches, each way
+      const own = Object.entries((def.state ?? {}) as Record<string, { type?: string }>).filter(([, f]) => f.type === 'bool');
+      const frames = [...framesOf(e), ...own.flatMap(([k]) => [true, false].map((v) => ({ label: `${k}=${v}`, state: { [k]: v } })))] as { label: string; state: Record<string, unknown> }[];
+      for (const { label, state } of frames) {
+        const [h] = hanging({ ...args, shapes: args.shapes }, state); if (!h || found[file]) continue;
+        const names = h.parts.map((i) => { const s = args.shapes![i]; return `${i} (${s.kind}${s.tint ? ' ' + s.tint : ''})`; });
+        found[file] = `${def.ref}, ${label}: shapes ${names.join(', ')} hang ${Math.round(h.above * 1000)} mm up, ${Math.round(h.gap * 1000)} mm from what stands`;
+      }
     }
   }
-  assert.ok(drawn > 190, `${drawn} kinds drawn from the library`);
+  assert.ok(drawn > 190, `${drawn} drawings of the library looked at`);
   assert.deepEqual(refused, [], 'the page takes no such drawing, and shows nothing');
   const unnamed = Object.entries(found).filter(([f]) => !LIBRARY_LATER[f]).map(([f, why]) => `${f}, ${why}`);
   assert.deepEqual(unnamed, [], 'the page draws the library\'s parts, not the entry\'s: mend core-kit too (authoring/as-entry.mjs)');
