@@ -391,7 +391,7 @@ export class SceneStay {
       const best = this.goOn(g.steps, performance.now(), !this.b.onScreen);
       if (!best.done) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${made.shot}:hold`, held: true }; }
       const top = best.value, own = r.drawn(() => this.judge(made.pose, g.ids, aspect)); g.steps = null;
-      if (top && top.worth > own.worth) { const middle = this.middle(g.ids); g.at = { room: OPEN, pose: top.pose, turn: { look: top.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }, since: now, who: '', of: g.ids, seen: top.seen, worth: top.worth, judged: now, listed: now, badAt: null }; }
+      if (top && top.worth > own.worth) { const middle = this.middle(g.ids); g.at = { room: OPEN, pose: top.pose, turn: { look: top.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }, since: now, who: '', of: g.ids, seen: top.seen, worth: top.worth, judged: now, listed: now, badAt: null, all: now }; }
       return as(g.at?.pose ?? made.pose, true);
     }
     const at = g.at; if (!at) return made;
