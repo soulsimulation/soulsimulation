@@ -36,10 +36,12 @@ on:
     paths: [.github/workflows/kit-mac.yml]
 permissions:
   contents: read
-# One at a time, none cancelled: a file under a kit is published once and never replaced, since pins name it by hash.
+# One at a time, and those that wait are all kept (else a waiting one goes when the next comes): a file under a kit is
+# published once and never replaced, since pins name it by hash.
 concurrency:
   group: kit-mac-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
   cancel-in-progress: false
+  queue: max
 defaults:
   run:
     shell: bash -eo pipefail {0}
@@ -67,11 +69,13 @@ jobs:
           # The last three, newest first: a kit started by hand can come right after a release's
           [ -n "$kits" ] || kits=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/kit-" --jq '.[].ref' |
             sed -nE 's#^refs/tags/kit-([0-9]+\.[0-9]+)$#\1#p' | sort -t. -k1,1nr -k2,2nr | sed -n 1,3p)
+          # One that cannot be read holds up no other; asked for by hand, it is an error
+          unread() { say "Kit $v cannot be read"; [ -z "$KIT" ]; }
           for v in $kits; do
             [[ "$v" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::a kit is <protocol>.<n>, not '$v'"; exit 1; }
-            names=$(gh release view "kit-$v" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            names=$(gh release view "kit-$v" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name') || { unread; continue; }
             if grep -qxF "souls-kit-$v-darwin-arm64.tar.gz" <<< "$names"; then say "Kit $v has its Mac programs"; continue; fi
-            gh release download "kit-$v" -R "$GITHUB_REPOSITORY" -p kit.json -O "$RUNNER_TEMP/kit-$v.json"
+            gh release download "kit-$v" -R "$GITHUB_REPOSITORY" -p kit.json -O "$RUNNER_TEMP/kit-$v.json" || { unread; continue; }
             if ! jq -e '.sources' "$RUNNER_TEMP/kit-$v.json" > /dev/null; then
               say "Kit $v does not say which sources it was built from (older than #8641): it gets no Mac programs"; continue
             fi
@@ -138,6 +142,9 @@ jobs:
           gh run download "$GITHUB_RUN_ID" -n kit-mac -D "$RUNNER_TEMP/mac"
           cd "$RUNNER_TEMP/mac"
           sha256sum -c "$f.sha256"
+          # A job of an older run, run again, finds the file there. Its own build has another sum: that one stays out
+          names=$(gh release view "kit-$VERSION" --json assets --jq '.assets[].name')
+          if grep -qxF "$f.tar.gz" <<< "$names"; then echo "Kit $VERSION has its Mac programs already: nothing added" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
           # The sum first, so that whoever finds the file finds its sum. The file itself is never written over.
           gh release upload "kit-$VERSION" "$f.sha256" --clobber
           gh release upload "kit-$VERSION" "$f.tar.gz"
