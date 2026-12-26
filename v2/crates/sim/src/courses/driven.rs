@@ -684,8 +684,9 @@ pub enum Found {
     /// It has no room at the point itself, whichever way it faces ([`Stand`]); and the nearest place where it has. No way
     /// was looked for, to either.
     Full(Xz),
-    /// It would have room at the point but for what stands or comes to stand there before it ([`Parked`]), and there is no
-    /// other place as near as the steer allows; and the nearest place farther off where it has, if there is one close by.
+    /// It would have room at the point but for what stands or comes to stand there before it ([`Parked`]), and no other
+    /// place as near as the steer allows will do; and the nearest where it has room, if there is one close by: farther
+    /// off, or behind a wall or on a road, where it is not stood unasked.
     Taken(Option<Xz>),
 }
 
