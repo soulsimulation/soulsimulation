@@ -14,6 +14,8 @@
 //!   aside, no farther and no longer than it has to, and back into its lane. Where there is no room beside it, it goes round
 //!   as over open ground; where that does not come through either, or not soon ([`SPENDS`]), the whole way is searched as
 //!   if there were no road. So a road never takes a way from anybody.
+//! - **Room at the point** ([`Stand`]) is asked for a steer before any way is looked for ([`Search::asks_room`]); for a point
+//!   on a road only once no way by the roads was found, since it is come to in the lane beside it.
 //! - **No long way about.** One by the roads that takes more than [`OFF`] times as long as over the ground is not gone.
 //!
 //! Without a road on the ground it is [`Seek`] alone.
@@ -986,6 +988,10 @@ pub struct Search {
     over: bool,
     /// The way found by the roads and how long it takes, while one over the ground is looked for beside it.
     way: Option<(Vec<Pose>, Micros)>,
+    /// Whether the thing has room at the point at all, while that is still to be asked ([`Search::asks_room`]); and whether
+    /// the point is on a road.
+    room: Option<Stand>,
+    on_road: bool,
 }
 
 impl Search {
@@ -997,11 +1003,27 @@ impl Search {
             to,
             road: None,
             way: None,
+            room: None,
+            on_road: false,
         }
+    }
+
+    /// The same, that says [`Found::Full`] of a point where the thing has no room, and looks for no way there.
+    pub fn asks_room(mut self) -> Search {
+        let (ground, make) = (&self.seek.ground, &self.seek.make);
+        self.on_road = (ground.roads.iter()).any(|r| middle_of(r, self.to).is_some());
+        self.room = Some(Stand::new(ground.clone(), make.clone(), self.to));
+        self
     }
 
     /// Goes on by `slice` poses at most: what it came to, once that is known.
     pub fn go(&mut self, slice: usize) -> Option<Found> {
+        // A point on a road is come to in the lane beside it: what stands at the point itself is asked only once that fails.
+        if let Some(room) = self.room.as_mut().filter(|_| self.over || !self.on_road) {
+            let near = room.go(slice)?;
+            self.room = None;
+            return near.map(Found::Full);
+        }
         if self.over {
             let found = self.seek.go(slice)?;
             return Some(self.better(found));
@@ -1018,7 +1040,10 @@ impl Search {
         }
         match step {
             Step::On => None,
-            Step::Way(way) => self.judges(way),
+            Step::Way(way) => {
+                self.room = None;
+                self.judges(way)
+            }
             Step::Not => {
                 self.seek.afresh();
                 None
