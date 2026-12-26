@@ -64,12 +64,16 @@ Beside every result stand each director's commit, query and code: the sum of the
 - Not found out: a second switch that is misspelt beside a right one. `director=stories&empty=of` runs plain stories.
 - `--again` takes a stored list only for the same code, query and recording. Lists from before this was written down are held again.
   The code is summed again when the last viewing is over: if a file was changed meanwhile, that is an error and no list is kept.
-- `--verdict` says so if a director's code or query is not the same in all its contests.
+- `--verdict` says so if a director's code or query is not the same in all its contests. It refuses contests that were not all counted by this checkout's rules
+  (`score.mjs`, `truth.mjs`, `contest.mjs` and what they load): count their lists anew with `--again` first.
+- Run a contest from an unpacked copy (`git archive`), not from a checkout somebody works in: a file changed and changed back while it runs is not seen.
 
 ## What it cannot judge
-- **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
+- **Framing.** The page's planner runs with the world's solids, doorways, stairs, floors and ground, as the live page has them. (Of other things the live page knows, a recording has
+  not the names of places nor the seats of rides.) A recording without solids is refused, or with fewer than it was made with; and one a director brings along unless the very same walls stand in it, in the same places, as in the contest's; and so is one of the
+  first kind (`broadcast-recording/1`), which had none: no wall stood in the camera's way there. But nothing is drawn: a shot blocked by scenery, an empty
   frame or a found view is not noticed, and the page would leave some shots that the box keeps.
-- **Walls, backs and empty pictures.** No line sees them, so clips of any winner have to be watched.
+- **Walls in the picture, backs and empty pictures.** The planner goes round a wall, but no line of the table sees one, so clips of any winner have to be watched.
 - **Words.** A recording has a line's length and not its words; the box gives text of the right length.
 - **Whether a rider or a player does more than hold its place.** Who is held by a drum kit counts as playing until it gets up, who is aboard as riding.
   Leaving either midway counts as leaving in the middle (`ends`), though a ride of minutes has no end worth waiting for.
@@ -211,7 +215,8 @@ today's too). The true scenes are not told to it.
 **`random, Souls`** draws among played Souls only: the fair opponent of one that does. The second is the one used for reach.
 
 **`random, held 60 s`** is another kind, the plain opponent: a Soul that does something at that moment, by chance, held for 60 s whatever happens, then another. It knows who is
-busy then and nothing else, and it may break a hard rule. Who does not beat it loses more by leaving than it wins by choosing.
+busy then and nothing else, but for the pause between two lines of a talk, where the truth knows that the talk goes on (about 1 pick in 80). When nobody else is busy it takes an idle
+Soul (20 to 32 % of its picks). It may break a hard rule. Who does not beat it loses more by leaving than it wins by choosing.
 
 ### About many viewings
 A single path cannot answer these; their aims are the plan's own.
@@ -308,6 +313,9 @@ difference of their means with its 95 % interval. That is the noise of the draws
   - Most jumps back let off as somebody's turn came from an idle scene or the town. Those count again.
   - `camera` is in the rule for a winner, and no longer counts a view that is new only because the Soul moved.
   - From here the scoreboard stays as it is until the owner has chosen a director.
+- A recording nobody may know anything of yet is made with `--quiet`: it says only `done` or `failed`.
+- 26 December, walls: a recording now keeps each thing's solids, doorways and stairs and the ground's heights, which the page's reader of the past leaves out. Before, the replay's camera
+  flew through houses where the page's cuts. Every number of a contest held on a recording of the first kind is to be made again.
 - 26 December, a fault of the count, no new rule: a glide to a new choice begins a new entry in the shot list, and every entry was counted as a cut, against the definition of a shot above.
   Since the first version. 23 to 28 % of today's entries are such glides, so today's director, `stories` and any that glides had more short shots, a shorter time from cut to cut and lower
   `rules` than they should. The plain opponent and the best path have no glides. The random directors draw their shot lengths from today's, so theirs become longer.
