@@ -36,7 +36,8 @@
 //!   with the bodies as they stand: a set-down that would bury a body or leave it no way out is refused by the rule's
 //!   name (`edit.would-bury`, `edit.would-cut-off`), naming the Soul, before it commits; it is judged again on the
 //!   commit tick against the bodies as they are then. A place on the ground so refused is passed over for the next
-//!   nearest ([`plan_from`], by the caller); the refusal is given only where none is left.
+//!   nearest ([`plan_from`], by the caller); the refusal is given only where none is left, or the caller has looked for
+//!   long enough.
 //! - **Through another thing** (#8001): a thing that would rest inside another thing's box is refused
 //!   `edit.overlaps-thing`, naming both, by the rule creator edits use (`crate::edit::safety::overlaps`); on a top it
 //!   touches the top and is set down.
@@ -2981,18 +2982,29 @@ impl NoPlan {
 /// written on what it plans; `clock` is the time the clock has got to, later than `at` when the world owes ticks: what
 /// moves by a formula of world time is read there, as the bodies it is given are (#8906).
 pub fn plan_told(w: &mut World, a: &Ask, at: Micros, clock: Micros) -> Result<SetDown, NoPlan> {
-    plan_from(w, a, at, clock, 0).map(|p| p.0)
+    plan_from(w, a, at, clock, &mut Search::default()).map(|p| p.0)
 }
 
-/// [`plan_told`], its search for a place on the ground going on from `from`: 0, or what it gave beside a place that G2's
-/// rule then refused, so the nearest of those not yet tried is taken. None beside a place on a top: nothing goes on.
+/// One ask's search for a place on the ground ([`plan_from`]), kept from one place that G2's rule refused to the next: for
+/// that ask on that tree alone.
+#[derive(Default)]
+pub struct Search {
+    /// How many of the places round the spot are passed over.
+    from: usize,
+    /// What the thing may meet ([`feet`]), read from the whole tree once.
+    feet: Option<Vec<Foot>>,
+}
+
+/// [`plan_told`], its search for a place on the ground going on in `search`: a new one, or the one that gave a place that
+/// G2's rule then refused, so the nearest of those not yet tried is taken. Beside the place, whether there are others to
+/// go on to: none beside one on a top.
 pub fn plan_from(
     w: &mut World,
     a: &Ask,
     at: Micros,
     clock: Micros,
-    from: usize,
-) -> Result<(SetDown, Option<usize>), NoPlan> {
+    search: &mut Search,
+) -> Result<(SetDown, bool), NoPlan> {
     let tree = w.tree;
     let (thing, (o, bulk), now, held) = match &a.what {
         What::Held(t) => {
@@ -3020,7 +3032,7 @@ pub fn plan_from(
     };
     if a.word == Word::Facing {
         return face(w, a, thing, &o, at)
-            .map(|s| (s, None))
+            .map(|s| (s, false))
             .map_err(NoPlan::from);
     }
     if held && let Some(r) = not_ones_to_use(w, a) {
@@ -3039,7 +3051,7 @@ pub fn plan_from(
         now,
         feet: Vec::new(),
         beside: None,
-        from,
+        from: search.from,
     };
     if held {
         what.beside = beside_now(w, a, &what, clock)?;
@@ -3061,7 +3073,10 @@ pub fn plan_from(
         );
         feet(w, &skip, &BTreeSet::new(), by)
     };
-    what.feet = met(w, &by)?;
+    what.feet = match search.feet.take() {
+        Some(feet) => feet,
+        None => met(w, &by)?,
+    };
     let choice = match choose(w, a, &Me::Body, &what) {
         // A piece an act makes comes down here all the same (#9948): clear of what has no boxes only where it can be.
         Err(r) if r.name == NO_ROOM && !held => {
@@ -3211,7 +3226,10 @@ pub fn plan_from(
         outline,
         rest,
     };
-    Ok((planned, next))
+    search.from = next.unwrap_or(search.from);
+    // What an act makes may have been met without what has no boxes: that is asked anew at each place.
+    search.feet = held.then_some(what.feet);
+    Ok((planned, next.is_some()))
 }
 
 /// Works out where a thing nobody holds is put down by the world (#8926: what a Soul left on a seat that carried it
