@@ -179,11 +179,11 @@ export class Rig {
   reset(): void { this.mode = 'none'; this.running = null; this.hasK = false; this.looking = false; this.lift = this.vlift = 0; this.lead = 0; }
 
   /** Start from a camera that is already somewhere (the page's view when Follow begins), looking at `look`. `other`
-   *  (#11022, Broadcast's glide to another subject): the carrier rides with it from the first frame. Left with the one
-   *  before, its spring threw the camera across in a second, whatever the move's own limits. */
+   *  (#11022, Broadcast's glide to another subject): the camera goes on at the speed it has, and the carrier rides with the
+   *  other from the first frame. Left with the one before, its spring threw the camera across in a second. */
   adopt(eye: Vec3, look?: Vec3, other = false): void {
-    if (other) this.hasK = false;
-    this.eye = [eye[0], eye[1], eye[2]]; this.vel = [0, 0, 0]; this.mode = 'none';
+    if (other) this.hasK = false; else this.vel = [0, 0, 0];
+    this.eye = [eye[0], eye[1], eye[2]]; this.mode = 'none';
     const dx = look ? look[0] - eye[0] : 0, dy = look ? look[1] - eye[1] : 0, dz = look ? look[2] - eye[2] : 0, flat = Math.hypot(dx, dz);
     if (flat > 1e-6) { this.yaw = Math.atan2(dz, dx); this.pitch = Math.atan2(dy, flat); this.vyaw = this.vpitch = 0; this.looking = true; }
   }

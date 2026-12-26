@@ -767,7 +767,7 @@ function returned(off: number, pace = 0) {
     const pose = p.update(t, dt, { kind: 'soul', members: [{ id: b ? 'b' : 'a', p: at, future: pace ? [0.5, pace * (t + 0.5), 0, z, 1, pace * (t + 1), 0, z] : [], facing: 0 }], direct: true, ...(i === 600 ? { fresh: true as const } : {}) }, view);
     if (b && pose.cut) cuts.push(t); else if (b) speed = Math.max(speed, Math.hypot(pose.eye[0] - view.eye[0], pose.eye[1] - view.eye[1], pose.eye[2] - view.eye[2]) / dt);
     if (i === 599) before = pose.eye;
-    if (b) frames.push({ ...pose, t, p: at });
+    if (i > 590) frames.push({ ...pose, t, p: at });
     view = { ...view, eye: pose.eye, look: pose.look };
   }
   return { cuts, speed, before, after: view.eye, frames };
