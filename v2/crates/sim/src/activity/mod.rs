@@ -608,6 +608,8 @@ pub struct Activities {
     /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
     to_face: Vec<Id>,
     unplaced: Vec<(Id, Id)>,
+    /// #11243: who turns for a give since written ([`Activities::gives_written`]). Read once, by the same.
+    gave: Vec<Turn>,
     /// What a restart did not bring back whole ([`Activities::restore`]): each activity node, its kind and why. Read
     /// once by [`Activities::take_unrestored`].
     unrestored: Vec<(Id, Name, Refusal)>,
@@ -799,6 +801,7 @@ impl Activities {
             worked: BTreeSet::new(),
             to_face: Vec::new(),
             unplaced: Vec::new(),
+            gave: Vec::new(),
             unrestored: Vec::new(),
             withdrawn: BTreeSet::new(),
             unreadable: BTreeSet::new(),
@@ -2660,12 +2663,13 @@ impl Activities {
     /// different ways) and a group of three or more faces its middle. A member of an activity with places that is left
     /// where it stands ([`Activities::pending_places`]) faces the activity's middle. Members given places face as their
     /// stands say (0.135 G3). A member whose role says `turns: false` (#6373: hands on a load) is never turned.
+    /// The two of a give turn to each other once it is written (#11243), but one at something else.
     pub fn turns(&mut self) -> Vec<Turn> {
         let to_face = std::mem::take(&mut self.to_face);
         let unplaced = std::mem::take(&mut self.unplaced);
         let bodies = |l: &Live| -> Vec<Id> { l.node.members.iter().map(|m| m.body).collect() };
         let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut self.gave);
         for a in &to_face {
             let Some(l) = self.live.get(a).filter(|_| seen.insert(*a)) else {
                 continue;

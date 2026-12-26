@@ -55,7 +55,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, End, show};
 
-use super::{Activities, Ask, Bound, Live, R, create, minted, name, refuse};
+use super::{Activities, Ask, Bound, Live, R, Turn, create, minted, name, refuse};
 use crate::controller::Controller;
 use crate::slots::hands::{free_hands, hands, transfer};
 use crate::timers::{DueList, Timer};
@@ -139,8 +139,9 @@ pub(super) struct Offers {
     /// lapse timer is kept for that, so the memory never outgrows the offers still within their time.
     pub(super) withdrawn: BTreeMap<Id, BTreeSet<Id>>,
     /// #8867: each give accepted and not yet written, by the accept's intent: its offer as it was, and its node's
-    /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]).
-    giving: BTreeMap<Id, (Id, Open, Option<super::Live>)>,
+    /// activity, put back if the give is refused where it is written ([`Activities::give_unwritten`]); and who turns
+    /// once it is written (#11243).
+    giving: BTreeMap<Id, (Id, Open, Option<super::Live>, Turn)>,
 }
 
 /// The bodies in `room` at this instant: its children that the controller drives. An offer to a room asks these.
@@ -870,23 +871,51 @@ impl Activities {
         self.emit(tree, node, o.audience, by, GIVEN, fields, changes)?;
         // #8867: kept until the give is written; refused there, the offer stands as it was.
         let live = self.live.remove(&offer);
+        let members = vec![o.asker, body];
+        let turn = Turn {
+            bodies: (members.iter().copied())
+                .filter(|b| !self.at_something(c, *b))
+                .collect(),
+            members,
+            middle: None,
+        };
         if let Some(open) = self.offers.open.remove(&offer) {
-            self.offers.giving.insert(ask.intent, (offer, open, live));
+            let given = (offer, open, live, turn);
+            self.offers.giving.insert(ask.intent, given);
         }
         self.offers.timers.remove(&o.timer);
         due.cancel((o.expires, o.timer));
         Ok(offer)
     }
 
-    /// The gives accepted since the last call are written (#8867): their offers are over.
+    /// Whether `body` is at something it keeps its facing for as it gives or is given a thing (#11243): a skill has a
+    /// hand of it (a form's move, a handshake), or it has its place in a started activity (in a dance's ring, with a
+    /// crew's load). What drives its legs is asked where it turns.
+    fn at_something(&self, c: &Controller, body: Id) -> bool {
+        let hand = c.claims(body).is_some_and(|b| {
+            let mut all = hands(b.family()).into_iter();
+            all.any(|h| b.holder(&h.resource).is_some())
+        });
+        hand || self.live.values().any(|l| {
+            let kind = &self.kinds[&l.kind];
+            l.node.state == State::Started
+                && l.node.members.iter().any(|m| m.body == body)
+                && (kind.places_anyone() || !super::turners(kind, l).contains(&body))
+        })
+    }
+
+    /// The gives accepted since the last call are written (#8867): their offers are over, and the two of each turn to
+    /// each other (#11243).
     pub fn gives_written(&mut self) {
-        self.offers.giving.clear();
+        let given = std::mem::take(&mut self.offers.giving).into_values();
+        let turns = given.map(|(.., turn)| turn);
+        self.gave.extend(turns.filter(|t| !t.bodies.is_empty()));
     }
 
     /// The give accepted by `intent` was refused where it is written (#8867): nothing of it was written, so its offer
     /// stands as it was, open to the bodies asked until it lapses at its own time.
     pub fn give_unwritten(&mut self, due: &mut DueList, intent: Id) -> R<()> {
-        let Some((offer, open, live)) = self.offers.giving.remove(&intent) else {
+        let Some((offer, open, live, _)) = self.offers.giving.remove(&intent) else {
             return Ok(());
         };
         self.offers.timers.insert(open.timer, offer);
