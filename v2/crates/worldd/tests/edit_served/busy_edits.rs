@@ -529,8 +529,8 @@ fn i10418_ten_who_set_down_in_one_tick_share_one_map() {
 }
 
 /// Two Souls stand in the two ends of a passage, a third in its middle, and both put a stool down before them in one tick:
-/// each alone leaves the third the other way out, both together shut it in. The first asked is written, and the second is
-/// refused by name, whichever of the two it is.
+/// each alone leaves the third the other way out, both together shut it in. The first asked is written where it asked, and
+/// the second, whichever of the two it is, goes down in the next place near that leaves the third a way out.
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -569,14 +569,22 @@ fn i10418_of_two_that_shut_a_soul_in_only_together_the_first_is_written() {
         let together = "test-several: 2 do not stand together";
         assert!(said.iter().any(|l| l.contains(together)), "{said:?}");
         assert_eq!(got[0].kind, 1, "the first: {:?}", got[0]);
-        let second = (got[1].kind, got[1].reason.as_str());
-        assert_eq!(second, (2, "edit.would-cut-off"), "{:?}", got[1]);
-        // The second goes away with its stool, and the third walks out past the end that is open.
+        assert_eq!(got[1].kind, 1, "the second, elsewhere: {:?}", got[1]);
+        // The second goes away, and the third walks out at that end.
         let end = if first == 0 { 6 } else { -6 };
         let away = goes(&mut souls[order[1]], &w, [2 * end, 0]);
-        assert_eq!(away.kind, 1, "it has its stool still: {away:?}");
+        assert_eq!(away.kind, 1, "the second goes away: {away:?}");
         let out = goes(&mut souls[2], &w, [end, 0]);
-        assert_eq!(out.kind, 1, "out of it: {out:?}");
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let ground = t.handle(w.ground).unwrap();
+        let lies = order.map(|k| {
+            let stool = t.handle(stools[k]).unwrap();
+            let on_ground = sim::ground::scene::xform_to(t, stool, ground).unwrap();
+            on_ground.point(v3(0, 0, 0)).unwrap()
+        });
+        println!("#10418 {first} first: the stools lie at {lies:?}");
+        assert_eq!(out.kind, 1, "out of it, the stools at {lies:?}: {out:?}");
     }
 }
 
