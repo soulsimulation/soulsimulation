@@ -99,7 +99,8 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
     if (isFrame(n.kind) || n.kind.startsWith('souls:') || isBody(n as never)) return;
     const like = !!a && !!b && shaped(a, b);
     // on a course then: the takes move today's picture. Without one of it (gone since, or made another) it is made as it was
-    if (a?.course && like) return;
+    const goes = !!a && !!goingOf(then, id);
+    if (goes && like && !inHand(now as never, id)) return;
     // #10179: one that roams is drawn by its walk, so whether it did then or does now is another picture of it
     const eid = layerId(n), alike = like && !a?.roam === !b?.roam;
     const state = alike ? stateThen(a, b, drawn(eid), stateOf) : null, moved = !alike || elsewhere(id);
@@ -111,7 +112,7 @@ export function* thingsThen(then: Nodes, now: Nodes, drawn: (eid: string) => Ent
     if (still && !state) return;
     // two records of one thing (removed, and put back under its name): the one that is somewhere then
     if (out.has(eid) && !p) return;
-    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: alike && !state, ...(a?.course ? { way: true as const } : {}), ...(state ? { state, still } : {}) });
+    out.set(eid, { node: id, pose: p && { p: p.p, q: quat(p.yaw, p.tilt) }, same: alike && !state, ...(goes ? { way: true as const } : {}), ...(state ? { state, still } : {}) });
   };
   let k = 0;
   for (const [id, n] of then) { if (there(n)) look(id); if (++k % STEP === 0) yield; }
@@ -159,12 +160,18 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
   return out;
 }
 
-/** Where a thing on a course was at `us`: its place on it, in the frame it goes in. */
+/** What goes on a course and takes `id` along: the thing itself, or the one it stands in or on (a bicycle, for the loaf in its
+ *  basket); not one it is on in its rider's hand. */
+function goingOf(then: Nodes, id: string): NodeRec | null {
+  for (let n = then.get(id), d = 0; n && !isBody(n as never) && d < 32; n = n.parent === null ? undefined : then.get(n.parent), d++) if (n.course) return n;
+  return null;
+}
+/** Where a thing on a course, or taken along by one, was at `us`: from the course's place, in the frame it goes in. */
 function wayOf(then: Nodes, t: Differs, us: number, way: PastWindow['way']): Pose | null {
-  const at = way?.(t.node, us), n = then.get(t.node);
+  const n = goingOf(then, t.node), at = n && way?.(n.id, us);
   if (!at || !n) return null;
   const half = (at.yaw ?? 0) / 2, rot = at.yaw === null ? n.rot : [Math.cos(half) * 2 ** 30, 0, Math.sin(half) * 2 ** 30, 0];
-  const there = { ...n, pos: at.p, rot } as NodeRec, p = placedOf({ get: (id: string) => (id === n.id ? there : then.get(id)) } as never, n.id);
+  const there = { ...n, pos: at.p, rot } as NodeRec, p = placedOf({ get: (id: string) => (id === n.id ? there : then.get(id)) } as never, t.node);
   return p && { p: p.p, q: quat(p.yaw, p.tilt) };
 }
 

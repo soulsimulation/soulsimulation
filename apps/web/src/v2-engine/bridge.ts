@@ -859,16 +859,26 @@ export class V2Bridge {
   /** K4: the things on a course (a balloon), each where its course has it, as the takes carry them; keyed by the old
    *  page's entity id (the node's `origin`) where it has one, so the layer that draws it and the camera find it. */
   private things(): Thing[] {
-    const out: Thing[] = [];
+    const out: Thing[] = [], goes = (n: NodeRec) => !!n.course || this.places.has(n.id);
+    // #11015: and what stands in or on one (a loaf in a bicycle's basket) goes with it; not what its rider holds. By its frame,
+    // whose answer is kept: most things of a world stand in a few
+    const takes = new Map<string, boolean>();
+    const along = (id: string | null, d = 0): boolean => {
+      if (id === null || d > 32) return false;
+      let is = takes.get(id);
+      if (is === undefined) { const f = this.nodes.get(id); takes.set(id, is = !!f && !isBody(f) && (goes(f) || along(f.parent, d + 1))); }
+      return is;
+    };
     for (const n of this.nodes.values()) {
-      if (!n.course && !this.places.has(n.id) || isBody(n)) continue;
+      const own = goes(n);
+      if (!own && !along(n.parent) || isBody(n)) continue;
       const id = n.id;
       const plain = n.kind.split('@')[0].split(':').pop()!;
       const entity = this.pageKey(n);
-      if (n.turns || this.places.has(facingKey(id))) isDriven(entity);
+      if (!own || n.turns || this.places.has(facingKey(id))) isDriven(entity);
       // #10758: a boat's course says no headings (it lies as it was moored): it is driven once it is away from its mooring
       const rowed = (t: number) => { const p = n.course && !n.turns && this.driveOf(n.kind) ? this.coursePos(n, t) : null; if (p && Math.hypot(p[0] - n.pos[0], p[1] - n.pos[1], p[2] - n.pos[2]) > MOORED) isDriven(entity); };
-      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
+      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: own,
         at: (t) => { rowed(t); const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
