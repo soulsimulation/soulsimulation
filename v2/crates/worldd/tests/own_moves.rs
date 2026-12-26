@@ -376,6 +376,7 @@ async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_from_too_
     .await;
 
     let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
+    walked(&mut h, &w, 3 * M);
     let body = body_of(&w, h.soul);
     for (kind, point, up, x) in [
         ("mine:bell", "rim", 1000, 6 * M),
