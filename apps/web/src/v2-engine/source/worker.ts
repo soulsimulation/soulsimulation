@@ -164,11 +164,11 @@ async function toldBy(res: Response): Promise<StreamPointer | null> {
 
 /** A text reference has only its identity and optional removed/words fields (audience rules 6–8).
  * A kind's ordinary record may also have key 21, such as a plan's prerequisite slots, and it can be the only one there
- * (#9142): a list of numbers is no identity. */
+ * (#9142): a list of numbers, or a bare number, is no identity. */
 const refOf = (v: unknown): string | null => {
   if (!(v instanceof Map) || !v.has(21) || [...v.keys()].some(k => k !== 21 && k !== 22 && k !== 23)) return null;
   const id = v.get(21);
-  return id && !(Array.isArray(id) && !(id[0] instanceof Uint8Array)) ? key(id) : null;
+  return Array.isArray(id) && id[0] instanceof Uint8Array ? key(id as IdValue) : null;
 };
 /** The key of a name's hash (field 4), kept apart from `{21: id}` references. */
 const nameKey = (b: Uint8Array) => `n:${hex(b)}`;

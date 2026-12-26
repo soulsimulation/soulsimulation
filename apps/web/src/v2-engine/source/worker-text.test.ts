@@ -31,6 +31,7 @@ test('worker preserves dependency slot 21 while resolving genuine text reference
   fields.set(202, new Map<number, unknown>([[21, id(4)], [22, 1]]));
   fields.set(203, new Map([[21, 0]]));
   fields.set(160, new Map([[21, [40, 42]]])); // #9142: a list by place, and place 21 is the only one in it
+  fields.set(161, new Map([[21, 40]])); // and a bare number there
   if (malformed) fields.set(200, new Map([[21, [scope.slice(1), 4]]]));
   const node = new Map<number, unknown>([[1, id(1)], [2, 'test:assembly@1'], [6, fields]]);
   const empty = encode([]), text = new TextEncoder();
@@ -83,6 +84,7 @@ test('worker preserves dependency slot 21 while resolving genuine text reference
     assert.equal(got.texts?.[203], undefined, 'a zero-valued ordinary field is not text');
     assert.equal(got.texts?.[147], undefined, 'dependencies are not text');
     assert.equal(got.texts?.[160], undefined, '#9142: nor is a list by place with place 21 alone in it');
+    assert.equal(got.texts?.[161], undefined, 'nor a bare number there');
   } finally {
     g.fetch = before.fetch; g.setInterval = before.interval; (globalThis as {self?: unknown}).self = before.self;
     delete g.__textFixture;
