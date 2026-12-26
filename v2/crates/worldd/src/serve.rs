@@ -968,10 +968,7 @@ fn build_from(
         replica::world_model::THINGS_HOLD,
         import_eden::FLOOR
     ));
-    kinds_text.push_str(&format!(
-        "{}\n",
-        replica::world_model::TAKES_STOOD
-    ));
+    kinds_text.push_str(&format!("{}\n", replica::world_model::TAKES_STOOD));
     let (root, ground) = match (im.nodes.get("world"), im.nodes.get("ground")) {
         (Some(r), Some(g)) => (*r, *g),
         _ => return Err("the facts have no world or no ground".into()),
