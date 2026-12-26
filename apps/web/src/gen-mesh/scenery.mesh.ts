@@ -138,6 +138,8 @@ export function fromRoadEnds(path: V2[], rect: Rect, w: number, ways: readonly {
     for (let k = 1; k < l.length; k++) { const [ax, az] = l[k - 1], ex = l[k][0] - ax, ez = l[k][1] - az, n = ex * ex + ez * ez, u = n ? Math.max(0, Math.min(1, ((p[0] - ax) * ex + (p[1] - az) * ez) / n)) : 0, q = Math.hypot(p[0] - ax - ex * u, p[1] - az - ez * u); if (q < d) { d = q; i = k; t = u; } }
     return { d, i, s: i + t };
   };
+  /** The first point of a line that lies `m` along it from its beginning, or its other end. */
+  const back = (l: readonly V2[], m: number) => { let s = 0, k = 1; while (k < l.length - 1 && (s += Math.hypot(l[k][0] - l[k - 1][0], l[k][1] - l[k - 1][1])) < m) k++; return l[k]; };
   for (let side = 0; side < 2; side++) {
     rest = [...rest].reverse();   // its far end first, then its near one; twice is as it was
     const piece = outsideRect(rest, rect).at(-1); if (!piece || piece[0] === rest[0] || within(rest[rest.length - 1])) continue;
@@ -145,12 +147,14 @@ export function fromRoadEnds(path: V2[], rect: Rect, w: number, ways: readonly {
     let end: { p: V2; i: number; s: number } | null = null;
     for (const o of ways) for (const l of [o.line, [...o.line].reverse()]) {
       if (l.length < 2 || !within(l[0])) continue;
-      const a = nearest(l[0], rest), b = nearest(l[1], rest);   // it ends here, on the way's line, and comes along it from further in
+      // it ends here, on the way's line, and comes along it from further in: asked two widths back, where one from the side is off the line
+      const a = nearest(l[0], rest), b = nearest(back(l, 2 * w), rest);
       if (a.d <= w / 2 && b.d <= w / 2 && b.s < a.s && a.s < cross.s && (!end || a.s > end.s)) end = { p: l[0], i: a.i, s: a.s };
     }
     if (!end) continue;
-    const inside: V2[] = [end.p, ...rest.slice(end.i, cross.i), edge]; if (!free(inside)) continue;
-    on.push({ inside, out: piece }); rest = [...rest.slice(0, end.i), end.p];
+    const at = end.p, inside: V2[] = [at, ...rest.slice(end.i, cross.i).filter(([x, z]) => Math.hypot(x - at[0], z - at[1]) > w), edge]; if (!free(inside)) continue;
+    const [ax, az] = rest[end.i - 1], [bx, bz] = rest[end.i], t = end.s - end.i;   // what is left ends on the line itself, so its other half lies where it lay
+    on.push({ inside, out: piece }); rest = [...rest.slice(0, end.i), [ax + (bx - ax) * t, az + (bz - az) * t]];
   }
   return { on, rest };
 }
@@ -421,7 +425,8 @@ function* buildFarLand(ctx: MeshCtx): Generator<void, THREE.Object3D | null> {
       bands[bands.length - 1].o1 = hw;
       // where a road of the world ends on its line, it goes on from there: over the ground inside in short steps, a lane at a time
       const { on, rest } = fromRoadEnds(r.path, rect, r.w, ways, (line) => freeOf(line, r.w));
-      const whole = (draw: (path: V2[], box: typeof rect, y?: typeof laid, step?: number, wide?: number) => void, box: typeof rect) => { draw(rest, box); for (const s of on) { draw(resample(s.inside, 2), NOWHERE, laid, 3, 2.5); draw(s.out, NOWHERE, laid); } };
+      const lapped = ([[x, z], [ax, az]]: V2[]): V2 => { const l = Math.hypot(ax - x, az - z) || 1; return [x - (ax - x) / l, z - (az - z) / l]; };   // 1 m over the end of the world's road, a little above it: no bare line at the join
+      const whole = (draw: (path: V2[], box: typeof rect, y?: typeof laid, step?: number, wide?: number) => void, box: typeof rect) => { draw(rest, box); for (const s of on) { draw(resample([lapped(s.inside), ...s.inside.slice(1)], 2), NOWHERE, laid, 3, 2.5); draw(s.out, NOWHERE, laid); } };
       const lanes = <T extends { o0: number; o1: number }>(of: T[], wide: number): T[] => of.flatMap((q) => { const n = Math.max(1, Math.ceil((q.o1 - q.o0) / wide)), at = (i: number) => q.o0 + ((q.o1 - q.o0) * i) / n; return n < 2 ? [q] : Array.from({ length: n }, (_, i) => ({ ...q, o0: at(i), o1: at(i + 1) })); });
       if (r.dashed) {
         // as core/street draws one inside the world (roads.mesh.ts): white lines at the edges, a dashed one in the middle, no shoulder
