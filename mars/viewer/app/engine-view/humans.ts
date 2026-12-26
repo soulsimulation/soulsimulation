@@ -2250,9 +2250,18 @@ export class HumanViews {
         // #8300: where the world says the hand touches (a door's handle on its leaf), the hand goes; the stand-in
         // above only where the world names no point.
         const target = press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
+        // #10973: a point its kind declares: a hand that cannot get there is held out towards it, as far as the arm goes, and a
+        // slide or a tug goes on from there as it does with no point named (SECOND)
+        if (press.at && press.declared) target.sub(shoulder).clampLength(0,armLen(arm)*.98).add(shoulder).addScaledVector(_fwd,SECOND[0]*along).addScaledVector(_right,(left?-1:1)*SECOND[1]*along).addScaledVector(UP,SECOND[2]*along);
         const pole = arm.lower.getWorldPosition(V()).sub(shoulder.clone().add(from).multiplyScalar(.5));
         pole.lerp(V().copy(_right).multiplyScalar(left?-.6:.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2),k);
-        armTo(arm,from.lerp(target,k),k,.98,h,pole);
+        // #10973: and it swings about the shoulder on the way, forward past the body, for a straight line to a high point would fold it
+        if (press.declared) {
+          const a = from.sub(shoulder), b = target.clone().sub(shoulder), far = a.length()*(1-k)+b.length()*k; a.normalize(); b.normalize();
+          const round = 4*k*(1-k)*Math.max(0,-a.dot(b));
+          from.copy(a).multiplyScalar(1-k).addScaledVector(b,k).addScaledVector(_fwd,round).normalize().multiplyScalar(far).add(shoulder);
+        } else from.lerp(target,k);
+        armTo(arm,from,k,.98,h,pole);
         h.updateMatrixWorld(true); targets[i] = target; source = 'expression';
       }
     }
