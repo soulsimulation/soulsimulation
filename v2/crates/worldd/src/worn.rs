@@ -10,17 +10,20 @@
 //!    nor is a first one of a Soul that wore nothing.
 //!    A tick's words are on the disk before its records go to the log, so the log never holds a leave without it. A
 //!    build from before this one opens the store as ever and leaves these records alone.
-//! 2. **What goes first at a birth:** what the join itself carries (`answers::JOIN_BODY`, `JOIN_LOOK`); then a look
-//!    the owner paired the Soul with since it left (the directory's look is another than at the leave); then what it
-//!    wore when it left; then what a Soul is born wearing without any of this ([`first`]).
+//! 2. **What goes first at a birth:** a body the join itself names (`answers::JOIN_BODY`); then a look the owner paired
+//!    the Soul with since it left (the directory's look is another than at the leave); then, where the join carries a
+//!    look (`JOIN_LOOK`), the look it is paired with, else that one; then what it wore when it left; then what a Soul is
+//!    born wearing without any of this ([`first`]).
 //! 3. **The join the world records carries it** ([`recorded`]), so the recorded inputs birth the same body where the
 //!    record is not.
-//! 4. **A body the world no longer has** (its catalogue lost the preset, or its ground is not prepared for that size):
-//!    the Soul is born as if it had worn nothing, and the join's receipt says so ([`GONE`]).
+//! 4. **What a Soul wears never keeps it out of the world**, and the join's receipt says what became of it ([`GONE`]). A
+//!    body the world no longer has (its catalogue lost the preset, or its ground is not prepared for that size): the
+//!    Soul is born as if it had worn nothing. One too large for where Souls arrive ([`Wardrobe::no_room`]), wherever it
+//!    came from: it is born in the usual size with its look, [`usual`].
 //! 5. **Whose:** the scope is the world's lineage's, so a fork never reads its parent's records; each is found by the
 //!    Soul's own id, never by its owner's. A Soul retired for good has all of its own erased ([`Wardrobe::forget`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use replica::effects::Refusal;
@@ -78,15 +81,17 @@ impl Wears {
     }
 }
 
-/// The parameters by which the join the world records says that `soul` was born wearing `wears`: a look goes with a
-/// [`JOIN_BODY`] of no bytes where the world has a body for the Soul that this birth did not take.
-pub fn recorded(soul: Id, wears: &Wears, wearing: Option<&Wearing>) -> Vec<(u64, Value)> {
-    let (_, value) = wears.field();
-    if matches!(wears, Wears::Body { .. }) {
-        return vec![(JOIN_BODY, value)];
+/// The parameters by which the join the world records says that `soul` was born in `dress`: with a [`JOIN_BODY`] of no
+/// bytes where the world, or the join, has a body for the Soul that this birth did not take.
+pub fn recorded(soul: Id, dress: &Dress, wearing: Option<&Wearing>) -> Vec<(u64, Value)> {
+    let mut out = Vec::new();
+    match &dress.wears {
+        Some(wears @ Wears::Body { .. }) => return vec![(JOIN_BODY, wears.field().1)],
+        Some(wears) => out.push((JOIN_LOOK, wears.field().1)),
+        None => {}
     }
-    let mut out = vec![(JOIN_LOOK, value)];
-    if wearing.is_some_and(|w| w.born.contains_key(&soul)) {
+    let passed = dress.wears.is_some() && wearing.is_some_and(|w| w.born.contains_key(&soul));
+    if passed || dress.usual {
         out.push((JOIN_BODY, Value::Bytes(Vec::new())));
     }
     out
@@ -99,6 +104,8 @@ pub struct Dress {
     pub build: Build,
     /// The words of a join's receipt when it is not what the Soul wore as it left (rule 4).
     pub gone: Option<String>,
+    /// Whether it is what the Soul wears made the usual size ([`usual`]).
+    usual: bool,
 }
 
 /// What the world knows of a Soul at its birth beside its record.
@@ -135,6 +142,7 @@ impl Known<'_> {
             wears,
             build,
             gone: None,
+            usual: false,
         }
     }
 }
@@ -161,12 +169,39 @@ fn first(soul: Id, known: &Known) -> Option<Wears> {
     if let Some(hash) = (known.wearing.and_then(|w| w.born.get(&soul))).filter(|_| !passed) {
         return Some(Wears::preset(*hash, known.catalogue()));
     }
+    look_of(soul, known).map(Wears::Look)
+}
+
+/// The look [`first`] speaks of.
+fn look_of(soul: Id, known: &Known) -> Option<Vec<u8>> {
     let births = known.wearing.and_then(|w| w.looks.get(&soul));
     let carried = known.join.and_then(crate::answers::join_look);
     (known.paired.filter(|_| known.join.is_some()).cloned())
         .or(carried)
         .or(births.cloned())
-        .map(Wears::Look)
+}
+
+/// `soul` in the usual size in place of `dress` (rule 4): in its look at the default body's height; in place of a body
+/// of the world, in the look it has beside it, if any.
+fn usual(soul: Id, known: &Known, dress: Dress) -> Dress {
+    let (what, look) = match &dress.wears {
+        Some(Wears::Look(look)) => ("your look at its own height".to_owned(), Some(look.clone())),
+        Some(Wears::Body { name, .. }) => (body_named(name), look_of(soul, known)),
+        None => return dress,
+    };
+    let with = match look {
+        Some(_) => "with your look in the usual size",
+        None => "in the usual body",
+    };
+    let look = look.map(|l| Wears::Look(skills::wear::look_at_usual_height(&l)));
+    Dress {
+        gone: dress.gone.or(Some(format!(
+            "there is no room for {what} where Souls arrive, so you came in {with}; next: put it on again where there \
+             is more room"
+        ))),
+        usual: true,
+        ..known.dress(look)
+    }
 }
 
 /// The scope of these records' references in a world of `lineage`: no other id's.
@@ -241,6 +276,8 @@ pub struct Wardrobe {
     next: u64,
     /// The newest of each Soul with a record on the disk; none where that one is removed or not for this build.
     of: BTreeMap<Id, Option<Kept>>,
+    /// The Souls whose birth waits, for which there was no room in what they wear ([`Wardrobe::no_room`]).
+    tight: BTreeSet<Id>,
 }
 
 impl Wardrobe {
@@ -248,12 +285,12 @@ impl Wardrobe {
     pub fn open(text: &Store, lineage: Scope) -> Wardrobe {
         let scope = scope(lineage);
         let mut next = 0;
-        // Each Soul's newest, whether that one is removed, and whether any of its is not.
+        // Each Soul's newest, whether that one is removed, and whether any of its is not erased.
         let mut newest: BTreeMap<Id, (Id, bool, bool)> = BTreeMap::new();
         for (reference, soul, removed) in text.under(scope) {
             next = reference.counter() + 1;
-            let any = newest.get(&soul).is_some_and(|n| n.2) || !removed;
-            newest.insert(soul, (reference, removed, any));
+            let any = newest.get(&soul).is_some_and(|n| n.2) || removed != Some(Grade::Erased);
+            newest.insert(soul, (reference, removed.is_some(), any));
         }
         let read = |soul: Id, reference| {
             let bytes = text.read(reference, &[soul]).ok()?;
@@ -266,7 +303,12 @@ impl Wardrobe {
                 (soul, kept)
             })
             .collect();
-        Wardrobe { scope, next, of }
+        Wardrobe {
+            scope,
+            next,
+            of,
+            tight: BTreeSet::new(),
+        }
     }
 
     /// Keeps that `soul` left wearing `wears`, paired with the look `paired`. The record is queued, not waited for
@@ -315,10 +357,11 @@ impl Wardrobe {
         let (text, scope) = (Arc::clone(text), self.scope);
         let erase = move || {
             let erased = text.wait(text.marks().0).and_then(|()| {
+                let all = text.under(scope);
                 gone.iter().try_for_each(|soul| {
-                    let theirs: Vec<Id> = (text.under(scope).into_iter())
-                        .filter(|(_, author, removed)| author == soul && !removed)
-                        .map(|(reference, ..)| reference)
+                    let theirs: Vec<Id> = (all.iter())
+                        .filter(|(_, by, removed)| by == soul && *removed != Some(Grade::Erased))
+                        .map(|(reference, ..)| *reference)
                         .collect();
                     text.remove_all(&theirs, *soul, now, Grade::Erased)
                 })
@@ -337,8 +380,17 @@ impl Wardrobe {
         }
     }
 
-    /// What `soul`'s next body is born wearing (rule 2).
+    /// What `soul`'s next body is born wearing (rules 2 and 4).
     pub fn dress(&self, soul: Id, known: &Known) -> Dress {
+        let dress = self.own_dress(soul, known);
+        match self.tight.contains(&soul) {
+            true => usual(soul, known, dress),
+            false => dress,
+        }
+    }
+
+    /// The same at its own size.
+    fn own_dress(&self, soul: Id, known: &Known) -> Dress {
         if let Ok(Some(hash)) = asked_body(known) {
             return known.dress(Some(Wears::preset(hash, known.catalogue())));
         }
@@ -357,14 +409,34 @@ impl Wardrobe {
             _ => first(),
         }
     }
+
+    /// There was no room for `soul` where Souls arrive, dressed in `dress`: whether its birth is to be tried once more in
+    /// the usual size (rule 4), as its next [`Wardrobe::dress`] then is.
+    pub fn no_room(&mut self, soul: Id, dress: &Dress) -> bool {
+        dress.build != DEFAULT && self.tight.insert(soul)
+    }
+
+    /// `soul`'s birth waits no more: it is born, or its join is refused.
+    pub fn answered(&mut self, soul: Id) {
+        self.tight.remove(&soul);
+    }
 }
 
 /// The words of a join whose Soul left in the body `name`, which the world no longer has.
 fn gone(name: &str) -> String {
     format!(
-        "you left in the body {name}, which is not among this world's bodies any more, so you came back as a new Soul \
-         does; next: wear another of its bodies, or put on a look"
+        "you left in {}, which is not among this world's bodies any more, so you came back as a new Soul does; next: \
+         wear another of its bodies, or put on a look",
+        body_named(name)
     )
+}
+
+/// A body in words; the world may never have had a name for one.
+fn body_named(name: &str) -> String {
+    match name {
+        "" => "a body".to_owned(),
+        _ => format!("the body {name}"),
+    }
 }
 
 #[cfg(test)]
