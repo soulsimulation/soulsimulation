@@ -1,0 +1,453 @@
+//! #9142: the way down from two floors. The creator sets a whole assembly up, each part with the place it lay at
+//! before (what a crew's take writes on it), and five or six Souls each send one join of its take-apart. Nobody sends
+//! anything after that. The run says every part as it comes out and as it lies again, and every wait as it is said.
+//! Where nothing comes out any more it says what is left, who holds what, who stands where, and the reason the
+//! take-apart gives.
+//!
+//! The row of two bays and two storeys whole, its lower storey alone (nothing of it goes past a floor), and a long
+//! chest on a post over a stage, which is no rack: two on the ground do not reach it, and one on the stage does.
+use super::member_bay::{field, place, slot_kind};
+use super::member_storeys::{LOWER, lies};
+use super::member_wait::edit_more;
+use super::*;
+use replica::effects::{Change, Part, read_id};
+use replica::rules::json::Value as J;
+use replica::world_model::{plain, show};
+use sim::activity::carry::{F_ORIGIN, origin_taken};
+use worldd::assembly::in_slot;
+use worldd::engine::holds_on;
+
+/// A take-apart nothing comes out of for this long has stopped. A bound on the test, not a rule of the build.
+const STOPPED: Duration = Duration::from_secs(240);
+/// The run takes no more real time than this.
+const REAL_MOST: Duration = Duration::from_secs(75 * 60);
+
+/// `text`, an assembly's entry, admitting a take-apart.
+fn apart_too(text: &str) -> String {
+    if text.contains("\"take_apart\"") {
+        return text.to_owned();
+    }
+    let key = "\"children\"";
+    let from = text.find(key).expect("its children") + key.len();
+    let open = from + text[from..].find('{').expect("an object") + 1;
+    let child = r#""take_apart":{"kind":"mars:take_apart_activity","most":1},"#;
+    format!("{}{child}{}", &text[..open], &text[open..])
+}
+
+/// The world's log read on from where it was, and the world as it stands there.
+struct Reader {
+    log: std::fs::File,
+    base: Vec<u8>,
+    cursor: sim::log::At,
+    copy: replica::apply::Replica,
+}
+
+impl Reader {
+    /// From now on, while nothing happens in the world.
+    fn new(w: &Seeded) -> Reader {
+        let (copy, _) = served_copy(w);
+        let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
+        let mut base = Vec::new();
+        log.read_to_end(&mut base).unwrap();
+        let start = sim::log::recover(&base).unwrap();
+        let cursor = sim::log::At {
+            record: start.first + start.records.len() as u64,
+            offset: start.end as u64,
+            crc: start.last_crc,
+        };
+        Reader {
+            log,
+            base,
+            cursor,
+            copy,
+        }
+    }
+
+    /// What was written since, taken into the copy.
+    fn read_on(&mut self) -> Vec<Part> {
+        let mut tail = Vec::new();
+        self.log.read_to_end(&mut tail).unwrap();
+        let chunk = sim::log::recover_from(&self.base, &tail, self.cursor)
+            .unwrap()
+            .unwrap();
+        self.cursor = sim::log::At {
+            record: chunk.first + chunk.records.len() as u64,
+            offset: chunk.end as u64,
+            crc: chunk.last_crc,
+        };
+        let parts: Vec<Part> = (chunk.records.iter())
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| Part::read(r).unwrap())
+            .collect();
+        for part in parts.iter().filter(|p| !p.effects.is_empty()) {
+            self.copy.apply(part).unwrap();
+        }
+        parts
+    }
+}
+
+/// An assembly set up whole, and its take-apart joined by everybody.
+struct Down {
+    w: Seeded,
+    _server: Served,
+    _hands: Vec<Hand>,
+    bodies: Vec<Id>,
+    site: Id,
+    apart: Id,
+    /// Each part in its place, by the place's number, with the place's name.
+    parts: BTreeMap<u64, (Id, String)>,
+    read: Reader,
+}
+
+/// The first `set` places of the entry `file` (one of the content's constructions, or one of `more`) filled by the
+/// creator, and a take-apart of it joined by `souls` Souls. `lay`: where the part of a place lay before, mm from the
+/// site, and its turn; none for a part that nobody carries.
+fn set_up(
+    tag: &str,
+    (file, more): (&str, &[(&str, String)]),
+    (set, souls): (usize, u64),
+    lay: &dyn Fn(&str) -> Option<(i64, i64, i64)>,
+) -> Down {
+    let d = scratch(tag);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for group in ["construction", "carpentry"] {
+        for f in std::fs::read_dir(kinds.join(group)).unwrap() {
+            let f = f.unwrap();
+            if f.path().extension().is_some_and(|x| x == "json") {
+                std::fs::copy(f.path(), entries.join(f.file_name())).unwrap();
+            }
+        }
+    }
+    for (from, to) in [
+        ("body/humanoid.json", "humanoid.json"),
+        ("seating/stool.json", "stool.json"),
+    ] {
+        std::fs::copy(kinds.join(from), entries.join(to)).unwrap();
+    }
+    for (name, text) in more {
+        std::fs::write(entries.join(format!("{name}.json")), text).unwrap();
+    }
+    let path = entries.join(format!("{file}.json"));
+    let text = apart_too(&std::fs::read_to_string(&path).unwrap());
+    std::fs::write(&path, &text).unwrap();
+    let plan = json::parse(&text).unwrap();
+    let slots = &plan.get("slots").and_then(J::obj).unwrap()[..set];
+
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        souls,
+        (x / 1000 - 9, z / 1000),
+        Some(&entries),
+    );
+    let author = creator(0xe6);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let loose = |kind: &str, dx: i64, dz: i64, yaw: i64, n: usize| {
+        let mut op = on_ground(&w, &rules, kind, ((x + dx) * 1000, (z + dz) * 1000));
+        let Op::Place { name, at, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = n as u64;
+        at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+        op
+    };
+
+    // Every part lies by the site first: where the world has it there is where it lay.
+    let mut ops = vec![loose(field(&plan, "kind"), 0, 0, 0, 1)];
+    let mut lying = BTreeMap::new();
+    for (k, (label, slot)) in (1u64..).zip(slots) {
+        if let Some((dx, dz, yaw)) = lay(label) {
+            ops.push(loose(slot_kind(slot), dx, dz, yaw, ops.len() + 1));
+            lying.insert(k, ops.len() as u64);
+        }
+    }
+    // The test world's open ground ends with the last 16 m square a thing reaches: stools far out keep it open.
+    for dx in [-12_500, 0, 12_500] {
+        for dz in [-13_000, 11_000] {
+            ops.push(loose("eden:stool", dx, dz, 0, ops.len() + 1));
+        }
+    }
+    let ids = place(&w, &socket, author, &ops);
+    let site = ids[&1];
+    let (copy, _) = served_copy(&w);
+    let lay_at: BTreeMap<u64, Value> = lying
+        .iter()
+        .map(|(k, n)| match origin_taken(copy.tree(), ids[n]) {
+            Some(Change::Set { to, .. }) => (*k, to),
+            other => panic!("place {k}: {other:?}"),
+        })
+        .collect();
+    let gone = lying.values().map(|n| Op::Remove {
+        node: Ref::Node(ids[n]),
+    });
+    edit_more(&w, &socket, author, &gone.collect::<Vec<_>>());
+    let ops: Vec<Op> = (1u64..)
+        .zip(slots)
+        .map(|(k, (_, slot))| {
+            let mut op = loose(slot_kind(slot), 0, 0, 0, k as usize);
+            let Op::Place {
+                parent, at, fields, ..
+            } = &mut op
+            else {
+                unreachable!()
+            };
+            *parent = Ref::Node(site);
+            *at = Spot {
+                slot: Some(k),
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Slot,
+            };
+            fields.extend(lay_at.get(&k).map(|v| (F_ORIGIN, v.clone())));
+            op
+        })
+        .collect();
+    edit_more(&w, &socket, author, &ops);
+
+    let read = Reader::new(&w);
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let kind = "mars:take_apart_activity";
+    let pin = pinned_activity(&w, kind);
+    let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    assert_eq!(got.kind, 1, "{got:?}");
+    let apart = created_by(&w, &got.entries, &format!("{kind}@"));
+    for (k, h) in hands.iter_mut().enumerate() {
+        let got = h.act("activity:join", apart, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
+    }
+    let parts = (1u64..)
+        .zip(slots)
+        .map(|(k, (label, _))| {
+            let id = in_slot(read.copy.tree(), site, k).unwrap_or_else(|| panic!("{label} is set"));
+            (k, (id, label.clone()))
+        })
+        .collect();
+    Down {
+        bodies: w.souls.iter().map(|s| body_of(&w, *s)).collect(),
+        w,
+        _server: server,
+        _hands: hands,
+        site,
+        apart,
+        parts,
+        read,
+    }
+}
+
+impl Down {
+    /// The name of the place that `part` was in, or its kind's.
+    fn name(&self, t: &replica::tree::Tree, id: Id) -> String {
+        let label = self.parts.values().find(|p| p.0 == id).map(|p| p.1.clone());
+        let kind = || {
+            let n = t.handle(id).and_then(|h| t.node(h))?;
+            Some(plain(n.kind().as_str()).to_owned())
+        };
+        label.or_else(kind).unwrap_or_else(|| show(id))
+    }
+
+    /// Who holds what: each crew with a part, and its hands on it.
+    fn holds(&self, t: &replica::tree::Tree) -> Vec<String> {
+        let (mut stack, mut out) = (vec![t.root()], Vec::new());
+        while let Some(h) = stack.pop() {
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+            let Some(on) = t.node(h).and_then(|n| holds_on(t, n.id())) else {
+                continue;
+            };
+            let who: Vec<_> = (on.holds.iter())
+                .map(|o| self.bodies.iter().position(|b| *b == o.body))
+                .collect();
+            out.push(format!(
+                "{} {} by {who:?}",
+                self.name(t, on.load),
+                on.phase
+            ));
+        }
+        out
+    }
+
+    /// Everything of `out` comes out of its place and lies on the ground again, and nobody is left on a floor.
+    fn all_down(mut self, out: &dyn Fn(&str) -> bool) {
+        let told = |v: &Value| match v {
+            Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+            Value::Text(t) => t.as_str().to_owned(),
+            v => format!("{v:?}"),
+        };
+        let wanted: Vec<u64> = (self.parts.iter())
+            .filter(|(_, p)| out(&p.1))
+            .map(|(k, _)| *k)
+            .collect();
+        let n = wanted.len();
+        let (from, began) = (world_tick(&self.w), Instant::now());
+        let (mut progress, mut shown) = (from, from);
+        let mut feet: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
+        let (mut away, mut lain) = (BTreeMap::new(), BTreeMap::new());
+        let mut why = String::new();
+        println!("START {n} to come out, {} Souls", self.bodies.len());
+        let stopped = loop {
+            let now = world_tick(&self.w);
+            let at = now - from;
+            for part in self.read.read_on() {
+                self.says(&part, at, &told, &mut feet, &mut why);
+            }
+            let t = self.read.copy.tree();
+            for k in &wanted {
+                let (id, label) = &self.parts[k];
+                let inside = in_slot(t, self.site, *k) == Some(*id);
+                if inside && away.remove(k).is_some() {
+                    println!("tick {at} BACK in its place: {label}");
+                } else if !inside && !away.contains_key(k) {
+                    away.insert(*k, at);
+                    progress = now;
+                    println!(
+                        "tick {at} OUT {} of {n}: {label}; {:?}",
+                        away.len(),
+                        self.holds(t)
+                    );
+                }
+                let on = t.handle(*id).and_then(|h| t.node(h)).and_then(|n| n.parent());
+                if on != Some(self.w.ground) {
+                    lain.remove(k);
+                } else if lain.insert(*k, at).is_none() {
+                    progress = now;
+                    println!("tick {at} LIES {} of {n}: {label}", lain.len());
+                }
+            }
+            let up = |b: &Id| {
+                (feet.get(b)).is_some_and(|(on, p)| *on != self.w.ground || p.y >= 100_000)
+            };
+            if lain.len() == n && !self.bodies.iter().any(up) {
+                break None;
+            }
+            if world_since(&self.w, shown.max(progress)) >= Duration::from_secs(30) {
+                shown = now;
+                println!("tick {at} stands {:?}", self.stand(t, &feet));
+            }
+            if world_since(&self.w, progress) > STOPPED {
+                break Some("stopped");
+            }
+            if began.elapsed() > REAL_MOST {
+                break Some("out of real time");
+            }
+            pass(&self.w, Duration::from_millis(250));
+        };
+        let t = self.read.copy.tree();
+        let left: Vec<&str> = (wanted.iter())
+            .filter(|k| !away.contains_key(k))
+            .map(|k| self.parts[k].1.as_str())
+            .collect();
+        for k in wanted.iter().filter(|k| away.contains_key(k) && !lain.contains_key(k)) {
+            let (id, label) = &self.parts[k];
+            let on = t.handle(*id).and_then(|h| t.node(h)).and_then(|n| n.parent());
+            println!("NOT DOWN {label}: in {:?}", on.map(|p| self.name(t, p)));
+        }
+        println!("HOLDS {:?}", self.holds(t));
+        println!("STANDS {:?}", self.stand(t, &feet));
+        println!(
+            "RESULT {} of {n} out, {} lie, last at tick {}, {stopped:?} in {:?}; it says {:?}; last told {why:?}; \
+             left {left:?}",
+            away.len(),
+            lain.len(),
+            progress - from,
+            began.elapsed(),
+            super::teardown::says_in(t, self.apart),
+        );
+        assert!(stopped.is_none(), "{} of {n} out: {why}", away.len());
+    }
+
+    /// Where everybody stands: the floor's thing, and mm from the site.
+    fn stand(&self, t: &replica::tree::Tree, feet: &BTreeMap<Id, (Id, Vec3)>) -> Vec<String> {
+        let of = |b: &Id| {
+            let Some((on, p)) = feet.get(b) else {
+                return "not moved yet".to_owned();
+            };
+            let floor = match *on == self.w.ground {
+                true => "ground".to_owned(),
+                false => self.name(t, *on),
+            };
+            let (x, z) = match *on == self.w.ground {
+                true => (testworld::SITE_X, testworld::YARD_Z),
+                false => (0, 0),
+            };
+            format!(
+                "{floor} {},{},{}",
+                p.x / 1000 - x,
+                p.y / 1000,
+                p.z / 1000 - z
+            )
+        };
+        self.bodies.iter().map(of).collect()
+    }
+
+    /// Prints what `part` of the log tells of the take-apart, and keeps where its bodies are.
+    fn says(
+        &self,
+        part: &Part,
+        at: i64,
+        told: &dyn Fn(&Value) -> String,
+        feet: &mut BTreeMap<Id, (Id, Vec3)>,
+        why: &mut String,
+    ) {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(body, (pose.frame.node, pose.position));
+            }
+        }
+        for v in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            let text = |k: u64| v.fields.get(&k).map(told).unwrap_or_default();
+            match v.name.as_str() {
+                "souls:member-waiting" => {
+                    let said = format!("{} {}", text(2), text(3));
+                    if said != *why {
+                        println!("tick {at} waits {said}");
+                        *why = said;
+                    }
+                }
+                "souls:carry-track" => {
+                    let load = v.fields.get(&2).and_then(|v| read_id(v).ok());
+                    let name = |id| {
+                        let of = self.parts.values().find(|p| p.0 == id);
+                        of.map_or_else(|| show(id), |p| p.1.clone())
+                    };
+                    println!("tick {at} {} {}", text(3), load.map(name).unwrap_or_default());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The two-storey row's first `set` places, taken down by six joins.
+fn row_comes_down(tag: &str, set: usize) {
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    set_up(tag, plan, (set, 6), &|label| Some(lies(label))).all_down(&|_| true);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i9142_six_joins_take_two_bays_of_two_storeys_down() {
+    row_comes_down("9142-down", 43);
+}
+
+/// The lower storey with its deck, on the same tall frames: no part of it goes past a floor.
+#[test]
+#[ignore = "nightly: a whole lower storey over two bays taken down, 25 parts one after another"]
+fn i9142_six_joins_take_the_lower_storey_of_two_bays_down() {
+    row_comes_down("9142-down-lower", LOWER);
+}
+
+/// The same with no rack: a long chest on a post 2 m over a stage's floor, out of reach from the ground, comes down
+/// with two below and one above. The stage and its steps stay: nobody carries them.
+#[test]
+fn i9142_a_long_chest_comes_down_from_over_a_stage() {
+    let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
+    let chest = |label: &str| label == "chest";
+    let lay = |label: &str| chest(label).then_some((-5_900, -7_800, 0));
+    set_up("9142-down-stage", plan, (3, 5), &lay).all_down(&chest);
+}
