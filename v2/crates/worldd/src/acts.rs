@@ -7711,7 +7711,8 @@ impl Acts {
                 .into_iter()
                 .filter_map(|(b, (mv, thing, point))| {
                     let next = MoveNext {
-                        reach: self.library.iter().find(|m| m.name == mv)?.reach,
+                        // A creator's own movement too (#11060): its walk also ends beside whoever rests on the point.
+                        reach: sim::moves::named(&self.library, tree, &mv)?.reach,
                         thing,
                         point,
                         walking: Arc::clone(&walking),

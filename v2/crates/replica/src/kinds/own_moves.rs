@@ -413,7 +413,7 @@ fn touching(
     }
     if m.get("draw").and_then(|d| d.get("loop")) == Some(&Json::Bool(true)) {
         return Err(format!(
-            "{p}.loop: a movement to a point goes there once; what repeats it is the step"
+            "{p}.loop: a movement to a point goes there once; write the step again for each time"
         ));
     }
     if from == 0 || to + 1 == keys.len() {
@@ -564,6 +564,20 @@ struct Naming<'a> {
     at: String,
     of: &'a Json,
     role: bool,
+    /// What the act takes, for the step of a form.
+    takes: Option<&'a Json>,
+}
+
+impl Naming<'_> {
+    /// Whether its `at` is a place of the kind's own thing (#11060): a name, or an argument that chooses among them.
+    fn own_place(&self) -> bool {
+        let Some(arg) = self.of.get("at").and_then(|a| a.get("arg")) else {
+            return true;
+        };
+        let taken = arg.str().and_then(|a| self.takes?.get(a));
+        let of = taken.and_then(|t| t.get("type")).and_then(Json::str);
+        matches!(of, Some("part" | "field"))
+    }
 }
 
 /// Every place of `entry` that names a movement: its forms' steps, its stages' steps, its roles.
@@ -583,6 +597,7 @@ fn namings(entry: &Json) -> Vec<Naming<'_>> {
                         at: format!("{p}.steps.{i}"),
                         of,
                         role: false,
+                        takes: f.get("takes"),
                     });
                 }
             }
@@ -594,6 +609,7 @@ fn namings(entry: &Json) -> Vec<Naming<'_>> {
                 at: format!("roles.{role}"),
                 of,
                 role: true,
+                takes: None,
             });
         }
     }
@@ -630,7 +646,9 @@ pub fn check(entry: &Json) -> Result<(), String> {
         movement(name, m)?;
     }
     let names: Vec<&str> = own.iter().map(|(n, _)| *n).collect();
-    for Naming { at, of, role } in namings(entry) {
+    for naming in namings(entry) {
+        let own_place = naming.own_place();
+        let Naming { at, of, role, .. } = naming;
         let Some(n) = of.get("move").and_then(Json::str) else {
             return Err(format!("{at}.move: names a movement"));
         };
@@ -671,6 +689,17 @@ pub fn check(entry: &Json) -> Result<(), String> {
         if goes && of.get("at").is_none() {
             return Err(format!(
                 "{at}.at: this movement goes to a point of the thing: name it"
+            ));
+        }
+        // A repeated step is one long record, over which the page lays the keys once: the hand would miss the contact.
+        if goes && of.get("for_s").is_some() {
+            return Err(format!(
+                "{at}.for_s: a movement to a point goes there once; write the step again for each time"
+            ));
+        }
+        if goes && !own_place {
+            return Err(format!(
+                "{at}.at: this movement goes to a point of the kind's own thing: name one, or take an argument of type part or field"
             ));
         }
         if of.get("at").is_some() && !goes {
