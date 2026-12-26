@@ -1157,6 +1157,11 @@ impl Engine {
         self.lines.alone(thing)
     }
 
+    /// Whether what `body` drives from stop to stop stands at one for want of a driver ([`crate::lines::Lines::wheel_idle`]).
+    pub(crate) fn wheel_idle(&self, slots: &Slots, body: Id) -> Option<bool> {
+        self.lines.wheel_idle(slots, body)
+    }
+
     fn drive_step(&self, live: &Tree, c: &Controller, id: Id, d: &mut Drive, at: Micros) {
         if d.ends {
             return;

@@ -14,7 +14,9 @@
 //! - **Who drives it** ([`driven`], #10926). One whose entry names the place it is driven from goes only while somebody sits
 //!   there whose client is there too. With nobody there it stands at its stop, its clock stopped, and nothing is written
 //!   until somebody does; between two stops it goes on to the next and stands there. It says so with the place's number
-//!   ([`Calls::alone`]), it is got on and off as at any stop, and the world puts nobody there.
+//!   ([`Calls::alone`]), it is got on and off as at any stop, and the world puts nobody there. Whoever sits there with
+//!   their client gone is stood up beside it once it stands at a stop, so that another can drive it
+//!   ([`Lines::wheel_idle`]); on its way they keep their place.
 //! - **What is in its way** ([`Lines::step`], before the bodies step). It books the ground it needs to come to a stand, as
 //!   any driven thing does ([`Moving`]): no walker steps onto it, and while a body, a load, another thing's booked ground
 //!   or something set down lies there it brakes and waits, and says for whom. It knows no way round. Between two stops it
@@ -1319,6 +1321,16 @@ impl Lines {
     /// The place `thing` is driven from, where nobody drives it now; none of one that goes by itself, or runs no line.
     pub(crate) fn alone(&self, thing: Id) -> Option<u64> {
         self.kept.get(&thing)?.said.alone
+    }
+
+    /// Whether the thing that `body` sits in, where that is driven from, stands at a stop for want of a driver by now: that
+    /// place can be given to somebody else there. None for a body that has no such place.
+    pub(crate) fn wheel_idle(&self, slots: &Slots, body: Id) -> Option<bool> {
+        let thing = slots.held_by(body)?;
+        let kept = self.kept.get(&thing)?;
+        let place = kept.found.as_ref()?.section.driver?;
+        let (who, _) = slots.in_place(thing, place)?;
+        (who == body).then(|| kept.under.as_ref().is_some_and(|u| u.line.stands))
     }
 
     /// Until when at most `thing` keeps whoever stands at `q` from going on: where it stands for somebody, as long as it

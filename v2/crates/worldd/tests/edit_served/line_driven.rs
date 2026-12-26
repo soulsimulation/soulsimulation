@@ -1,6 +1,7 @@
 //! #10926, served: the shipped bus, which goes only while somebody sits at its wheel. With nobody there it stands at its
 //! stop and nothing of it is written; it is got on there all the same, and whoever does is told; nobody is put at the
-//! wheel unasked. Driven, it takes its riders on. Its driver off, or away, it comes to its next stop and stays there. And a
+//! wheel unasked. Driven, it takes its riders on. Its driver off, or away, it comes to its next stop and stays there, where the
+//! world stands up one who is away, so that another can drive. And a
 //! bus under way without a driver as its world starts with this entry comes to its next stop with everybody in it.
 
 use super::*;
@@ -33,6 +34,38 @@ fn stays(l: &Line, s: u64) {
         "nothing written"
     );
     assert_eq!(where_is(&l.w, l.bus), at, "it stands");
+}
+
+/// The gateway's connection, which says whose client is there.
+struct Gate(UnixStream);
+
+impl Gate {
+    /// All but `away` are there; `whole`: its first word.
+    fn says(&mut self, l: &Line, away: &[Id], whole: bool) {
+        let rows: Vec<(String, bool)> = (l.w.souls.iter())
+            .map(|s| {
+                let scope = replica::encode::to_hex(&s.scope().0);
+                (format!("soul-{scope}-{}", s.counter()), !away.contains(s))
+            })
+            .collect();
+        let f = worldd::away::frame(&rows, whole);
+        let n = u32::try_from(f.len()).unwrap().to_be_bytes();
+        self.0.write_all(&n).unwrap();
+        self.0.write_all(&f).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        pass(&l.w, Duration::from_millis(100));
+    }
+}
+
+/// `body` stands on the ground before half a minute is over, stood up by the world.
+fn off_soon(l: &Line, body: Id) {
+    for _ in 0..60 {
+        if l.seat(body).1.is_none() {
+            return;
+        }
+        pass(&l.w, Duration::from_millis(500));
+    }
+    panic!("still in its place: {:?}", l.seat(body));
 }
 
 /// The words of the last entry that says of one act how it ended.
@@ -142,39 +175,35 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     pass(&l.w, Duration::from_secs(4));
     let got = hands[2].act(DRIVE, l.bus, BTreeMap::new());
     assert_eq!(got.kind, 1, "at the wheel: {got:?}");
-    let mut gateway = connect_socket(&l.socket);
-    let mut client = |here: bool, whole: bool| {
-        let rows: Vec<(String, bool)> = (l.w.souls.iter())
-            .map(|s| {
-                let scope = replica::encode::to_hex(&s.scope().0);
-                let is = here || *s != l.w.souls[2];
-                (format!("soul-{scope}-{}", s.counter()), is)
-            })
-            .collect();
-        let f = worldd::away::frame(&rows, whole);
-        let n = u32::try_from(f.len()).unwrap().to_be_bytes();
-        gateway.write_all(&n).unwrap();
-        gateway.write_all(&f).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        pass(&l.w, Duration::from_millis(100));
-    };
-    client(true, true);
+    let mut gate = Gate(connect_socket(&l.socket));
+    let absent = [l.w.souls[2]];
+    gate.says(&l, &[], true);
     l.between(2_000);
-    client(false, false);
+    // Away for less than the time: at the wheel still, and nothing said of it.
+    gate.says(&l, &absent, false);
+    pass(&l.w, Duration::from_secs(1));
+    gate.says(&l, &[], false);
+    pass(&l.w, Duration::from_secs(3));
+    assert_eq!((l.says().alone, l.seat(bodies[2]).1), (None, Some(WHEEL)));
+    l.between(2_000);
+    gate.says(&l, &absent, false);
     let said = l.until("nobody drives it", |c| c.alone == Some(WHEEL));
     assert!(said.at.is_none(), "it says so on its way: {said:?}");
+    assert_eq!(l.seat(bodies[2]).1, Some(WHEEL), "nobody is put off on the way");
     let said = l.until("it stands", stands);
-    assert_eq!(said.calls[said.at.unwrap()].stop, l.ids["stop_4"]);
+    let stop = said.calls[said.at.unwrap()].stop;
+    // There the world stands them up beside it, and it stays.
+    off_soon(&l, bodies[2]);
     stays(&l, 300);
-    assert_eq!(l.seat(bodies[2]).1, Some(WHEEL), "they sit there still");
-    // Who got off at the stop before walks to it, gets on, and is told who sits at the wheel and is away.
-    boards(&l, &mut hands[1], bodies[1]);
-    let (words, who) = (told(&l), replica::world_model::show(bodies[2]));
-    println!("#10926 told with the driver away: {words}");
-    assert!(words.contains(&format!("{who}, who sits where")), "{words}");
-    // Back, they drive on.
-    client(true, false);
-    let said = l.at("stop_1");
+    let name = l.ids.iter().find(|(_, id)| **id == stop).unwrap().0;
+    let far = l.off_stop(bodies[2], name);
+    assert!(far < 4_000, "{far} mm from the stop");
+    // Who got off at the stop before walks to it and drives it on; whoever drove it is back, and gets on as a rider.
+    let got = hands[1].act(DRIVE, l.bus, BTreeMap::new());
+    assert_eq!(got.kind, 1, "at the wheel: {got:?}");
+    gate.says(&l, &[], false);
+    l.until("it leaves", |c| c.at.is_none() && c.next.is_some());
+    let said = l.until("the next stop", |c| c.at.is_some());
     assert_eq!(said.alone, None);
     let faults: Vec<Calls> = l.said().into_iter().filter(|c| c.fault.is_some()).collect();
     assert_eq!(faults, Vec::<Calls>::new());
@@ -254,4 +283,63 @@ fn i10926_whoever_sits_in_front_as_the_new_entry_comes_drives_on() {
     assert_eq!(rose.kind, 1, "off at the stop: {rose:?}");
     let said = l.until("it stands", stands);
     assert_eq!(said.calls[said.at.unwrap()].stop, l.ids["stop_4"]);
+}
+
+/// The same of what is no bus: a train whose entry names the place it is driven from. Its driver's client goes away between
+/// two stops: it comes to the far one with its fireman, stands there, and the world stands its driver up beside it. The
+/// fireman keeps their place.
+#[test]
+fn i10926_a_train_whose_driver_is_gone_gives_up_their_place_at_its_stop() {
+    let l = hauled::seeded("line-train-driven");
+    let (server, _) = l.serve(&[]);
+    l.until("it is laid", |c| !c.calls.is_empty());
+    drop(server);
+    let shipped = std::fs::read_to_string(kinds().join("vehicles/locomotive.json")).unwrap();
+    let wheel = concat!(
+        r#""forms": {"take_the_wheel":{"who":"anyone","starts":"act","needs":[{"need":"slot_free","slot":"driver"}],"#,
+        r#""steps":[{"step":"walk_to","point":"driver"},{"step":"sit","slot":"driver"}],"#,
+        r#""effects":[{"change":"reparent","what":"actor","into":"driver","event":"took_the_wheel"}]},"#
+    );
+    let mut entry = shipped;
+    for (was, is) in [
+        (r#""line": {"#, r#""line": {"driver": "driver","#),
+        (r#""stand":"cab_right""#, r#""stand":"cab_right","by_name":true"#),
+        (r#""forms": {"#, wheel),
+    ] {
+        assert_eq!(entry.matches(was).count(), 1, "SETUP: {was}");
+        entry = entry.replace(was, is);
+    }
+    takes(&l, "locomotive", &entry);
+    let (_server, _) = l.serve_in(
+        &[],
+        &[
+            ("WORLDD_TEST_CLOCK", "1"),
+            ("WORLDD_TEST_MAP", "1"),
+            ("WORLDD_GONE_AFTER_MS", "2000"),
+        ],
+    );
+    let nobody = |c: &Calls| c.at.is_some() && c.alone == Some(1);
+    let mut hands: Vec<Hand> = (l.w.souls.iter())
+        .map(|s| Hand::new(&l.socket, &l.w, *s))
+        .collect();
+    let mut gate = Gate(connect_socket(&l.socket));
+    gate.says(&l, &[], true);
+    let first = l.until("it stands", nobody);
+    let bodies: Vec<Id> = (hands.iter_mut().zip([-43_000, -45_000]))
+        .map(|(h, x)| goes(&l, h, [x, -103_000]))
+        .collect();
+    let fireman = boards(&l, &mut hands[1], bodies[1]);
+    assert_ne!(fireman, 1, "nobody is put at the regulator unasked");
+    let got = hands[0].act(DRIVE, l.bus, BTreeMap::new());
+    assert_eq!((got.kind, l.seat(bodies[0]).1), (1, Some(1)), "{got:?}");
+    l.between(2_000);
+    gate.says(&l, &[l.w.souls[0]], false);
+    let said = l.until("nobody drives it", |c| c.alone == Some(1));
+    assert!(said.at.is_none(), "{said:?}");
+    let said = l.until("it stands", nobody);
+    assert_ne!(said.at, first.at, "at the other stop");
+    off_soon(&l, bodies[0]);
+    assert_eq!(l.seat(bodies[1]).1, Some(fireman), "the fireman");
+    pass(&l.w, Duration::from_secs(5));
+    assert!(nobody(&l.says()), "{:?}", l.says());
 }

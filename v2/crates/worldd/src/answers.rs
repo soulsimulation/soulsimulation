@@ -14195,6 +14195,16 @@ impl Clock {
                 .life
                 .as_ref()
                 .map_or(Some(soul), |l| l.life.body_of(soul));
+            // #10926: one who drives what goes from stop to stop keeps their place until that stands at a stop, and is then
+            // stood up beside it, so that another can drive. Asked again until they are off.
+            if let Some(body) = body
+                && let Some(idle) = e.wheel_idle(&b.slots, body)
+            {
+                if idle {
+                    started.extend(b.stand_away(self.replica.tree(), body));
+                }
+                self.away.again(soul, now);
+            }
             // #9143: one who has gone holds no place in a line for a role: those behind it move up.
             if let Some(body) = body {
                 crate::orders::gone(b, body, now);

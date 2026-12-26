@@ -610,7 +610,8 @@ where nothing stands and nobody is; until then, and with somebody in it, it stan
 whose places the world gives to nobody unasked (`by_name`, row 6): it goes only while somebody sits there whose client
 is connected. With nobody there it stands at its stop, nothing is written, it is boarded as at any stop, and it says so
 with the place's number and no time (`replica::schedule::calls`, key 8); between two stops it goes on to the next and
-stands there. Whoever drives it steers it nowhere else.
+stands there. A driver whose client has been away for two minutes keeps the place until it stands at a stop; there the
+world stands them up beside it, and the next one may drive. Whoever drives it steers it nowhere else.
  Eden's own are in `content/kinds/vehicles/` and `content/kinds/rides/`
 (SA-X33, [#2923](https://github.com/soulsimulation/soulsimulation/issues/2923)). Sections 13 and 14 are meaning, so covered by the hash.
 
