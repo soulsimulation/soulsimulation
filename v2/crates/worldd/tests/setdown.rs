@@ -2196,6 +2196,12 @@ mod makes {
     /// The world as built, the maker's body at [`spot`], and a sheet round it of `cover`'s boxes (`[cx, cz, hx, hz]`,
     /// mm from the maker, 10 mm high: walked over, but no piece may overlap one).
     fn here(cover: &[[i64; 4]]) -> Here {
+        let low = |[cx, cz, hx, hz]: &[i64; 4]| [*cx, *cz, *hx, *hz, 0, 0, 10];
+        here_among(&cover.iter().map(low).collect::<Vec<_>>())
+    }
+
+    /// [`here`], among boxes given whole (N1's solids, mm from the maker).
+    fn here_among(boxes: &[[i64; 7]]) -> Here {
         let mut kinds = Kinds::default();
         let loaded = kinds.load(&MAKES);
         assert_eq!(loaded.len(), MAKES.len(), "{:?}", kinds.refused());
@@ -2217,13 +2223,9 @@ mod makes {
         let g = ground();
         let next = copy.tree().to_state().next;
         let mut effects = vec![create(next, maker(), BODY, g, spot())];
-        if !cover.is_empty() {
-            let rows = cover
-                .iter()
-                .map(|[cx, cz, hx, hz]| {
-                    Value::Array([*cx, *cz, *hx, *hz, 0, 0, 10].map(mm).to_vec())
-                })
-                .collect();
+        if !boxes.is_empty() {
+            let row = |r: &[i64; 7]| Value::Array(r.map(mm).to_vec());
+            let rows = boxes.iter().map(row).collect();
             effects.push(create_with(
                 next + 1,
                 id(21),
@@ -3105,6 +3107,357 @@ mod makes {
             feet.iter().all(near),
             "made at the controller's pose: {feet:?}"
         );
+    }
+
+    /// A passage 1.1 m wide between walls 2 m thick, the way the maker faces: closed 1.4 m behind it, open 3 m before it.
+    /// A crate anywhere in it leaves nobody room to pass, and nothing past its walls is within the maker's reach.
+    const PASSAGE: [[i64; 7]; 3] = [
+        [-200, -1_550, 3_200, 1_000, 0, 0, 2_500],
+        [-200, 1_550, 3_200, 1_000, 0, 0, 2_500],
+        [-2_400, 0, 1_000, 2_550, 0, 0, 2_500],
+    ];
+
+    /// What a set-down of a crate-sized thing in the maker's hand came to.
+    struct Put {
+        got: Result<worldd::setdown::Checked, Refusal>,
+        /// How many places were judged, each with one cut of the ground.
+        judged: u64,
+        /// How often it was asked whether to look on.
+        asked: u64,
+    }
+
+    /// The maker sets a crate-sized thing down `here` among `boxes`, `behind` it another Soul, if any, mm back. `most`:
+    /// how many refused places it looks past, or as long as a served world lets it.
+    fn puts_crate(boxes: &[[i64; 7]], behind: Option<i64>, most: Option<u64>) -> Put {
+        let mut h = here_among(boxes);
+        let next = h.copy.tree().next();
+        let held = create_in(
+            next,
+            id(23),
+            VESSEL,
+            (maker(), Some(1)),
+            Vec3::ZERO,
+            crate_box(),
+        );
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(h.copy.header().hash().to_bytes())),
+            (2, Value::Array(vec![held])),
+        ])))
+        .unwrap();
+        h.copy
+            .apply(&Part::read(&part).unwrap())
+            .expect("in its hand");
+        // The world names a body's Soul by the body itself (`worldd::buildsafe`).
+        let mut bodies = vec![Who {
+            soul: maker(),
+            ..h.who()
+        }];
+        if let Some(back) = behind {
+            let mut other = h.who();
+            (other.soul, other.body) = (id(98), id(98));
+            other.pose.position.x -= back * 1_000;
+            bodies.push(other);
+        }
+        let ask = worldd::setdown::Ask {
+            id: id(99),
+            soul: ada(),
+            body: maker(),
+            thing: id(23),
+            word: replica::kinds::place::Word::Here,
+            anchor: None,
+            facing: replica::kinds::place::Facing::AsItWas,
+            planned: 0,
+            at: 1_000_000,
+            clock: 1_000_000,
+        };
+        let (none, classes) = (Closed::of(&[]), BTreeMap::new());
+        let (said, town) = ((&Json::Null, &none), Some(&mut h.town));
+        let (mut asked, before) = (0, sim::edit::safety::cuts());
+        let got = match most {
+            Some(most) => worldd::setdown::check_while(
+                &ask,
+                &h.copy,
+                said,
+                town,
+                &h.rules,
+                &mut h.mint,
+                &bodies,
+                &classes,
+                Vec::new(),
+                &mut || {
+                    asked += 1;
+                    asked <= most
+                },
+            ),
+            None => worldd::setdown::check(
+                &ask,
+                &h.copy,
+                said,
+                town,
+                &h.rules,
+                &mut h.mint,
+                &bodies,
+                &classes,
+                Vec::new(),
+            ),
+        };
+        Put {
+            got: got.map_err(replica::effects::Told::words_only),
+            judged: sim::edit::safety::cuts() - before,
+            asked,
+        }
+    }
+
+    const NO_WAY_OUT: &str = "it would leave you no way out";
+    const TO_ROOM: &str = "; next: walk to where there is room, and set it down there (`here`)";
+
+    /// Where it was put down, mm from the maker.
+    fn placed(got: Result<worldd::setdown::Checked, Refusal>) -> [i64; 2] {
+        let c = got.unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
+        [(c.at.x - spot().x) / 1_000, (c.at.z - spot().z) / 1_000]
+    }
+
+    /// #9535: in a dead end with another Soul behind it, each place before a Soul shuts it in, and each costs a cut of
+    /// the ground. It is told so once its time is up, not after all of them: those who ask next wait for it.
+    #[test]
+    fn i9535_a_set_down_in_a_dead_end_is_answered_in_time() {
+        let whole = puts_crate(&PASSAGE, Some(900), Some(u64::MAX));
+        let r = whole.got.err().expect("no place does");
+        println!("#9535 {} places: {}: {}", whole.judged, r.name, r.detail);
+        assert_eq!(r.name, "edit.would-cut-off");
+        let all = ", or has no room, at every place near";
+        assert_eq!(r.detail, format!("{NO_WAY_OUT}{all}{TO_ROOM}"));
+        assert!(whole.judged >= 20, "a long search: {}", whole.judged);
+
+        let short = puts_crate(&PASSAGE, Some(900), Some(4));
+        let r = short.got.err().expect("its time is up");
+        assert_eq!((short.judged, short.asked), (5, 5));
+        assert_eq!(r.name, "edit.would-cut-off");
+        assert_eq!(r.detail, format!("{NO_WAY_OUT}{TO_ROOM}"));
+    }
+
+    /// #9535: a served world looks on for half a second: not less, and on a machine that takes much longer for all the
+    /// places, not through all of them.
+    // How long an answer takes is what this times.
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    fn i9535_a_served_world_stops_looking_after_about_half_a_second() {
+        // The world is built each time: that is in each of the three.
+        let timed = |most: Option<u64>| {
+            let from = std::time::Instant::now();
+            (puts_crate(&PASSAGE, Some(900), most), from.elapsed())
+        };
+        let ((one, build), (whole, all)) = (timed(Some(0)), timed(Some(u64::MAX)));
+        let (put, took) = timed(None);
+        let judged = [one.judged, whole.judged, put.judged];
+        println!("#9535 places {judged:?} in {build:?}, {all:?}, {took:?}");
+        assert_eq!(judged[0], 1);
+        if judged[2] < judged[1] {
+            assert!(took >= Duration::from_millis(500), "too early: {took:?}");
+        } else {
+            assert!(
+                all < Duration::from_secs(3) + build * 2,
+                "no limit: {all:?}"
+            );
+        }
+        let r = put.got.err().expect("no place does");
+        assert_eq!(r.name, "edit.would-cut-off");
+        assert!(r.detail.starts_with(NO_WAY_OUT), "{}", r.detail);
+        assert!(r.detail.ends_with(TO_ROOM), "{}", r.detail);
+    }
+
+    /// #9535: an ordinary set-down is as it was: on open ground the first place does, before the body, and nothing asks
+    /// for the time. In the dead end with nobody behind, the search still goes on to the room behind the body.
+    #[test]
+    fn i9535_an_ordinary_set_down_takes_its_first_place_as_before() {
+        for most in [Some(0), None] {
+            let put = puts_crate(&[], None, most);
+            assert_eq!((put.judged, put.asked), (1, 0));
+            let [x, z] = placed(put.got);
+            assert!(x > 0 && x < 1_000 && z.abs() < x, "before it: {x}, {z}");
+        }
+        let put = puts_crate(&PASSAGE, None, Some(u64::MAX));
+        let [x, z] = placed(put.got);
+        println!("#9535 behind it at {x}, {z} after {}", put.judged);
+        assert!(x < 0 && z.abs() < 550, "behind it: {x}, {z}");
+        assert_eq!(put.judged, put.asked + 1);
+    }
+
+    /// #9535, a measure: what one place costs in Eden, in the dead end built on its open ground near its middle, 100 m
+    /// and 250 m east: every place judged, then as a served world stops. `EDEN_FACTS` names the exported facts.
+    // How long a place takes is what this prints.
+    #[allow(clippy::disallowed_methods)]
+    #[test]
+    #[ignore = "a measure: needs the generated Eden facts file (EDEN_FACTS); run with --release"]
+    fn i9535_what_one_place_costs_in_eden() {
+        use std::time::Instant;
+        let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").expect("EDEN_FACTS"));
+        let Import {
+            tree,
+            mut rules,
+            nodes,
+            ..
+        } = import_eden::load(&text.expect("the facts")).expect("Eden loads");
+        let g = nodes["ground"];
+        let node = tree.node(tree.handle(g).unwrap()).unwrap();
+        let kind = node.kind().as_str().to_owned();
+        let ground_kind = rules.kinds.get_mut(&kind).expect("its kind");
+        let more = ["body", "thing"].map(str::to_owned);
+        ground_kind.children.extend(more);
+        rules.kinds.extend(ours());
+        let header = import_eden::header(nodes["world"], &rules).expect("a header");
+        let next = tree.next();
+        let mut copy = Replica::restored(header.clone(), tree, next);
+        let town_of = |copy: &Replica| {
+            let doors = Doors::new(header.clone(), rules.clone(), copy.tree().next());
+            Town::new(copy.tree().frozen(), g, doors).expect("Eden's town")
+        };
+        let frame = Frame {
+            node: g,
+            slot: None,
+        };
+
+        // Level ground 8 m square with nothing on it, the nearest to each of the three.
+        let bare = town_of(&copy);
+        let high = |x: i64, z: i64| {
+            let at = Vec3::new(x, 0, z);
+            let b = bare.surfaces[&g].place(id(1), frame, at, Quat::IDENTITY);
+            b.ok().map(|b| b.pose.position.y)
+        };
+        let clear = |x: i64, z: i64| {
+            let y = high(x, z)?;
+            let level = |dx: i64, dz: i64| {
+                high(x + dx * 500_000, z + dz * 500_000).is_some_and(|h| (h - y).abs() < 20_000)
+            };
+            let all = (-8..=8).all(|dx| (-8..=8).all(|dz| level(dx, dz)));
+            all.then_some(Vec3::new(x, y, z))
+        };
+        let mut steps: Vec<(i64, i64)> = (-15..=15)
+            .flat_map(|x| (-15..=15).map(move |z| (x, z)))
+            .collect();
+        steps.sort_by_key(|(x, z)| x * x + z * z);
+        let near = |east: i64| {
+            let mut at = steps.iter().map(|(x, z)| (east + x * 3, z * 3));
+            at.find_map(|(x, z)| clear(x * 1_000_000, z * 1_000_000))
+        };
+        let spots: Vec<Vec3> = [0, 100, 250].into_iter().filter_map(near).collect();
+        assert!(!spots.is_empty(), "no level open ground");
+
+        // The passage at each, its maker with the crate in hand, and the other Soul behind it.
+        let (mut effects, mut bodies) = (Vec::new(), Vec::new());
+        for (k, at) in spots.iter().enumerate() {
+            let (n, body) = (next + 3 * k as u64, 100 + 10 * k as u64);
+            let rows = PASSAGE.map(|r| Value::Array(r.map(mm).to_vec())).to_vec();
+            let walls = BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(rows))]);
+            let hand = (id(body), Some(1));
+            effects.push(create(n, id(body), BODY, g, *at));
+            effects.push(create_with(n + 1, id(body + 1), RACK, g, *at, walls));
+            let held = id(body + 2);
+            effects.push(create_in(
+                n + 2,
+                held,
+                VESSEL,
+                hand,
+                Vec3::ZERO,
+                crate_box(),
+            ));
+            for (who, back) in [(id(body), 0), (id(body + 3), 900_000)] {
+                bodies.push(Who {
+                    soul: who,
+                    body: who,
+                    pose: Pose {
+                        frame,
+                        position: Vec3::new(at.x - back, at.y, at.z),
+                        orientation: Quat::IDENTITY,
+                        support: Support::Surface {
+                            surface: g,
+                            height: 0,
+                        },
+                    },
+                    has: sim::routes::HANDS,
+                    crossing: None,
+                    rise: None,
+                    held_at: None,
+                });
+            }
+        }
+        let part = encode(&Value::Map(BTreeMap::from([
+            (1, Value::Bytes(copy.header().hash().to_bytes())),
+            (2, Value::Array(effects)),
+        ])))
+        .unwrap();
+        copy.apply(&Part::read(&part).unwrap()).expect("they stand");
+        let mut town = town_of(&copy);
+
+        let (none, classes) = (Closed::of(&[]), BTreeMap::new());
+        for (k, at) in spots.iter().enumerate() {
+            let ask = worldd::setdown::Ask {
+                id: id(99),
+                soul: ada(),
+                body: id(100 + 10 * k as u64),
+                thing: id(102 + 10 * k as u64),
+                word: replica::kinds::place::Word::Here,
+                anchor: None,
+                facing: replica::kinds::place::Facing::AsItWas,
+                planned: 0,
+                at: 1_000_000,
+                clock: 1_000_000,
+            };
+            for served in [false, true] {
+                let mut mint = Minter::new(Scope([0x6b; 16]));
+                let said = (&Json::Null, &none);
+                let before = sim::edit::safety::cuts();
+                let mut asked = vec![Instant::now()];
+                let got = if served {
+                    worldd::setdown::check(
+                        &ask,
+                        &copy,
+                        said,
+                        Some(&mut town),
+                        &rules,
+                        &mut mint,
+                        &bodies,
+                        &classes,
+                        Vec::new(),
+                    )
+                } else {
+                    worldd::setdown::check_while(
+                        &ask,
+                        &copy,
+                        said,
+                        Some(&mut town),
+                        &rules,
+                        &mut mint,
+                        &bodies,
+                        &classes,
+                        Vec::new(),
+                        &mut || {
+                            asked.push(Instant::now());
+                            true
+                        },
+                    )
+                };
+                let all = asked[0].elapsed();
+                let judged = sim::edit::safety::cuts() - before;
+                let mut each: Vec<Duration> = asked.windows(2).map(|w| w[1] - w[0]).collect();
+                let first = each.first().copied();
+                each.sort_unstable();
+                let (middle, longest) = (each.get(each.len() / 2), each.last());
+                let said = match got {
+                    Ok(c) => format!("put at {:?}", c.at),
+                    Err(t) => {
+                        let r = t.words_only();
+                        format!("{}: {}", r.name, r.detail)
+                    }
+                };
+                println!(
+                    "#9535 Eden ({}, {}) m, served {served}: {judged} places in {all:?}; one: first {first:?}, \
+                     middle {middle:?}, longest {longest:?}; {said}",
+                    at.x / 1_000_000,
+                    at.z / 1_000_000,
+                );
+            }
+        }
     }
 }
 
