@@ -5,6 +5,11 @@
 //
 //   const v = await streamViewer({ world, pkg });   // world: arena/new-engine/world.mjs startWorld's answer
 //   v.bodies(), v.said(), v.node(clientId), v.links(clientId), v.errors; v.close()
+//
+// While nothing in the world changes the stream sends nothing, so `v.played` (the world's time played, µs) stands still:
+// a sample may be old news or simply a still world, and the viewer cannot tell which. To measure where a body stood at a
+// moment, keep one other Soul walking through the whole run, and take the first sample whose `played` is at or after
+// that moment (and one a second later), never the newest one there is.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
