@@ -406,7 +406,7 @@ jobs:
             types-web)
               pnpm --filter @souls/web build
               # V3-bundle's comparison, on the build above, so growth is seen on the PR that causes it (#1117)
-              node tools/test-harness/bundle-budget/budget.mjs --json | grep -A4 -E 'creator-build|total'
+              node tools/test-harness/bundle-budget/budget.mjs --json | grep -A4 -E 'history|WorldEntityLayer|creator-socket|creator-build|total'
               node tools/test-harness/bundle-budget/budget.mjs --check || true
               exit 0
               # The Mars viewer's static site holds the people's character set (/modular); without it no world
