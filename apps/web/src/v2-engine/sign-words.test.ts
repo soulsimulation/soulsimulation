@@ -150,6 +150,39 @@ test('#9330: a picture address an act can write is loaded only from this site; a
   for (const url of ['/\t/elsewhere.example/x.png', '/\n/elsewhere.example/x.png', '/\\elsewhere.example/x.png']) assert.equal(signMediaPath(signState(def, kind, { 1: url })!.media), null, JSON.stringify(url));
   assert.equal(signState(def, kind, { 1: '/media/x.png' })!.media, '/media/x.png');
   assert.equal(signState(def, { textFields: { picture: 1 } }, { 1: 'https://elsewhere.example/x.png' })!.media, 'https://elsewhere.example/x.png');
+  const eleven = Array.from({ length: 11 }, (_, i) => `${'  '.repeat(i)}🟦`).join('\n');
+  assert.deepEqual(signState(def, kind, { 1: eleven, 2: 'T' }), { media: '', text: eleven, blank: false, title: 'T' }, 'every row and every space of it');
+  assert.equal(signState(def, kind, {})!.blank, true, 'nothing painted yet: an empty canvas, not a stand-in');
+  assert.equal(signState(def, { textFields: { picture: 1 } }, {})!.blank, undefined, 'one no act can paint keeps the picture it came with');
+});
+
+/** The page with one thing of the world's scene of `kind` that borrows `entry` (field 27) and is drawn by `def`. */
+function borrower(kind: string, borrows: string, def: typeof LIB[number]) {
+  const k = new CreatorKinds(), id = 't.borrower', eid = 'e_0badcafe';
+  k.addFollows(Object.fromEntries(ENTRIES));
+  const defs = new Map<string, unknown>(LIB.map((d) => [d.ref, d])), entities = new Map<string, Json>([[eid, { id: eid, def: def.ref, p: [3, 0, 4], yaw: 1 }]]);
+  let seq = 1;
+  return (texts: Record<number, string | null>) => {
+    k.apply([{ id: 'root', kind: 'souls:world', parent: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], slot: null },
+      { id, kind: `${kind}@1220aa`, parent: 'root', pos: [3000, 0, 4000], rot: [Q, 0, 0, 0], slot: null, origin: eid, gone: false, fields: { 27: borrows }, texts }] as unknown as Parameters<typeof k.apply>[0], []);
+    for (const x of (k.next({ seq: 1, model: { entities, defs, resolvedDef: (r: string) => defs.get(r) } } as never, seq++)?.diff as { upserts: Json[] } | undefined)?.upserts ?? []) entities.set(x.id as string, x);
+    return entities.get(eid)!.state as Json | undefined;
+  };
+}
+test('a thing that borrows another kind\'s entry shows the words an act writes there; its own words always win', () => {
+  const easel = LIB.find((d) => d.ref === 'core-easel@2') ?? LIB.find((d) => d.name === 'core-easel')!, f = entry('mural_panel').state!;
+  assert.equal(ENTRIES.has('eden:easel'), false, 'it has no entry of its own');
+  const says = borrower('eden:easel', 'eden:mural_panel', easel), work = '🟦　🟦\n　🟥';
+  assert.deepEqual(says({}), { media: '', text: '', blank: true, title: '' }, 'empty until somebody paints on it');
+  assert.deepEqual(says({ [f.picture.n]: work, [f.title.n]: 'Signal' }), { media: '', text: work, blank: false, title: 'Signal' });
+  assert.deepEqual(says({ [f.picture.n]: null, [f.title.n]: null }), { media: '', text: work, blank: false, title: 'Signal' }, 'words not here yet leave what is drawn');
+  assert.equal(says({ [f.picture.n]: '🟩\n🟩' })!.text, '🟩\n🟩', 'painted over');
+  // one with words of its own that borrows as well: its own field is read, by its own number
+  const board = borrower('eden:chalkboard', 'eden:mural_panel', newest('eden:chalkboard')), words = entry('chalkboard').state!.words.n;
+  assert.equal(board({ [words]: 'Bread' })!.text, 'Bread');
+  // and one that borrows an entry no act writes in keeps the pictures it came with
+  const wall = borrower('eden:gallery_wall', 'eden:screen', easel);
+  assert.equal(wall({}), undefined);
 });
 
 /** Kinds whose entry has words for everyone and no face, with no library sign either: nothing on the page can show them
