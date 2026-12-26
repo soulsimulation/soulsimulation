@@ -12,6 +12,7 @@ import { defSchema } from '../../schemas.ts';
 import { handlingProblem } from '../../handling.ts';
 import { connectorProblem } from '../../joints.ts';
 import { lintDef, triBudget, categoryOf } from '../../vocab/index.ts';
+import { asEntry } from './as-entry.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAMILIES = ['creatures', 'furniture', 'props', 'plants', 'transport', 'civic', 'play', 'kitchen', 'work', 'signage', 'vocab', 'vocab-2', 'vocab-w1', 'vocab-w2', 'vocab-w3'];
@@ -36,7 +37,7 @@ const rows = [];
 for (const fam of FAMILIES) {
   const file = resolve(here, `${fam}.mjs`);
   if (!existsSync(file)) continue;
-  const defs = (await import(file)).default;
+  const defs = (await import(file)).default.map(asEntry);
   for (const d of defs) {
     const p = defSchema.safeParse(d); if (!p.success) throw new Error(`${d.name}: ${p.error.message}`);
     const h = handlingProblem(p.data); if (h) throw new Error(`${d.name}: ${h.code} ${h.message}`);
