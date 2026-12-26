@@ -1,12 +1,13 @@
 // Each world's look values, by world id. One person owns the numbers; a lane adds its own block's lines and no others.
 // `on: true` turns the look on for everyone: the project owner's call.
+import { dome, domeOnPhones } from './worlds/verdelis-eden-dome.ts';
 import type { WorldLookEntry } from './record.ts';
 import { tiered } from './tiered.ts';
 
 export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
   'verdelis-eden-1': {
     on: true,
-    phone: [],
+    phone: ['detail', 'subjects', 'glass'],
 
     // what the look applies to: one line per subject (groups/subjects.ts)
     subjects: {
@@ -108,7 +109,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     sky: { kind: 'mars-held' },
 
     // levels of detail, #9606
-    detail: {},
+    detail: { edgePx: 80, many: tiered([dome], [domeOnPhones]) },
 
     // scanned surfaces, #9609 and #9610
     surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },

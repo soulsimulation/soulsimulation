@@ -9,7 +9,7 @@ import { setHeldKindResolver } from '../../v2-engine/held-kind.ts';
 import { setTextureRenderer } from '../../gen-mesh/texture-budget.ts';
 import { StaticBatchOwner } from '../StaticBatchOwner.ts';
 import { LookSwitch } from './first-load.ts';
-import { addOwn, holdOwn, letOwn, LOOK_MANY, manyIn, ownModels, waitingThings, type OwnModel } from './first-names.ts';
+import { addOwn, holdOwn, letOwn, LOOK_MANY, manyIn, OWN_FIRST, ownModels, waitingThings, type OwnModel } from './first-names.ts';
 import { detailLevels, Feeder, measureShape } from './detail-levels.ts';
 import { manyFiles, printOf, type ManyFiles } from './many-files.ts';
 import type { LookFrameContext } from './registry.ts';
@@ -100,6 +100,13 @@ void test('a phone draws the own models until the files are there, and never nei
   said.set('e_tower', { solids: NEW }); manyIn('w', false); const v = view(t, undefined, 'phone'); await v.frames(); assert.deepEqual(v.own.sort(), ['tower', 'tower-panes']); assert.equal(v.drawn.at(-1), 'own tower + own tower-panes');
   await v.all(); await v.frames(); assert.equal(v.drawn.at(-1), 'files'); assert.ok(v.drawn.slice(2).every((d) => d === 'files' || d === 'own tower + own tower-panes'), v.drawn.join(' '));
   ownModels.clear(); v.own.length = 0; v.put('tower'); assert.deepEqual(v.own, ['tower'], 'nor does one that is built later wait');
+});
+
+void test('where the world is known to show the own models still, they are asked for at once, and the files take over when it changes', async (t) => {
+  (OWN_FIRST as Set<string>).add('w'); t.after(() => (OWN_FIRST as Set<string>).delete('w')); manyIn('w', true); assert.deepEqual(waitingThings(), []);
+  const v = view(t); await tick(); assert.deepEqual(v.own, ['tower', 'tower-panes'], 'before the world has said anything'); await v.frames(); assert.deepEqual(v.asked, []);
+  said.set('e_tower', { solids: OLD }); await v.frames(); assert.deepEqual(v.asked, [], 'no file is asked for');
+  v.drawn.length = 0; said.set('e_tower', { solids: NEW }); await v.frames(); await v.all(); await v.frames(); assert.deepEqual(both(...v.drawn), ['own tower + own tower-panes', 'files']);
 });
 
 void test('a stored model of a named thing waits, any other is built as before', async () => {

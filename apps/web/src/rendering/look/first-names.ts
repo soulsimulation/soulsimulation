@@ -9,7 +9,7 @@ import type { LookTier } from './tiered.ts';
  *  the two together. `on`: for everyone who opens it without `?look=`. `phone`: phones take a part of it, the groups in the
  *  entry's own list; false: they fetch nothing of the look. */
 export const LOOK_WORLDS: ReadonlyMap<string, { readonly on: boolean; readonly phone: boolean }> = new Map([
-  ['verdelis-eden-1', { on: true, phone: false }],
+  ['verdelis-eden-1', { on: true, phone: true }],
   ['eden-2026-1', { on: true, phone: false }],
   ['mars-2027-1', { on: true, phone: false }],
 ]);
@@ -32,7 +32,11 @@ export function lookHere(world: string, tier: LookTier, search: string, site = s
 
 /** By world, the things that may be drawn from many files (`detail.many` in worlds.ts). Named here too, because the page must
  *  know before it asks for their own. look.test.ts holds the two together. */
-export const LOOK_MANY: ReadonlyMap<string, readonly string[]> = new Map();
+export const LOOK_MANY: ReadonlyMap<string, readonly string[]> = new Map([['verdelis-eden-1', ['eden-dome','eden-dome-glass']]]);
+/** Worlds of LOOK_MANY that, as far as this release knows, still show these things by their own models. There the own files are
+ *  asked for at once, as without a look, and the many files take over once the world is ready for them. A world leaves this
+ *  list with the first release after that. */
+export const OWN_FIRST: ReadonlySet<string> = new Set(['verdelis-eden-1']);
 /** Such a thing as it was built (gen-mesh/mesh.mesh.ts): its own model comes into `own` when `load` is called. */
 export type OwnModel = { name: string; entity: string; file: string; holder: THREE.Object3D; own: THREE.Object3D; load(): Promise<unknown>;
   asked?: Promise<unknown>; loaded?: boolean; timer?: ReturnType<typeof setTimeout> };
@@ -44,8 +48,8 @@ const HOLD_MS = 10_000;
  *  code is there (early-render.ts), and would show the world without the thing. */
 export const ownMayWait = (tier: 'phone' | 'full', search: string): boolean => tier !== 'phone' && !new URLSearchParams(search).has('shot');
 /** This page's world. `hold`: own files wait. A layer may be built before its view is there (early-layer.ts): the page's own word then. */
-const many = { names: null as readonly string[] | null, hold: false };
-export function manyIn(world: string, wanted: boolean) { many.names = LOOK_MANY.get(world) ?? []; many.hold = wanted && !!many.names.length; if (!many.hold) for (const o of ownModels.values()) letOwn(o); }
+const many = { names: null as readonly string[] | null, hold: false, ownFirst: false };
+export function manyIn(world: string, wanted: boolean) { many.names = LOOK_MANY.get(world) ?? []; many.ownFirst = OWN_FIRST.has(world); many.hold = wanted && !!many.names.length && !many.ownFirst; if (!many.hold) for (const o of ownModels.values()) letOwn(o); }
 function manyNames(): readonly string[] {
   if (!many.names && LOOK_MANY.size && pageWorldId) { const { search } = location, tier = lookHere(pageWorldId, browserQuality().tier, search); manyIn(pageWorldId, !!tier && ownMayWait(tier, search)); }
   return many.names ?? [];
@@ -54,7 +58,7 @@ export const mayBeMany = (name: string) => manyNames().includes(name);
 /** The things whose own files are not to be asked for ahead of the look's word. */
 export const waitingThings = () => manyNames().filter(() => many.hold);
 /** `things`: those the look can draw from other files here. The rest are let. */
-export function holdOwn(hold: boolean, things = many.names ?? []) { many.hold = hold; many.names = things; for (const o of ownModels.values()) if (!things.includes(o.name)) void letOwn(o); }
+export function holdOwn(hold: boolean, things = many.names ?? []) { many.hold = hold && !many.ownFirst; many.names = things; for (const o of ownModels.values()) if (!things.includes(o.name)) void letOwn(o); }
 /** Loads a thing's own model, once. */
 export const askOwn = (o: OwnModel) => o.asked ??= o.load().then(() => { o.loaded = true; });
 /** Draws the thing by its own model, as soon as that is there. */
