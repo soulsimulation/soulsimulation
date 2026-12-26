@@ -119,7 +119,7 @@ export function pointAimOf(value: unknown): PointAim | undefined {
     ...(typeof p.contact === 'string' ? {contact:p.contact} : {}), ...(typeof p.run === 'string' ? {run:p.run} : {}) };
 }
 type Snap = { p: [number, number, number]; yaw: number; walkW: number; walkT: number; idleT: number; sitW: number; warmW: number; expressionT: number; pose: Posture; hands: Hands; pr: ProneState | null };
-const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','jumping-jacks','stretch','yoga']);
+const POSTURE_ORIGINS = new Set(['idle','pushups','situps','stargaze','lie','sleep','jumping-jacks','stretch','yoga']);
 export type ClipOrigin = {
   age: number; sample: SampledHuman;
   /** Earlier contributing boundaries, newest first; no recursive sampled-human tree. */

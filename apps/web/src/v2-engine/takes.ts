@@ -72,6 +72,8 @@ export type Body = {
   look?: Record<string, unknown>;
   /** #9194: its size class, as its body's catalogue row gives it; absent: standard. */
   size?: string;
+  /** #11075: when it slept on open ground, and how it lay (asleep-ground.ts), in time order. */
+  lays?: readonly Lay[];
 };
 
 /** K4 (0.135): a thing the take carries beside the bodies, so the camera can follow it and the page can frame a ride with
@@ -250,6 +252,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
   return [a.p[0] + (b.p[0] - a.p[0]) * f, a.p[1] + (b.p[1] - a.p[1]) * f, a.p[2] + (b.p[2] - a.p[2]) * f];
 }
 
+import { layTurn, liesAt, type Lay } from './asleep-ground.ts';
 import { carryHeadings } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
@@ -290,7 +293,7 @@ export function activityAt(b: Body, t: number): string {
   const line = onLineAt(b.holdClimbs, t);
   if (line) return line.up ? 'climb-up' : 'climb-down';
   if (motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).speed >= WALKING) return 'walk';
-  const posture = postureOf(seatNow(b, t)), gesture = gestureNow(b.gestures, t)?.activity;
+  const posture = postureOf(seatNow(b, t)) ?? (liesAt(b.lays, t) ? 'sleep' : null), gesture = gestureNow(b.gestures, t)?.activity;
   return posture === 'sit' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture ?? 'idle';
 }
 
@@ -717,7 +720,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
       // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
       const climbed = turned.length && !seatHere ? climbHeading(turned, b.samples, t, b.heading, drawn) : null;
-      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
+      track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round(((climbed ?? drawn) + layTurn(b.lays, t)) * ANG_Q)]); // #11075: a sleeper lies at an angle of its own
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); if (b.size) changes.push([0, b.entity, 'bodySize', b.size]); }
       // #5064: a juggle is one record on the body from its start until its hands are down (juggle.ts draws the balls
       // and the hands from it and the clock); while its balls are in the air the set is not also drawn in the hand.
@@ -743,7 +746,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const nextHeldSet = heldEntriesAt(b.heldEntries, t);
       if (k < ticks && nextHeldSet !== heldSet) { changes.push([k, b.entity, 'heldEntries', nextHeldSet]); heldSet = nextHeldSet; }
       // A gesture plays where the body stands; seated or lying it keeps its posture (the old poses are standing ones).
-      const posture = postureOf(seat);
+      const posture = postureOf(seat) ?? (!walking && !seatHere && liesAt(b.lays, t) ? 'sleep' : null);
       const nextBase = posture === 'sit' ? 'sit' : null;
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
       // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a

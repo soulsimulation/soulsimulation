@@ -22,6 +22,7 @@ import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
+import { aroundOf, bodyShape, sleepsOf, turnFor, type Lay, type NearNode } from './asleep-ground.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -1035,8 +1036,33 @@ export class V2Bridge {
       out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
+    this.layDown(out);
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
     return out;
+  }
+
+  /** #11075: how each sleeper lies, chosen once a sleep, from what is around it then; who fell asleep first lies first. */
+  private readonly lays = new Map<string, Lay>();
+  private layDown(bodies: (Body & { node: string })[]): void {
+    if ((globalThis as { __l17stand?: boolean }).__l17stand) return; // trial only: as today, beside the change
+    const asleep = bodies.flatMap((b) => sleepsOf(this.wound.get(b.node)).map((s) => ({ b, s, key: `${b.node} ${s.from}` }))).sort((a, c) => a.s.from - c.s.from || (a.b.node < c.b.node ? -1 : 1));
+    const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => b.samples.filter((x) => x.at <= t).at(-1) ?? b.samples[0];
+    for (const k of this.lays.keys()) if (!keep.has(k)) this.lays.delete(k);
+    for (const { b, s, key } of asleep) {
+      let lay = this.lays.get(key); const x = stands(b, s.from);
+      if (!lay) {
+        if (!x) continue;
+        lay = { ...s, turn: null };
+        if (!x.seat && !x.atSlot && !b.empty) {
+          const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], heading = motionAt(b.samples, s.from, b.heading, b.turns, null, b.seatMoves).heading, inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
+          const around = aroundOf([p[0], x.p[1] / 1000, p[1]], this.nodes.values(), (id) => this.nodes.get(id ?? ''), (id) => this.world(id), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]), inHand);
+          for (const o of bodies) { const at = o.node === b.node ? undefined : stands(o, s.from); if (!at) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && l.key !== key ? this.lays.get(l.key) : undefined;
+            around.solid.push(had?.turn != null ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], motionAt(o.samples, l!.s.from, o.heading, o.turns, null, o.seatMoves).heading + had.turn) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .35 }); }
+          lay.turn = turnFor(b.node, p, heading, around);
+        }
+      }
+      lay = { ...lay, to: s.to }; this.lays.set(key, lay); b.lays = [...b.lays ?? [], lay];
+    }
   }
 
   /** #9657: the page calls this every 200 ms: while the world stands by its own word, its next chunk is made before the
