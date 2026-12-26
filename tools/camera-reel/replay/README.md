@@ -203,6 +203,8 @@ One director is better than another only if:
    of the rule has been judged and the camera measured. A question with nothing to judge is "not judged": such a recording can speak against a director, and cannot make it better.
 
 Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known.
+Openings (`mineTie`, `mineWorse`) are weighed otherwise: moment by moment, both directors at the same moments with the same Soul. Each moment counts once, however
+many different lists it gave; the noise is how the difference changes from moment to moment. Fewer than six common moments judge nothing.
 
 `contest.mjs --verdict` reads several contests and says which of these hold, and in words which of them bar a director. "Not better" is not "worse".
 

@@ -80,14 +80,21 @@ const middleOf = (v, none = 0) => v.length ? v.reduce((a, b) => a + b, 0) / v.le
 /** How many lists film other first Souls, or the same in another order. */
 export const different = (lists) => new Set(lists.map((l) => firstOnes(l))).size;
 const signed = (d) => `${d.by >= 0 ? '+' : ''}${(d.by * 100).toFixed(1)}${Number.isFinite(d.give) ? ` ± ${(d.give * 100).toFixed(1)}${d.clear ? '' : ' (within the noise)'}` : ' (one list: no noise known)'}`;
-/** At how many different moments an opening on or off one's own scene was judged (its list says when it opened), and the fewest that judge anything. */
-const MOMENTS = 6, momentsOf = (m) => new Set((m?.took ?? []).flatMap((x, i) => x === null ? [] : [String(m.list[i]).split(' ')[0]])).size;
+/** The fewest different moments at which openings on or off one's own scene judge anything. */
+const MOMENTS = 6;
+/** Of openings (`list`: when, with whose Soul, which list): the share that took it, by moment and Soul. */
+const openings = (m) => { const by = new Map(); (m?.took ?? []).forEach((x, i) => { if (x === null || x === undefined) return; const [at, whose] = String(m.list[i]).split(' '), k = `${at} ${whose}`; by.set(k, [...by.get(k) ?? [], x]); }); return new Map([...by].map(([k, v]) => [k, middleOf(v)])); };
+/** How a's openings lie to b's: moment by moment, only where both were judged with the same Soul, each moment one value however many different lists it gave. */
+export function openingsAgainst(a, b) {
+  const x = openings(a), y = openings(b), at = new Map(); for (const [k, v] of x) if (y.has(k)) { const t = k.split(' ')[0]; at.set(t, [...at.get(t) ?? [], v - y.get(k)]); }
+  const d = [...at.values()].map((v) => middleOf(v)); if (d.length < MOMENTS) return null;
+  const { by, give, clear } = against(d, d.map(() => 0)); return { by, give, wins: middleOf(d.map((v) => v > 0 ? 1 : v === 0 ? .5 : 0)), clear };
+}
 /** The rule for a winner on one recording: a against b by the owner's questions. */
 export function duel(a, b) {
   const by = Object.fromEntries(WINNER.map((q) => {
-    const of = (t) => q.startsWith('mine') ? viewings(t.mine?.[q]?.took, t.mine?.[q]?.list) : viewings(t[q], t.list), x = of(a), y = of(b);
-    if (!x.length || !y.length || (q.startsWith('mine') && Math.min(momentsOf(a.mine?.[q]), momentsOf(b.mine?.[q])) < MOMENTS)) return [q, null];
-    const d = against(x, y); return [q, q === 'mineWorse' ? { ...d, by: -d.by, wins: 1 - d.wins } : d]; // (of `mineWorse` less is better)
+    if (q.startsWith('mine')) { const d = openingsAgainst(a.mine?.[q], b.mine?.[q]); return [q, d && q === 'mineWorse' ? { ...d, by: 0 - d.by, wins: 1 - d.wins } : d]; } // (of `mineWorse` less is better)
+    const x = viewings(a[q], a.list), y = viewings(b[q], b.list); return [q, x.length && y.length ? against(x, y) : null];
   }));
   return { by, ahead: !!by.best && by.best.by >= AHEAD - 1e-9, // (behind: clearly; or by AHEAD where one of the two has one list only and no noise is known)
     behind: WINNER.filter((q) => q !== 'best' && by[q] && by[q].by < 0 && (by[q].clear || (!Number.isFinite(by[q].give) && by[q].by <= 1e-9 - AHEAD))), camera: a.camera?.length && b.camera?.length ? [a, b].map((x) => middleOf(x.camera.map((s) => 60 / s))) : null, camps: middleOf(viewings(a.camped, a.list)) > middleOf(viewings(b.camped, b.list)) + 1e-9, quick: middleOf(viewings(a.view, a.list), Infinity) < VIEW_S };
