@@ -6,8 +6,8 @@
   "loose": { "ever": true },
   "geometry": {"bounds_mm": [10300, 8200, 1600], "solids_mm": [[-5000, 0, 120, 120, 0, 0, 8200], [5000, 0, 120, 120, 0, 0, 8200]]},
   "looks": { "model": "look:power_line", "shape": { "round": 0, "shapes": [
-    {"kind": "cyl", "at": [-5000, 0, 0], "r": 120, "h": 8200, "segments": 8, "tint": "pole"},
-    {"kind": "cyl", "at": [5000, 0, 0], "r": 120, "h": 8200, "segments": 8, "tint": "pole"},
+    {"kind": "cyl", "at": [-5000, 4100, 0], "r": 120, "h": 8200, "segments": 8, "tint": "pole"},
+    {"kind": "cyl", "at": [5000, 4100, 0], "r": 120, "h": 8200, "segments": 8, "tint": "pole"},
     {"kind": "box", "at": [-5000, 7800, 0], "size": [120, 120, 1600], "tint": "pole"},
     {"kind": "box", "at": [5000, 7800, 0], "size": [120, 120, 1600], "tint": "pole"},
     {"kind": "box", "at": [0, 7900, -700], "size": [10000, 20, 20], "tint": "wire"},
