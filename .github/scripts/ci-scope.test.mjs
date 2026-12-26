@@ -47,7 +47,7 @@ test('launcher and client-cli changes run their own unit tests', () => {
   assert.ok(!launcher.some(n => n.startsWith('web-')) && !launcher.includes('client-cli'));
   assert.deepEqual(names(['tools/client-eval/eval.mjs']), ['client-cli']);
   // #11205: search-facts.test.mjs pins a hash of Eden's exported facts: whatever they are made from runs it
-  for (const f of ['content/kinds/vehicles/rowing_boat.json', 'packages/world-compiler/src/core-kit/play.json', 'packages/ground/src/forms.ts', 'packages/generators/src/road.ts']) assert.ok(names([f]).includes('client-cli'), f);
+  for (const f of ['content/kinds/vehicles/rowing_boat.json', 'packages/world-compiler/src/core-kit/play.json', 'packages/ground/src/forms.ts', 'packages/generators/src/road.ts', 'v2/tools/import-eden/export/export.ts']) assert.ok(names([f]).includes('client-cli'), f);
   for (const f of ['apps/web/src/main.ts', 'docs/testing.md', 'packages/kernel/src/x.ts', 'packages/form-rules/cases/kettle.json']) assert.ok(!names([f]).includes('client-cli'), f);
 });
 

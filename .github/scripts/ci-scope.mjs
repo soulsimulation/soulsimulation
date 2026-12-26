@@ -141,8 +141,8 @@ export const JOBS = [
   { name: 'launcher-fast', kind: 'launcher-fast', light: true, within: 'launcher', assets: true, steps: [], paths: /^tools\/world-launcher\// },
   // #6362: the release and operations tools' own tests, when they or the release workflows change, and in the full runs.
   { name: 'ops-tools', kind: 'ops-tools', light: true, assets: false, steps: [], paths: OPS_PATHS },
-  // paths: search-facts.test.mjs pins a hash of Eden's exported facts, which are made from the kinds and these packages (#11205).
-  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: /^(?:content\/kinds|packages\/(?:world-compiler|ground|generators)\/src)\// },
+  // paths: search-facts.test.mjs pins a hash of Eden's exported facts, which the exporter makes from the kinds and these packages (#11205).
+  { name: 'client-cli', kind: 'client-cli', light: true, assets: true, steps: ['V3-client-cli'], paths: /^(?:content\/kinds|packages\/(?:world-compiler|ground|generators)\/src|v2\/tools\/import-eden\/export)\// },
   // V3-mars-engine (`pnpm test:mars`): the page imports the renderer's engine modules under mars/viewer/engine. Picked by
   // apps/web (the scope map) and mars/ (unmapped: every job), and in the full runs. Never heavy: as the native leg it
   // replaces (#1162), its camera budgets are wall time, which a shared host under load misses.
