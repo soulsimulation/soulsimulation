@@ -1,0 +1,93 @@
+{
+ "template": "worlds/templates/mars-bombay-beach.json",
+ "minutes": 30,
+ "walkS": 5,
+ "souls": [
+  {
+   "name": "Anna",
+   "to": "14,-110"
+  },
+  {
+   "name": "Ben",
+   "to": "-22,-180"
+  },
+  {
+   "name": "Cleo",
+   "to": "-237,-185"
+  },
+  {
+   "name": "Dov",
+   "to": "-100,10"
+  },
+  {
+   "name": "Eli"
+  },
+  {
+   "name": "Fay"
+  },
+  {
+   "name": "Gus"
+  },
+  {
+   "name": "Hana"
+  },
+  {
+   "name": "Ivo"
+  },
+  {
+   "name": "Juno"
+  },
+  {
+   "name": "Kit"
+  },
+  {
+   "name": "Lou"
+  }
+ ],
+ "runs": [
+  {
+   "name": "phone-1",
+   "phone": true,
+   "cpu": 3,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 75,
+   "profile": false,
+   "shots": []
+  },
+  {
+   "name": "phone-link-1",
+   "phone": true,
+   "cpu": 3,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 45,
+   "profile": false,
+   "shots": [],
+   "query": "follow=1",
+   "soul": "Cleo"
+  },
+  {
+   "name": "phone-2",
+   "phone": true,
+   "cpu": 3,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 75,
+   "profile": false,
+   "shots": []
+  },
+  {
+   "name": "phone-link-2",
+   "phone": true,
+   "cpu": 3,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 45,
+   "profile": false,
+   "shots": [],
+   "query": "follow=1",
+   "soul": "Cleo"
+  }
+ ]
+}
