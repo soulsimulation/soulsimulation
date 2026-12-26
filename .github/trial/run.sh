@@ -1,0 +1,34 @@
+#!/bin/bash
+# TRIAL, never merged.
+set -uo pipefail
+cd v2
+export RUSTFLAGS="${RUSTFLAGS:-}"
+a=0
+t() { echo "::group::$*"; "$@" 2>&1 | tee -a /tmp/said.txt; [ ${PIPESTATUS[0]} = 0 ] || { a=1; echo "RED $*"; }; echo "::endgroup::"; }
+case "$PART" in
+  quick) t cargo fmt --all; git diff | head -3000 | sed 's/^/FMT /'; git diff --quiet || { a=1; echo 'RED format'; }; t cargo clippy -p worldd -p sim --all-targets -- -D warnings ;;
+  acts) t env WORLDD_TEST_MAP=1 cargo test -p worldd --test acts same_moment -- --nocapture ;;
+  counts) t env WORLDD_TEST_MAP=1 cargo test -p worldd --test acts counts -- --nocapture ;;
+  own) t cargo test -p worldd --lib buildsafe ;;
+  near) t cargo test -p sim --lib search_for_ground -- --nocapture; t cargo test -p sim --test mars_kitchen --test shores ;;
+  lines) t cargo test -p worldd --lib lines:: -- --nocapture; t cargo test -p worldd --lib away::; t cargo test -p worldd --test edit_served i10926 -- --nocapture; t cargo test -p worldd --test edit_served line ;;
+  lib) t cargo test -p worldd --lib; t cargo test -p worldd --bin worldd entries_upgrade; t cargo test -p replica --lib ;;
+  said) t cargo test -p sim --lib said:: -- --nocapture; t cargo test -p sim --test said -- --nocapture; t cargo test -p worldd --lib clock_end; t cargo test -p worldd --bin worldd stopped; t cargo test -p worldd --test stopped --test watchdog --test audit_print ;;
+  sim) t cargo test -p sim --lib; t cargo test -p replica --lib schedule ;;
+  served) t cargo test -p worldd --test edit_served -- ${FILTER:-i10418} --nocapture ;;
+  bytes) M=aa2d04f5c5ef8550a109a47fec0536a33a1b4c29; git fetch -q --depth 1 origin $M; F=crates/worldd/tests/edit_served/lines.rs; git show $M:content/kinds/vehicles/open_bus.json > ../content/kinds/vehicles/open_bus.json
+    cp $F /tmp/lines.new; cat ../.github/trial/bytes.txt >> $F; for k in 1 2; do t cargo test -p worldd --test edit_served trial_bytes -- --nocapture; grep -a "^BYTES" /tmp/said.txt > /tmp/new$k; : > /tmp/said.txt; done
+    git rm -rq --cached crates; rm -rf crates; git checkout -q $M -- crates; cat ../.github/trial/bytes.txt >> $F; for k in 1 2; do t cargo test -p worldd --test edit_served trial_bytes -- --nocapture; grep -a "^BYTES" /tmp/said.txt > /tmp/old$k; : > /tmp/said.txt; done
+    wc -l /tmp/new1 /tmp/new2 /tmp/old1 /tmp/old2; sha256sum /tmp/new1 /tmp/new2 /tmp/old1 /tmp/old2; for w in alone ridden; do for f in new1 new2 old1 old2; do echo "$w $f $(grep -a "BYTES $w" /tmp/$f | sha256sum)"; done; done; tail -2 /tmp/old1 | cut -c1-300
+    [ -s /tmp/old1 ] && cmp <(grep -a "BYTES alone" /tmp/old1) <(grep -a "BYTES alone" /tmp/new1) || { a=1; echo "RED not the same bytes"; } ;;
+  node) cd ..; npm i -g pnpm@10 >/dev/null 2>&1; t pnpm install --frozen-lockfile; t node --test apps/web/src/v2-engine/take-bodies.test.ts apps/web/src/v2-engine/world-state.test.ts packages/world-compiler/scripts/family-index.test.mjs tools/entry/vehicle.test.mjs tools/template-clear/car-way.test.mjs tools/template-clear/pier.test.mjs; t pnpm typecheck; t node tools/worlds/bombay-beach/build.mjs; git diff --quiet -- worlds || { a=1; echo 'RED template is not what build.mjs makes'; } ;;
+  far) cd ..; npm i -g pnpm@10 >/dev/null 2>&1; t pnpm install --frozen-lockfile; t pnpm typecheck; t node --test apps/web/src/gen-mesh/far-road.test.ts apps/web/src/gen-mesh/scenery.test.ts apps/web/src/gen-mesh/scenery-phone.test.ts apps/web/src/gen-mesh/roads*.test.ts ;;
+  late) cd ..; npm i -g pnpm@10 >/dev/null 2>&1; export BRAIN_MODE=fake LATE_OUT=/tmp/late CARGO_BUILD_JOBS=4; mkdir -p $LATE_OUT; PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH; t pnpm install --frozen-lockfile
+    t node tools/assets/pull.mjs --set web,runtime --quiet; node v2/tools/dev/engine-build.mjs --env > /tmp/engine.env 2> /tmp/engine.log || { tail -40 /tmp/engine.log; a=1; }; cat /tmp/engine.env; set -a; . /tmp/engine.env; set +a; export SOULS_REPLICA_PKG=$V2_REPLICA_PKG
+    t pnpm build; t npm ci --prefix v2/web --no-audit --no-fund; (cd apps/web; pnpm exec playwright install --with-deps chromium 2>&1 | tail -3); t timeout 1500 node .github/trial/late.mjs ;;
+  look) cd ..; npm i -g pnpm@10 >/dev/null 2>&1; t pnpm install --frozen-lockfile; t pnpm typecheck; t node --test apps/web/src/gen-mesh/*.test.ts apps/web/vite.test.ts ;;
+  leg-*) t env V2_LEG="${PART#leg-}" bash tools/ci.sh "${PART#leg-}" ;;
+  *) t cargo test -p worldd --test "$PART" ;;
+esac
+grep -a "^test .*FAILED\|panicked\|^error\|^test result" /tmp/said.txt | head -80
+echo "TRIAL $PART result $a"; [ $a = 0 ]
