@@ -325,7 +325,7 @@ for (const [how, bad] of [['always answers 503', 503], ['is not there', 404], ['
   test(`#7986 a words file that ${how}: a joining page still goes live`, async () => {
     await stream({ first: 200, ...renamedAt(20), textOf: (n) => (n === -1 ? ORIEL : n !== 20 ? NONE : bad) }, async (s) => {
       assert.ok(await s.until(() => s.parts.at(-1)?.number === 200, 3000), 'it reaches the newest part');
-      assert.equal(s.snapshots(), 2, 'the baseline, then the catch-up');
+      assert.equal(s.snapshots(), 1, 'the catch-up is its first picture');
     });
   });
 }
