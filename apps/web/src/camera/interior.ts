@@ -134,12 +134,15 @@ export const INTERIOR = {
    *  than `share` of the frame (a standing body, `radius` and `height` m). No place is taken where one does while another
    *  shows the lead, else the one with the least of it; and one that comes so near for over `wait` s (`long` with the
    *  limiter's count spent) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
+   *  (`near`: at 1.45 m somebody seated is a head and a shoulder, #11164.) Such a place is `gain` m farther from
+   *  everybody than that, so that no cut is made for a step to the side. `behind`: what it costs there that somebody
+   *  stands right before or behind the lead, the two within `apart` of each other as the camera sees them.
    *  `size`: a standing person is meant to take at least `few` of the frame's height with one or two filmed, `many` with
    *  more (`fill` over that is what the lens is set for); a place where the lens that holds them all leaves the farthest
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
    *  Lines of sight: a look at the lead asks at most `lead`, at another body `body`; a search asks at most `lines` a
    *  frame, `first` in the one frame that has no shot to keep, and one that found nothing is made again after `rest` s. */
-  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.4, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5 }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
+  direct: { fov: 58, walker: 0.3, gone: 3, close: 1, tight: 2.5, long: 4, twice: 60, calm: 10, stay: 20, aside: 0.5, steep: { aim: 1.05, from: 15 * DEG, over: 5 * DEG, cost: 1 }, lead: 24, body: 9, lines: 30, first: 72, rest: 5, back: 100 * DEG, eyes: [1.55, 1.9], far: 5, tries: 10, apart: 0.8, large: { near: 1.6, share: 0.25, radius: 0.3, height: 1.75, wait: 1.5, again: 6, ahead: 2.5, gain: 0.4, behind: 1, apart: 10 * DEG }, size: { few: 0.4, many: 0.3, fill: 0.02, cost: 6, low: 0.4 }, cover: 0.2, coverTurns: [-20 * DEG, -10 * DEG, 0, 10 * DEG, 20 * DEG], coverTilts: [-10 * DEG, 0, 10 * DEG] },
 };
 /** Broadcast's subject this frame: where its bodies stand (feet, the lead first), the places it is not filmed from, and the
  *  lens on screen (degrees tall) with the frame's width over its height. */
@@ -358,7 +361,7 @@ export class RoomPlans {
         let near = false;
         for (let k = 0; k < others.length; k += 3) near ||= Math.hypot(x - others[k], z - others[k + 2]) < 0.9 && Math.abs(others[k + 1] - p.y0) < 1;
         if (near) continue;
-        const e: Vec3 = [x, y, z], big = this.large(e, lead, all), share = big.too || all.some((_, k) => k % 3 === 0 && Math.abs(all[k + 1] - p.y0) < 1 && Math.hypot(x - all[k], z - all[k + 2]) < D.large.near) ? 0.01 + big.share : 0;
+        const e: Vec3 = [x, y, z], big = this.large(e, lead, all), share = big.too || all.some((_, k) => k % 3 === 0 && Math.abs(all[k + 1] - p.y0) < 1 && Math.hypot(x - all[k], z - all[k + 2]) < D.large.near + (clear ? D.large.gain : 0)) ? 0.01 + big.share : 0;
         if (clear && (share || this.large(e, lead, clear).too)) continue;
         let score = bonus + 0.3 * Math.min(d, D.far) - D.steep.cost * Math.min(1, Math.max(0, Math.atan2(y - p.y0 - D.steep.aim, d) - D.steep.from) / D.steep.over);
         // (how large the farthest of them stands, through the lens that holds them all; what stands before their legs)
@@ -367,6 +370,10 @@ export class RoomPlans {
         for (const h of LOW) if (!sees(this.map, e, lead[0], lead[1] + h, lead[2])) score -= S.low;
         // (from three-quarter front on, no face is better than another; profile and back lose to it)
         if (front !== null) score += 1.2 * Math.min(0.64, Math.cos(Math.atan2(z - lead[2], x - lead[0]) - front));
+        if (clear) for (let k = 3; k < all.length; k += 3) {
+          const turn = Math.atan2(all[k + 2] - z, all[k] - x) - Math.atan2(lead[2] - z, lead[0] - x);
+          if (Math.abs(all[k + 1] - p.y0) < 1 && Math.cos(turn) > Math.cos(D.large.apart)) { score -= D.large.behind; break; }
+        }
         if (entry) {
           const wx = lead[0] - entry[0], wz = lead[2] - entry[2], u = Math.max(0, Math.min(1, ((x - entry[0]) * wx + (z - entry[2]) * wz) / (wx * wx + wz * wz || 1)));
           if (Math.hypot(entry[0] + wx * u - x, entry[2] + wz * u - z) < 0.8) continue;
