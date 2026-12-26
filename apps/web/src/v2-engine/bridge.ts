@@ -1016,7 +1016,9 @@ export class V2Bridge {
       // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it). So
       // does somebody lying (#10253): the feet that way and the head the other, whichever way it walked up
       if (seat && !seat.ride) {
-        const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
+        // #11118: a seat that moves has its turn from its kind's entry first: a ride placed before the entry said one keeps rows of its own without it
+        const turn = (thing.seats?.[slot!] ? this.declaredSlot(thing, slot)?.row[4] : undefined) ?? row?.[4] ?? 0;
+        const half = turn / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
         // #4932: whoever sits where the thing is driven from holds what it is steered by
         const declared = this.declaredSlot(thing, slot), high = seat.height;
@@ -1032,7 +1034,14 @@ export class V2Bridge {
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out); let went = false;
-        seat.turns = (t) => { went ||= this.places.has(facingKey(frame)); const w = went ? this.world(frame, 0, t) : null; if (!w) return null; const o = rotate(w.q, out0); return Math.atan2(o[2], o[0]); };
+        // #11118: and round with a ring that says how far its seat has turned (a merry-go-round's horse; a wheel's gondola says nothing)
+        const round = facingKey(seatKey(frame, slot!));
+        seat.turns = (t) => {
+          went ||= this.places.has(facingKey(frame)); const w = went ? this.world(frame, 0, t) : null, yaw = facingAt(this.places.get(round), t);
+          if (!w && yaw === null) return null;
+          const o = rotate(w?.q ?? f.q, yaw === null ? out0 : rotate([Math.cos(yaw / 2), 0, Math.sin(yaw / 2), 0], out0)); return Math.atan2(o[2], o[0]);
+        };
+        if (this.places.has(round)) seat.heading = seat.turns(at) ?? seat.heading;
       }
     }
     // in a seat of a thing that stands it goes with it from when somebody drives it off, and stays with it after that
