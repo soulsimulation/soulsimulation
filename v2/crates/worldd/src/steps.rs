@@ -3228,8 +3228,14 @@ impl Engine {
                                     }
                                     Ok(found.clone())
                                 }
-                                _ => self
-                                    .take_stations(&tree, b, site, &kind, (&members, &order), now),
+                                _ => self.take_stations(
+                                    &tree,
+                                    b,
+                                    site,
+                                    &kind,
+                                    (&members, &order),
+                                    now,
+                                ),
                             };
                             let Ok(other) = other else {
                                 continue;
@@ -8086,7 +8092,12 @@ mod station_tests {
         for way in [-1, 1] {
             let at = |side: i64, along: i64| Vec3::new(side * lifts, 0, way * along);
             let far = raise::FILE;
-            let places = [(2, at(1, far)), (0, at(-1, 0)), (3, at(-1, far)), (1, at(1, 0))];
+            let places = [
+                (2, at(1, far)),
+                (0, at(-1, 0)),
+                (3, at(-1, far)),
+                (1, at(1, 0)),
+            ];
             let world = sim::ground::scene::Xform::IDENTITY;
             let held = held_from(world, &spec, &places, |_| size).unwrap();
             assert_eq!(held.iter().map(|h| h.0).collect::<Vec<_>>(), [2, 0, 3, 1]);
@@ -10450,12 +10461,11 @@ fn held_from(
     let own = |(k, p): &(usize, Vec3)| Some((*k, super::holding_stance::inverse(world, *p)?));
     let own: Vec<(usize, Vec3)> = places.iter().map(own).collect::<Option<_>>()?;
     let held = |&(k, p): &(usize, Vec3)| {
-        let first = own.iter().filter(|(o, q)| {
-            *o != k && q.x.signum() == p.x.signum() && q.z.abs() < p.z.abs()
-        });
-        let past = first.map(|(o, q)| {
-            q.z.abs() + size(k).apart_mm(size(*o)) * 1000 + sim::spots::WAY_SLACK
-        });
+        let first = own
+            .iter()
+            .filter(|(o, q)| *o != k && q.x.signum() == p.x.signum() && q.z.abs() < p.z.abs());
+        let past = first
+            .map(|(o, q)| q.z.abs() + size(k).apart_mm(size(*o)) * 1000 + sim::spots::WAY_SLACK);
         let along = past.fold(p.z.abs(), i64::max);
         let out = spec.half_width + grips::HOLD_STAND + size(k).reach_more_mm() * 1000;
         let at = Vec3::new(p.x.signum() * out, 0, p.z.signum() * along);
