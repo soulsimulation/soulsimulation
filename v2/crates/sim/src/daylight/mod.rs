@@ -479,6 +479,13 @@ impl Daylight {
     }
 
     fn weather(&mut self, t: Micros, now: Option<&Name>) -> Result<Write, TimeRefusal> {
+        let local = self.cfg.cal.local(t)?;
+        let day = local.div_euclid(DAY_US);
+        let ruled = match &mut self.rule {
+            Some(r) => r.ask(day, self.cfg.seed),
+            None => Vec::new(),
+        };
+        // A creator's weather goes before both; the rule was asked all the same, so its host knows how it does.
         if let Some(until) = self.cfg.until.filter(|&u| u > t) {
             return Ok(self.write(
                 sky::T_WEATHER,
@@ -488,12 +495,6 @@ impl Daylight {
                 (sky::F_WEATHER_NEXT, until),
             ));
         }
-        let local = self.cfg.cal.local(t)?;
-        let day = local.div_euclid(DAY_US);
-        let ruled = match &mut self.rule {
-            Some(r) => r.ask(day, self.cfg.seed),
-            None => Vec::new(),
-        };
         let c = &self.cfg;
         // A day the rule does not answer for is the table's, the slot before its first one too.
         let weather = |l: Micros| {

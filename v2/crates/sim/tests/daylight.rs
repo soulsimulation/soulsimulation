@@ -591,6 +591,12 @@ fn a_worlds_own_rule_names_its_weather_and_a_day_it_fails_on_is_the_tables() {
     assert_eq!(weathers(&w), rain(&[0, 1, 2]), "three evenings");
     assert_eq!(w.sky.ruled(), Some((first + 2, None)));
 
+    // A creator's weather goes before it, until its end.
+    let mut w = ruled(|_| Ok(Some(EVENING)));
+    w.sky.cfg.until = Some(30 * HOUR);
+    w.jump(48 * HOUR);
+    assert_eq!(weathers(&w), rain(&[1]), "not the first evening");
+
     // The rule sees the day alone: its number, weekday (a Wednesday), date and the world's seed.
     let (tell, told) = std::sync::mpsc::channel();
     ruled(move |day| {

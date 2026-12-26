@@ -278,6 +278,9 @@ fn set(args: &[String]) -> R<String> {
     };
     match (arg("--weather"), has("--clear"), has("--state")) {
         (Some(file), false, false) => {
+            if !dir.join("world.json").is_file() {
+                return Err(format!("{}: no world's folder", dir.display()));
+            }
             let (named, bytes) = checked(Path::new(file))?;
             let at = file_of(dir, &named.module);
             std::fs::create_dir_all(dir.join(FOLDER)).map_err(|e| e.to_string())?;
