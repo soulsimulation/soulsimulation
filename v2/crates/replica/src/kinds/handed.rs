@@ -116,76 +116,38 @@ mod tests {
     use super::*;
     use crate::rules::json;
 
-    /// A kitchen: a filler hands dumplings to the boiler, with one spot replaced.
-    fn kitchen(from: &str, to: &str) -> Json {
-        let whole = r#"{"kind":"mine:kitchen",
-            "links":{"filler":{"n":1,"from":"body","most":2},"boiler":{"n":2,"from":"body","most":1},
-                     "guest":{"n":3,"from":"body","most":2},"soup":{"n":4,"from":"thing","most":1}},
-            "roles":{"filler":{"need":"optional"},"guest":{"need":"optional"},
-                     "boiler":{"need":"optional","handed":{"kinds":["mine:dumpling"],"by":"filler"}}},
-            "forms":{"hand_on":{"who":{"link":"filler"},"starts":"act",
-                "needs":[{"need":"hand","holds":"mine:dumpling"}],"steps":[],
-                "effects":[{"change":"offer","what":{"held":"mine:dumpling"},"to":{"link":"boiler"},"event":"offered"}]}}}"#;
-        assert!(from.is_empty() || whole.contains(from), "{from}");
-        json::parse(&whole.replacen(from, to, 1)).unwrap()
-    }
-
-    fn asked(k: &Json) -> Result<(String, String), Wrong> {
-        let form = k.get("forms").unwrap().get("hand_on").unwrap();
-        let e = &form.get("effects").unwrap().arr().unwrap()[0];
-        offered(k, form, e).map(|(a, b)| (a.to_owned(), b.to_owned()))
-    }
-
+    /// Every case is answered here as the author's tool answers it (`tools/entry/handed.test.mjs` runs the same file).
     #[test]
-    fn i10932_a_step_offers_only_to_a_role_that_says_it_is_handed_that_kind_by_the_givers_role() {
-        let whole = kitchen("", "");
-        assert_eq!(
-            asked(&whole),
-            Ok(("mine:dumpling".to_owned(), "boiler".to_owned()))
+    fn i10932_each_case_is_answered_in_the_words_the_authors_tool_gives() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../packages/form-rules/cases/words/handed.json"
         );
-        for (from, to, at) in [
-            // the role says nothing, another kind, or another giver
-            (r#","handed":{"kinds":["mine:dumpling"],"by":"filler"}"#, "", "to"),
-            (r#""kinds":["mine:dumpling"]"#, r#""kinds":["mine:knife"]"#, "to"),
-            (r#""by":"filler""#, r#""by":"guest""#, "to"),
-            // a role that does not take it, one there is not, and no role at all
-            (r#""to":{"link":"boiler"}"#, r#""to":{"link":"guest"}"#, "to"),
-            (r#""to":{"link":"boiler"}"#, r#""to":{"link":"soup"}"#, "to"),
-            (r#""to":{"link":"boiler"}"#, r#""to":"everyone""#, "to"),
-            // anyone's act
-            (r#""who":{"link":"filler"}"#, r#""who":"anyone""#, "to"),
-            // nothing in the hand
-            (r#""needs":[{"need":"hand","holds":"mine:dumpling"}]"#, r#""needs":[]"#, "what"),
-            (r#""what":{"held":"mine:dumpling"}"#, r#""what":"this""#, "what"),
-            // a leave
-            (
-                r#""event":"offered"}"#,
-                r#""event":"offered"},{"change":"unlink","link":"filler","from":"actor","event":"left"}"#,
-                "to",
-            ),
-        ] {
-            let got = asked(&kitchen(from, to));
-            assert_eq!(got.as_ref().map_err(|(p, _)| p.as_str()), Err(at), "{to}: {got:?}");
-        }
-    }
-
-    #[test]
-    fn i10932_what_a_role_is_handed_names_kinds_and_a_link_from_a_body() {
-        let at = |handed: &str| {
-            let k = kitchen("", "");
-            role_checked(&k, &json::parse(handed).unwrap()).map_err(|(p, _)| p)
-        };
-        assert_eq!(at(r#"{"kinds":["mine:dumpling"],"by":"filler"}"#), Ok(()));
-        for (handed, p) in [
-            (r#""mine:dumpling""#, ""),
-            (r#"{"kinds":["mine:dumpling"]}"#, ""),
-            (r#"{"kinds":["mine:dumpling"],"by":"filler","always":true}"#, ""),
-            (r#"{"kinds":[],"by":"filler"}"#, ".kinds"),
-            (r#"{"kinds":["mine:dumpling","knife"],"by":"filler"}"#, ".kinds.1"),
-            (r#"{"kinds":["mine:dumpling"],"by":"soup"}"#, ".by"),
-            (r#"{"kinds":["mine:dumpling"],"by":"nobody"}"#, ".by"),
-        ] {
-            assert_eq!(at(handed), Err(p.to_owned()), "{handed}");
+        let doc = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let text = |c: &Json, k: &str| c.get(k).and_then(Json::str).unwrap().to_owned();
+        let whole = text(&doc, "whole");
+        let cases = doc.get("cases").and_then(Json::arr).unwrap();
+        assert!(cases.len() > 20, "{}", cases.len());
+        for c in cases {
+            let (what, from, to) = (text(c, "case"), text(c, "from"), text(c, "to"));
+            assert!(whole.contains(&from), "{what}");
+            let entry = json::parse(&whole.replacen(&from, &to, 1)).unwrap();
+            let taker = entry.get("roles").unwrap().get("boiler").unwrap();
+            let handed = taker.get("handed").map_or(Ok(()), |h| role_checked(&entry, h));
+            let form = entry.get("forms").unwrap().get("hand_on").unwrap();
+            let effect = &form.get("effects").unwrap().arr().unwrap()[0];
+            let said = handed
+                .map_err(|(at, why)| (format!("roles.boiler.handed{at}"), why))
+                .and_then(|()| {
+                    offered(&entry, form, effect)
+                        .map(|(kind, role)| assert_eq!((plain(kind), role), ("mine:dumpling", "boiler")))
+                        .map_err(|(at, why)| (format!("forms.hand_on.effects.0.{at}"), why))
+                });
+            let refused = c.get("refused").and_then(Json::arr).map(|r| {
+                let word = |i: usize| r[i].str().unwrap().to_owned();
+                (word(0), word(1))
+            });
+            assert_eq!(said.err(), refused, "{what}");
         }
     }
 }

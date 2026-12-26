@@ -8,6 +8,7 @@
     "create": ["kind", "into", "set", "set[].field", "set[].to", "set[].to.arg"],
     "remove": ["what", "what.arg", "what.held"],
     "timer": ["form", "after_us", "keep_pending"],
+    "offer": ["what", "what.held", "to", "to.link"],
     "transfer": ["field", "from", "from.arg", "from.held", "into", "into.arg", "into_field", "amount", "amount.arg"]
   }
 }
