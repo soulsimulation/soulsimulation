@@ -16,7 +16,8 @@ import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
 import { refusedName, refusedPlainly } from './refused-plainly.ts';
-import { EditPreview, drawnFor, floorUnder, kindSize, previewBoxes, roomRound, thingIn, thingSize, within, type Box, type Copies, type DrawnThing } from './edit-preview.ts';
+import type { Box, DrawnThing, EditPreview } from './edit-preview.ts';
+import { drawnFor, loadPreview, type Copies, type Preview } from './edit-preview-part.ts';
 
 type Entity = { layer?: { group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[]; instancer?: Copies }; camera?: THREE.Camera; scene?: THREE.Scene;
   renderer?: { domElement: HTMLCanvasElement; compile?(o: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): unknown }; controls?: { enabled: boolean } };
@@ -117,6 +118,8 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     const w = world(), canvas = w?.renderer?.domElement, host = canvas?.parentElement, camera = w?.camera;
     if (!w || !canvas || !host || !camera) { setNote({ text: 'The world view is not ready.', bad: true }); return; }
     setBuildClicks(true);
+    // the boxes (edit-preview.ts), where this page shows them: under the pointer, and at the place asked for. Null: none, or not here yet
+    let boxes: Preview | null = null, boxed: EditPreview | null = null, left = false;
     const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), down = new THREE.Vector3(0, -1, 0), flat = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const terrain = () => w.layer?.terrainMeshes?.() ?? [];
     const aim = (x: number, y: number) => { const r = canvas.getBoundingClientRect(); ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); };
@@ -128,7 +131,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     };
     /** Where a thing would stand under the pointer: on the floor of the room the camera is in, else on the ground. */
     const spotAt = (x: number, y: number): { at: THREE.Vector3; yaw: number; room?: string } | null => {
-      const g = groundAt(x, y), nodes = boxed && buildNodes(), f = nodes ? floorUnder(nodes, ray.ray.origin, ray.ray.direction) : null; // (groundAt has aimed the ray)
+      const g = groundAt(x, y), nodes = boxes && buildNodes(), f = nodes ? boxes!.floorUnder(nodes, ray.ray.origin, ray.ray.direction) : null; // (groundAt has aimed the ray)
       return f ?? (g && { at: g, yaw: 0 });
     };
     /** The ground's height at (x, z), or null off it. */
@@ -137,11 +140,11 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     const pick = (x: number, y: number): string | null => {
       const nodes = buildNodes(); if (!nodes) return null;
       aim(x, y);
-      const here = boxed && roomRound(nodes, ray.ray.origin);
+      const here = boxes && boxes.roomRound(nodes, ray.ray.origin);
       const hits = w.layer?.group ? ray.intersectObject(w.layer.group, true) : [];
       if (here) { // what is drawn there, if it is in this room; else the box the pointer is in
-        for (const h of hits) for (const e of drawnFor(h, w.layer?.instancer)) { const id = thingOf(nodes, e); if (id && within(nodes, id, here.room)) return id; }
-        return thingIn(nodes, here.room, ray.ray, (k) => kindSize(k, live.current.entries));
+        for (const h of hits) for (const e of drawnFor(h, w.layer?.instancer)) { const id = thingOf(nodes, e); if (id && boxes!.within(nodes, id, here.room)) return id; }
+        return boxes!.thingIn(nodes, here.room, ray.ray, (k) => boxes!.kindSize(k, live.current.entries));
       }
       for (const h of hits) for (const e of drawnFor(h, w.layer?.instancer)) { const id = thingOf(nodes, e); if (id) return id; }
       const at = hits[0]?.point ?? groundAt(x, y);
@@ -163,7 +166,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     /** Where `id` lands at (x, z): its height over the ground kept, as a move on the open ground does. */
     const landing = (id: string, x: number, z: number): [number, number, number] | null => {
       const p = buildNodes() && placedAt(buildNodes()!, id); if (!p) return null;
-      if (boxed && buildNodes()!.get(buildNodes()!.get(id)!.parent!)?.outline?.length) return [x, p[1], z]; // in a room: its floor is level, whatever the ground below does
+      if (boxes && buildNodes()!.get(buildNodes()!.get(id)!.parent!)?.outline?.length) return [x, p[1], z]; // in a room: its floor is level, whatever the ground below does
       const h0 = heightAt(p[0], p[2]), h1 = heightAt(x, z);
       return [x, h0 !== null && h1 !== null ? p[1] + h1 - h0 : p[1], z];
     };
@@ -186,18 +189,16 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     removeRef.current = remove;
     // a ring on the selected thing, and where a drag would put it: interface only, never the thing itself
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.7, 0.85, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ffb02e', depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
-    // the boxes (edit-preview.ts), where this page shows them: under the pointer, and at the place asked for
-    const boxed = previewBoxes() ? new EditPreview({ scene: () => world()?.scene, drawn: (e) => world()?.layer?.drawn?.get(e), warm: (o) => { if (w.scene) w.renderer?.compile?.(o, camera, w.scene); } }) : null;
     /** The box of thing `id` at `to` (where it stands, if not said), turned by `by`; null when the page can't say how large it is. */
     const boxOfThing = (id: string, to?: readonly number[] | null, by = 0): Box | null => {
-      const nodes = buildNodes(), n = nodes?.get(id), at = n && placedOf(nodes!, id), size = n && thingSize(n, (k) => kindSize(k, live.current.entries));
+      const nodes = buildNodes(), n = nodes?.get(id), at = n && placedOf(nodes!, id), size = n && boxes?.thingSize(n, (k) => boxes!.kindSize(k, live.current.entries));
       return at && size ? { at: [...(to ?? at.p)] as Box['at'], yaw: at.yaw + by, size } : null;
     };
     /** Shows `b` until the edit `sent` is answered, and its thing is drawn. */
     const shown = (b: Box | null, how: 'stands' | 'goes', sent: () => Promise<Map<number, string> | null>, entity: (names: Map<number, string>) => string | null) => {
-      if (boxed && b) boxed.ask(b, how);
+      const p = b && boxed; p?.ask(b!, how);
       const r = sent();
-      if (boxed && b) void r.then((names) => { if (names) boxed.took(entity(names)); else boxed.refused(); });
+      if (p) void r.then((names) => { if (names) p.took(entity(names)); else p.refused(); });
       return r;
     };
     const entityOf = (id: string) => { const o = buildNodes()?.get(id)?.origin; return o && world()?.layer?.drawn?.has(o) ? o : entityId(id); };
@@ -230,10 +231,14 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const { mode: m, kind: k, selected: s, busy: b, entries: list } = live.current;
       if (b) { boxed!.aim(null); return; }
       if (press?.drag && !press.from && s && dragTo) { boxed!.aim(boxOfThing(s, landing(s, dragTo.x, dragTo.z))); return; }
-      const size = m === 'place' && k && over && !press ? kindSize(k, list) : null, g = size && over ? spotAt(over.x, over.y) : null;
+      const size = m === 'place' && k && over && !press ? boxes!.kindSize(k, list) : null, g = size && over ? spotAt(over.x, over.y) : null;
       boxed!.aim(size && g ? { at: g.at.toArray(), yaw: g.yaw, size } : null);
     };
-    if (boxed) aiming = requestAnimationFrame(follows);
+    void loadPreview().then((m) => {
+      if (!m || left) return;
+      boxed = new m.EditPreview({ scene: () => world()?.scene, drawn: (e) => world()?.layer?.drawn?.get(e), warm: (o) => { if (w.scene) w.renderer?.compile?.(o, camera, w.scene); } });
+      boxes = m; aiming = requestAnimationFrame(follows);
+    });
 
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || e.target !== canvas) return;
@@ -252,7 +257,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     };
     const onMove = (e: PointerEvent) => {
       if (placed && Math.hypot(e.clientX - placed.x, e.clientY - placed.y) > 12) placed = null;
-      if (boxed) over = e.target === canvas && !placed ? { x: e.clientX, y: e.clientY } : null;
+      over = e.target === canvas && !placed ? { x: e.clientX, y: e.clientY } : null;
       if (!press?.drag) return;
       e.stopPropagation();
       const g = press.from ? groundAt(e.clientX, e.clientY) : spotAt(e.clientX, e.clientY)?.at; if (!g) return;
@@ -290,9 +295,9 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
         if (!nodes || !g || !k) return;
         const op = placeOp(nodes, k, [g.x, g.y, g.z], stands.room);
         if ('why' in op) { setNote({ text: op.why, bad: true }); return; }
-        const size = kindSize(k, live.current.entries);
-        if (boxed) { placed = { x: e.clientX, y: e.clientY }; over = null; }
-        void shown(size && { at: g.toArray(), yaw: stands.yaw, size }, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
+        const size = boxes?.kindSize(k, live.current.entries);
+        placed = { x: e.clientX, y: e.clientY }; over = null;
+        void shown(size ? { at: g.toArray(), yaw: stands.yaw, size } : null, 'stands', () => send([op], `Placed a ${shortKind(k)} at (${g.x.toFixed(1)}, ${g.z.toFixed(1)}).`), (names) => (names.has(1) ? entityId(names.get(1)!) : null)).then((names) => { const id = names?.get(1); if (id) { setSelected(id); setSpot(null); } });
         return;
       }
       select(e.clientX, e.clientY);
@@ -327,7 +332,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
-      setBuildClicks(false); clearInterval(follow); cancelAnimationFrame(aiming); boxed?.dispose();
+      left = true; setBuildClicks(false); clearInterval(follow); cancelAnimationFrame(aiming); boxed?.dispose();
       host.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);

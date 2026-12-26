@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { EditPreview, PREVIEW_BOXES, drawnFor, floorUnder, kindSize, previewBoxes, thingIn, thingSize, within, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, floorUnder, kindSize, thingIn, thingSize, within, type Box, type DrawnThing } from './edit-preview.ts';
+import { PREVIEW_BOXES, drawnFor, loadPreview, previewBoxes } from './edit-preview-part.ts';
 import type { BuildNode } from '../v2-engine/creator-build.ts';
 import { previewedAt } from '../v2-engine/previewed.ts';
 import { EntityInstancer } from '../EntityInstancer.ts';
@@ -17,6 +19,14 @@ function page() {
 
 test('the address decides for one page, the switch for the others', () => {
   assert.equal(previewBoxes('?a=1'), PREVIEW_BOXES); assert.equal(previewBoxes('?boxes=1'), true); assert.equal(previewBoxes('?boxes=0'), false);
+});
+test("the boxes' code is asked for only where they are shown, and one that does not come is no fault", async () => {
+  let asked = 0; const load = async () => { asked++; return import('./edit-preview.ts'); };
+  assert.equal(await loadPreview(false, load), null); assert.equal(asked, 0);
+  assert.equal((await loadPreview(true, load))?.EditPreview, EditPreview);
+  assert.equal(await loadPreview(true, async () => { throw new TypeError('Failed to fetch dynamically imported module'); }), null);
+  const build = readFileSync(new URL('./BuildBar.tsx', import.meta.url), 'utf8');
+  assert.match(build, /import type \{[^}]*\} from '\.\/edit-preview\.ts';/); assert.doesNotMatch(build, /import \{[^}]*\} from '\.\/edit-preview\.ts';/, 'Build holds none of it');
 });
 
 test('a kind is as large as the build knows it, else as its entry says, else nobody knows', () => {

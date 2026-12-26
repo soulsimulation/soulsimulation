@@ -1,19 +1,12 @@
 // A creator sees where a thing will stand before it stands there: a see-through box of its size, with a mark at its front,
 // under the pointer while a place is chosen, at the asked place from the press on, and gone in the picture that shows the
 // thing itself. A picture only, never a second truth: it is drawn beside the world's things, no edit is made or judged by
-// it, and what the world refuses takes its box away. `PREVIEW_BOXES` says for whom.
+// it, and what the world refuses takes its box away. edit-preview-part.ts says for whom, and loads this file only there.
 import * as THREE from 'three';
 import { KIND_BOUNDS } from '../v2-engine/source/kind-bounds.ts';
 import { setPreviewed } from '../v2-engine/previewed.ts';
 import { isPlace, isThing, type BuildNode } from '../v2-engine/creator-build.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
-
-/** Whether every creator's page shows the boxes: off until they are approved. The address decides for one page (`?boxes=1`, `?boxes=0`). */
-export const PREVIEW_BOXES = false;
-export const previewBoxes = (search = typeof location === 'undefined' ? '' : location.search): boolean => {
-  const said = new URLSearchParams(search).get('boxes');
-  return said === null ? PREVIEW_BOXES : said === '1';
-};
 
 /** A box on what it stands on: the middle of its foot, its turn about the vertical, its width, height and depth, metres. */
 export type Box = { at: [number, number, number]; yaw: number; size: [number, number, number] };
@@ -31,14 +24,6 @@ export function kindSize(kind: string, entries: readonly unknown[] | null = null
 export function thingSize(n: BuildNode, of: (kind: string) => Size | null): Size | null {
   const s = of(n.kind), k = (n.scale ?? 1e6) / 1e6;
   return s && [s[0] * k, s[1] * k, s[2] * k];
-}
-/** Who draws many things of one look as copies of it (EntityInstancer.ts). */
-export type Copies = { copyAt(mesh: THREE.Object3D, place: number): { id: string } | null };
-/** The entities a ray's hit is on, the innermost first: the copy it met (a book, a mug), or what the object hit hangs in. */
-export function drawnFor(hit: THREE.Intersection, copies?: Copies): string[] {
-  const copy = hit.instanceId === undefined ? null : copies?.copyAt(hit.object, hit.instanceId), out = copy ? [copy.id] : [];
-  for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) if (typeof o.userData.entity === 'string') out.push(o.userData.entity);
-  return out;
 }
 /** Whether thing `id` is in `room`: on its floor, or on something that is. */
 export function within(nodes: ReadonlyMap<string, BuildNode>, id: string, room: string): boolean {
