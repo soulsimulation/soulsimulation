@@ -14159,6 +14159,9 @@ impl Clock {
     }
 
     fn take_presence(&mut self, now: Micros) {
+        // #10926: the newest tick due, as `opened` has it: what loading took and the ticks owed are over by then.
+        let from = self.newest_due.map_or(now, |due| due.max(now));
+        self.away.begins(from);
         let mut told = false;
         for i in std::mem::take(&mut self.presence) {
             let embodied: Vec<Id> = self
@@ -15360,7 +15363,7 @@ pub fn start<S: Storage + 'static>(
     // mappings follow, and the configured rate's (E7b).
     let (line, mapping, publish) = timeline(&world, cfg.rate, real0, tick_us)?;
     // #5378: whose clients are away and since when, rebuilt as the checkpoint carried it and each presence word logged
-    // after it, at its tick. How long that is counts from this start (#10926, `Away::started`).
+    // after it, at its tick. How long that is counts from the first tick on (#10926, `Away::begins`).
     let mut away_state = crate::away::Away::after(cfg.gone_after);
     if let Some(a) = &carried_away
         && away_state.carried(a).is_none()
@@ -15395,11 +15398,6 @@ pub fn start<S: Storage + 'static>(
     };
     // Body time is the next world tick start, not the real-time deadline returned by Ticker::due.
     let body_start = line.tick_start(last.map_or(0, |n| n + 1)).map_err(time)?;
-    away_state.started(if cfg.lockstep {
-        body_start
-    } else {
-        body_start.max(line.world_at(real0).map_err(time)?)
-    });
     // S6: when the wind-down counts a body no record names from: the first start's, carried by each start's checkpoint
     // (K20 below; a running checkpoint carries every body's own state instead).
     let wind_since = carried_since.unwrap_or(body_start);

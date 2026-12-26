@@ -4,8 +4,9 @@
 //! by group activities (a member away [`GONE_AFTER`] is taken out of its activities, `crate::engine::Engine::gone`).
 //!
 //! - **An ordinary logged input.** Each word the clock thread takes is recorded as `sim::recorder::Input::Presence`
-//!   with the tick that took it, and [`Away::apply`] is the only way it changes the state, so a run fed back from its
-//!   inputs gives the same result.
+//!   with the tick that took it, and [`Away::apply`] is the only way it changes who is away and since when, so a run fed
+//!   back from its inputs gives the same result. From when the time away is counted after a start ([`Away::begins`]) is
+//!   the machine's clock's to say, and no input: it is not in the log.
 //! - **Unknown until told.** A world starts knowing nobody's presence, as after a restart: nothing is gone until the
 //!   gateway's first whole word, which comes as it connects. A world no gateway tells (a test's, a tool's) never takes
 //!   anyone out.
@@ -17,9 +18,9 @@
 //!   asked again after [`AGAIN`].
 //! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]).
 //! - **Counted while the world runs** (#10926). Since when a Soul is away is kept over a restart, but nobody can be here
-//!   while the world is down: [`GONE_AFTER`] is counted from the start at the earliest ([`Away::started`]), not from
-//!   the first of the ticks a world owes after a stop, which it runs back to back. So whoever is back within it finds
-//!   themselves as they were, however long the world was down.
+//!   while the world is down or loads: [`GONE_AFTER`] is counted from where loading ended at the earliest
+//!   ([`Away::begins`]), not from the first of the ticks a world owes after a stop, which it runs back to back. So
+//!   whoever is back within it finds themselves as they were, however long the world was down.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,8 +116,8 @@ pub struct Away {
     since: BTreeMap<Id, Micros>,
     /// When each away Soul is next given to the engine, and the Soul.
     due: BTreeSet<(Micros, Id)>,
-    /// When the world started, by its own clock: what [`Away::is_gone`] counts from at the earliest.
-    started: Micros,
+    /// The newest tick due as this start's first ran: what the time away is counted from at the earliest. None before.
+    began: Option<Micros>,
 }
 
 impl Default for Away {
@@ -135,14 +136,18 @@ impl Away {
             here: BTreeSet::new(),
             since: BTreeMap::new(),
             due: BTreeSet::new(),
-            started: Micros::MIN,
+            began: None,
         }
     }
 
-    /// The world starts, `at` by its own clock: whoever is away gets the whole time again from there, as nobody could be
-    /// back before it. A world that was down runs the ticks it owes back to back first, all of them before `at`.
-    pub fn started(&mut self, at: Micros) {
-        self.started = at;
+    /// The world runs its first tick since it started, `at` the newest tick due then: whoever is away gets the whole time
+    /// again from there, as nobody could be back before it. The ticks a world owes, for the time it was down and the time
+    /// it loaded, run back to back first, all of them before `at`. Any later tick is passed over.
+    pub fn begins(&mut self, at: Micros) {
+        if self.began.is_some() {
+            return;
+        }
+        self.began = Some(at);
         self.due = std::mem::take(&mut self.due)
             .into_iter()
             .map(|(due, soul)| (due.max(at + self.after), soul))
@@ -233,8 +238,13 @@ impl Away {
     fn left(&mut self, soul: Id, now: Micros) {
         if let std::collections::btree_map::Entry::Vacant(e) = self.since.entry(soul) {
             e.insert(now);
-            self.due.insert((now.max(self.started) + self.after, soul));
+            self.due.insert((self.counted(now) + self.after, soul));
         }
+    }
+
+    /// What the time of one away since `since` is counted from.
+    fn counted(&self, since: Micros) -> Micros {
+        self.began.map_or(since, |began| since.max(began))
     }
 
     /// Since when `soul`'s client has been away, if the world knows it is.
@@ -247,7 +257,7 @@ impl Away {
         self.known
             && self
                 .since(soul)
-                .is_some_and(|since| now >= since.max(self.started) + self.after)
+                .is_some_and(|since| now >= self.counted(since) + self.after)
     }
 
     /// The Souls away [`GONE_AFTER`] or more by `now` not yet given to the engine (or due again), with since when;
@@ -450,8 +460,8 @@ mod tests {
         assert_eq!(w.next_due(), None);
     }
 
-    /// #10926: a world down for an hour gives everybody away the whole time again from its start, whether they
-    /// went before it stopped or are not there as it starts; since when they are away stays what it was.
+    /// #10926: a world down for an hour gives everybody away the whole time again from its first tick on, by the newest
+    /// one due, whether they went before it stopped or are not there as it starts; since when they are away stays.
     #[test]
     fn i10926_the_time_a_world_is_down_counts_for_nobody() {
         let (a, b) = (id(1), id(2));
@@ -461,7 +471,8 @@ mod tests {
         let mut w = Away::default();
         w.carried(&before.to_value()).expect("it reads");
         let start = 3_600 * MICROS_PER_SECOND;
-        w.started(start);
+        w.begins(start);
+        w.begins(start + GONE_AFTER);
         // The ticks it owes come first, back to back, and the gateway's word with one of them.
         assert!(!w.is_gone(a, start - 5) && w.gone(start - 5).is_empty());
         let i = w.told(1, vec![(a, false), (b, false)], true);
