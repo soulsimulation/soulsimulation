@@ -53,6 +53,9 @@ export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08;
 export const NEAR_LIMIT = 2, FAR_PER_RADIUS = 2.5;
 /** #10949: over the sky the wheel goes on at the pace of a point as far out as the pivot, and at least this far (where a flight ends). */
 const SKY_PACE_DISTANCE = 16;
+/** #10949: round a point farther off than this (metres) a drag turns slower, so the eye travels no farther than round one at this distance;
+ * but never slower than SLOWEST_TURN (14 degrees for 100 px of 900), or a whole town seen from afar would hardly turn. */
+export const FULL_TURN_DISTANCE = 60, SLOWEST_TURN = .35;
 /** A thing's card waits out the double-click window before it opens (WorldHover.ts). The pivot doesn't wait. */
 export const CLICK_PIVOT_DELAY_MS = 300;
 /** B2 / Q1 (Gene, open): what arrows and right-drag do over the fixed pivot. 'head' (default): the head turns in place by a
@@ -396,8 +399,8 @@ export class WorldRtsCamera {
   private aim(v:HeldView){const eye=this.camera.position;this.camera.up.set(0,1,0);this.camera.lookAt(eye.clone().add(gazeFrom(v.yaw,v.pitch)));this.camera.updateMatrixWorld();}
   /** Give OrbitControls what it turns: `orbiter` as the view is held now, else the camera itself. */
   private lend(c:OrbitControls){
-    const v=this.held,o=this.orbiter,eye=this.camera.position;if(!v){if(c.object===o)c.object=this.camera;return;}
-    const distance=eye.distanceTo(this.pivot);o.fov=this.camera.fov;o.aspect=this.camera.aspect;o.zoom=this.camera.zoom;
+    const v=this.held,o=this.orbiter,eye=this.camera.position;if(!v){if(c.object===o){c.object=this.camera;c.rotateSpeed=1;}return;}
+    const distance=eye.distanceTo(this.pivot);c.rotateSpeed=Math.max(SLOWEST_TURN,Math.min(1,FULL_TURN_DISTANCE/distance));o.fov=this.camera.fov;o.aspect=this.camera.aspect;o.zoom=this.camera.zoom;
     o.position.copy(this.pivot).addScaledVector(gazeFrom(v.yaw,v.pitch),-distance);o.lookAt(this.pivot);o.updateMatrix();
     this.lent.at.copy(o.position);this.lent.distance=distance;this.lent.eye.copy(eye);c.object=o;
   }
@@ -716,7 +719,7 @@ export class WorldRtsCamera {
     for (const [t, name, cb, opt] of this.listeners) t.removeEventListener(name, cb, opt);
     this.listeners = [];
     this.boundControls?.removeEventListener('start', this.onStart); this.boundControls?.removeEventListener('end', this.onEnd); this.boundControls?.removeEventListener('change', this.onChange);
-    if (this.boundControls?.object === this.orbiter) this.boundControls.object = this.camera;
+    if (this.boundControls?.object === this.orbiter) { this.boundControls.object = this.camera; this.boundControls.rotateSpeed = 1; }
     this.marker.removeFromParent(); this.ring.geometry.dispose(); this.dot.geometry.dispose(); this.material.dispose();
   }
 }
