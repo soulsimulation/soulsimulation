@@ -180,7 +180,7 @@ async function pairHome() {
   if (paired.code !== 0) throw new Error(`pairing: ${paired.out.slice(-400)} ${paired.err.slice(-300)}`);
 }
 
-const launch = () => resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const launch = () => resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: process.platform === 'darwin' ? ['--ignore-gpu-blocklist', '--use-angle=metal'] : ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 /** What a page asks the stream for: every answer to a path under /views/, whole, with when it came. The worker's requests are the context's. */
 function streamLog(ctx, who, from) {
   const all = [];
@@ -487,7 +487,7 @@ async function sight([hx, hz], ground) {
   await look('8-no-page', click, '--page', Object.assign(new URL(world.page), { port: '9' }).href);
   const was = [env.SOULS_PLAYWRIGHT, env.PATH]; env.SOULS_PLAYWRIGHT = ''; env.PATH = '/usr/bin:/bin'; await look('8-no-browser', click); [env.SOULS_PLAYWRIGHT, env.PATH] = was;
   step('answered', { ok: (await god('ack', click.id, 'It is red now.', '--close', 'done')).answer?.ok }); await look('8-answered', click);
-  ear.kill(); await god('quit'); await sleep(2500); await look('8-program-anew', click); for (let k = 0; k < 6; k++) { const o = (await god('pending')).answer; if (JSON.stringify(o ?? '').includes(first.m.id)) { step('the open one is back', { asks: k + 1 }); break; } await sleep(2000); } await look('8-open-one', first.m);
+  const fresh = await tell('and this one?', [bench]); ear.kill(); await god('quit'); await sleep(2500); await look('8-program-anew', click); for (let k = 0; k < 6; k++) { const o = (await god('pending')).answer; if (JSON.stringify(o ?? '').includes(fresh.m.id)) { step('the open one is back', { asks: k + 1 }); break; } await sleep(2000); } await look('8-open-one', fresh.m);
   await seat?.stop?.().catch(() => {});
 }
 

@@ -1,18 +1,18 @@
 # Trial, never merged: a helper's sentences in a local world, looked at on the open page (soul #688 to #691).
-# Publishes nothing. People are made up, minds are fake, the world is started by its job; drawn by software, so no times are read.
+# Publishes nothing. People are made up, minds are fake, the world is started by its job; drawn on the hosted machine's own graphics.
 name: n44-look
-on: { push: { branches: ['trial/l1-look-2'] } }
+on: { push: { branches: ['trial/l1-look-mac'] } }
 permissions: { contents: read }
-concurrency: { group: 'trial/l1-look-2', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: f9dcf49c845c5c05a4ecf66fb103eacf7259fa02, ENGINE: fd82eb49c3b980eb9dc2f8b1d8097f08e51cc83b, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
+concurrency: { group: 'trial/l1-look-mac', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 146105be2b4f4803464b0362fefb5f927101d1a4, ENGINE: fd82eb49c3b980eb9dc2f8b1d8097f08e51cc83b, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
 jobs:
   look:
     name: ${{ matrix.mode }} ${{ matrix.world }}
-    runs-on: ubuntu-24.04
+    runs-on: macos-15
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: { include: [{ mode: sight, world: hello-hamlet }] }
+      matrix: { include: [{ mode: sight, world: hello-hamlet }, { mode: sight, world: eden-2026 }] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ env.ENGINE }}' }
@@ -24,10 +24,10 @@ jobs:
       - run: pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: ~/.cache/sim-assets, key: "sim-assets-${{ hashFiles('tools/assets/manifest.json') }}", restore-keys: sim-assets- }
-      - run: timeout 840 pnpm assets:pull --quiet --set web,runtime
+      - run: pnpm assets:pull --quiet --set web,runtime
       - run: pnpm --filter web build && pnpm build:viewer
       - name: Chromium
-        run: pnpm --filter @souls/web exec playwright install --with-deps chromium
+        run: pnpm --filter @souls/web exec playwright install chromium
       - name: The engine's programs and its page
         working-directory: v2
         run: |
@@ -42,7 +42,7 @@ jobs:
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
           { echo "V2_BIN=$PWD/target/release"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
           npm ci --prefix web --no-audit --no-fund && (cd web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
-      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - run: brew install --quiet caddy && caddy version
       - name: The client
         run: |
           git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/client"; cd "$RUNNER_TEMP/client"; git fetch -q origin "$SOUL_SHA"; git checkout -q --detach "$SOUL_SHA"; git log -1 --format='client %H'
@@ -52,7 +52,7 @@ jobs:
       - name: The sentences
         timeout-minutes: 55
         shell: bash
-        env: { SLOW: '3', LIMIT_MIN: '50' }
+        env: { SLOW: '1', LIMIT_MIN: '50' }
         run: |
           mkdir -p tools/look-proof "$RUNNER_TEMP/out" "$RUNNER_TEMP/w"; cp .github/trial/look.mjs tools/look-proof/n44-look.mjs; cp .github/trial/take.mjs "$RUNNER_TEMP/take.mjs"
           echo '{"commit":"${{ env.ENGINE }}","client":"${{ env.SOUL_SHA }}","template":"worlds/templates/${{ matrix.world }}.json","rounds":1,"mode":"${{ matrix.mode }}"}' > "$RUNNER_TEMP/job.json"
