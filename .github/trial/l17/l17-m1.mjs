@@ -240,7 +240,7 @@ try {
   const plain = (n) => n.kind.split('@')[0], ground = D.nodes.find((n) => /:ground$/.test(plain(n)))?.id;
   if (!ground) throw new Error('no ground');
   const free = async (size) => { const a = (await god('free', size, '--near', near.join(','))).answer; if (!a?.at) throw new Error(`free ${size}: ${JSON.stringify(a).slice(0, 300)}`); return a.at; };
-  const A = job.all ? near : await free('14x14'), HILL = job.all ? near : await free('44x44').catch(() => A);
+  const A = job.all || job.sleepers ? near : await free('14x14'), HILL = job.all || job.sleepers ? near : await free('44x44').catch(() => A);
   // a room to stand something in: the ground floor with the most things on it
   const byId = new Map(D.nodes.map((n) => [n.id, n])), floorOf = (n) => { for (let m = n, i = 0; m && i < 20; m = byId.get(m.parent), i++) if (/:floor$/.test(plain(m))) return m; return null; };
   const on = new Map(); for (const n of D.nodes) { if (/:(floor|room|door|window|wall|stair)/.test(plain(n)) || !Array.isArray(n.at)) continue; const f = floorOf(n); if (f) on.set(f.id, [...(on.get(f.id) ?? []), n]); }
@@ -310,6 +310,7 @@ try {
   if (job.doors) { const m = await import('./l17-doors.mjs'); await m.doors({ page, god, sleep, say, shot, out, join, facts, save, waitLive }); }
   if (job.doors2) { const m = await import('./l17-doors.mjs'); await m.doors2({ page, god, sleep, say, shot, out, join, facts, save, waitLive, ground, A }); }
   if (job.doors3) { const m = await import('./l17-doors.mjs'); await m.doors3({ page, god, sleep, say, shot, out, join, facts, save, waitLive, ground, A }); }
+  if (job.sleepers) { const m = await import('./l17-sleepers.mjs'); await m.sleepers({ page, god, browser, world, sleep, say, shot, out, join, facts, save, waitLive, work, SRC, PKG }); }
   if (job.asleep) { const m = await import('./l17-asleep.mjs'); await m.asleep({ page, god, browser, world, sleep, say, shot, out, join, facts, save, waitLive, work, SRC, PKG }); }
   if (job.own) { const m = await import('./l17-own.mjs'); await m.own({ page, god, fly, sleep, say, shot, out, join, ground, A, facts, save, waitLive }); }
   facts.errors.push(...con.errors.slice(0, 20));

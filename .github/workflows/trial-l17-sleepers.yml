@@ -1,6 +1,6 @@
-# Trial, never merged (#10989): whether a page opened later knows that a Soul sleeps, on a hosted Mac.
-name: trial l17 asleep
-on: { push: { branches: [trial/l17-asleep-run] } }
+# Trial, never merged (#11075): twelve Souls asleep in the camp, as today and lying down, by day and at night, on a hosted Mac.
+name: trial l17 sleepers
+on: { push: { branches: [trial/l17-sleepers-run] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake, WORLDD_WIND_DOWN: '40,30,5,9,70', SOULS_STREAM_GENERATION_PARTS: '20' }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,8 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: asleep-before, ref: b829a781950cd2d99beee16e96ef8351f7bf49cf, worlds: 'hello-hamlet:asleep:12' }
-          - { name: asleep-after, ref: c3dd55d9eaf8dde2f037d45a73e651eca1e39209, worlds: 'hello-hamlet:asleep:12' }
+          - { name: sleepers, ref: 6472932277abc43ab5f5a405d9c58456a37e2c21, worlds: 'mars-camp:sleepers:12' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
