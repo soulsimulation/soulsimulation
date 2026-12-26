@@ -1322,6 +1322,8 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
     let is_root = |r: Ref| matches!(r, Ref::Node(id) if Some(id) == root);
     // The root's own fields first: a plan or claim list that would not read is refused whatever else.
     let own = |field: &u64| [F_CLAIMS, F_DISTRICTS, F_ZONES].contains(field);
+    // As this edit has made them so far: its rows go into the list that it leaves, not into the one before it.
+    let mut made: BTreeMap<u64, Value> = BTreeMap::new();
     for (i, op) in edit.ops.iter().enumerate() {
         // A link's row is no claim, plan or zone.
         if let Op::Link {
@@ -1362,32 +1364,28 @@ pub(crate) fn judge(edit: &Edit, copy: &Replica) -> Result<(), Refused> {
             }
             _ => continue,
         };
-        let merged;
         let to = match op {
-            Op::Set { to, .. } => to,
+            Op::Set { to, .. } => to.clone(),
             Op::Rows { rows, .. } | Op::RowsOut { rows, .. } => {
-                let now = tree
-                    .handle(id)
-                    .and_then(|h| tree.node(h))
-                    .and_then(|n| n.fields().get(&field).cloned());
+                let now = made.get(&field).or_else(|| fields_of(tree, id).get(&field));
                 // Not a field of rows: the structure check has refused it already.
-                let Some(m) = rows_made(op, now.as_ref(), rows) else {
+                let Some(to) = rows_made(op, now, rows) else {
                     continue;
                 };
-                merged = m;
-                &merged
+                to
             }
             _ => continue,
         };
         let (bad, why) = match field {
-            F_CLAIMS => ("edit.claim-malformed", read_claims(to).err()),
-            F_DISTRICTS => ("edit.district-malformed", read_districts(to).err()),
-            F_ZONES => ("edit.zone-malformed", read_zones(to).err()),
+            F_CLAIMS => ("edit.claim-malformed", read_claims(&to).err()),
+            F_DISTRICTS => ("edit.district-malformed", read_districts(&to).err()),
+            F_ZONES => ("edit.zone-malformed", read_zones(&to).err()),
             _ => continue,
         };
         if let Some(why) = why {
             return refuse(Some(i), bad, why);
         }
+        made.insert(field, to);
     }
     let claims = live(copy);
     let mine = match &edit.claim {

@@ -3147,6 +3147,66 @@ fn a1_a2_plans_and_claims_are_checked_before_they_are_recorded() {
     w.close();
 }
 
+#[test]
+fn the_worlds_own_lists_are_checked_as_one_edit_makes_them_step_by_step() {
+    use replica::edit::claims::{F_CLAIMS, F_ZONES};
+    let mut w = W::new();
+    let (lead, root) = (w.creator(), w.root);
+    let area = |id: &str, x: i64| claim_row(id, "part:north", [x, 0, x + 10, 10]);
+    let zone = |usage: &str| {
+        let ring = Value::Array([0, 0, 10, 0, 10, 10].map(mm).to_vec());
+        Value::Array(vec![text("zone:one"), text(usage), ring])
+    };
+    let rows = |field: u64, row: Value| Op::Rows {
+        node: Ref::Node(root),
+        field,
+        rows: vec![row],
+    };
+    let list = |field: u64, rows: Vec<Value>| set_root(root, field, Value::Array(rows));
+    let ask = |w: &mut W, ops: Vec<Op>| {
+        let v = w.live.version();
+        w.edit(lead, v, ops)
+    };
+    let held = |w: &W, field: u64| {
+        let tree = w.live.tree();
+        let n = tree.node(tree.root()).expect("the root");
+        n.fields().get(&field).cloned()
+    };
+    ask(&mut w, vec![list(F_CLAIMS, vec![area("c:old", 0)])]).expect("an area");
+    // One laid beside the list that the same edit has just set, not beside the old one: over an area of the new list it
+    // is refused, and where only the old one lay it is taken.
+    let set = || list(F_CLAIMS, vec![area("c:new", 100)]);
+    let mut wrong = Vec::new();
+    match ask(&mut w, vec![set(), rows(F_CLAIMS, area("c:over", 105))]).map(|_| ()) {
+        Err(r) if (r.op, r.name) == (Some(1), "edit.claim-malformed") => {}
+        r => wrong.push(format!("two areas that overlap: {r:?}")),
+    }
+    ask(&mut w, vec![list(F_CLAIMS, vec![area("c:old", 0)])]).expect("as it was");
+    match ask(&mut w, vec![set(), rows(F_CLAIMS, area("c:there", 5))]).map(|_| ()) {
+        Ok(()) => {
+            let both = Value::Array(vec![area("c:new", 100), area("c:there", 5)]);
+            assert_eq!(held(&w, F_CLAIMS), Some(both));
+        }
+        r => wrong.push(format!("where only an area of before lay: {r:?}")),
+    }
+    // Two rows, one after the other; and another of the world's lists, one name twice in it.
+    let ops = ["c:a", "c:b"].map(|id| rows(F_CLAIMS, area(id, 300)));
+    match ask(&mut w, ops.to_vec()).map(|_| ()) {
+        Err(r) if (r.op, r.name) == (Some(1), "edit.claim-malformed") => {}
+        r => wrong.push(format!("two that overlap, row by row: {r:?}")),
+    }
+    let twice = vec![
+        list(F_ZONES, vec![zone("use:civic")]),
+        rows(F_ZONES, zone("use:wild")),
+    ];
+    match ask(&mut w, twice).map(|_| ()) {
+        Err(r) if (r.op, r.name) == (Some(1), "edit.zone-malformed") => {}
+        r => wrong.push(format!("a zone named twice: {r:?}")),
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    w.close();
+}
+
 // --- #3700: owner and access marks, and land-use zones ---------------------------------------------------------------
 
 #[test]
