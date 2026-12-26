@@ -1352,7 +1352,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   {"kinds": [<kind>], "by": <the giver's role>}`, so whoever joins can read what it will be offered there, and by whom.
   Refused as it is done: `not-held`; `offer-to-nobody` (nobody else holds the role); `offer-not-for-all` (what it holds
   is shown to some alone). There is one such offer open between two at a time, and one who said no, or did not answer,
-  is not asked again for that giver for a minute: the act is then done and nobody is asked.
+  is not asked again for that giver for a minute: the act is then done and nobody is asked. An act that only hands on
+  holds nothing of the thing, so several do it there at once.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole

@@ -27,7 +27,8 @@
 //! - **Reserved, and ended in one entry** (F3, #2768). Accepting a form writes one entry at commit, in arrival order:
 //!   a `souls:form-started` event and, when the form is done at a thing, the reservation, a `souls:reserves` link from
 //!   the body to the thing. A form done on the body itself or on ground marked [`Forms::shared`], or one that only
-//!   walks to its thing and waits there ([`only_there`]: a warm by a fire, a bridge's cross), reserves nothing. A
+//!   walks to its thing and waits there ([`only_there`]: a warm by a fire, a bridge's cross) or hands on what its actor
+//!   holds ([`hands_on_only`]), reserves nothing. A
 //!   second Soul asking for a reserved thing is refused `thing-reserved`, naming the holder and one next act. A form
 //!   that only takes seats (#4575, [`slots_taken`]: a bench's `sit`, a boat's `board`) holds those seats and not its
 //!   whole thing, so two Souls sit on one bench at once; the second racing for the same seat is refused
@@ -951,6 +952,17 @@ fn only_there(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bo
         && steps
             .iter()
             .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_)))
+}
+
+/// Whether a form with `steps` and `effects` only hands on what its actor holds (#10932): every effect an offer, at least
+/// one, every step a walk, a wait or a move, and no long form's stages. It changes nothing of the thing, so it reserves
+/// nothing there: several hand on at one table at once, also while another works at it.
+fn hands_on_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -> bool {
+    !long
+        && !effects.is_empty()
+        && (effects.iter()).all(|e| matches!(e, form_runner::Effect::Offer { .. }))
+        && (steps.iter())
+            .all(|s| matches!(s, Step::WalkTo { .. } | Step::Wait(_) | Step::Move { .. }))
 }
 
 /// Whether a form with `steps` and `effects` is moves alone (#8301): every step a move, at least one, no effect and no
@@ -2954,6 +2966,7 @@ impl Forms {
         let reserves = node != body
             && !self.shared.contains(&node)
             && !only_there(&steps, &effects, long.is_some())
+            && !hands_on_only(&steps, &effects, long.is_some())
             && own_slot != Some(None);
         // A form that only takes seats reserves those seats, not its whole thing (#4575): two Souls sit on one bench
         // at once, while a form that moves, carries or changes the thing holds all of it.

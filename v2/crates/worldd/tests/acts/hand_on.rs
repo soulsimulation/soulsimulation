@@ -238,6 +238,8 @@ impl Shift {
         self.run.world.stop();
         let mut next = Shift::on(made, store);
         next.sequence = self.sequence;
+        // World time goes on where the log ends, at the latest here.
+        next.tick = self.tick;
         next
     }
 
@@ -273,8 +275,8 @@ fn i10932_what_a_step_holds_out_is_the_others_only_with_its_own_yes() {
     assert_eq!(s.holder(dumpling), Some(boiler));
     assert_eq!(
         s.does(0, "activity:accept", offer),
-        Err("offer-missing".to_owned()),
-        "a yes sent twice"
+        Err("thing-missing".to_owned()),
+        "a yes sent twice: the offer is no more"
     );
     assert_eq!(s.holder(dumpling), Some(boiler));
     s.over();
@@ -337,7 +339,7 @@ fn i10932_the_yes_is_refused_as_every_gives_is() {
     s.over();
 }
 
-/// Two fillers hold theirs out in one tick, and one of them leaves the kitchen in the very tick of the yes to both. Each
+/// Two fillers at one table hold theirs out in one tick, and one of them leaves the kitchen in the very tick of the yes to both. Each
 /// dumpling is in one hand all along: the other filler's goes to the boiler, and the leaver's is where its yes was
 /// answered to put it. Played twice, the world asks in the same order and answers the same.
 #[test]
@@ -443,16 +445,13 @@ fn i10932_a_restart_between_the_offer_and_the_yes_neither_loses_nor_doubles_it()
     let before = s.offers()[0].0;
     let mut s = s.again();
     assert_eq!(s.holder(dumpling), Some(filler));
-    s.to(5);
-    let said = s.does(0, "activity:accept", before);
-    println!("a yes to the offer from before the restart: {said:?}");
-    if said.is_err() {
-        assert_eq!(s.holder(dumpling), Some(filler), "the giver's still");
-        assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
-        let offers = s.offers();
-        assert_eq!(offers.len(), 2, "it is held out again");
-        assert_eq!(s.does(0, "activity:accept", offers[1].0), Ok(()));
-    }
+    let late = s.does(0, "activity:accept", before);
+    assert_eq!(late, Err("thing-missing".to_owned()), "no offer lives on");
+    assert_eq!(s.holder(dumpling), Some(filler), "the giver's still");
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    let offers = s.offers();
+    assert_eq!(offers.len(), 2, "it is held out again");
+    assert_eq!(s.does(0, "activity:accept", offers[1].0), Ok(()));
     assert_eq!(s.holder(dumpling), Some(boiler));
     s.over();
 }
