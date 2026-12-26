@@ -40,6 +40,15 @@ test('a thing the world itself moves is drawn where it goes, not here; one that 
   assert.deepEqual(said(at(1), at(1, goes))[entityId('c')], [[1, 0, 0], false]);
 });
 
+test('a thing on its way then is the takes\' where today has its picture; gone or made another since it is told, and so is one that is on its way today only', () => {
+  const car = (x: number, more = {}) => world(node('c', 'x:car', [x, 0, 0], more)), goes = { course: new Uint8Array(1), turns: true }, id = entityId('c');
+  assert.deepEqual([said(car(1, goes), car(2)), said(car(1, goes), car(2, goes)), said(car(1, goes), car(1))], [{}, {}, {}], 'the takes move today\'s');
+  assert.deepEqual(said(car(1, goes), world()), { [id]: [[1, 0, 0], false] }, 'gone since');
+  assert.deepEqual(said(car(1, goes), world(node('c', 'x:cart', [2, 0, 0])))[id], [[1, 0, 0], false], 'another thing since');
+  assert.deepEqual(said(car(1), car(2, goes)), { [id]: [[1, 0, 0], true] }, 'it stood then, and is on its way today');
+  assert.deepEqual([said(world(), car(2)), said(world(), car(2, goes))], [{ [id]: [null, false] }, { [id]: [null, false] }], 'it was not there yet');
+});
+
 const KIT = { format: 'souls-entry/1', kind: 'x:bath', owner: 'thing', geometry: { bounds_mm: [600, 900, 600], parts: [{ kind: 'cyl', at: [0, 400, 0], r: 80, h: 800, tint: 'stone' }], palette: { stone: '#9a9488' } } };
 test('a thing that is gone today is drawn by its kind, a thing of the world\'s own as its first scene has it', () => {
   const kind = node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) }), then = world(node('a.1', 'x:bath@aa', [2, 0, -1]), node('a.2', 'eden:bench', [3, 0, 0], { origin: 'e_abcd1234' })), now = world(kind);
@@ -70,6 +79,15 @@ test('today\'s house goes in the frame the old bath comes, not before its pictur
   // to and fro over its move: the one picture, stood elsewhere
   assert.deepEqual([past.at(6e6, host, from, {}, {}, () => 0)[BATH].pose!.p, past.at(2e6, host, from, {}, {}, () => 0)[BATH].pose!.p, made.length], [[7, 0, 0], [1, 0, 0], 1]);
   assert.equal(past.at(3e6, host, null)[BATH].made !== undefined, true, 'while the next window is read, what is drawn stays');
+  assert.deepEqual([past.at(null, host, null), made[0].gone], [{}, 1]);
+});
+
+test('a thing that was driven and is gone today is made once and goes its way, turned as it goes; back in the present it is gone', () => {
+  const { from, host, made } = page(), yard = node('yard', 'souls:place', [100, 0, 0]), car = node('v.1', 'x:bath@aa', [1, 0, 0], { parent: 'yard', course: new Uint8Array(1), turns: true });
+  const now = world(node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) })), past = new ThingsPast(() => now), id = `${entityId('v.1')}@then`;
+  const drive = { ...from, changes: [], parts: { recorded: { *nodesAt() { yield root; yield yard; yield car; }, hasSamples: () => false } }, way: (n: string, us: number) => (n === 'v.1' ? { p: [1e6, 0, us], yaw: us > 2e6 ? Math.PI / 2 : 0 } : null) } as unknown as PastWindow;
+  const at = (us: number) => { const { p, q } = past.at(us, host, drive, {}, {}, () => 0)[id].pose!; return [...p, ...q].map((v) => +v.toFixed(3)); };
+  assert.deepEqual([at(1e6), at(3e6), made.length], [[101, 0, 1, 1, 0, 0, 0], [101, 0, 3, .707, 0, .707, 0], 1]);
   assert.deepEqual([past.at(null, host, null), made[0].gone], [{}, 1]);
 });
 
