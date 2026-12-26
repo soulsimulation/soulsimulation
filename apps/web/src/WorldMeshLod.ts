@@ -26,7 +26,7 @@ export const DESKTOP_MESH_LOD:MeshLodOptions=Object.freeze({...PHONE_MESH_LOD,ma
  * 2.5 cm: with little weight a copy lost the rounded rim of a thin wall and the wall was lit as the rim, from a few metres on. */
 const COLOUR_WEIGHT=0.5,NORMAL_WEIGHT=typeof location!=='undefined'&&/[?&]oldweight\b/.test(location.search)?0.05:0.5;
 type Level={geometry:THREE.BufferGeometry;error:number;triangles:number};
-type Entry={mesh:THREE.Mesh;base:THREE.BufferGeometry;centre:THREE.Vector3;radius:number;levels:Level[]|null;pending?:boolean;cancel?:()=>void};
+type Entry={mesh:THREE.Mesh;base:THREE.BufferGeometry;centre:THREE.Vector3;radius:number;levels:Level[]|null;other?:Level[];pending?:boolean;cancel?:()=>void};
 
 /** Copies of what the simplifier needs from a geometry (transferable to a worker; the geometry itself is untouched). */
 export function lodInput(geometry:THREE.BufferGeometry):LodInput{
@@ -68,7 +68,7 @@ export class WorldMeshLod{
     if('isAsync' in s){
       const reservation=s.reserve?.();if(reservation===null)return false;
       let result:Promise<LodLevel[]>;
-      try{result=(reservation??s).levels(lodInput(e.base),this.o.ratios,this.o.maxWorldError/scale);}
+      try{const one=(reservation??s).levels(lodInput(e.base),this.o.ratios,this.o.maxWorldError/scale),old=lodInput(e.base);if(e.base.attributes.normal)old.parts[old.parts.length-1].w=0.05;result=one.then(a=>(s as AsyncSimplifier).levels(old,this.o.ratios,this.o.maxWorldError/scale).then(b=>{(a as unknown as {other:LodLevel[]}).other=b;return a;}));}
       catch(error){reservation?.cancel();throw error;}
       e.pending=true;e.cancel=reservation?.cancel;this.inFlight++;
       void Promise.resolve(result).then(levels=>{
@@ -79,6 +79,7 @@ export class WorldMeshLod{
     this.attach(e,buildLevels(s,e.base,this.o.ratios,this.o.maxWorldError/scale));return true;
   }
   private attach(e:Entry,levels:LodLevel[]){
+    const other=(levels as unknown as {other?:LodLevel[]}).other;if(other){this.attach(e,other);e.other=e.levels??[];}
     e.levels=levels.map(({index,error,triangles})=>{
       const g=new THREE.BufferGeometry();for(const [k,a] of Object.entries(e.base.attributes))g.setAttribute(k,a);
       g.setIndex(new THREE.BufferAttribute(index,1));g.boundingSphere=e.base.boundingSphere;g.boundingBox=e.base.boundingBox;g.name=`${e.base.name||'mesh'} lod ${triangles}`;
@@ -98,7 +99,7 @@ export class WorldMeshLod{
       const d=this.world.copy(e.centre).applyMatrix4(m.matrixWorld).distanceTo(cam)-e.radius*scale;
       if(d<=0){tris+=n;continue;}
       const allowed=this.o.maxErrorPx*d/pxPerUnit;let pick:Level|null=null;
-      for(const l of e.levels)if(l.error*scale<=allowed)pick=l;else break;
+      for(const l of (globalThis as {__oldWeight?:boolean}).__oldWeight&&e.other?e.other:e.levels)if(l.error*scale<=allowed)pick=l;else break;
       if(pick){m.geometry=pick.geometry;this.swapped.push(e);coarser++;tris+=pick.triangles;}else tris+=n;
     }
     Object.assign(this.stats,{meshes:this.entries.size,ready,coarser,triangles:tris,fullTriangles:full,cpuMs:performance.now()-t0});
