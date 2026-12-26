@@ -368,10 +368,12 @@ const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
   const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand' || p?.role === 'grip'));
   return Object.keys(out).length ? out : null;
 };
-/** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`). */
+/** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`).
+ *  #11025: and where its seats stand, for which of its parts go round with them (`turningParts`). */
 const pageRide = (e: object) => {
-  const ride = (e as { ride?: { ground?: unknown; returns?: unknown; stops?: unknown } }).ride;
-  return ride ? { ride: { ground: ride.ground, returns: ride.returns, stops: ride.stops } } : {};
+  const { ride, slots } = e as { ride?: { ground?: unknown; returns?: unknown; stops?: unknown; seats?: unknown }; slots?: Record<string, { at_mm?: unknown }> };
+  const at = (Array.isArray(ride?.seats) ? ride.seats : []).map((s) => slots?.[String(s)]?.at_mm).filter(Array.isArray);
+  return ride ? { ride: { ground: ride.ground, returns: ride.returns, stops: ride.stops, ...(at.length ? { seats_mm: at } : {}) } } : {};
 };
 /** #10758: from which of its places a thing is driven (bridge.ts `driveOf`: such a thing is drawn where its course has it). */
 const pageDrive = (e: object) => {

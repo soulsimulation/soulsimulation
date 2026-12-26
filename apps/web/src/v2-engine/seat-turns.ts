@@ -45,7 +45,8 @@ export function ringTurn(rests: readonly V3[], now: readonly V3[]): SeatTurn | n
   return { axis: AXES[i], angle: Math.atan2(s, c) };
 }
 
-type RideEntry = { ride?: { ground?: unknown; returns?: unknown; stops?: unknown; seats?: unknown }; points?: Record<string, { at_mm?: unknown }>; slots?: Record<string, { at_mm?: unknown }>;
+/** `seats_mm`: where the seats stand, in the build's copy of an entry, which has no `slots` (vite.config.ts `pageRide`). */
+type RideEntry = { ride?: { ground?: unknown; returns?: unknown; stops?: unknown; seats?: unknown; seats_mm?: unknown }; points?: Record<string, { at_mm?: unknown }>; slots?: Record<string, { at_mm?: unknown }>;
   geometry?: { parts?: unknown }; looks?: { model?: unknown; table?: unknown; shape?: unknown } };
 /** #11025: the parts of a ride, drawn from its entry's own shape, that go round with its seats: those its looks table turns about the
  *  axis of the ring its seats stand in. The table can turn a part once, from one state to the other; the seats go all the way,
@@ -54,7 +55,7 @@ type RideEntry = { ride?: { ground?: unknown; returns?: unknown; stops?: unknown
 export function turningParts(e: RideEntry | null): { axis: Axis; role: string; hung: boolean; parts: ReadonlySet<string> } | null {
   const shapes = (e?.looks?.shape as { shapes?: unknown } | undefined)?.shapes, table = e?.looks?.table;
   if (!e?.ride || !Array.isArray(shapes) || !Array.isArray(table) || (Array.isArray(e.geometry?.parts) && e.geometry.parts.length)) return null;
-  const at = (Array.isArray(e.ride.seats) ? e.ride.seats : []).map((s) => e.slots?.[String(s)]?.at_mm).filter(Array.isArray) as [number, number, number][];
+  const at = (Array.isArray(e.ride.seats_mm) ? e.ride.seats_mm : (Array.isArray(e.ride.seats) ? e.ride.seats : []).map((s) => e.slots?.[String(s)]?.at_mm)).filter(Array.isArray) as [number, number, number][];
   const axis = ringTurn(at, at)?.axis;
   if (!axis) return null;
   const turned = new Set<string>(table.filter((r) => r?.do === 'rotate' && r.axis === axis && typeof r.part === 'string').map((r) => r.part));

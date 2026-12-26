@@ -6,7 +6,7 @@ import { LOOKS } from './src/creatures/looks.ts';
 import { thingFront } from './src/camera/place-shot.ts';
 import { strikesOf } from './src/gen-mesh/struck.ts';
 import { kindDef } from './src/v2-engine/creator-kinds.ts';
-import { rideFacts } from './src/v2-engine/seat-turns.ts';
+import { rideFacts, turningParts } from './src/v2-engine/seat-turns.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
@@ -32,9 +32,9 @@ test('#10093: what an entry says of its ride goes with its looks', () => {
   (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
   (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { ride?: object; points?: Record<string, object> }>; const rides: string[] = [];
-  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; ride?: { ground: string; returns: boolean; stops?: string[] }; points?: Record<string, object> }; if (!looks[e.kind]) continue;
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; ride?: { ground: string; returns: boolean; stops?: string[]; seats?: string[] }; slots?: Record<string, { at_mm?: number[] }>; points?: Record<string, object> }; if (!looks[e.kind]) continue;
     // The page's copy is JSON: a ride without stops of its own (#10182: it calls at stops that stand in the world) has none there.
-    assert.deepEqual(looks[e.kind].ride, e.ride && JSON.parse(JSON.stringify({ ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops })), e.kind);
+    assert.deepEqual(looks[e.kind].ride, e.ride && JSON.parse(JSON.stringify({ ground: e.ride.ground, returns: e.ride.returns, stops: e.ride.stops, ...(e.ride.seats?.length ? { seats_mm: e.ride.seats.map((s) => e.slots![s].at_mm) } : {}) })), e.kind);
     for (const s of e.ride?.stops ?? []) assert.deepEqual(looks[e.kind].points?.[s], e.points![s], `${e.kind}: where its stop ${s} is`); if (e.ride) rides.push(e.kind); }
   assert.ok(rides.length >= 4 && rides.includes('eden:open_bus'), `the rides: ${rides}`);
 });
@@ -143,6 +143,7 @@ test('what the page reads of an entry is the same in the build\'s copy of it', (
     return { make, size, palette, state, tags, fields: d.fields, texts: d.texts };
   };
   const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
+    turning: (e) => { const t = turningParts(e as never); return t && { ...t, parts: [...t.parts] }; },
     drive: (e) => typeof e.vehicle?.drive === 'string', grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact') };
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
