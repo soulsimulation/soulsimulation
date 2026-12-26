@@ -13,7 +13,8 @@ import { seededLooksReady, type CatalogueBody } from './take-bodies.ts';
 import { TICK_US, TICKS, type Frame, type RecordedChunk } from './takes.ts';
 import type { HistoryMsg, Seeked } from './history-worker.ts';
 import type { PastWindow, ThingsPast } from './things-then.ts';
-import { facingAt, facingKey, keepPlaces, placeAt } from './course-samples.ts';
+import { facingAt, facingKey, keepPlaces, placeAt, seatKey } from './course-samples.ts';
+import { ringTurn, setPastTurns, type SeatTurn } from './seat-turns.ts';
 import type { GesturesAt } from './history-nodes.ts';
 import { DAY_US, dayIndexKey, headerKey, yearCountsKey } from './history-keys.ts';
 import { once } from './history-keep.ts';
@@ -47,6 +48,14 @@ export class V2History {
   carry(at:number){for(let i=this.carryWindows.length-1;i>=0;i--){const w=this.carryWindows[i];if(w.from<=at&&at<=w.to)return w;}return null;}
   /** #10225: the weather at world µs `at` of a past window that is held, as the world had it then; null: its history says none. */
   weather(at: number) { return this.carry(at)?.weather.filter((w) => w[0] <= at).at(-1)?.[1] ?? null; }
+  /** #11025: the rings of seats of the windows read last, and where each seat was. */
+  private ringWindows: { from: number; to: number; rings: ReturnType<V2Bridge['ringsHeld']>; places: Map<string, number[]> }[] = [];
+  /** How far round the seats of thing `entity` were at world µs `t`; null outside the windows held, and of what has no such ring. */
+  turn(entity: string, t: number): SeatTurn | null {
+    const w = this.ringWindows.filter((x) => x.from <= t && t < x.to).at(-1), ring = w?.rings.find((r) => r.entity === entity);
+    const now = ring && [...ring.rests.keys()].map((slot) => placeAt(w!.places.get(seatKey(ring.id, slot)), t));
+    return now?.every((p) => p !== null) ? ringTurn([...ring!.rests.values()], now) : null;
+  }
   /** #10179: what the world itself moved over the windows read last. */
   private movedWindows: { from: number; to: number; bodies: MovedBodies }[] = [];
   /** The things the world itself moved that were there at world time `t`, ms, a moment the page shows from the past. */
@@ -209,6 +218,8 @@ export class V2History {
       const from2 = Math.floor(next / TICK_US);
       return this.chunks(from2, from2 + (to - from), limit, signal, nowTick ?? to);
     }
+    const rings = got.size ? bridge.ringsHeld() : [];
+    if (rings.length) this.ringWindows = [...this.ringWindows, { from: Math.min(...got.keys()) * TICK_US, to: Math.max(...[...got.values()].map((c) => c.toTick)) * TICK_US, rings, places }].slice(-12);
     if (got.size && bridge.movers.size) {
       this.movedWindows.push({ from: Math.min(...got.keys()) * TICK_US / 1000, to: Math.max(...[...got.values()].map((c) => c.toTick)) * TICK_US / 1000, bodies: bridge.movers });
       if (this.movedWindows.length > 12) this.movedWindows.shift();
@@ -264,7 +275,7 @@ export const setPlaySpeed = (x: number) => { speed = [1, 2, 4, 8].includes(x) ? 
 
 /** The page's past-time source while it shows a moved world (LiveWorld's rewind asks it first), else null. */
 let current: V2History | null = null;
-export const setV2History = (h: V2History | null) => { current?.stop(); current = h; };
+export const setV2History = (h: V2History | null) => { current?.stop(); current = h; setPastTurns(h && ((entity, t) => h.turn(entity, t))); };
 export const v2History = () => current;
 /** #5006 row 14: the world's history export, absolute (God Mode's edit log reads its event index), or null. */
 export const v2HistoryBase = () => (current ? new URL(current.base, location.href).href : null);

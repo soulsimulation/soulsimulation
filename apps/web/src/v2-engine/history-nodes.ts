@@ -43,6 +43,7 @@ export function nodeRec(v: Map<number, unknown>): NodeRec {
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
   if (f.get(33) instanceof Uint8Array) (rec as NodeRec & { look?: string }).look = text.decode(f.get(33) as Uint8Array); // #10158: a Soul's own look at that time, as the live reader reads it
   if (f.has(80)) Object.assign(rec, courseOf(f.get(80), encode));
+  const seats = f.get(88); if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)])); // #11025: the ways of a ride's seats, as the live reader reads them
   Object.assign(rec, roamOf(f, encode)); // #10179
   // the world node's calendar, zone and weather, as the live reader reads them (#10225: without the zone the past was lit at UTC)
   const sky = skyFields(f);

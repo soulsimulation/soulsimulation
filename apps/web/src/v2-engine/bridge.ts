@@ -818,6 +818,13 @@ export class V2Bridge {
     return key ?? layerId(n);
   }
 
+  /** #11025: each ring of seats as this copy has it, for a past window to keep (history.ts): its thing's entity id and node, and
+   *  where its seats were declared (µm), by slot. */
+  ringsHeld(): { entity: string; id: string; rests: Map<number, [number, number, number]> }[] {
+    return [...this.seatRings()].map(([entity, { id, slots }]) => ({ entity, id, rests: new Map(slots.map((slot) => {
+      const row = this.slotRow(this.nodes.get(id), slot)!; return [slot, [row[1] * 1000, row[2] * 1000, row[3] * 1000]]; })) }));
+  }
+
   /** #6812: the turn of thing `entity`'s ring of seats at world time `t`: from their declared points to where their
    *  courses have them (seat-turns.ts `ringTurn`); null when the world moves none of its seats round a ring. */
   seatTurn(entity: string, t: number): SeatTurn | null {

@@ -96,5 +96,8 @@ let source: { at: (entity: string, t: number) => SeatTurn | null; entities: () =
 export function setSeatTurns(s: typeof source): void { source = s; }
 /** The drawn things whose seats the world moves round a ring (their page entity ids). */
 export function seatTurnEntities(): readonly string[] { return source?.entities() ?? []; }
+/** #11025: a past window has its own (history.ts): the live copy knows only the last minutes, and gives its oldest for all before them. */
+let past: ((entity: string, t: number) => SeatTurn | null) | null = null;
+export function setPastTurns(p: typeof past): void { past = p; }
 /** The turn of thing `entity`'s seats at world time `t` (µs); null when the world moves none of its seats. */
-export function seatTurnAt(entity: string, t: number): SeatTurn | null { return source?.at(entity, t) ?? null; }
+export function seatTurnAt(entity: string, t: number): SeatTurn | null { return past?.(entity, t) ?? source?.at(entity, t) ?? null; }
