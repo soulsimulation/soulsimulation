@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createWorldOrbitControls,WorldNavigation,type NavigationContext} from '../src/WorldNavigation.ts';
-import {WorldRtsCamera,NEAR_LIMIT,heldEye} from '../src/WorldRtsCamera.ts';
+import {WorldRtsCamera,NEAR_LIMIT,FULL_TURN_DISTANCE,heldEye} from '../src/WorldRtsCamera.ts';
 import {cameraGround,CAMERA_GROUND_MARGIN} from '../src/WorldCameraGround.ts';
 
 // #10949, what you press is what you turn round: the page's own parts (WorldNavigation, OrbitControls, WorldRtsCamera, the ground
@@ -254,6 +254,19 @@ test('#10949 a small wheel step after a drag leaves its glide; toward a far poin
     f.down(800,450);f.drag([800,450],[200,0],()=>{},10);f.up(1000,450);let p=f.camera.position.clone();f.frame();const before=f.camera.position.distanceTo(p);
     f.send(f.canvas,'wheel',1000,450,{deltaY:-4});p=f.camera.position.clone();f.frame();const after=f.camera.position.distanceTo(p);assert.ok(before>2&&after>before*.85,`${before} m a frame, then ${after}`);
     f.frame(2);p=f.camera.position.clone();f.send(f.canvas,'wheel',800,170,{deltaY:-.1});f.frame();assert.ok(f.camera.position.distanceTo(f.rts.pivot)>100&&f.camera.position.distanceTo(p)<.5,`no leap: ${f.camera.position.distanceTo(p)} m, the point ${f.camera.position.distanceTo(f.rts.pivot)} m off`);
+  }finally{f.done();}
+});
+
+test('#10949 round a far point a drag turns slower: the eye goes no farther than round one 60 m off, the point under the mouse',()=>{
+  const f=page(),most=FULL_TURN_DISTANCE*40*RAD;try{  // 100 px are 40 degrees; the way along the circle at 60 m
+    const went=(distance:number,by:readonly [number,number])=>{const tilt=12*RAD;f.look([0,distance*Math.sin(tilt),distance*Math.cos(tilt)],[0,0,0]);const world=f.under(800,450)!,v=f.view();
+      assert.ok(Math.abs(f.camera.position.distanceTo(world)-distance)<.01);f.down(800,450);f.drag([800,450],by,()=>f.held(`${distance} m off`,world,800,450),10);f.up(800+by[0],450+by[1]);f.frame(200);f.held(`${distance} m off, after it`,world,800,450);
+      return {rise:f.camera.position.y-v.p.y,far:f.camera.position.distanceTo(v.p),turn:f.turned(v)};};
+    for(const by of [[0,100],[100,0]] as const){const near=went(20,by),at=went(FULL_TURN_DISTANCE,by);
+      assert.ok(Math.abs(at.turn-near.turn)<.01&&(by[0]!==0||Math.abs(at.turn-40)<.5),`60 m and nearer: ${near.turn} and ${at.turn} degrees`);assert.ok(Math.abs(at.far/near.far-3)<.01,'as far as the distance says');
+      for(const distance of [80,110,150]){const far=went(distance,by);assert.ok(far.rise<=most&&far.far<=most,`${distance} m off, ${by}: rises ${far.rise} m, goes ${far.far}; at 60 m ${at.rise}, ${at.far}`);
+        assert.ok(far.far>at.far*.9,'and not stuck');}
+      if(by[0]===0)for(const distance of [200,280])assert.ok(Math.abs(went(distance,by).turn-14)<.3,`${distance} m off: still a turn`);}
   }finally{f.done();}
 });
 
