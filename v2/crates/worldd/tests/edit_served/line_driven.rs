@@ -267,7 +267,11 @@ fn i10926_whoever_sits_in_front_as_the_new_entry_comes_drives_on() {
     let front = front.expect("somebody in the front seat");
     l.between(3_000);
     drop(server);
-    takes(&l, "open_bus", &std::fs::read_to_string(kinds().join(BUS)).unwrap());
+    takes(
+        &l,
+        "open_bus",
+        &std::fs::read_to_string(kinds().join(BUS)).unwrap(),
+    );
     let (_server, _) = l.serve(&[]);
     for stop in ["stop_2", "stop_3"] {
         let said = l.at(stop);

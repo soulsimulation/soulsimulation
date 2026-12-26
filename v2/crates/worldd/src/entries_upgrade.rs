@@ -2135,7 +2135,8 @@ mod tests {
     fn a_line_that_is_driven_now_comes_to_a_world_and_to_a_fork() {
         let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
         let shipped = std::fs::read_to_string(content.join("vehicles/open_bus.json")).unwrap();
-        let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/edit_served/bus_by_itself.json");
+        let own =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/edit_served/bus_by_itself.json");
         let was = std::fs::read_to_string(own).unwrap();
         let d = scratch("driven");
         let file = |at: &str, text: String| library(&d.join(at), &[("open_bus.json", text)]);
