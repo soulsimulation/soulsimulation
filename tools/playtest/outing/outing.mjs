@@ -8,6 +8,7 @@
 //        [--template worlds/templates/mars-bombay-beach.json] [--model claude-opus-5-6] [--minutes 45] [--quiet 180] [--client <a built client, soul's served/build.mjs --out>]
 //   --roads: the highway and the streets, the paved roads, say in this world's own copy of the template that cars drive on them both ways, so that a
 //   car keeps to them; no template says so yet.
+//   --world <folder>: a stopped world's own folder, with its car in it, in the template's place: it is copied, the copy runs, nothing is placed.
 //   --fake: scripted minds (fake.mjs) in the agents' place, to try everything but the agents: no model, no login.
 //   V2_BIN, V2_REPLICA_PKG: the engine's programs and replica (v2/tools/dev/run.sh); without them they are built.
 //
@@ -20,7 +21,7 @@
 //
 // Only runs that test the agents use this: it is live. It uses the login the tester's Claude Code has, and no key.
 import { spawn } from 'node:child_process';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -34,7 +35,7 @@ import { closeViewers, pageKey, streamViewer } from '../observer/new-engine/stre
 import { fakeMind } from './fake.mjs';
 
 const { values: o } = parseArgs({ options: { out: { type: 'string' }, ask: { type: 'string' }, names: { type: 'string', default: 'Wren,Moss,Juno' }, template: { type: 'string', default: 'worlds/templates/mars-bombay-beach.json' },
-  model: { type: 'string', default: 'claude-opus-5-6' }, minutes: { type: 'string', default: '45' }, quiet: { type: 'string', default: '180' }, client: { type: 'string' }, homes: { type: 'string' }, fake: { type: 'boolean', default: false }, roads: { type: 'boolean', default: false } } });
+  model: { type: 'string', default: 'claude-opus-5-6' }, minutes: { type: 'string', default: '45' }, quiet: { type: 'string', default: '180' }, client: { type: 'string' }, homes: { type: 'string' }, fake: { type: 'boolean', default: false }, world: { type: 'string' }, roads: { type: 'boolean', default: false } } });
 if (!o.out || !o.ask) { console.error('outing.mjs --out <new folder> --ask <file>'); process.exit(2); }
 const dir = resolve(o.out);
 if (existsSync(dir)) { console.error(`${dir} exists: name a new folder`); process.exit(2); }
@@ -56,7 +57,8 @@ if (o.roads) {
 const made = { template, map: 'content/worlds/mars/map.json', rows: [{ def: 'core/open-car@1', entry: 'eden:open_car', forms: 'own' }],
   add: [{ op: 'place', def: 'core/open-car@1', name: 'camp-car', p: at, r: yaw }] };
 
-writeFileSync(join(dir, 'made.json'), JSON.stringify({ ...made, template: o.roads ? 'template.json' : template }));
+if (o.world && !existsSync(join(o.world, 'world/world.json'))) { console.error(`${o.world}: no world's folder (world/world.json)`); process.exit(2); }
+writeFileSync(join(dir, 'made.json'), JSON.stringify(o.world ? { world: true } : { ...made, template: o.roads ? 'template.json' : template }));
 
 const run = servedRun({ log: (s) => say('run', { s }) }), seats = [];
 let world, busy = 0, lastNews = Date.now(), over = null, newest = null;
@@ -128,11 +130,13 @@ async function watch() {
 }
 
 try {
-  const { facts } = worldOf(made, dir);
+  // a kept world: a copy of it (copy-on-write where the disk can), without the sockets and locks of the run it comes from
+  if (o.world) cpSync(resolve(o.world), join(dir, 'world'), { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (f) => !/\/(w\.sock|w\.views|ctl\.lock)$/.test(f) });
+  const facts = o.world ? null : worldOf(made, dir).facts;
   world = await startWorld({ facts, dir: join(dir, 'world'), history: true });
   run.onStop(async () => { closeViewers(); await stopWorld(world); });
   if (o.client) cpSync(o.client, join(world.dir, 'client'), { recursive: true });   // the world serves it in the pinned one's place
-  say('the world runs', { page: world.page, pid: world.pid, bootMs: world.bootMs, car: at });
+  say('the world runs', { page: world.page, pid: world.pid, bootMs: world.bootMs, car: o.world ? 'its own' : at });
   for (const n of NAMES) seats.push(await pair(n));
   await watch();
   seats.forEach(open);
