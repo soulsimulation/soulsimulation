@@ -182,6 +182,9 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
 
+/** #10758: a boat within this of its mooring, µm, lies there. */
+const MOORED = 10_000;
+
 /** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
  *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
  *  twice a second for each of 24 chunks.) One with a number that is none stays as it is: the page drops it, as before. */
@@ -201,6 +204,7 @@ export class V2Bridge {
   private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
   /** #10093: what each kind's entry says of its ride, once read (null: it has none). */
   private readonly kindRides = new Map<string, RideFacts | null>();
+  private readonly kindDrives = new Map<string, boolean>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
   private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
@@ -426,6 +430,7 @@ export class V2Bridge {
       }
       // #8300: a press whose record says where on its thing it touches puts the hand there (take-gestures.ts `FormPress.at`)
       if (g?.press && m.touch) { const w = this.world(m.touch.on, 0, m.start); if (w) { const v = rotate(w.q, m.touch.at); g.press.at = [(w.p[0] + v[0]) / 1e6, (w.p[1] + v[1]) / 1e6, (w.p[2] + v[2]) / 1e6]; } }
+      else if (g?.press && touch && !this.tracks.has(this.nodes.get(m.target!)?.parent ?? '') && !this.onCourseFrame(m.target!)) { g.press.at = [touch[0] / 1000, touch[2] / 1000, touch[1] / 1000]; g.press.declared = true; } // #10973: a contact no part carries is where the thing's kind declares it (`touchOf`), world mm [x, z, y]; none for a thing in a hand or under way: the point would stay behind
       if (g) addGesture(t.gestures, this.memberMove(m, t.gestures) ? heldToBeat(g) : g); // (a reach of this part is in the list already)
     }
     // #8127: a member's move held to the beat (takes.ts `heldToBeat`) is cut only by a run that ends before its record does
@@ -465,7 +470,7 @@ export class V2Bridge {
           if (Array.isArray(bounds)) this.kindBounds.set(n.defines, bounds);
           learnOwn(n.defines, entry?.moves); // #10933: its own movements, before a record names one, now or looking back
         } catch { /* malformed entry supplies no metadata */ }
-        this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines);
+        this.kindEntryBytes.set(n.defines, n.entry); this.kindContacts.delete(n.defines); this.kindRides.delete(n.defines); this.kindDrives.delete(n.defines);
       }
     }
     if (this.onCourse && nodes.some((n) => n.course || n.seats)) { const f = this.onCourse; this.onCourse = null; f(); }
@@ -614,6 +619,16 @@ export class V2Bridge {
     try { ride = rideFacts(JSON.parse(new TextDecoder().decode(bytes))); } catch { /* a malformed entry has no ride */ }
     this.kindRides.set(kind, ride);
     return ride;
+  }
+
+  /** #10758: whether a kind's entry says that somebody drives it, from which place (as `rideOf`: asked again till the page has it). */
+  private driveOf(kind: string): boolean {
+    const known = this.kindDrives.get(kind), bytes = known === undefined ? this.kindEntryBytes.get(kind) ?? kindEntry(kind.split('@')[0]) : undefined;
+    if (known !== undefined || !bytes) return known ?? false;
+    let drive = false;
+    try { drive = typeof JSON.parse(new TextDecoder().decode(bytes))?.vehicle?.drive === 'string'; } catch { /* a malformed entry is driven by nobody */ }
+    this.kindDrives.set(kind, drive);
+    return drive;
   }
 
   /** #8364: where a hand holds thing `id` so that the thing does not move as it goes into or out of the hand, world mm
@@ -847,8 +862,10 @@ export class V2Bridge {
       const plain = n.kind.split('@')[0].split(':').pop()!;
       const entity = this.pageKey(n);
       if (n.turns || this.places.has(facingKey(id))) isDriven(entity);
+      // #10758: a boat's course says no headings (it lies as it was moored): it is driven once it is away from its mooring
+      const rowed = (t: number) => { const p = n.course && !n.turns && this.driveOf(n.kind) ? this.coursePos(n, t) : null; if (p && Math.hypot(p[0] - n.pos[0], p[1] - n.pos[1], p[2] - n.pos[2]) > MOORED) isDriven(entity); };
       out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
-        at: (t) => { const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
+        at: (t) => { rowed(t); const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
     // rider sits in it, `sample`); keyed by the ride's entity id and the slot.
@@ -952,10 +969,12 @@ export class V2Bridge {
     // A declared standing slot keeps its root; a seat/bed supplies the floor-relative root and seat height.
     const thing = slot !== null ? this.nodes.get(frame) : undefined;
     let seat: Seat | undefined;
-    // a slot of a thing on a course is a ride's place: the body stands in it and rides (take-bodies.ts postureOf)
+    // a slot of a thing on a course is a ride's place: the body stands in it and rides (take-bodies.ts postureOf), unless its
+    // entry says how a body is in it (#10758: whoever rows sits at the oars)
     if (thing) {
       const row = this.slotRow(thing, slot);
-      seat = thing.course && !thing.turns ? { height: 0, lie: false, ride: true } : seatOf(thing.kind, row, this.declaredSlot(thing, slot));
+      const said = this.declaredSlot(thing, slot);
+      seat = thing.course && !thing.turns && !(said && said.posture !== 'stand') ? { height: 0, lie: false, ride: true } : seatOf(thing.kind, row, said);
       // #6812: a seat carried round by its cabin is as high over the cabin's floor wherever it is
       const carried = seat && slot !== null ? this.movingSeatHeight(thing, slot) : undefined;
       if (seat && carried !== undefined) seat = { ...seat, height: carried };
