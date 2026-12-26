@@ -435,6 +435,8 @@ async fn a_second_soul_reaches_the_point_while_the_first_rests_where_one_stands_
         &format!(r#"{{"ring_wide":{}}}"#, to_the_point(400)),
         steps,
     )
+    // Not far enough to be made from behind the one who stands on the point.
+    .replacen("\"reach_mm\":700", "\"reach_mm\":500", 1)
     .replacen(
         r#""points":{"#,
         r#""points":{"front":{"role":"stand","at_mm":[0,0,800],"yaw_mdeg":180000},"#,
