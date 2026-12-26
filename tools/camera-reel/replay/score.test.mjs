@@ -1,18 +1,17 @@
 // Every measure of the scoreboard can be wrong: each is shown one good and one bad made-up shot list (README.md, "Definitions").
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, plainDirector, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
-import { against, countedApart, different, everyRecording, duel, listNumbers, ranIn, verdict } from './contest.mjs';
+import { against, countedApart, different, drawnFrom, everyRecording, duel, listNumbers, notTaken, ranIn, verdict } from './contest.mjs';
 import { changedSince, codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
 import { Lens } from './box.mjs';
-import { stripTypeScriptTypes } from 'node:module';
-import { wayRows } from '../../../apps/web/src/v2-engine/source/source.ts';
-import { nativeId } from '../../../apps/web/src/v2-engine/source/carry-fields.ts';
+import { LEFT_OUT } from '../../../apps/web/src/v2-engine/history-nodes.ts';
+import { nodeRecord } from '../../../apps/web/src/v2-engine/source/node-record.ts';
 import { FORMAT, load, sameWorld, save, solid, standing, standsIn, standsSum } from './recording.mjs';
 
 const item = (what, who, since, end, more = {}) => ({ what, name: null, who: new Set(who), target: null, since, begun: what === 'walk' ? null : since, end, ended: true, lines: [], ...more });
@@ -289,12 +288,11 @@ test('what stands in the way is kept, and a recording without it is refused', ()
     ...[{ solids: o.solids.map(([x, z, , , ...more]) => [x, z, 1, 1, ...more]) }, { solids: [...o.solids, ...o.solids] }, { pos: [1, 0, 0] }, { rot: [0, 1, 0, 0] }, { parent: 'a' }, { doorways: [[0, 0, 90000, 901, 2000]] }, { tiles: [[0, -1, new Uint8Array(16).fill(1), new Uint8Array(4)]] }, { ways: [['x']] }, { bounds: true }].map((x) => [rec({ ...wall, ...x }), /next: as many things .*not the same/]), [rec(wall, { parts: [{ nodes: [{ id: 'c', solids: [[2]] }] }] }), /next: as many/]]) assert.throws(() => beside(put('other', r)), why);
 });
 test('what stands is read as the live page reads it', () => {
-  // (the live reader's own lines, taken out of its file: a second copy of them is held to the first here)
-  const text = readFileSync(new URL('../../../apps/web/src/v2-engine/source/worker.ts', import.meta.url), 'utf8'), a = text.indexOf('  if (Array.isArray(f.get(12))) rec.solids'), b = text.indexOf('  if (f.has(NAME))', a);
-  assert.ok(a > 0 && b > a && b - a < 3000, 'the live reader reads what stands elsewhere now: look there, and at `standing` in recording.mjs');
-  const num = (v) => typeof v === 'bigint' ? Number(v) : v, rows = (v) => v?.map((r) => r.map(num)), live = new Function('f', 'rec', 'rows', 'wayRows', 'key', 'num', 'hex', stripTypeScriptTypes(text.slice(a, b)) + '\nreturn rec;');
-  const id = [new Uint8Array(16).fill(7), 3], way = [id, 'stair', 0, 900, 0n, 2600, [[0, 0], [1000n, 2000]]], bytes = new Uint8Array(4), all = [[12, [[1n, 2, 3, 4, 5, 6, 7, 'tag', 1]]], [12, 5], [21, [way]], [21, [[1]]], [22, [[id, 'way', 1, 2n, 3, 4, 5], [1]]], [20, 'eden:extent'], [20, 'eden:hill'], [24, 32000n], [25, [[0n, -1, bytes, bytes]]], [25, new Map([[1, 1], [2, [[0, 0, bytes, 9]]], [3, [0n, 1, 2, 3]]])], [25, new Map([[1, 2]])]];
-  let kept = 0; for (const fields of [...all.map((x) => [x]), all.filter((_, i) => [0, 2, 4, 5, 7, 8].includes(i))]) { const f = new Map(fields), { far: _, ...want } = live(f, {}, rows, wayRows, nativeId, num, String), got = standing(f); assert.deepEqual(got, want, JSON.stringify(fields[0][0])); kept += Object.keys(got).length; }
+  // (the live page's own rows for what stands, source/node-record.ts: `standing` is a second copy of them, held to the first here)
+  const { solids, ways, doorways, bounds, ground } = LEFT_OUT, id = [new Uint8Array(16).fill(7), 3], read = (f, without) => nodeRecord(new Map([[1, id], [2, 'test:thing@1'], [6, f]]), without);
+  const live = (f) => { const rest = read(f, { solids, ways, doorways, bounds, ground }); return Object.fromEntries(Object.entries(read(f)).filter(([k]) => !(k in rest))); };
+  const way = [id, 'stair', 0, 900, 0n, 2600, [[0, 0], [1000n, 2000]]], bytes = new Uint8Array(4), all = [[12, [[1n, 2, 3, 4, 5, 6, 7, 'tag', 1]]], [12, 5], [21, [way]], [21, [[1]]], [22, [[id, 'way', 1, 2n, 3, 4, 5], [1]]], [20, 'eden:extent'], [20, 'eden:hill'], [24, 32000n], [25, [[0n, -1, bytes, bytes]]], [25, new Map([[1, 1], [2, [[0, 0, bytes, 9]]], [3, [0n, 1, 2, 3]]])], [25, new Map([[1, 2]])]];
+  let kept = 0; for (const fields of [...all.map((x) => [x]), all.filter((_, i) => [0, 2, 4, 5, 7, 8].includes(i))]) { const f = new Map(fields), { far: _, ...want } = live(f), got = standing(f); assert.deepEqual(got, want, JSON.stringify(fields[0][0])); kept += Object.keys(got).length; }
   assert.ok(kept >= 13, `${kept} fields compared`);
 });
 test('a verdict only over contests counted by one and the same sum', () => {
@@ -315,7 +313,7 @@ test('two directors: a clear difference is told from noise', () => {
   assert.equal(against([.7, .71, .72, .7], [.6, .61, .6, .62]).clear, true); assert.equal(against([.7, .71, .72, .7], [.6, .61, .6, .62]).wins, 1);
   assert.equal(against([.6, .8, .7, .5], [.65, .75, .55, .7]).clear, false);
 });
-const spread = (m) => [m - .01, m, m + .01, m], own = (m, moments = 10) => ({ took: Array.from({ length: 20 }, (_, i) => +(i < m * 20)), list: Array.from({ length: 20 }, (_, i) => `${i % moments} a ${i}`) });
+const spread = (m) => [m - .01, m, m + .01, m], own = (m, moments = 10) => ({ took: Array.from({ length: 10 * moments }, (_, i) => +(i % 10 < m * 10)), list: Array.from({ length: 10 * moments }, (_, i) => `${Math.floor(i / 10)} a ${i}`) });
 const table = (best, ends, more = {}) => ({ best: spread(best), groups: spread(.5), rhythm: spread(.5), stays: spread(.5), rules: spread(.9), ends: spread(ends), mine: { mineTie: own(.8), mineWorse: own(0) }, camera: [10, 10], ...more });
 const inSix = (f) => verdict(Array.from({ length: 6 }, (_, k) => ({ name: 'w' + k, of: 'w' + k, table: { a: f(k), b: table(.6, .5) } })), 'a', 'b');
 test('a winner: what must not win', () => {
@@ -326,6 +324,16 @@ test('a winner: what must not win', () => {
   const wide = (m) => [m - .4, m + .4, m - .4, m + .4], often = inSix((k) => table(.7, .5, { ends: wide(k ? .45 : .55) })); assert.deepEqual([often.better, often.often], [false, ['ends']], 'a little behind in five of six'); assert.equal(inSix((k) => table(.7, .5, { ends: wide(k > 1 ? .45 : .55) })).better, true, 'in four of six');
   const few = inSix(() => table(.7, .5, { mine: { mineTie: own(.8, 5), mineWorse: own(0) } })); assert.deepEqual([few.better, few.judged], [false, 0], 'openings at five moments judge nothing'); assert.equal(inSix(() => table(.7, .5, { mine: { mineTie: own(.8, 6), mineWorse: own(0) } })).better, true);
   const unjudged = inSix((k) => table(.7, .5, k ? {} : { groups: [null, null, null, null] })); assert.deepEqual([unjudged.better, unjudged.holds, unjudged.judged], [false, true, 5], 'a question not judged');
+});
+test('openings are weighed by the same moments on both sides, not by how many lists each gave', () => {
+  // ten seeds at each of ten moments, on one's own scene from the first to the `on`th moment; `lists(m)`: how many different lists a moment gave
+  const opens = (on, lists, from = 0) => { const o = { took: [], list: [] }; for (let m = from; m < from + 10; m++) for (let s = 0; s < 10; s++) { o.took.push(+(m < on)); o.list.push(`${m * 10} a ${s % lists(m)}`); } return o; };
+  const by = (a, b, q = 'mineWorse') => duel(table(.7, .5, { mine: { mineTie: own(.8), mineWorse: own(0), [q]: a } }), table(.6, .5, { mine: { mineTie: own(.8), mineWorse: own(0), [q]: b } })).by[q];
+  const one = () => 1, more = (m) => m < 5 ? 10 : 1, less = (m) => m < 5 ? 1 : 10;
+  for (const q of ['mineTie', 'mineWorse']) for (const [x, y] of [[one, more], [more, less], [less, more]]) { const d = by(opens(5, x), opens(5, y), q); assert.deepEqual([d.by, d.give, d.clear, d.wins], [0, 0, false, .5], 'the same at every moment is level'); }
+  for (const [x, y] of [[one, one], [more, less], [less, more]]) { const d = by(opens(8, x), opens(2, y)); assert.ok(Math.abs(d.by + .6) < 1e-9 && d.clear, 'on its own scene at six more of ten moments is worse'); assert.ok(by(opens(8, x), opens(2, y), 'mineTie').by > .5, 'and better where two are equal'); }
+  assert.equal(by(opens(5, one), opens(4, one)).clear, false, 'one moment of ten is noise');
+  assert.equal(by(opens(9, one), opens(9, one, 5)), null, 'five moments in common judge nothing'); assert.equal(by(opens(9, one), opens(9, one, 4)).by, 0, 'six do, and only those');
 });
 test('one list from fifty seeds is one viewing: no noise is known, and nothing is clear', () => {
   const one = { ...table(.7, .5), ends: Array(50).fill(.4), list: Array(50).fill(0) }, many = { ...table(.6, .5), ends: Array.from({ length: 50 }, (_, i) => .5 + (i % 3 - 1) / 100), list: Array.from({ length: 50 }, (_, i) => i) };
@@ -356,10 +364,16 @@ test('the switch: a misspelt query films as today, or as its checkout without th
   assert.deepEqual(it([[1], [2]], [3]), ['rota'], 'as today'); assert.deepEqual(it([[1], [8]], [3]), [], 'one seed is another'); assert.deepEqual(it([[1], [2]], [9]), [], "another only for one's own Souls");
   const bare = [v('rota', 'bare', 1, [7], null, 'whole'), v('rota', 'bare', 1, [9], ['me'], 'tie')]; assert.deepEqual(it([[7], [8]], [9], bare), ['rota'], 'as its own checkout does without'); assert.deepEqual(it([[7], [8]], [6], bare), [], "but for one's own Souls");
 });
+test('the random directors draw from what they are given, and from the least where a director never cut and showed nobody', () => {
+  const at = (t, souls, cut = true) => ({ t, souls, cut }); assert.deepEqual(drawnFrom([[at(0, ['a']), at(20, ['a', 'b']), at(30, [], false), at(45, [])]]), { lengths: [20, 25], sizes: [1, 2] });
+  const { lengths, sizes } = drawnFrom([[at(0, [])]]); assert.equal(lengths.length, 1); assert.ok(lengths[0] > 0); assert.deepEqual(sizes, [1]);
+});
 test('the switch: lists are taken again only for the same code, query and recording', () => {
   const o = { what: 'whole', seed: 1, fps: 20, seconds: 60 }, ran = { commit: 'c1', code: 'k', query: 'director=rota', rec: 'r' }, k = sameKey(o, ran);
   assert.equal(sameKey({ ...o, search: 'director=rota' }, { ...ran, commit: 'c2' }), k, 'another commit with the same files'); for (const x of [{ code: 'l' }, { query: 'director=ahead' }, { rec: 's' }]) assert.notEqual(sameKey(o, { ...ran, ...x }), k);
   assert.notEqual(sameKey({ ...o, seed: 2 }, ran), k); assert.equal(sameKey(o, undefined), null, 'who does not say what he ran with');
+  assert.deepEqual(notTaken({ rota: ran, gone: ran }, { rota: { ...ran, commit: 'c2' }, new: ran }), []); assert.deepEqual(notTaken(undefined, { rota: ran }), []);
+  assert.deepEqual(notTaken({ rota: ran }, { rota: { ...ran, code: 'l' }, new: ran }), ['NOTHING OF rota IS TAKEN FROM BEFORE: its code was "k" and is "l"']);
 });
 test('the switch: the code is the files the box loads, and the commit is known', () => {
   const make = (a, more = {}) => { const d = mkdtempSync(join(tmpdir(), 'code-')); for (const [f, text] of Object.entries({ 'tools/camera-reel/replay/box.mjs': "const { x } = await import('../../../apps/web/src/a.ts');", 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/src/a.ts': "import { b } from './b.ts';", 'apps/web/src/b.ts': a, ...more })) { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), text); } return d; };
@@ -367,6 +381,17 @@ test('the switch: the code is the files the box loads, and the commit is known',
   const run = { code: one, rec: join(one, 'apps/web/src/a.ts'), search: 'q' }; assert.equal(commitOf(one), null); assert.throws(() => ranWith(run), /which commit/); writeFileSync(join(one, 'COMMIT'), 'abc123\n'); assert.deepEqual([ranWith(run).commit, ranWith(run).query], ['abc123', 'q']);
   const rec = join(one, 'r.rec'); writeFileSync(rec, 'r'); const x = { ...run, rec }, ran = { rota: ranWith(x) }, now = () => changedSince(ran, new Map([['rota', x]]));
   assert.deepEqual(now(), []); writeFileSync(join(one, 'apps/web/src/b.ts'), '3'); assert.deepEqual(now(), ['rota'], 'a file changed while it ran'); writeFileSync(join(one, 'apps/web/src/b.ts'), '1'); assert.deepEqual(now(), []); writeFileSync(rec, 's'); assert.deepEqual(now(), ['rota'], 'or the recording');
+});
+test('the switch: the same commit has one sum in every folder, also in an unpacked copy that borrows its packages', () => {
+  const make = (kind, borrow = null, box = "import '../../../apps/web/a.ts';") => {
+    const d = mkdtempSync(join(tmpdir(), 'one-')), put = (f, text) => { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), text); };
+    for (const [f, text] of Object.entries({ 'pnpm-workspace.yaml': '', 'tools/camera-reel/replay/box.mjs': box, 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/a.ts': "import '@souls/p';", 'packages/p/src/index.ts': "import kind from '../../../content/kinds/k.json';", 'content/kinds/k.json': kind })) put(f, text);
+    mkdirSync(join(d, 'node_modules/@souls'), { recursive: true }); symlinkSync(join(borrow ?? d, 'packages/p'), join(d, 'node_modules/@souls/p')); return d;
+  };
+  const one = make('1'), sum = codeOf(one).sum; assert.equal(codeOf(one).files, 5); assert.equal(codeOf(make('1')).sum, sum, 'another checkout'); assert.equal(codeOf(make('1', one)).sum, sum, 'a copy with the packages of the first'); assert.equal(codeOf(make('1', make('1'))).sum, sum, 'or of another');
+  assert.notEqual(codeOf(make('2')).sum, sum, 'other content, another sum'); assert.notEqual(codeOf(make('1', make('2'))).sum, sum, 'borrowed content too');
+  // the box loads the same file itself: in a copy it comes from the copy and from the packages' checkout
+  const both = "import '../../../apps/web/a.ts'; import k from '../../../content/kinds/k.json';", full = make('1', null, both), copy = make('1', full, both); assert.deepEqual(codeOf(copy), codeOf(full), 'counted once'); assert.equal(codeOf(copy).files, 5); assert.throws(() => codeOf(make('2', full, both)), /content\/kinds\/k\.json is there twice with two texts/);
 });
 test('the switch: several contests are of one director only with the same code and query', () => {
   const c = (code, query = 'q', like = []) => ({ ran: { rota: { commit: 'c', code, query } }, like }), one = (...l) => ranIn(l, 'rota').one;
