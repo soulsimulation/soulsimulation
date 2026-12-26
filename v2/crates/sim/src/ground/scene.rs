@@ -2012,14 +2012,16 @@ pub(crate) fn surfaces_held(tree: &Tree, floor: Handle, x: &Xform) -> Result<Vec
         .collect()
 }
 
+/// The middle of a ring's points.
+fn middle(ring: &[Xz]) -> Xz {
+    let n = ring.len().max(1) as i64;
+    (ring.iter()).fold([0, 0], |[x, z], p| [x + p[0] / n, z + p[1] / n])
+}
+
 /// How far the surface `s` (in the open ground's frame) lies above the open ground under the middle of its ring
 /// ([`Terrain::ground`], #3227).
 pub fn above_ground(t: Option<&Terrain>, s: &Surface) -> i64 {
-    let n = s.ring.len().max(1) as i64;
-    let (x, z) = s
-        .ring
-        .iter()
-        .fold((0, 0), |(x, z), p| (x + p[0] / n, z + p[1] / n));
+    let [x, z] = middle(&s.ring);
     s.y - Terrain::ground(t, x, z, s.y)
 }
 
@@ -2601,7 +2603,7 @@ fn treads_of(
     among: Among,
 ) -> Result<Vec<Surface>, String> {
     let kids = tree.children(floor).ok_or("a node that is gone")?;
-    if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
+    if laid_along(tree, floor) || kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
         return Ok(Vec::new());
     }
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
@@ -2778,6 +2780,18 @@ fn treads_of(
     Ok(out)
 }
 
+/// Whether the world laid the floor `floor` along its thing's line (#11070, [`crate::decks`]). Such a one may lie over a
+/// hollow that people walk along, so it is measured against the terrain as it is, whatever its height ([`over_terrain`]);
+/// it is a floor of its own also where it lies low, and gets no treads, its planks being its steps.
+fn laid_along(tree: &Tree, floor: Handle) -> bool {
+    (tree.node(floor)).is_some_and(|n| n.fields().contains_key(&crate::decks::F_LAID))
+}
+
+/// How far `y` lies over the terrain `t` at (x, z), µm: over 0 off it or with none.
+fn over_terrain(t: Option<&Terrain>, [x, z]: Xz, y: i64) -> i64 {
+    y - t.and_then(|t| t.height_at(x, z)).unwrap_or(0)
+}
+
 /// Ground cover: the floor `floor` holds no room (no walls bound it) and every surface of it lies within [`STEP`] of
 /// the ground under it, read in `frame` (the open ground's, on its terrain `t`). Its surfaces in `frame` when it is;
 /// `None` when it is a floor of its own.
@@ -2788,7 +2802,7 @@ fn cover_of(
     t: Option<&Terrain>,
 ) -> Result<Option<Vec<Surface>>, String> {
     let kids = tree.children(floor).ok_or("a node that is gone")?;
-    if kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
+    if laid_along(tree, floor) || kids.iter().any(|&c| kind_of(tree, c) == ROOM) {
         return Ok(None);
     }
     let thing = tree
@@ -2894,7 +2908,13 @@ fn things_below_on(
                 None => {
                     let thing = n.parent().and_then(|p| tree.handle(p)).ok_or("a floor")?;
                     let x = xform_to(tree, thing, frame)?;
-                    f.extend(surfaces_of(tree, h, &x)?);
+                    let mut own = surfaces_of(tree, h, &x)?;
+                    if laid_along(tree, h) {
+                        // The way under it is the ground's where a body has room.
+                        let low = |s: &Surface| over_terrain(t, middle(&s.ring), s.y);
+                        own.retain(|s| low(s) < BODY_HIGH * 1000);
+                    }
+                    f.extend(own);
                     let treads = treads_of(tree, h, frame, &x, t, None)?;
                     for s in &treads {
                         f.push(moved(&x, s)?);
@@ -3405,6 +3425,7 @@ fn steps_of(
     t: Option<&Terrain>,
 ) -> Result<Vec<Doorway>, String> {
     let id = tree.node(floor).ok_or("a node that is gone")?.id();
+    let laid = laid_along(tree, floor);
     let mut own = surfaces_of(tree, floor, &Xform::IDENTITY)?;
     own.extend(treads.iter().cloned());
     // The surfaces are whole millimetres (N1), so the grid holds them exactly.
@@ -3441,7 +3462,11 @@ fn steps_of(
                 continue;
             };
             let g = on_plane(to_ground, mid, y)?;
-            if (g.y - Terrain::ground(t, g.x, g.z, g.y)).abs() > STEP * 1000 {
+            let over = match laid {
+                true => over_terrain(t, [g.x, g.z], g.y),
+                false => g.y - Terrain::ground(t, g.x, g.z, g.y),
+            };
+            if over.abs() > STEP * 1000 {
                 continue;
             }
             let at = on_plane(x, mid, y)?;
