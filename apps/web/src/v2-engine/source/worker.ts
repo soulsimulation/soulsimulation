@@ -787,6 +787,9 @@ async function run(stream: URL) {
   const playOne = async (p: StreamPointer, asked?: Uint8Array): Promise<boolean> => {
     const n = Number(player.next());
     refuseFormat(p);
+    // A catch-up that stopped at a part it could not play, with the first picture shown meanwhile, leaves parts played that
+    // the page was not given: they come before this one, which tells only what it changed itself.
+    if (!unshown && n - 1 > shownTo) { apply(n - 1, () => player.verify()); showAll(whole()); shownTo = n - 1; }
     const bytes = asked ?? await partFile(p, n, '');
     if (!bytes) return false;
     await checkHead(p);

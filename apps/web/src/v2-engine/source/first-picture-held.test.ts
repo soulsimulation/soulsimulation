@@ -60,7 +60,7 @@ const ten = Array.from({ length: 10 }, (_, i): Part => ({ to: (i + 2) * HOUR / 2
 let pages = 0;
 /** Opens a page on `parts` in a world that stands now; `answer` may hold a part's read up, or give another file for it;
  *  `text` holds up that of its words. */
-async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => boolean, answer: (n: number) => Promise<Response | void> | Response | undefined = () => undefined, for_ = 4000, text: (n: number) => Promise<void> | undefined = () => undefined) {
+async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => boolean, answer: (n: number) => Promise<Response | void> | Response | undefined = () => undefined, for_ = 4000, text: (n: number) => Promise<void> | Response | undefined = () => undefined) {
   const baseline = encode(new Map<number, unknown>([[3, new Map([[1, 100]])], [9, ROWS], [99, ++pages]])), generation = createHash('sha256').update(baseline).digest('hex'), dir = `/a/b/c/d/g/${generation}/`;
   const pointer = () => JSON.stringify({ newest: parts.length - 1, newestTo: parts.at(-1)!.to, period: PERIOD_US, anchorWorld: NOW, anchorWallMs: Date.now(), quietUntil: NOW, header: 'h', baseline: generation, generation });
   const bridge = new V2Bridge({ rulesVersion: 'test/1' } as never), polls: (() => Promise<void>)[] = [], posts: string[] = [];
@@ -72,7 +72,7 @@ async function open(parts: Part[], done: (b: InstanceType<typeof V2Bridge>) => b
       if (path === '/a/b/c/d/pointer') return new Response(pointer());
       if (path === '/a/headers/h') return new Response('header');
       if (file === 'baseline') { first ??= performance.now(); return new Response(baseline as BodyInit); }
-      if (file.endsWith('.text')) await text(parseInt(file, 10));
+      if (file.endsWith('.text')) { const other = await text(parseInt(file, 10)); if (other) return other; }
       if (file.endsWith('.text')) return new Response(encode((parts[parseInt(file, 10)]?.said ?? []).map(([ref, words]) => [ref, new TextEncoder().encode(words)])) as BodyInit);
       if (!/^\d+$/.test(file) || Number(file) >= parts.length) return new Response(null, { status: 404 });
       return (await answer(Number(file))) ?? new Response(fileOf(Number(file), parts[Number(file)]!) as BodyInit);
@@ -149,6 +149,26 @@ test('and where the world of today never comes: the lines, and the time, of the 
   const r = await open(spoken(10), (b) => lines(b).length >= 8, (k) => (k === 5 ? late() : k === 9 ? refused(9) : undefined), 7000);
   assert.deepEqual(lines(r.bridge), all(8), 'the ninth was said in the last moment of that time, and the page plays two seconds behind it');
   assert.ok(r.bridge.view.newestTo! >= spoken(10)[8]!.to);
+});
+
+test('and where the page was told a time later than theirs before they came', async () => {
+  const r = await open(spoken(10), (b) => lines(b).length >= 9, (k) => (k === 0 ? late() : k === 9 ? refused(9) : undefined), 7000);
+  assert.deepEqual(lines(r.bridge), all(9));
+});
+
+test('and where words come after the last copy, the part after them being refused once; or only at a third read', async () => {
+  const listed = (b: InstanceType<typeof V2Bridge>) => toNow(b) && lines(b).length >= 10;
+  let k6 = 0, k2 = 0;
+  assert.deepEqual(lines((await open(spoken(10), listed, (k) => (k === 6 && ++k6 === 1 ? refused(6) : undefined), 7000, (k) => (k === 5 ? late() : undefined))).bridge), all(10), 'after the copy: with the next part');
+  assert.deepEqual(lines((await open(spoken(10), listed, undefined, 5000, (k) => (k === 2 && ++k2 <= 2 ? new Response(null, { status: 503 }) : undefined))).bridge), all(10), 'refused twice');
+});
+
+test('a late part, and one after it refused once: what the parts between them changed is in the picture', async () => {
+  let reads = 0;
+  const parts = Array.from({ length: 30 }, (_, i): Part => ({ to: (i + 1) * HOUR / 5, ...(i === 5 ? { happened: [[1, 'souls:asleep'], [2, 'souls:idle']] } : {}) }));
+  const r = await open(parts, toNow, (k) => (k === 3 ? late() : k === 8 && ++reads === 1 ? refused(8) : undefined), 9000);
+  assert.ok(toNow(r.bridge));
+  assert.deepEqual([r.souls[1], r.souls[2], r.souls[3]], [['asleep', 'asleep'], ['idle', 'idle'], ['standing', 'awake']]);
 });
 
 test('two Souls talked in private hours ago: the talk is as old as it is', async () => {
