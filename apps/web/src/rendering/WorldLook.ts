@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { browserQuality } from '../quality-tier.ts';
 /** The look pass for entity (god) worlds — presentation only, deterministic for shots (no time, no randomness):
  *
  *  1. Ambient occlusion: the scene is drawn into a multisampled target with a depth texture; a half-resolution
@@ -128,7 +129,19 @@ export function installLookToneCurve() {
 // ------------------------------------------------------------------ material detail (shared chunk patch)
 /** x strength (0 off), y ground patch strength, z fine mottle strength, w bump strength. Shared by reference. */
 const DETAIL = { x: 0, y: 0.10, z: 0.07, w: 0.55 };
-const DETAIL_GLSL = /* glsl */`
+/** The ground's patches from high up. All of one size (a cell of 6 m) they lie over a plain like scales; so from 25 m above it on they
+ *  gather in some places and thin out in others, over patches of some fifty metres whose outline they bend, and what is finer than
+ *  the picture there is left out. What counts is how far the eye is above
+ *  that ground: level ground on foot stays as it is, a plain seen from a hill, a roof or a window that high changes too. Not on a phone. */
+const HIGH_GLSL = /* glsl */`
+		float edenHigh = smoothstep( 25.0, 90.0, cameraPosition.y - edenP.y ) * edenUp;
+		if ( edenHigh > 0.0 ) {
+			float edenFar = distance( cameraPosition, edenP ), edenDot = edenFar * edenFar / ( cameraPosition.y - edenP.y ) * 0.0008; // metres of ground in a point of the picture
+			vec2 edenQ = mat2( 0.8, 0.6, -0.6, 0.8 ) * edenP.xz;
+			float edenBroad = ( edenNoise( vec3( edenQ * 0.021 + edenPatch * 0.5, 7.5 ) ) * 0.6 + edenNoise( vec3( edenQ.yx * 0.0063 + 3.0, 19.5 ) ) * 0.4 - 0.5 ) * ( 1.0 - smoothstep( 16.0, 60.0, edenDot ) );
+			edenPatch = mix( edenPatch, edenPatch * smoothstep( -0.1, 0.25, edenBroad ) * 0.8 * ( 1.0 - smoothstep( 2.0, 6.0, edenDot ) ) + edenBroad * 1.3, edenHigh );
+		}`;
+const DETAIL_GLSL = (high: string) => /* glsl */`
 #if defined( EDEN_DETAIL_PARS ) && ( defined( STANDARD ) || defined( LAMBERT ) || defined( PHONG ) || defined( TOON ) )
 if ( uEdenDetail.x > 0.0 ) {
 	#if defined( STANDARD )
@@ -144,7 +157,7 @@ if ( uEdenDetail.x > 0.0 ) {
 		float edenUp = smoothstep( 0.55, 0.92, edenN.y );
 		float edenFine = edenNoise( edenP * 2.7 ), edenMid = edenNoise( edenP * 0.8 + 17.0 );
 		float edenM = ( edenFine * 0.45 + edenMid * 0.55 ) - 0.5;
-		float edenPatch = edenNoise( edenP * vec3( 0.16, 0.5, 0.16 ) + 41.0 ) - 0.5;
+		float edenPatch = edenNoise( edenP * vec3( 0.16, 0.5, 0.16 ) + 41.0 ) - 0.5;${high}
 		diffuseColor.rgb *= 1.0 + edenAmt * ( 2.0 * uEdenDetail.z * edenM + edenUp * 2.0 * uEdenDetail.y * edenPatch );
 		// ground patches drift a touch warmer/cooler, as dry and lush ground do
 		diffuseColor.rgb *= 1.0 + edenAmt * edenUp * edenPatch * vec3( 0.06, 0.0, -0.06 );
@@ -172,7 +185,7 @@ let detailInstalled = false;
 export function installMaterialDetail() {
   if (detailInstalled) return; detailInstalled = true;
   THREE.ShaderChunk.lights_pars_begin += NOISE_GLSL;
-  THREE.ShaderChunk.normal_fragment_maps += DETAIL_GLSL;
+  THREE.ShaderChunk.normal_fragment_maps += DETAIL_GLSL(browserQuality().tier === 'phone' ? '' : HIGH_GLSL);
   for (const name of ['lambert', 'phong', 'standard', 'physical', 'toon'] as const) { const lib = THREE.ShaderLib[name]; if (lib) lib.uniforms.uEdenDetail = { value: DETAIL }; }
 }
 export function setMaterialDetail(k: number) { DETAIL.x = Math.max(0, Math.min(1, k)); }
@@ -260,6 +273,28 @@ export type SceneDrawn = { renderer: THREE.WebGLRenderer; camera: THREE.Perspect
 export type SceneFinish = { ownContact: boolean; begin(): void; end(): void; finish(drawn: SceneDrawn): boolean };
 export const sceneFinish = new WeakMap<THREE.Scene, SceneFinish>();
 
+/** 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small). */
+const byRatio = (renderer: THREE.WebGLRenderer) => renderer.getPixelRatio() >= 1.5 ? 2 : 4;
+const lookSamples = new WeakMap<THREE.WebGLRenderer, number>();
+/** With the look (`half`: its passes read half-float targets) a renderer keeps the number its first such target had. The page lowers its sharpness
+ *  while one watches (adaptive-resolution.ts), and with the other number the driver finishes every program anew: 38 of them, 2.8 s on an M1 Pro. */
+export function pageSamples(renderer: THREE.WebGLRenderer, half: boolean): number {
+  if (!half) return byRatio(renderer);
+  let n = lookSamples.get(renderer); if (!n) lookSamples.set(renderer, n = byRatio(renderer)); return n;
+}
+/** A target of the kind the page's scene is drawn into. */
+export function pageTarget(renderer: THREE.WebGLRenderer, w: number, h: number, half: boolean): THREE.WebGLRenderTarget {
+  const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
+  const target = new THREE.WebGLRenderTarget(w, h, { samples: pageSamples(renderer, half), depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
+  target.texture.colorSpace = THREE.SRGBColorSpace;
+  // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
+  target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';
+  // draw into it exactly as into the canvas: three tone-maps and encodes for XR targets (WebGLRenderer, WebGLPrograms)
+  (target as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
+  target.texture.generateMipmaps = false; target.texture.minFilter = target.texture.magFilter = THREE.NearestFilter;
+  return target;
+}
+
 /** One per live view. render() replaces renderer.render(scene, camera) for the main picture. */
 export class WorldPost {
   private readonly size = new THREE.Vector2();
@@ -290,15 +325,7 @@ export class WorldPost {
     const w = Math.max(1, Math.floor(this.size.x)), h = Math.max(1, Math.floor(this.size.y));
     if (this.target && this.target.width === w && this.target.height === h && (this.target.texture.type === THREE.HalfFloatType) === half) return;
     this.disposeTargets();
-    const depthTexture = new THREE.DepthTexture(w, h); depthTexture.type = THREE.FloatType;  // 32-bit float depth: 24-bit steps band the occlusion on near ground
-    // 4× MSAA at one drawing-buffer pixel per CSS pixel, 2× on high-density screens (their pixels are already small)
-    const target = new THREE.WebGLRenderTarget(w, h, { samples: renderer.getPixelRatio() >= 1.5 ? 2 : 4, depthBuffer: true, depthTexture, type: half ? THREE.HalfFloatType : THREE.UnsignedByteType });
-    target.texture.colorSpace = THREE.SRGBColorSpace;
-    // ... but stored as plain RGBA8 (display-encoded bytes, read back raw): the multisample buffer is RGBA8 for XR targets
-    target.texture.internalFormat = half ? 'RGBA16F' : 'RGBA8';
-    // draw into it exactly as into the canvas: three tone-maps and encodes for XR targets (WebGLRenderer, WebGLPrograms)
-    (target as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
-    target.texture.generateMipmaps = false; target.texture.minFilter = target.texture.magFilter = THREE.NearestFilter;
+    const target = pageTarget(renderer, w, h, half);
     // occlusion at half the CSS resolution: half the drawing buffer at ratio 1, a quarter on high-density screens
     const shift = renderer.getPixelRatio() >= 1.5 ? 2 : 1, hw = Math.max(1, w >> shift), hh = Math.max(1, h >> shift), small = () => { const t = new THREE.WebGLRenderTarget(hw, hh, { depthBuffer: false, type: THREE.UnsignedByteType }); t.texture.generateMipmaps = false; t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter; return t; };
     this.target = target; this.aoTarget = small(); this.blurTarget = small();
