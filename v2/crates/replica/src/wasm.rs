@@ -715,9 +715,12 @@ fn ops_of(text: &str) -> Result<Vec<Op>, String> {
     batch_of(text).map(|(ops, _)| ops)
 }
 
-/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "ops": [...]}`: the batch sent under a build claim
-/// (#3701).
-fn batch_of(text: &str) -> Result<(Vec<Op>, Option<Name>), String> {
+/// What goes with a batch: the claim it is sent under, and what stands here of the file it brings in.
+type With = (Option<Name>, Option<crate::edit::Stood>);
+
+/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "stood": [["<id>", <how many>], ...], "ops": [...]}`: the
+/// batch sent under a build claim (#3701), or as it stood in another world ([`crate::edit::wire::STOOD`], #11065).
+fn batch_of(text: &str) -> Result<(Vec<Op>, With), String> {
     let v = json::parse(text)?;
     match v.get("ops") {
         Some(ops) => {
@@ -730,9 +733,21 @@ fn batch_of(text: &str) -> Result<(Vec<Op>, Option<Name>), String> {
                         .ok_or("a batch's claim is a name")?,
                 ),
             };
-            Ok((ops_in(ops)?, claim))
+            let row = |r: &json::Value| match r.arr()? {
+                [id, n] => Some((id_of_text(id.str()?)?, uint_of(Some(n), "how many").ok()?)),
+                _ => None,
+            };
+            let stood = match v.get("stood") {
+                None => None,
+                Some(rows) => Some(crate::edit::Stood(
+                    (rows.arr())
+                        .and_then(|a| a.iter().map(row).collect())
+                        .ok_or("what stands here of a batch's file is a list of [id, how many]")?,
+                )),
+            };
+            Ok((ops_in(ops)?, (claim, stood)))
         }
-        None => Ok((ops_in(&v)?, None)),
+        None => Ok((ops_in(&v)?, (None, None))),
     }
 }
 
@@ -919,14 +934,14 @@ pub fn wire_edit(
             .map_err(|_| JsError::new("scope-not-16-bytes"))?,
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
-    let (ops, claim) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
+    let (ops, with) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
     edit_intent(
         id,
         creator,
         sequence,
         basis,
         &crate::edit::wire::Asked::Batch(ops, None),
-        claim.as_ref(),
+        &with,
         false,
     )
 }
@@ -949,14 +964,14 @@ pub fn wire_edit_check(
             .map_err(|_| JsError::new("scope-not-16-bytes"))?,
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
-    let (ops, claim) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
+    let (ops, with) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
     edit_intent(
         id,
         true,
         sequence,
         basis,
         &crate::edit::wire::Asked::Batch(ops, None),
-        claim.as_ref(),
+        &with,
         true,
     )
 }
@@ -983,20 +998,20 @@ pub fn wire_edit_asked(
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
     // A step's batch may be sent under a claim (`{"claim", "ops"}`, #3701), as a batch may.
-    let (asked, claim) = match asked {
-        "undo" => (Asked::Undo, None),
-        "redo" => (Asked::Redo, None),
+    let (asked, with) = match asked {
+        "undo" => (Asked::Undo, (None, None)),
+        "redo" => (Asked::Redo, (None, None)),
         "step" => {
-            let (ops, claim) =
+            let (ops, with) =
                 batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
             (
                 Asked::Batch(ops, Some((build.to_owned(), step.to_owned()))),
-                claim,
+                with,
             )
         }
         _ => return Err(JsError::new("edit-asked: undo, redo or step")),
     };
-    edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
+    edit_intent(id, true, sequence, basis, &asked, &with, false)
 }
 
 /// #10541: a creator's undo (or, with `redo`, redo) of the one edit of this `first`, a number from the kept edits
@@ -1022,7 +1037,7 @@ pub fn wire_turn_of(
     } else {
         Asked::UndoOf(first)
     };
-    edit_intent(id, true, sequence, basis, &asked, None, false)
+    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
 }
 
 /// #8862: the creator's question for the edits the world still keeps for undo: the newest with no `before`, else those
@@ -1042,7 +1057,7 @@ pub fn wire_edits_kept(
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
     let asked = crate::edit::wire::Asked::Kept(before);
-    edit_intent(id, true, sequence, basis, &asked, None, false)
+    edit_intent(id, true, sequence, basis, &asked, &(None, None), false)
 }
 
 /// #8862: the kept edits of an answer frame (kind 6), newest first, as JSON: `{"edits": [{"first", "at", "state":
@@ -1130,10 +1145,11 @@ fn edit_intent(
     sequence: u64,
     basis: &[u8],
     asked: &crate::edit::wire::Asked,
-    claim: Option<&Name>,
+    (claim, stood): &With,
     check: bool,
 ) -> Result<Vec<u8>, JsError> {
-    use crate::edit::wire::{parameters_of, with_check, with_claim};
+    use crate::edit::wire::{parameters_of, with_check, with_claim, with_stood};
+    let parameters = with_claim(parameters_of(asked), claim.as_ref());
     let intent = Intent {
         actor: if creator {
             Actor::Creator(id)
@@ -1142,7 +1158,7 @@ fn edit_intent(
         },
         verb: Name::new(crate::edit::wire::VERB).ok_or_else(|| JsError::new("verb"))?,
         target: None,
-        parameters: with_check(with_claim(parameters_of(asked), claim), check),
+        parameters: with_check(with_stood(parameters, stood.as_ref()), check),
         sequence,
         basis: decode(basis).map_err(js)?.value,
         expiry: i64::MAX,
@@ -1617,6 +1633,9 @@ fn ref_text(r: Ref) -> String {
     }
 }
 
+/// A kinds text, the kinds it gives a world and those it only names as known.
+type ReadKinds = (String, BTreeMap<String, Kind>, Rc<BTreeMap<String, Kind>>);
+
 type Why = (&'static str, String);
 
 /// A field's text, if it is text (#9050: field 27, the entry a thing borrows).
@@ -1647,21 +1666,24 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         Ok(o) => o,
         Err(e) => return no(None, "edit.batch", &e),
     };
+    // The kinds the world knows and does not have ([`crate::world_model::KIND_KNOWN`]).
+    let mut known = Rc::new(BTreeMap::new());
     let mut kinds: Option<BTreeMap<String, Kind>> = if kinds.trim().is_empty() {
         None
     } else {
         // The daemon checks each batch with the same kinds text: it is read once, while it stays the same.
         let mut last = copy.kinds.borrow_mut();
-        match last.as_ref().filter(|(text, _)| text == kinds) {
-            Some((_, k)) => Some(k.clone()),
-            None => match creator_kinds(kinds) {
-                Ok(k) => {
-                    *last = Some((kinds.to_owned(), k.clone()));
-                    Some(k)
-                }
+        if last.as_ref().is_none_or(|(text, ..)| text != kinds) {
+            let read =
+                creator_kinds(kinds).and_then(|k| Ok((k, crate::world_model::known_kinds(kinds)?)));
+            match read {
+                Ok((k, known)) => *last = Some((kinds.to_owned(), k, Rc::new(known))),
                 Err(e) => return no(None, "edit.kinds-text", &format!("{e:?}")),
-            },
+            }
         }
+        let (_, k, of) = last.as_ref().expect("just read");
+        known = Rc::clone(of);
+        Some(k.clone())
     };
     // The fields a rows operation merges into, read as the copy holds them and as the batch leaves them (`edit::check`).
     let targets: BTreeSet<(Ref, u64)> = ops
@@ -1690,6 +1712,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         .collect();
     if let Some(k) = kinds.as_mut() {
         k.extend(copy_defined(&nodes));
+        crate::world_model::take_known(defines.keys().map(String::as_str), &known, k);
     }
     let root = nodes
         .iter()
@@ -1809,6 +1832,13 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                                 "kind.invalid",
                                 "a kind is defined at the world's root".into(),
                             ));
+                        }
+                        if let Some(full) = crate::edit::asked(fields) {
+                            if let Some(k) = &kinds {
+                                let has = k.keys().chain(defines.keys()).map(String::as_str);
+                                crate::edit::known_new(full, &known, has)?;
+                            }
+                            return Err(("", full.to_owned()));
                         }
                         let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY) else {
                             return Err((
@@ -2031,7 +2061,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         match step() {
             // A definition that passed: its full name is pinned for the rest of the batch.
             Err(("", full)) => {
-                if let (Some(k), Op::Place { fields, .. }) = (kinds.as_mut(), op)
+                if let (Some(k), Some(kind)) = (kinds.as_mut(), known.get(&full)) {
+                    k.insert(full.clone(), kind.clone());
+                } else if let (Some(k), Op::Place { fields, .. }) = (kinds.as_mut(), op)
                     && let Some(Value::Bytes(b)) = fields.get(&defined::ENTRY)
                     && let Ok(d) = defined::read(b, &|_| false)
                 {
@@ -2309,8 +2341,8 @@ pub struct WasmCopy {
     asked: BTreeMap<u64, Vec<Vec<u8>>>,
     /// What [`held`] last read of the copy's records, by hash.
     held: RefCell<HeldCache>,
-    /// The kinds text [`edit_check`] last read, as read.
-    kinds: RefCell<Option<(String, BTreeMap<String, Kind>)>>,
+    /// The kinds text [`edit_check`] last read, as read: the kinds of the world, and those it knows.
+    kinds: RefCell<Option<ReadKinds>>,
 }
 
 #[wasm_bindgen(js_class = Copy)]
