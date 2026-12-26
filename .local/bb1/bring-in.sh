@@ -3,18 +3,20 @@
 # in: worldd seed, supervisor pin, place-world.sh, register-world, the route. It offers no template, restarts no other
 # unit and never prints an account id (it says only that the two owners are the same).
 #
-#   bash bring-in.sh <folder: facts.json, entry.json, made.json> --owner-of <world> --same-as <world> --port <n> <what>
+#   bash bring-in.sh <folder: facts.json, entry.json, made.json> --owner-of <world> --same-as <world> --port <n> [--memory 4G] <what>
 #     check     reads everything the steps need and changes nothing
 #     1 .. 6    one step, only after the one before it:
 #               1 seed      the world's folder, in <data>/bring-in/<slug>, with the installed worldd
 #               2 pin       its build, in the directory's store
-#               3 place     place-world.sh --start: its folder, its two units; waits until it serves
+#               3 place     place-world.sh --start: its folder, its two units; waits until it serves. With --memory its own
+#                           limit stands before its first start (55-memory.conf beside its place.conf, on disk; world-limits.mjs
+#                           writes and removes only its limits.conf, which comes after it and so wins once a release lists it)
 #               4 list      register-world: its name and its row; then lineage, zone and port into its row of the owners' map
 #               5 route     its row in the routes table, then souls-routes.service: /w/<slug>/
 #               6 look      changes nothing: what stands, and that no other unit started again
 #     all       check, then 1 to 6, stopping at the first that fails
 #     back      after 1, 2 or 3: its units stopped, its files set aside (nothing deleted). After 4: prints the archive command
-#     state     the steps done
+#     state     the steps done and the memory limit in force
 # Run again, a step that is done says so and changes nothing. Root.
 set -euo pipefail
 
@@ -27,12 +29,13 @@ no() { echo "bring-in: refused: $*" >&2; exit 1; }
 mask() { sed -E -e "s/${OWNER:-@none@}/<the owner>/g" -e "s/${OWNER_DASH:-@none@}/<the owner>/g" -e 's/([0-9a-f]{6})[0-9a-f]{26}-[0-9a-f]{32}-[0-9]+/\1<world>/g' -e 's/[0-9a-f]{32}[:-][0-9]+/<id>/g'; }
 
 SRC=${1:-}; shift || true
-OWNER_OF='' SAME_AS='' PORT='' WHAT=''
+OWNER_OF='' SAME_AS='' PORT='' WHAT='' MEMORY=''
 while [ $# -gt 0 ]; do
   case $1 in
     --owner-of) OWNER_OF=$2; shift 2 ;;
     --same-as) SAME_AS=$2; shift 2 ;;
     --port) PORT=$2; shift 2 ;;
+    --memory) MEMORY=$2; shift 2 ;;
     check | all | back | state | [1-6]) WHAT=$1; shift ;;
     *) no "unknown argument $1" ;;
   esac
@@ -41,6 +44,7 @@ done
 [ "$(id -u)" = 0 ] || no "run as root"
 [[ "$SLUG" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || no "not a world's name: $SLUG"
 H=$D/bring-in/$SLUG
+[ -z "$MEMORY" ] || [[ "$MEMORY" =~ ^[2-8]G$ ]] || no "--memory 2G to 8G"
 
 # Never beside a release, a rollback or a reseed: they hold this lock from first to last.
 exec 9> "$D/worlds/release.lock"
@@ -73,6 +77,11 @@ done_() { [ -f "$H/done.$1" ]; }
 mark() { date -u +%Y-%m-%dT%H:%M:%SZ > "$H/done.$1"; say "step $1 done"; }
 name() { sed -n 's/.*"name": *"\([0-9a-f-]*\)".*/\1/p' "$1/world.json"; }
 W=''; if [ -f "$H/name" ]; then W=$(cat "$H/name"); fi
+# The limit in force: what the unit has, what the kernel holds it to while it runs, and the files it comes from.
+limit() {
+  local g; g=/sys/fs/cgroup$(systemctl show "worldd@$W" -p ControlGroup --value)/memory.max
+  echo "$(($(systemctl show "worldd@$W" -p MemoryMax --value) / 1048576)) MB (the kernel's: $([ -f "$g" ] && echo "$(($(cat "$g") / 1048576)) MB" || echo 'not running')), from $(systemctl show "worldd@$W" -p DropInPaths --value | tr ' ' '\n' | xargs -rn1 basename | tr '\n' ' ')"
+}
 # Every other unit of the worlds, with its process and how often it started again.
 others() {
   systemctl list-units --all --plain --no-legend 'worldd@*' 'souls-*' | awk '{print $1}' | sort -u | while read -r u; do
@@ -104,7 +113,7 @@ free_port() {
 }
 
 check() {
-  local rel n a max
+  local rel n a max LIMIT=${MEMORY:-2G}
   say "owner: $OWNER_OF and $SAME_AS have the same one"
   [ "1220$(sha256sum "$L/worldd" | cut -c1-64)" = "$BUILD" ] || no "the installed worldd is not the build new worlds get"
   [ -x "$D/worlds/builds/$BUILD/worldd" ] || no "no builds/${BUILD:0:12}…/worldd"
@@ -124,7 +133,8 @@ check() {
   a=$(awk '$1=="anon"{print int($2/1048576)}' /sys/fs/cgroup/souls.slice/memory.stat 2> /dev/null || echo 0); max=$(cat /sys/fs/cgroup/souls.slice/memory.max 2> /dev/null || echo max)
   [ "$max" = max ] || max=$((max / 1048576))
   say "memory: the worlds hold ${a:-0} MB of $max; machine $(free -m | awk '/^Mem/{print $7" MB free for use of "$2}'); disk $(df -h --output=avail "$D" | tail -1 | tr -d ' ') free"
-  if [ "$max" != max ] && [ $((a * 5 / 4 + 1280 + 2048)) -gt "$max" ]; then no "too little room for one more world by the directory's own rule"; fi
+  if [ "$max" != max ] && [ $((a * 5 / 4 + 1280 + ${LIMIT%G} * 1024)) -gt "$max" ]; then no "too little room for one more world by the directory's own rule"; fi
+  say "its memory limit will be $LIMIT$([ -n "$MEMORY" ] || echo ', every world'"'"'s own')"
   say "New world would $([ "$(conf sleep)" = true ] && echo 'let it sleep when quiet: so does this' || echo 'not let it sleep: nor does this')"
   say "check: nothing was changed"
 }
@@ -166,10 +176,16 @@ step() {
       k=(); [ "$(conf sleep)" != true ] || k+=(--sleep)
       [ ! -e "$D/worlds/worlds/$W" ] || k+=(--resume)   # a step stopped halfway: what stands is compared and kept
       if [ ! -e "$E/gateway-$W.env" ]; then date -u +%FT%TZ > "$H/started"; fi
+      k2=/etc/systemd/system/worldd@$W.service.d
+      if [ -n "$MEMORY" ]; then
+        mkdir -p "$k2"; printf '# Written by bring-in.sh --memory: the first start of a large world needs more than the 2G every world has.\n[Service]\nMemoryMax=%s\n' "$MEMORY" > "$k2/55-memory.conf"; chmod 644 "$k2/55-memory.conf"
+      fi
       bash "$OPS/place-world.sh" "$H/seed" --port "$PORT" --build "$BUILD" ${k[@]+"${k[@]}"} --start 2>&1 | mask
       node --input-type=module -e '
         const [,,ops,conf,world,port]=process.argv, {ready}=await import(ops); const c=JSON.parse((await import("node:fs")).readFileSync(conf,"utf8")); const t=Date.now();
         await ready(c,world,Number(port)); console.log(`bring-in: it serves (${((Date.now()-t)/1000).toFixed(1)} s waited)`);' _ "$OPS/place-created-world.mjs" "$E/placement.json" "$D/worlds/worlds/$W" "$PORT" || no "it does not serve within 60 s"
+      [ -z "$MEMORY" ] || [ "$(systemctl show "worldd@$W" -p MemoryMax --value)" = $((${MEMORY%G} * 1073741824)) ] || no "its limit is not $MEMORY: $(limit)"
+      say "its limit: $(limit)"
       say "its first start took $((($(systemctl show "worldd@$W" -p ActiveEnterTimestampMonotonic --value) - $(systemctl show "worldd@$W" -p ExecMainStartTimestampMonotonic --value)) / 1000000)) s (its unit allows $(systemctl show "worldd@$W" -p TimeoutStartUSec --value)), starts again $(systemctl show "worldd@$W" -p NRestarts --value), memory at most $(($(systemctl show "worldd@$W" -p MemoryPeak --value) / 1048576)) MB"
       # Its units' settings beside those of the owner's other world: the same option names, or it says which differ.
       o=$(instance_of "$OWNER_OF"); opts() { { grep -oE -- '--[a-z-]+' "$E/gateway-$1.env"; ls "/etc/systemd/system/worldd@$1.service.d" 2> /dev/null; } | sort -u; }
@@ -207,6 +223,7 @@ step() {
       mark 5 ;;
     6)
       systemctl show "worldd@$W" "souls-gateway@$W" -p Id -p ActiveState -p NRestarts -p MemoryCurrent -p MemoryPeak -p MemoryMax | mask | paste -sd ' ' -
+      say "its limit: $(limit)"
       say "its owner line, written by the directory: $(grep -c '^# souls-creator/1 ' "$D/worlds/worlds/$W/tokens" || true) (0: God Mode for its owner begins with the first Soul that joins, or the directory's next start)"
       same tell; return 0 ;;
   esac
@@ -235,7 +252,7 @@ back() {
 
 case $WHAT in
   check) check ;;
-  state) for k in 1 2 3 4 5; do echo "step $k: $(cat "$H/done.$k" 2> /dev/null || echo 'not done')"; done ;;
+  state) for k in 1 2 3 4 5; do echo "step $k: $(cat "$H/done.$k" 2> /dev/null || echo 'not done')"; done; [ -z "$W" ] || ! done_ 3 || echo "memory limit: $(limit)" ;;
   back) back ;;
   all) check; for k in 1 2 3 4 5 6; do say "== step $k"; step "$k"; done ;;
   *) step "$WHAT" ;;

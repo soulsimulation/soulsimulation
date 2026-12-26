@@ -10,7 +10,7 @@ yes() { echo "YES  $*"; }
 nay() { echo "NO   $*"; bad=$((bad + 1)); }
 expect() { local want=$1 what=$2; shift 2; "$@" > /tmp/out 2>&1; local s=$?; sed 's/^/     /' /tmp/out | cut -c1-600; if { [ "$want" = ok ] && [ $s = 0 ]; } || { [ "$want" = no ] && [ $s != 0 ]; }; then yes "$what (exit $s)"; else nay "$what (exit $s)"; fi; }
 refuses() { local why=$1 what=$2; shift 2; "$@" > /tmp/out 2>&1; local s=$?; sed 's/^/     /' /tmp/out | cut -c1-600; if [ $s != 0 ] && grep -qE "$why" /tmp/out; then yes "refused: $what"; else nay "$what: not refused for its reason (exit $s)"; fi; }
-bring() { sudo env PATH="$PATH" bash "$T/.local/bb1/bring-in.sh" "$FACTS" --owner-of alpha --same-as beta --port 8101 "$@"; }
+MORE=(); bring() { sudo env PATH="$PATH" bash "$T/.local/bb1/bring-in.sh" "$FACTS" --owner-of alpha --same-as beta --port 8101 ${MORE[@]+"${MORE[@]}"} "$@"; }
 
 say "the machine, as the repository's install lays it"
 sudo ln -sf "$(command -v node)" /usr/bin/node; sudo ln -sf "$(command -v node)" /usr/local/bin/node; sudo mkdir -p /etc/caddy
@@ -55,6 +55,8 @@ sudo chown -R souls:souls "$D/worlds"; sudo systemctl restart souls-directory; s
 curl -sS $DIR/v1/worlds | node -p 'const w=JSON.parse(require("fs").readFileSync(0)).worlds;"listed: "+w.map(x=>x.name).join(" ")'; echo "slugs: $(ls /var/lib/souls-routes/slugs | tr '\n' ' ')"
 sudo systemctl --no-pager --failed | head -5
 
+mask() { sed -E 's/[0-9a-f]{32}/<id>/g'; }
+mem() { local g=/sys/fs/cgroup$(systemctl show "worldd@$W" -p ControlGroup --value); echo "MEMORY $1: now $(($(cat "$g/memory.current") / 1048576)) MB, anon $(awk '$1=="anon"{print int($2/1048576)}' "$g/memory.stat") MB, most $(awk '{if($2>m)m=$2;if($3>a)a=$3}END{print m" MB, anon most "a" MB"}' /tmp/mem), limit $(($(cat "$g/memory.max") / 1048576)) MB, kills $(sed -n 's/^oom_kill //p' "$g/memory.events")"; }
 # what stands on the machine, without what running worlds write
 stands() {
   sudo sh -c "ls -A $E $E/placement-data $E/placement-data/status /etc/systemd/system /etc/systemd/system/multi-user.target.wants $D/worlds $D/worlds/worlds $D/views/w; ls -d /etc/systemd/system/worldd@*; sha256sum $E/placement-data/authority.json $D/routes/worlds.json $E/*.env; stat -c '%U:%G %a %n' $E/placement-data/authority.json $D/routes/worlds.json; ls /var/lib/souls-routes/slugs"
@@ -92,12 +94,21 @@ sudo rmdir "$E/gateway-$W.env"; expect ok "back from halfway" bring back; as_bef
 say "STEP 3 FAILS HALFWAY, THEN GOES ON"
 expect ok "step 1" bring 1; expect ok "step 2" bring 2; sudo mkdir "$E/gateway-$W.env"; refuses "already placed: unit configuration" "step 3 stops halfway" bring 3; sudo rmdir "$E/gateway-$W.env"
 
-say "ALL OF IT, with the memory looked at five times a second"
-( while sleep 0.2; do g=/sys/fs/cgroup$(systemctl show "worldd@$W" -p ControlGroup --value); [ -f "$g/memory.current" ] && echo "$(date +%s.%N | cut -c1-14) $(($(cat "$g/memory.current") / 1048576)) $(awk '$1=="anon"{print int($2/1048576)}' "$g/memory.stat")"; done > /tmp/mem 2> /dev/null ) & sampler=$!
-expect ok "step 3 goes on from there" bring 3
+expect ok "step 3 goes on from there" bring 3; expect ok "back" bring back
+say "FIRST STARTS IN A ROW: twice at 2 GB, three times at 4 GB, the memory looked at five times a second"
+( while sleep 0.2; do [ -f /tmp/w ] || continue; g=/sys/fs/cgroup$(systemctl show "worldd@$(cat /tmp/w)" -p ControlGroup --value); [ -f "$g/memory.current" ] && echo "$(date +%s.%N | cut -c1-14) $(($(cat "$g/memory.current") / 1048576)) $(awk '$1=="anon"{print int($2/1048576)}' "$g/memory.stat")" >> /tmp/mem; done 2> /dev/null ) & sampler=$!
+for m in 2G 2G 4G 4G 4G; do
+  MORE=(--memory $m); bring 1 > /tmp/out 2>&1 && bring 2 >> /tmp/out 2>&1 || nay "steps 1 and 2: $(tail -2 /tmp/out)"
+  W=$(sudo cat $D/bring-in/bombay-beach/name); : > /tmp/mem; echo "$W" > /tmp/w
+  bring 3 > /tmp/out 2>&1; s=$?; sleep 15; mem "first start at $m, step 3 exit $s, $(grep -oE 'first start took [0-9]+ s' /tmp/out)"; [ $s = 0 ] || { [ $m = 2G ] && echo "     at 2 GB it did not come up"; } || nay "first start at $m: $(tail -2 /tmp/out)"
+  bring state | tail -1; bring back > /tmp/out 2>&1 || nay "back: $(tail -2 /tmp/out)"; rm -f /tmp/w
+done
+as_before "five first starts, each taken back, the limit with it"
+say "ALL OF IT, at 4 GB"
+expect ok "step 1" bring 1; expect ok "step 2" bring 2; W=$(sudo cat $D/bring-in/bombay-beach/name); : > /tmp/mem; echo "$W" > /tmp/w
+expect ok "step 3" bring 3
 expect ok "all" bring all
 expect ok "all, once more: nothing to do" bring all
-mem() { local g=/sys/fs/cgroup$(systemctl show "worldd@$W" -p ControlGroup --value); echo "MEMORY $1: now $(($(cat "$g/memory.current") / 1048576)) MB, anon $(awk '$1=="anon"{print int($2/1048576)}' "$g/memory.stat") MB, most $(awk '{if($2>m)m=$2;if($3>a)a=$3}END{print m" MB, anon most "a" MB"}' /tmp/mem), limit $(($(cat "$g/memory.max") / 1048576)) MB, kills $(sed -n 's/^oom_kill //p' "$g/memory.events")"; }
 sleep 30; mem "first start and 30 s"
 units | grep -v "$W" > /tmp/units1; diff /tmp/units0 /tmp/units1 && yes "the world is in, and no other unit started again" || nay "other units differ"
 echo "     GET /w/bombay-beach/v1/bootstrap at the origin: $(curl -s -o /tmp/boot -w '%{http_code}' http://127.0.0.1:7320/w/bombay-beach/v1/bootstrap) $(head -c 300 /tmp/boot | sed -E 's/[0-9a-f]{32}[:-][0-9]+/<id>/g')"
@@ -112,13 +123,24 @@ code=$(post /v1/pair/request "{\"secret_hash\":\"$hash\",\"device\":\"a laptop\"
 post /v1/pair/approve "{\"code\":\"$code\",\"confirm\":true,\"test_person\":\"Bea\"}" | head -c 200 | sed -E 's/[0-9a-f]{32}(:[0-9]+)?/<id>/g'; echo
 [ "$code" != undefined ] || sed -E 's/[0-9a-f]{32,}/<id>/g' /tmp/asked; sleep 7
 echo "     a stranger's Soul approved: $(line) line(s)"
-post /v1/pair/poll "{\"secret\":\"$sec\"}" | head -c 120 | sed -E 's/[0-9a-f]{32,}/<id>/g; s/"token":"[^"]*"/"token":"<not shown>"/'; echo; sleep 2
+post /v1/pair/poll "{\"secret\":\"$sec\"}" | sed -E 's/"token":"[^"]*"/"token":"<not shown>"/; s/[0-9a-f]{32,}/<id>/g' | head -c 120; echo; sleep 2
 echo "     and handed its place there: $(line) line(s); $(own)"
 [ "$(line)" = 1 ] && yes "the first Soul that joins has the directory write the owner's line" || nay "no owner line after a Soul joined"
 
 say "A RESTART OF THE WORLD'S UNIT"
 : > /tmp/mem; sudo systemctl restart "worldd@$W"; for _ in $(seq 60); do [ "$(systemctl is-active "worldd@$W")" = active ] && break; sleep 0.5; done; sleep 30; mem "after its restart and 30 s"
 units | grep -v "$W" > /tmp/units1; diff /tmp/units0 /tmp/units1 && yes "no other unit started again" || nay "other units differ"
+
+say "FOUR MORE RESTARTS IN A ROW"
+for n in 1 2 3 4; do : > /tmp/mem; t=$SECONDS; sudo systemctl restart "worldd@$W"; for _ in $(seq 120); do [ "$(systemctl is-active "worldd@$W")" = active ] && break; sleep 0.5; done; t=$((SECONDS - t)); sleep 15; mem "restart $n, up after $t s"; done
+
+say "THE LIMIT STAYS: the next release's install, and a release that lists the world"
+is4() { [ "$(systemctl show "worldd@$W" -p MemoryMax --value)" = 4294967296 ] && yes "$1: 4 GB" || nay "$1: $(systemctl show "worldd@$W" -p MemoryMax --value)"; bring state | tail -1; }
+sudo env PATH="$PATH" bash .local/install/install.sh apply --from "$T/.local/install" > /tmp/apply 2>&1; echo "     install again: exit $?, $(grep -c '^did' /tmp/apply) changes"; sudo systemctl daemon-reload; is4 "after the install ran again"
+sudo systemctl daemon-reexec; sleep 2; is4 "after the service manager read everything anew, as at a machine's start"
+node -e 'const f=require("fs"),c=JSON.parse(f.readFileSync("v2/tools/ops/units/world-limits.json","utf8"));c.worlds["bombay-beach"]={memory_max:"4G"};f.writeFileSync("/tmp/limits.json",JSON.stringify(c))'
+sudo env PATH="$PATH" node v2/tools/ops/world-limits.mjs apply --config /tmp/limits.json | mask; sudo systemctl daemon-reload; is4 "with the line of a later release"
+sudo env PATH="$PATH" node v2/tools/ops/world-limits.mjs apply --config v2/tools/ops/units/world-limits.json | mask; sudo systemctl daemon-reload; is4 "and without it again"
 
 say "TAKEN AWAY WITH THE ARCHIVE COMMAND, AND BACK"
 expect ok "bring-in back says how, once it is listed" bring back
@@ -127,7 +149,7 @@ expect no "archive only looks" $A archive bombay-beach
 souls=$(grep -oE -- '--souls [0-9]+' /tmp/out | tail -1 | cut -d' ' -f2); expect ok "archive --souls ${souls:-?}" $A archive bombay-beach --confirm bombay-beach --souls "${souls:-0}"
 echo "     its unit: $(systemctl is-active "worldd@$W"); listed: $(curl -sS $DIR/v1/worlds | grep -c bombay-beach)"
 units | grep -v "$W" > /tmp/units1; diff /tmp/units0 /tmp/units1 && yes "archived, and no other unit started again" || nay "other units differ"
-expect ok "restore" $A restore bombay-beach
+expect ok "restore" $A restore bombay-beach; is4 "restored"
 echo "     its unit: $(systemctl is-active "worldd@$W"); listed: $(curl -sS $DIR/v1/worlds | grep -c bombay-beach)"
 kill $sampler $launcher 2> /dev/null
 if [ $bad != 0 ]; then sudo journalctl --no-pager -n 60 -u souls-host -u souls-directory -u souls-routes -u "worldd@$W" -o cat | sed -E 's/[0-9a-f]{32}/<id>/g' | cut -c1-240; fi
