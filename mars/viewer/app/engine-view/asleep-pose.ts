@@ -67,12 +67,17 @@ export function asleepPose(b: AsleepBody, way: AsleepWay, id: string, seconds: n
     const out = arm.side > 0 ? 1 : -1, shoulder = at(arm.upper), low = curled && (arm.side > 0) === onLeft;
     const goal = !curled ? middle.clone().addScaledVector(UP, -.15).addScaledVector(front, .1).addScaledVector(left, -out * .06)
       : low ? head.clone().addScaledVector(front, .09).addScaledVector(left, out * .11).addScaledVector(along, .04)
-        : shoulder.clone().addScaledVector(front, .2).addScaledVector(along, -.16).addScaledVector(left, -out * .27);
-    armTo(arm, goal, 1, .97, b.holder, curled ? (low ? front.clone().addScaledVector(along, -.6) : along.clone().multiplyScalar(-1).addScaledVector(left, out * .3)) : left.clone().multiplyScalar(out).addScaledVector(UP, -.4));
+        : shoulder.clone().addScaledVector(front, .13).addScaledVector(along, -.03).addScaledVector(left, -out * .24);
+    armTo(arm, goal, 1, .97, b.holder, curled ? (low ? front.clone().addScaledVector(along, -.6) : along.clone().multiplyScalar(-1).addScaledVector(front, .8)) : left.clone().multiplyScalar(out).addScaledVector(UP, -.4));
   }
   b.holder.updateMatrixWorld(true);
   const lift = need('all');
   if (Number.isFinite(lift)) for (const o of [spine.body, ...legs.map((x) => x.foot)]) place(o, at(o).addScaledVector(UP, lift));
-  if (weight < 1) for (const w of was) { w.o.position.lerpVectors(w.p, w.o.position.clone(), weight); w.o.quaternion.slerpQuaternions(w.q, w.o.quaternion.clone(), weight); }
+  if (weight < 1) {
+    for (const w of was) { w.o.position.lerpVectors(w.p, w.o.position.clone(), weight); w.o.quaternion.slerpQuaternions(w.q, w.o.quaternion.clone(), weight); }
+    // between two poses that both rest on the ground a body floats or sinks: down to it again, less and less towards the frame below
+    b.holder.updateMatrixWorld(true); const off = need('all') * Math.min(1, weight * 4);
+    if (Number.isFinite(off)) for (const o of [spine.body, ...legs.map((x) => x.foot)]) place(o, at(o).addScaledVector(UP, off));
+  }
   b.holder.updateMatrixWorld(true);
 }
