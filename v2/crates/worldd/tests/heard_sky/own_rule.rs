@@ -1,5 +1,5 @@
-//! #10895: a world whose weather goes by a rule of its own, in the running tick: it rains there every evening, the world
-//! without one writes what it wrote before, and a rule that goes wrong is a day of the core's own weather.
+//! #10895: a world whose weather goes by a rule of its own, in the running tick: it rains there every evening, a world
+//! without one writes the same whether or not its server runs them, and a rule that goes wrong is a day of the core's own weather.
 
 use super::rule_module::{ANSWERS, LOOPS, module};
 use super::*;
@@ -119,7 +119,7 @@ fn a_world_with_a_rule_of_its_own_has_rain_every_evening_and_the_one_without_its
     assert_eq!(weathers(&on_it_goes), evenings(0..4));
     assert_eq!(written(&on_it_goes), [on.clone()], "the root's word stands");
 
-    // One given no rule writes what a world writes whose server knows of none, and what it wrote before there were any.
+    // One given no rule writes the same, byte for byte, whether or not its server runs rules.
     let plain = ran(Vec::new(), None, 72 * HOURS);
     assert!(ran(Vec::new(), asks(&dir, None), 72 * HOURS) == plain);
     assert!(ran(Vec::new(), asks(&dir, Some(None)), 72 * HOURS) == plain);
