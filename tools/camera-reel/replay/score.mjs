@@ -126,7 +126,7 @@ function itsTurn(truth, left, now, t, was, since) {
 export function pictures(shots) {
   const out = [], put = (t, souls, cut) => { const l = out.at(-1); if (cut || !l || l.souls.length !== souls.length || l.souls.some((x, i) => x !== souls[i])) out.push({ t, souls, cut }); };
   const held = (souls, scale) => scale === 'C' && souls.length > 1 ? souls.slice(0, 1) : souls;
-  for (const s of shots) { const at0 = (s.beats ?? []).findLast((b) => b.at <= s.from + 1e-6 && b.souls); put(s.from, held(soulsAt(s, s.from), at0?.scale ?? s.beats?.[0]?.scale ?? s.scale), true); for (const b of s.beats ?? []) if (b.souls && b.at > s.from + 1e-6 && b.at < s.to - 1e-6) put(b.at, held(b.souls, b.scale ?? s.scale), false); }
+  for (const s of shots) { const at0 = (s.beats ?? []).findLast((b) => b.at <= s.from + 1e-6 && b.souls); put(s.from, held(soulsAt(s, s.from), at0?.scale ?? s.beats?.[0]?.scale ?? s.scale), s.cut !== false); /* (glided to: no cut, though the list begins a new entry with each new choice) */ for (const b of s.beats ?? []) if (b.souls && b.at > s.from + 1e-6 && b.at < s.to - 1e-6) put(b.at, held(b.souls, b.scale ?? s.scale), false); }
   return out;
 }
 

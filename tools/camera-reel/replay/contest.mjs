@@ -70,13 +70,15 @@ export function against(a, b) {
   let wins = 0; for (const x of a) for (const y of b) wins += x > y ? 1 : x === y ? .5 : 0;
   return { by, give, wins: wins / a.length / b.length, clear: Math.abs(by) > give };
 }
+/** The first Soul of each entry of a list, cut or glided to: by this two lists are one. */
+const firstOnes = (l) => JSON.stringify(l.map((s) => pictures([s])[0].souls[0] ?? null));
 /** Which lists film the same first Souls in the same order: for each its number. Fifty seeds that give one list are one viewing. */
-export const listNumbers = (lists) => { const seen = new Map(); return lists.map((l) => { const k = JSON.stringify(pictures(l).filter((p) => p.cut).map((p) => p.souls[0] ?? null)); if (!seen.has(k)) seen.set(k, seen.size); return seen.get(k); }); };
+export const listNumbers = (lists) => { const seen = new Map(); return lists.map((l) => { const k = firstOnes(l); if (!seen.has(k)) seen.set(k, seen.size); return seen.get(k); }); };
 /** One value a different list: the mean of its seeds. */
 const viewings = (values, lists) => { const by = new Map(); (values ?? []).forEach((v, i) => { if (v === null || v === undefined) return; const k = lists?.[i] ?? 'seed ' + i; by.set(k, [...by.get(k) ?? [], v]); }); return [...by.values()].map((v) => v.reduce((a, b) => a + b, 0) / v.length); };
 const middleOf = (v, none = 0) => v.length ? v.reduce((a, b) => a + b, 0) / v.length : none;
 /** How many lists film other first Souls, or the same in another order. */
-export const different = (lists) => new Set(lists.map((l) => JSON.stringify(pictures(l).filter((p) => p.cut).map((p) => p.souls[0] ?? null)))).size;
+export const different = (lists) => new Set(lists.map((l) => firstOnes(l))).size;
 const signed = (d) => `${d.by >= 0 ? '+' : ''}${(d.by * 100).toFixed(1)}${Number.isFinite(d.give) ? ` ± ${(d.give * 100).toFixed(1)}${d.clear ? '' : ' (within the noise)'}` : ' (one list: no noise known)'}`;
 /** At how many different moments an opening on or off one's own scene was judged (its list says when it opened), and the fewest that judge anything. */
 const MOMENTS = 6, momentsOf = (m) => new Set((m?.took ?? []).flatMap((x, i) => x === null ? [] : [String(m.list[i]).split(' ')[0]])).size;

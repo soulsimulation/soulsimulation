@@ -308,3 +308,6 @@ difference of their means with its 95 % interval. That is the noise of the draws
   - Most jumps back let off as somebody's turn came from an idle scene or the town. Those count again.
   - `camera` is in the rule for a winner, and no longer counts a view that is new only because the Soul moved.
   - From here the scoreboard stays as it is until the owner has chosen a director.
+- 26 December, a fault of the count, no new rule: a glide to a new choice begins a new entry in the shot list, and every entry was counted as a cut, against the definition of a shot above.
+  Since the first version. 23 to 28 % of today's entries are such glides, so today's director, `stories` and any that glides had more short shots, a shorter time from cut to cut and lower
+  `rules` than they should. The plain opponent and the best path have no glides. The random directors draw their shot lengths from today's, so theirs become longer.
