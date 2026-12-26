@@ -7,6 +7,7 @@
 //   - Too slow and quick enough lie apart: under 41 a second it goes down, up only where 46 would hold, a good step at least, and after
 //     twenty steady seconds. Between two changes lie ten seconds. A size that proved too much is not tried again for two minutes,
 //     then four, eight at most. Only the first look may have been wrong, on a machine busy with the opening: from it the way back is short.
+//   - It gets no softer than SHARP while 38 a second hold there, and comes back up to it where 40 would.
 //   - Under one pixel a point it goes only when 30 a second don't hold there, and never to less than half in one step.
 
 const AIM = 1000 / 45, SLOW = 1000 / 41, SPARE = 1000 / 46, HOLDS_30 = 1000 / 30 * 1.1;
@@ -14,8 +15,12 @@ const REST_MS = 10_000, STEADY = 10, /** One cheap view in a tour lasts some fou
 /** Nothing is judged in the first moment after the opening; then one look at a second of pictures, for a machine that is clearly too slow. By the
  *  quicker ones: in these seconds every other picture may hold the first draw with a new program. */
 const FIRST_MS = 300, LOOK_MS = 1200, CLEARLY = SLOW * 1.15;
-/** The fixed part of a picture over that of one pixel a point: 36 % of a picture at 2. */
+/** The fixed part of a picture over that of one pixel a point: 36 % of a picture at 2. What the page learns stays within twice and half of
+ *  it: the page's film shows another view after each step, and two views compared for two sizes once took Eden from 1.63 down to 1. */
 const FIXED = 0.36 / 0.64 * 4;
+/** The pixel ratio a view keeps that holds 38 pictures a second with it (#10872). */
+export const SHARP = 1.44;
+const HOLDS_38 = 1000 / 38, /** From above: near enough to try it. */ TRY_SHARP = 1000 / 37, /** From below. */ FOR_SHARP = 1000 / 40;
 
 /** Milliseconds a picture without its stops, and those of the quicker ones; null where too few were drawn to tell. */
 export function pace(times: readonly number[], quicker = false): { ms: number; quick: number } | null {
@@ -52,28 +57,29 @@ export class LookSharpness {
     const p = pace(this.times); this.times = []; this.from = now; if (!p) return null;
     const { ms } = p, { last } = this;
     if (last && last.now.push(ms) === 2) this.learn(ratio, last.now);
-    this.slow = ms > (ratio > 1 ? SLOW : HOLDS_30) ? this.slow + 1 : 0;
+    this.slow = ms > (ratio === SHARP ? HOLDS_38 : ratio > 1 ? SLOW : HOLDS_30) ? this.slow + 1 : 0;
     if (now - this.changedAt < REST_MS) { this.good = 0; return null; }
     if (last) {
       this.last = null; const before = last.ms, after = Math.min(...last.now);
-      // fewer pixels did not help: it is not they that take the time
-      if (ratio < last.from && after > before * 0.95 && ratio >= 1) { this.noDownUntil = now + this.kept; this.kept = Math.min(HELD_MOST, this.kept * 2); return this.change(now, last.from, ratio, ms, false); }
+      // fewer pixels did not help: it is not they that take the time; a small step cannot tell, another view hides what it saved
+      if (ratio < last.from && after > before * 0.95 && ratio >= 1 && this.at(before, last.from, ratio) < before * 0.87) { this.noDownUntil = now + this.kept; this.kept = Math.min(HELD_MOST, this.kept * 2); return this.change(now, last.from, ratio, ms, false); }
       if (ratio > last.from && this.slow >= 2) { this.noUpUntil = now + this.held; this.held = Math.min(HELD_MOST, this.held * 2); return this.change(now, last.from, ratio, ms, false); }
     }
     if (this.slow >= 2) return now < this.noDownUntil ? null : this.down(now, ms, ratio);
-    const hasty = now < this.hastyUntil, up = Math.min(this.most, ratio * (hasty ? 2 : Math.SQRT2), Math.max(this.sizeFor(SPARE, ms, ratio), Math.min(1, this.sizeFor(1000 / 31, ms, ratio)))), worth = up >= Math.min(this.most, ratio * 1.12) && up > ratio * 1.01;
+    const hasty = now < this.hastyUntil, up = Math.min(this.most, ratio * (hasty ? 2 : Math.SQRT2), Math.max(this.sizeFor(SPARE, ms, ratio), this.at(ms, ratio, SHARP) <= FOR_SHARP ? SHARP : 0, Math.min(1, this.sizeFor(1000 / 31, ms, ratio)))), worth = up >= Math.min(this.most, ratio * 1.12) && up > ratio * 1.01;
     if (now < this.noUpUntil || !worth) { this.good = 0; return null; }
     return ++this.good < (hasty ? STEADY_HASTY : STEADY) ? null : this.change(now, up, ratio, ms);
   }
   private down(now: number, ms: number, ratio: number) {
     let to = this.sizeFor(AIM, ms, ratio);
+    if (to < SHARP && ratio > SHARP && this.at(ms, ratio, SHARP) <= TRY_SHARP) return this.change(now, SHARP, ratio, ms);
     if (to < 1) { const one = Math.min(1, ratio); to = this.at(ms, ratio, one) <= HOLDS_30 ? one : Math.max(this.least, this.sizeFor(1000 / 31, ms, ratio)); }
     return to >= ratio * 0.99 ? null : this.change(now, Math.max(this.least, ratio / 2, Math.min(to, ratio * 0.92)), ratio, ms);
   }
   /** Two sizes and what they took say how much goes with the pixels. */
   private learn(ratio: number, now: readonly number[]) {
     const { from, ms } = this.last!, after = Math.min(...now), a = ratio < from ? after : ms, b = ratio < from ? ms : after, small = Math.min(ratio, from) ** 2, large = Math.max(ratio, from) ** 2;
-    if (a > 17.5 && b > a * 1.05) this.fixed = Math.min(12, Math.max(0.05, (a * large - b * small) / (b - a))); // at the display's own pace the smaller one hides what it could do
+    if (a > 17.5 && b > a * 1.05) this.fixed = Math.min(FIXED * 2, Math.max(FIXED / 2, (a * large - b * small) / (b - a))); // at the display's own pace the smaller one hides what it could do
   }
   private change(now: number, to: number, ratio: number, ms: number, watch = true) {
     to = to > this.most * 0.97 ? this.most : Math.round(to * 100) / 100; if (Math.abs(to - ratio) < 0.01) return null;
