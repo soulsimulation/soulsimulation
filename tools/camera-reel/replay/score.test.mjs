@@ -6,6 +6,7 @@ import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
 import { against, different, duel, listNumbers, verdict } from './contest.mjs';
 import { worthTable, worths } from './worths.mjs';
+import { Lens } from './box.mjs';
 
 const item = (what, who, since, end, more = {}) => ({ what, name: null, who: new Set(who), target: null, since, begun: what === 'walk' ? null : since, end, ended: true, lines: [], ...more });
 const line = (who, at, end) => item('line', [who], at, end);
@@ -219,6 +220,27 @@ test('trick: a close-up that names the whole scene holds its first Soul', () => 
   const w = in6(() => [0, 0, 0], [item('activity', crowd.slice(0, 5), 0, 600)]), of = (scale, ...who) => score([{ ...shot(0, 60, 'x', ...who), beats: [{ at: 0, souls: who, scale }] }], w, { ceiling: 1 }).best;
   assert.equal(of('C', 'a', 'b', 'c', 'd', 'e'), of('C', 'a')); assert.ok(of('M', 'a', 'b', 'c', 'd', 'e') > 2 * of('C', 'a'));
 });
+test('camping: only while a group has waited for 60 s; and who camps more than the other cannot win', () => {
+  const stay = [{ ...shot(0, 300, 'x', 'a', 'b'), beats: Array.from({ length: 10 }, (_, i) => ({ at: i * 30, souls: ['a', 'b'], scale: 'MW'[i % 2] })) }], w = (from, to) => in6(far, [item('activity', ['a', 'b'], 0, 300), item('activity', ['c', 'd'], from, to)]);
+  assert.equal(score(stay, w(200, 255)).camped, 0, 'it has just begun, and is over before its minute'); assert.equal(score(stay, w(0, 300)).camped, 6); assert.equal(score(stay, w(200, 300)).camped, 2, 'from its 60th second on');
+  assert.equal(inSix(() => ({ ...table(.8, .5), camped: spread(2) })).better, false); assert.equal(inSix(() => ({ ...table(.8, .5), camped: [0, 0, 0, 0] })).better, true);
+});
+test('a rota among those who are busy is no jumping back; going back out of turn is, and so is going back to nothing', () => {
+  const w = in6(far, 'abcd'.split('').map((x) => item('act', [x], 0, 600))), rota = (s) => Array.from({ length: 40 }, (_, i) => shot(i * 15, i * 15 + 15, 'x', s[i % s.length]));
+  assert.equal(score(rota('abcd'), w).returns, 0); assert.ok(score(rota('ab'), w).returns > 30, 'c and d wait longer'); assert.equal(score(rota('ab'), in6(far, 'ab'.split('').map((x) => item('act', [x], 0, 600)))).returns, 0, 'nobody else is busy');
+  assert.ok(score(rota('ab'), in6(far, [item('act', ['a'], 0, 600)])).returns > 15, 'b does nothing');
+});
+test('seen to the end, and cut within 2 s of it', () => {
+  const w = in6(far, [item('act', ['a'], 0, 30), item('act', ['b'], 0, 600)]), leaves = (at) => { const c = changeAt(w, ['a'], ['c'], at, 0); return [c.did, c.ended, c.clean]; };
+  assert.deepEqual(leaves(31), [true, true, true]); assert.deepEqual(leaves(34), [true, true, false]); assert.deepEqual(leaves(55), [true, true, false], 'left 25 s after its end: it was seen'); assert.deepEqual(leaves(20), [true, false, false]);
+  assert.deepEqual(((c) => c.did)(changeAt(w, ['a'], ['c'], 55, 40)), false, 'it was over before the picture came');
+  assert.equal(score([shot(0, 50, 'x', 'a'), shot(50, 100, 'x', 'b')], w).ends, 1);
+});
+test('the camera: a new view is a cut, another Soul, 30 degrees round it, or 1.6 times its size', () => {
+  const of = (...l) => { const x = new Lens(); l.forEach(([deg, far_, who = 'a', cut = false], t) => x.see(t * 5, { position: [far_ * Math.sin(deg * Math.PI / 180), 1, far_ * Math.cos(deg * Math.PI / 180)], target: [0, 1, 0], fov: 40 }, [0, 1, 0], who, cut)); return x.views; };
+  assert.deepEqual(of([0, 5], [10, 5], [20, 5], [29, 5]), [0]); assert.deepEqual(of([0, 5], [15, 5], [31, 5], [50, 5], [62, 5]), [0, 10, 20]); assert.deepEqual(of([0, 5], [0, 7.9], [0, 8.1]), [0, 10]); assert.deepEqual(of([0, 5], [0, 3]), [0, 5]); assert.deepEqual(of([0, 5], [0, 5, 'b'], [0, 5, 'b', true]), [0, 5, 10]);
+  const glide = new Lens(); [0, .5, 1, 1.5].forEach((t) => glide.see(t, { position: [5 * Math.sin(t), 0, 5 * Math.cos(t)], target: [0, 0, 0], fov: 40 }, null, 'b', false)); assert.deepEqual(glide.views, [0], 'a glide under way is one view');
+});
 test('rhythm: past 60 s is all right only while nobody outside the picture does anything', () => {
   // a and b act 8 m apart, two scenes in one picture; then c does something too, far away
   const w = (more) => truthOf({ items: [item('act', ['a'], 0, 200), item('act', ['b'], 0, 200), ...more], souls: new Set(['a', 'b', 'c']), seconds: 200, place: (id) => [{ a: 0, b: 8, c: 100 }[id], 0, 0] }), l = [shot(0, 200, 'x', 'a', 'b')];
@@ -233,7 +255,7 @@ test('two directors: a clear difference is told from noise', () => {
   assert.equal(against([.7, .71, .72, .7], [.6, .61, .6, .62]).clear, true); assert.equal(against([.7, .71, .72, .7], [.6, .61, .6, .62]).wins, 1);
   assert.equal(against([.6, .8, .7, .5], [.65, .75, .55, .7]).clear, false);
 });
-const spread = (m) => [m - .01, m, m + .01, m], own = (m) => ({ took: Array.from({ length: 20 }, (_, i) => +(i < m * 20)) });
+const spread = (m) => [m - .01, m, m + .01, m], own = (m, moments = 10) => ({ took: Array.from({ length: 20 }, (_, i) => +(i < m * 20)), list: Array.from({ length: 20 }, (_, i) => `${i % moments} a ${i}`) });
 const table = (best, ends, more = {}) => ({ best: spread(best), groups: spread(.5), rhythm: spread(.5), stays: spread(.5), rules: spread(.9), ends: spread(ends), mine: { mineTie: own(.8), mineWorse: own(0) }, ...more });
 const inSix = (f) => verdict(Array.from({ length: 6 }, (_, k) => ({ name: 'w' + k, of: 'w' + k, table: { a: f(k), b: table(.6, .5) } })), 'a', 'b');
 test('a winner: what must not win', () => {
@@ -242,6 +264,7 @@ test('a winner: what must not win', () => {
   assert.equal(inSix(() => table(.7, .5, { mine: { mineTie: own(.1), mineWorse: own(0) } })).better, false, 'it never shows one\'s own Souls');
   assert.equal(inSix(() => table(.7, .5, { mine: { mineTie: own(.8), mineWorse: own(.9) } })).better, false, 'it always shows them');
   const wide = (m) => [m - .4, m + .4, m - .4, m + .4], often = inSix((k) => table(.7, .5, { ends: wide(k ? .45 : .55) })); assert.deepEqual([often.better, often.often], [false, ['ends']], 'a little behind in five of six'); assert.equal(inSix((k) => table(.7, .5, { ends: wide(k > 1 ? .45 : .55) })).better, true, 'in four of six');
+  const few = inSix(() => table(.7, .5, { mine: { mineTie: own(.8, 5), mineWorse: own(0) } })); assert.deepEqual([few.better, few.judged], [false, 0], 'openings at five moments judge nothing'); assert.equal(inSix(() => table(.7, .5, { mine: { mineTie: own(.8, 6), mineWorse: own(0) } })).better, true);
   const unjudged = inSix((k) => table(.7, .5, k ? {} : { groups: [null, null, null, null] })); assert.deepEqual([unjudged.better, unjudged.holds, unjudged.judged], [false, true, 5], 'a question not judged');
 });
 test('one list from fifty seeds is one viewing: no noise is known, and nothing is clear', () => {

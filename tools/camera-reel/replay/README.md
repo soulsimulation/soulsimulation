@@ -141,15 +141,16 @@ Each is from 0 to 1, more is better, and has a weight in the whole. **Named by t
 | `first8` | the same within 8 s | 1 | sooner is better, but it counts the same events again |
 | `stays` | 1 − (departures from a scene still developing, in 10 minutes) / 10, at least 0. A departure: a change of scene away from Souls. Still developing: news in it within the next 5 s, and the next scene is not clearly better | 2 | stay until the play is over |
 | `reason` | of the changes of scene, the share with news in the scene left or the scene taken, from 2 s before to 1.1 s after | 2 | every cut has a reason |
-| `ends` | of the departures from a scene in which something worth 2 or 3 went on in the 10 s before: the share made when nothing worth 2 or 3 goes on there any more. One in the middle, but to a clearly better scene, is not counted | 1 | few departures count, so it is the noisiest |
+| `ends` | **seen to the end**: of the departures from a scene in which something worth 2 or 3 went on while it was in the picture: the share made when nothing worth 2 or 3 goes on there any more, however long that is ago. One in the middle, but to a clearly better scene, is not counted | 1 | few departures count, so it is the noisiest |
 | `groups` | of the half seconds in which some scene has two or more Souls each doing something worth 2 or 3, how much of such a scene is in the picture: the interest shown of it, as a share of its worth, on average | 1 | only some recordings have many |
 | `main` | share of the time on Souls in which the first Soul of the framing is worth the most in its scene (or as much) | 1 | the framing itself is not judged here |
 | `rhythm` | of the half seconds in which some Soul does something, the share that is in a good part of a hold: the hold lasts 6 s or more; not past the 60th second of a view, unless nobody outside the picture's scenes does anything; and somebody in the scene has done something within the last 5 s. That share, times the middle view / 12 s where the middle view is shorter | 1 | 15 s, 30 s, sometimes 60 s; dead air is no hold |
 | `rules` | 1 − (hard rules broken, in 10 minutes) / 10, at least 0 | 3 | flicker and jumping back are what a viewer notices first |
 
 **Hard rules**: a shot lasts 6 s or more (3 s when the speaker changes inside one talk; the last shot is not counted); and no jump back: no change
-to a scene left less than 120 s ago in which nothing has begun since; and no camping: at most 120 s on one scene while another group (two or more Souls each
-doing something worth 2 or 3) is at it and has not been in the picture since that hold began. Camping counts once at 120 s and again every 60 s of it. It is a rule for
+to a scene left less than 120 s ago in which nothing has begun since, unless it is the turn of that scene: something worth 2 or 3 goes on there, and nobody else outside the picture who does such a thing has
+waited longer to be seen (a rota among lone painters is no jumping back). And no camping: at most 120 s on one scene while another group (two or more Souls each
+doing something worth 2 or 3) has been at it for 60 s and has not been in the picture since that hold began. Camping counts once at 120 s and again every 60 s of it. It is a rule for
 automatic Broadcast: whoever chose a channel stays there (`chosen` in `score`). The reference also keeps every view to 60 s, and the random directors every hold,
 unless nobody else does anything.
 
@@ -178,7 +179,7 @@ One director is better than another only if:
 1. it is ahead on `best` by **3 points or more** in the mean of every recording;
 2. it is not behind on any other question of the rule: `groups`, `rhythm`, `stays`, `ends`, `rules`, and the viewer's own Souls, `mineTie` and `mineWorse`.
    Behind is: clearly, beyond the noise, in any recording; or by 3 points in any recording where no noise is known; or, however little, in five of six recordings.
-   And its middle view lasts 12 s or more in every recording;
+   And in every recording its middle view lasts 12 s or more, and it camps no more than the other;
 3. that holds in at least **six independent recordings** (another world, or another cast; two pieces of one evening are one recording) in each of which every question
    of the rule has been judged. A question with nothing to judge is "not judged": such a recording can speak against a director, and cannot make it better.
 
@@ -201,12 +202,17 @@ A single path cannot answer these; their aims are the plan's own.
 |---|---|---|
 | `sameRates` | one seed at 10, 20, 30 and 60 frames a second: share of half seconds in which all four show the same scene (or the same body nobody plays, or a view) | 95 % or more |
 | `opening` | 200 openings with 200 seeds at one moment with several scenes: share of the commonest first scene | 40 % or less |
-| `mineTie` | openings where the two best scenes are within 10 % of each other over the next 10 s and the viewer's Soul is in one: share whose first scene is that one | 70 % or more |
-| `mineWorse` | the same, where the best scene is worth at least twice the viewer's | under 10 % |
+| `mineTie` | does Broadcast **open** with the viewer's own Souls: openings where the two best scenes are within 10 % of each other over the next 10 s and the viewer's Soul is in one: share whose first scene is that one | 70 % or more |
+| `mineWorse` | the same question, where the best scene is worth at least twice the viewer's | under 10 % |
+
+Both ask only what Broadcast opens with, not whether one's own Souls get their share while it runs. Openings at fewer than 6 different moments judge nothing.
 
 ### Numbers without an aim
+`clean` (**cut within 2 s of the end**: of the departures `ends` counts, the share made within 2 s after the last thing there ended; polish, not a question),
 `left` (departures from a scene still developing, in 10 minutes), `changes` (of scene, in 10 minutes), `hold` (the middle hold, s), `over60` (share of the
-time in holds of more than 60 s), `length` (the middle shot, s), `view` (the middle view, s), `angles` (cuts within one scene, in 10 minutes), `returns`, `short` and `camped` (hard rules broken, in 10
+time in holds of more than 60 s), `length` (the middle time from cut to cut, s), `view` (the middle view, s), `camera` (a new view every … s, measured on the
+camera itself: a cut, another Soul in front, 30 degrees round it, or 1.6 times its size; the shot list does not tell when the camera wanders within a framing. Measured with
+`--camera <seeds>`), `angles` (cuts within one scene, in 10 minutes), `returns`, `short` and `camped` (hard rules broken, in 10
 minutes; the table has them under `rules`, which cannot fall below 0), `nobody` (share of the time on a body no Soul has), `views` (on a town view), `first50` (seconds from an event's start to its first picture, the
 middle), `storylines` (of the talks and activities of two or more Souls that last 60 s, the share seen within 120 s).
 
@@ -271,3 +277,11 @@ difference of their means with its 95 % interval. That is the noise of the draws
 - The same day, after the second reader's third look, before any director was scored by these rules: the middle view lasts 12 s or more (another size every 6 s had `best` 98 and
   `rhythm` 100); no camping (up to 588 s on one scene had `rules` 100 and never showed 2 of 15 busy Souls); a close-up holds its first Soul only (naming the
   scene in it had 94 for 56); a director with one list a recording can be behind, by 3 points (it never was). A test for each.
+- The same day, after the same reader's fourth look and the first table of the 10-minute busy recording (the try-out); recording A had not been looked at.
+  - Camping took points of `rules`, and a director that broke other hard rules less could still win by it (26 of 30 minutes on one scene). Now who camps more
+    cannot win. A group counts only once it has been at it for 60 s; before, one that had begun 5 s ago did.
+  - Going round among four to eight lone painters counted as jumping back each time. Now it does not, while it is the turn of the one gone back to.
+  - `ends` looked only at the last 10 s before a departure. Who saw a thing to its end and stayed on for longer was not counted at all: of 440 departures 90 were of this
+    kind, and 30 more ended well, but only 30 of 350 were told. It is two numbers now: `ends`, seen to the end, and `clean`, cut within 2 s of it.
+  - Openings at fewer than 6 different moments judge nothing about one's own Souls.
+  - New lines without an aim: `clean` and `camera`.
