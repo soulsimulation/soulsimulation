@@ -2890,17 +2890,17 @@ fn groups_of_things_taken_away_and_brought_back_equal_the_whole() {
 }
 
 /// #10130: the random edits on whole worlds: beside their roads, rooms, waters and small things, which come and go too,
-/// and in their rooms. `WORLD_FACTS` names the exported worlds, comma-separated (without it, those the full checks
-/// export); `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
+/// and in their rooms. `WORLD_FACTS` names the exported worlds, comma-separated (without it, the Eden the full checks
+/// export); `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it. The daily run takes two edits: each is a minute.
 #[test]
 #[ignore = "needs exported facts files (WORLD_FACTS); release build"]
 fn random_edits_of_many_things_in_whole_worlds_are_as_on_a_whole_build() {
     let var = |name: &str| std::env::var(name).ok();
-    let files = var("WORLD_FACTS").or_else(|| var("COVER_FACTS"));
+    let files = var("WORLD_FACTS").or_else(|| var("EDEN_FACTS"));
     for path in files.expect("WORLD_FACTS names the files").split(',') {
         println!("{}", path.rsplit('/').next().unwrap_or(path));
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        random_edits_in(&text, 7, 3);
+        random_edits_in(&text, 7, 2);
     }
 }
 
@@ -2928,16 +2928,16 @@ fn a_part_not_renewed_shows_against_the_ground_built_whole() {
     );
 }
 
-/// `WORLD_FACTS` names the exported worlds, comma-separated (without it, those the full checks export: `COVER_FACTS`,
-/// v2/tools/ci.sh); `ROUNDS` and `SEED` say how many groups and which. Eight rounds took the daily run 15 minutes, of
-/// the 45 its job has.
+/// `WORLD_FACTS` names the exported worlds, comma-separated (without it, the Eden the full checks export: `EDEN_FACTS`,
+/// v2/tools/ci.sh); `ROUNDS` and `SEED` say how many groups and which. The daily run takes one: a group is two minutes,
+/// and its job is near its 45 without it.
 #[test]
 #[ignore = "needs exported facts files (WORLD_FACTS); release build"]
 fn groups_of_a_whole_worlds_things_taken_away_and_brought_back_equal_the_whole() {
     let var = |name: &str| std::env::var(name).ok();
     let number = |name: &str, or: u64| var(name).map_or(or, |v| v.parse().expect("a number"));
-    let rounds = (number("ROUNDS", 2) as usize, number("SEED", 1));
-    let files = var("WORLD_FACTS").or_else(|| var("COVER_FACTS"));
+    let rounds = (number("ROUNDS", 1) as usize, number("SEED", 1));
+    let files = var("WORLD_FACTS").or_else(|| var("EDEN_FACTS"));
     let files = files.expect("WORLD_FACTS names the facts files");
     let mut wrong = Vec::new();
     for path in files.split(',') {
