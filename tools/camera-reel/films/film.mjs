@@ -40,7 +40,8 @@ import { blackFrames } from '../../launch-video/black-frames.mjs';
 import { gpuArgs } from '../take.mjs';
 import { generationFor, Live, readStream } from './stream.mjs';
 
-const SITE = 'https://recorded.invalid', WORLD = 'recorded', TICK_US = 50_000, SETTLE_S = 3, STEADY_S = 15, RUN_IN_S = 5;
+export const TICK_US = 50_000;
+const SITE = 'https://recorded.invalid', WORLD = 'recorded', SETTLE_S = 3, STEADY_S = 15, RUN_IN_S = 5;
 /** What a page asks its site and its world's door for (who is here, which worlds there are): a recording has neither. */
 export const NO_SITE = /^\/(?:__sim\/worlds(?:\.json|\/[^/]+)|w\/[^/]+\/v1\/world\/(?:visitors|context|seq))$/;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,6 +50,23 @@ const PRESERVE = () => { const get = HTMLCanvasElement.prototype.getContext; HTM
 const SEEDED = () => { let a = 0x10944; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 /** At the head of a worker's script: its clock says `at` (ms) and goes on by itself, until the page says a time; from then on it says what the page says. */
 export const workerClock = (at, running) => `(()=>{const D=Date,b=performance.now();let at=${at},go=${running};const now=()=>Math.round(go?at+performance.now()-b:at);new BroadcastChannel('film-clock').onmessage=e=>{at=e.data;go=false};globalThis.Date=new Proxy(D,{construct:(t,a,n)=>Reflect.construct(t,a.length?a:[now()],n),apply:()=>new D(now()).toString(),get:(t,k)=>k==='now'?now:Reflect.get(t,k)})})();\n`;
+/** Also at its head: it answers the page's question whether it has done all it was given (`ASKED`), after all of that. */
+export const workerAnswers = "addEventListener('message',(e)=>{if(e.data?.film===undefined)return;e.stopImmediatePropagation();postMessage({film:e.data.film})});\n";
+/** `window.__filmWorkers()` is done once every worker of the page has answered. What a worker works out (the map of open space
+ *  the camera asks, #5346) else comes a picture or more later on a slower machine, and the camera goes another way.
+ *  (A worker made from a blob has no head of ours, and is not asked: those load files.) */
+export const ASKED = () => {
+  const Made = window.Worker, asked = new Map(); let n = 0;
+  window.Worker = class extends Made {
+    constructor(url, o) {
+      super(url, o); if (String(url).startsWith('blob:')) return;
+      asked.set(this, null);
+      this.addEventListener('message', (e) => { if (e.data?.film === undefined) return; e.stopImmediatePropagation(); const q = asked.get(this); if (q?.n === e.data.film) { asked.set(this, null); q.done(); } });
+    }
+    terminate() { asked.get(this)?.done(); asked.delete(this); super.terminate(); }
+  };
+  window.__filmWorkers = () => Promise.all([...asked.keys()].map((w) => new Promise((done) => { asked.set(w, { n: ++n, done }); w.postMessage({ film: n }); }))).then(() => asked.size);
+};
 
 /** Whether the camera stands elsewhere at the start of `r` than at the end of `q`, the record before it. Broadcast's own
  *  `cut` says how its planner took the shot; a picture that jumps is a cut to who watches. */
@@ -133,7 +151,7 @@ export function pictures(file, track, fps) {
 }
 export function momentsOf(ticks, fps = 30) {
   const world = ticks.filter((t) => t !== null), steps = world.slice(1).map((t, i) => (t - world[i]) * TICK_US / 1000);
-  return { moments: new Set(world).size, playhead: createHash('sha256').update(JSON.stringify(world)).digest('hex').slice(0, 16), world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, step_ms: steps.length ? [Math.min(...steps), Math.max(...steps)].map((v) => +v.toFixed(1)) : null, uneven: steps.filter((v) => !(v > .75 * 1000 / fps && v < 1.25 * 1000 / fps)).length };
+  return { moments: new Set(world).size, world_s: world.length ? +((world.at(-1) - world[0]) * TICK_US / 1e6).toFixed(2) : null, step_ms: steps.length ? [Math.min(...steps), Math.max(...steps)].map((v) => +v.toFixed(1)) : null, uneven: steps.filter((v) => !(v > .75 * 1000 / fps && v < 1.25 * 1000 / fps)).length };
 }
 
 /** Films, or fails within the deadline with nothing left where the film should be. */
@@ -191,12 +209,13 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
         if (hold && q.resourceType() === 'document') await wait(hold * 1000);
         if (!a) { if (!NO_SITE.test(u.pathname)) missing.add(u.pathname); return await route.fulfill({ status: 404, headers: cors, body: '' }); }
         const body = a.body ?? readFileSync(a.file), worker = /worker[^/]*\.js$/i.test(u.pathname);
-        return await route.fulfill({ status: 200, headers: { ...cors, 'cache-control': 'no-store' }, contentType: a.type ?? typeOf(a.file), body: worker ? workerClock(pageMs(), stood === null) + body : body });
+        return await route.fulfill({ status: 200, headers: { ...cors, 'cache-control': 'no-store' }, contentType: a.type ?? typeOf(a.file), body: worker ? workerClock(pageMs(), stood === null) + workerAnswers + body : body });
       } catch (e) { if (!/closed|handled/i.test(String(e))) errors.push(`answering ${u.pathname}: ${String(e).slice(0, 200)}`); }
     });
     await page.clock.install({ time: clock0 });
     await page.addInitScript(PRESERVE);
     await page.addInitScript(SEEDED);
+    await page.addInitScript(ASKED);
     const params = new URLSearchParams(query), room = lead - RUN_IN_S - STEADY_S - SETTLE_S;
     hour ??= params.get('hour');
     for (const [k, v] of Object.entries({ track: '/__film/shot.json', dpr: '1', weather: params.get('weather') ?? 'clear', hour, ...(past ? {} : { eye, at }), 'camera-seed': String(seed) })) if (v) params.set(k, v);
@@ -223,11 +242,12 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     const tell = () => page.evaluate((t) => { (window.__filmClock ??= new BroadcastChannel('film-clock')).postMessage(t); }, stood);
     /** The part that is due is in the page's view of the world, not only asked for, before the next picture is drawn: else it
      *  is one picture later now and then, and the page's playhead with it (4 s at most: then it is late, and said so).
-     *  A still world's word is waited for too. */
+     *  A still world's word is waited for too, and then for what the page's workers make of it. */
     let late = 0, had = 0;
     const inHand = async () => {
       const due = live.known(stood);
       for (let i = 0; due !== null && due > had; i++) { had = await page.evaluate(() => window.__soulsV2?.newestTo ?? 0); if (due > had) { if (i > 800) { late++; return; } await wait(5); } }
+      await within(page.evaluate(() => window.__filmWorkers()), 20_000, 'the work of the page\'s workers');
     };
     await tell(); if (!past) await inHand();
 

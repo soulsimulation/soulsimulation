@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, workerClock, nothingChosen, unexplained } from './film.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, workerAnswers, workerClock, nothingChosen, unexplained } from './film.mjs';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { flaws, rounds, unlike } from './pair.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
@@ -75,6 +75,14 @@ test('a worker reads the film\'s clock, not the machine\'s', async () => {
   assert.equal(D.now(), 9000); assert.equal(+new D(), 9000); assert.equal(+new D(7), 7);
 });
 
+test('a worker answers the film only after all it was given, and its own script never hears the question', () => {
+  const on = [], said = [], heard = [];
+  new Function('addEventListener', 'postMessage', workerAnswers)((_, f) => on.push(f), (m) => said.push(m));
+  on.push((e) => { heard.push(e.data); said.push({ t: 'tiles' }); });
+  for (const data of [{ t: 'part' }, { film: 7 }, null]) { let go = true; for (const f of on) if (go) f({ data, stopImmediatePropagation() { go = false; } }); }
+  assert.deepEqual(said, [{ t: 'tiles' }, { film: 7 }, { t: 'tiles' }]); assert.deepEqual(heard, [{ t: 'part' }, null]);
+});
+
 test('the list has what the film shows, and a jump of the picture is a cut whatever the page calls it', () => {
   const r = (t0, t1, cut, soul, eye0, eye1 = eye0) => ({ t0: 1000 + t0, t1: 1000 + t1, cut, souls: [soul], key: 'k', why: 'act', tier: 1, scale: 'M', move: 'still', eye0, eye1, look0: [0, 0, 0], look1: [0, 0, 0] });
   const list = shotList([r(-9, -4, true, 'a', [0, 0, 0]), r(-4, 3, true, 'a', [0, 0, 0], [1, 0, 0]), r(3, 6, false, 'a', [1.1, 0, 0]), r(6, 9, false, 'b', [9, 0, 0]), r(9, 14, true, 'c', [9, 0, 0]), r(14, 20, true, 'a', [0, 0, 0])], { startMs: 1_000_000, seconds: 12, names: { a: 'Ada' } });
@@ -109,14 +117,17 @@ test('only what a recording cannot answer is let pass as missing', () => {
 });
 
 const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
-const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, playhead: 'p1', step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [] };
-const both = (b, more) => unlike({ name: 'x', probe, run }, { name: 'y', probe, run: b === null ? null : { ...run, ...b } }, more).join('; ');
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [] };
+const ticks = Array.from({ length: 900 }, (_, i) => 100 + i * 2 / 3);
+const both = (b, more, other = ticks) => unlike({ name: 'x', probe, run, ticks }, { name: 'y', probe, run: b === null ? null : { ...run, ...b }, ticks: other }, more).join('; ');
 
 test('a pair differs in build and query only, and the second round has the letters the other way round', () => {
   assert.equal(both({ query: 'x=2', build: { page: 'q' }, recording: { name: 'a copy', stream: 'aa' } }), '');
   assert.match(both({ seed: 2 }), /seed 1 and 2/);
   assert.match(both({ recording: { name: 'r', stream: 'bb' } }), /stream aa and bb/);
-  assert.match(both({ pictures: { ...run.pictures, playhead: 'p2' } }), /playhead p1 and p2/, 'two films that show other moments of the world');
+  assert.equal(both({}, {}, ticks.map((t) => t + 1e-4)), '', 'the page\'s own arithmetic');
+  assert.match(both({}, {}, ticks.map((t, i) => t + (i === 700 ? .5 : 0))), /other moments of the world, up to 25 ms apart/, 'one picture is enough');
+  for (const other of [null, ticks.slice(1), ticks.map((t, i) => (i === 3 ? null : t))]) assert.match(both({}, {}, other), /moments of their pictures are not known/);
   assert.match(both({ eye: '1,2,3' }), /eye null and 1,2,3|eye undefined and 1,2,3/);
   assert.match(both({ lead: 60, browser: '2' }), /lead 40 and 60; browser 1 and 2/);
   assert.match(unlike({ name: 'x', probe, run }, { name: 'y', probe: { ...probe, seconds: 31 }, run }).join(), /length/);

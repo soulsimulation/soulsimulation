@@ -13,7 +13,7 @@
 // A reader never sees this folder: reader.mjs `hand` makes a copy of one round for it.
 //
 // The films must be a pair, or the reason why not is given: the same recording, minutes, seed, light, weather, size, rate,
-// machine and browser, and both whole takes: no part of the stream late, no error in the page, no file missing, every
+// machine and browser, the same moment of the world in each picture, and both whole takes: no part of the stream late, no error in the page, no file missing, every
 // picture there. The build and the query may differ: they are what a contest is about, and key.json keeps them.
 // What a file could tell (its name, metadata, how often it cuts) is left behind.
 import { createHash, randomInt } from 'node:crypto';
@@ -23,12 +23,23 @@ import { spawnSync } from 'node:child_process';
 import { isMain } from '../../lib/is-main.mjs';
 import { minutesOf, probe, sheets } from './sheets.mjs';
 import { brief } from './reader.mjs';
+import { TICK_US } from './film.mjs';
 
-const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, playhead: (r) => r.pictures?.playhead, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
+const SAME = { stream: (r) => r.recording?.stream, from_us: (r) => r.from_us, from: (r) => r.from, to: (r) => r.to, seed: (r) => r.seed, lead: (r) => r.lead, run_in_s: (r) => r.run_in_s, eye: (r) => r.eye, at: (r) => r.at, hour: (r) => r.hour, weather: (r) => r.weather, size: (r) => r.size, fps: (r) => r.fps, gl: (r) => r.gl, browser: (r) => r.browser };
 /** So many of a film's pictures must be moments of their own (the first films made: 99.5 % and more). */
 const MOMENTS = 0.98;
 /** So many of its steps from picture to picture may be uneven: seen as jerks, not as the camera (the first ones made: none, or one in 2,700). */
 const UNEVEN = 0.002;
+/** So far apart may the world's moments be in the same picture of both films, ms: the page's own arithmetic is up to 0.005 apart. */
+const APART_MS = 1;
+
+/** The most two films' moments are apart, picture by picture, ms (`<film>.track.json`), or null when that cannot be told. */
+export function apart(a, b) {
+  if (!a?.length || a.length !== b?.length) return null;
+  let most = 0;
+  for (const [i, t] of a.entries()) { if (!Number.isFinite(t) || !Number.isFinite(b[i])) return null; most = Math.max(most, Math.abs(t - b[i]) * TICK_US / 1000); }
+  return most;
+}
 
 /** What is wrong with a take by its settings (`<film>.run.json`), `[]` when it is whole. */
 export function flaws(run) {
@@ -45,7 +56,7 @@ export function flaws(run) {
   if (p.black !== 0) out.push(`${p.black ?? 'unknown'} pictures are black`);
   return out;
 }
-/** What makes two films no pair: `[]` when they are one. `a`, `b`: `{name, probe, run}`, `run` null for a film from elsewhere. */
+/** What makes two films no pair: `[]` when they are one. `a`, `b`: `{name, probe, run, ticks}`, `run` null for a film from elsewhere. */
 export function unlike(a, b, { known = false } = {}) {
   const out = [];
   if (Math.abs(a.probe.seconds - b.probe.seconds) > .05) out.push(`length ${a.probe.seconds} and ${b.probe.seconds} s`);
@@ -53,6 +64,7 @@ export function unlike(a, b, { known = false } = {}) {
   for (const f of [a, b]) if (f.run) out.push(...flaws(f.run).map((x) => `${f.name}: ${x}`)); else if (!known) out.push(`${f.name}: no settings beside it (<film>.run.json), and only a pair chosen earlier may do without`);
   if (!a.run !== !b.run) out.push('only one has its settings beside it');
   if (a.run && b.run) for (const [k, of] of Object.entries(SAME)) if ((of(a.run) ?? null) !== (of(b.run) ?? null)) out.push(`${k} ${of(a.run)} and ${of(b.run)}`);
+  if (a.run && b.run) { const ms = apart(a.ticks, b.ticks); if (ms === null) out.push('the moments of their pictures are not known (<film>.track.json)'); else if (ms > APART_MS) out.push(`they show other moments of the world, up to ${ms.toFixed(0)} ms apart`); }
   return out;
 }
 /** Which film has which letter in each round. */
@@ -62,7 +74,8 @@ export async function pair({ films, out, chosen = null }) {
   const names = Object.keys(films);
   if (names.length !== 2) throw Error('a pair is two films with two names');
   if (chosen !== null && !names.includes(chosen)) throw Error(`--chosen ${chosen} is neither ${names.join(' nor ')}`);
-  const facts = Object.fromEntries(names.map((n) => { const f = resolve(films[n]), run = `${f}.run.json`; return [n, { name: n, file: f, probe: probe(f), run: existsSync(run) ? JSON.parse(readFileSync(run, 'utf8')) : null, list: existsSync(`${f}.list.json`) ? JSON.parse(readFileSync(`${f}.list.json`, 'utf8')) : null }]; }));
+  const beside = (f, what) => existsSync(`${f}.${what}.json`) ? JSON.parse(readFileSync(`${f}.${what}.json`, 'utf8')) : null;
+  const facts = Object.fromEntries(names.map((n) => { const f = resolve(films[n]); return [n, { name: n, file: f, probe: probe(f), run: beside(f, 'run'), list: beside(f, 'list'), ticks: beside(f, 'track')?.map((t) => t[0]) }]; }));
   const bad = unlike(facts[names[0]], facts[names[1]], { known: chosen !== null });
   if (bad.length) throw Error(`no pair: ${bad.join('; ')}`);
   out = resolve(out);

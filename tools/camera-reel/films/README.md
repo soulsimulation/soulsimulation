@@ -47,8 +47,8 @@ A film far into a recording takes no longer than one at its beginning: the page 
   draws are seeded by that moment.
 - The picture is the world alone, without the page's bar, captions or subtitles, and there is no sound.
 
-The same settings give the same shots at the same times, also when the page loads slowly (`--hold`): `playhead` in
-`.run.json` says whether two films showed the same moments. A director may read something new that hangs on the page's own
+The same settings give the same shots at the same times, also when the page loads slowly (`--hold`), and
+`pair.mjs` refuses two films whose pictures are not the same moments of the world. A director may read something new that hangs on the page's own
 past or on the machine's speed, so film one side twice when a director is new. Flames, smoke and leaves still differ.
 
 ## What a recording must have
@@ -89,8 +89,6 @@ node tools/camera-reel/films/reader.mjs test --pair known-1 --pair known-2 --pai
 
 It counts with at least three different pairs, all right in both orders, or at least five with one wrong. One who guesses
 passes either way once in 64 (1.6 %). Until there are three such pairs no reader counts, and a verdict is an opinion.
-There is one so far: the owner preferred main's camera to that of #5850, in a film of a Follow on a phone. It is no
-Broadcast film, so it says little about directors.
 
 A reader who keeps the same letter in both rounds chose the order, not the film: that is "no difference". One who saw only
 the sheets saw no motion, and its verdict says nothing about timing.
