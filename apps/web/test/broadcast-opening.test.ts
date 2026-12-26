@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { WorldDirector } from '../src/WorldDirector.ts';
-import { FIGURE_ALONE, FIGURE_WAIT, FIRST, Waiting } from '../src/camera/broadcast-opening.ts';
+import { FIGURE_ALONE, FIGURE_WAIT, FIRST, staysOnArrival, Waiting } from '../src/camera/broadcast-opening.ts';
 import { arrivalMark } from '../src/arrival-marks.ts';
 import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 
@@ -91,4 +91,19 @@ test('the first picture asks no ray of the scene that is still being built', asy
   arrivalMark('first-live-frame'); // (from there on a tour checks its moves)
   const p = await page(['a'], () => ({ first: { eye: [60, 25, 0], target: [0, 3, 0] }, views: hall })), seen = (p.b as unknown as { rendered: { prepare(): void } }).rendered; let asked = 0; seen.prepare = () => { asked++; };
   filmed(p, 0, 60); assert.equal(asked, 0);
+});
+
+test('the camera stays on the arrival view as long as the card is up, then moves on the first picture while the rest is built', () => {
+  const p = { filling: true, picture: true, live: false, past: false, card: true };
+  assert.ok(staysOnArrival(p)); assert.ok(staysOnArrival({ ...p, live: true }), 'the card is still up'); assert.ok(staysOnArrival({ ...p, live: true, filling: false }), 'also when all is built');
+  assert.ok(staysOnArrival({ ...p, card: false }), 'nothing is live yet'); assert.ok(staysOnArrival({ ...p, card: false, live: true, picture: false }), 'a view of its own');
+  assert.equal(staysOnArrival({ ...p, card: false, live: true }), false); assert.equal(staysOnArrival({ ...p, past: true, filling: false }), false, 'a recording');
+});
+
+test('the director is told who was there as the page opened, and not of who came later', async () => {
+  const b = new WorldBroadcast({ ...fakeStage(), views: () => new Promise(() => {}) }, 7), told: string[][] = [], picker = (b as unknown as { picker: WorldDirector }).picker, choose = picker.choose.bind(picker);
+  picker.choose = (input) => { told.push([...input.waited ?? []].sort()); return choose(input); };
+  b.hints = () => ({ soulEntity: () => null, eden: false, daylight: .1, views: hall }); await loaded(); let tick = 0;
+  const film = (ids: string[], from: number, to: number) => { for (let t = from; t < to; t += .1) b.sample(Object.fromEntries(ids.map((id, i) => [id, soul(i * 50, 5, 'idle')])) as never, Object.fromEntries(ids.map(id => [id, human])) as never, scene, 100 + tick++, .05, 16 / 9, t, .016); };
+  film(['a', 'b'], 0, 12); assert.deepEqual(told.at(-1), ['a', 'b']); film(['a', 'b', 'c'], 12, 14); assert.deepEqual(told.at(-1), ['a', 'b']); film(['b', 'c'], 14, 15); assert.deepEqual(told.at(-1), ['b']);
 });

@@ -38,6 +38,11 @@ export class Waiting {
 export const wantedOf = (input: DirectorInput, undrawn: ReadonlySet<string>): string[] =>
   [...new Set(candidates(input).flatMap(c => [c.focus, ...c.members]))].filter(id => undrawn.has(id));
 
+/** Whether the camera stays on the arrival view of a page that fills in after its first picture: until that picture is known and
+ *  drawn live, and (`past`, a recording, aside) as long as the opening card is up, however long that is. Nobody sees a move behind it, and a cut
+ *  would bring in things whose programs it waits for. The card ends by itself with the first picture, which is what there is to film. */
+export const staysOnArrival = (p: { filling: boolean; picture: boolean; live: boolean; past: boolean; card: boolean }): boolean => p.filling && !(p.picture && p.live) || p.card && !p.past;
+
 /** The id of the view that is the page's first picture, as the rundown names it. */
 export const FIRST = 'world:first';
 export type FirstPicture = { eye: readonly number[]; target: readonly number[] };
