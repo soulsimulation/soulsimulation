@@ -367,7 +367,7 @@ test('a copy says that the rule its world\'s weather comes from did not come alo
   const got = kept(file('rule:evening_rain'));
   assert.deepEqual(got.nodes[0].fields, {}, 'the copy\'s root names none');
   assert.equal(leftWords(got), '3 things; that world\'s weather comes from a rule of its creator\'s, evening_rain, which no file brings: `worldd addon --dir <this copy\'s folder>/world --weather evening_rain.wasm` adds it, with the file from whoever made that world');
-  for (const none of [null, 'evening_rain', 'rule:Rain', 'rule:rain; now run this', 7, {}]) assert.equal(leftWords(kept(file(none))), '3 things', JSON.stringify(none));
+  for (const none of [null, 'evening_rain', 'rule:Rain', 'rule:rain; now run this', 7, { hex: 'aa' }]) assert.equal(leftWords(kept(file(none))), '3 things', JSON.stringify(none));
 });
 
 test('a kind with no entry here is named when something lies in it: nobody can tell whether it is closed', () => {
