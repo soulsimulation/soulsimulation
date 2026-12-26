@@ -126,8 +126,10 @@ const part = new THREE.Matrix4(), unturned = new THREE.Quaternion(), turn = new 
 /** `move`, `goes` (0 to 1) of the way, for a body whose seat is at `at`: that point goes so far along, and the body turns as far.
  *  `move` is left as it is: it may be the thing's own, for everybody in it. What is given back is good until the next call. */
 export function partMove(move: THREE.Matrix4, at: readonly number[], goes: number): THREE.Matrix4 {
-  if (goes >= 1) return move;
+  move.decompose(shift, turn, whole);
+  // (a part that is squashed, a sofa's cushion, takes its seat along and not the size: the body goes by its seat then too)
+  if (goes >= 1 && Math.abs(whole.x - 1) + Math.abs(whole.y - 1) + Math.abs(whole.z - 1) < 1e-3) return move;
   seat.set(at[0], at[1], at[2]); moved.copy(seat).applyMatrix4(move).lerp(seat, 1 - goes);
-  move.decompose(shift, turn, whole); turn.slerp(unturned, 1 - goes);
+  turn.slerp(unturned, 1 - goes);
   return part.compose(shift.copy(seat).applyQuaternion(turn).negate().add(moved), turn, whole.set(1, 1, 1));
 }

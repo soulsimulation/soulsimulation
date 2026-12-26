@@ -174,3 +174,9 @@ test('feet keep to the ground only where one part of a thing carries the seat, a
   assert.equal(bodyMove(down, ride, null, .25).floor, undefined, 'a cabin gone down past its thing\'s foot'); assert.equal(bodyMove(down, ride, null, undefined).floor, undefined);
   assert.ok(Math.abs(bodyMove(down, { ...ride, goes: .5 }, null, 0).elements[13] + .15) < 1e-9);
 });
+
+test('a part that is squashed takes its sitter along by the seat, all the way in: its size goes to nobody', () => {
+  const at = [1, .47, 2], base = .18, squashed = new THREE.Matrix4().makeTranslation(0, base, 0).multiply(new THREE.Matrix4().makeScale(1, .35, 1)).multiply(new THREE.Matrix4().makeTranslation(0, -base, 0));
+  const down = (base - at[1]) * (1 - .35), y = (goes: number, p: number[]) => { carryPoint(p, partMove(squashed, at, goes)); return p[1]; };
+  for (const height of [0, at[1], 1.4]) for (const goes of [.5, .999, 1]) assert.ok(Math.abs(y(goes, [1.3, height, 2]) - (height + down * goes)) < 1e-6, `${height} m up, ${goes} of the way`);
+});
