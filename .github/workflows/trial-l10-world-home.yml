@@ -29,12 +29,12 @@ jobs:
       - name: The branch's client
         if: matrix.client == 'branch'
         run: |
-          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet c5f6b2b782f056d84e0a56695a52def2c09c47f6
+          git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout --quiet 9c957a911b1f24b31f4d83a446230791fe4ae529
           npm ci --no-audit --no-fund && node tools/kit.mjs fetch && node tools/release.mjs build --version 0.6.99 --out dist
           { echo "L10_CLIENT=$PWD/dist/client"; echo "L10_KEEP=$RUNNER_TEMP/first.souls.json"; } >> "$GITHUB_ENV"
       - run: npm ci --prefix v2/web --no-audit --no-fund
       - name: The smoke
         run: node v2/tools/dev/copy.smoke.mjs
-      - name: An import into another world
+      - name: Refused models leave nothing
         if: success() && matrix.client == 'branch'
-        run: node v2/tools/dev/l10-import.mjs "$L10_CLIENT" "$RUNNER_TEMP/first.souls.json" 7900
+        run: L10_UPLOADS="$RUNNER_TEMP/soul/src/creator/uploads.mjs" node v2/tools/dev/l10-models.mjs "$L10_CLIENT" "$RUNNER_TEMP/first.souls.json" 7900
