@@ -11,7 +11,9 @@
         "rule": "everyone"
       }
     },
-    "cooking": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
+    "cooking": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } },
+    "ingredients": { "n": 30, "type": "int", "unit": "count", "default": 3, "min": 0, "max": 3, "audience": { "rule": "everyone" } },
+    "food": { "n": 31, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 12, "audience": { "rule": "everyone" } }
   },
   "points": {
     "knob": {
@@ -29,7 +31,8 @@
         0,
         700
       ]
-    }
+    },
+    "over_the_pot": { "role": "contact", "at_mm": [0, 1120, 200] }
   },
   "slots": {
     "hob": {
@@ -114,26 +117,35 @@
     "cook": {
       "who": "anyone",
       "starts": "act",
+      "takes": {
+        "pot": { "type": "thing", "select": { "of": "things", "kind": "eden:pot", "in": "this", "anchor": "this", "order": "nearest", "rank": 1 } }
+      },
       "needs": [
         { "need": "state", "field": "lit", "is": true, "says": "not_lit" },
-        { "need": "state", "field": "cooking", "is": false, "says": "already_cooking" },
+        { "need": "state", "field": "ingredients", "at_least": 1, "says": "no_ingredients" },
+        { "need": "state", "of": { "arg": "pot" }, "field": "food", "at_most": 0, "says": "pot_has_food" },
         { "need": "hand", "free": true }
       ],
       "steps": [
         { "step": "walk_to", "point": "front" },
-        { "step": "move", "move": "press", "at": "knob" }
+        { "step": "move", "move": "serve", "at": "over_the_pot", "for_s": 20 }
       ],
       "effects": [
-        { "change": "set", "field": "cooking", "to": true, "event": "cooking_started" },
-        { "change": "timer", "form": "finish_cooking", "after_us": 120000000, "event": "cooking_due" }
+        { "change": "set", "field": "ingredients", "by": -1, "event": "ingredients_used" },
+        { "change": "set", "field": "food", "to": 12, "event": "food_cooked" },
+        { "change": "transfer", "field": "food", "from": "this", "into": { "arg": "pot" }, "amount": 12, "event": "food_ready" },
+        { "change": "set", "field": "cooking", "to": false, "event": "cooking_ended" }
       ]
     },
-    "finish_cooking": {
-      "who": "world",
-      "starts": "timer",
-      "needs": [{ "need": "state", "field": "cooking", "is": true }],
-      "steps": [],
-      "effects": [{ "change": "set", "field": "cooking", "to": false, "event": "food_ready" }]
+    "bring_ingredients": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "ingredients", "at_most": 0, "says": "ingredients_left" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [{ "step": "walk_to", "point": "front" }, { "step": "wait", "us": 4000000 }],
+      "effects": [{ "change": "set", "field": "ingredients", "to": 3, "event": "ingredients_brought" }]
     }
   },
   "motion": {
@@ -162,19 +174,20 @@
           "true": 1000,
           "false": 0
         }
-      },
-      { "part": "lid", "field": "cooking", "do": "show", "at": { "true": 1, "false": 0 } },
-      { "part": "lid", "field": "cooking", "do": "steam", "at": { "true": 600, "false": 0 } }
+      }
     ],
-    "shape": {"round":15,"shapes":[{"kind":"extrude","at":[0,15,0],"polygon":[[-385,-285],[385,-285],[385,285],[-385,285]],"h":810,"tint":"iron"},{"kind":"extrude","at":[0,855,0],"polygon":[[-405,-305],[405,-305],[405,305],[-405,305]],"h":10,"tint":"top"},{"kind":"cyl","at":[-200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light","glow":300},{"kind":"cyl","at":[-200,950,50],"r":120,"h":90,"segments":12,"tint":"pan","role":"lid"},{"kind":"cyl","at":[200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light","glow":300},{"kind":"box","at":[0,400,302],"size":[560,420,10],"round":0,"tint":"door"},{"kind":"cyl","at":[0,630,320],"r":12,"h":400,"segments":5,"tint":"brass","roll":90000},{"kind":"cyl","at":[280,1500,-220],"r":70,"h":1300,"segments":6,"tint":"iron"},{"kind":"cyl","at":[300,830,312],"r":25,"h":20,"segments":8,"tint":"brass","pitch":90000,"role":"knob"}],"palette":{"iron":"#2f3236","top":"#3c4046","plate":"#1d1f22","door":"#45494f","brass":"#b8913f","pan":"#55595f"},"tags":["kitchen","stove","object"]}
+    "shape": {"round":15,"shapes":[{"kind":"extrude","at":[0,15,0],"polygon":[[-385,-285],[385,-285],[385,285],[-385,285]],"h":810,"tint":"iron"},{"kind":"extrude","at":[0,855,0],"polygon":[[-405,-305],[405,-305],[405,305],[-405,305]],"h":10,"tint":"top"},{"kind":"cyl","at":[-200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light","glow":300},{"kind":"cyl","at":[200,890,50],"r":130,"h":25,"segments":10,"tint":"plate","role":"light","glow":300},{"kind":"box","at":[0,400,302],"size":[560,420,10],"round":0,"tint":"door"},{"kind":"cyl","at":[0,630,320],"r":12,"h":400,"segments":5,"tint":"brass","roll":90000},{"kind":"cyl","at":[280,1500,-220],"r":70,"h":1300,"segments":6,"tint":"iron"},{"kind":"cyl","at":[300,830,312],"r":25,"h":20,"segments":8,"tint":"brass","pitch":90000,"role":"knob"}],"palette":{"iron":"#2f3236","top":"#3c4046","plate":"#1d1f22","door":"#45494f","brass":"#b8913f"},"tags":["kitchen","stove","object"]}
   },
   "text": {
-    "card": "A cast-iron stove with two hotplates: switch them on, cook a meal, switch off.",
+    "card": "A stove: stand a pot on it, switch it on and cook 12 spoonfuls into that pot.",
     "burner": "burner",
     "hotplate": "hotplate",
     "cooking": "cooking",
     "not_lit": "The hotplates are cold: switch the stove on first.",
-    "already_cooking": "Something is already cooking on the stove.",
+    "no_ingredients": "There is nothing left here to cook: bring_ingredients first.",
+    "ingredients_left": "There are ingredients here still: cook them first.",
+    "pot_has_food": "There is food in that pot already: serve it into bowls first.",
+    "howto_supper": "Stand an empty pot on the stove, switch it on and cook: about 20 seconds later that pot holds 12 spoonfuls, three bowlfuls. Take the pot and serve it into empty bowls; a bowl keeps its food until somebody eats it.",
     "cooker": "cooker",
     "range": "range",
     "hob": "hob",
@@ -204,5 +217,6 @@
         "at": "knob"
       }
     ]
-  }
+  },
+  "howtos": { "supper": { "text": "howto_supper", "steps": [{ "form": "switch_on" }, { "form": "cook" }, { "form": "switch_off" }] } }
 }
