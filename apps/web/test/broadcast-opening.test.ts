@@ -110,8 +110,16 @@ test('the director is told who was there as the page opened, and not of who came
 
 test('by day, nobody awake: a sleeper at once and now and then; an awake Soul whose figure still loads is somebody awake (#11099)', async () => {
   const far = [{ ...hall[0], p: [-170, 12, 30] as [number, number, number], target: [-200, 2, 0] as [number, number, number] }, { ...hall[0], id: 'god:barn', p: [-170, 12, 90] as [number, number, number], target: [-200, 2, 60] as [number, number, number] }];
-  const p = await page(['a', 'b'], () => ({ views: far, daylight: .8, asleep: () => new Set(['a', 'b']) }), 'sleep'), seen = filmed(p, 0, 120);
+  const p = await page(['a', 'b'], () => ({ views: far, daylight: .8, sleep: () => new Map([['a', true], ['b', true]]) }), 'sleep'), seen = filmed(p, 0, 120);
   assert.ok(seen[0], seen.join()); assert.ok(seen.includes('') && seen.filter(Boolean).length >= 2, seen.join());
-  let late = new Set(['b']); const q = await page(['a', 'b'], () => ({ views: far, daylight: .8, undrawn: () => late, asleep: () => new Set(['a']) }), 'sleep', { b: 'idle' });
+  let late = new Set(['b']); const q = await page(['a', 'b'], () => ({ views: far, daylight: .8, undrawn: () => late, sleep: () => new Map([['a', true], ['b', false]]) }), 'sleep', { b: 'idle' });
   assert.deepEqual(filmed(q, 0, 4), [''], 'not the sleeper: b is awake'); late = new Set(); filmed(q, 4, 11); assert.equal(q.inner.choice?.focus, 'b', 'b, once its figure is there');
+  // a figure no Soul plays (c: the world knows no Soul of it) keeps nobody awake and is no sleeper; the same figure with a Soul is somebody awake
+  const with_ = async (sleep: [string, boolean][]) => { const r = await page(['a', 'b', 'c'], () => ({ views: far, daylight: .8, sleep: () => new Map(sleep) }), 'sleep', { c: 'idle' }); return filmed(r, 0, 120); };
+  const r = await with_([['a', true], ['b', true]]); assert.match(r[0], /^[ab]$/); assert.ok(!r.includes('c'), r.join()); assert.ok(r.filter(Boolean).length >= 2, r.join());
+  assert.equal((await with_([['a', true], ['b', true], ['c', false]]))[0], 'c');
+  // nor is it filmed while somebody is awake, whatever it does; with no list of Souls yet, or none known, everybody is one, as before
+  const busy = async (sleep: (() => ReadonlyMap<string, boolean> | null) | undefined) => filmed(await page(['a', 'c'], () => ({ views: far, daylight: .8, ...(sleep ? { sleep } : {}) }), 'idle', { c: 'dance' }), 0, 60);
+  const one = await busy(() => new Map([['a', false]])); assert.ok(one.includes('a') && !one.includes('c'), one.join());
+  for (const none of [undefined, () => null, () => new Map()]) assert.equal((await busy(none))[0], 'c');
 });
