@@ -4,10 +4,12 @@ permissions: { contents: read }
 jobs:
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { include: [ { name: size, ref: e089e69c466b4026b05c3ad89c3f4f8454819cd9 }, { name: asleep, ref: cbe12617045d0a53fc24edc97c1110b1bfec42c8 }, { name: main, ref: 57af124f9bf5e86c9716a145376166cfdec62308 } ] } }
+    name: tests ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
-        with: { persist-credentials: false }
+        with: { ref: '${{ matrix.ref }}', persist-credentials: false }
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
@@ -17,5 +19,6 @@ jobs:
       - name: tests
         if: always()
         run: |
-          node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/past-doing.test.ts apps/web/src/v2-engine/*.test.ts apps/web/src/v2-engine/source/*.test.ts > tests.txt 2>&1 || true
-          grep -E "^(✖|ℹ (tests|pass|fail|skipped))" tests.txt; grep -n -A25 "failing tests" tests.txt | head -150; ! grep -qE "^ℹ fail [1-9]" tests.txt
+          node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=spec apps/web/src/past-doing.test.ts apps/web/src/v2-engine/*.test.ts apps/web/src/v2-engine/source/*.test.ts > tests.txt 2>&1 || true
+          grep -E "^(✖|ℹ (tests|pass|fail|skipped))" tests.txt || tail -60 tests.txt
+          if grep -qE "^ℹ fail [1-9]" tests.txt; then grep -n -A200 "failing tests" tests.txt | cut -c1-240; exit 1; fi
