@@ -164,14 +164,15 @@ fn a_player_is_kept_where_it_was_let_in() {
     let mut t = 0;
     let (mut mine, mut theirs, mut played, mut dropped) = (0, 0, 0, Vec::new());
     for (stand, at_mm) in [(near(), near_at()), (far(), far_at())] {
-        for (bx, bz) in [(0, 500), (0, 800), (200, 600), (-250, 700), (300, 900), (0, 1_100)] {
+        for (bx, bz) in [(0, 500), (200, 600)] {
             let walk = |who, sequence, x: i64, z: i64| {
                 let to = Vec3::new(at_mm.x + x * 1_000, 0, at_mm.z + z * 1_000);
                 intent_bytes(who, sequence, "eden:walk", Some(ground()), point(to))
             };
             theirs += 1;
             t = send(&world, t, walk(w2(), theirs, bx, bz)).1;
-            for (x, z) in [(0, 5_000), (3_000, 4_000), (-2_000, 6_000)] {
+            // Straight up to it, each time from 35 mm farther: the walk ends at every point between two written places.
+            for (x, z) in (0..12).map(|k| (0, 4_000 + 35 * k)) {
                 mine += 1;
                 t = send(&world, t, walk(w1(), mine, x, z)).1;
                 mine += 1;
