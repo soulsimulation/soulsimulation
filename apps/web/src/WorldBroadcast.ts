@@ -404,6 +404,8 @@ export class WorldBroadcast {
         sun: d.roots.length ? m.sunOf(d.roots as unknown as Parameters<ViewsModule['sunOf']>[0]) : null, backdrop: space?.backdrop ? space.backdrop.bind(space) : null,
         lights: d.roots.length ? m.lightsOf(d.roots as unknown as Parameters<ViewsModule['lightsOf']>[0]) : [],
         ground: (x, z) => { const s = d.scene.surfaces.find(f => f.level === 0 && Math.abs(f.obb.c[0] - x) <= f.obb.half[0] + 1e-6 && Math.abs(f.obb.c[1] - z) <= f.obb.half[1] + 1e-6); return s ? s.y : null; } });
+      { const g = globalThis as unknown as { __built?: { t: number; n: number; lights: number; views: string[]; pts: number[][] }[] }, l = g.__built ??= [], n = built.things.length;
+        if (l.length < 60 && l.at(-1)?.n !== n) l.push({ t: Math.round(performance.now()), n, lights: d.roots.length ? m.lightsOf(d.roots as unknown as Parameters<ViewsModule['lightsOf']>[0]).length : -1, views: s.all!.map(v => v.id), pts: built.things.map(t => [Math.round(t.p[0]), Math.round(t.p[2]), Math.round(t.top * 10) / 10]) }); }
       if (over()) return;
     }
     const all = s.all, found = all.filter(v => v.kind !== 'named'), r = this.rendered;
