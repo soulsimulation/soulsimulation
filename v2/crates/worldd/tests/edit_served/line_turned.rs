@@ -177,14 +177,21 @@ fn i11232_one_that_is_hauled_is_let_go_and_drawn_back_when_it_is_turned() {
             pass(&l.w, Duration::from_millis(100));
             behind() == on
         });
-        println!("#11232 behind {on:?} after {t:?} times 100 ms, facing {}", faces(&l, last));
+        println!(
+            "#11232 behind {on:?} after {t:?} times 100 ms, facing {}",
+            faces(&l, last)
+        );
         t.expect("behind it, or not")
     };
     assert_eq!((behind(), faces(&l, last)), (Some(l.bus), 90));
     turns(&l, 1, last, 0);
     soon(None);
     pass(&l.w, Duration::from_secs(3));
-    assert_eq!((behind(), faces(&l, last)), (None, 0), "left as it was turned");
+    assert_eq!(
+        (behind(), faces(&l, last)),
+        (None, 0),
+        "left as it was turned"
+    );
     soon(Some(l.bus));
     assert_eq!(faces(&l, last), 90, "along the rails");
     l.at("far");
