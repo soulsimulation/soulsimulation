@@ -32,7 +32,7 @@ export const CYCLES: ReadonlySet<string> = new Set([...CYCLE_POSES, ...keyedIds(
 export const POSE_IDS: ReadonlySet<string> = new Set([...OVERLAY_POSES, ...LYING, ...FACE_DOWN, ...CYCLE_POSES]);
 /** Seat height used for sitting on the ground (pelvis on the grass). */
 export const GROUND_SEAT = 0.04;
-export const PROPS = ['book', 'tome', 'basket', 'brush', 'pen', 'letter', 'cup', 'plate', 'tool', 'cards', 'flower', 'food', 'frisbee', 'boule', 'dumbbell', 'rod', 'bread', 'spoon', 'guitar', 'bass', 'violin', 'viola', 'cello', 'flute', 'drumsticks'] as const;
+export const PROPS = ['book', 'tome', 'basket', 'brush', 'pen', 'letter', 'cup', 'plate', 'tool', 'cards', 'flower', 'food', 'frisbee', 'boule', 'dumbbell', 'rod', 'bread', 'spoon', 'guitar', 'bass', 'violin', 'viola', 'cello', 'flute', 'drumsticks', 'thing'] as const;
 export type PropKind = (typeof PROPS)[number];
 const DEFAULT_PROP: Record<string, PropKind> = { read: 'book', browse: 'book', write: 'pen', paint: 'brush', eat: 'plate', drink: 'cup', cook: 'tool', 'play-game': 'cards', craft: 'tool', 'post-letter': 'letter', fish: 'rod', feed: 'bread', garden: 'tool', picnic: 'food' };
 
@@ -544,6 +544,7 @@ export function makeProp(kind: PropKind): THREE.Group {
       if(kind==='cello')g.add(part(k.cyl,M.metal,.005,.18,.005,0,-.47));break;
     }
     case 'flute': g.add(part(k.cyl,M.metal,.012,.58,.012,0,0,0,Math.PI/2));for(let i=0;i<7;i++)g.add(part(k.sphere,M.cover,.014,.005,.014,i*.055-.16,.012));break;
+    case 'thing': break; // one the page has no stand-in for: the hands hold it, and nothing else is drawn in its place
     case 'drumsticks': for(const side of ['left','right']){const stick=part(k.cyl,M.wood,.006,.3,.006);stick.name=side+' stick';g.add(stick);}break;
   }
   return g;

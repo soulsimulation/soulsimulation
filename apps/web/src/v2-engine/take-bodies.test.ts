@@ -100,7 +100,7 @@ test('the pure parts: seats, postures, props and what is held when', () => {
   assert.equal(postureOf({ height: 400, lie: true }), 'lie');
   assert.equal(propOf('eden:tea-cup@1'), 'cup');
   assert.equal(propOf('eden:paperback_book@2'), 'book');
-  assert.equal(propOf('eden:crate@1'), 'tool');
+  assert.equal(propOf('eden:crate@1'), 'thing', 'one with no stand-in is not drawn as another thing');
   assert.equal(propOf('eden:basket@1'), 'basket', 'a basket is drawn as one, not as a tool');
   assert.equal(propOf('eden:dumbbell_2kg@1'), 'dumbbell');
   const held = [{ at: 10, prop: 'cup' }, { at: 20, prop: null }];
