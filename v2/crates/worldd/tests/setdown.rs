@@ -3720,6 +3720,19 @@ fn i10427_a_failed_change_of_body_is_answered_and_the_next_goes_on() {
     // Born between the crate, the vessel and the rack, where a wide body has no room: to open ground first.
     let s = first_spot();
     walk_to(&mut b, s.x + 4_000_000, s.z);
+    // A walk is answered before its stop is written, which would count as written by the change: at most 600 looks, 50 ms
+    // apart, until Bo stands still.
+    let moves = || {
+        let nodes = run.replay().tree().to_state().nodes;
+        nodes[&body].motion.is_some()
+    };
+    assert!(
+        (0..600).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            !moves()
+        }),
+        "Bo stands still"
+    );
     let look = Value::Map(p(&[(
         worldd::words::WORDS,
         Value::Bytes(b"broad-walker".to_vec()),
