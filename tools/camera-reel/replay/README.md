@@ -56,6 +56,9 @@ One process may show one recording many times, but only that one: the page's mod
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
   frame or a found view is not noticed, and the page would leave some shots that the box keeps.
 - **Words.** A recording has a line's length and not its words; the box gives text of the right length.
+- **What goes on in a seat.** Taking a seat is an act; once seated, a Soul is worth nothing until it speaks or joins something. That also holds
+  for riding along, and for an instrument played from a seat. In a world where many sit, long stretches count as empty.
+- **Slow talks.** A talk is over after 8 s of silence (`Happenings`). People who answer after 9 to 12 s are several talks of one line each.
 - **Light, sound, and whether a shot is beautiful.** Pictures decide; these numbers only choose what is worth filming.
 - Landmarks come from `--views <file>` (the page takes them from the drawn world). Without it a world has only the
   views Broadcast makes itself.
@@ -212,3 +215,5 @@ difference of their means with its 95 % interval. That is the noise of the draws
   - Talks between people who name nobody are now seen (`WorldFacts`, #10957): who hears a line is worked out from where everybody stands.
   - Page against box asked for the same subject 90 % of the time. Two different seeds could reach that, and so could a page without any facts, while frame
     times off by 1 ms could miss it. It now compares facts, decisions and a director that lives on starts and ends.
+- 26 December, #10957 at 1d6487ea57 in place of 1095b1702a: a named one out of reach makes no talk, a third one no longer joins by speaking to nobody,
+  seated bodies hear from their seats. The rules above are the same. Three recordings had been scored on the older truth; all were scored again.
