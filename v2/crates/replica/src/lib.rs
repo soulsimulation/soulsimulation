@@ -34,6 +34,7 @@ pub mod pose;
 pub mod query;
 pub mod read;
 pub mod refusals;
+pub mod road;
 pub mod roam;
 pub mod rules;
 pub mod schedule;
