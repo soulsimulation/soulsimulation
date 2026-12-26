@@ -221,6 +221,31 @@ async function hands() {
   say('in the punt', { mia: viewer.bodies().filter((b) => b.parent === boat.id || b.parent === clientKey(boat.id)) }); const X = THINGS.rowing_punt;
   await film('punt', Date.now() - 9000, Date.now() - 500, { fixed: { position: [X + 1.5, 1.7, Z + 4], target: [X, 0.7, Z], fov: 45 } }, 12);
 }
+/** The cast-off with the page's own Follow on the rower, live at real speed; beside it what the page draws, picture by picture. */
+async function follow() {
+  const NAME = 'land-west-lake-rowboat', sol = await seat('sol');
+  await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id), own = node(NAME).origin ?? '', made = entityId(node(NAME).id);
+  await sol.cli('act', 'walk:-120,26', '--wait'); await sol.cli('act', `walk:${b}`, 'gait=run', '--wait');
+  let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt'); say('at the oars', { answer: brief(on) });
+  await place(); await start(); const a = await open({ eye: [-124, 4.5, 28], at: [-132, -1, 12] }), id = await a.p.evaluate(() => [...(window.__soulsV2?.souls ?? new Map())].find(([, x]) => x.name === 'Sol')?.[0] ?? null); await a.close(); await end();
+  say('Sol on the page', { id }); let seen = null; await place();
+  try {
+    const clip = await capture({ url: page.page, out: join(OUT, 'follow-live.mp4'), size: '1280x720', fps: 30, seconds: 26, settle: 20, hour: '13:00', preset: 'veryfast', follow: id, log: (m) => say('capture', { m: String(m).slice(0, 200) }), onPlay: (p) => {
+      p.evaluate(({ own, made }) => {
+        const s = window.__soulsEntity, rec = window.__rec = { rows: [] }; if (!s) { rec.none = true; return; }
+        const boat = [...s.layer.model.entities.values()].find((x) => x.id === own || x.id === made)?.id; let drew = -1, root = s.layer.group; while (root.parent) root = root.parent;
+        const step = () => { requestAnimationFrame(step); if (s.renderer.info.render.frame === drew) return; drew = s.renderer.info.render.frame;
+          const sol = [...(window.__soulsV2?.souls?.values?.() ?? [])].find((x) => x.name === 'Sol'), h = s.layer.drawn.get(boat)?.obj, r = sol && root.getObjectByName(sol.entityId), v = r && r.position.clone(); if (r) { r.updateWorldMatrix(true, false); v.setFromMatrixPosition(r.matrixWorld); }
+          const c = s.camera.position, f = (x) => +x.toFixed(3); rec.rows.push([f(performance.now()), h && [h.position.x, h.position.z, h.rotation.y].map(f), v && [v.x, v.y, v.z].map(f), [c.x, c.y, c.z].map(f), s.renderer.domElement.dataset.cameraShot ?? null]); };
+        requestAnimationFrame(step);
+      }, { own, made }).catch((e) => say('no numbers', { why: String(e).slice(0, 200) }));
+      setTimeout(() => { sol.cli('act', `carrier:steer:${b}`, 'x=-140', 'z=-37').then((x) => say('Sol rows', { answer: brief(x) })); }, 5000);
+      setTimeout(() => { p.evaluate(() => window.__rec).then((r) => { seen = r; }).catch(() => {}); }, 24_000);
+    } });
+    say('Follow, live', { seconds: clip.seconds, frames: clip.pacing?.frames, fps: clip.pacing?.fps, errors: clip.pageErrors });
+  } catch (e) { say('not filmed', { why: String(e.message ?? e).slice(0, 400) }); } finally { turn?.release(); turn = null; }
+  writeFileSync(join(OUT, 'follow-rows.json'), JSON.stringify(seen)); say('numbers', { rows: seen?.rows?.length ?? null, shots: [...new Set((seen?.rows ?? []).map((r) => r[4]))] });
+}
 /** A crowd of seeded Souls that walk among the things of the middle (signed in as tools/bench/capacity/page does), at noon, under a camera that keeps moving. */
 async function crowd() {
   const wire = await import('replica'), { createHash } = await import('node:crypto'), { readFileSync } = await import('node:fs'), W = page.world;
@@ -255,7 +280,7 @@ try {
   if (what === 'crowd') process.env.V2_SEED_SOULS = '80';
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff, hands, crowd }[what] ?? easel)();
+  await ({ boat, works, castoff, hands, crowd, follow }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);

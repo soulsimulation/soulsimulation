@@ -7,7 +7,7 @@ env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   films:
-    strategy: { fail-fast: false, matrix: { scene: [crowd, hands] } }
+    strategy: { fail-fast: false, matrix: { scene: [follow, castoff] } }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
