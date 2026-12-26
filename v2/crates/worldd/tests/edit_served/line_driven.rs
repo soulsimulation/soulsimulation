@@ -357,3 +357,43 @@ fn i10926_a_train_whose_driver_is_gone_gives_up_their_place_at_its_stop() {
     pass(&l.w, Duration::from_secs(5));
     assert!(nobody(&l.says()), "{:?}", l.says());
 }
+
+/// The same over a restart between two stops, after which the driver's client never comes back: the bus goes on to its next
+/// stop, nobody is moved on the way, and there the driver is stood up and the rider keeps their seat.
+#[test]
+fn i10926_a_driver_gone_over_a_restart_gives_up_the_wheel_at_the_next_stop() {
+    let l = seeded_as("line-gone-restart", &ALL, &[], (0, BUS, 2));
+    let (server, _) = l.serve(&[]);
+    let mut hands: Vec<Hand> = (l.w.souls.iter())
+        .map(|s| Hand::new(&l.socket, &l.w, *s))
+        .collect();
+    let bodies: Vec<Id> = (hands.iter_mut().zip(0..))
+        .map(|(h, k)| goes(&l, h, [EDGES[1] + 6_000 + 900 * k, -98_000]))
+        .collect();
+    let mut gate = Gate(connect_socket(&l.socket));
+    gate.says(&l, &[], true);
+    l.until("it stands", stands);
+    let rider = boards(&l, &mut hands[1], bodies[1]);
+    let got = hands[0].act(DRIVE, l.bus, BTreeMap::new());
+    assert_eq!(got.kind, 1, "at the wheel: {got:?}");
+    l.between(2_000);
+    drop(gate);
+    drop(server);
+    let (_server, _) = l.serve_in(
+        &[],
+        &[
+            ("WORLDD_TEST_CLOCK", "1"),
+            ("WORLDD_TEST_MAP", "1"),
+            ("WORLDD_GONE_AFTER_MS", "2000"),
+        ],
+    );
+    let mut gate = Gate(connect_socket(&l.socket));
+    gate.says(&l, &l.w.souls, true);
+    let said = l.until("nobody drives it", |c| c.alone == Some(WHEEL));
+    assert!(said.at.is_none(), "on its way: {said:?}");
+    assert_eq!(l.seat(bodies[0]).1, Some(WHEEL), "still in their place");
+    l.until("it stands", stands);
+    off_soon(&l, bodies[0]);
+    assert_eq!(l.seat(bodies[1]).1, Some(rider), "the rider");
+    stays(&l, 60);
+}
