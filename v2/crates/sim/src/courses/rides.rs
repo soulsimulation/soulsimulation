@@ -421,6 +421,12 @@ pub fn seat_runs(
         let Some(base) = number(name).and_then(|n| registered.get(&n)) else {
             continue;
         };
+        // The way it faces, as its entry has it now and the page draws it (#11118): its thing's own rows are as old as the
+        // thing, so one placed before the entry said a turn has none.
+        let faces = match slots.and_then(|s| s.get(name)?.get("yaw_mdeg")) {
+            Some(Json::Int(m)) => i64::try_from(*m).unwrap_or(0),
+            _ => 0,
+        };
         // The stations (thing frame) and, for each, the stand point it is left at: none for a point it only passes. A
         // level ring's say how far it is turned there (#11118).
         type Stop = (Vec3, Option<Vec3>, Option<i64>);
@@ -518,7 +524,7 @@ pub fn seat_runs(
                     i,
                     PlaceAt {
                         turns: base.turns.clone(),
-                        yaw: base.yaw + yaw.unwrap_or(0),
+                        yaw: faces + yaw.unwrap_or(0),
                         thing: base.thing,
                         place: Place {
                             slot: base.place.slot,
@@ -802,9 +808,15 @@ mod tests {
                 .map(|j| places[&((from + j) as u64 % 6 + 1)].point)
                 .collect();
             assert_eq!(stood, points, "slot {}", r.slot);
-            // Whoever gets up there faces the way the ring has turned the seat.
+            // Whoever sits down or gets up there faces as the horse declared there does, on a ring whose own rows say no
+            // turn too (`places_of` gives none).
             for (j, (_, p)) in r.stops.iter().enumerate() {
-                assert_eq!(p.yaw.rem_euclid(360_000), (6 - j as i64) % 6 * 60_000);
+                let there = (from + j) as i64 % 6;
+                assert_eq!(p.yaw.rem_euclid(360_000), (6 - there) % 6 * 60_000);
+                // The way it goes round: a quarter turn on from where it is seen from the middle.
+                let (front, q) = (p.front().unwrap(), p.point);
+                let along = (front.z / 1_000) * (q.x / 1_000) - (front.x / 1_000) * (q.z / 1_000);
+                assert!(along > 2_990_000, "slot {} at stop {j}: {along}", r.slot);
             }
         }
         println!("#11118: at most {inside} µm off the circle, {aside} µm off the turned ring");
