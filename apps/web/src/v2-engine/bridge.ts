@@ -1043,6 +1043,11 @@ export class V2Bridge {
 
   /** #11075: how each sleeper lies, chosen once a sleep, from what is around it then; who fell asleep first lies first. */
   private readonly lays = new Map<string, Lay>();
+  private aboard(id: string): boolean {
+    const on = this.nodes.get(id)?.parent ?? null;
+    for (let n = this.nodes.get(on ?? ''), d = 0; n && d <= 32; n = this.nodes.get(n.parent ?? ''), d++) if (this.places.has(n.id)) return true;
+    return this.onCourseFrame(on);
+  }
   private layDown(bodies: (Body & { node: string })[]): void {
     const asleep = bodies.flatMap((b) => sleepsOf(this.wound.get(b.node)).map((s) => ({ b, s, key: `${b.node} ${s.from}` }))).sort((a, c) => a.s.from - c.s.from || (a.b.node < c.b.node ? -1 : 1));
     const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => b.samples.filter((x) => x.at <= t).at(-1) ?? b.samples[0];
@@ -1052,7 +1057,7 @@ export class V2Bridge {
       if (!lay) {
         if (!x) continue;
         lay = { ...s, turn: null };
-        if (!x.seat && !x.atSlot && !b.empty) {
+        if (!x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
           const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], heading = motionAt(b.samples, s.from, b.heading, b.turns, null, b.seatMoves).heading, inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
           const around = aroundOf([p[0], x.p[1] / 1000, p[1]], this.nodes.values(), (id) => this.nodes.get(id ?? ''), (id) => this.world(id), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0]), inHand);
           for (const o of bodies) { const at = o.node === b.node ? undefined : stands(o, s.from); if (!at) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && l.key !== key ? this.lays.get(l.key) : undefined;

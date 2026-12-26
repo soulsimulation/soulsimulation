@@ -56,6 +56,8 @@ test('in a room it lies whole on its floor or stands; a thing and another sleepe
   const house = { ...base, id: 'h.0', kind: 'eden:hut@1', parent: 'g.0' }, floor = (w: number) => ({ ...base, id: 'f.0', kind: 'eden:floor@1', parent: 'h.0', surfaces: [[0, [[-w, -w], [w, -w], [w, w], [-w, w]]]] });
   assert.equal(does(page([house, floor(1500), soul(1, 0, 0, slept(T0 - S))]), 1).at(-1)![1], 'sleep');
   assert.equal(does(page([house, floor(700), soul(1, 0, 0, slept(T0 - S))]), 1).at(-1)![1], 'idle');
+  const boat = { ...base, id: 'k.0', kind: 'eden:boat@1', parent: 'g.0', course: { points: [[0, 0, 0], [0, 0, 9000]], times: [0, 60_000_000], at: T0 } };
+  assert.equal(does(page([boat, { ...soul(1, 0, 0, slept(T0 - S)), parent: 'k.0' }]), 1).at(-1)![1], 'idle', 'who fell asleep aboard is not laid down');
   const wall = { at: [[-9, .5], [9, .5]] as [number, number][], open: true as const, r: .1 };
   for (const id of ['a', 'b', 'c', 'd', 'e']) { const t = turnFor(id, [0, 0], 0, { ...free, solid: [wall] })!; assert.notEqual(t, null); const [p, q] = lineOf([0, 0], t); assert.ok(Math.max(p[1], q[1]) <= .1 + 1e-6, id); }
   const two = page([soul(1, 0, 0, slept(T0 - 2 * S)), soul(2, .8, 0, slept(T0 - S))]);
