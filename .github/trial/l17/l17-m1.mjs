@@ -125,7 +125,7 @@ async function down(why) {
 }
 for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, async () => { await down('stopped'); process.exit(143); });
 // 15 minutes at most, whatever happens; the browser's place goes back with it
-setTimeout(async () => { say('its time is over: ended'); facts.failed = 'time'; save(); await down('time'); process.exit(3); }, 14 * 60_000).unref();
+setTimeout(async () => { say('its time is over: ended'); facts.failed = 'time'; save(); await down('time'); process.exit(3); }, 24 * 60_000).unref();
 
 /** One edit: watched on the page, asked, answered, seen. `spec` as `watch` reads it, null when nothing is looked at. */
 async function edit(name, words, spec, { waitMs = 9000 } = {}) {
@@ -305,6 +305,7 @@ try {
     }
   }
   if (job.look) { const m = await import('./l17-look.mjs'); await m.look({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, openGod, glide, pointer, roll, cut, room, plain, ground, A, HILL, facts, save, job }); }
+  if (job.apart) { const m = await import('./l17-apart.mjs'); await m.apart({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, glide, waitLive, A, facts, save }); }
   if (job.near) { const m = await import('./l17-near.mjs'); await m.near({ page, god, fly, sleep, say, shot, out, join, build, onScreen, glide, ground, A, facts, save }); }
   if (job.mends) { const m = await import('./l17-look.mjs'); await m.mends({ page, god, fly, sleep, say, shot, out, join, build, pickKind, onScreen, openGod, glide, room, ground, A, facts, save }); }
   if (job.all) { const m = await import('./l17-own.mjs'); await m.all({ page, fly, sleep, say, shot, out, join, facts, save }); }

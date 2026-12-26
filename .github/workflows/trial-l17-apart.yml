@@ -1,6 +1,6 @@
 # Trial, never merged (#10991, #10974): Build's boxes, and a creator's own kinds, on a local world's built page, filmed on a hosted Mac.
-name: trial l17 near
-on: { push: { branches: [trial/l17-near] } }
+name: trial l17 apart
+on: { push: { branches: [trial/l17-apart] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,8 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: near-before, ref: 85bc77fbf80a43249486e6217355cb4e98dfce91, worlds: 'hello-hamlet:near:off hello-hamlet:near:on' }
-          - { name: near-after, ref: ac52cc6e892b98e05ff8f33016b93b39cdad5e25, worlds: 'hello-hamlet:near:off hello-hamlet:near:on' }
+          - { name: apart, ref: b24a9a7a7f948b62e57fdefcdde8c1f57e3bede2, worlds: 'hello-hamlet:apart:off hello-hamlet:apart:on' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -30,7 +29,8 @@ jobs:
         run: node v2/tools/dev/engine-build.mjs --env | tee -a "$GITHUB_ENV"
       - name: page
         run: |
-          pnpm build 2>&1 | tail -3
+          pnpm build 2>&1 | tail -12; ls -l apps/web/dist/assets | grep -E 'BuildBar|edit-preview|creator-build'
+          node tools/test-harness/bundle-budget/budget.mjs --check 2>&1 | grep -v ' ok' | tail -30 || true
           W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
           (cd $W && V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn && node $W/../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG $W/node_modules/.page-build/inputs.json)
           (cd apps/web && pnpm exec playwright install chromium > /dev/null)
@@ -42,7 +42,7 @@ jobs:
           mkdir -p tools/look-proof films; cp .local/trial/.github/trial/l17/*.mjs tools/look-proof/; R=0; K=0
           for j in ${{ matrix.worlds }}; do
             IFS=: read -r w what hour <<< "$j"; q=hour=12:00; [ $hour = on ] && q="boxes=1&$q"; o=films/$K-$what-$hour; mkdir -p $o .local/work-$K
-            printf '{"template":"worlds/templates/%s.json","%s":true,"query":"%s","size":[1280,720]}' $w $what "$q" > .local/job-$K.json
+            printf '{"template":"worlds/templates/%s.json","apart":true,"near":true,"mends":true,"query":"%s","size":[1280,800]}' $w "$q" > .local/job-$K.json
             node --max-old-space-size=4000 tools/look-proof/l17-m1.mjs .local/job-$K.json $o .local/work-$K || R=1
             (cd $o; for f in */; do [ -f "$f/times.json" ] && tar -cf "${f%/}.tar" "$f" && rm -r "$f"; done; true)
             if ls $o/*.tar > /dev/null 2>&1; then node tools/look-proof/film.mjs $o; rm -r $o/*.tar; find $o -mindepth 1 -maxdepth 1 -type d -exec rm -r {} +; fi
