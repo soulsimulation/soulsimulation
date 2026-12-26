@@ -318,6 +318,9 @@ export class TakePeople {
   /** PERF-EDEN: the eye and view for the bodies' pose-rate throttle (null = every body every frame). */
   setViewer(v:HumanViewer|null){this.humans.viewer=v;}
   poseStats(){return this.humans.poseStats;}
+  /** #8118: once the camera of this picture is final (HumanViews.catchUp); the ids of the bodies it posed. */
+  catchUp():string[]{const late=this.humans.catchUp();if(late.length)this.comps.attachHeld(this.humans);return late;}
+  posedOnLastDraw(id:string):boolean{return this.humans.posedOnLastDraw(id);}
   contactDiagnostics(){return this.humans.bones();}
   private nativeCarry:Record<string,{hands:Hands;weight:number;crew?:string;load?:string;sinceUs?:number;preparing?:boolean}>={};
   /** Native world-space palms sampled by the page at this exact depicted body clock. */
@@ -1110,7 +1113,7 @@ export class TakePeople {
       if((nativeCarry||stoop)&&!hasHandOwner(person)&&!person.partner&&!person.shore&&!person.seatHeight&&person.baseActivity!=='sit'&&!/^(sit|sleep|lie|bench-press)(-|$)/.test(person.activity??'')){
         if(stoop)person.stoop=stoop;
         if(nativeCarry&&(nativeCarry.weight>0||!stoop)){ // a body on its way with no hand on the load is no carrier yet
-          person.hands=nativeCarry.hands;person.carryWeight=nativeCarry.weight;
+          person.hands=nativeCarry.hands;person.carryWeight=nativeCarry.weight;person.load=nativeCarry.load;
           e.state.nativeCarry=true;
           if(nativeCarry.crew&&nativeCarry.load)e.state.nativeCarryIdentity={crew:nativeCarry.crew,load:nativeCarry.load,sinceUs:nativeCarry.sinceUs,preparing:!!nativeCarry.preparing};
         }
