@@ -413,7 +413,7 @@ fn a_stage_that_is_over_keeps_the_posture_it_set_while_its_act_lasts() {
     let mut b = Bench::new();
     let (body, thing) = b.add(&entry, Vec3::ZERO, Vec3::ZERO);
     b.snap.things.insert(body, (Vec3::ZERO, points(&entry)));
-    b.forms.postures.insert("press".to_owned(), POSTURE);
+    b.forms.postures.insert("f11:press".to_owned(), POSTURE);
     // asked of its record as the log leaves it
     let stood = |b: &Bench, log: &[Effect], node| {
         let tree = tree_with(node, state(log, node));

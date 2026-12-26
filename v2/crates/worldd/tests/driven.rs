@@ -985,7 +985,10 @@ fn a_ride_is_no_step_of_its_riders() {
     a.done("eden:lie_down", me, spot);
     let lies = told();
     println!("lies beside it: {lies:?}");
-    assert!(lies.last().is_some_and(|(t, by)| t.ends_with(":lie") && !by));
+    assert!(
+        lies.last()
+            .is_some_and(|(t, by)| t.ends_with(":lie") && !by)
+    );
     a.form("ride", place.thing);
     a.done("carrier:steer", place.thing, there([20_000, -20_000]));
     let ride = place.stands(Duration::from_secs(60));
