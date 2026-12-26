@@ -10,6 +10,7 @@ import { clientKey, closeViewers, streamViewer } from '../../../tools/playtest/o
 import { browsersPath, resolvePlaywright } from '../../../tools/playtest/lib/platform.mjs';
 import { waitLive, watchConsole } from '../../../tools/first-day/page.mjs';
 import { capture } from '../../../tools/launch-video/capture.mjs';
+import { entityId } from '../../../apps/web/src/v2-engine/entity-id.ts';
 import { historyCovering, rangeShot } from '../../../tools/launch-video/scene.mjs';
 
 const what = process.argv[2] ?? 'easel', dir = resolve(`.local/scene-${what}`), OUT = process.env.LOOKS_OUT ?? dir;
@@ -25,7 +26,17 @@ const from = ([x, z, r], [dx, y, dz]) => [x + dx * Math.cos(r) + dz * Math.sin(r
 const view = (e, eye, at = [0, 1.15, 0.2]) => ({ eye: from(EASELS[e], eye), at: from(EASELS[e], at) });
 
 let page, browser, viewer, turn; const seats = [];
-const node = (name) => [...viewer.nodes.values()].find((n) => n.name === name) ?? null;
+/** The stream says no template name: a thing of the scene is the one of its kind that stands at its place when the world starts. */
+const SPOTS = { ...Object.fromEntries(Object.entries(EASELS).map(([n, [x, z]]) => [n, [/easel/, x, z]])), 'land-west-lake-rowboat': [/rowing_boat/, -130, 23] }, ids = new Map();
+const node = (name) => {
+  if (!ids.has(name)) {
+    const [kind, x, z] = SPOTS[name], far = (n) => Math.hypot(n.pos[0] / 1e6 - x, n.pos[2] / 1e6 - z);
+    const near = [...viewer.nodes.values()].filter((n) => kind.test(n.kind) && n.pos).sort((a, b) => far(a) - far(b))[0];
+    if (!near || far(near) > 1) return null;
+    ids.set(name, near.id);
+  }
+  return viewer.nodes.get(ids.get(name)) ?? null;
+};
 const go = (p, v) => p.evaluate((v) => { const s = window.__soulsEntity, c = s.camera; s.controls.target.set(...v.at); c.position.set(...v.eye); c.lookAt(...v.at); c.updateProjectionMatrix(); s.controls.update?.(); }, v);
 async function open(v, more = '') {
   const c = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, locale: 'en-US' }), p = await c.newPage(), con = watchConsole(p);
@@ -36,11 +47,11 @@ async function open(v, more = '') {
 }
 const still = (p, name) => p.screenshot({ path: join(OUT, `${name}.jpg`), type: 'jpeg', quality: 88 });
 /** What the page draws of a thing of the world's scene: its record in the layer, and where its object is. */
-const drawn = (p, name) => p.evaluate((name) => {
-  const s = window.__soulsEntity, e = [...s.layer.model.entities.values()].find((x) => x.name === name || x.id === name); if (!e) return null;
+const drawn = (p, name) => p.evaluate(({ own, made }) => {
+  const s = window.__soulsEntity, e = [...s.layer.model.entities.values()].find((x) => x.id === own || x.id === made); if (!e) return null;
   const d = s.layer.drawn.get(e.id), o = d?.obj ?? d?.object ?? d?.group ?? d?.root ?? null;
   return { id: e.id, def: e.def, p: e.p, state: e.state ?? null, over: s.layer.overrides?.get(e.id)?.toArray?.() ?? null, obj: o?.position?.toArray?.().map((x) => +x.toFixed(2)) ?? null, keys: d ? Object.keys(d).slice(0, 20) : null };
-}, name);
+}, { own: node(name)?.origin ?? '', made: node(name) ? entityId(node(name).id) : '' });
 const people = (p) => p.evaluate(() => { const f = window.__soulsEntity.transportFrame?.()?.entities ?? {}; return [...(window.__soulsV2?.souls?.values?.() ?? [])].map((s) => ({ name: s.name, p: f[s.entityId]?.p?.map((x) => +x.toFixed(2)) ?? null, activity: f[s.entityId]?.activity ?? null, seat: f[s.entityId]?.state?.seatHeight ?? null })); });
 async function place() {
   const { take } = await import(join(process.env.LOOKS_ROOT, 'bin/line.mjs'));
@@ -59,7 +70,7 @@ const seat = async (label) => { const Name = label[0].toUpperCase() + label.slic
 
 async function easel() {
   const [june, ali] = [await seat('june'), await seat('ali')], id = (n) => clientKey(node(n).id);
-  await viewer.until(() => node('street-easel-1') && node('street-easel-2'), 60_000);
+  await viewer.until(() => node('street-easel-1') && node('street-easel-2'), 60_000) || say('no easel there', { easels: [...viewer.nodes.values()].filter((n) => /easel/.test(n.kind)).slice(0, 12).map((n) => [n.kind, n.pos, n.parent, n.name]) });
   say('the easels, as the world has them', { nodes: Object.keys(EASELS).map((n) => { const e = node(n); return e && [n, e.kind, e.fields?.[27] ?? null, e.origin, e.texts ?? null]; }) });
   const walked = await Promise.all([june.cli('act', `walk:${id('street-easel-1')}`, '--wait'), ali.cli('act', `walk:${id('street-easel-2')}`, '--wait')]);
   say('both stand at their easel', { answers: walked.map(brief) });
@@ -89,8 +100,8 @@ async function easel() {
 
 async function boat() {
   const NAME = 'land-west-lake-rowboat', sol = await seat('sol');
-  await viewer.until(() => node(NAME), 60_000); const b = clientKey(node(NAME).id);
-  say('Sol gets in', { walk: brief(await sol.cli('act', 'walk:land-west-lake-jetty', '--wait')), more: brief(await sol.cli('act', `walk:${b}`, 'gait=run', '--wait')) });
+  if (!await viewer.until(() => node(NAME), 60_000)) say('no boat there', { boats: [...viewer.nodes.values()].filter((n) => /boat/.test(n.kind)).slice(0, 12).map((n) => [n.kind, n.pos, n.parent, n.name]) }); const b = clientKey(node(NAME).id);
+  say('Sol gets in', { walk: brief(await sol.cli('act', 'walk:-120,26', '--wait')), more: brief(await sol.cli('act', `walk:${b}`, 'gait=run', '--wait')) });
   let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt'); say('at the oars', { answer: brief(on) });
   const { courseAt } = await import('replica'), world = () => { const n = node(NAME); if (!n?.course) return n?.pos.map((x) => x / 1e6); return Array.from(courseAt(n.course, BigInt(Date.now()) * 1000n)).slice(0, 3).map((x) => +(Number(x) / 1e6).toFixed(2)); };
   say('the boat, as the world has it', { p: world() });
