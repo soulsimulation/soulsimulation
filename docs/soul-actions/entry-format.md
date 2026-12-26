@@ -1665,7 +1665,8 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
       { "at_permille": 1000, "hands": [null, [60, 20, -600]] } ] }
   }
 },
-"forms": { "greet": { "who": "anyone", "starts": "act", "steps": [{ "step": "move", "move": "salute" }] } }
+"forms": { "greet": { "who": "anyone", "starts": "act", "needs": [], "effects": [],
+  "steps": [{ "step": "move", "move": "salute" }] } }
 ```
 
 - **Named by its kind.** A step (`move`) or a role (`move`) of the same record names it plainly. The world stores and
