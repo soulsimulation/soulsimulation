@@ -148,7 +148,9 @@ pub(super) fn up_in_steps<T>(
     if let Err(blocked) = clear(there, to) {
         // As a way straight up is ([`fed_up`]), it is squared up on its first legs then: what its carriers stand off by
         // is what it would go into a thing right beside its place by.
-        let square = steps_in(&|d| squared(on(d), to)).filter(|p| clear(*p, to).is_ok());
+        let off = squared(there, to).is_some_and(|p| p != there);
+        let square = off.then(|| steps_in(&|d| squared(on(d), to))).flatten();
+        let square = square.filter(|p| clear(*p, to).is_ok());
         let Some(square) = square else {
             return Err((blocked.name == WAY_BLOCKED).then_some((blocked, [there, to])));
         };
