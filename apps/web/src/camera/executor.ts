@@ -107,7 +107,7 @@ export class CutLimiter {
   }
   /** Whether a cut may be made at `t` for a view that has no clear way to its next (C12): the spacing holds, the
    *  count a minute does not, since the other answers are a camera that stays blind or one that goes through a wall. */
-  urgent(t: number): boolean { const last = this.at[this.at.length - 1]; return last === undefined || t < last || t - last >= MOTION.cutGap; }
+  urgent(t: number, gap = MOTION.cutGap): boolean { const last = this.at[this.at.length - 1]; return last === undefined || t < last || t - last >= gap; }
   record(t: number): void { this.at.push(t); }
   /** C21 fix round: a cut made elsewhere at `t` (Broadcast's one cut clock), counted unless one within half a second
    *  of it is already counted (the same cut, seen twice). */

@@ -29,7 +29,7 @@
 // Plain logic over plain data: no page, no three.js, no clock of its own (the caller's `t`).
 
 export { inView } from './broadcast-programme.ts';
-import { D, ease, headInView, Moves, MOVES, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running } from './broadcast-moves.ts';
+import { D, ease, headInView, Moves, MOVES, soulInView, turned, type Ask, type MoveIn, type MoveKind, type MoveOut, type Running, SHARES } from './broadcast-moves.ts';
 import type { Vec3 } from './planner/subject.ts';
 import { overWide } from './broadcast-wides.ts';
 
@@ -507,7 +507,7 @@ export class Sequences {
 // (#7010: `close` 0.45, from 0.5: where the planner has no near shot and holds 7 m off, half its lens filled 60% of the
 // frame, on the line between M and C, and such a close measured either by chance)
 // (#7926: `upright`: in an upright frame the shot's first Soul fills at least this share of the frame's height)
-export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75, close: 0.45, upright: 0.2 };
+export const SCALES = { ...SHARES, Cfrom: 0.62, wide: 1.2, widest: 1.6, min: 0.2, max: 1.6, reframe: 1.5, body: 1.75, close: 0.45, upright: 0.2 };
 
 /** A zoom meant as a move changes the lens by at most `soft` degrees a second, and only while the camera itself moves by
  *  no more than `still` metres a second: a lens that opens as the camera comes nearer bends the world round the Soul. */

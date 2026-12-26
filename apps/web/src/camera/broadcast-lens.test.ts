@@ -10,6 +10,14 @@ import { headInView, type MoveIn } from './broadcast-moves.ts';
 import { Lens, ZOOM } from './broadcast-sequences.ts';
 import { INTERIOR } from './interior.ts';
 
+/** The page's stage, in a test. */
+const page = () => {
+  const g = globalThis as unknown as Record<string, unknown>;
+  g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} };
+  g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
+  g.window ??= globalThis;
+  return import('./broadcast-page.ts');
+};
 const FPS = 60, Q = 2 ** 30, node = (id: string, kind: string, at: Vec3, extra: Partial<MapNode> = {}): MapNode =>
   ({ id, kind, parent: null, slot: null, pos: [at[0] * 1e6, at[1] * 1e6, at[2] * 1e6], rot: [Q, 0, 0, 0], ...extra });
 /** Fails when a lens changed faster than a zoom may with no cut. */
@@ -40,11 +48,7 @@ test('no picture changes the lens faster than a slow zoom without a cut, whateve
 });
 
 test('the whole stage: a Soul walks round a point by a wall, acts, goes into a room and is left for a moment: no lens change without a cut but a slow zoom', async () => {
-  const g = globalThis as unknown as Record<string, unknown>;
-  g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} };
-  g.location ??= { search: '', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
-  g.window ??= globalThis;
-  const { BroadcastStage, sequences } = await import('./broadcast-page.ts'), map = new SpaceMap();
+  const { BroadcastStage, sequences } = await page(), map = new SpaceMap();
   map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('w', 'eden:wall', [0, 0, -5], { solids: [[0, 0, 8000, 150, 0, 0, 3000, 1, 0]] }),
     node('r', 'eden:room', [10, 0, 0], { outline: [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], fields: { 9: 2600 } })], removed: [] } })!);
   for (let seed = 1; seed <= 6; seed++) {
@@ -74,4 +78,31 @@ test('the lens stands while the camera comes nearer and the Soul walks off, and 
   }
   // the next cut chooses again
   assert.ok(near(5, true).fov > first + 5);
+});
+
+test('two Souls talk, and one walks past another: within a shot the camera keeps the distance its lens was chosen for, on a wide screen and an upright one', async () => {
+  const { BroadcastStage, sequences } = await page(), map = new SpaceMap(), fps = 30;
+  map.apply(new SpaceWorkerState().receive({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), node('r', 'eden:room', [80, 0, 80], { outline: [[0, 0], [4000, 0], [4000, 4000], [0, 4000]], fields: { 9: 2600 } })], removed: [] } })!);
+  for (const [what, aspect] of [['talk', 16 / 9], ['talk', 0.46], ['walk', 16 / 9]] as const) for (let seed = 1; seed <= 6; seed++) {
+    const stage = new BroadcastStage(seed, await sequences(seed)), where = `${what}, ${aspect.toFixed(2)}, seed ${seed}`;
+    stage.follow.world.space.map.apply({ tiles: [...map.tiles.values()], gone: [], rooms: map.rooms });
+    let eye: Vec3 = [16, 2, 4], look: Vec3 = [0, 1, 0], shown = 45, cutAt = -Infinity, wrong = 0, fast = 0, held = 0, last: number | null = null, gaps = 0, filmed = 0;
+    for (let i = 0; i < 180 * fps; i++) {
+      const t = i / fps, a: Vec3 = what === 'talk' ? [-0.8, 0, 0] : [Math.sin(t / 9) * 12, 0, Math.cos(t / 14) * 5], b: Vec3 = [0.8, 0, 0], u = [Math.cos(t / 9), -Math.sin(t / 14)], turn = what === 'talk' ? Math.PI / 2 : Math.atan2(u[0] * 12 / 9, u[1] * 5 / 14);
+      const talk = what === 'talk', out = stage.shot(talk ? { key: 'scene:a,b', focus: 'a', members: ['a', 'b'] } : { key: 'soul:a', focus: 'a', members: ['a'] }, { id: 'a', entities: { a: { p: a, yaw: turn, activity: talk ? 'talk' : 'walk' }, ...(talk ? { b: { p: b, yaw: -turn, activity: 'talk' } } : {}) }, chunks: [], tick: t * 20, dt: 1 / fps, step: 1 / fps, fov: 45, shown, aspect, roots: [] }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) continue;
+      const p = out.pose, to = p.look.map((x, k) => x - p.eye[k]), n = Math.hypot(...to), deep = Math.max(0.3, [a[0], 0.875, a[2]].reduce((v, x, k) => v + (x - p.eye[k]) * to[k] / n, 0));
+      const d = Math.hypot(p.eye[0] - a[0], p.eye[2] - a[2]), bearing = Math.atan2(p.eye[2] - a[2], p.eye[0] - a[0]), share = 1.75 / (2 * deep * Math.tan((p.fov * Math.PI) / 360));
+      filmed++;
+      if (p.cut || !held) { if (p.cut && t - cutAt < 5.9) gaps++; if (p.cut) cutAt = t; held = d; wrong = fast = 0; last = null; }
+      // (a cut waits until six seconds after the last, and the wrong size is put up with for one)
+      wrong = share > 1.5 || d < 0.6 * held - 0.1 || d > 1.7 * held + 0.1 ? wrong + 1 / fps : 0;
+      assert.ok(wrong < 2.5 || t - cutAt < 7.5, `${where}, ${t.toFixed(1)} s: for ${wrong.toFixed(1)} s the Soul fills ${(100 * share).toFixed(0)} % of the height, from ${d.toFixed(1)} m; the lens was chosen at ${held.toFixed(1)} m`);
+      const round = last === null ? 0 : Math.abs(Math.atan2(Math.sin(bearing - last), Math.cos(bearing - last))) * fps; last = bearing;
+      fast = round > Math.PI / 3 ? fast + 1 / fps : 0;
+      assert.ok(fast < 0.5, `${where}, ${t.toFixed(1)} s: the camera swings round the Soul at ${(round * 180 / Math.PI).toFixed(0)} degrees a second`);
+      eye = p.eye; look = p.look; shown = p.fov;
+    }
+    assert.ok(filmed > 150 * fps, `${where}: filmed for ${(filmed / fps).toFixed(0)} s`); assert.ok(gaps <= 1, `${where}: ${gaps} cuts under six seconds after another`);
+  }
 });

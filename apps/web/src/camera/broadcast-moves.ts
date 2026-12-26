@@ -82,6 +82,9 @@ export type Running =
   | { kind: 'pull-out'; from: number; start: number }
   | { kind: 'push-in'; scale: number; last: number; to: number; close?: true };
 
+/** #6509: the share of the frame's height a shot's first Soul fills on the cut, by the scale asked. */
+export const SHARES = { W: 0.2, M: 0.42, C: 0.8 };
+
 export const D = Math.PI / 180;
 export const ease = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 

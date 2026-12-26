@@ -13,7 +13,7 @@ import { GroupFinder, type Group } from './planner/subject-group.ts';
 import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './follow-page.ts';
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
-import { Moves, want, type MoveKind } from './broadcast-moves.ts';
+import { Moves, want, type MoveKind, SHARES } from './broadcast-moves.ts';
 import { INTERIOR, sizeFor } from './interior.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
@@ -181,6 +181,8 @@ export class BroadcastStage {
     const asked = 'scale' in b ? b as Step : null;
     const opens = asked ? seq!.opens(this.beat && 'scale' in this.beat ? this.beat : null, asked, choice, this.shownKey) : freshOpening(this.beat, b, choice, this.shownKey);
     if (this.moved) input.lens = this.moved.fov;
+    const first = f.entities[b.kind === 'scene' ? choice.focus : b.lead]?.p;
+    if (asked && first) input.first = { p: first, share: SHARES[asked.scale] };
     // #6939: a close is filmed from near (the planner's close shot), not from afar with a narrower lens: asked while
     // its beat runs, and chosen afresh on its first frame
     const close = asked?.scale === 'C' && b.kind !== 'scene';
