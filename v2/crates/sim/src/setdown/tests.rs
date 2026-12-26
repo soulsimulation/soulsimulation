@@ -971,48 +971,42 @@ fn a_wider_holder_sets_a_weight_down_clear_of_its_own_class() {
     let probe = Minter::new(Scope([0x63; 16])).mint().unwrap();
     // The weight's narrower half (mm): its footprint reaches at least this far from its middle on every side.
     let least_half = 120;
+    // Only as it is now: since a thing set down `here` lands in front (#9535), the old order's place no longer shows the
+    // fault on this lawn; the small world's test below shows it.
     for size in [Size::Medium, Size::Large, Size::Giant] {
         let clear = (size.radius_mm() + crate::ground::MARGIN + least_half) * 1000;
-        for old in [true, false] {
-            let mut e = eden();
-            e.town.prepare_classes([size]).unwrap();
-            e.cleared_as_standard = old;
-            let when = if old { "before" } else { "after" };
-            assert!(
-                e.stand_as(probe, size, lawn).is_ok(),
-                "{size:?} stands on the lawn"
-            );
-            let holder = e.on_ground(lawn);
-            e.sizes.insert(holder, size);
-            let w = e.weight_for(holder);
-            let (sd, p) = e
-                .plan(holder, What::Held(w), Word::Here, None, Facing::AsItWas)
-                .unwrap_or_else(|r| panic!("{size:?} {when}: {}: {}", r.name, r.detail));
-            let gap = flat(sd.chosen.pose.position, lawn);
-            println!("{size:?} {when}: here, {} m from the holder", m(gap));
-            if old {
-                assert!(gap < clear, "{size:?} before: within its own clearance");
-                continue;
-            }
-            assert!(gap >= clear, "{size:?}: {} m, inside its clearance", m(gap));
-            assert!(
-                sd.walk,
-                "a weight is gone round: its set-down rebuilds the ground"
-            );
-            e.placed_again(&p)
-                .unwrap_or_else(|r| panic!("{size:?} placed again: {}: {}", r.name, r.detail));
-            let (whos, _) = e.bodies();
-            let known = Known::of(&e.town);
-            judge_on(&e.town.tree, &e.header(), &p, &whos, &known)
-                .unwrap_or_else(|r| panic!("{size:?} judged: {}: {}", r.name, r.detail));
-            drop(known);
-            e.commit(p);
-            assert_eq!(
-                e.pos(w),
-                sd.chosen.pose.position,
-                "{size:?}: the weight is down"
-            );
-        }
+        let mut e = eden();
+        e.town.prepare_classes([size]).unwrap();
+        assert!(
+            e.stand_as(probe, size, lawn).is_ok(),
+            "{size:?} stands on the lawn"
+        );
+        let holder = e.on_ground(lawn);
+        e.sizes.insert(holder, size);
+        let w = e.weight_for(holder);
+        let (sd, p) = e
+            .plan(holder, What::Held(w), Word::Here, None, Facing::AsItWas)
+            .unwrap_or_else(|r| panic!("{size:?}: {}: {}", r.name, r.detail));
+        let gap = flat(sd.chosen.pose.position, lawn);
+        println!("{size:?}: here, {} m from the holder", m(gap));
+        assert!(gap >= clear, "{size:?}: {} m, inside its clearance", m(gap));
+        assert!(
+            sd.walk,
+            "a weight is gone round: its set-down rebuilds the ground"
+        );
+        e.placed_again(&p)
+            .unwrap_or_else(|r| panic!("{size:?} placed again: {}: {}", r.name, r.detail));
+        let (whos, _) = e.bodies();
+        let known = Known::of(&e.town);
+        judge_on(&e.town.tree, &e.header(), &p, &whos, &known)
+            .unwrap_or_else(|r| panic!("{size:?} judged: {}: {}", r.name, r.detail));
+        drop(known);
+        e.commit(p);
+        assert_eq!(
+            e.pos(w),
+            sd.chosen.pose.position,
+            "{size:?}: the weight is down"
+        );
     }
 }
 
