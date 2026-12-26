@@ -128,7 +128,7 @@ export function picturesOf(ids: ReadonlySet<string>, then: Nodes, now: Nodes, mo
   }
   if (own.size) {
     // a building's size is read from its floors, a thing's def from the records that carry the world's own
-    const nodes = [...then.values()].filter((n) => !n.tiles && !n.far && (own.has(n.id) || frames.has(n.id) || n.defBodies || (n.parent !== null && own.has(n.parent)))).map(as);
+    const nodes = [...then.values()].filter((n) => !n.tiles && !n.far && (own.has(n.id) || frames.has(n.id) || n.defBodies || n.defines || (n.parent !== null && own.has(n.parent)))).map(as);
     const byOrigin = new Map([...own].map((id) => [then.get(id)!.origin!, as(then.get(id)!)]));
     const s = streamSnapshot(nodes, 'then'), defs = new Map(s.defs.map((d) => [d.ref, d]));
     for (const e of s.entities) {

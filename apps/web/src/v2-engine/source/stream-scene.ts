@@ -82,6 +82,14 @@ export function worldDefs(nodes: readonly NodeRec[]): Map<string, StoredDef> {
   return out;
 }
 
+/** The kinds this world's own creator defined, by their full names, as the stream carries them (`souls:kind`): what a thing
+ *  of one looks like is in its definition alone, whatever thing of the library has the same short name. */
+export function ownKinds(nodes: Iterable<NodeRec>): Map<string, Uint8Array> {
+  const out = new Map<string, Uint8Array>();
+  for (const n of nodes) if (n.defines && n.entry && plainKind(n.kind) === 'souls:kind') out.set(n.defines, n.entry);
+  return out;
+}
+
 /** The library def a thing placed while the world runs draws by (creator-kinds.ts): a point thing's, or, given the
  *  node's shape (a creator's `place --path | --area`: its line, field 16, or its outline, field 11), a path's or an
  *  area's; none for a building's parts, places or the engine's own kinds. */
@@ -127,7 +135,9 @@ export function solidsDef(kind: string, solids: number[][] | undefined): StoredD
   const lo = solids.reduce((a, s) => [Math.min(a[0], s[0] - s[2]), Math.min(a[1], s[5]), Math.min(a[2], s[1] - s[3])], [Infinity, Infinity, Infinity]);
   const hi = solids.reduce((a, s) => [Math.max(a[0], s[0] + s[2]), Math.max(a[1], s[6]), Math.max(a[2], s[1] + s[3])], [-Infinity, -Infinity, -Infinity]);
   const entry = { format: 'souls-entry/1', geometry: { bounds_mm: [0, 1, 2].map((k) => Math.max(10, hi[k] - lo[k])), parts } };
-  return kindDef(kind, new TextEncoder().encode(JSON.stringify(entry)))?.def ?? null;
+  const def = kindDef(kind, new TextEncoder().encode(JSON.stringify(entry)))?.def;
+  // under a name of its own: the layer keeps one def a name, and the kind's definition may still come
+  return def ? { ...def, name: `${def.name}-solids`, ref: `${def.name}-solids@1` } : null;
 }
 
 /** A building's size and storeys from its floors' surfaces (the walls stand around the floor: today's building/1 puts the
@@ -163,13 +173,18 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
   const heights = land ?? tileHeights(ground);
   const said = boundsOf(nodes)?.box, ext = ('keys' in heights ? landOfTiles(heights.keys(), said) : null) ?? landIn(ground?.farBox ?? land?.covered() ?? [-500, -500, 500, 500], said);
   const defs = new Map<string, StoredDef>(), entities: Entity[] = [], held: Entity[] = [], plain = new Set<string>();
-  const own = worldDefs(nodes);
+  const own = worldDefs(nodes), defined = ownKinds(nodes), drawnAs = new Map<string, ReturnType<typeof kindDef>>();
   for (const n of nodes) {
     if (n.roam) continue; // #10179: the world itself moves it, and the page draws it where it goes (WorldMovedBodies.ts)
     const o = n.origin;
     if (!o || o.includes('/') || o.includes('.') || isBody(n) || NOT_THINGS.has(plainKind(n.kind).split(':').pop() ?? '')) continue;
     if (!/^[eh]_[a-z0-9]{4,12}$/.test(o)) continue;
-    let def = (n.def ? own.get(n.def) : undefined) ?? libraryDef(n.kind, n.def, lib) ?? null;
+    let def = (n.def ? own.get(n.def) ?? lib.get(n.def) : undefined) ?? null;
+    const entry = def ? undefined : defined.get(n.kind);
+    if (entry && !drawnAs.has(n.kind)) drawnAs.set(n.kind, kindDef(n.kind, entry));
+    const made = entry && drawnAs.get(n.kind);
+    if (made?.plan) continue; // where a building will stand: no viewer sees one (creator-kinds.ts `showPlans`)
+    def ??= made?.def ?? libraryDef(n.kind, undefined, lib) ?? null;
     // a thing on a course no library def draws (a punt) is drawn by the takes, where its course has it (takes.ts)
     if (!def && n.course) continue;
     if (!def) { def = solidsDef(n.kind, n.solids); plain.add(`${plainKind(n.kind)}: ${def ? 'its solids as boxes' : 'not drawn (no def, no solids)'}`); }
@@ -179,7 +194,7 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
     for (let d: StoredDef | undefined = def, i = 0; d?.extends && i < 9; i++) { d = own.get(d.extends) ?? lib.get(d.extends); if (d) defs.set(d.ref, d); }
     const e: Entity = { id: o, def: def.ref, in: { parent: 'world' }, by: 'v2', born: 0, v: 1 };
     // #8371: what its kind says it is as ground cover, as the world publishes it with the kind (ground-cover-recipe.ts)
-    const fact = covers[plainKind(n.kind)];
+    const fact = made ? made.cover : covers[plainKind(n.kind)];
     if (fact) (e as CoverThing).cover = fact;
     const shape = shapeOf(def, n), at = shape ? null : placedOf(byId, n.id);
     if (shape) e.shape = shape;
@@ -208,14 +223,14 @@ export function streamSnapshot(nodes: readonly NodeRec[], worldId: string, lib: 
 }
 
 /** These of the world's own things as the first scene has them, made from the nodes of now: what came after that scene
- *  (world-state.ts `makes`). With them go the frames they stand in, their own parts, and the world's own defs. */
+ *  (world-state.ts `makes`). With them go the frames they stand in, their own parts, and the world's own defs and kinds. */
 export function laterScene(ids: ReadonlySet<string>, nodes: ReadonlyMap<string, NodeRec>): { entities: Entity[]; defs: StoredDef[] } {
   const frames = new Set<string>(), of: NodeRec[] = [];
   for (const id of ids) for (let up = nodes.get(id)?.parent ?? null, depth = 0; up !== null && depth < 32 && !frames.has(up); up = nodes.get(up)?.parent ?? null, depth++) frames.add(up);
   for (const n of nodes.values()) {
     if (ids.has(n.id) || (n.parent !== null && ids.has(n.parent))) of.push(n);
-    // a frame gives its place and the ground its defs: neither is a thing to make again, nor its land
-    else if (frames.has(n.id) || n.defBodies) of.push({ ...n, origin: undefined, tiles: undefined, far: undefined });
+    // a frame gives its place, the ground its defs and a kind its definition: neither is a thing to make again, nor its land
+    else if (frames.has(n.id) || n.defBodies || n.defines) of.push({ ...n, origin: undefined, tiles: undefined, far: undefined });
   }
   const s = streamSnapshot(of, 'later'), own = new Set([...ids].map((id) => nodes.get(id)?.origin)), entities = s.entities.filter((e) => own.has(e.id));
   return { entities, defs: entities.length ? s.defs : [] };
