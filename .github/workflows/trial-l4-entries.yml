@@ -16,7 +16,7 @@ jobs:
         what: [oars, swing]
         set: [eden, units]
         include:
-          - { what: oars, ref: f67e87286f82 }
+          - { what: oars, ref: f67e87286f }
           - { what: swing, ref: dc328a879e }
     env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only }
     steps:
