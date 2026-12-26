@@ -8,7 +8,7 @@ import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
 import { gesturesOf, lateWords, nodesOf, type GesturesAt } from './history-nodes.ts';
-import { coursesOver, type CoursePlaces } from './course-samples.ts';
+import { coursesOn, coursesOver, type CoursePlaces } from './course-samples.ts';
 import { rowsKept, type MovedRows } from './source/moving.ts';
 import { happenedIn, type Happened } from './source/sound-record.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
@@ -232,8 +232,10 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const later=await found.later(),since=Math.max(timeline.from,at),last=Math.max(start+length,Math.min(later??until,until));
   there();
   const moved=rowsKept(replica.roamAt,nodes,timeline.transitions,since,last,found.thinned?start+length:last);
+  // the rides go on over the quiet after this bundle, as the walkers do; what a thinned day no longer keeps is not made up
+  const courses=found.thinned||!replica.courseAt?shown.courses:coursesOn(replica.courseAt,shown.courses??{},nodes,timeline.transitions,Math.max(start+length,at),last);
   const ground=sender.news(grounds);
-  post({t:'seeked',s:{...shown,...(ground?{ground}:{}),seq,at,next:later,...(found.thinned?{thinned:true as const}:{}),...(moved?{moved}:{})}},buffersOf(ground));
+  post({t:'seeked',s:{...shown,...(courses?{courses}:{}),...(ground?{ground}:{}),seq,at,next:later,...(found.thinned?{thinned:true as const}:{}),...(moved?{moved}:{})}},buffersOf(ground));
 }
 const sender = new GroundSender();
 

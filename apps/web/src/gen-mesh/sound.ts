@@ -46,7 +46,8 @@ export { condition, distanceTo, falloff, emittersOf } from './sound-plan.ts';
 export type { SoundKind, SoundSpec } from './sound-plan.ts';
 
 type Cam = { position: { x: number; y: number; z: number }; matrixWorld?: { elements: ArrayLike<number> } };
-type Host = { layer: { model?: WorldModel | null; group?: THREE.Object3D; groundAt?(x: number, z: number): number | null }; camera: Cam; residents?: () => Resident[]; worldSeconds?: number | null };
+type Host = { layer: { model?: WorldModel | null; group?: THREE.Object3D; groundAt?(x: number, z: number): number | null }; camera: Cam; residents?: () => Resident[]; worldSeconds?: number | null;
+  /** The page shows the past: a window of it is kept after "Live", and may reach past now. */ past?: boolean };
 
 const MAX_VOICES = 12, TICK_MS = 100;
 /** A voice no longer heard stays alive (silent) this long before it stops, so a camera move does not restart it. */
@@ -165,7 +166,7 @@ const strikes = new Strikes(), strikesThen = new StrikesThen();
 let told: readonly Struck[] = [];
 function playStruck(host: Host, x: number, y: number, z: number) {
   if (typeof host.worldSeconds !== 'number') { told = []; return; }
-  const now = host.worldSeconds * 1e6, past = v2History()?.struck(now) ?? null, then = strikesThen.due(past, now, playSpeed());
+  const now = host.worldSeconds * 1e6, past = host.past ? v2History()?.struck(now) ?? null : null, then = strikesThen.due(past, now, playSpeed());
   told = past ?? linkEnds()?.struck?.() ?? [];
   const due = past ? then : strikes.due(told, now);
   if (!ctx || !master || settings.muted || !audible()) return;

@@ -60,6 +60,11 @@ test('a def\'s own sound for a change is heard as it was where the world tells n
   assert.deepEqual(rung(bell), [2], 'the entry\'s stroke is another sound, a bell');
 });
 
+test('live again after looking back, a ring is heard at its moment, though a window of the past that is kept reaches past it', () => {
+  setV2History({ stop() {}, struck: () => [] } as never);   // read before the ring: it knows of none
+  try { assert.deepEqual(rung(chime), [3.3]); } finally { setV2History(null); }
+});
+
 test('looking back, a ring is heard once too, by the strokes of the time shown', () => {
   const past = { stop() {}, struck: () => [{ at: 3_300_000, place: [4, 0, 2], sounds: [{ sound: 'chime', reach_mm: 12_000, volume_permille: 500 }] }] };
   const back = (strokes: boolean) => {
@@ -67,7 +72,7 @@ test('looking back, a ring is heard once too, by the strokes of the time shown',
     setLinkEnds({ struck: () => [], ends: () => [], holders: () => [], at: () => null } as never);   // the live world told none of it
     setV2History((strokes ? past : { stop() {}, struck: () => null }) as never);
     const model = { editSeq: scene, entities: new Map([[id, chimed]]), resolvedDef: () => def, worldPose: () => ({ x: 4, y: 0, z: 2, s: 1, yaw: 0 }), terrain: { peek: () => 0, sample: () => 0 }, ground: () => ({ extent: [-50, -50, 50, 50] }), state: { sky: {}, water: null } };
-    (globalThis as { __soulsEntity?: unknown }).__soulsEntity = { layer: { model, groundAt: () => 0 }, camera: { position: { x: 4, y: 1.6, z: 4 } }, residents: () => [], get worldSeconds() { return world.seconds; } };
+    (globalThis as { __soulsEntity?: unknown }).__soulsEntity = { layer: { model, groundAt: () => 0 }, camera: { position: { x: 4, y: 1.6, z: 4 } }, residents: () => [], past: true, get worldSeconds() { return world.seconds; } };
     tones.length = 0;
     for (let n = 10; n <= 60; n++) { world.seconds = n / 10; if (n === 33) state.rings = 1; mock.timers.tick(100); }
     setV2History(null);
