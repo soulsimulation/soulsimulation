@@ -1,6 +1,7 @@
 // #10946: Broadcast while its scenes are channels: what goes on, told to the page's line; the scene the viewer stays on, as the
 // director's choice; its calm picture (scene-hold.ts), its plain view, and a ride's other sides. A piece of its own (scenes.ts),
 // loaded once the line is due: until then Broadcast is as it was. It reads and turns Broadcast's own state (`b`), as one with it.
+import { softTurn } from './soft-turn.ts';
 import type * as THREE from 'three';
 import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -302,8 +303,7 @@ export class SceneStay {
     const v = T.v ?? (Math.hypot(...by) > TURNS ? [0, 0, 0] as V3 : null);
     if (!v) return;
     if (Math.hypot(...d) < .03 && Math.hypot(...v) < .03) { T.v = null; return; }
-    const e = Math.exp(-SPRING * dt), t = d.map((x, i) => (v[i] + SPRING * x) * dt);
-    T.v = v.map((x, i) => (x - SPRING * t[i]) * e) as unknown as V3; at.pose = { ...at.pose, target: is.map((x, i) => x - d[i] + (d[i] + t[i]) * e) as [number, number, number] };
+    const next = softTurn(is, is.map((x, i) => x - d[i]) as unknown as V3, v, SPRING, dt); T.v = next.v; at.pose = { ...at.pose, target: next.at };
   }
   /** #10946: a scene in a room: the best place for all of its people there at once, kept, the camera turning after them, until they are gone or hidden; then,
    *  after some seconds, the best one by then, with a cut. The planner is not asked. Null: they are in no room. */
