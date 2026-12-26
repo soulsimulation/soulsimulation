@@ -33,7 +33,7 @@ import tunesDoc from '../../../../content/tunes/tunes.json' with { type: 'json' 
 import { ambienceAt, condition, danceAudible, danceHits, endsGain, entryPlayers, tableOf, tunesNow, distanceTo, emittersOf, exposureAt, falloff, isDanceTrack, Movement, notesToSound, QueuedNotes, treeIndex, treesOf, type DanceHit, type Emitter, type Published, type Sounder, type Resident, type SoundKind, type Source, type TreeIndex } from './sound-plan.ts';
 import { nightOf } from './motion.ts';
 import { linkEnds } from './link-ends.ts';
-import { Strikes } from './struck.ts';
+import { Strikes, toldBy } from './struck.ts';
 import { sharedCoverProbe, type CoverProbe } from '../world-env.ts';
 import { arrivalOver } from '../arrival-marks.ts';
 import { audible, audioFocus } from '../audio-focus.ts';
@@ -679,7 +679,7 @@ function step(host: Host) {
       if(e.source==='object'){const live=model.entities.get(e.id.replace(/#\d+$/, ''));if(!live)continue;e.state={...e.state,...live.state};}
       const k = (e.spec.when ?? '').replace(/^!/, ''), v = e.state[k], prev = lastValue.get(e.id);
       lastValue.set(e.id, v);
-      if (prev !== undefined && prev !== v && condition(e.spec.when, e.state, night) && ctx) { const g = falloff(d, e.spec.radius, e.spec.volume); if (g > 0.001) oneShot(ctx, e.spec.kind, g); }
+      if (prev !== undefined && prev !== v && condition(e.spec.when, e.state, night) && ctx && !toldBy(linkEnds()?.struck?.() ?? [], e.spec.kind, e.pts[0])) { const g = falloff(d, e.spec.radius, e.spec.volume); if (g > 0.001) oneShot(ctx, e.spec.kind, g); }
       continue;
     }
     if (!condition(e.spec.when, e.state, night)) continue;

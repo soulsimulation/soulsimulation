@@ -10,8 +10,8 @@
 //! - **Shape:** each length of the boxes and surfaces it writes on a thing is at most 1 km, as in a kind's own shape
 //!   (`edit.shape-too-large`, [`reach`], #10471). Those of what is drawn along a line or round an outline on the open
 //!   ground may lie anywhere on it (#10541).
-//! - **Size:** at most [`OPS_MOST`] operations (`edit.too-many-operations`) and [`NODES_MOST`] changed nodes, a removed
-//!   subtree counted whole (`edit.too-many-nodes`).
+//! - **Size:** at most [`OPS_MOST`] operations asked for, [`OPS_WITH_PARTS_MOST`] with the parts the world adds
+//!   (`edit.too-many-operations`), and [`NODES_MOST`] changed nodes, a removed subtree counted whole (`edit.too-many-nodes`).
 //! - **Structure:** a placed kind is known by its full `namespace:name@hash` (`edit.kind-unknown`), and the parent's
 //!   kind admits it in the slot named (`edit.child-not-admitted`), as T2 rule 5 says, or the entry the parent borrows
 //!   (field 27) does in that slot (#9050); so does a move's new slot.
@@ -39,15 +39,18 @@ use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
 use crate::ids::{Id, sha256};
-use crate::kinds::defined;
+use crate::kinds::{defined, own_moves};
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The most operations a batch may carry.
+/// The most operations a batch may ask for: read from the intent ([`wire`]), before anything is added to it.
 pub const OPS_MOST: usize = 256;
+/// The most operations a batch may come to with what the world adds to it: a building's floors, rooms, doors and ways,
+/// a part's joints.
+pub const OPS_WITH_PARTS_MOST: usize = 2 * OPS_MOST;
 /// The most nodes a batch may change.
 pub const NODES_MOST: usize = 4096;
 
@@ -822,11 +825,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
             "only the world's creator edits it, or a claim's helper under that claim",
         );
     }
-    if edit.ops.len() > OPS_MOST {
+    if edit.ops.len() > OPS_WITH_PARTS_MOST {
         return refuse(
             None,
             "edit.too-many-operations",
-            format!("{} operations, over {OPS_MOST}", edit.ops.len()),
+            format!(
+                "{} operations with their parts, over {OPS_WITH_PARTS_MOST}",
+                edit.ops.len()
+            ),
         );
     }
     let tree = copy.tree();
@@ -1683,6 +1689,19 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     .map(|(f, _, _, e)| (f.clone(), e.clone())),
             );
         for (by, entry) in kept {
+            if let Some((_, _, movement)) = (own_moves::references(&entry).into_iter())
+                .find(|(_, of, _)| of == full && by != *of)
+            {
+                return refuse(
+                    Some(*i),
+                    "kind.in-use",
+                    format!(
+                        "{} still uses the movement {movement} of {}; remove or change it first",
+                        plain(&by),
+                        plain(full)
+                    ),
+                );
+            }
             if defined::creates(&entry).contains(&full.as_str()) {
                 return refuse(
                     Some(*i),
@@ -1789,6 +1808,21 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
         ]);
         let solids = defined::solids_of(&d.entry);
         made.insert(i, (d.full, d.kind, solids, d.entry));
+    }
+    if made.is_empty() {
+        return Ok(made);
+    }
+    // #10933: a movement of another kind that a new record names is there, and the world's movements are not too many.
+    let before = defined::nodes(tree).into_iter().map(|(_, full, _)| full);
+    let all: Vec<_> = (before.chain(made.values().map(|(full, ..)| full.clone())))
+        .filter_map(|full| defined::stored(&full, there.get(&full)?))
+        .collect();
+    for (i, (_, _, _, entry)) in &made {
+        own_moves::fits(entry, &all).map_err(|(name, detail)| Refused {
+            op: Some(*i),
+            name,
+            detail,
+        })?;
     }
     Ok(made)
 }

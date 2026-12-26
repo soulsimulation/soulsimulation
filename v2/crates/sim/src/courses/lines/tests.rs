@@ -38,6 +38,7 @@ impl Case {
                 along: vec!["a".into()],
                 calls_at: vec!["b".into()],
                 hauls: Vec::new(),
+                driver: None,
                 stands: 20 * S,
                 waits: 60 * S,
                 returns,
@@ -287,6 +288,17 @@ fn run(
     last: Micros,
     boarding: impl Fn(Micros) -> Boarding,
 ) -> (Vec<(Micros, Do)>, Course, u32) {
+    run_driven(laid, waits, last, boarding, |_| true)
+}
+
+/// [`run`], of one that is driven when `driven` says so.
+fn run_driven(
+    laid: &Laid,
+    waits: Micros,
+    last: Micros,
+    boarding: impl Fn(Micros) -> Boarding,
+    driven: impl Fn(Micros) -> bool,
+) -> (Vec<(Micros, Do)>, Course, u32) {
     let mut course = laid.course.clone();
     let mut table = course.load().unwrap();
     let mut line = Line::new(laid.calls.clone());
@@ -296,12 +308,13 @@ fn run(
             asked.set(asked.get() + 1);
             boarding(now)
         };
+        line.drives(driven(now));
         let Some(d) = line.due(&table, now, TICK, waits, ask) else {
             continue;
         };
         did.push((now, d));
         let to = match d {
-            Do::Waits(_) => 0,
+            Do::Waits(_) | Do::Stands => 0,
             Do::Goes => FULL_RATE,
             _ => continue,
         };
@@ -363,6 +376,81 @@ fn with_nobody_it_keeps_its_times_and_is_asked_next_to_nothing() {
         i64::from(asked) <= most,
         "asked {asked} times in two laps, at most {most}"
     );
+}
+
+/// #10926: one whose entry says from where it is driven goes only while somebody sits there. With nobody there it stands at
+/// its stop and does nothing more; somebody there, it goes on after the rest of its stop; left between two stops it comes
+/// to the next, and stands there. Whoever gets on or off it keeps none of that waiting.
+#[test]
+fn i10926_with_nobody_at_its_wheel_it_stands_at_its_next_stop() {
+    let laid = road().lay().unwrap();
+    let t = laid.course.load().unwrap();
+    let stops = t.next(0, None, 2);
+    let (comes, stands) = (stops[0].arrives, stops[0].leaves - stops[0].arrives);
+    let way = stops[1].arrives - stops[0].leaves;
+    let there = comes + 500 * S;
+    let gone = there + stands + way / 2;
+    let end = gone + way + 500 * S;
+    for boarding in [Boarding::None, Boarding::Crossing(who(1))] {
+        // Somebody gets on as it stands without a driver; nobody does once it is driven.
+        let boards = |now: Micros| {
+            if now < there {
+                boarding
+            } else {
+                Boarding::None
+            }
+        };
+        let (did, course, _) = run_driven(&laid, 60 * S, end, boards, |now| {
+            (there..gone).contains(&now)
+        });
+        let what: Vec<Do> = did.iter().map(|d| d.1).collect();
+        let all = [
+            Do::Arrives(0),
+            Do::Stands,
+            Do::Goes,
+            Do::Leaves(1),
+            Do::Arrives(1),
+            Do::Stands,
+        ];
+        assert_eq!(what, all, "{did:?}");
+        assert!((comes..=comes + 2 * TICK).contains(&did[1].0), "at once");
+        assert!((there..=there + TICK).contains(&did[2].0), "at once");
+        // It goes on where it stood, as far as its stop had come: nothing of its way is left out.
+        let late = did[3].0 - there;
+        assert!(
+            (stands - 3 * TICK..=stands + TICK).contains(&late),
+            "{late}"
+        );
+        let on = did[4].0 - did[3].0;
+        assert!((way - 2 * TICK..=way + 2 * TICK).contains(&on), "{on}");
+        let table = course.load().unwrap();
+        let stop = table.stopped(end).unwrap().expect("at its stop");
+        assert_eq!(stop.station, stops[1].station);
+        assert_eq!(table.clock.expect("it stands").to, 0);
+    }
+}
+
+/// Its driver goes in the last moments of a stop, and somebody drives it again just as somebody else gets on: it waits for
+/// them, however little of its stop is left.
+#[test]
+fn driven_again_it_waits_for_whoever_gets_on_just_then() {
+    let laid = road().lay().unwrap();
+    let leaves = laid.course.load().unwrap().next(0, None, 1)[0].leaves;
+    for before in [TICK, 2 * TICK, 40 * TICK] {
+        let gone = (leaves - before).div_euclid(TICK) * TICK;
+        let back = gone + 500 * S;
+        let done = back + 2 * S;
+        let boards = |now: Micros| match (back - TICK..done).contains(&now) {
+            true => Boarding::Crossing(who(1)),
+            false => Boarding::None,
+        };
+        let away = |now: Micros| !(gone..back).contains(&now);
+        let (did, ..) = run_driven(&laid, 60 * S, back + 60 * S, boards, away);
+        let after: Vec<_> = did.iter().filter(|(at, _)| *at >= back).collect();
+        assert_eq!(after[0], &(back, Do::Waits(who(1))), "{before}: {did:?}");
+        assert_eq!(after[1], &(done, Do::Goes), "{before}: {did:?}");
+        assert!(matches!(after[2].1, Do::Leaves(1)), "{before}: {did:?}");
+    }
 }
 
 #[test]
@@ -758,6 +846,19 @@ fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     assert_eq!(read(&whole.replace("20000", "1000")), None);
     let aloft = r#"{"ride":{"stops":["x","x"],"returns":false,"speed_mm_s":6000,"ground":"air"}}"#;
     assert_eq!(read(aloft), None);
+    // #10926: the place it is driven from, by its number among its slots; one no body takes, or none of its own, is no line.
+    let slots = r#""slots":{"hold":{"admits":"thing"},"wheel":{"admits":"body"}},"ride""#;
+    let driven = |by: &str| {
+        let says = format!(r#""driver":"{by}","waits_ms""#);
+        read(
+            &whole
+                .replacen(r#""ride""#, slots, 1)
+                .replace(r#""waits_ms""#, &says),
+        )
+    };
+    assert_eq!(s.driver, None, "by itself");
+    assert_eq!(driven("wheel").unwrap().driver, Some(2));
+    assert_eq!((driven("hold"), driven("none")), (None, None));
 }
 
 #[test]

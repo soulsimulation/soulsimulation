@@ -13,7 +13,11 @@
   "forms": {},
   "motion": { "how": "one_hand" },
   "loose": { "ever": true },
-  "looks": { "model": "look:saucer" },
+  "looks": { "model": "look:saucer", "shape": {
+    "shapes": [
+      {"kind": "lathe", "at": [0, 0, 0], "profile": [[0, 0], [40, 0], [73, 10], [75, 15], [68, 13], [42, 8], [34, 9], [31, 15], [0, 15]], "segments": 32, "tint": "glaze", "material": "ceramic"}
+    ],
+    "round": 4, "palette": {"glaze": "#e9e4d8"}, "tags": ["tableware"] } },
   "text": {
     "card": "A saucer: a cup stands on it, and nothing else does.",
     "small_plate": "small plate",
