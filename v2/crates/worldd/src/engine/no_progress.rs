@@ -1,5 +1,5 @@
-//! #9142: a joined build or take-apart that gets no further. For as long as no part of it moves and nobody comes nearer to
-//! where the build has them stand, it makes no progress, whatever the reason is. After [`LED_SAID`] of that, each member
+//! #9142: a joined take-apart that gets no further. For as long as no part of it moves and nobody comes nearer to where
+//! the build has them stand, it makes no progress, whatever the reason is. After [`LED_SAID`] of that, each member
 //! with nothing to do stands back out of the working space: whoever idles there may be what stops it, also where nothing
 //! says so. One who comes back into it by itself is asked again after as long. The count begins again with the next
 //! progress.
@@ -91,7 +91,7 @@ impl NoProgress {
 }
 
 impl Engine {
-    /// The members of build `activity` in `free` stand back where it has made no progress for [`LED_SAID`]: clear
+    /// The members of take-apart `activity` in `free` stand back where it has made no progress for [`LED_SAID`]: clear
     /// of the build, of its loose parts, of where its crew `crew` has its part and is to lay it, and of the ways and
     /// places of those who are to stand somewhere for it. One who is up on the build stays there: when it comes down is
     /// for the build's own turns to say, for nobody goes past another on the way. Whether anybody was sent.

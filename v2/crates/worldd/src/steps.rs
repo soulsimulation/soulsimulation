@@ -2938,7 +2938,9 @@ impl Engine {
                     };
                     let free = self.idle(b, &members, taken, |_| false);
                     self.clear_pass(&tree, b, (activity, plan, a), &free, now);
-                    self.stalled_stand_back(&tree, b, (activity, plan, Some(a)), &free, now);
+                    if self.member_takes_apart(&kind) {
+                        self.stalled_stand_back(&tree, b, (activity, plan, Some(a)), &free, now);
+                    }
                 }
                 // A crew whose load cannot rest where it stands is led back to where it lay (one walk a pass).
                 if let Some((place, join)) =
@@ -2989,8 +2991,10 @@ impl Engine {
             if let (Some(asm), Some(part)) = (self.asm.as_mut(), has) {
                 asm.lifted(plan, part);
             }
-            // #9142: whatever stops it, those with nothing to do make room.
-            if self.stalled_stand_back(&tree, b, (activity, plan, child), &free, now) {
+            // #9142: whatever stops a take-apart, those with nothing to do make room.
+            if self.member_takes_apart(&kind)
+                && self.stalled_stand_back(&tree, b, (activity, plan, child), &free, now)
+            {
                 free.retain(|m| !self.step_clears.contains_key(&m.body));
             }
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
