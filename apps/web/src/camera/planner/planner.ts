@@ -419,7 +419,9 @@ export class FollowPlanner {
     // (C16: nor through another storey's floor, which the map does not hold.)
     // C16: a settled Soul's close view keeps only the limiter's spacing; a small room's view taken as the Soul went in is
     // cut to at once, like going in (from the room before, door leaves the map does not hold hid a Soul in a kitchen for 16 s)
-    const e = this.rig.eye, small = I.atOnce;
+    // (Broadcast: nor does it wait when the subject is new: a cut is made then in any case, and the ordinary shot cut to
+    // in its place stood at the door, looking past two Souls at the air between them)
+    const e = this.rig.eye, small = I.atOnce || this.direct && (s.jumped || this.fresh);
     const wait = !small && !(I.spacedOnly ? this.rig.cuts.urgent(t) : this.rig.cuts.available(t)) && this.space.sight(e[0], e[1], e[2], s.centre[0], s.centre[1] + 1.5, s.centre[2]) !== 1 && !I.plans.floorBetween(e, s.centre[0], s.centre[1] + 1.5, s.centre[2]) && (!want || want === this.room || this.real(s, e));
     if (want && want !== this.room && wait) { if (!this.room) return null; }
     else if (want && want !== this.room) {

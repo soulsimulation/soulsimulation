@@ -229,6 +229,47 @@ test('a thing set down before the lens: a Soul at rest is seen again within abou
   assert.deepEqual(slow, []);
 });
 
+test('a new subject in a small room is filmed from inside it, also with the cut limit used up: never from the door, past both Souls', () => {
+  // (two Souls at rest; Broadcast cuts from one to the other and to both, every seven seconds: more cuts than the limiter has)
+  const shell = (w: number, d: number): Box[] => [[-0.2, 0, -0.2, w + 0.2, 2.6, 0], [-0.2, 0, d, w + 0.2, 2.6, d + 0.2], [w, 0, -0.2, w + 0.2, 2.6, d + 0.2], [-0.2, 0, -0.2, 0, 2.6, 1], [-0.2, 0, 2, 0, 2.6, d + 0.2], [-0.2, 2.1, 1, 0, 2.6, 2]];
+  let n = 11;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, outside: string[] = [];
+  for (let k = 0; k < 20; k++) {
+    const w = 4 + rnd() * 3, d = 4 + rnd() * 3, place = (): Vec3 => [1 + rnd() * (w - 2), 0, 1 + rnd() * (d - 2)], a = place();
+    let b = place();
+    while (Math.hypot(a[0] - b[0], a[2] - b[2]) < 1.2) b = place();
+    const map = room(w, d), see = drawn(shell(w, d)), planner = new FollowPlanner(map, see, new Interior(map)), dt = 1 / 30;
+    const soul = (id: string, p: Vec3) => ({ id, p, future: Array.from({ length: 10 }, (_, i) => [(i + 1) / 10, ...p]).flat(), facing: rnd() * 6 }), A = soul('a', a), B = soul('b', b);
+    let view: View = { eye: [-9, 2, 1.5], look: [1, 1, 1.5], fov: 45, aspect: 1.78 }, out = 0, hidden = 0;
+    for (const [i, members] of [[A], [B], [A, B], [B], [A, B], [A], [A, B], [B]].entries()) for (let f = 0; f < 210; f++) {
+      const pose = planner.update((i * 210 + f) * dt, dt, { kind: members.length > 1 ? 'group' : 'soul', direct: true, ...(i && !f ? { fresh: true } : {}), members }, view), e = pose.eye;
+      view = { ...view, eye: e, look: pose.look };
+      if (!(e[0] > 0 && e[0] < w && e[2] > 0 && e[2] < d)) out++;
+      if (members.some((m) => clear(see, e, m.p) < 0.6)) hidden++;
+    }
+    if (out || hidden) outside.push(`room ${k}: outside ${(out / 30).toFixed(1)} s, a Soul hidden ${(hidden / 30).toFixed(1)} s`);
+  }
+  assert.deepEqual(outside, []);
+});
+
+test('a room view that looks down more than 15 degrees is rare where a flatter place shows the Soul', () => {
+  let n = 3, rooms = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, steep: string[] = [];
+  for (let k = 0; k < 200; k++) {
+    const w = 3 + rnd() * 2.5, d = 3 + rnd() * 2.5, at: Vec3 = [0.8 + rnd() * (w - 1.6), 0, 0.8 + rnd() * (d - 1.6)], boxes: Box[] = [];
+    for (let i = Math.floor(rnd() * 6); i > 0; i--) { const x = 0.4 + rnd() * (w - 0.8), z = 0.4 + rnd() * (d - 0.8), r = 0.2 + rnd() * 0.25; if (Math.hypot(x - at[0], z - at[2]) > r + 0.6) boxes.push([x - r, 0, z - r, x + r, 1.8, z + r]); }
+    const see = drawn(boxes), pose = film(room(w, d), see, () => [at], 6, { facing: rnd() * 6 }).at(-1)!;
+    // (a flatter place with room to spare: clear of the walls and the furniture, the whole body in sight)
+    let flat = 0;
+    for (let x = 0.5; x <= w - 0.5; x += 0.2) for (let z = 0.5; z <= d - 0.5; z += 0.2) if (Math.hypot(x - at[0], z - at[2]) > 2.1 && !boxes.some((o) => x > o[0] - 0.4 && x < o[3] + 0.4 && z > o[2] - 0.4 && z < o[5] + 0.4) && clear(see, [x, 1.55, z], at) === 1) flat++;
+    if (flat < 8) continue;
+    rooms++;
+    if (down(pose) > 16) steep.push(`room ${k} (${w.toFixed(1)} by ${d.toFixed(1)} m): ${down(pose).toFixed(0)} degrees, ${flat} flatter places`);
+  }
+  assert.ok(rooms > 60, `${rooms} rooms with a flatter place`);
+  assert.ok(steep.length <= rooms * 0.1, `${steep.length} of ${rooms} rooms: ${steep.join('; ')}`);
+});
+
 test('a thing moving to and fro before the camera: no more cuts than main makes, and no place taken again soon', () => {
   // (the last number: the cuts main made in this very scene, counted on 26 December 2026)
   for (const [walks, period, main] of [[false, 10, 2], [false, 6, 2], [true, 10, 7], [true, 15, 7]] as [boolean, number, number][]) {
