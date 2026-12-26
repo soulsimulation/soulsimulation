@@ -13,7 +13,8 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::Audience;
 
-use super::{BOOK, CHAIR, PAIR, World, family, header, n, part, rules, world};
+use super::{BOOK, CHAIR, PAIR, World, crew, family, header, n, part, rules, world};
+use crate::activity::Activities;
 use crate::activity::offer::GIVEN;
 use crate::slots::hands::{hands, transfer};
 
@@ -458,4 +459,90 @@ fn i8867_a_give_refused_where_it_is_written_keeps_its_offer() {
     w.acts.gives_written();
     let again = w.take(1, offer, 4_000).expect_err("over");
     println!("#8867 an accept after the give was written: {again:?}");
+}
+
+/// Who turns, and between whom, as [`Activities::turns`] says it once.
+fn turning(w: &mut World) -> Vec<(Vec<Id>, Vec<Id>)> {
+    let turns = w.acts.turns().into_iter();
+    turns
+        .map(|t| {
+            assert_eq!(t.middle, None, "they face each other");
+            (t.bodies, t.members)
+        })
+        .collect()
+}
+
+/// #11243: the two of a give turn to each other, once, and only when the give is written: not as it is offered, not for a
+/// yes that is refused, and not for one refused where it is written.
+#[test]
+fn i11243_a_give_that_is_written_turns_the_two_to_each_other() {
+    let mut w = world(2, 61);
+    let both = w.bodies.clone();
+    w.hold(1, 0);
+    w.hold(1, 1);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    w.acts.gives_written();
+    assert!(turning(&mut w).is_empty(), "offered: nobody turns");
+    let r = w.take(1, offer, 2_000).expect_err("hands full");
+    assert_eq!(r.name, "give.no-free-hand");
+    w.acts.gives_written();
+    assert!(turning(&mut w).is_empty(), "refused: nobody turns");
+
+    let mut w = world(2, 61);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    let ask = w.ask(1, 2_000);
+    let intent = ask.intent;
+    let body = w.bodies[1];
+    let (tree, mint, c, due) = (&mut w.tree, &mut w.mint, &mut w.c, &mut w.due);
+    w.acts
+        .accept(tree, mint, c, due, ask, body, offer)
+        .expect("accepted");
+    w.acts.give_unwritten(&mut w.due, intent).expect("undone");
+    w.acts.gives_written();
+    assert!(turning(&mut w).is_empty(), "not written: nobody turns");
+
+    let mut w = world(2, 61);
+    let book = w.hold(0, 0);
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    w.take(1, offer, 2_000).expect("accepted");
+    assert!(turning(&mut w).is_empty(), "nor before it is written");
+    w.acts.gives_written();
+    assert_eq!(turning(&mut w), [(both.clone(), both)]);
+    assert!(turning(&mut w).is_empty(), "once");
+}
+
+/// #11243: one who is at something keeps its facing, and the other turns to it all the same: a taker whose one hand a
+/// skill has, and a giver who carries with a crew, whose roles say it is not turned.
+#[test]
+fn i11243_one_who_is_at_something_is_not_turned() {
+    let mut w = world(2, 62);
+    let both = w.bodies.clone();
+    let book = w.hold(0, 0);
+    let waves = replica::bodies::SkillShape {
+        name: n("test:waves"),
+        claims: vec![replica::bodies::Want::One(
+            replica::bodies::Class::Manipulator,
+        )],
+        blocks: Vec::new(),
+        cancelled_by: Vec::new(),
+    };
+    w.c.claim(both[1], &waves).expect("its hand is free");
+    let offer = w.give(0, 1, book, 1_000).expect("offered");
+    w.take(1, offer, 2_000).expect("accepted");
+    w.acts.gives_written();
+    assert_eq!(turning(&mut w), [(vec![both[0]], both)]);
+
+    let mut w = world(3, 63);
+    let next = w.tree.to_state().next;
+    w.acts = Activities::new(header(w.root), rules(&w.souls), next, vec![crew(6)]);
+    w.pair(0, 1, 1_000);
+    assert!(turning(&mut w).is_empty(), "a crew is not turned");
+    let two = w.bodies[1..].to_vec();
+    let book = w.hold(1, 0);
+    let offer = w.give(1, 2, book, 2_000).expect("offered");
+    w.take(2, offer, 3_000).expect("accepted");
+    w.acts.gives_written();
+    assert_eq!(turning(&mut w), [(vec![two[1]], two)]);
 }

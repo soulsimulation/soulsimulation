@@ -2215,6 +2215,8 @@ mod sloped_ground;
 mod spoken_as_one_rises;
 #[path = "acts/timer_world_form.rs"]
 mod timer_world_form;
+#[path = "acts/turns_to_the_giver.rs"]
+mod turns_to_the_giver;
 #[path = "acts/way_to_ones_place.rs"]
 mod way_to_ones_place;
 
