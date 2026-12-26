@@ -3922,7 +3922,7 @@ fn has_words(v: &Value) -> bool {
 const FRESH_WAIT: Duration = Duration::from_millis(100);
 
 /// Takes back the body the log has for `soul` (its `souls:body-of` link, after a restart): whether it has one.
-fn takes_back(life: &mut Life, tree: &Tree, soul: Id) -> bool {
+fn takes_back(life: &mut Life, tree: &replica::tree::Tree, soul: Id) -> bool {
     let found = tree
         .links_at(soul)
         .iter()

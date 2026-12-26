@@ -16,12 +16,12 @@ use std::collections::BTreeSet;
 
 #[path = "line_hauled.rs"]
 mod hauled;
+#[path = "many_away.rs"]
+mod many_away;
 #[path = "line_undo.rs"]
 mod undone;
 #[path = "line_driven.rs"]
 mod wheel;
-#[path = "many_away.rs"]
-mod many_away;
 
 /// The way's edges, least and most x and z, mm: a rectangle with round corners on the ground south of everything of the
 /// test world.
