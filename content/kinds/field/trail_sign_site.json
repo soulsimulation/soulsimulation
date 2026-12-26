@@ -51,7 +51,7 @@
     "table": [
       { "part": "fill", "field": "timber", "do": "show", "range": [0, 1], "to": [0, 1] }
     ],
-    "shape": {"round":4,"shapes":[{"kind":"box","at":[-2700,280,0],"size":[60,560,60],"tint":"marker"},{"kind":"box","at":[-2700,550,0],"size":[380,150,50],"tint":"marker"},{"kind":"box","at":[-360,100,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[-120,125,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[120,150,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[360,175,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[0,3,2000],"size":[1200,6,400],"tint":"ground"}],"palette":{"marker":"#9b7951","wood":"#806045","ground":"#9c9078"},"tags":["camping","trail","sign","object"]}
+    "shape": {"round":4,"shapes":[{"kind":"box","at":[-2700,280,0],"size":[60,560,60],"tint":"marker"},{"kind":"box","at":[-2700,550,0],"size":[380,150,50],"tint":"marker"},{"kind":"box","at":[-360,60,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[-120,60,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[120,60,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[360,60,0],"size":[180,120,1000],"tint":"wood","role":"fill"},{"kind":"box","at":[0,3,2000],"size":[1200,6,400],"tint":"ground"}],"palette":{"marker":"#9b7951","wood":"#806045","ground":"#9c9078"},"tags":["camping","trail","sign","object"]}
   },
   "text": {
     "card": "A trail worksite with timber for one sign: assemble it, then write on it.",

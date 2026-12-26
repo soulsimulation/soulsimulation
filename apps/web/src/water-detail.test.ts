@@ -31,7 +31,7 @@ void test('new-engine water material: ripples perturb the lit normal after its o
  const g=new THREE.PlaneGeometry(20,20);g.rotateX(-Math.PI/2);const mesh=waterMesh(g,waterMaterial({color:'#123456'}),'entity-water');
  const root=new THREE.Group();root.add(mesh);root.updateMatrixWorld(true);
  const [r]=findWaterRegions(root);assert.ok(r);assert.ok(Math.abs(r.level)<1e-9);
- assert.equal(patchWaterSurface(mesh.material as THREE.Material),'standard');const s=compile(mesh.material as THREE.Material,'physical');
+ assert.equal(patchWaterSurface(mesh.material as THREE.Material),null,'it has them since it was made');const s=compile(mesh.material as THREE.Material,'physical');
  const own=s.fragmentShader.indexOf('vec3 wn = normalize'),mine=s.fragmentShader.indexOf('vec3 edenSw=waterSwim(vWaterSurfW)');
  assert.ok(own>0&&mine>own,'swimmer slope follows the material\'s own wave normal');
  assert.ok(s.fragmentShader.indexOf('waterGlitter(vWaterSurfW')<s.fragmentShader.indexOf('#include <tonemapping_fragment>'));
@@ -130,6 +130,13 @@ void test('swimmers: only recorded contact makes ripples; fixed slots; same disp
  o.dispose();
 });
 
+void test('#11131 the sky lies on water on a phone too: only glitter and fine ripples hang on the phone\'s switch',()=>{
+ const m=new THREE.MeshStandardMaterial();assert.equal(patchWaterSurface(m),'standard');const f=compile(m,'standard').fragmentShader;
+ const sky=f.split('\n').filter(l=>l.includes('uEdenWaterSky.xyz'));assert.equal(sky.length,1);
+ const at=f.indexOf(sky[0]),before=f.slice(f.lastIndexOf('uWaterDay*uWaterDay;',at),at+sky[0].length);
+ assert.ok(!before.includes('uWaterShimmer'),before);
+});
+
 void test('ripple cost cap: boats afloat ripple too; phone keeps 3 sources and no shimmer; offscreen sources are culled',()=>{
  const o=shore();const scene=new THREE.Scene();scene.add(o.group);scene.updateMatrixWorld(true);
  const camera=new THREE.PerspectiveCamera();camera.position.set(-40,4,0);camera.lookAt(-52,-2,0);
@@ -146,7 +153,7 @@ void test('ripple cost cap: boats afloat ripple too; phone keeps 3 sources and n
  // a crowd fills the desktop slots before any boat
  const crowd=Array.from({length:20},(_,i)=>({id:'c'+i,root:null,p:[-60+i*.5,-2.5,0] as const,activity:'swim'}));
  w.update(scene,camera,crowd,12,1,2);assert.equal(w.stats.swimmers,SWIMMERS);assert.equal(w.stats.boats,0);assert.equal(WATER_DETAIL.uSwimN.value,SWIMMERS);
- // phone tier: at most PHONE_SOURCES sources, Souls and boats together, and no shimmer/sheen/glitter
+ // phone tier: at most PHONE_SOURCES sources, Souls and boats together, and no shimmer/glitter
  const p=new WorldWaterDetail(()=>false,()=>true);p.boats=afloat;p.update(scene,camera,crowd,13,1,0);
  assert.equal(PHONE_SOURCES,3);assert.equal(WATER_DETAIL.uSwimN.value,3);assert.equal(p.stats.swimmers+p.stats.boats,3);
  assert.ok(WATER_DETAIL.uSwimMeta.value.slice(3).every(v=>v.z===0));assert.equal(WATER_DETAIL.uWaterShimmer.value,0);
@@ -177,4 +184,19 @@ void test('selection ring height: on the water surface over a swimmer whose root
  assert.equal(markHeight(regions,5,-1.5,5),-1.5); // on the bank above the water
  assert.equal(markHeight(regions,12,-3.2,5),-3.2);// outside the water
  assert.equal(markHeight([],5,-3.2,5),-3.2);      // ?water=0 scans no regions: unchanged
+});
+
+void test('#11010: water has its ripples from the moment it is made, by the scan\'s own rule, and is drawn in one pass',()=>{
+ const flat=(w:number)=>new THREE.PlaneGeometry(w,w).rotateX(-Math.PI/2),rippled=(m:THREE.Material)=>/w11-surface/.test(m.customProgramCacheKey());
+ const made=(g:THREE.BufferGeometry,name:string,color:string,of?:string)=>waterMesh(g,waterMaterial({color}),name,of).material as THREE.MeshStandardMaterial;
+ const lake=made(flat(20),'entity-water','#010101'),key=lake.customProgramCacheKey(),version=lake.version;
+ assert.ok(rippled(lake),'before anything is drawn');assert.equal(lake.forceSinglePass,true);assert.equal(lake.side,THREE.DoubleSide,'still seen from below');
+ const scene=new THREE.Scene();scene.add(waterMesh(flat(20),lake,'entity-water'));scene.updateMatrixWorld(true);new WorldWaterDetail().scan(scene,1e6);
+ assert.deepEqual([lake.customProgramCacheKey(),lake.version],[key,version],'the scan changes nothing: no second program');
+ // what the scan leaves without ripples is without them here too
+ assert.equal(rippled(made(flat(1.2),'entity-water','#010102')),false,'a small basin');
+ assert.equal(rippled(made(flat(20).rotateZ(0.2),'river-water','#010103')),false,'a river that falls');
+ assert.equal(rippled(made(flat(20),'far land: sea','#010104')),false,'a sea that is not named as water');
+ assert.equal(rippled(made(flat(20),'river-water','#010105','river Old Fountain')),false,'part of something that is left out');
+ assert.ok(rippled(made(flat(20),'river-water','#010106','river Long')));
 });

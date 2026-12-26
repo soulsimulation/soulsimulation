@@ -28,8 +28,9 @@ export const speechLook=(c:ConversationChoice,camera:{cameraMode?:string;flyingT
 
 /** While God Mode's Build bar is open the lines stand above it. `up`: how far the bar reaches from the picture's bottom edge, px; `wide`
  *  and `high`: the picture. True where two full lines would then begin in the middle of a phone's picture, or in the upper third of a
- *  wide one (a phone on its side): there the words go over the heads until the bar is closed or lower. */
-export const noRoomOver=(up:number,wide:number,high:number)=>up>0&&high-up-(wide<=1000?130:90)<high*(wide<=700?.5:1/3);
+ *  wide one (a phone on its side): there the words go over the heads until the bar is closed or lower. So they do on a phone that `follows` a Soul: its feet and its name
+ *  plate stand just above the lowest bar, right where the lines would (#11107). */
+export const noRoomOver=(up:number,wide:number,high:number,follows=false)=>up>0&&(follows&&wide<=700||high-up-(wide<=1000?130:90)<high*(wide<=700?.5:1/3));
 
 /* ---- one line ---- */
 /** The world's voice: letters a second, and the shortest line (v2/crates/replica/src/speech.rs RATE, SHORTEST). */

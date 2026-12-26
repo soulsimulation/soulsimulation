@@ -775,7 +775,7 @@ pub struct Stand {
     kept: Arc<[Parked]>,
     failed: Vec<Xz>,
     /// Whether it has room at the point but for what is kept there.
-    taken: bool,
+    pub(super) taken: bool,
 }
 
 impl Stand {
@@ -838,7 +838,7 @@ impl Stand {
 
     /// Whether, standing at `at` whichever way it faces, it leaves all that stands or comes to stand there its room: also
     /// where it comes to stand only so near that place as a way ends.
-    fn leaves(&self, at: Xz) -> bool {
+    pub(super) fn leaves(&self, at: Xz) -> bool {
         let free = |yaw| {
             let mut kept = self.kept.iter();
             kept.all(|k| k.leaves(&self.make, Pose { at, yaw }, SQUARE / 2))
