@@ -102,6 +102,18 @@ test('terminate stops the worker and drops what was held', async () => {
   assert.deepEqual(got, []);
 });
 
+test('a world page without its settings starts nothing, and a development build says so once', () => {
+  const w = globalThis as { window?: unknown; Worker?: unknown; __BUILD__?: unknown };
+  const saved = { window: w.window, Worker: w.Worker }, warn = console.warn, warned: string[] = [];
+  w.window = globalThis; w.Worker = FakeWorker; console.warn = (m: unknown) => { warned.push(String(m)); };
+  const never = () => { throw Error('no reader without settings'); };
+  try {
+    w.__BUILD__ = 'r123'; assert.equal(startEarlyReader(never), null); assert.deepEqual(warned, [], 'a release says nothing');
+    w.__BUILD__ = 'dev'; assert.equal(startEarlyReader(never), null); assert.equal(startEarlyReader(never), null);
+    assert.equal(warned.length, 1); assert.match(warned[0], /__simConfig/);
+  } finally { console.warn = warn; Object.assign(w, saved); delete w.__BUILD__; }
+});
+
 test('only a page whose config names a v2 stream starts one; the bridge takes it once, for that stream and replica', async () => {
   const w = globalThis as { window?: unknown; Worker?: unknown; __simConfig?: unknown; fetch?: unknown };
   const saved = { window: w.window, Worker: w.Worker, fetch: w.fetch };
@@ -123,6 +135,7 @@ test('only a page whose config names a v2 stream starts one; the bridge takes it
     assert.equal(takeEarlyScene(), null, 'taken once');
     assert.equal(claimEarlyReader('/s/w/x-0/views/a/b/', 'https://example.invalid/w/eden/v2/replica/1/replica.js'), reader);
     assert.equal(claimEarlyReader('/s/w/x-0/views/a/b/', 'https://example.invalid/w/eden/v2/replica/1/replica.js'), null, 'claimed once');
+    assert.equal(startEarlyReader(() => { throw Error('a second reader'); }), null, 'the page\'s other entry, after the bridge took it: no second one');
     reader!.terminate();
   } finally { await settle(); Object.assign(w, saved); delete w.__simConfig; }
 });

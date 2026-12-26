@@ -1,4 +1,5 @@
-// Time to Live: a v2 world's stream reader starts with the page's first loading phase (early-entry.ts), not once React,
+// Time to Live: a v2 world's stream reader starts with the page's first script (early-start.ts in main.tsx, or
+// early-entry.ts where the page loads in two phases: whichever runs first), not once React,
 // LiveWorld, the world's /v1/scene and the bridge's chunk are in. Eden on a 4x phone asked for its stream's pointer 8 s
 // in and was Live at 15 s; nothing it drew waited on the CPU, only on the stream's baseline and parts. The worker now
 // fetches and plays them while the rest of the page loads, and what it posts meanwhile is kept: useV2Souls takes the
@@ -10,6 +11,7 @@ import { streamReadUrl } from './stream-cdn.ts';
 import { apiPath } from '../world-path.ts';
 import { arrivalMark } from '../arrival-marks.ts';
 
+declare const __BUILD__: string;   // vite.config.ts: 'dev' in any build that is not a release
 type PageConfig = { v2Stream?: unknown; v2Replica?: unknown; v2StreamOrigin?: unknown; v2Views?: unknown };
 const pageConfig = (): PageConfig | undefined => typeof window === 'undefined' ? undefined : (window as unknown as { __simConfig?: PageConfig }).__simConfig;
 
@@ -133,16 +135,30 @@ const errorEvent = (message: string): ErrorEvent => typeof ErrorEvent === 'funct
 
 let early: EarlyReader | null = null, scene: Promise<unknown> | null = null, unclaimed: ReturnType<typeof setTimeout> | undefined;
 
-/** Starts this page's stream reader and its /v1/scene request, when its inline config names a v2 stream (once). */
+/** The page's settings a reader was started from: one reader each, also after the bridge has taken it. */
+let startedFrom: PageConfig | null = null, said = false;
+
+/** Starts this page's stream reader and its /v1/scene request, when its inline config names a v2 stream (once).
+ *  #11010: both of the page's entries call it, because the app takes (deletes) the settings at its first config read
+ *  (inline-config.ts): on a page whose main entry runs first, the early entry finds none and started nothing. */
 export function startEarlyReader(make: (replica: string) => WorkerLike = makeReader): EarlyReader | null {
   if (early || typeof window === 'undefined' || typeof Worker === 'undefined') return early;
-  const stream = v2Stream(); if (!stream) return null;
-  const config = pageConfig();
+  const config = pageConfig(), stream = v2Stream();
+  if (!config) { if (!startedFrom) noSettings(); return null; }
+  if (!stream || config === startedFrom) return null;
   if (config?.v2Views !== false && typeof fetch === 'function') scene = fetch(apiPath('/v1/scene')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   const replica = replicaUrl(config?.v2Replica);
   const reader = early = new EarlyReader(make(replica), new URL(streamReadUrl(stream, config, location.search), location.href).href, replica);
+  startedFrom = config; arrivalMark('stream-asked');
   unclaimed = setTimeout(() => { if (early === reader) { early = null; reader.terminate(); } }, UNCLAIMED_MS);
   return reader;
+}
+
+/** A world's page without its settings starts no early reader. That is right where the server writes none into the page;
+ *  anywhere else the world arrives a second or more later and nothing else shows it, so a development build says it. */
+function noSettings() {
+  if (said || typeof __BUILD__ !== 'string' || __BUILD__ !== 'dev' || !/\/w\/[^/]+/.test(location.pathname)) return;
+  said = true; console.warn('The world\'s reader did not start with the page: window.__simConfig is not there (never written into the page, or already taken).');
 }
 
 /** The early reader when it reads exactly `stream` with `replica`, at most once per page; any other is stopped. */

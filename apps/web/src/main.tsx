@@ -1,4 +1,5 @@
 import {report} from './client-errors.ts';   // lane ERR: first, so errors from here on are reported
+import './early-start.ts';   // #11010: the world's reader, before the page's settings are taken
 import {readWorldBootstrap,whyNoWorld} from './world-discovery.ts';
 import {worldConfig} from './world-config.ts';
 import { apiPath, worldPath, worldKey } from './world-path.ts';
