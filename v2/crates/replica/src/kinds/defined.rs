@@ -46,7 +46,8 @@
 //! - `kind.effects`: a form's effect the world would refuse every time it ran ([`effects_checked`]): a `create` of a
 //!   kind the world neither pins nor defines, or into a slot that does not admit it, or of a kind with solids into a
 //!   slot (a made thing is not judged for what it would bury, so only one made into a hand has solids), or forms that
-//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring.
+//!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring; or, by the world's edit checker, that sets a
+//!   made thing a field its kind has not or a value the field does not take ([`super::state::made`], #11041).
 //!
 //! The record's `forms` are checked by the same entry checker content entries pass (the form runner's, which runs in
 //! the world's edit checker); the client's checker checks the rest.
@@ -1655,6 +1656,9 @@ fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Wh
     Ok(())
 }
 
+/// The most full names said for a kind that a `create` names without its hash, or with another's.
+const FITS_SAID: usize = 3;
+
 /// A new record's forms' effects: one with a word the world does not know is refused `kind.invalid`
 /// ([`effect_words_checked`]), one that the world would refuse each time it ran `kind.effects` (#3697 review): a
 /// `create` of a kind `kinds` (the world's, by full name) does not hold, or into a slot of this kind that
@@ -1681,9 +1685,21 @@ pub fn effects_checked(
                 Some("create") => {
                     let made = e.get("kind").and_then(Json::str).unwrap_or("");
                     let Some(k) = kinds.get(made) else {
-                        return no(format!(
-                            "{form}: creates {made}, a kind this world neither pins nor defines (its full name)"
-                        ));
+                        // The kinds of that name here, each by the full name to write (#11041).
+                        let fits: Vec<&str> = (kinds.keys().map(String::as_str))
+                            .filter(|k| plain(k) == plain(made))
+                            .take(FITS_SAID)
+                            .collect();
+                        return no(if fits.is_empty() {
+                            format!(
+                                "{form}: creates {made}, a kind this world neither pins nor defines (its full name)"
+                            )
+                        } else {
+                            format!(
+                                "{form}: creates {made}: write the full name, {}",
+                                fits.join(" or ")
+                            )
+                        });
                     };
                     let into = e.get("into").and_then(Json::str).unwrap_or("");
                     if matches!(into, "actor_hand" | "here") {

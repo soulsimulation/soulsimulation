@@ -17452,6 +17452,10 @@ fn edit_checker(
                                     Ok(checked)
                                 })
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
+                                .and_then(|c| {
+                                    crate::made_things::checked(&c.edit, &entries, copy.tree())
+                                        .map(|()| c)
+                                })
                                 .map(|c| (basis, update, physical, brought, c))
                         }
                         Ok(None) => Err(Refused {

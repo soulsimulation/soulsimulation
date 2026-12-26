@@ -7,6 +7,7 @@
 //!   as a name in its kind's namespace (`eden:waiting`) and read by the name after it, so a name of any namespace, or
 //!   of none, is taken as it is.
 //! - **Not judged:** text, a list, a schedule, an amount that changes with time, a number no field of the entry has.
+//! - **A thing an act makes** ([`made`], #11041) is given only judged fields: the rest is refused where it is written.
 
 use crate::encode::{Name, Value};
 use crate::rules::json::Value as Json;
@@ -169,6 +170,52 @@ pub fn wrong(entry: &Json, n: u64, v: &Value) -> Option<Wrong> {
     })
 }
 
+/// A written value in words.
+fn written(v: &Json) -> String {
+    match v {
+        Json::Bool(b) => b.to_string(),
+        Json::Int(n) => n.to_string(),
+        Json::Str(s) if bare(s).is_empty() => "an empty name".to_owned(),
+        Json::Str(s) => bare(s).chars().take(NAME_SAID).collect(),
+        _ => "that".to_owned(),
+    }
+}
+
+/// Why no thing of the kind whose entry is `entry` is made with its field `name` at `to`, as the `set` of a `create`
+/// writes it (#11041), in words that say what to write; none when one is. A new thing is given the fields judged here
+/// and no other. What an argument of the act gives is only known when it is done.
+pub fn made(entry: &Json, name: &str, to: &Json) -> Option<String> {
+    let kind = entry.get("kind")?.str()?;
+    let fields = entry.get("state").and_then(Json::obj).unwrap_or(&[]);
+    let Some(takes) = (fields.iter().find(|(n, _)| n == name)).and_then(|(_, d)| Takes::of(d))
+    else {
+        let given: Vec<&str> = (fields.iter())
+            .filter(|(_, d)| Takes::of(d).is_some())
+            .map(|(n, _)| n.as_str())
+            .collect();
+        return Some(if given.is_empty() {
+            format!("a new {kind} is given no field, {name} among them")
+        } else {
+            format!("a new {kind} is given {}, not {name}", given.join(", "))
+        });
+    };
+    let v = match (&takes, to) {
+        (_, Json::Obj(_)) => return None,
+        (Takes::Flag, Json::Bool(b)) => Some(Value::Uint(u64::from(*b))),
+        (Takes::Whole(..), Json::Int(n)) => number(*n),
+        (Takes::One(_), Json::Str(s)) => Name::new(&format!("souls:{}", bare(s))).map(Value::Text),
+        _ => None,
+    };
+    if v.is_some_and(|v| takes.takes(&v)) {
+        return None;
+    }
+    Some(format!(
+        "{kind}'s {name} is {}, not {}",
+        takes.words(),
+        written(to)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,5 +332,62 @@ mod tests {
         ] {
             assert_eq!(said(n, &v), None, "field {n} with {v:?}");
         }
+    }
+
+    #[test]
+    fn i11041_a_new_thing_is_given_the_fields_its_kind_has_at_values_they_take() {
+        let entry = crate::rules::json::parse(ENTRY).unwrap();
+        let says =
+            |name: &str, to: &str| made(&entry, name, &crate::rules::json::parse(to).unwrap());
+        for (name, to) in [
+            ("lit", "true"),
+            ("fuel", "0"),
+            ("fuel", "6"),
+            ("heat", "-40"),
+            ("stage", r#""cooking""#),
+            ("stage", r#""eden:cooking""#),
+            ("left", "0"),
+            // Given by an argument of the act: known when it is done.
+            ("stage", r#"{"arg": "stage"}"#),
+        ] {
+            assert_eq!(says(name, to), None, "{name} at {to}");
+        }
+        let given = "a new eden:stove is given lit, fuel, heat, stage, left, odd, any, not";
+        for (name, to, words) in [
+            ("lid", "true", format!("{given} lid")),
+            ("note", r#""hot""#, format!("{given} note")),
+            ("water", "3", format!("{given} water")),
+            ("lid", r#"{"arg": "lid"}"#, format!("{given} lid")),
+            (
+                "lit",
+                "1",
+                "eden:stove's lit is true or false, not 1".to_owned(),
+            ),
+            (
+                "fuel",
+                "7",
+                "eden:stove's fuel is a whole number, 0 to 6, not 7".to_owned(),
+            ),
+            (
+                "fuel",
+                "true",
+                "eden:stove's fuel is a whole number, 0 to 6, not true".to_owned(),
+            ),
+            (
+                "left",
+                "-1",
+                "eden:stove's left is a whole number, 0 or more, not -1".to_owned(),
+            ),
+            (
+                "stage",
+                r#""burnt""#,
+                "eden:stove's stage is one of waiting, cooking, not burnt".to_owned(),
+            ),
+        ] {
+            assert_eq!(says(name, to), Some(words), "{name} at {to}");
+        }
+        let bare = crate::rules::json::parse(r#"{"kind": "eden:stone"}"#).unwrap();
+        let none = "a new eden:stone is given no field, lit among them";
+        assert_eq!(made(&bare, "lit", &Json::Bool(true)).as_deref(), Some(none));
     }
 }
