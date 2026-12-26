@@ -146,7 +146,7 @@ import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, typ
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
 import { cardLook, cardRevealed, fadeCard, sightCounts, sightsDue, TAG_SHOWN_MIN, ViewCut } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
-import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,mayShowLine,speakingClock,speakingNow} from './dialogue-speaking.ts';
+import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,placeHeads,mayShowLine,speakingClock,speakingNow} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
@@ -1529,6 +1529,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
           const rendered=!!floaters.object(soul.entityId)||!!people?.bodyObject(soul.entityId)||!!standIns.getObjectByName(soul.entityId);
           return [{soulId:soul.id,point:label.head.toArray() as [number,number,number],rendered}];
         }):[];
+        placeHeads(points,camera); // #10938
         let speechAnchors:ReturnType<typeof projectSpeechAnchors>|undefined;
         if(context.current.publishSpeechAnchors&&(!points.length||(initialGate&&(['waiting','downloading','preparing','first-frame'].includes(initialGate.snapshot().stage)||(!arrivalCardDone&&performance.now()<20_000)))))speechAnchors=[];  // F12: none under the arrival card, its ready frame included (that pass held /w/eden's card ~0.15 s at 4x after initial-ready) (the visibility pass cost /w/eden ~0.3 s at 4x before its card). P1: nobody to place: skip the visibility pass over every mesh (~1 ms a frame on Eden 2026)
         else if(context.current.publishSpeechAnchors)try{
