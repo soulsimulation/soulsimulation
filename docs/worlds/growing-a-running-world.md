@@ -73,6 +73,10 @@ What it holds to:
   somebody changed, shaped, built or put there stays, with the land that leads to it, and is named; the backdrop then
   stays too. Once those things are gone, a second `back` takes the rest. It needs a world and a client that can take rows
   out of a field (`rows-out`, `v2/docs/intents.md`), and the record. Without either only the things go, and it says so.
+- **An old area drawn wider than the ground was** (a scrub, a named place) lay past the old edge before the town came. It
+  holds no new land unless somebody has moved or reshaped it since, and `undo` takes all of the land. After a restart one
+  strip stays: the world lets no ground be taken out from under an area, so `back` leaves the square out to that area's
+  corners and names it (`edge_stays`); the backdrop, colours, kinds and looks go back all the same.
 - **Whose a thing is** the record says: the town's own are those that the answers to its edits named. A copy that somebody
   makes of one (`clone`) is theirs, though it says that it came from the same place. Without the record, the first made of
   two counts as the town's. Each edit that takes something away says which look at the world it was made from, and the
