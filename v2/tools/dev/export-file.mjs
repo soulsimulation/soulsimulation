@@ -61,8 +61,9 @@ function checked(file) {
   return all;
 }
 
-/** The record of a kind a creator made, as its node holds it; null for a kind of the library that a release gave that
- *  world: its node holds the name alone, for its record is the library's. */
+/** The record of a kind a creator made, as its node holds it; null where the node holds the name alone, which the engine
+ *  writes itself: a kind of the library that a release gave a running world, and what Souls do together by an entry
+ *  (`<kind>_activity`). A copy has the one from its own library and makes the other anew. */
 function made(node) {
   let e, text = '';
   const hex = node.fields?.[RECORD]?.hex;

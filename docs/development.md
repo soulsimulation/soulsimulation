@@ -275,7 +275,7 @@ v2/tools/dev/run.sh --copy mine.souls.json
 
 Its things stand where the file has them, each by this checkout's entry for its kind. The kinds and activities its
 creator made come with it, under the names they have there and with the models uploaded for them: a Soul uses them, and
-`<folder>/god` can change them and make more. A file is refused above 400 MB. One an older client wrote has no models; its
+`<folder>/god` can change them and make more. A file an older client wrote has no models; its
 kinds are then drawn as plain shapes, and the line `from` names them. A picture in a frame is an address and stays one.
 Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
 
@@ -296,7 +296,7 @@ for (the file is from a newer release, say) nobody can tell. What is in such a t
 the kind. Look at that line before you show the copy, or anything from it, to somebody else.
 
 A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
-or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
+or the field, never a value, an id or a path. A copy takes a file of 400 MB and 200,000 things at most.
 `v2/tools/dev/export-file.mjs` holds the whole rule.
 
 - **What a build costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
