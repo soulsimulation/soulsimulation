@@ -15,6 +15,8 @@ import { dayIndexKey } from '../../../apps/web/src/v2-engine/history-keys.ts';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { carryGrips, crewMembers, nativeId } from '../../../apps/web/src/v2-engine/source/carry-fields.ts';
 
+/** The least share of planned scenes that must have happened, in per cent; and the scene name of the walks before zero. */
+export const GOOD_SHARE = 90, OPENING = 'before it begins';
 const num = (v) => (typeof v === 'bigint' ? Number(v) : v), utf8 = new TextDecoder();
 const text = (v) => (v instanceof Uint8Array ? utf8.decode(v) : v ?? null);
 const id = (v) => { try { return nativeId(v); } catch { return null; } };
@@ -44,7 +46,7 @@ export function factsOfEntry(e, links) {
     else if (name === 'form-move') { const m = f.get(3); put('moves', { body: id(f.get(2)) }); if (isMap(m) && !m.get(10) && /rise$|step_out|alight/.test(text(m.get(2)) ?? '')) put('rose', { body: id(f.get(2)) }); }
     else if (name === 'move-started') put('walk', { body: id(f.get(1)) });
     else if (name === 'move-ended') put('walked', { body: id(f.get(1)), how: text(f.get(2)) });
-    else if (name === 'said') put('said', { body: node, seconds: num(f.get(4)) / 1e6, to: id(f.get(5)) });
+    else if (name === 'said') put('said', { body: node, seconds: num(f.get(4)) / 1e6, to: id(f.get(5)), heard: list(f.get(3)).map(id) });
     else if (name === 'carry-grips') { const g = carryGrips(f); if (g) put('grips', { activity: g.crew, load: g.load, phase: g.phase, holds: g.holds.map((h) => h.body) }); }
     else if (name === 'placed') put('placed', { thing: node });
   }
@@ -89,7 +91,8 @@ export function whereabouts(places) {
 const apart = (a, b) => (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : Infinity);
 /** Acts after which a Soul stays where the act put it until it gets up. */
 const STAYS = new Set(['sit', 'ride', 'board', 'play', 'lie', 'sleep', 'sail', 'drive', 'play_white', 'play_black']);
-const TALK_GAP = 25e6, EARSHOT = 5; // the world's own: ordinary talk carries 5 m (v2/crates/sim/src/speech)
+/** How long after a line the next one still belongs to the talk, µs: people at a table let half a minute go by. */
+const TALK_GAP = 45e6;
 
 /** The facts as happenings, in µs: `{kind, what, who, most, at [x, z], from, to, ended, …}`, in the order they began. */
 export function happenings(facts, { fromUs, toUs, where = () => null }) {
@@ -103,7 +106,7 @@ export function happenings(facts, { fromUs, toUs, where = () => null }) {
     if (f.t === 'act') {
       const a = acts.get(f.body); acts.delete(f.body);
       if (!f.act) continue;
-      const h = add({ kind: 'act', what: f.act, who: [f.body], most: 1, thing: f.thing, from: a?.from ?? f.at, begun: a?.begun ?? null, to: f.at, ended: f.how });
+      const h = add({ kind: 'act', what: f.act, who: [f.body], most: 1, thing: f.thing, from: a?.from ?? f.at, begun: a?.begun ?? null, to: f.at, ended: f.how, ...(f.how === 'done' || f.how === 'left' ? {} : { failed: true }) });
       if (STAYS.has(f.act) && f.how === 'done') { rise(f.body, f.at); stays.set(f.body, add({ kind: 'stay', what: f.act, who: [f.body], most: 1, thing: f.thing, from: f.at, to: toUs, ended: 'still there at the end' })); h.led = true; }
     }
     if (f.t === 'rose') rise(f.body, f.at);
@@ -117,10 +120,14 @@ export function happenings(facts, { fromUs, toUs, where = () => null }) {
     if (['ended', 'expired', 'offer-lapsed', 'removed'].includes(f.t) && groups.has(f.activity)) { const g = groups.get(f.activity); if (f.t !== 'offer-lapsed' || g.started === null) { g.over ??= f.at; g.how ??= f.how ?? (f.t === 'removed' ? 'everyone left' : f.t); } }
     if (f.t === 'grips') { const g = group(f.activity, f.at); g.load ??= f.load; g.what ??= 'carry'; if (g.lifted === null && f.holds.length) g.lifted = f.at; if (f.holds.length) g.held = f.at; }
     if (f.t === 'said') {
-      const here = where(f.body, f.at), end = f.at + f.seconds * 1e6;
-      let t = talks.findLast((x) => f.at - x.to < TALK_GAP && (x.speakers.has(f.body) || x.speakers.has(f.to) || x.named.has(f.body) || apart(x.here, here) < EARSHOT));
-      if (!t) talks.push(t = { from: f.at, to: end, speakers: new Set(), named: new Set(), lines: [] });
-      t.speakers.add(f.body); t.here = here ?? t.here; t.to = Math.max(t.to, end); if (f.to) t.named.add(f.to); t.lines.push({ who: f.body, to: f.to, at: f.at, seconds: f.seconds });
+      const end = f.at + f.seconds * 1e6;
+      // two lines are one talk when the world says that one speaker heard the other: field 3 of `souls:said`, worked out by
+      // the world as the line is said (v2/crates/sim/src/speech) and left out when nobody heard. Whom a line was meant for
+      // is not that they heard it
+      const heard = f.heard ?? [];
+      let t = talks.findLast((x) => f.at - x.to < TALK_GAP && (x.speakers.has(f.body) || x.heard.has(f.body) || heard.some((b) => x.speakers.has(b))));
+      if (!t) talks.push(t = { from: f.at, to: end, speakers: new Set(), heard: new Set(), lines: [] });
+      t.speakers.add(f.body); heard.forEach((b) => t.heard.add(b)); t.to = Math.max(t.to, end); t.lines.push({ who: f.body, to: f.to, heard, at: f.at, seconds: f.seconds });
     }
   }
   for (const [body, a] of acts) add({ kind: 'act', what: 'unfinished', who: [body], most: 1, thing: a.thing, from: a.from, begun: a.begun ?? null, to: toUs, ended: 'still going at the end' });
@@ -132,7 +139,7 @@ export function happenings(facts, { fromUs, toUs, where = () => null }) {
     const who = [...new Set(g.members.map((m) => m.body))], begun = g.started ?? (g.lifted ?? null);
     add({ kind: begun === null ? 'invitation' : g.what === 'carry' ? 'carry' : 'activity', what: g.what, who, most, from: begun ?? g.offered, to, offered: g.offered, by: g.by, asked: [...g.asked], members: g.members, ended: g.how ?? 'still going at the end', ...(g.load ? { load: g.load, held: g.held ?? null, moved: g.lifted !== null && g.held ? apart(spot(who, g.lifted), spot(who, g.held)) : 0 } : {}) });
   }
-  for (const t of talks) add({ kind: 'talk', what: t.speakers.size > 1 ? 'talk' : 'said', who: [...t.speakers], most: t.speakers.size, from: t.from, to: t.to, lines: t.lines, ended: 'fell silent' });
+  for (const t of talks) add({ kind: 'talk', what: t.speakers.size > 1 ? 'talk' : 'said', who: [...t.speakers], most: t.speakers.size, from: t.from, to: Math.min(t.to, toUs), lines: t.lines, ended: toUs - t.to < TALK_GAP ? 'the recording ended' : 'fell silent' });
   for (const h of out) {
     // an act is where it was done, its walk there behind it; a group is where those stand who are in it at its start
     const at = h.kind === 'walk' ? h.from : h.kind === 'act' ? h.to : Math.min(h.to, h.from + 1e6);
@@ -149,29 +156,39 @@ export function longestGap(list, fromUs, toUs) {
   return { ...best, seconds: (best.to - best.from) / 1e6 };
 }
 
-/** Most of `list` going on at one moment inside [from, to]. */
-function atOnce(rows, from, to) {
+/** How many of `rows` go on together for `us` in all inside [from, to]: the greatest such number. */
+function lasting(rows, from, to, us) {
   const steps = rows.flatMap((r) => { const a = Math.max(r.from, from), b = Math.min(r.to, to); return b > a ? [[a, 1], [b, -1]] : []; }).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let now = 0, most = 0; for (const [, d] of steps) most = Math.max(most, now += d);
-  return most;
+  const held = []; let now = 0, since = from;   // held[n]: how long at least n went on
+  for (const [at, d] of steps) { for (let n = 1; n <= now; n++) held[n] = (held[n] ?? 0) + at - since; now += d; since = at; }
+  return held.reduce((best, t, n) => (t >= us ? n : best), 0);
 }
 
-/** Of a planned scene (timetable.mjs `plan`), whether the happenings hold it: `{happened, how, seen}`. `bodyOf` is a
- *  name's body; `t0` the timetable's zero in µs. */
+/** How long a planned scene must really go on to have happened, seconds: a part of its own time, so that two who are
+ *  seated together for a moment are no table. What ends by itself (a high five) has to be done, however long it takes. */
+export const longEnough = (scene) => { const s = scene.to - scene.from; return Math.round({ sit: s * 0.5, together: scene.short ? 0 : s * 0.35, talk: Math.min(20, s * 0.2), ride: Math.min(60, s * 0.3), carry: 5, solo: Math.min(10, s * 0.1) }[scene.play] ?? 0); };
+
+/** Of a planned scene (timetable.mjs `plan`), whether the happenings hold it: `{happened, how, seen, wanted_s}`. `bodyOf`
+ *  is a name's body; `t0` the timetable's zero in µs. */
 export function judge(scene, all, bodyOf, t0) {
-  const from = t0 + (scene.from - 3) * 1e6, to = t0 + (scene.to + 25) * 1e6, who = new Set(scene.who.map(bodyOf));
+  const from = t0 + (scene.from - 3) * 1e6, to = t0 + (scene.to + 25) * 1e6, who = new Set(scene.who.map(bodyOf)), wanted = longEnough(scene), us = Math.max(1, wanted * 1e6);
   const mine = all.filter((h) => h.to > from && h.from < to && h.who.some((b) => who.has(b))), least = scene.least;
-  const yes = (n, how) => ({ happened: n >= least, how: `${how}: ${n} of ${scene.who.length} (${least} wanted)`, seen: n });
+  const yes = (n, how) => ({ happened: n >= least, how: `${how}${wanted ? ` for ${wanted} s` : ''}: ${n} of ${scene.who.length} (${least} wanted)`, seen: n, wanted_s: wanted });
+  const talks = (s) => Math.max(0, ...mine.filter((h) => h.kind === 'talk' && h.to - h.from >= s * 1e6).map((h) => h.who.filter((b) => who.has(b)).length));
   if (scene.play === 'sit') {
-    const seated = yes(atOnce(mine.filter((h) => h.kind === 'stay'), from, to), 'seated at one time'), speakers = new Set((scene.lines ?? []).map(([n]) => n)).size;
-    const spoke = Math.max(0, ...mine.filter((h) => h.kind === 'talk').map((h) => h.who.filter((b) => who.has(b)).length));
-    return speakers < 2 ? seated : { ...seated, happened: seated.happened && spoke > 1, how: `${seated.how}; ${spoke} of ${speakers} in one talk` };
+    const seated = yes(lasting(mine.filter((h) => h.kind === 'stay'), from, to, us), 'seated together'), speakers = new Set((scene.lines ?? []).map(([n]) => n)).size;
+    if (speakers < 2) return seated;
+    const spoke = talks(10);
+    return { ...seated, happened: seated.happened && spoke > 1, how: `${seated.how}; ${spoke} of ${speakers} in one talk` };
   }
-  if (scene.play === 'ride') return yes(new Set(mine.filter((h) => h.kind === 'stay').flatMap((h) => h.who)).size, 'aboard');
-  if (scene.play === 'talk') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'talk').map((h) => h.who.filter((b) => who.has(b)).length)), 'spoke in one talk');
-  if (scene.play === 'together') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'activity' && h.what === scene.activity).map((h) => atOnce(h.members.filter((m) => who.has(m.body)).map((m) => ({ from: m.joined, to: m.left ?? h.to })), from, to))), `in ${scene.activity} at one time`);
-  if (scene.play === 'carry') { const c = mine.filter((h) => h.kind === 'carry' && h.moved >= 2); return yes(Math.max(0, ...c.map((h) => h.most)), 'carried it 2 m or more'); }
-  if (scene.play === 'solo') { const verbs = new Set(scene.acts.map((a) => /^[a-z_]+/.exec(a)?.[0])); return yes(mine.some((h) => (h.kind === 'act' || h.kind === 'stay') && (verbs.has(h.what) || h.what === 'unfinished') && (h.ended === 'done' || (h.kind === 'stay' ? h.to - h.from : h.begun ? h.to - h.begun : 0) > 15e6)) ? 1 : 0, 'did it'); }
+  if (scene.play === 'ride') return yes(new Set(mine.filter((h) => h.kind === 'stay' && h.to - h.from >= us).flatMap((h) => h.who)).size, 'aboard');
+  if (scene.play === 'talk') return yes(talks(wanted), 'spoke in one talk');
+  if (scene.play === 'together') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'activity' && h.what === scene.activity).map((h) => lasting(h.members.filter((m) => who.has(m.body)).map((m) => ({ from: Math.max(m.joined, h.from), to: m.left ?? h.to })), from, to, us))), `in ${scene.activity} together`);
+  if (scene.play === 'carry') return yes(Math.max(0, ...mine.filter((h) => h.kind === 'carry' && h.moved >= 2 && (h.held ?? h.to) - h.from >= us).map((h) => h.most)), 'carried it 2 m or more');
+  if (scene.play === 'solo') {
+    const verbs = new Set(scene.acts.map((a) => /^[a-z_]+/.exec(a)?.[0])), did = mine.filter((h) => (h.kind === 'stay' || (h.kind === 'act' && h.begun && !h.failed)) && (verbs.has(h.what) || h.what === 'unfinished'));
+    return yes(did.reduce((s, h) => s + h.to - (h.begun ?? h.from), 0) >= us ? 1 : 0, 'did it');
+  }
   if (scene.play === 'move') return yes([...who].filter((b) => mine.filter((h) => h.kind === 'walk' && h.who[0] === b).reduce((s, h) => s + Math.min(1e4, apart(...h.ends)), 0) > 15).length, 'went 15 m or more');
   return { happened: false, how: 'no such play', seen: 0 };
 }
@@ -185,11 +202,11 @@ export async function readHappened({ history, fromUs, toUs, cast, names = new Ma
   const all = happenings(facts, { fromUs, toUs, where }), name = new Map(cast.map((c) => [c.body, c.name])), s = (us) => r1((us - fromUs) / 1e6);
   const thing = new Map(nodes.map((n) => [n.id, names.get(n.origin) ?? n.placeName ?? wordOf(n.kind)]));
   const who = (b) => name.get(b) ?? b;
-  const rows = all.map((h, i) => ({ id: i + 1, kind: h.kind, what: h.what, who: h.who.map(who), how_many: h.most, where: h.at ? h.at.map(r1) : null, from: s(h.from), ...(h.kind === 'act' ? { begun: h.begun === null ? null : s(h.begun) } : {}), to: s(h.to), ended: h.ended,
+  const rows = all.map((h, i) => ({ id: i + 1, kind: h.kind, what: h.what, who: h.who.map(who), how_many: h.most, where: h.at ? h.at.map(r1) : null, from: s(h.from), ...(h.kind === 'act' ? { begun: h.begun === null ? null : s(h.begun) } : {}), to: s(h.to), ended: h.ended, ...(h.failed ? { failed: true } : {}),
     ...(h.thing ? { thing: thing.get(h.thing) ?? h.thing, thing_id: h.thing } : {}), ...(h.load ? { load: thing.get(h.load) ?? h.load, moved_m: r1(h.moved) } : {}),
     ...(h.ends ? { went: h.ends.map((p) => p && p.map(r1)) } : {}), ...(h.by ? { asked_by: who(h.by), asked: h.asked.map(who), offered: s(h.offered) } : {}),
     ...(h.members ? { members: h.members.map((m) => ({ who: who(m.body), joined: s(m.joined), left: m.left === null ? null : s(m.left) })) } : {}),
-    ...(h.lines ? { lines: h.lines.map((l) => ({ who: who(l.who), ...(l.to ? { to: who(l.to) } : {}), at: s(l.at), seconds: r1(l.seconds) })) } : {}) }));
+    ...(h.lines ? { lines: h.lines.map((l) => ({ who: who(l.who), ...(l.to ? { to: who(l.to) } : {}), heard: l.heard.map(who), at: s(l.at), seconds: r1(l.seconds) })) } : {}) }));
   return { rows, all, where };
 }
 
@@ -201,13 +218,18 @@ export async function report(dir, { timetable = null, log = () => {} } = {}) {
   writeFileSync(join(dir, 'happened.json'), JSON.stringify({ format: 'busy-happened/1', read_from: 'the world\'s own public history', from_us: cast.from_us, to_us: cast.to_us, happened: rows, refused_note: 'steps the world or the client refused, with their words; none of them happened', refused: played.refused }, null, 1) + '\n');
   if (!timetable) return { rows };
   const bodyOf = (n) => cast.souls.find((c) => c.name === n)?.body, judged = timetable.scenes.map((x) => ({ scene: x.id, play: x.play, from: x.from, to: x.to, ...judge(x, all, bodyOf, cast.from_us) }));
-  const doing = all.filter((h) => !['walk', 'stay', 'invitation'].includes(h.kind) && !(h.kind === 'act' && h.begun === null && h.ended !== 'done')).map((h) => (h.begun ? { ...h, from: h.begun } : h)), at = (g) => ({ seconds: r1(g.seconds), from: r1((g.from - cast.from_us) / 1e6) });
-  const numbers = { planned: judged.length, happened: judged.filter((j) => j.happened).length, share: r1((100 * judged.filter((j) => j.happened).length) / Math.max(1, judged.length)), refused: played.refused.length, longest_quiet: at(longestGap(doing, cast.from_us, cast.to_us)), longest_still: at(longestGap([...doing, ...all.filter((h) => h.kind === 'walk')], cast.from_us, cast.to_us)), kinds: all.reduce((o, h) => ({ ...o, [`${h.kind} ${h.what}`]: (o[`${h.kind} ${h.what}`] ?? 0) + 1 }), {}), scenes: judged };
+  const doing = all.filter((h) => !h.failed && !['walk', 'stay', 'invitation'].includes(h.kind) && !(h.kind === 'act' && h.begun === null && h.ended !== 'done')).map((h) => (h.begun ? { ...h, from: h.begun } : h)), at = (g) => ({ seconds: r1(g.seconds), from: r1((g.from - cast.from_us) / 1e6) });
+  const numbers = { planned: judged.length, happened: judged.filter((j) => j.happened).length, share: r1((100 * judged.filter((j) => j.happened).length) / Math.max(1, judged.length)), refused: played.refused.length, late: played.late ?? [], never_came: cast.souls.filter((c) => !c.body).map((c) => c.name), opening_refused: played.refused.filter((r) => r.scene === OPENING).length, longest_quiet: at(longestGap(doing, cast.from_us, cast.to_us)), longest_still: at(longestGap([...doing, ...all.filter((h) => h.kind === 'walk')], cast.from_us, cast.to_us)), kinds: all.reduce((o, h) => ({ ...o, [`${h.kind} ${h.what}`]: (o[`${h.kind} ${h.what}`] ?? 0) + 1 }), {}), scenes: judged };
+  Object.assign(numbers, { good_from: GOOD_SHARE, poor: poorness(numbers) });
   writeFileSync(join(dir, 'numbers.json'), JSON.stringify(numbers, null, 1) + '\n');
   log(`${numbers.happened} of ${numbers.planned} planned scenes happened (${numbers.share} %), ${numbers.refused} refusals, longest quiet ${numbers.longest_quiet.seconds} s`);
   for (const line of corrections(judged, played.refused, played.unheard)) log(line);
+  for (const why of numbers.poor) log(`POOR: ${why}`);
   return { rows, numbers };
 }
+
+/** Why a recording is not one to judge by, in words: too few planned scenes happened, or somebody never came. */
+export const poorness = (n) => [...(n.share < GOOD_SHARE ? [`${n.happened} of ${n.planned} planned scenes happened, ${n.share} %; ${GOOD_SHARE} % is the least`] : []), ...n.never_came.map((who) => `${who} never came into the world`)];
 
 /** What a correction round reads: each planned scene that did not happen, and every refusal by scene with the words it
  *  was given, the same one once with how often. */

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT } from '../../lib/paths.mjs';
 import { check, cut, plan, seconds } from './timetable.mjs';
-import { corrections, factsOfEntry, happenings, judge, longestGap, whereabouts, wordOf } from './happened.mjs';
+import { corrections, poorness, factsOfEntry, happenings, judge, longestGap, whereabouts, wordOf } from './happened.mjs';
 import { play, refusal } from './play.mjs';
 
 const read = (f) => JSON.parse(readFileSync(join(import.meta.dirname, 'timetables', f), 'utf8'));
@@ -12,20 +12,26 @@ const FILES = ['a.json', 'b.json', 'unseen/c.json', 'trial.json', 'tryout.json']
 
 test('the timetables can be played, and A, B and C are what the plan asks for', () => {
   for (const f of FILES) assert.deepEqual(check(read(f)), [], f);
-  const casts = new Set();
+  const casts = new Set(), quiets = [], clock = (p) => p.scenes.map((s) => s.from), clocks = [];
   for (const f of FILES.slice(0, 3)) {
     const p = plan(read(f));
     assert.equal(p.cast.length, 16); assert.equal(p.length, 1800);
     assert.equal(p.cast.filter((c) => c.yours).length, 4, `${f}: four are the viewer's own`);
     assert.equal(p.cast.filter((c) => c.joins).length, 1, `${f}: one arrives unannounced`);
     assert.ok(p.scenes.some((s) => s.activity === 'dance-together' && s.who.length === 7), `${f}: a dance grows to seven`);
-    assert.ok(p.scenes.every((s) => s.to <= 900 || s.from >= 1080), `${f}: nobody does anything from 15 to 18`);
-    const mine = new Set(p.cast.filter((c) => c.yours).map((c) => c.name)), last = p.scenes.filter((s) => s.play === 'sit' && s.from >= 1500);
-    assert.equal(last.length, 2); assert.equal(last[0].who.length, last[1].who.length, `${f}: two equal scenes at the end`);
+    const quiet = longestGap(p.scenes.filter((s) => s.play !== 'ride').map((s) => ({ from: s.from * 1e6, to: s.to * 1e6 })), 0, 1800e6);
+    assert.ok(quiet.seconds >= 150, `${f}: nobody does anything for a while (${quiet.seconds} s)`);
+    quiets.push(Math.round(quiet.from / 1e6));
+    const mine = new Set(p.cast.filter((c) => c.yours).map((c) => c.name)), last = p.scenes.filter((s) => s.play === 'sit' && s.who.length === 3 && p.scenes.some((o) => o !== s && o.play === 'sit' && o.from === s.from && o.to === s.to && o.who.length === 3));
+    assert.equal(last.length, 2, `${f}: two equal scenes at once`); assert.equal(last[0].who.length, last[1].who.length, `${f}: two equal scenes at once`);
     assert.notEqual(last[0].who.some((n) => mine.has(n)), last[1].who.some((n) => mine.has(n)), `${f}: one of them with the viewer's Souls`);
+    clocks.push(new Set(clock(p)));
     casts.add(p.cast.map((c) => c.name).join());
   }
   assert.equal(casts.size, 3);
+  assert.ok(Math.abs(quiets[2] - quiets[0]) > 180, 'C has its quiet at another time than A');
+  const when = (f, id) => plan(read(f)).scenes.find((s) => s.id === id).from;
+  for (const id of ['balloon', 'dance', 'quarrel', 'beam', 'high-five']) assert.ok(Math.abs(when('unseen/c.json', id) - when('a.json', id)) > 180 && Math.abs(when('unseen/c.json', id) - when('b.json', id)) > 180, `C has its ${id} at another time than A and B`);
 });
 
 test('every thing a timetable names is in its world', () => {
@@ -52,6 +58,20 @@ test('the same timetable gives the same small delays, and no two Souls set off t
   assert.deepEqual(cut(a, { souls: 4, minutes: 10 }).scenes.map((s) => s.id), ['table']);
 });
 
+/** Where the things of a template stand, by name: a thing in a room by the room's place and its own (turns left out). */
+function placesOf(template) {
+  const by = new Map(JSON.parse(readFileSync(join(REPO_ROOT, template), 'utf8')).batches.flatMap((b) => b.ops).filter((o) => o.op === 'place' && o.name).map((o) => [o.name, o]));
+  const at = (o) => { const p = o.p?.length === 3 ? [o.p[0], o.p[2]] : o.p ?? [0, 0], room = by.get(o.in?.parent); if (!room) return p; const q = at(room); return [p[0] + q[0], p[1] + q[1]]; };
+  return new Map([...by].map(([n, o]) => [n, at(o)]));
+}
+
+test('who is to talk sits where talk is heard: no seat of a scene with lines is 4 m or more from another', () => {
+  for (const f of FILES) {
+    const t = read(f), at = placesOf(t.template);
+    for (const s of t.scenes.filter((x) => x.play === 'sit' && x.lines)) for (const a of s.seats) for (const b of s.seats) { const [p, q] = [at.get(a), at.get(b)], d = Math.hypot(p[0] - q[0], p[1] - q[1]); assert.ok(d < 4, `${f} ${s.id}: ${a} and ${b} are ${d.toFixed(1)} m apart`); }
+  }
+});
+
 const us = (s) => s * 1e6, at = (id, x, z, s) => ({ id, at: us(s), p: [x, 0, z] });
 test('happenings come from the world\'s facts: a dance that grew, an invitation nobody took, a talk', () => {
   const where = whereabouts([at('a', 0, 0, 0), at('b', 1, 0, 0), at('c', 0, 1, 0), at('d', 50, 0, 0)]);
@@ -61,7 +81,8 @@ test('happenings come from the world\'s facts: a dance that grew, an invitation 
     { at: us(40), t: 'member', activity: 'x', body: 'c' }, { at: us(60), t: 'left', activity: 'x', body: 'b' },
     { at: us(70), t: 'left', activity: 'x', body: 'a' }, { at: us(70), t: 'left', activity: 'x', body: 'c' }, { at: us(70), t: 'removed', activity: 'x' },
     { at: us(20), t: 'offer', activity: 'y', kind: 'hug', by: 'd', asked: ['a'] }, { at: us(20), t: 'member', activity: 'y', body: 'd' }, { at: us(50), t: 'removed', activity: 'y' },
-    { at: us(80), t: 'said', body: 'a', seconds: 2 }, { at: us(90), t: 'said', body: 'b', seconds: 2 }, { at: us(91), t: 'said', body: 'd', seconds: 2 }, { at: us(150), t: 'said', body: 'd', seconds: 2, to: 'a' }, { at: us(155), t: 'said', body: 'a', seconds: 2 },
+    { at: us(80), t: 'said', body: 'a', seconds: 2, heard: ['b', 'c'] }, { at: us(108), t: 'said', body: 'b', seconds: 2, heard: ['a'] }, { at: us(109), t: 'said', body: 'd', seconds: 2 }, { at: us(150), t: 'said', body: 'd', seconds: 2, to: 'a' }, { at: us(195), t: 'said', body: 'c', seconds: 9 },
+    { at: us(181), t: 'act-began', body: 'b' }, { at: us(183), t: 'moves', body: 'b' }, { at: us(185), t: 'act', body: 'b', act: 'sit', how: 'goal-unreachable' },
     { at: us(160), t: 'act-began', body: 'b' }, { at: us(170), t: 'moves', body: 'b' }, { at: us(175), t: 'moves', body: 'b' }, { at: us(180), t: 'act', body: 'b', act: 'paint', how: 'done' },
     { at: us(100), t: 'act', body: 'c', act: 'sit', how: 'done', thing: 'bench' }, { at: us(130), t: 'walk', body: 'c' },
   ].sort((p, q) => p.at - q.at);
@@ -69,12 +90,17 @@ test('happenings come from the world\'s facts: a dance that grew, an invitation 
   const [dance] = of('activity');
   assert.deepEqual([dance.what, dance.most, dance.from, dance.to, dance.ended], ['dance-together', 3, us(12), us(70), 'everyone left']);
   assert.deepEqual(of('invitation').map((h) => h.what), ['hug']);
-  assert.deepEqual(of('talk').map((h) => h.who), [['a', 'b'], ['d'], ['d', 'a']], 'near enough, or said to one of them; a third far off is no part of it');
+assert.deepEqual(of('talk').map((h) => [h.who, h.ended]), [[['a', 'b'], 'fell silent'], [['d'], 'fell silent'], [['c'], 'the recording ended']], 'what the world says was heard, half a minute apart; a line said to somebody 50 m off who did not hear it is no talk');
+  assert.equal(of('talk').at(-1).to, us(200));
+  assert.deepEqual(of('act').filter((h) => h.failed).map((h) => [h.what, h.ended]), [['sit', 'goal-unreachable']], 'begun and failed: kept, and marked');
   assert.deepEqual(of('act').filter((h) => h.what === 'paint').map((h) => [h.from, h.begun, h.to]), [[us(160), us(170), us(180)]], 'the walk there is not the act');
   assert.deepEqual(of('stay').map((h) => [h.from, h.to, h.ended]), [[us(100), us(130), 'got up']]);
-  const scene = { play: 'together', activity: 'dance-together', who: ['A', 'B', 'C'], from: 5, to: 75, least: 3 }, body = (n) => n.toLowerCase();
+  const scene = { play: 'together', activity: 'dance-together', who: ['A', 'B', 'C'], from: 5, to: 60, least: 3 }, body = (n) => n.toLowerCase();
   assert.equal(judge(scene, all, body, 0).happened, true);
   assert.equal(judge({ ...scene, who: ['A', 'D'], least: 1, activity: 'hug' }, all, body, 0).happened, false, 'asked is not done');
+  const pair = (ids, from, to) => ids.map((id) => ({ kind: 'stay', what: 'sit', who: [id], from: us(from), to: us(to) })), nine = { play: 'sit', who: ['A', 'B'], from: 0, to: 540, least: 2 };
+  assert.equal(judge(nine, [...pair(['a'], 5, 501), ...pair(['b'], 500, 540)], body, 0).happened, false, 'one second together is no table');
+  assert.equal(judge(nine, [...pair(['a'], 5, 520), ...pair(['b'], 60, 540)], body, 0).happened, true);
   const seated = { play: 'sit', who: ['A', 'C'], from: 95, to: 140, least: 1 };
   assert.equal(judge(seated, all, body, 0).happened, true);
   assert.equal(judge({ ...seated, who: ['C'], lines: [['C', 'x'], ['D', 'y']] }, all, body, 0).happened, false, 'seated, but no talk');
@@ -89,6 +115,9 @@ test('an entry of a history bundle is read as the world writes it', () => {
   assert.deepEqual(factsOfEntry(M({ 2: 6, 6: id(9), 7: [M({ 1: 6, 2: id(3) })], 8: [] }), links), [{ at: 6, t: 'left', body: key(1), activity: key(9) }]);
   const ended = factsOfEntry(M({ 2: 7, 6: id(0), 7: [], 8: [M({ 1: 'souls:act-ended', 2: M({ 1: id(1), 2: new TextEncoder().encode('done'), 12: new TextEncoder().encode('eden:sit'), 13: id(4) }) })] }), links);
   assert.deepEqual(ended, [{ at: 7, t: 'act', body: key(1), how: 'done', act: 'sit', thing: key(4) }]);
+  const words = [scope, 99], said = (more) => factsOfEntry(M({ 2: 8, 6: id(1), 7: [], 8: [M({ 1: 'souls:said', 2: M({ 1: M({ 21: words }), 2: 5000, 4: 2_000_000, ...more }) })] }), links);
+  assert.deepEqual(said({ 3: [id(2)], 5: id(2) }), [{ at: 8, t: 'said', body: key(1), seconds: 2, to: key(2), heard: [key(2)] }]);
+  assert.deepEqual(said({ 5: id(2) })[0].heard, [], 'said to somebody, heard by nobody');
   assert.equal(wordOf('eden:oral_story_circle_activity@12ab'), 'oral-story-circle');
 });
 
@@ -111,14 +140,15 @@ test('the list for a correction round names what did not happen and each refusal
 });
 
 /** A clock that jumps to the next thing due, and Souls whose walks take the time they need: a timetable in a second. */
-async function simulated(p, answer = () => ({})) {
+async function simulated(p, answer = () => ({}), things = new Map()) {
   let clock = 0; const due = [];
   const pause = (ms) => new Promise((ok) => due.push({ at: clock + Math.max(0, ms) / 1000, ok }));
   const at = new Map(p.cast.map((c) => [c.name, c.home])), said = [];
   const seats = Object.fromEntries(p.cast.map((c) => [c.name, { cli: async (...w) => {
-    said.push({ who: c.name, at: clock, w }); let took = 0.4;
+    const step = { who: c.name, at: clock, w }; said.push(step); let took = 0.4;
     const m = /^walk:(-?[\d.]+),(-?[\d.]+)$/.exec(w[1] ?? '');
-    if (m) { const to = [Number(m[1]), Number(m[2])], from = at.get(c.name); took = Math.hypot(to[0] - from[0], to[1] - from[1]) / (/run|jog/.test(w[2] ?? '') ? 2.4 : 1.35) + 1; at.set(c.name, to); } else if (w.includes('--wait')) took = 12;
+    if (m) { const to = [Number(m[1]), Number(m[2])], from = at.get(c.name); took = Math.hypot(to[0] - from[0], to[1] - from[1]) / (/run|jog/.test(w[2] ?? '') ? 2.4 : 1.35) + 1; at.set(c.name, to); } else if (w.includes('--wait')) { const to = things.get(/id-([a-z0-9-]+)/.exec(w[1])?.[1]), from = at.get(c.name); took = to ? Math.hypot(to[0] - from[0], to[1] - from[1]) / 1.35 + (/^(sit|ride)/.test(w[1]) ? 4 : 24) : 6; if (to) at.set(c.name, to); }
+    step.took = took;
     await pause(took * 1000);
     if (w[0] === 'find') return { ok: true, found: [{ name: w[1], id: `id-${w[1]}`, metres: 1 }] };
     return { ok: true, ...(w[0] === 'carry' ? { crew: 'crew' } : {}), ...answer(c.name, w) };
@@ -129,11 +159,13 @@ async function simulated(p, answer = () => ({})) {
   return { ...(await done), clock, said };
 }
 
-test('every timetable plays to its end: no scene breaks, nobody is late for the next, each invitation is taken', async () => {
+test('every timetable plays to its end with the walks as long as they are: no step breaks or falls after its scene, nobody is late for the next, each invitation is taken', async () => {
   for (const f of FILES) {
-    const p = plan(read(f)), r = await simulated(p);
+    const p = plan(read(f)), r = await simulated(p, undefined, placesOf(p.template));
     assert.deepEqual(r.refused, [], f);
-    assert.ok(r.clock <= p.length + 45, `${f}: it ends at ${Math.round(r.clock)} s of ${p.length}`);
+    assert.deepEqual(r.late, [], `${f}: no scene waits for somebody who is still in another`);
+    for (const x of r.said) { const s = p.scenes.findLast((s) => s.who.includes(x.who) && s.from <= x.at); assert.ok(s && x.at <= s.to + 5, `${f}: ${x.who} does ${x.w.join(' ')} at ${Math.round(x.at)} s, ${s ? `${Math.round(x.at - s.to)} s after ${s.id} is over` : 'before any scene'}`); }
+    for (const s of p.scenes.filter((x) => x.play === 'sit')) for (const n of s.who) { const sat = r.said.find((x) => x.who === n && x.at >= s.from && /^sit:/.test(x.w[1])), up = sat && sat.at + sat.took; assert.ok(sat && up <= s.from + (s.to - s.from) / 2, `${f} ${s.id}: ${n} sits by ${Math.round(up)} s of ${s.from} to ${s.to}`); }
     for (const s of p.scenes.filter((x) => x.play === 'together')) {
       const accepts = r.said.filter((x) => x.w[1] === 'accept' && x.w[2] === s.activity && x.at >= s.from && x.at <= s.to && s.who.includes(x.who));
       assert.ok(accepts.length >= s.who.length - 1, `${f} ${s.id}: ${accepts.length} accepted`);
@@ -148,4 +180,19 @@ test('a line of a talk names whom it is for, and one that was not heard is liste
   assert.deepEqual(said.slice(-2), [['Bo', 'Yes?', '--to', 'Ada'], ['Ada', 'Nothing.', '--to', 'Bo']]);
   assert.deepEqual(r.unheard.map((u) => [u.who, u.to, u.scene]), [['Bo', 'Ada', 'chat']]);
   assert.match(corrections([], [], r.unheard)[0], /^not heard: chat: Bo to Ada/);
+});
+
+test('a command that breaks is a step that did not happen: the rest is played, and nothing is left unhandled', async () => {
+  const p = plan({ name: 'x', length: 120, template: 't', cast: ['Ada', 'Bo'].map((name) => ({ name, home: [0, 0] })), scenes: [
+    { id: 'chat', play: 'sit', from: 0, to: 50, who: ['Ada', 'Bo'], seats: ['q', 'q'], lines: [['Ada', 'Hello.'], ['Bo', 'Yes?']] }, { id: 'go', play: 'move', from: 60, to: 110, who: ['Ada', 'Bo'], path: [[5, 5]] }] });
+  const r = await simulated(p, (who, w) => { if (w[0] === 'say') throw Error('ENOSPC: no space left on device'); return {}; });
+  assert.ok(r.refused.length >= 2 && r.refused.every((x) => x.reason === 'the command broke' && /ENOSPC/.test(x.detail)));
+  assert.ok(r.said.some((x) => /^walk:/.test(x.w[1])), 'the next scene is played');
+});
+
+test('a scene that has to wait for one of its Souls is listed as late, and too few scenes or a Soul who never came make a poor recording', async () => {
+  const p = plan({ name: 'x', length: 120, template: 't', cast: [{ name: 'Ada', home: [0, 0] }], scenes: [{ id: 'far', play: 'move', from: 0, to: 30, who: ['Ada'], path: [[80, 0]] }, { id: 'next', play: 'move', from: 31, to: 110, who: ['Ada'], path: [[0, 0]] }] });
+  const r = await simulated(p); assert.deepEqual(r.late.map((l) => l.scene), ['next']); assert.ok(r.late[0].seconds > 20);
+  assert.deepEqual(poorness({ planned: 10, happened: 9, share: 90, never_came: [] }), []);
+  assert.deepEqual(poorness({ planned: 5, happened: 4, share: 80, never_came: ['Gwen'] }), ['4 of 5 planned scenes happened, 80 %; 90 % is the least', 'Gwen never came into the world']);
 });

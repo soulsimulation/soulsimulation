@@ -1,6 +1,8 @@
 // busy/play.mjs — performs a planned timetable (#10942) with ordinary client commands. Every Soul is a released client
 // and every step a command an agent could send: a walk, a sit, an invitation, its accept. A step the world refuses is
 // kept with its words and is not made to happen another way.
+/** From how many seconds on a scene that begins after its time counts as late. */
+export const LATE = 5;
 const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 /** Why an answer is not a yes: `{reason, detail, waitS}`, or null. */
@@ -12,16 +14,19 @@ export function refusal(a) {
 }
 
 /**
- * play({plan, seats, now, log}) → {asked, refused, unheard}. `seats[name].cli(...words)` is one client command; `now()` the
+ * play({plan, seats, now, log}) → {asked, refused, unheard, late}. `late`: scenes that began more than LATE s after their
+ * time, because a Soul of theirs was still in the one before. `seats[name].cli(...words)` is one client command; `now()` the
  * seconds since the timetable began. Every Soul has one lane: a scene begins for it when its time has come and the one
  * before has let it go.
  */
 export async function play({ plan, seats, now, log = () => {}, pause = sleep }) {
-  const refused = [], unheard = [], asked = {}, ids = new Map(), lanes = new Map(plan.cast.map((c) => [c.name, Promise.resolve()]));
+  const refused = [], unheard = [], late = [], asked = {}, ids = new Map(), lanes = new Map(plan.cast.map((c) => [c.name, Promise.resolve()]));
   const until = (t) => pause((t - now()) * 1000);
   const mind = (name, scene) => {
     const say = async (...words) => {
-      const at = now(), a = await seats[name].cli(...words.map(String)), no = refusal(a);
+      // a command that breaks (a full disk, a client that went) is a step that did not happen, never the end of the tool:
+      // the rest is played, and whoever began the recording can stop what it started
+      const at = now(), a = await Promise.resolve().then(() => seats[name].cli(...words.map(String))).catch((e) => ({ ok: false, reason: 'the command broke', detail: String(e?.message ?? e) })), no = refusal(a);
       asked[words[0]] = (asked[words[0]] ?? 0) + 1;
       if (no) refused.push({ at: Math.round(at * 10) / 10, who: name, scene: scene.id, asked: words.join(' ').slice(0, 160), reason: no.reason, detail: no.detail });
       return { a, no };
@@ -176,7 +181,7 @@ export async function play({ plan, seats, now, log = () => {}, pause = sleep }) 
         const act = scene.acts[i % scene.acts.length], w = await m.words(act);
         if (!w) { await pause(3000); continue; }
         await (/^(say|carry|converse|give)$/.test(w[0]) ? m.say(...w) : m.till(2, 'act', ...w, '--wait'));
-        await pause(rest * 1000);
+        await pause(Math.min(rest, scene.to - s.stay - now()) * 1000);
       }
       await until(scene.to - s.stay);
       if (scene.end) { const w = await m.words(scene.end); if (w) await m.say('act', ...w, '--wait'); }
@@ -199,11 +204,13 @@ export async function play({ plan, seats, now, log = () => {}, pause = sleep }) 
   for (const s of plan.scenes) {
     const free = s.souls.map((x) => lanes.get(x.name)), minds = Object.fromEntries(s.souls.map((x) => [x.name, mind(x.name, s)]));
     const done = Promise.all(free).then(() => until(s.from)).then(async () => {
-      log(`${s.id}: ${s.who.join(', ')}`);
+      const after = Math.round((now() - s.from) * 10) / 10;
+      if (after > LATE) late.push({ scene: s.id, seconds: after });
+      log(`${s.id}: ${s.who.join(', ')}${after > LATE ? `, ${after} s late` : ''}`);
       try { await PLAY[s.play](s, minds); } catch (e) { refused.push({ at: now(), who: s.who[0], scene: s.id, asked: s.play, reason: 'the tool stopped', detail: String(e.stack ?? e).slice(0, 400) }); }
     });
     for (const x of s.souls) lanes.set(x.name, done);
   }
   await Promise.all(lanes.values());
-  return { asked, refused, unheard };
+  return { asked, refused, unheard, late };
 }

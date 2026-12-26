@@ -20,18 +20,19 @@
   {"id": "house-dining", "play": "sit", "from": "2:30", "to": "4:20", "who": ["Bo", "Cass"], "seats": ["eden-house-3-dining-chair-1", "eden-house-3-dining-chair-3"]},
   {"id": "library-armchair", "play": "sit", "from": "0:05", "to": "2:00", "who": ["Dov"], "seats": ["library-armchair-sage"]},
   {"id": "library-chair", "play": "sit", "from": "2:10", "to": "3:20", "who": ["Dov"], "seats": ["library-reading-chair-west-1"]},
-  {"id": "office", "play": "sit", "from": "4:00", "to": "6:00", "who": ["Dov", "Edda"], "seats": ["office-f0-desk-chair-2", "office-f0-lounge-sofa"]},
+  {"id": "office", "play": "sit", "from": "4:00", "to": "5:30", "who": ["Dov", "Edda"], "seats": ["office-f0-desk-chair-2", "office-f0-lounge-sofa"]},
   {"id": "sowing", "play": "solo", "from": "0:10", "to": "3:20", "who": ["Edda"], "at": [66.1, 35], "acts": ["sow:@greenhouse-bed-1", "sow:@greenhouse-bed-4", "weed:@greenhouse-bed-1", "water:@greenhouse-bed-1"], "rest": 6},
-  {"id": "fire-three", "play": "sit", "from": "8:00", "to": "9:50", "who": ["Dov", "Finn", "Gwen"], "seats": ["social-eden-fire-bench-0", "social-eden-fire-bench-0", "social-eden-fire-bench-3"], "lines": [["Dov", "Is there room?"], ["Finn", "Sit down."], ["Gwen", "I can hear you from here."], ["Dov", "Good."]]},
+  {"id": "fire-three", "play": "sit", "from": "8:00", "to": "9:50", "who": ["Dov", "Finn", "Gwen"], "seats": ["social-eden-fire", "social-eden-fire", "social-eden-fire"], "lines": [["Dov", "Is there room?"], ["Finn", "Sit down."], ["Gwen", "I can hear you from here."], ["Dov", "Good."]]},
   {"id": "hug", "play": "together", "from": "0:15", "to": "1:20", "who": ["Finn", "Gwen"], "activity": "hug", "short": true, "at": [14, 38]},
   {"id": "group-yoga", "play": "together", "from": "1:30", "to": "3:00", "who": ["Finn", "Gwen", "Hugo"], "activity": "group-yoga", "at": [18, 44]},
   {"id": "story", "play": "together", "from": "3:10", "to": "4:30", "who": ["Gwen", "Finn", "Hugo"], "activity": "oral-story-circle", "at": [10, 30]},
   {"id": "jumping-jacks", "play": "together", "from": "4:40", "to": "6:00", "who": ["Hugo", "Finn", "Gwen"], "activity": "group-jumping-jacks", "at": [18, 44]},
-  {"id": "cafe-chairs", "play": "sit", "from": "6:20", "to": "7:45", "who": ["Dov", "Edda"], "seats": ["cafe-table-1-chair-w", "cafe-table-1-chair-e"]},
+  {"id": "walk-back", "play": "move", "from": "7:05", "to": "7:58", "who": ["Dov"], "path": [[46, 6]]},
+  {"id": "cafe-chairs", "play": "sit", "from": "5:40", "to": "7:00", "who": ["Dov", "Edda"], "seats": ["cafe-table-1-chair-w", "cafe-table-1-chair-e"]},
   {"id": "cafe-terrace", "play": "sit", "from": "7:00", "to": "9:30", "who": ["Bo", "Cass"], "seats": ["cafe-terrace-1", "cafe-terrace-1"]},
   {"id": "table-wipe", "play": "solo", "from": "4:40", "to": "5:50", "who": ["Bo"], "acts": ["wipe:@social-eden-dining-table"]},
   {"id": "chess-benches", "play": "sit", "from": "6:20", "to": "7:40", "who": ["Finn", "Gwen"], "seats": ["commons-chess-west", "commons-chess-east"]},
   {"id": "sandpit", "play": "solo", "from": "6:20", "to": "9:30", "who": ["Hugo"], "acts": ["build_sandcastle:@park-sandpit", "knock_down:@park-sandpit", "sit:@park-swings"], "rest": 6},
-  {"id": "drums", "play": "solo", "from": "8:40", "to": "9:50", "who": ["Edda"], "acts": ["play:@stage-drum-kit"], "rest": 10, "end": "rise"}
+  {"id": "drums", "play": "solo", "from": "8:05", "to": "9:50", "who": ["Edda"], "acts": ["play:@stage-drum-kit"], "rest": 10, "end": "rise"}
  ]
 }
