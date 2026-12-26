@@ -10543,6 +10543,7 @@ impl Clock {
         let orders = std::mem::take(&mut b.orders.log);
         let wind = std::mem::take(&mut b.wind_log);
         let sit_waits = std::mem::take(&mut b.sit_waits);
+        let stepped = b.stepped();
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
         for (id, walk) in &mut self.walks {
@@ -10578,6 +10579,12 @@ impl Clock {
         }
         if !wind.is_empty() {
             self.write_own(wind, "the wind-down");
+        }
+        // #11000: whoever walks sits, kneels or lies no more, before this tick's acts are decided and land.
+        let tree = self.replica.tree();
+        let stood = self.forms.forms.stood_by_step(tree, &stepped, now);
+        if !stood.is_empty() {
+            self.write_own(stood, "a posture ended by a step");
         }
         // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
         // due a tick after its wait's bound.
