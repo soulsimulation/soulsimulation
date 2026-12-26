@@ -1,10 +1,13 @@
 // Every measure of the scoreboard can be wrong: each is shown one good and one bad made-up shot list (README.md, "Definitions").
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
-import { against, different, duel, listNumbers, verdict } from './contest.mjs';
+import { against, different, duel, listNumbers, ranIn, verdict } from './contest.mjs';
+import { codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
 import { Lens } from './box.mjs';
 
@@ -295,3 +298,30 @@ test('a winner: ahead on best, behind on no question of the owner\'s, in six ind
   assert.equal(different([[shot(0, 5, 'x', 'a'), shot(5, 9, 'y', 'b')], [shot(0, 6, 'z', 'a', 'c'), shot(6, 9, 'y', 'b')]]), 1);
 });
 test('every question has a value', () => { const s = score(good, t); for (const q of QUESTIONS) assert.ok(q in s, q); assert.deepEqual(Object.keys(MANY), ['sameRates', 'opening', 'mineTie', 'mineWorse']); });
+
+const own_ = { here: '/here', rec: '/r', known: { today: '', stories: 'director=stories' } }, dirs = (names, codes = []) => directorsOf(names, codes, own_);
+test('the switch: a name nobody knows, one that is there twice, or a second today is refused', () => {
+  assert.deepEqual([...dirs(['today', 'stories'], ['rota=/x:/y.rec?director=rota'])].map(([d, x]) => [d, x.code, x.rec, x.search]), [['today', '/here', '/r', ''], ['stories', '/here', '/r', 'director=stories'], ['rota', '/x', '/y.rec', 'director=rota']]);
+  assert.throws(() => dirs(['today', 'storys']), /no director is called storys/); assert.throws(() => dirs(['today', 'today']), /twice/); assert.throws(() => dirs(['today'], ['rota=/x?a', 'rota=/y?b']), /twice/);
+  assert.throws(() => dirs(['today'], ['today=/x']), /this checkout's own/); assert.throws(() => dirs(['stories'], ['today=/x']), /this checkout's own/, 'nor where today itself is not asked for');
+  assert.throws(() => dirs(['today'], ['random, Souls=/x']), /can't be called/); assert.throws(() => dirs(['today'], ['rota']), /--code rota/);
+});
+test('the switch: a misspelt query films as today, or as its checkout without the query, and is found out', () => {
+  const today = [[1], [2], [3]], it = (lists, bare) => notSwitchedOn([['today', today], ['rota', lists]], new Map([['rota', bare]]));
+  assert.deepEqual(it([[1], [2], [3]], [[1], [2]]), ['rota'], 'as today'); assert.deepEqual(it([[7], [8], [9]], [[7], [8]]), ['rota'], 'as its own checkout does without');
+  assert.deepEqual(it([[7], [2], [3]], [[1], [2]]), [], 'one seed is another'); assert.deepEqual(it([[7], [8], [9]], []), [], 'no query to leave out');
+});
+test('the switch: lists are taken again only for the same code, query and recording', () => {
+  const o = { what: 'whole', seed: 1, fps: 20, seconds: 60 }, ran = { commit: 'c1', code: 'k', query: 'director=rota', rec: 'r' }, k = sameKey(o, ran);
+  assert.equal(sameKey({ ...o, search: 'director=rota' }, { ...ran, commit: 'c2' }), k, 'another commit with the same files'); for (const x of [{ code: 'l' }, { query: 'director=ahead' }, { rec: 's' }]) assert.notEqual(sameKey(o, { ...ran, ...x }), k);
+  assert.notEqual(sameKey({ ...o, seed: 2 }, ran), k); assert.equal(sameKey(o, undefined), null, 'who does not say what he ran with');
+});
+test('the switch: the code is the files the box loads, and the commit is known', () => {
+  const make = (a, more = {}) => { const d = mkdtempSync(join(tmpdir(), 'code-')); for (const [f, text] of Object.entries({ 'tools/camera-reel/replay/box.mjs': "const { x } = await import('../../../apps/web/src/a.ts');", 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/src/a.ts': "import { b } from './b.ts';", 'apps/web/src/b.ts': a, ...more })) { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), text); } return d; };
+  const one = make('1'); assert.equal(codeOf(one).files, 4); assert.equal(codeOf(make('1', { 'apps/web/src/other.ts': 'x' })).sum, codeOf(one).sum, 'wherever it lies, whatever else is there'); assert.notEqual(codeOf(make('2')).sum, codeOf(one).sum, 'a file two imports away');
+  const run = { code: one, rec: join(one, 'apps/web/src/a.ts'), search: 'q' }; assert.equal(commitOf(one), null); assert.throws(() => ranWith(run), /which commit/); writeFileSync(join(one, 'COMMIT'), 'abc123\n'); assert.deepEqual([ranWith(run).commit, ranWith(run).query], ['abc123', 'q']);
+});
+test('the switch: several contests are of one director only with the same code and query', () => {
+  const c = (code, query = 'q', like = []) => ({ ran: { rota: { commit: 'c', code, query } }, like }), one = (...l) => ranIn(l, 'rota').one;
+  assert.equal(one(c('k'), c('k')), true); assert.equal(one(c('k'), c('l')), false); assert.equal(one(c('k'), c('k', 'p')), false); assert.equal(one(c('k'), c('k', 'q', ['rota'])), false, 'not switched on'); assert.equal(one({}, {}), false, 'nobody says'); assert.match(ranIn([c('k')], 'rota').line, /c \?q, code k/);
+});

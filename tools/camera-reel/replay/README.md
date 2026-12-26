@@ -12,6 +12,7 @@ It writes a shot list for each seed and scores it against what truly happened.
 | `score.mjs` | the questions below, their weights, the reference path, the random directors |
 | `worths.mjs` | prints the table of worths below; a test holds this page to it |
 | `contest.mjs` | directors × seeds, a few processes at a time, and the table; `--again` scores a contest's lists anew without holding it again |
+| `code.mjs` | which code a director ran with: commit, query, and the sum of the files the box loads |
 | `page.mjs` | a real page writes down its seed, frames, facts and choices; the box runs on exactly those: the same facts, the same decisions? |
 | `live.mjs` | the same for a world played for it: world, page, recording and comparison in one command |
 
@@ -52,6 +53,16 @@ So frame times are taken from the page exactly, not from its rounded camera log.
 an error on the same film with another seed, frames off by 1 ms, a tenth of the facts missing, all missing, or all 2 s late. No real page has been held against the box with this check yet.
 
 One process may show one recording many times, but only that one: the page's modules keep things of the world they saw first.
+
+## A director from another checkout
+`--code <name>=<checkout>[:<its recording>][?<query>]`, as `--code "rota=../other:other.rec?director=rota"`. An unpacked archive names its commit in a file `COMMIT`.
+Beside every result stand each director's commit, query and code: the sum of the files the box loads from its checkout.
+
+- A name nobody knows, one that is there twice, or a second `today` is an error.
+- So is a director that films exactly as today's, or as its own checkout does without the query (three seeds of that are held too): a misspelt query runs
+  today's, and every difference would be 0. `--like-today` lets it through, and the table says so.
+- `--again` takes a stored list only for the same code, query and recording. Lists from before this was written down are held again.
+- `--verdict` says so if a director's code or query is not the same in all its contests.
 
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
