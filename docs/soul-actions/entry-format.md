@@ -1696,6 +1696,8 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
 - **One body, where it stands.** No `contact`, `round`, `ground` or `hold_us`, and no step makes it `at` a point of a
   thing unless its keys say `"point"` (below). `effector` is `hand` (at most 700 mm) or `aim` (at most 20 m); a role's movement
   that is not aimed is made at the member itself, not at another. `seated` and `uses_held` are as above.
+- **On the way.** One that claims no `locomotion` is made while its Soul walks, when its act is sent during the walk, and
+  the walk goes on to its own end, as with a common wave ([intents.md](../../v2/docs/intents.md) rule 10). One that claims it ends the walk.
 - **Drawn by keys or by a clip.** `{"keys", "loop"}`: the keys above, 1 to 64, at least 100 ms apart, and beside their
   values `side_mrad` (a lean to the side, + to the right), `feet_mm` (how far each foot stands from the middle) and
   `curl_permille` (`[left, right]`, how far each hand is closed, 1000 a fist). Or `{"clip", "mode": "loop" | "once",
