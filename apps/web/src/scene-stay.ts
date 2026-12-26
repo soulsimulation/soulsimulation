@@ -301,7 +301,7 @@ export class SceneStay {
     const on = this.staying, plans = this.rooms, r = this.b.rendered, here = choice.members.filter(id => frame[id]);
     if (!on || !plans || !here.length || now < on.roomless) return null;
     const roomOf = (id: string) => plans.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]), was = on.room, wait = now - this.slowPage < 1 ? SLOW : JUDGED, within = (room: number) => here.filter(id => roomOf(id) === room);
-    const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false;
+    const from = performance.now(), who = (of: readonly string[]) => [...of].sort().join(); let cut = false, listed = false;
     if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : roomOf(here[0])) || on.search.ids.some(id => !frame[id]))) on.search = null;
     if (!on.search && (!was || now - was.judged >= wait)) {
       let room = was?.room ?? roomOf(here[0]), ids = within(room);
@@ -314,14 +314,14 @@ export class SceneStay {
       }
       if (search) {
         if (!room || !plans.of(room)) { on.room = null; return null; }
-        if (!was) r.prepare(roots);
+        if (!was) { r.prepare(roots); listed = true; }
         on.search = { room, ids, is, steps: this.search(room, ids, aspect) };
       }
     }
     if (on.search) {
-      const { room, ids, is, steps } = on.search, best = this.goOn(steps, from, !was && !this.b.onScreen);
-      // (not at its end: what is on screen stands; the first place in a room is waited for on the picture before)
-      if (best.done) {
+      const { room, ids, is, steps } = on.search, none = !was && !this.b.onScreen, best = listed && !none ? null : this.goOn(steps, from, none);
+      // (not at its end, or the scene was listed on this picture: what is on screen stands; the first place in a room is waited for on the picture before)
+      if (best?.done) {
         on.search = null;
         const top = best.value; if (!top) { on.room = null; on.roomless = now + 5; return null; }
         const better = !was || room !== was.room || top.seen > is.seen || top.worth > is.worth * 1.3;

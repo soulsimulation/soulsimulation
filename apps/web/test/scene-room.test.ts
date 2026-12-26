@@ -90,13 +90,14 @@ test('an open door between the camera and one of them: that place is none while 
   const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; w.boxes.push([4.5, 0, 3, 5, 2.1, 3.05]); assert.ok(!w.sees(a, 'bo') && w.sees(a, 'ada')); places(w, [a, b]); w.again(); assert.deepEqual(w.at(), b); w.close();
 });
 test('the search is spread over pictures, some 10 ms of each at most, and what was on screen stands till the best is known: when they come in, and when they move', async () => {
-  const w = await stay(TWO, OUTSIDE), r = w.inner.rendered, cheap = r.reach; let most = 0, busy = 0;
-  // (a ray costs 1 ms)
-  r.reach = (a, b) => { spent += 1; return cheap(a, b); }; const each = () => { most = Math.max(most, spent); if (spent > 6) busy++; spent = 0; };
+  const w = await stay(TWO, OUTSIDE), r = w.inner.rendered, cheap = r.reach, list = r.prepare.bind(r), query = r.drawn.bind(r); let most = 0, busy = 0;
+  // (a ray costs 1 ms, to list the scene 8: never both on one picture when they come in)
+  let both = false, listed = false; const own = () => new Error().stack!.includes('roomShot'); r.prepare = (x) => { listed ||= own(); spent += 8; return list(x); }; r.drawn = (go) => { both ||= listed && own(); return query(go); };
+  r.reach = (a, b) => { spent += 1; return cheap(a, b); }; const each = () => { listed = false; most = Math.max(most, spent); if (spent > 6) busy++; spent = 0; };
   const p = w.at(); w.play(12, each); most = busy = 0; const h = w.frame.ada!.p; w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [4.1, 2.4]); const rows = w.play(6, each);
   assert.equal(cuts(rows).length, 1); assert.equal(new Set(rows.map((x) => `${x.pose.position}`)).size, 2); assert.ok(busy >= 2, `${busy} pictures`); assert.ok(most <= 32, `${most} ms`); assert.ok(whole(w, 'ada') && whole(w, 'bo'));
   // (they were in no room till now: the picture before stands, then one cut)
-  most = 0; const before = `${w.play(.05)[0]!.pose.position}`; w.inner.stay.staying!.room = null; spent = 0; const came = w.play(2, each); assert.equal(`${came[0]!.pose.position}`, before); assert.equal(cuts(came).length, 1); assert.ok(most <= 32, `${most} ms`); assert.ok(w.inside(w.at()));
+  most = 0; const before = `${w.play(.05)[0]!.pose.position}`; w.inner.stay.staying!.room = null; spent = 0; both = listed = false; const came = w.play(.8, each); assert.ok(!both, 'listed and looked on one picture'); assert.equal(`${came[0]!.pose.position}`, before); assert.equal(cuts(came).length, 1); assert.ok(most <= 32, `${most} ms`); assert.ok(w.inside(w.at()));
   spent = 0; w.close();
 });
 test('no place shows both whole: one of them, whole: who speaks, else the one the scene is named after; both again where one does', async () => {
