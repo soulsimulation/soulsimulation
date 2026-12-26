@@ -663,8 +663,20 @@ mod tests {
     fn a_holder_beyond_its_roles_within_is_not_in_its_place() {
         let t = tree(true);
         // The third body stands 5 m from the stage, both on the ground.
-        assert!(!placed(&t, None, id(4), id(1), &Place::Here(Some(2_000_000))));
-        assert!(placed(&t, None, id(4), id(1), &Place::Here(Some(6_000_000))));
+        assert!(!placed(
+            &t,
+            None,
+            id(4),
+            id(1),
+            &Place::Here(Some(2_000_000))
+        ));
+        assert!(placed(
+            &t,
+            None,
+            id(4),
+            id(1),
+            &Place::Here(Some(6_000_000))
+        ));
         assert!(placed(&t, None, id(4), id(1), &Place::Here(None)));
     }
 

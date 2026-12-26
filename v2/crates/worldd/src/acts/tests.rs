@@ -3915,7 +3915,10 @@ fn i10978_a_player_is_measured_where_it_stands_and_kept_where_it_was_let_in() {
         ))
         .unwrap();
         let kinds = Json::object([(name.as_str(), entry)]);
-        (tree, Acts::new(kinds, Vec::new(), header, Scope([0x28; 16])))
+        (
+            tree,
+            Acts::new(kinds, Vec::new(), header, Scope([0x28; 16])),
+        )
     };
     // The bodies, that one standing `east` µm east of the thing now.
     let standing = |east: i64| {
