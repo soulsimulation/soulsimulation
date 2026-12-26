@@ -140,6 +140,8 @@ const clampTo = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo,
 
 /** #6939: how far round the subject a shot back from a close stands from the medium the close replaced (radians). */
 const ASIDE = 45 * DEG;
+/** #11022: how far the camera's longest move goes at its own speed (m). */
+const REACH = (MOTION.slowMost * MOTION.slide) / 1.875;
 /** #6977: how long where the camera stood for a subject is remembered (seconds: the rundown's repeat window). */
 const RECENT = 180;
 /** #6512: a moving shot's whole path is checked every `step` seconds of it. An arc goes this far round a still subject
@@ -200,6 +202,9 @@ export class FollowPlanner {
   /** #5771: this frame's new lead is the scene on screen, one of its members, or Souls already in the picture (`direct`
    *  only): a new angle on what is shown, so the camera moves to it and never cuts. */
   private glide = false;
+  /** #11022: the camera has not been to these Souls yet: it comes from others, or from a town view, or stands in for a
+   *  shot not found (`standIn`: `direct` only). */
+  private abroad = false; private standIn: Shot | null = null;
   /** #6939: this frame asks for the close shot (`SubjectIn.close`, with `direct` only): offered whatever the beat, a
    *  fresh start takes it where one stands, and it is held, not left for a wider one, while it is asked. */
   private near = false;
@@ -381,6 +386,13 @@ export class FollowPlanner {
     // C19: the camera takes the side of the scene's line its first shot off the line stands on, and keeps it (a high
     // wide is above the scene, and the way down from it chooses; a big scene's high wide is its shot, and takes it)
     if (this.sceneIn && this.sceneIn.line !== null && !this.sceneSide && (!shot.high || s.radius > SCENE.big)) { this.sceneSide = this.sceneSideOf(s, shot); this.sceneRef = this.sceneIn.line; }
+    // (#11022: the first shot of other Souls, or after a town view or a stand-in, is cut to when it is farther than the
+    // longest move goes at its own speed, whoever chose it: the camera flew there, at up to 31 m/s)
+    if (this.abroad && shot !== this.standIn) {
+      const c = s.centre, to = eyeOf(shot, c[0], c[1], c[2], tmp2), e = this.rig.eye;
+      if (Math.hypot(to[0] - e[0], to[1] - e[1], to[2] - e[2]) > REACH) this.pendingCut = true;
+      this.abroad = false;
+    }
     const set = this.pendingCut; this.pendingCut = false;
     if (set) this.rig.cut(t, shot, s);
     // (#5771: in Broadcast a better shot of the same subject is the camera's own choice: the rig moves to it, slowly
@@ -462,9 +474,8 @@ export class FollowPlanner {
     this.release();
     const sharp = this.fresh && (this.near || (this.shot?.kind === 'close' && !!this.beforeClose)) && this.mayCut(t);
     const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]);
-    // (#11022: others, too far off to glide to in the longest move at its own speed: cut to, still on another framing)
-    const away = s.jumped && !this.same && far - s.radius > (MOTION.slowMost * MOTION.slide) / 1.875;
-    const glide = jumped && this.glide && !!this.shot && !sharp && !away;
+    const glide = jumped && this.glide && !!this.shot && !sharp;
+    this.abroad = this.direct && (!this.shot || (s.jumped && !this.same));
     if (!glide) this.rig.reset();
     this.rig.adopt(view.eye, view.look, glide && s.jumped);
     if (glide) this.rig.calm = true;
@@ -503,6 +514,16 @@ export class FollowPlanner {
       if (want) best = want;
       this.preferred = { taken: !!want, kind: ask.kind, why: want ? null : !s.moving ? 'still' : rest.some((c) => this.meets(c.shot, ask)) ? 'path' : 'none' };
     }
+    // (#11022: none of the first three shows them in the drawn scene, trees stand there, and they are far off: up to six
+    // more are tried at once, first those with a face to see, near before far, else the next is taken as it is; the
+    // camera does not stand and look at them from afar)
+    if (this.direct && !best && far > REACH && rest.length) {
+      const at = (c: { shot: Shot }) => eyeOf(c.shot, c0[0], c0[1], c0[2], tmp2);
+      const face = (c: { shot: Shot }) => { const e = at(c); for (let i = 0; i < s.faces.length; i += 4) if (Math.abs(wrap(Math.atan2(e[2] - s.faces[i + 1], e[0] - s.faces[i]) - s.faces[i + 2])) <= 90 * DEG) return 1; return 0; };
+      const open = (c: { shot: Shot }) => { const e = at(c); return !this.distrust.some((d) => Math.hypot(e[0] - d.x, e[1] - d.y, e[2] - d.z) < d.r); };
+      const l = rest.map((c) => ({ ...c, face: face(c) })).sort((a, b) => b.face - a.face || a.shot.dist - b.shot.dist);
+      best = this.confirmed(t, s, l, open) ?? this.confirmed(t, s, l, open) ?? l.find(open) ?? l[0];
+    }
     if (best && this.direct) this.stood.push({ key: this.subjectKey, eye: eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], [0, 0, 0]), t, close: best.shot.kind === 'close' });
     if (near && !this.beforeClose) this.beforeClose = [view.eye[0], view.eye[1], view.eye[2]];
     else if (!near && this.fresh) this.beforeClose = null;
@@ -514,6 +535,7 @@ export class FollowPlanner {
     // way leads there: then the hard rule, no view through what stands between, keeps the cut)
     // (#5837: an opening of Follow is a cut whichever shot it takes, as it was when each took the high wide)
     if (best && (glide ? !(far > 0.5) || !this.wayClear(eyeOf(best.shot, s.centre[0], s.centre[1], s.centre[2], tmp2), !best.shot.anchor) : jumped || far > 4 * best.shot.dist + 10 || !(far > 0.5) || (opening && (best.shot.high || (!this.direct && !this.sceneIn))))) this.pendingCut = true;
+    this.standIn = best ? null : fallback; if (!best) this.abroad = this.direct;
     this.count(this.reason);
   }
 

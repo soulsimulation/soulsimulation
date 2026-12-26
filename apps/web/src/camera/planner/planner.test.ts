@@ -798,6 +798,36 @@ test('Broadcast: a move to another Soul near by keeps the speed of a move, and b
   }
 });
 
+test('Broadcast: after a town view far away the camera is set down by the Souls at once, and never flies to them (#11022)', () => {
+  // from a page's film: trees hid the three best places, the camera stood where the town view had ended, 157 m off, and then
+  // flew to the first place found, at 31 m/s. `hidden`: how many of the places tried first the drawn scene covers.
+  const from: View = { ...VIEW, eye: [-113, 20, -52], look: [0, 1, 0] }, dt = 1 / 60;
+  const film = (space: Space, probe: (() => boolean) | null, each: (i: number) => void = () => {}) => {
+    const p = new FollowPlanner(space, probe), cuts: number[] = []; let view = from, speed = 0, side = NaN;
+    for (let i = 0; i < 12 * 60; i++) {
+      each(i); const pose = p.update(i * dt, dt, { kind: 'soul', members: [{ id: 'a', p: [0, 0, 0], future: [], facing: 0 }], direct: true }, view);
+      if (pose.cut) { if (!cuts.length) side = Math.abs(Math.atan2(pose.eye[2], pose.eye[0])); cuts.push(i); }
+      else speed = Math.max(speed, Math.hypot(pose.eye[0] - view.eye[0], pose.eye[1] - view.eye[1], pose.eye[2] - view.eye[2]) / dt);
+      view = { ...view, eye: pose.eye, look: pose.look };
+    }
+    return { cuts, speed, side, far: Math.hypot(...view.eye) };
+  };
+  for (const hidden of [0, 3, 9, 60]) {
+    let tried = 0; const { cuts, speed, side, far } = film(rosed(mapOf()), () => ++tried > hidden);
+    assert.equal(cuts[0], 0, `${hidden} places hidden: cut to in the first frame`);
+    assert.ok(side <= Math.PI / 2 + 1e-6, `${hidden} places hidden: the face is seen, ${(side * 57.3).toFixed(0)} degrees off the front`);
+    assert.ok(speed < 8.1, `${hidden} places hidden: no flight, at most ${speed.toFixed(1)} m/s`);
+    assert.ok(far < 34, `${hidden} places hidden: it stands by them, ${far.toFixed(0)} m`);
+  }
+  // walled in for two seconds, no place at all shows them: the camera has to wait where it is, and then it cuts too
+  const st = new SpaceWorkerState(), map = new SpaceMap(), walls = [box('n', 0, 2, 2, .2, 60), box('s', 0, -2, 2, .2, 60), box('e', 2, 0, .2, 2, 60), box('w', -2, 0, .2, 2, 60)];
+  const tell = (m: Parameters<typeof st.receive>[0]) => { const u = st.receive(m); if (u) map.apply(u); };
+  tell({ t: 'snapshot', s: { nodes: [node('world', 'souls:world', [0, 0, 0]), ...walls], removed: [] } });
+  const { cuts, speed, far } = film(rosed(map), null, (i) => { if (i === 120) tell({ t: 'part', p: { nodes: [], removed: walls.map((w) => w.id) } }); });
+  assert.ok(cuts.length >= 1 && cuts[0] >= 120, `walled in: a cut once they show (${cuts})`);
+  assert.ok(speed < 8.1, `walled in: no flight, at most ${speed.toFixed(1)} m/s`); assert.ok(far < 34);
+});
+
 test('Broadcast: within one scene a beat to one of its members, and back, is a move, never a cut (#5771)', () => {
   // the owner on the C21 reel (#5718, busy Eden): a cut to a slightly different angle of the same two dancers, then a
   // glide back. Two dance 1.6 m apart as one scene; at 10 s Broadcast films one of them closer (a member beat, the
