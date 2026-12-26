@@ -147,6 +147,17 @@ test('both show only their backs, and no place shows both faces: one face, the o
     if (backs) w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; const rows = w.play(60); assert.equal(cuts(rows).length, backs ? 1 : 0); assert.deepEqual(w.at(), backs ? front : side); w.close();
   }
 });
+test('from one face back to both: they face each other again, and the place that shows both is taken within its 15 s, once, and not while one of them walks; a place that shows more backs is not better', async () => {
+  const side: V = [4.1, 1.6, .3], front: V = [4.1, 1.6, 4.6], w = await stay(TWO, OUTSIDE); w.boxes.push([4.5, 0, 3, 5.6, 3, 3.1]); places(w, [side, front]);
+  w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; w.again(); w.play(20); assert.deepEqual(w.at(), front); assert.equal(cuts(w.play(120)).length, 0, 'their backs are no reason to go back');
+  w.frame.ada!.yaw = Math.PI; w.frame.bo!.yaw = 0; w.frame.bo!.activity = 'walk'; assert.equal(cuts(w.play(40)).length, 0); w.frame.bo!.activity = 'idle'; w.frame.ada!.yaw = w.frame.bo!.yaw = Math.PI / 2; w.play(3);
+  w.frame.ada!.yaw = Math.PI; w.frame.bo!.yaw = 0; const rows = w.play(300); assert.equal(cuts(rows).length, 1); assert.ok(cuts(rows)[0]! - rows[0]!.t < HOLD.least + 2); assert.deepEqual(w.at(), side); w.close();
+  // the same face, and the other's back as well: hardly more; and three backs, however many, are less than one face
+  const little = await stay(TWO, OUTSIDE); little.boxes.push([4.5, 0, 3, 5.6, 3, 3.1]); places(little, [side, front]); little.frame.ada!.yaw = little.frame.bo!.yaw = Math.PI / 2; little.again(); little.play(20); assert.deepEqual(little.at(), front);
+  little.frame.ada!.yaw = 0; assert.equal(cuts(little.play(60)).length, 0); little.close();
+  const three = await stay({ ada: { at: [3, 2.4], to: [3, 5] }, bo: { at: [5.2, 2.4], to: [5.2, 5] }, cy: { at: [4.1, 2.4], to: [4.1, 5] } }, OUTSIDE); three.boxes.push([3.6, 0, 3, 5.6, 3, 3.1]); places(three, [side, front]); three.again(); three.play(20); assert.deepEqual(three.at(), front);
+  assert.equal(cuts(three.play(60)).length, 0); three.close();
+});
 test('somebody alone wanders about the room, stops and goes on: at least 5 s between two cuts, and no more than five a minute', async () => {
   for (const seed of [1, 2, 3, 4]) {
     const w = await stay({ ada: { at: [3, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(5); let r = seed * 7919, rest = 0, at: [number, number] = [3, 2.5], to: [number, number] = [3, 2.5]; const random = () => (r = r * 16807 % 2147483647) / 2147483647;
