@@ -479,16 +479,17 @@ pub(super) fn over_ground(t: Option<&Terrain>, s: &Solid) -> Option<(Quad, [i64;
     (s.y1 > g).then_some((s.ring, [s.y0 - g, s.y1 - g]))
 }
 
-/// The boxes of `thing` and of what it holds, as they are among those of `ground`, which it stands on: over the open
-/// ground's height under each, or on a floor over `level`, its surface.
-pub(super) fn own(
-    tree: &Tree,
-    ground: Id,
-    level: Option<i64>,
-    thing: Id,
-) -> Result<Boxes, String> {
-    let (gh, h) = (tree.handle(ground), tree.handle(thing));
-    let (gh, h) = gh.zip(h).ok_or("a node that is gone")?;
+/// The boxes of `thing` and of what it holds, as they are among those of `ground`: over the open ground's height under
+/// each, or on a floor over `level`, its surface. None where it does not stand on that ground.
+pub(super) fn own(tree: &Tree, ground: Id, level: Option<i64>, thing: Id) -> Result<Boxes, String> {
+    let gh = tree.handle(ground).ok_or("no such ground")?;
+    let up = |h: &Handle| tree.handle(tree.node(*h)?.parent()?);
+    let Some(h) = tree.handle(thing) else {
+        return Ok(Vec::new());
+    };
+    if !std::iter::successors(Some(h), up).any(|h| h == gh) {
+        return Ok(Vec::new());
+    }
     let mut all = Vec::new();
     solids_on(tree, h, gh, &mut all)?;
     let Some(about) = all.iter().map(|s| bounds(&s.ring)).reduce(|a, b| {

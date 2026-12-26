@@ -4228,6 +4228,37 @@ mod on_its_own_floor {
 
     const BLOCKED: &str = "carry-load-blocked";
 
+    /// #9142: what is in the way of a thing that comes out of its place is not that thing, and is another with the same
+    /// outline over it or under it: on the open ground, and on a floor of its building.
+    #[test]
+    fn i9142_a_thing_is_not_in_its_own_way_and_one_over_it_is() {
+        // The box upstairs right over the one downstairs.
+        let apart = r#""pose": [3000, 0, 3000, 0], "world": [3000, 3000, 3000, 0]"#;
+        let over = r#""pose": [-3000, 0, -3000, 0], "world": [-3000, 3000, -3000, 0]"#;
+        assert!(TWO_FLOORS.contains(apart));
+        let im = import_eden::load(&TWO_FLOORS.replace(apart, over)).unwrap();
+        // The heights of the boxes with their outline.
+        let there = |f: &Fixed| -> BTreeSet<[i64; 2]> {
+            let boxes = f.quads.iter().copied().zip(f.heights.iter().copied());
+            let about = |q: &Quad| (0..2).all(|i| q.iter().map(|p| p[i]).sum::<i64>() == -12 * M);
+            let all = boxes.chain(f.under.iter().copied());
+            all.filter(|(q, _)| about(q)).map(|(_, h)| h).collect()
+        };
+        let (low, high) = ([0, 200_000], [UP, UP + 300_000]);
+        let from_high = [low, high].map(|h| h.map(|y| y - UP));
+        for (ground, both, thing, left) in [
+            ("world", [low, high], "e_low", high),
+            ("world", [low, high], "e_high", low),
+            (HIGH, from_high, "e_high", from_high[0]),
+        ] {
+            let ground = im.nodes[ground];
+            let fixed = Fixed::of(&im.tree, ground).unwrap();
+            assert_eq!(there(&fixed), BTreeSet::from(both));
+            let rest = fixed.without(&im.tree, ground, im.nodes[thing]).unwrap();
+            assert_eq!(there(&rest), BTreeSet::from([left]), "{thing}");
+        }
+    }
+
     #[test]
     fn i9355_half_angles_stay_within_the_original_visit_count() {
         let im = import_eden::load(TWO_FLOORS).unwrap();

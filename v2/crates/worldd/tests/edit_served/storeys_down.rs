@@ -315,7 +315,8 @@ impl Down {
             .is_some_and(|n| n.members.iter().any(|m| m.body == self.bodies[k]))
     }
 
-    /// Everything of `out` comes out of its place and lies on the ground again, and nobody is left on a floor.
+    /// Everything of `out` comes out of its place and lies on the ground again, and nobody is left on a floor when that is
+    /// all there was: over what stays they may stand still.
     /// `leaves`: the first who is one of three or more at a standing part asks to leave there, and is let go.
     fn all_down(mut self, out: &dyn Fn(&str) -> bool, leaves: bool) {
         let mut leaver: Option<(usize, i64, bool)> = None;
@@ -329,6 +330,7 @@ impl Down {
             .map(|(k, _)| *k)
             .collect();
         let n = wanted.len();
+        let all = n == self.parts.len();
         let (from, began) = (world_tick(&self.w), Instant::now());
         let (mut progress, mut shown) = (from, from);
         let mut feet: BTreeMap<Id, (Id, Vec3)> = BTreeMap::new();
@@ -386,7 +388,7 @@ impl Down {
             let up = |b: &Id| {
                 (feet.get(b)).is_some_and(|(on, p)| *on != self.w.ground || p.y >= 100_000)
             };
-            if lain.len() == n && !self.bodies.iter().any(up) {
+            if lain.len() == n && !(all && self.bodies.iter().any(up)) {
                 break None;
             }
             if world_since(&self.w, shown.max(progress)) >= Duration::from_secs(30) {
