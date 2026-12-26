@@ -107,13 +107,14 @@ struct Down {
 type Lay<'a> = &'a dyn Fn(&str) -> Option<(i64, i64, i64)>;
 
 /// The first `set` places of the entry `file` (one of the content's constructions, or one of `more`) filled by the
-/// creator, and a take-apart of it joined by `souls` Souls. `up`: the place whose floor all of them stand on as they
-/// join.
+/// creator, or, `built`, by the Souls themselves out of parts that lie there; and a take-apart of it joined by `souls`
+/// Souls. `up`: the place whose floor all of them stand on as they join.
 fn set_up(
     tag: &str,
     (file, more): (&str, &[(&str, String)]),
     (set, souls, up): (usize, u64, Option<&str>),
     lay: Lay<'_>,
+    built: bool,
 ) -> Down {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -183,43 +184,48 @@ fn set_up(
     }
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
-    let (copy, _) = served_copy(&w);
-    let lay_at: BTreeMap<u64, Value> = lying
-        .iter()
-        .map(|(k, n)| match origin_taken(copy.tree(), ids[n]) {
-            Some(Change::Set { to, .. }) => (*k, to),
-            other => panic!("place {k}: {other:?}"),
-        })
-        .collect();
-    let gone = lying.values().map(|n| Op::Remove {
-        node: Ref::Node(ids[n]),
-    });
-    edit_more(&w, &socket, author, &gone.collect::<Vec<_>>());
-    let ops: Vec<Op> = (1u64..)
-        .zip(slots)
-        .map(|(k, (_, slot))| {
-            let mut op = loose(slot_kind(slot), 0, 0, 0, k as usize);
-            let Op::Place {
-                parent, at, fields, ..
-            } = &mut op
-            else {
-                unreachable!()
-            };
-            *parent = Ref::Node(site);
-            *at = Spot {
-                slot: Some(k),
-                position: Vec3::ZERO,
-                orientation: Quat::IDENTITY,
-                support: Support::Slot,
-            };
-            fields.extend(lay_at.get(&k).map(|v| (F_ORIGIN, v.clone())));
-            op
-        })
-        .collect();
-    edit_more(&w, &socket, author, &ops);
+    if !built {
+        let (copy, _) = served_copy(&w);
+        let lay_at: BTreeMap<u64, Value> = lying
+            .iter()
+            .map(|(k, n)| match origin_taken(copy.tree(), ids[n]) {
+                Some(Change::Set { to, .. }) => (*k, to),
+                other => panic!("place {k}: {other:?}"),
+            })
+            .collect();
+        let gone = lying.values().map(|n| Op::Remove {
+            node: Ref::Node(ids[n]),
+        });
+        edit_more(&w, &socket, author, &gone.collect::<Vec<_>>());
+        let ops: Vec<Op> = (1u64..)
+            .zip(slots)
+            .map(|(k, (_, slot))| {
+                let mut op = loose(slot_kind(slot), 0, 0, 0, k as usize);
+                let Op::Place {
+                    parent, at, fields, ..
+                } = &mut op
+                else {
+                    unreachable!()
+                };
+                *parent = Ref::Node(site);
+                *at = Spot {
+                    slot: Some(k),
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Slot,
+                };
+                fields.extend(lay_at.get(&k).map(|v| (F_ORIGIN, v.clone())));
+                op
+            })
+            .collect();
+        edit_more(&w, &socket, author, &ops);
+    }
 
-    let read = Reader::new(&w);
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    if built {
+        goes_up(&w, &mut hands, site, set);
+    }
+    let read = Reader::new(&w);
     if let Some(up) = up {
         let k = slots.iter().position(|(label, _)| label == up).expect(up) as u64 + 1;
         let t = read.copy.tree();
@@ -261,6 +267,44 @@ fn set_up(
         apart,
         parts,
         read,
+    }
+}
+
+/// All of `hands` join one build of the plan at `site` and leave it once its first `set` places are filled.
+fn goes_up(w: &Seeded, hands: &mut [Hand], site: Id, set: usize) {
+    let kind = "mars:carry_activity";
+    let got = hands[0].act(
+        "activity:propose",
+        site,
+        BTreeMap::from([(1, pinned_activity(w, kind))]),
+    );
+    assert_eq!(got.kind, 1, "{got:?}");
+    let build = created_by(w, &got.entries, &format!("{kind}@"));
+    for (k, h) in hands.iter_mut().enumerate() {
+        let got = h.act("activity:join", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {k}: {got:?}");
+    }
+    let mut read = Reader::new(w);
+    let (from, mut progress, mut filled) = (world_tick(w), world_tick(w), 0);
+    while filled < set {
+        read.read_on();
+        let t = read.copy.tree();
+        let now = (1..=set as u64).filter(|k| in_slot(t, site, *k).is_some());
+        let now = now.count();
+        if now != filled {
+            (filled, progress) = (now, world_tick(w));
+            println!("tick {} IN {filled} of {set}", progress - from);
+        }
+        assert!(
+            world_since(w, progress) <= STOPPED,
+            "{filled} of {set} went up: {:?}",
+            super::teardown::says_in(t, build)
+        );
+        pass(w, Duration::from_millis(250));
+    }
+    for (k, h) in hands.iter_mut().enumerate() {
+        let got = h.act("activity:leave", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "Soul {k} leaves: {got:?}");
     }
 }
 
@@ -592,7 +636,17 @@ impl Down {
 /// The two-storey row's first `set` places, taken down by six joins.
 fn row_comes_down(tag: &str, set: usize, leaves: bool) {
     let plan = ("deck_row_2_storey_2", &[][..]);
-    set_up(tag, plan, (set, 6, None), &|label| Some(lies(label))).all_down(&|_| true, leaves);
+    set_up(tag, plan, (set, 6, None), &|label| Some(lies(label)), false).all_down(&|_| true, leaves);
+}
+
+/// The whole row built by six joins out of parts on the ground, left by all six, and taken down again by six joins, in
+/// one world: every part comes down from where a build puts it, past those who built it.
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_joins_build_two_bays_of_two_storeys_and_take_them_down() {
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    let lay = |label: &str| Some(lies(label));
+    set_up("9142-up-down", plan, (43, 6, None), &lay, true).all_down(&|_| true, false);
 }
 
 #[test]
@@ -621,7 +675,7 @@ fn chest_comes_down(tag: &str, up: Option<&str>) {
     let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
     let chest = |label: &str| label == "chest";
     let lay = |label: &str| chest(label).then_some((-5_900, -7_800, 0));
-    set_up(tag, plan, (3, 5, up), &lay).all_down(&chest, false);
+    set_up(tag, plan, (3, 5, up), &lay, false).all_down(&chest, false);
 }
 
 /// The same with no rack: a long chest on a post 2 m over a stage's floor, out of reach from the ground, comes down
