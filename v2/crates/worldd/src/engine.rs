@@ -2562,7 +2562,7 @@ fn holders_stand<'a>(
     .collect()
 }
 
-/// Whether `load`, its carry's node going straight between two poses, goes into the body of `carrier`, who stands still
+/// Whether `load`, its carry's node going straight between two poses, goes through the body of `carrier`, who stands still
 /// (#9142). A part that is tilted on its way is not judged here, as its carriers' walks do not judge it.
 fn goes_into(
     c: &Controller,
@@ -2578,7 +2578,7 @@ fn goes_into(
     let stands = holders_stand(c, std::iter::once(&(carrier.body, carrier.feet)));
     level
         && stands.iter().any(|s| {
-            sim::activity::carry::clear::enters(load, way, s).unwrap_or(false)
+            sim::activity::carry::clear::goes_through(load, way, s).unwrap_or(false)
         })
 }
 

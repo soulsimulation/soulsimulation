@@ -10273,7 +10273,7 @@ mod tests {
     /// from where it stands, and straight there the board would go through it. Up first and then level it goes over both.
     #[test]
     fn i9142_a_part_goes_over_a_carrier_who_stands_in_its_straight_way() {
-        use sim::activity::carry::clear::{Stands, enters};
+        use sim::activity::carry::clear::{Stands, goes_through};
         let entry = replica::rules::json::parse(
             r#"{"geometry":{"bounds_mm":[1800,40,700]},"crew":{"carry_mm":[[-1250,0,0],[1250,0,0]]},
                 "points":{"back":{"role":"grip","at_mm":[-900,9,0]},"front":{"role":"grip","at_mm":[900,9,0]}}}"#,
@@ -10288,7 +10288,7 @@ mod tests {
                 radius: 280_000,
                 height: 1_750_000,
             };
-            enters(&load, [a, b], &holder).unwrap()
+            goes_through(&load, [a, b], &holder).unwrap()
         };
         let feed = Feed::<()> {
             load: None,
