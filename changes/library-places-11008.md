@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A bridge, a pier, a reed bed, an orchard and seven more places of the library stand as what they are when a creator puts them down; they stood as plain boxes. A bridge, a pier or a dance floor given an area stands on that area, no longer at the middle of the world.
+Bridges, piers, orchards, reed beds, decks, lawns, rowing punts, taps and more of the library look like what they are when a creator puts them down; they were plain boxes, or nothing was to be seen. A bridge, a pier or a path laid over an area is one piece, without gaps. Who asks for a terrace is offered the deck.
