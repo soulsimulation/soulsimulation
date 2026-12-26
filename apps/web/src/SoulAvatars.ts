@@ -87,7 +87,9 @@ export class WorldSoulAvatars{
   // one readback a Soul at a time: a capture asked meanwhile is kept, the latest one only, and drawn when it ends
   const inFlight=this.pending.get(id);
   if(inFlight){this.latest.set(id,[key,body,rigid]);return inFlight.then(()=>{const next=this.latest.get(id);if(!next)return this.pending.get(id);/* another waiter drew the latest: wait for it */this.latest.delete(id);return this.capture(id,next[0],next[1],next[2],performance.now());});}
-  if(now!==this.frame){this.frame=now;this.spent=0;}if(this.spent>=PORTRAIT_FRAME_MS)return;const surfaces:string[]=[];body.traverse(o=>{const m=o as THREE.Mesh;if(m.isMesh&&!activityProp(o))surfaces.push(m.geometry.uuid+':'+[m.material].flat().map(material=>material.uuid+':'+((material as THREE.MeshStandardMaterial).map?.uuid??'')).join(','));});key+='|'+surfaces.join(';');if(this.keys.get(id)===key)return;const started=performance.now();
+  if(now!==this.frame){this.frame=now;this.spent=0;}if(this.spent>=PORTRAIT_FRAME_MS)return;const surfaces:string[]=[];let arriving=false;body.traverse(o=>{const m=o as THREE.Mesh;if(m.isMesh&&m.userData.bodyModel==='stand-in'&&body.userData.bodyModel!=='stand-in')arriving=true;if(m.isMesh&&!activityProp(o))surfaces.push(m.geometry.uuid+':'+[m.material].flat().map(material=>material.uuid+':'+((material as THREE.MeshStandardMaterial).map?.uuid??'')).join(','));});
+  if(arriving)return; // #10571: the body is still growing out of its stand-in: the next look, once it stands alone
+  key+='|'+surfaces.join(';');if(this.keys.get(id)===key)return;const started=performance.now();
   let portrait:THREE.Object3D|null=null,read:Promise<unknown>|null=null;const pixels=new Uint8Array(96*96*4);
   const fail=()=>{this.failed=true;this.target?.dispose();this.target=null;soulAvatars.images.delete(id);soulAvatars.sources.delete(id);soulAvatars.events.dispatchEvent(new Event('change'));};
   try{
