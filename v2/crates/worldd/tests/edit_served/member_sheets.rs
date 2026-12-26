@@ -1027,7 +1027,7 @@ fn told_before(tag: &str, bodies: [&str; 5], other: &str) {
 /// A stage 1.83 m wide and 2.01 m high that is open below and stands by itself, with a flight of steps to it, and a long
 /// chest that goes across it `top` mm up: on a post 2 m over its floor, where the two on the ground do not reach its place,
 /// or on its floor. No rack.
-fn stage(top: i64) -> [(&'static str, String); 4] {
+pub(super) fn stage(top: i64) -> [(&'static str, String); 4] {
     let looks = |size: [i64; 3]| {
         let [x, y, z] = size;
         format!(

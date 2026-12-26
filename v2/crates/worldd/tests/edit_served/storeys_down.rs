@@ -4,7 +4,8 @@
 //! Where nothing comes out any more it says what is left, who holds what, who stands where, and the reason the
 //! take-apart gives.
 //!
-//! The lower storey of a row of two bays: nothing of it goes past a floor.
+//! The row of two bays and two storeys whole, its lower storey alone (nothing of it goes past a floor), and a long
+//! chest on a post over a stage, which is no rack: two on the ground do not reach it, and one on the stage does.
 use super::hand_up::bears;
 use super::held_unstuck::carried_pose;
 use super::member_bay::{field, place, slot_kind};
@@ -662,6 +663,22 @@ fn row_comes_down(tag: &str, set: usize, leaves: bool) {
         .all_down(&|_| true, leaves);
 }
 
+/// The whole row built by six joins out of parts on the ground, left by all six, and taken down again by six joins, in
+/// one world: every part comes down from where a build puts it, past those who built it.
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys built and taken down, 43 parts each way"]
+fn i9142_six_joins_build_two_bays_of_two_storeys_and_take_them_down() {
+    let plan = ("deck_row_2_storey_2", &[][..]);
+    let lay = |label: &str| Some(lies(label));
+    set_up("9142-up-down", plan, (43, 6, None), &lay, true).all_down(&|_| true, false);
+}
+
+#[test]
+#[ignore = "nightly: a whole row of two bays and two storeys taken down, 43 parts one after another"]
+fn i9142_six_joins_take_two_bays_of_two_storeys_down() {
+    row_comes_down("9142-down", 43, false);
+}
+
 /// The lower storey with its deck, on the same tall frames: no part of it goes past a floor.
 #[test]
 #[ignore = "nightly: a whole lower storey over two bays taken down, 25 parts one after another"]
@@ -675,4 +692,25 @@ fn i9142_six_joins_take_the_lower_storey_of_two_bays_down() {
 #[ignore = "nightly: a whole lower storey over two bays taken down, 25 parts one after another"]
 fn i9142_one_of_many_at_a_tall_frame_leaves_and_the_rest_comes_down() {
     row_comes_down("9142-down-leave", LOWER, true);
+}
+
+/// The chest on its post 2 m over the stage's floor, taken down by five who stand on the floor of `up` at first.
+fn chest_comes_down(tag: &str, up: Option<&str>) {
+    let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
+    let chest = |label: &str| label == "chest";
+    let lay = |label: &str| chest(label).then_some((-5_900, -7_800, 0));
+    set_up(tag, plan, (3, 5, up), &lay, false).all_down(&chest, false);
+}
+
+/// The same with no rack: a long chest on a post 2 m over a stage's floor, out of reach from the ground, comes down
+/// with two below and one above. The stage and its steps stay: nobody carries them.
+#[test]
+fn i9142_a_long_chest_comes_down_from_over_a_stage() {
+    chest_comes_down("9142-down-stage", None);
+}
+
+/// And with all of them on the stage as they join, none on the ground: those it takes below come down for it.
+#[test]
+fn i9142_a_long_chest_comes_down_when_all_who_join_are_on_the_stage() {
+    chest_comes_down("9142-down-all-up", Some("block"));
 }
