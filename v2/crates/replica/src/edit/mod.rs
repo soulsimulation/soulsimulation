@@ -1683,8 +1683,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     .map(|(f, _, _, e)| (f.clone(), e.clone())),
             );
         for (by, entry) in kept {
-            if let Some((_, _, movement)) =
-                (own_moves::references(&entry).into_iter()).find(|(_, of, _)| of == full && by != *of)
+            if let Some((_, _, movement)) = (own_moves::references(&entry).into_iter())
+                .find(|(_, of, _)| of == full && by != *of)
             {
                 return refuse(
                     Some(*i),

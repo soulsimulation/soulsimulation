@@ -199,11 +199,7 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     let lying = table("salute", "[null,[180,90,190]]", r#","ground":true"#);
     let at_a_point = r#"{"step":"move","move":"salute","at":"knob"}"#;
     for (moves, steps, words) in [
-        (
-            &far,
-            &*both,
-            ["moves.salute.draw.keys.0.hands.1", "700 mm"],
-        ),
+        (&far, &*both, ["moves.salute.draw.keys.0.hands.1", "700 mm"]),
         (&lying, &both, ["moves.salute.ground", "where it stands"]),
         (
             &salute,

@@ -380,8 +380,10 @@ fn activity_checked(entry: &Json) -> Result<(), Why> {
                     "one of required, replaceable, optional",
                 );
             }
-            let of_a_kind =
-                |m: &Json| m.str().is_some_and(|m| super::own_moves::parts(m).is_some());
+            let of_a_kind = |m: &Json| {
+                m.str()
+                    .is_some_and(|m| super::own_moves::parts(m).is_some())
+            };
             if v.get("move")
                 .is_some_and(|m| !name(Some(m)) && !of_a_kind(m))
             {
@@ -749,10 +751,8 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
             .unwrap_or(&[])
             .iter()
             .filter(|(k, _)| {
-                ![
-                    "forms", "roles", "looks", "text", "card", "ground", "moves",
-                ]
-                .contains(&k.as_str())
+                !["forms", "roles", "looks", "text", "card", "ground", "moves"]
+                    .contains(&k.as_str())
             })
             .map(|(k, v)| {
                 // The parts a page draws sit beside the bounds the loader reads.

@@ -86,10 +86,7 @@ fn read_rules() -> Option<Rules> {
         values: (doc.get("values")?.obj()?.iter())
             .map(|(k, v)| {
                 let (least, most) = range(v.get("range")?)?;
-                Some((
-                    k.clone(),
-                    (least, most, v.get("claims")?.str()?.to_owned()),
-                ))
+                Some((k.clone(), (least, most, v.get("claims")?.str()?.to_owned())))
             })
             .collect::<Option<_>>()?,
         engine: words("engine")?,
@@ -211,7 +208,8 @@ fn movement(name: &str, m: &Json) -> Result<(), String> {
     for k in ["claims", "blocks"] {
         let l = m.get(k).and_then(Json::arr).unwrap_or(&[]);
         let class = |(i, c): (usize, &Json)| {
-            c.str().is_some_and(|c| CLASSES.contains(&c)) && l.iter().position(|x| x == c) == Some(i)
+            c.str().is_some_and(|c| CLASSES.contains(&c))
+                && l.iter().position(|x| x == c) == Some(i)
         };
         if l.is_empty() || !l.iter().enumerate().all(class) {
             return Err(format!(
@@ -277,9 +275,7 @@ fn phases(p: &str, v: Option<&Json>) -> Result<i128, String> {
 fn drawing(p: &str, m: &Json, us: i128) -> Result<(), String> {
     let r = rules();
     let Some(d) = m.get("draw") else {
-        return Err(format!(
-            "{p}: required: what nobody can see is no movement"
-        ));
+        return Err(format!("{p}: required: what nobody can see is no movement"));
     };
     if d.obj().is_none() {
         return Err(format!("{p}: a table: keys, or a clip"));
@@ -534,7 +530,10 @@ pub fn check(entry: &Json) -> Result<(), String> {
     if let Some(t) = table
         && (t.obj().is_none() || !(1..=rules().moves).contains(&own.len()))
     {
-        return Err(format!("moves: a table of 1 to {} movements", rules().moves));
+        return Err(format!(
+            "moves: a table of 1 to {} movements",
+            rules().moves
+        ));
     }
     for (name, m) in &own {
         // Asked of a new record alone: a common movement added later under its word changes nothing for an old one.
@@ -623,8 +622,9 @@ pub fn fits(entry: &Json, all: &[Arc<Defined>]) -> Result<(), (&'static str, Str
     if entry.get(SECTION).is_none() {
         return Ok(());
     }
-    let newest: BTreeMap<&str, usize> =
-        (all.iter()).map(|d| (plain(&d.full), d.moves.len())).collect();
+    let newest: BTreeMap<&str, usize> = (all.iter())
+        .map(|d| (plain(&d.full), d.moves.len()))
+        .collect();
     let (n, most) = (newest.values().sum::<usize>(), rules().world_moves);
     if n > most {
         return Err((
@@ -670,7 +670,10 @@ pub fn moves(entry: &Json, full: &str) -> Vec<Move> {
             if k == "phases" {
                 let of = |k: &str| Some((k.to_owned(), v.get(k)?.clone()));
                 let order = ["start_up_us", "slide_us", "recovery_us"];
-                e.push((k.clone(), Json::Obj(order.into_iter().filter_map(of).collect())));
+                e.push((
+                    k.clone(),
+                    Json::Obj(order.into_iter().filter_map(of).collect()),
+                ));
             } else if k != "draw" {
                 e.push((k.clone(), v.clone()));
             }
@@ -799,7 +802,11 @@ mod tests {
         };
         assert_eq!(m.name.as_str(), "mine:board@12ab/salute");
         assert_eq!(m.claims, [Want::One(Class::Manipulator)]);
-        let phases: Vec<_> = m.phases.iter().map(|p| (p.name.as_str(), p.length)).collect();
+        let phases: Vec<_> = m
+            .phases
+            .iter()
+            .map(|p| (p.name.as_str(), p.length))
+            .collect();
         assert_eq!(
             phases,
             [("souls:start-up", 500_000), ("souls:recovery", 900_000)],

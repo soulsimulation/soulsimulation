@@ -1694,6 +1694,11 @@ no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is
 entry; both and the world are tested against `packages/form-rules/cases/words/own-moves.json`. The page checks the
 numbers again before it draws (`mars/viewer/app/engine-view/own-drawings.ts`).
 
+**A kind of `content/kinds` with no shape of its own is not drawn making one.** The page has the record of a kind a
+creator defines whole, from the world. Of a kind shipped with the page it has a short copy (`apps/web/vite.config.ts`),
+and only for a kind with `looks.shape`: without one the world still makes the movement and records it, and the page
+draws nothing for it. Give such a kind a shape, or use a common move.
+
 ## The looks table
 
 `looks.table` is a list of rows that say how a thing looks in each state, with no code: a state `field`, a `part` of
