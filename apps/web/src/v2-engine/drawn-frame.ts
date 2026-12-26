@@ -16,20 +16,3 @@ const I = new THREE.Matrix4().elements;
 export function still(m: THREE.Matrix4): boolean {
   return m.elements.every((x, i) => Math.abs(x - I[i]) < 1e-4);
 }
-
-const world = new THREE.Matrix4(), parentInv = new THREE.Matrix4(), scale = new THREE.Vector3();
-
-/** Draw `holder` (a body's drawn root, posed at its world place) moved by `move`, in world coordinates. */
-export function carry(holder: THREE.Object3D, move: THREE.Matrix4): void {
-  holder.updateWorldMatrix(true, false);
-  world.copy(holder.matrixWorld).premultiply(move);
-  if (holder.parent) world.premultiply(parentInv.copy(holder.parent.matrixWorld).invert());
-  world.decompose(holder.position, holder.quaternion, scale);
-  holder.updateMatrixWorld(true);
-}
-
-/** A point (a body's sampled ground point, metres) moved by `move`, in place. */
-export function carryPoint(p: number[], move: THREE.Matrix4): void {
-  const v = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(move);
-  p[0] = v.x; p[1] = v.y; p[2] = v.z;
-}
