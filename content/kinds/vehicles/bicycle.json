@@ -64,7 +64,7 @@
         {"kind":"box","at":[-135,330,110],"size":[110,26,90],"round":0,"tint":"dark","role":"crank","pivot":[0,330,-60]},
         {"kind":"box","at":[135,330,-230],"size":[110,26,90],"round":0,"tint":"dark","role":"crank","pivot":[0,330,-60]},
         {"kind":"capsule","at":[0,800,-200],"r":50,"h":140,"segments":5,"tint":"dark","pitch":90000},
-        {"kind":"extrude","at":[0,800,620],"polygon":[[-140,-100],[140,-100],[140,100],[-140,100]],"h":160,"tint":"basket"}
+        {"kind":"extrude","at":[0,800,585],"polygon":[[-140,-100],[140,-100],[140,100],[-140,100]],"h":160,"tint":"basket"}
       ],
       "round": 20,
       "palette": {"tyre":"#262626","frame":"#3f7f86","dark":"#2b2b2b","steel":"#b9bec2","basket":"#c9a77a"},
