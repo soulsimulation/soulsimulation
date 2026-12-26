@@ -27,6 +27,8 @@ const run = (file, words) => new Promise((ok) => { const p = spawn(file, words, 
 const worlds = [{ name: 'with its past', dir: join(root, 'a'), port: 7600 }, { name: 'without', dir: join(root, 'b'), port: 7700 }];
 for (const w of worlds) {
   await up(w, '--copy', 'pond-village', '--dir', w.dir, '--port', String(w.port));
+  // its Soul comes in by itself some seconds after the start; stopped before that, it never could (client 0.6.39)
+  for (let i = 0; (await run(join(w.dir, 'soul'), ['act', 'life:join', '--wait'])).phase !== 'done'; i++) { assert.ok(i < 5); await sleep(2000); }
   await down(w);
   if (w.name === 'without') for (const d of ['store', 'world/history']) rmSync(join(w.dir, d), { recursive: true });
 }
