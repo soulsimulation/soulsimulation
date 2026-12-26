@@ -14089,7 +14089,7 @@ mod header_tests {
 /// bodies at a job's tick however long the tick takes, so a run fed the same inputs writes the same log.
 #[cfg(test)]
 mod s10c_lockstep {
-    mod paces;
+    mod paces_tests;
 
     use super::*;
     use replica::edit::wire::{VERB, parameters};

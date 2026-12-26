@@ -1,6 +1,6 @@
 //! #8641: a served world's own paces, from `worldd pace` to its root: they count from the next start, the world writes
 //! them once and no edit does, a start whose `world.json` names none and a fork go on at them, and cleared they are the
-//! engine's own again. How fast a body then goes is `serve`'s own test (`s10c_lockstep::paces`).
+//! engine's own again. How fast a body then goes is `serve`'s own test (`s10c_lockstep::paces_tests`).
 
 use super::*;
 use replica::paces::{F_PACES, REFUSED};
