@@ -46,7 +46,7 @@ test('#11201: who is in a thing\'s place goes with the part it sits or lies on, 
   // a kind with a place on a part that moves gets its line here; one more line for a kind that is there already is a fault
   assert.deepEqual(Object.fromEntries([...seats].map(([k, v]) => [k, [...v].join(' ')])), {
     'see_saw, low_end=end_1 (default): boom': 'end_1 end_2', 'see_saw, low_end=end_2: boom': 'end_1 end_2',
-    'hammock, swaying=true: body': 'sling', 'sleeping_mat, rolled=true: body': 'mat',
+    'hammock, swaying=true: hang': 'sling', 'sleeping_mat, rolled=true: body': 'mat',
     'big_wheel, under_way=true: wheel': ring('gondola', 16), 'cable_car, under_way=true: gondola': 'red_cabin yellow_cabin', 'carousel, under_way=true: wheel': ring('horse', 6),
     'armchair, reclined=true: flip': 'seat', 'chair, tucked=true: body': 'seat', 'office_chair, spinning=true: body': 'seat', 'stool, spinning=true: body': 'seat',
     'sofa, cushions=squashed: fill': 'seat_1 seat_2 seat_3 arm_l arm_r',
