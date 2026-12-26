@@ -9,7 +9,7 @@ import { playSpeed, v2History } from './v2-engine/history.ts';
 import { LINK_NOTES, linkNote, linkPlace, onLinkNote, pointPose, sayLinkNote } from './place-link.ts';
 import { CABIN, entityOf, soulIdOf } from './v2-engine/bridge.ts';
 import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
-import { carry, carryPoint } from './v2-engine/drawn-frame.ts';
+import { carry, carryPoint, partMove, rideOf } from './v2-engine/drawn-frame.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { aimAt, installCapture, resolveSpot, spots, type CaptureNode } from './v2-engine/capture.ts';
 import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
@@ -1131,7 +1131,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
           groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
           // #6812: a body in a thing's slot is drawn in that thing's drawn frame (a boat's bob and roll; v2-engine/drawn-frame.ts)
-          {const ins=new Set<string>();bodiesMoved.clear();for(const [id,e] of Object.entries(sampled.entities)){const th=e.state?.seatIn;if(typeof th!=='string')continue;ins.add(th);const sp=e.p as number[],sh=typeof e.state?.seatHeight==='number'?e.state.seatHeight:0,m=entityLayer.drawnMoveAt(th,[sp[0],sp[1]+sh,sp[2]]);if(!m)continue;carryPoint(e.p as number[],m);bodiesMoved.set(id,m.clone());const h=people.posedOnLastDraw(id)?people.bodyObject(id):null;if(h)carry(h,m);}  /* (#8118: one that this draw did not pose is there already) */entityLayer.carrying(ins);}
+          {const ins=new Set<string>();bodiesMoved.clear();for(const [id,e] of Object.entries(sampled.entities)){const r=rideOf(e.state,e.p as number[],carryAtUs);if(!r)continue;ins.add(r.thing);const drawn=entityLayer.drawnMoveAt(r.thing,r.at);if(!drawn)continue;const m=partMove(drawn,r.at,r.goes);carryPoint(e.p as number[],m);bodiesMoved.set(id,m.clone());const h=people.posedOnLastDraw(id)?people.bodyObject(id):null;if(h)carry(h,m);}  /* (#8118: one that this draw did not pose is there already) */entityLayer.carrying(ins);}
           games.update(sampled.entities,depictedTick);entityLayer.setJuggled(games.juggledSets);
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));

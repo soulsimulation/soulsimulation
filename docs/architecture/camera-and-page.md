@@ -74,6 +74,10 @@ v2 adapter turns the engine's public stream into that frame's input.
    An empty boat drifts a little about its mooring on the page alone. When the world begins to move it, the page draws it
    and its riders beside the world's place by that drift (up to 6 m on open water) and lets it go over two seconds, or a
    second for each metre (`WorldEntityLayer.ts`, `setOff`): a listed stand-in, for the world says nothing of the drift.
+   A body in a place of a thing is drawn moved as that thing's own drawing moves (`drawn-frame.ts`: a boat's bob, a
+   see-saw's plank). It comes into that motion from the start of sitting down to its contact, and out of it from the start
+   of getting up to its contact, by the world's record of the move. **A stand-in:** how the way in and out is eased is
+   the page's.
    A chunk is built only once
    the world is past its end, so a body is never pushed past its newest sample.
    A thing on a course (a balloon, a punt) is in the chunks too (0.135 K4): a `vehicle` record with a `carrier`,
