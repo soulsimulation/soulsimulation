@@ -31,6 +31,7 @@ import { kindState, listOf, type Fields, type StateDef } from './source/kinds-st
 import { isBox, setHeldKindResolver, type HeldKind } from './held-kind.ts';
 import { kindEntry } from './kind-entries.ts';
 import type { HeldEntry } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
+import { learnFrom } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { boardOf, boardWords } from './board-words.ts';
@@ -394,6 +395,7 @@ export class CreatorKinds {
       if (!d) continue;
       this.definers.set(n.id, n.defines);
       this.read.set(n.id, n.entry);
+      learnFrom(n.defines, n.entry); // #10933: its own movements, before a record names one
       this.followers = this.due = null;
       // a thing names its kind by the full name, or (as the creator places it) by the plain one: the newest definition.
       // W2: a content kind's own shape (take-parts.ts, `entry:` definers) is kept apart: it draws only what nothing else does

@@ -94,6 +94,7 @@ and are covered by its hash; 20 and up sit beside it under their own hash.
 | 24 | `building` | A building kind's rooms, as a template's building of it has them at its def's defaults (written by `v2/tools/import-eden/export/buildings.ts`, never by hand): its walls (`solids`), `slots`, `floors`, `rooms` (each name a key of the text table), `openings` (doorways and windows), `stairs` and `doors`, in its frame, mm and millidegrees. A place of the kind gets them in the same edit (`worldd`'s `with_buildings`, #5006) |
 | 25 | `ground` | What the kind is as ground cover (#8371): `cover`, `plants` (grown over an outline: a meadow, a wood, reeds) or `ground` (laid on one: a lawn, sand, gravel), and `palettes` (optional; when given, 1 to 8 lower-case names, none twice): the ground palettes whose own ground it lays. A thing or a place, never a body's family. It sits beside the kind, so a kind that says it keeps its name. The world publishes it with the kind (`editKinds`' `ground`), and a creator's client reads it to find the cover laid in an area and the kind that lays a palette, never from a kind's name. Eden's cover kinds say it, and Eden's kind export carries an entry's `ground` into its kind's line. A creator's own kind (`define`) carries `ground` too: checked when it is defined (a bad one is `kind.invalid`, `kinds::defined`) and listed by `definedKinds` as a boot kind's is. The fact is additive: the entry check and a definition refuse a bad one (`replica::world_model::check_cover`, the same rules as `format.mjs`), but a kinds line whose section 25 does not read still loads its kind, with no cover, so a kept line of an older form never stops a world |
 | 26 | `crew` | Where a load's crew stands (#9006), for a Soul's client to stand its carriers and holders where the world's own rows do: `carry_mm`, its two carriers' places (the back's, then the front's), and `hold_mm`, its two holders' to hold it standing (the left's, then the right's), each `[x, y, z]` whole mm in its own frame; `put_off_mm`, how far outside the line of a place it goes into its crew stops to put it in or take it out, across that line along the place's own axis. Carriers taken from a place it is seated in stand as far along it, `put_off_mm` off its line, outside what it is seated in; a holder stands its `|z|` off the part's plane on the side away from what the part is seated in (the side the part's middle lies from that thing's origin; within 1 mm of level with it, +z), and with a part seated in nothing on the side its own `z` says; a Soul's client does the same (`carry.mjs`, `holdSpot`, #9114), for a standard body. It sits beside the kind, so a kind that says it keeps its name; every number is whole mm within 1000000 of zero (`replica::kinds::crew`, the same rules and words as `format.mjs`). `carry_mm` is read along the part's own long axis from its middle (`p[axis] - middle`, the middle half its height when that axis is y, else 0), so each place is written on that axis. The world's own build (a crew joined once, `worldd`'s `steps::stations`) reads it too (#9070): its carriers stand as far along the part as a client's do. Across the line the two differ by design: the world stands them `put_off_mm` off the line on opposite sides (the front on its left; else across as `carry_mm` says), a client on the line while the part is not seated. A standing part's holders stand at `hold_mm`, a larger body as much farther out as it reaches more, refused `part.grip-out-of-reach` beyond a grip's reach, and the world's holding stance keeps a seated part's holders at the same places (#9091); a part with no section is carried from its own places on its line, and a frame held 0.35 m beyond its edge. It replaces the retired state fields `member_stand_mm` and `member_across_mm`. The rack beam, deck beam, timber rail, rack frame, 12 ft upright, plywood sheet, two-by-four and stair flight say it; the engine's served rows (`worldd/tests/edit_served`) and the rack-bay playtest read their places from it |
+| 27 | `moves` | Movements of the kind's own, by name: how each goes and how it looks (#10933; below, "A movement of a kind's own"). It sits beside the kind in this file's provisional hash; the full name the world gives a definition covers it, as it covers the whole record |
 
 **What things are set down on** (section 7's `tops`, [#10175](https://github.com/soulsimulation/soulsimulation/issues/10175)).
 `[{"top_mm", "size_mm": [x, z], "at_mm": [x, z]}]`: a rectangle `size_mm` about `at_mm` (the middle when left out) at
@@ -1644,6 +1645,54 @@ drawing file draws nothing.
 worldd's list, `v2/crates/worldd/src/moves.rs`, which a test holds to the folder), and `content/draws/<name>.json`
 naming a pose the page has, keys for a new one, or a clip the rig carries. `node tools/entry/draws.mjs` (run by the web build) validates the
 drawings and writes the page's table, `apps/web/src/v2-engine/draws.generated.ts`; `--check` says whether it is current.
+
+### A movement of a kind's own (`moves`)
+
+A creator who misses a movement writes it into the kind that uses it ([#10933](https://github.com/soulsimulation/soulsimulation/issues/10933)):
+no new move file, no page build. `moves` is a table of 1 to 16, by name. Each is a move as above without `format` and
+`move`, and beside it `draw`, how it looks:
+
+```json
+"moves": {
+  "salute": {
+    "claims": ["manipulator"], "blocks": ["manipulator"], "cancels_on": ["claim_taken"],
+    "effector": "hand", "reach_mm": 700,
+    "phases": { "start_up_us": 500000, "recovery_us": 900000 },
+    "draw": { "keys": [
+      { "at_permille": 0, "hands": [null, [60, 20, -600]] },
+      { "at_permille": 300, "hands": [null, [180, 90, 190]], "curl_permille": [0, 300] },
+      { "at_permille": 700, "hands": [null, [180, 90, 190]], "curl_permille": [0, 300] },
+      { "at_permille": 1000, "hands": [null, [60, 20, -600]] } ] }
+  }
+},
+"forms": { "greet": { "who": "anyone", "starts": "act", "steps": [{ "step": "move", "move": "salute" }] } }
+```
+
+- **Named by its kind.** A step (`move`) or a role (`move`) of the same record names it plainly. The world stores and
+  shows it as `<the kind's full name>/<name>` (`mine:board@1220…/salute`), and another kind may write that name to use
+  it. The full name holds the hash of the record, so a changed movement is another one and the past keeps its own. A name
+  is a small letter, then small letters, digits and `_`, at most 40, never a common move's nor `sit`, `lie` or `rise`.
+- **One body, where it stands.** No `contact`, `round`, `ground` or `hold_us`, and no step makes it `at` a point of a
+  thing: a common move does that. `effector` is `hand` (at most 700 mm) or `aim` (at most 20 m); a role's movement
+  that is not aimed is made at the member itself, not at another. `seated` and `uses_held` are as above.
+- **Drawn by keys or by a clip.** `{"keys", "loop"}`: the keys above, 1 to 64, at least 100 ms apart, and beside their
+  values `side_mrad` (a lean to the side, + to the right), `feet_mm` (how far each foot stands from the middle) and
+  `curl_permille` (`[left, right]`, how far each hand is closed, 1000 a fist). Or `{"clip", "mode": "loop" | "once",
+  "fit_us", "body": "stand"}`, a clip of the list in [content/own-moves.json](../../content/own-moves.json). A pose built
+  into the page is not open to it: to use one, name the common move.
+- **What it draws, it claims:** `manipulator` for a hand, `gaze` for `look_mrad`, `locomotion` for the lean, the hop, the
+  side lean and the feet, all three for a clip. One hand drawn is made with a hand that holds nothing, whichever is
+  free; with both drawn (or a clip) both must be empty, else the act is refused `hands-full`. One with `uses_held` is
+  made with what the hand holds, as a common one is.
+- **The limits** are numbers in one file, `content/own-moves.json`: a hand at most 700 mm from its shoulder, lean -60 to
+  550 mrad, head -200 to 450, side 280 either way, hop and feet 320 mm, half a second to a minute in all. The world asks
+  them of a new record wherever it is defined, and refuses it `kind.invalid`, naming the value and the limit
+  (`v2/crates/replica/src/kinds/own_moves.rs`); a world has at most 512, counted over the newest revision of each kind
+  (`kind.too-many`). A kind whose movement another one names is not removed (`kind.in-use`).
+
+`node tools/entry/own-moves.mjs <entry.json>` makes the same check in the same words, and `format.mjs` runs it on every
+entry; both and the world are tested against `packages/form-rules/cases/words/own-moves.json`. The page checks the
+numbers again before it draws (`mars/viewer/app/engine-view/own-drawings.ts`).
 
 ## The looks table
 

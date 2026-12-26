@@ -93,6 +93,11 @@ function keysOf(v: unknown, us: number): OwnKey[] | null {
   return out;
 }
 
+/** One hand is drawn as the right one, whichever the movement was written for: it is moved to the hand that the world's
+ *  record names (activity-poses.ts `onRecordedHand`), the one that was free. */
+const leftOnly = (keys: readonly OwnKey[]) => keys.every((k) => !!k.hands?.[0] && !k.hands[1]);
+const toTheRight = (k: OwnKey): OwnKey => ({ ...k, hands: [null, k.hands![0]], ...(k.curl_permille ? { curl_permille: [0, k.curl_permille[0]] as const } : {}) });
+
 /** A movement of a definition as it is drawn, or null when it is not one the page draws. */
 export function drawnFrom(move: unknown): OwnDrawing | null {
   if (!isObj(move) || !isObj(move.phases) || !isObj(move.draw)) return null;
@@ -102,7 +107,7 @@ export function drawnFrom(move: unknown): OwnDrawing | null {
   if (!whole(us, least, most)) return null;
   if (d.clip === undefined) {
     const keys = keysOf(d.keys, us);
-    return keys && { us, loop: d.loop === true, seated, keys };
+    return keys && { us, loop: d.loop === true, seated, keys: keys.map((k) => leftOnly(keys) ? toTheRight(k) : k) };
   }
   const clip = OWN_LIMITS.clips.find((c) => c === d.clip);
   if (!clip || d.keys !== undefined || d.body !== 'stand' || (d.mode !== 'loop' && d.mode !== 'once')) return null;
@@ -125,6 +130,15 @@ export function learnOwn(full: string, moves: unknown): void {
     byName.set(key, id); byId.set(id, d);
     for (const l of lists) if (l.which(d)) l.to.add(id);
   }
+}
+
+/** Learns the movements of a definition from its record's bytes, as the world gives them; most have none. */
+export function learnFrom(full: string, entry: Uint8Array): void {
+  const text = new TextDecoder().decode(entry);
+  if (!text.includes('"moves"')) return;
+  let record: unknown;
+  try { record = JSON.parse(text); } catch { return; }
+  if (isObj(record)) learnOwn(full, record.moves);
 }
 
 /** Whether a drawing is made with the right hand alone: it is drawn on the hand the world's record names. */

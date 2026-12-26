@@ -99,7 +99,7 @@ test('each one-hand gesture recorded on the left is posed on the left arm; on th
 // #10451: a handshake, a high five, a fist bump and a point without an aim too: the world names the right hand their content
 // touches with, and the left while the right holds something; drawn on the right arm all the same, no hand made them.
 test('every gesture the page draws on one arm follows the recorded hand', () => {
-  for (const activity of new Set(Object.values(GESTURES))) {
+  for (const activity of new Set(Object.values(GESTURES).filter((id) => !id.startsWith('own-')))) {
     const f = activityFrame(activity, 'idle', 1.2, 'v2_a', { since: 0.6 });
     const oneArm = !!f?.hands && !f.hands[0] && !!f.hands[1];
     assert.equal(oneArm, ONE_HAND_GESTURES.has(activity), `${activity}: one arm ${oneArm}`);

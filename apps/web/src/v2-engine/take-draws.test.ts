@@ -40,7 +40,7 @@ test('every move draws its drawing, and a move with none draws nothing: the page
     assert.equal(SEATED_GESTURES.has(activity!), d.seated_ok, `${move} over a seat`);
     assert.equal(LOOPS.has(activity!), d.loop, `${move} loops`);
   }
-  assert.equal(Object.keys(GESTURES).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
+  assert.equal(Object.keys(GESTURES).filter((id) => !id.startsWith('own-')).length, Object.values(DRAWS).filter((d) => !d.hold && !d.toss).length);
 });
 
 // #8129: a move the page does not draw is not an action. Every move has a drawing file, but those drawn on a path of
