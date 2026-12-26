@@ -1140,8 +1140,7 @@ export class WorldEntityLayer {
     this.now = nowMs;
     if (!this.active) return;
     this.sites.update(nowMs);
-    if (this.unsettled.size && !this.building) this.settleNext(performance.now() + STREAM_SECTOR_MS);
-    else if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
+    if (this.far && !this.building) this.groundStep(performance.now() + STREAM_SECTOR_MS);   // #10191
     if (this.ring && !this.building) this.streamStep();   // PERF-STREAM
     const moving = !this.immutable && arrivalOver();
     // W2b: fill old Eden's generated surface patterns (brick, ashlar, clapboard, tile, slate, turf blades) a few rows a
@@ -1806,23 +1805,7 @@ export class WorldEntityLayer {
     // re-baked tile; a hill raised in one corner no longer rebuilds every forest and road in the world
     if (onlyTiles) this.settle(onlyTiles);
   }
-  /** #10979: while a page fills in, new ground under a town is no one task (8 s on a slowed phone): what is not drawn yet the
-   *  fill draws, on the new ground, and what lies on the ground (a road) is built again a frame each (settleNext). */
-  private settle(tiles: Set<string>) {
-    this.dropParts();
-    for (const e of this.model!.entities.values()) if (e.in.parent === 'world') {
-      const had = this.drawn.get(e.id); if (this.filling && !had) continue;
-      const again = !!had?.world && this.reaches(e, tiles);
-      if (this.filling && again) this.unsettled.add(e.id); else this.draw(e, false, again);
-    }
-  }
-  private readonly unsettled = new Set<string>();
-  private settleNext(until: number) {
-    for (const id of this.unsettled) {
-      this.unsettled.delete(id); const e = this.model?.entities.get(id); if (e && this.drawn.has(id)) this.draw(e, false, true);
-      if (performance.now() >= until) return;
-    }
-  }
+  private settle(tiles: Set<string>) { for (const e of this.model!.entities.values()) if (e.in.parent === 'world') { const world = !!this.drawn.get(e.id)?.world; this.draw(e, false, world && this.reaches(e, tiles)); } }
   /** The simple ground's colours: the real ground's own rule. */
   private farColours(): Colourer { const m = this.model!, palette = (m.state as { ground?: { palette?: string } }).ground?.palette, base = m.constants.base; return (at, done) => groundColours(palette, base, at, done); }
   /** #10191: makes or mends the simple ground and says which squares need their real one; null where the ground is drawn whole. */
