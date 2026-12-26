@@ -74,8 +74,8 @@ test('the planner films through the open door: with the map the picture is in th
   }
 });
 test('the door opens and shuts again and again: the picture changes at most once in 10 s', async () => {
-  const w = await stay(TWO, OUTSIDE); w.play(5); const rows = w.play(90, () => { const shut = Math.floor(clock / 3) % 2 === 0, at = w.boxes.indexOf(DOOR); if (shut && at < 0) w.boxes.push(DOOR); else if (!shut && at >= 0) w.boxes.splice(at, 1); });
-  assert.ok(apart(cuts(rows)), `${cuts(rows)}`); w.close();
+  for (const plans of [true, false]) { const w = await stay(TWO, OUTSIDE, plans); w.play(5); const rows = w.play(90, () => { const shut = Math.floor(clock / 3) % 2 === 0, at = w.boxes.indexOf(DOOR); if (shut && at < 0) w.boxes.push(DOOR); else if (!shut && at >= 0) w.boxes.splice(at, 1); });
+  assert.ok(apart(cuts(rows)), `${cuts(rows)}`); w.close(); }
 });
 test('nobody can be seen from anywhere: the planner\'s view, the plain one, then the wide one of the place, 10 s apart, and that stands', async () => {
   const w = await stay(TWO, OUTSIDE); w.play(5); const heads = ['ada', 'bo'].map((id) => headOf(w.frame[id]!.p)); w.inner.rendered.reach = (a, c) => (heads.some((h) => Math.hypot(c[0]! - h[0]!, c[2]! - h[2]!) < .5 || Math.hypot(a[0]! - h[0]!, a[2]! - h[2]!) < .5) ? 0 : reach(w.boxes, a, c));
@@ -114,10 +114,10 @@ test('of places that show both, the one with the face of who speaks', async () =
     (w.inner.stay as unknown as { roomPlaces: unknown }).roomPlaces = () => (id === 'ada' ? sides : [...sides].reverse()).map(at); w.says(id); w.boxes.push(DOOR);
     const p = w.play(8, () => w.says(id)).at(-1)!.pose.position; assert.deepEqual([...p].map((x) => +x.toFixed(2)), id === 'ada' ? sides[1] : sides[0], `${id} speaks`); w.close(); }
 });
-test('the plain view is spoilt as well: after 10 s the wide one, once', async () => {
-  const w = await stay(TWO, OUTSIDE); w.play(3); w.boxes.push(DOOR); const p = w.play(6).at(-1)!.pose.position, on = w.inner.stay.staying!; assert.ok(!on.wide && w.inside(p));
+test('the plain view is spoilt as well, soon after it came: 10 s after that the wide one, once', async () => {
+  const w = await stay(TWO, OUTSIDE), first = w.play(3), p = first.at(-1)!.pose.position, on = w.inner.stay.staying!; assert.ok(!on.wide && w.inside(p)); assert.equal(cuts(first).length, 1);
   // (something is put before the camera there)
-  w.inner.rendered.reach = (a, b) => (Math.hypot(a[0]! - p[0]!, a[2]! - p[2]!) < .3 ? 0 : reach(w.boxes, a, b)); const rows = w.play(14); assert.equal(on.wide, true); rows.push(...w.play(46)); assert.equal(cuts(rows).length, 1); assert.ok(w.inside(rows.at(-1)!.pose.position)); w.close();
+  w.inner.rendered.reach = (a, b) => (Math.hypot(a[0]! - p[0]!, a[2]! - p[2]!) < .3 ? 0 : reach(w.boxes, a, b)); const rows = w.play(14); assert.equal(on.wide, true); rows.push(...w.play(46)); assert.equal(cuts(rows).length, 1); assert.ok(apart([...cuts(first), ...cuts(rows)]), `${cuts(first)} ${cuts(rows)}`); assert.ok(w.inside(rows.at(-1)!.pose.position)); w.close();
 });
 test('seen well in the room, and the planner goes on to a view through the open door, or to their backs: the camera stands for minutes', async () => {
   // (Ada and Bo beside each other, both facing east)
@@ -129,4 +129,9 @@ test('only their backs, in the planner\'s view too: a place with a face is looke
   const w = await stay(who, [.6, 1.6, 2.5]), rows = w.play(60); assert.ok(rows.slice(140).every((r) => w.face(r.pose.position, 'ada') || w.face(r.pose.position, 'bo'))); assert.ok(cuts(rows).length <= 1, `${cuts(rows)}`); w.close();
   // (they stand with their faces at the east wall)
   const at: Who = { ada: { at: [5.75, 1.8], to: [7, 1.8] }, bo: { at: [5.75, 3.2], to: [7, 3.2] } }, x = await stay(at, [3, 1.6, 2.5]), none = x.play(60); assert.deepEqual(cuts(none), []); x.close();
+});
+test('a place so near that its lens holds neither of two is none, though nothing stands between', async () => {
+  const w = await stay(TWO, OUTSIDE), near: V = [4.1, 1.4, 3], good: V = [4.1, 1.6, 4.6]; w.inner.stay.reset(); (w.inner.stay as unknown as { roomPlaces: unknown }).roomPlaces = () => [near, good].map((anchor) => ({ shot: { kind: 'hold', anchor, fov: 50 }, fill: .5, kind: 'near' }));
+  channels.step(1); for (let i = 0; i < 5 && !(w.play(.1), ['ada', 'bo'].includes(w.inner.stay.staying?.focus ?? '')); i++) channels.step(1);
+  assert.deepEqual([...w.play(6).at(-1)!.pose.position].map((x) => +x.toFixed(2)), good); w.close();
 });
