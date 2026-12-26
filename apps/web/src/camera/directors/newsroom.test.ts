@@ -140,9 +140,9 @@ test('nobody does anything: idle Souls and views take turns; within one group it
 });
 
 test('ahead is there before an act begins; the newsroom when it has begun', () => {
-  const town: Town = { souls: { ann: [0, 0], bob: [80, 0] }, things: { easel: [82, 0] }, facts: [{ what: 'walk', who: ['ann'], from: 0, end: 60 }, { what: 'act', who: ['bob'], from: 16, begun: 22, end: 60, target: 'easel' }] };
-  const when = (name: Name, seed: number) => watch(town, name, seed, 60, { each: undefined }).find((s) => s.who === 'bob')?.at ?? Infinity;
-  for (let seed = 1; seed <= 20; seed++) if (when('newsroom', seed) > 1) { assert.ok(when('ahead', seed) < 22, `ahead ${when('ahead', seed)}`); assert.ok(when('newsroom', seed) >= 22, `newsroom ${when('newsroom', seed)}`); }
+  const town: Town = { souls: { ann: [0, 0], bob: [80, 0] }, things: { easel: [82, 0] }, facts: [{ what: 'walk', who: ['ann'], from: 0, end: 60 }, { what: 'act', who: ['bob'], from: 4, begun: 13, end: 60, target: 'easel' }] };
+  const when = (name: Name, seed: number) => watch(town, name, seed, 60).find((s) => s.who === 'bob')?.at ?? Infinity;
+  for (let seed = 1; seed <= 20; seed++) if (when('newsroom', seed) > 1) { assert.ok(when('ahead', seed) < 13, `ahead ${when('ahead', seed)}`); assert.ok(when('newsroom', seed) >= 13, `newsroom ${when('newsroom', seed)}`); }
 });
 
 test('what cannot be filmed is left at once and not taken again; the past, and a page without facts, go to the plain director', () => {
@@ -152,6 +152,30 @@ test('what cannot be filmed is left at once and not taken again; the past, and a
   const want = JSON.stringify(plain.choose(input));
   assert.equal(JSON.stringify(new Newsroom(5, 'newsroom', () => w, new WorldDirector(5)).choose({ ...input, us: 5 * S, past: true })), want);
   assert.equal(JSON.stringify(new Newsroom(5, 'newsroom', () => null, new WorldDirector(5)).choose({ ...input, us: 5 * S })), want);
+});
+
+test('something is on screen at every moment, also when a scene cannot be filmed, its Souls leave the page or nobody is there but them', () => {
+  const alone: Town = { souls: { ann: [0, 0] }, facts: [{ what: 'walk', who: ['ann'], from: 5, end: 40 }] };
+  for (const town of [busy, fair, alone]) for (const name of NAMES) for (let seed = 1; seed <= 4; seed++) {
+    let refused = '';
+    watch(town, name, seed, 200, { each: (t, c, d) => { assert.ok(c && c.key !== refused, `${name} ${seed}: nothing at ${t}`); refused = ''; if (t % 23 === 11) { d.reject(c.key, 1000 + t, t % 2 === 1); refused = c.key; } } });
+  }
+});
+
+test('silent after a talk: waited with, until somebody elsewhere begins something', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0] }, said = talk(['ann', 'bob'], [0, 4, 8, 12]);
+  for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) {
+    const on = watch({ souls, facts: [...said, works('cid', 25, 90, 'drum')] }, name, seed, 40);
+    assert.ok(on[0].who === 'ann+bob' && on[1].who === 'cid' && on[1].at <= 30, `${name} ${seed}: ${list(on)}`);
+  }
+});
+
+test('one Soul alone in the same doing is left after 30 s for whatever else goes on, after 60 s for anything', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [80, 0], cid: [160, 0] }, drums = works('ann', 0, 400, 'drum');
+  for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) {
+    const alone = watch({ souls, facts: [drums], views: 2 }, name, seed, 70), walker = watch({ souls, facts: [drums, { what: 'walk', who: ['bob'], from: 20, end: 90 }] }, name, seed, 70);
+    assert.ok(alone[0].who === 'ann' && alone[1].at <= 61, list(alone)); assert.ok(walker[1].at <= 47, list(walker));
+  }
 });
 
 test('a second of work with 200 bodies takes under 2 ms', () => {
