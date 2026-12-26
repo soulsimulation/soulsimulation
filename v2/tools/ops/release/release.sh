@@ -68,6 +68,11 @@
 #                                  and not started (`MovedAsleep`, counted apart); its next wake runs the build. With no
 #                                  canary named, the canary is the first awake world. The checks after the worlds (the
 #                                  mailbox's, the origin's) ask awake worlds
+#   reads [<sha>]                  whether every world that runs or sleeps, and the directory, could start again: asked in
+#                                  a unit made for it with that unit's own user, settings files and credentials, whether
+#                                  what a start reads is readable. Read only; the move asks the same before it restarts anything, and
+#                                  refuses `release.unreadable`. Which and what: $ETC/reads-check.txt (the log is public).
+#                                  With RELEASE_READS_ANYWAY=<a reason, one line> it says so with the reason and goes on
 #   entries plan|stage <sha> [<world>...]   each world's library entries (<world>/entries, which worldd reads at
 #                                  start and a seed wrote once) brought up to this release's (reseed/kinds: content/kinds
 #                                  at its commit) by this release's `worldd entries`, every world when none is named:
@@ -520,6 +525,150 @@ directory_env() {
   fi
 }
 
+# A world whose start is refused for a file it cannot read is down on every build: its rehearsal runs without the
+# machine's settings, so it passes, and the way back restarts it into the same refusal. So whether each unit the move
+# restarts could start again is asked first, while all of them still run.
+# START_READS, run in a unit made for the question, prints `reads` or `cannot: <why>`, never a value: with a backup
+# bucket set, the key's file must be there, readable, its first line of 16 bytes or more (directoryd backup.rs). $1: the
+# SOULS_BACKUP_KEY_FILE the unit's start line sets, which wins over its settings; a file in the unit's folder of
+# credentials is `@credentials@/<name>`, since this unit has a folder of its own.
+START_READS='case ${SOULS_BACKUP_URL:-} in *[![:space:]]*) ;; *) echo reads; exit ;; esac
+f=${1:-${SOULS_BACKUP_KEY_FILE:-}}
+case $f in @credentials@/*) f=${CREDENTIALS_DIRECTORY:-/nowhere}/${f#*/} ;; esac
+if [ -z "$f" ]; then echo "cannot: SOULS_BACKUP_URL is set and SOULS_BACKUP_KEY_FILE is not"; exit; fi
+if ! k=$(head -n 1 "$f" 2> /dev/null); then echo "cannot: the file SOULS_BACKUP_KEY_FILE names is not there or not readable by $(id -un)"; exit; fi
+if [ "$(printf %s "$k" | wc -c)" -lt 16 ]; then echo "cannot: the first line of the file SOULS_BACKUP_KEY_FILE names has fewer than 16 bytes"; exit; fi
+echo reads'
+# key_file <text>: the SOULS_BACKUP_KEY_FILE a start line or a list of settings gives, as START_READS takes it.
+key_file() {
+  local f
+  f=$(grep -oE "SOULS_BACKUP_KEY_FILE=[\"']?[^ ;\"']+" <<< "$1" | tail -1) || return 0
+  f=${f#*=} f=${f#[\"\']}
+  case $f in /run/credentials/*/* | *CREDENTIALS_DIRECTORY*/*) f=@credentials@/${f##*/} ;; esac
+  echo "$f"
+}
+# can_read <unit...>: refuses when one of them could not start again. The question is put by a unit of its own with the
+# user, the settings files, the credentials and the start line's own setting that systemd gives the real one, drop-ins
+# and all: never by what a settings file says alone. systemd reads the files, so no value is in a command line. Units
+# alike are asked once. One that cannot be asked is only a warning: this never holds a release on its own fault.
+can_read() {
+  local u i s line f shown with creds key odd last='' heard='' said masked=0 asked=0 unasked=0 cannot=0 note=$ETC/reads-check.txt bad=''
+  # a machine without systemd (a rehearsal's)
+  command -v systemctl > /dev/null || set --
+  for u; do
+    said=
+    shown=$(systemctl show "$u" -p LoadState -p ActiveState -p User -p Group -p SupplementaryGroups -p ProtectHome -p ProtectSystem \
+      -p PrivateTmp -p Environment -p EnvironmentFiles -p ExecStart 2> /dev/null < /dev/null) || true
+    # Only a unit systemd does not know is passed over (a scratch machine, the tests' stand-ins). One it holds as broken
+    # does not start again: two start lines from a drop-in, say, are `bad-setting`.
+    line=$(sed -n 's/^LoadState=//p' <<< "$shown")
+    [ "$line" != not-found ] || continue
+    # A world an operator masked and that does not run: nothing starts it, a release neither (it only pins a sleeper).
+    # One that is masked and runs would not come back from its restart: that is a `cannot` below.
+    if [ "$line" = masked ] && [[ $u = worldd@* ]] && grep -qE '^ActiveState=(inactive|failed)$' <<< "$shown"; then
+      masked=$((masked + 1))
+      continue
+    fi
+    asked=$((asked + 1)) with=() key= odd=
+    case $line in
+      loaded) ;;
+      '') said="systemctl show gave no answer" ;;
+      bad-setting | error | masked) said="cannot: systemd does not start it as its unit stands (LoadState=$line)" ;;
+      *) said="LoadState=$line" ;;
+    esac
+    while IFS= read -r line; do
+      case $line in
+        *=) ;;
+        User=* | Group=* | SupplementaryGroups=* | ProtectHome=* | ProtectSystem=* | PrivateTmp=*) with+=(-p "$line") ;;
+        EnvironmentFiles=*)
+          f=${line#*=}
+          case $f in
+            *'(ignore_errors=no)')
+              f=${f% (ignore_errors=*}
+              with+=(-p "EnvironmentFile=$f")
+              # `ls` of its folder tells a file that is not there from one this user may not look at
+              case $f in
+                *[*?[]*) ;; # a pattern
+                *) [ -e "$f" ] || ! ls "$(dirname "$f")" > /dev/null 2>&1 || said=${said:-"cannot: a settings file its unit requires is not there"} ;;
+              esac
+              ;;
+            *) with+=(-p "EnvironmentFile=-${f% (ignore_errors=*}") ;;
+          esac
+          ;;
+        ExecStart=*) key=$(key_file "$line") ;;
+        Environment=*)
+          f=$(key_file "$line")
+          [ -z "$f" ] || with+=(-p "Environment=SOULS_BACKUP_KEY_FILE=$f")
+          f=$(grep -oE 'SOULS_BACKUP_URL=[^ "]*' <<< "$line" || true)
+          [ -z "$f" ] || with+=(-p "Environment=$f")
+          ;;
+      esac
+    done <<< "$shown"
+    # the credentials from the unit's text, which `systemctl show` prints as [unprintable]; an empty one clears those
+    # before it, as systemd reads them, and %i is its instance. One with another specifier is not carried
+    i=${u%.service} i=${i#*@} creds=()
+    while IFS= read -r line; do
+      if [ -z "${line#*=}" ]; then creds=(); continue; fi
+      line=${line//%i/$i} line=${line//%I/$i}
+      case $line in *%*) ;; *) creds+=(-p "$line") ;; esac
+    done < <(systemctl cat "$u" 2> /dev/null < /dev/null | sed -nE 's/^[[:space:]]*(LoadCredential(Encrypted)?)[[:space:]]*=[[:space:]]*/\1=/p' || true)
+    with+=(${creds[@]+"${creds[@]}"})
+    # a key the unit is given another way (SetCredential, ImportCredential, a folder): its absence here says nothing
+    case $key in
+      @credentials@/*) grep -qE "=${key#*/}(:|\$)" < <(printf '%s\n' ${creds[@]+"${creds[@]}"}) || odd="its key is a credential given in a way this check does not carry" ;;
+    esac
+    if [ -n "$said" ]; then
+      :
+    elif [ -n "$last" ] && [ "${with[*]-} $key$odd" = "$last" ]; then
+      said=$heard
+    else
+      last="${with[*]-} $key$odd" s=0
+      said=$(systemd-run --quiet --wait --pipe --collect -p RuntimeMaxSec=30 ${with[@]+"${with[@]}"} /bin/sh -s -- "$key" <<< "$START_READS" 2>&1) || s=$?
+      # its answer, whatever else was printed beside it
+      line=$(grep -m 1 -E '^(cannot: .*|reads)$' <<< "$said") && said=$line
+      case $said in "cannot: the file "*) said=${odd:-$said} ;; esac
+      # systemd's own exit status for a unit it does not start because a credential cannot be set up
+      [ "$s" != 243 ] || said="cannot: a credential of its unit cannot be set up: its file is not there or not readable"
+      heard=$said
+    fi
+    case $said in
+      reads) ;;
+      "cannot: "*) cannot=$((cannot + 1)) bad+="$u $said"$'\n' ;;
+      *) unasked=$((unasked + 1)) bad+="$u could not be asked: ${said:-no answer}"$'\n' ;;
+    esac
+  done
+  [ "$masked" = 0 ] || echo "reads: $masked masked and not running: not asked, for nothing starts them"
+  if [ -z "$bad" ]; then
+    rm -f "$note"
+    if [ "$asked" = 0 ]; then echo "reads: no unit here to ask"; else echo "reads: all $asked can read the backup's key, where one is set"; fi
+    return 0
+  fi
+  (umask 077; printf %s "$bad" > "$note.new" && mv -f "$note.new" "$note") || true
+  [ "$unasked" = 0 ] || echo "warn: release.reads: $unasked of $asked could not be asked whether they can start again (${note##*/} on the machine names each and why)"
+  [ "$cannot" != 0 ] || return 0
+  [[ ${RELEASE_READS_ANYWAY:-} = *[![:space:]]* ]] || refuse "release.unreadable: $cannot of $asked could not start again: nothing was restarted (${note##*/} on the machine names each and why; if that is wrong, v2/docs/release.md, What a start reads)"
+  echo "warn: release.unreadable: $cannot of $asked could not start again (${note##*/} on the machine names each and why), and the release goes on: $RELEASE_READS_ANYWAY"
+}
+# The units a move restarts whose start reads the backup's settings: these worlds', and the directory's.
+reading_units() {
+  local w
+  for w; do echo "worldd@$w.service"; done
+  if grep -qw directory <<< " $SERVICES "; then echo souls-directory.service; fi
+}
+reads() {
+  local w up=()
+  # with a release's sha its deploy says which rows are archived, as in the move
+  [ $# = 0 ] || RELEASE_DEPLOY=$DATA/releases/$1/bin/deploy
+  directory_env
+  # The worlds the move takes: one that does not run is not started by a release, so it holds none (#7527), and one whose
+  # row is archived or that restarts in a loop is left as it is.
+  for w in $(worlds); do
+    if { asleep "$w" || systemctl is-active --quiet "worldd@$w.service"; } && ! archived_row "$w" && ! looping "$w" > /dev/null; then up+=("$w"); fi
+  done
+  # shellcheck disable=SC2046 # a unit's name is one word
+  can_read $(reading_units ${up[@]+"${up[@]}"})
+}
+
 # Each world's support (what its start reads beside its log, #9580) in the bucket before the template it was made from is
 # replaced (#9562): with it a restore needs no template. A world ships its own when it starts on a build that does; one a
 # release does not start (asleep, held, stopped, left as it is), or whose build is older, ships none, so the release does.
@@ -632,6 +781,27 @@ supported() {
   if [ -n "$known" ]; then echo "warn: release.support-missing: going on without $(reasons "$known"), each named in support-missing"
   elif [ ${#only[@]} != 0 ]; then echo "support: every world made since has a support in the bucket that fits it"
   else echo "support: every world has a support in the bucket that fits it"; fi
+}
+# supports_ahead <rel>: for `placement check`, whether a run would wait for a world's support. It only asks the bucket. What
+# is not there the run ships itself; a copy that does not fit it replaces where the world stands still, and a world that
+# runs ships its own when it starts on this release. Which would hold it: $ETC/support-ahead.txt.
+supports_ahead() {
+  local out s=0 left note=$ETC/support-ahead.txt would="and new worlds would be made as before"
+  if no_support "$1" > /dev/null; then return 0; fi
+  rm -f "$note"
+  out=$(support_ops "$1" --check 2> /dev/null) || s=$?
+  # as `supported` takes it: a `missing` line it cannot read is no answer
+  if grep '^missing' <<< "$out" | grep -qvE '^missing [0-9A-Za-z._-]+: ' || { [ "$s" != 0 ] && { [ "$s" != 1 ] || [ -z "$(missing_of "$out")" ]; }; }; then
+    echo "warn: release.placement-waits: a run now would wait, $would: the bucket could not be asked which worlds have their support (ops support-ship --check exited $s)"
+    return 0
+  fi
+  left=$(but "$(missing_of "$out" | awk '{ why = $0; sub(/^[^ ]* /, "", why) }
+    why ~ /^not in the bucket:/ { next }
+    why ~ /^there but does not fit:/ && (why ~ /; running[;)]/ || (why ~ /; (archived|asleep|held|stopped)[;)]/ && why !~ /; not replaced, for /)) { next }
+    { print }')" "$(named)")
+  if [ -z "$left" ]; then echo "placement: a run would wait for no world's support"; return 0; fi
+  (umask 077; echo "$left" > "$note.new" && mv -f "$note.new" "$note") || true
+  echo "warn: release.placement-waits: a run now would wait, $would: a release cannot ship the support of $(reasons "$left"), named in support-ahead.txt (mend it, or name it in support-missing)"
 }
 # reasons <`<instance> <why>` lines>: how many worlds and why, never which: `3 worlds (2 not in the bucket, 1 there but
 # does not fit)`. The command's why begins with one of its fixed ones and goes on about the world, which is left out
@@ -1060,6 +1230,9 @@ move() {
   order=("$canary")
   while IFS= read -r w; do [ "$w" = "$canary" ] || order+=("$w"); done <<< "$all"
   echo "move: ${sha:0:12}: worldd ${worldd:0:16}…, canary $canary, then ${#order[@]} worlds in all"
+  # before anything is changed: could each of them start again?
+  # shellcheck disable=SC2046 # a unit's name is one word
+  can_read $(reading_units "${order[@]}")
   support_ship "$rel"
   # each world's catalogue before its deploy, which restarts it: worldd reads bodies.json at start
   bodies_worlds "$WORLDS_ROOT/builds/$page/page.tar" "${order[@]}"
@@ -2003,7 +2176,10 @@ placement() {
   for t in $names; do plan+=("$t"); done
   if [ "$act" = check ]; then
     if [ -n "$hold" ]; then echo "placement: run would wait: $hold; check only, nothing changed"
-    else echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"; fi
+    else
+      supports_ahead "$rel"
+      echo "placement: run would rename into place: ${plan[*]:-nothing}; check only, nothing changed"
+    fi
     return 0
   fi
   if [ -n "$hold" ]; then
@@ -2311,6 +2487,10 @@ remote() {
           ;;
       esac
     fi
+    # why the release goes on although a unit could not start again (can_read)
+    local why
+    why=$(tr -s '[:space:]' ' ' <<< "${RELEASE_READS_ANYWAY:-}" | sed 's/^ //; s/ $//')
+    [ -z "$why" ] || with+="RELEASE_READS_ANYWAY=$(printf %q "$why") "
     # shellcheck disable=SC2086
     $ssh "$target" "RELEASE_LOG=public ${with}bash -s -- $(printf '%q ' "$@")" < "$0" 2>&1 | public
   fi
@@ -2350,12 +2530,12 @@ main() {
   [ $# = 0 ] || alone "$@"
   shift || true
   case $cmd in
-    checks | bundle | stage | verify | move | bodies | appearance | stream | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
+    checks | bundle | stage | verify | reads | move | bodies | appearance | stream | mailbox | inbox | rollback | reseed | placement | news | publish | remote) "$cmd" "$@" ;;
     reseed-undo) reseed_undo "$@" ;;
     front-door) front_door "$@" ;;
     eden-alias) eden_alias "$@" ;;
     entries) library "$@" ;;
-    *) die "checks|bundle|publish|remote|stage|verify|move|bodies|appearance|stream|mailbox|inbox|eden-alias|front-door|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
+    *) die "checks|bundle|publish|remote|stage|verify|reads|move|bodies|appearance|stream|mailbox|inbox|eden-alias|front-door|entries|rollback|reseed|reseed-undo|placement|news (see the top of this file)" ;;
   esac
 }
 

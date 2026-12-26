@@ -76,7 +76,9 @@ let lamps: readonly VolumeLamp[] = [], found = '', lookedAt = -Infinity, filling
 let over: VolumeFade | null = null, atOnce = true;
 let walls: ShellMask | null = null, building: ShellMask | null = null, shellFound = '', handed: string | null = null;
 /** The shell the light stays in, for the light its walls send back (groups/bounce.ts), which needs it by day too: `wanted`. */
-export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; } };
+export const volumeShell = { wanted: false, get now(): ShellMask | null { return walls; },
+  /** It has been looked for, and nothing the record names is there, or it closes nothing. */
+  get none(): boolean { return lookedAt > -Infinity && !walls && !building; } };
 /** For the features that light the same lamps in another way: what the volume shows (on phones: what is painted for
  *  it). `version` goes up with every change of the lamps. */
 export const volumeLamps = { get all() { return lamps; }, get version() { return version; },

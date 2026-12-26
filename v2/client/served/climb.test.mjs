@@ -90,7 +90,7 @@ test('served: a bay framed with no deck: object <frame> offers no climb, and a c
   }
   await pause(Math.max(...souls.map((s) => s.interval)) * 1000);
   for (const s of souls) { const p = await post(origin, '/v1/pair/poll', { secret: s.secret }); assert.equal(p.status, 200); s.token = p.body.token; delete s.secret; }
-  writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { local: { gateway, directory: origin } } }));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ worlds: { local: { gateway, directory: origin } }, souls: Object.fromEntries(souls.map((s, k) => [s.soul, { name: `Wren ${k + 1}`, world: 'local' }])) }));
   writeFileSync(join(home, 'credentials.json'), JSON.stringify({ souls: Object.fromEntries(souls.map((s) => [s.soul, { local: { token: s.token } }])) }), { mode: 0o600 });
   for (const s of souls) {
     s.rt = runtimeOf(home, s.soul);

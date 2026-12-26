@@ -213,10 +213,11 @@ export class FloaterView {
     while (this.pending.size) await Promise.allSettled(this.pending);
   }
 
-  /** Frozen initial IDs only; later bodies never extend this barrier. */
+  /** Frozen initial IDs only; later bodies never extend this barrier. A body that left meanwhile isn't waited for, one made
+   *  anew (another body) is, with its new load, a few times over; one without a model file has its stand-in. */
   async readyInitial(ids:readonly string[]):Promise<void>{
-    const tasks=ids.map(id=>this.byId.get(id));await Promise.all(tasks);
-    for(const id of ids)if(!this.floaters.get(id)?.model)throw Error('Required body '+id+' could not be prepared.');
+    for(let round=0,tasks:unknown[]=[];round<5&&ids.some((id,i)=>this.byId.get(id)!==tasks[i]);round++)await Promise.all(tasks=ids.map(id=>this.byId.get(id)));
+    for(const id of ids){const task=this.byId.get(id);if(task&&!this.pending.has(task)&&!this.floaters.get(id)!.model)throw Error('Required body '+id+' could not be prepared.');}
   }
   retryInitial(ids:readonly string[]){for(const id of ids){const f=this.floaters.get(id);if(!f||f.model||this.pending.has(this.byId.get(id)!))continue;const body=f.body,file=admittedBodyUrl((body as {modelUrl?:string}).modelUrl)??floaterModel(body.model)?.file;if(file)this.templates.delete(file);this.remove(id);this.add(id,body);}}
 

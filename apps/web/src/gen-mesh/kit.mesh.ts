@@ -199,7 +199,7 @@ export function buildKit(input: unknown, ctx: Pick<MeshCtx, 'materials' | 'tint'
     const [kind, level] = k.split(':');
     return ctx.materials.get(kind as KitShape['material'], undefined, { vertexColors: true, glow: [0, 0.2, 0.4, 0.65, 1][Number(level)], vertexGlow: true, ...(kind === 'metal' ? { finish: 'kit-metal' as const } : {}), surface: kitClassSurface(k, surfaces) });
   };
-  for (const [k, geos] of byClass) { const mesh = new THREE.Mesh(merge(geos), matFor(k)); mesh.castShadow = args.v === 2 ? !k.startsWith('glass:') && !k.startsWith('water:') : k === 'solid'; mesh.receiveShadow = true; mesh.name = `kit:${k}`; const sway = / (trunk|foliage)$/.exec(k)?.[1]; if (sway) mesh.userData.edenWindMode = sway === 'trunk' ? 'trunk' : 'crown'; root.add(mesh); }
+  for (const [k, geos] of byClass) { const mesh = new THREE.Mesh(merge(geos), matFor(k)); mesh.castShadow = args.v === 2 ? !k.startsWith('glass:') && !k.startsWith('water:') : /^solid( trunk| foliage)?$/.test(k); mesh.receiveShadow = true; mesh.name = `kit:${k}`; const sway = / (trunk|foliage)$/.exec(k)?.[1]; if (sway) mesh.userData.edenWindMode = sway === 'trunk' ? 'trunk' : 'crown'; root.add(mesh); }
   // XP8 hook: faces (text, this world's images, seeded glass/mosaic) sit on their shapes; role faces follow the pivot below.
   if (args.v === 2) for (const sh of args.shapes) if (sh.faces && !sh.role && (!sh.when || kitWhen(sh.when, ctx.params ?? {}, ctx.state ?? {}))) for (const face of shapeFaceMeshes(sh, args.round)) root.add(face);
   for (const [key, shapes] of byRole) {

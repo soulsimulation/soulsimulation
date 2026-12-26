@@ -3,11 +3,13 @@
 // Owner: L3. Lift order (surface priority): road 0.05–0.09 > plaza 0.06 > pitch 0.04 > lawn 0.02.
 import { areaFrame, fenceRuns, gateOf } from '@souls/generators';
 import * as THREE from 'three';
+import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
+import { landGoesOn } from './beyond.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
 import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
-import { Soup, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
+import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const areaOf = (ctx: MeshCtx) => (ctx.entity.shape && 'area' in ctx.entity.shape ? (ctx.entity.shape.area as [number, number][]) : null);
@@ -74,6 +76,26 @@ registerMesh({
 
 // ---------- lawn / ground paint ----------
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
+type EdgePaint = (x: number, z: number) => RGB | null;
+const edgePaints = new WeakMap<WorldModel, { of: number; paint: EdgePaint | null }>();
+/** What lies painted (`lawn/1` below) up to the world's edge, for what is drawn past it: the ground's last metres, from the edge to the
+ *  end of its tile, and the far land (scenery.mesh.ts). They have to go on in that colour, or the bare ground stands round the world as a
+ *  pale rim. The colour at the nearest place inside, null where the ground lies bare; null for a world without any, and on a phone,
+ *  whose land ends as it always has. A soft ground (`fade`) is left out: it runs out past the edge by itself. */
+export function edgePaint(m: WorldModel): EdgePaint | null {
+  if (!landGoesOn()) return null;
+  const had = edgePaints.get(m); if (had?.of === m.entities.size) return had.paint;
+  const [x0, z0, x1, z1] = m.ground().extent, laid: { poly: [number, number][]; c: RGB; layer: number }[] = [];
+  for (const e of m.entities.values()) {
+    const poly = e.shape && 'area' in e.shape ? (e.shape.area as [number, number][]) : null; if (!poly || !poly.some(([x, z]) => x < x0 + 1 || z < z0 + 1 || x > x1 - 1 || z > z1 - 1)) continue;
+    const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'lawn/1') continue;
+    const of = (k: string) => e.params?.[k] ?? (d.params[k] as { default?: unknown } | undefined)?.default, color = of('color'); if (num(of('fade'), 0) > 0) continue;
+    laid.push({ poly, c: scale(rgb(typeof color === 'string' ? color : PAINT[String(of('material') ?? 'grass')] ?? PAINT.grass), 0.99), layer: layerOf(poly, e.born ?? 0) });   // its flecks are 0.92 to 1.06 of its colour
+  }
+  laid.sort((a, b) => b.layer - a.layer);
+  const paint: EdgePaint | null = laid.length ? (x, z) => { const px = Math.max(x0 + 0.5, Math.min(x1 - 0.5, x)), pz = Math.max(z0 + 0.5, Math.min(z1 - 0.5, z)); return laid.find((l) => inPoly(px, pz, l.poly))?.c ?? null; } : null;
+  edgePaints.set(m, { of: m.entities.size, paint }); return paint;
+}
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
@@ -89,9 +111,10 @@ registerMesh({
       const { hl, hw } = areaFrame(poly); mesh.renderOrder = softOrder(fade, 4 * hl * hw);
       return mesh;
     }
-    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup();
+    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup(true);
     const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, ground = rgb(groundBaseFor(pal));
-    yield* drapeAreaSteps(soup, poly, 1.5, G(ctx), 0.02, (x, z, d) => {
+    // the squares of the land itself (`TERRAIN_STEP`): in smaller ones the land rose through the paint wherever a hollow began
+    yield* drapeAreaSteps(soup, poly, 2, G(ctx), 0.02, (x, z, d) => {
       let c = scale(base, 0.92 + hf(x, z) * 0.14);
       if (mat === 'rock') c = scale(c, 0.85 + h01(Math.floor(x / 1.5), Math.floor(z / 1.5), 3) * 0.3);
       // mown stripes read from a height like old Eden's commons: 3.5 m bands, light 1.2x / dark 0.9x
@@ -99,7 +122,7 @@ registerMesh({
       if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
       return c;
     });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
-    const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
+    const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false, layer: layerOf(poly, ctx.entity.born ?? 0) });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own
     // crisp vertex bands (the turf's blade texture would mute them).
@@ -114,7 +137,7 @@ function meadowTurf(mown?: [number, number]) {
   const deg = mown ? ((Math.round(Math.atan2(mown[1], mown[0]) * 180 / Math.PI / 5) * 5) % 180 + 180) % 180 : -1, key = String(deg);
   let turf = turfs.get(key);
   if (!turf) {
-    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
+    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
     if (mown) applyMownTurf(turf, [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)]);
     else applyWorldRealism(new THREE.Mesh(new THREE.BufferGeometry(), turf), { classify: () => 'ground' });
     turfs.set(key, turf);

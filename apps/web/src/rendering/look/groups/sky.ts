@@ -11,6 +11,8 @@ import type { Daylight } from '../../../daylight.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
 import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
+import { cloudMap } from '../sky/cloud-maps.ts';
+import { cloudUniforms, drawClouds } from '../sky/clouds.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
 import { heightFor, readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
 import { tiered } from '../tiered.ts';
@@ -33,6 +35,8 @@ export const sky = {
   /** Where this sky is darker than the page's, as at dusk, the light it gives is raised, so that the ground and what stands on
    *  it stay as bright: 1 makes up for just what the sky lost, 0 for nothing. A lighter one, as at night, gives no more. */
   hold: tiered(2.4, 1.2),
+  /** The page's own sky only: its clouds with light and body (../sky/clouds.ts). For computers. */
+  clouds: false,
 };
 
 type Dome = SkyDome['uniforms'];
@@ -55,6 +59,11 @@ export function iceAt(ms: number, share: number): number {
 
 registerLookPatch({ id: 'sky', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isSkyDome(material), patch: drawAir });
 registerLookPatch({ id: 'sky-far', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isFarLand(material), patch: lightFar });
+registerLookPatch({
+  id: 'sky-clouds', order: 300, uniforms: cloudUniforms, applies: (material, _object, { sky: k }, tier) => tier === 'full' && k.clouds && airOf(k.kind) === null && isSkyDome(material),
+  // made once, when the first sky that wears it is built, and kept: 256 x 256, 0.3 MB, about 20 ms
+  patch: (shader) => { cloudUniforms.uCloudMap.value ??= cloudMap(); return drawClouds(shader); },
+});
 let lift = 1;
 registerLookFrame({
   id: 'sky-light', order: -45,   // right after the environment has set its strength anew, which also takes this back

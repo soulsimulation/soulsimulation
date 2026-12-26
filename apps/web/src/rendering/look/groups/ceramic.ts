@@ -3,7 +3,7 @@
 // (../ceramic/curvature.ts). Never on phones.
 import * as THREE from 'three';
 import { glintsDone, glintsOnGlaze, patchCoat, patchGlaze, patchTrim } from '../ceramic/glaze.ts';
-import { drawCeramicMaps, type CeramicMaps } from '../ceramic/maps.ts';
+import { ceramicMaps, type CeramicMaps } from '../ceramic/maps.ts';
 import { CeramicShapes, type Drawn } from '../ceramic/shapes.ts';
 import { patchSources } from '../ceramic/sources.ts';
 import type { LookRecord } from '../record.ts';
@@ -147,7 +147,7 @@ registerLookFrame({
   id: 'ceramic',
   start: () => { const unask = lookProbe('__ceramicShapes', () => shapes && { held: shapes.held, busy: shapes.busy, longest: shapes.longest }); return () => { unask(); shapes?.forget(); shapes = null; readFor = ''; maps?.dispose(); maps = null; uniforms.uCeramicFine.value = uniforms.uCeramicBroad.value = uniforms.uCeramicInside.value = null; }; },
   frame(ctx) {
-    const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight, camera } = ctx;
+    const { renderer, scene, record, record: { ceramic: c }, tier, changed, shot, daylight, camera, whole } = ctx;
     const own = wanted(record, tier); if (!own && !coats(record, tier)) return;
     // by day (the sun 13 degrees up and more) the sun's highlight stays as it is; at sunset (0.3) the page's pale fill light, its moon, already outshines it here
     uniforms.uCeramicNight.value.set(1 - THREE.MathUtils.smoothstep(daylight ?? 1, 0.3, 1), c.moon, c.lamp, c.moonWide);
@@ -158,7 +158,7 @@ registerLookFrame({
     if (changed) { uniforms.uCeramicScan.value.set(c.scans.share, c.scans.rough, ...c.scans.matt); uniforms.uCeramicOwn.value.set(c.tones, c.waves, c.mirrorBlur, 0); }
     if (!own) return;
     if (changed) {
-      if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
+      if (!maps || px !== c.px) { maps?.dispose(); maps = ceramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
       const now = JSON.stringify([c.of, c.trim.map((t) => t.of), c.rims, c.hollows, c.drawn, c.beside]);
       if (readFor !== now) {
         readFor = now; shapes?.forget();
@@ -170,6 +170,7 @@ registerLookFrame({
       uniforms.uCeramicTrim.value = c.trimDust; uniforms.uCeramicTrimFar.value.set(...c.trimFar); uniforms.uCeramicReach.value.set(c.beside, c.corner, c.uneven, c.gather);
       uniforms.uCeramicDeep.value.set(c.deep); uniforms.uCeramicClay.value.set(c.clay); uniforms.uCeramicStain.value.set(c.stain); uniforms.uCeramicIron.value.set(c.iron); uniforms.uCeramicDust.value.set(c.dustColour);
     }
+    maps?.draw(whole);
     shapes!.read(scene, drawnList(renderer, scene).opaque as Drawn[], c, shot ? Infinity : FILL_MS, eye.setFromMatrixPosition(camera.matrixWorld));
   },
 });
