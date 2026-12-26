@@ -461,13 +461,16 @@ export class FollowPlanner {
     // side of the medium before it, and reads as that shot again)
     this.release();
     const sharp = this.fresh && (this.near || (this.shot?.kind === 'close' && !!this.beforeClose)) && this.mayCut(t);
-    const glide = jumped && this.glide && !!this.shot && !sharp;
+    const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]);
+    // (#11022: others, too far off to glide to in the longest move at its own speed: cut to, still on another framing)
+    const away = s.jumped && !this.same && far - s.radius > (MOTION.slowMost * MOTION.slide) / 1.875;
+    const glide = jumped && this.glide && !!this.shot && !sharp && !away;
     if (!glide) this.rig.reset();
     this.rig.adopt(view.eye, view.look);
     if (glide) this.rig.calm = true;
     // an opening (C15): the camera is set down afresh, so a high wide may open on the subject, where it has a view
     // (C19: a scene that asks for a high wide, or a big one, opens on the best high wide there is)
-    const far = Math.hypot(view.eye[0] - s.centre[0], view.eye[1] - s.centre[1], view.eye[2] - s.centre[2]), opening = !glide && (jumped || far > 34 || !(far > 0.5) || !!this.sceneIn?.wide);
+    const opening = !glide && (jumped || far > 34 || !(far > 0.5) || !!this.sceneIn?.wide);
     this.shot = null; this.types = [];
     // (#5837: the first Follow of one's own Soul never opens on the high wide; of the others, about one in three does)
     if (this.viewer?.own && !this.known.has(this.subjectKey)) { this.known.add(this.subjectKey); this.first = this.subjectKey; }
