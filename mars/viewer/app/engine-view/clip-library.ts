@@ -16,6 +16,8 @@ export type LibraryPick = {
   mode: ClipMode;
   /** Playback rate (once / loop); `fit`: a one-shot stretched to end after this many seconds. */
   rate?: number; fit?: number;
+  /** A clip that goes into a pose and out of it again, as a loop: the second of it that is held (`STAYS`). */
+  stay?: number;
   /** Play backwards (lie down = get-up reversed; put-down = pick-up reversed). */
   reverse?: boolean;
   /** Whole body: the clip replaces the procedural activity frame (lying layout, cycles). */
@@ -43,9 +45,17 @@ export type PickContext = {
   partner?: boolean;
 };
 
+/** #11052: the clips that go into a pose and out of it again, and the second at which the pose is reached. A drawing that
+ *  loops such a clip goes into the pose once and keeps it, for as long as its records follow each other; the fade to what
+ *  the body does next takes it out. Looped whole, a body that kneels for half a minute stood up every five seconds. */
+const STAYS: Readonly<Record<string, number>> = { Fixing_Kneeling: 0.9 };
+/** How the pose is come to: over about this many seconds more, so that no arm stops dead. */
+const STAY_EASE = 0.15;
+
 /** #8128: the picks of the drawings that name a clip (`content/draws/<move>.json` with `clip`), by their activity id
  *  (`clip:<move>`): a new whole-body animation from data, no page code. */
-export const pickOfDrawn = (d: DrawnClip): LibraryPick => ({ clip: d.clip, mode: d.mode, ...(d.fit_us !== undefined ? { fit: d.fit_us / 1e6 } : {}), body: d.body });
+export const pickOfDrawn = (d: DrawnClip): LibraryPick => ({ clip: d.clip, mode: d.mode, ...(d.fit_us !== undefined ? { fit: d.fit_us / 1e6 } : {}),
+  ...(d.mode === 'loop' && STAYS[d.clip] !== undefined ? { stay: STAYS[d.clip] } : {}), body: d.body });
 const DRAWN: ReadonlyMap<string, LibraryPick> = new Map(Object.values(DRAWS).flatMap((d) => d.clip && d.activity ? [[d.activity, pickOfDrawn(d.clip)] as const] : []));
 
 /** #10933: the pick of a world's own movement that is drawn by a clip, one for each id. */
@@ -136,7 +146,8 @@ export function pickClip(p: LibraryPick, id: string): string {
 /**
  * Clip time (s) for a pick. `seconds`: take time (loops; phase per id, or per pair `phaseId` so partners move in step, or
  * WORLD_BEAT: none, so an activity's members do);
- * `since`: seconds since the activity began (one-shots; undefined = long ago: the end pose); `phase`: 0–1.
+ * `since`: seconds since the activity began (one-shots and `stay`; undefined = long ago: the end pose, or the held one);
+ * `phase`: 0–1.
  */
 export function clipTime(p: LibraryPick, duration: number, seconds: number, phaseId: string, since: number | undefined, phase?: number): number {
   const d = Math.max(1e-3, duration);
@@ -146,6 +157,9 @@ export function clipTime(p: LibraryPick, duration: number, seconds: number, phas
   else if (p.mode === 'once') {
     const rate = p.fit ? d / p.fit : (p.rate ?? 1);
     t = since === undefined ? d : Math.min(d, Math.max(0, since * rate));
+  } else if (p.stay !== undefined) {
+    const into = Math.max(0, since ?? Infinity);
+    t = Math.min(d, into < p.stay ? into : p.stay + STAY_EASE * (1 - Math.exp((p.stay - into) / STAY_EASE)));
   } else t = ((seconds * (p.rate ?? 1) + (phaseId === WORLD_BEAT ? 0 : hash(phaseId, 3) * d)) % d + d) % d;
   return p.reverse ? d - t : t;
 }
