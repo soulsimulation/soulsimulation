@@ -8,8 +8,8 @@ export const RULES = { least: 6, talkLeast: 3, most: 60, back: 120 }, NEAR_M = 8
 /** What a picture holds: Souls of one scene, or within FRAME_M of one another, PICTURE_MOST at most. One view for more than RULES.most earns half
  *  as much every further FADE_S. */
 export const FRAME_M = 12, PICTURE_MOST = 6, FADE_S = 30;
-/** The middle view lasts this long or more. A scene is stayed with for CAMP_S at most while another group has been
- *  at it, unseen, for WAITS_S. */
+/** The middle view lasts this long or more. A scene is stayed with for CAMP_S at most while another group that has
+ *  been at it for WAITS_S was not in the picture for CAMP_S; coming back to the scene within CAMP_S goes on with its clock. */
 export const VIEW_S = 12, CAMP_S = 120, WAITS_S = 60;
 const fade = (age) => age <= RULES.most ? 1 : .5 ** ((age - RULES.most) / FADE_S);
 export const WEIGHTS = { best: 4, air: 2, first15: 2, first8: 1, stays: 2, reason: 2, ends: 1, groups: 1, main: 1, rhythm: 1, rules: 3 };
@@ -110,13 +110,14 @@ export function changeAt(truth, old, next, t, since = t - 10) {
   return out;
 }
 /** Whether a change to the scene `now` at `t` jumps back: `left`: the scenes left before, `{ at, who }`; nothing has begun there since, and it is not the turn of `now`:
- *  something goes on there, and nobody busy outside the picture (`was`) has waited longer. */
-export function jumpsBack(truth, left, now, t, was = []) {
+ *  something goes on there, something went on in the scene `was` that is left for it (in the picture since `since`), and nobody busy outside the picture has waited longer. */
+export function jumpsBack(truth, left, now, t, was = [], since = t - 10) {
   if (!now.length) return false;
-  for (let i = left.length - 1; i >= 0 && t - left[i].at < RULES.back; i--) if (left[i].who.some((id) => now.includes(id))) return !marked(truth, now, left[i].at, t + 1.1, true) && !itsTurn(truth, left, now, t, was);
+  for (let i = left.length - 1; i >= 0 && t - left[i].at < RULES.back; i--) if (left[i].who.some((id) => now.includes(id))) return !marked(truth, now, left[i].at, t + 1.1, true) && !itsTurn(truth, left, now, t, was, since);
   return false;
 }
-function itsTurn(truth, left, now, t, was) {
+function itsTurn(truth, left, now, t, was, since) {
+  if (!was.some((id) => { const r = truth.raw[truth.index.get(id)]; for (let q = Math.max(0, Math.ceil(since / GRID - 1e-6)); q < t / GRID; q++) if (r[q] >= 2) return true; return false; })) return false;
   const { busyFor } = facts(truth), q = slot(truth, t), wait = (id) => { const busy = busyFor[truth.index.get(id)][q] * GRID; if (!busy) return 0; const seen = left.findLast((l) => l.who.includes(id)); return seen ? Math.min(busy, t - seen.at) : busy; };
   const mine = Math.max(...now.map(wait));
   return mine > 0 && !truth.ids.some((id) => !now.includes(id) && !was.includes(id) && wait(id) > mine + GRID);
@@ -150,13 +151,13 @@ export function score(shots, truth, { openS = 0, ceiling = null, chosen = false 
     const p = pics[i], t = p.t + openS, c = changeAt(truth, pics[i - 1].souls, p.souls, t, holds.at(-1).from);
     if (c.same) { if (p.cut) angles++; continue; }
     changes++; if (c.reason) reason++; if (c.away) away++; if (c.leaves) leaves++; if (c.did) { did++; if (c.ended) ended++; if (c.clean) clean++; }
-    if (jumpsBack(truth, left, c.now, t, c.was)) returns++;
+    if (jumpsBack(truth, left, c.now, t, c.was, holds.at(-1).from)) returns++;
     if (c.was.length) left.push({ at: t, who: c.was });
     holds.at(-1).to = t; holds.push({ from: t });
   }
   holds.at(-1).to = end;
   const looks = viewsOf(shots, openS), middle = quantile(looks.slice(0, -1).map((v) => v.to - v.from), .5) ?? end - looks[0].from; let look = 0;
-  let camped = 0, over = 0, heldFrom = -1; const met = new Set(); // (whom the picture held since the hold began)
+  const campQ = CAMP_S / GRID, onAir = new Int32Array(truth.ids.length), airedAt = new Int32Array(truth.ids.length).fill(-1e9), inAt = new Int32Array(truth.ids.length).fill(q0); let camped = 0, over = 0, campAt = -1e9; // (of each Soul: how long its scene has been on air, when it last was, when the Soul itself was in the picture)
   let h = 0, good = 0, past = 0, over60 = 0; for (const x of holds) if (x.to - x.from > RULES.most + .06) over60 += x.to - x.from;
   for (let i = 0; i < pics.length; i++) {
     const { souls } = pics[i], a = Math.max(0, Math.ceil((pics[i].t + openS) / GRID - 1e-6)), b = Math.min(truth.n, Math.ceil((i + 1 < pics.length ? pics[i + 1].t + openS : end) / GRID - 1e-6)); for (let q = a; q < b; q++) {
@@ -168,9 +169,9 @@ export function score(shots, truth, { openS = 0, ceiling = null, chosen = false 
       // of a scene the picture earns what the Souls it holds are worth together; of several near one another, the best one
       let part = 0; for (const k of framed ? ks.slice(0, 1) : ks) { const x = framed ? f.shown[k][q] : summed(ks.filter((o) => truth.scene[q][o] === truth.scene[q][k]).map((o) => truth.own[o][q])); if (x > w) w = x; if (group[k][q]) part = Math.max(part, Math.min(1, x / truth.worth[k][q])); }
       interest += w * fade(age) * GRID;
-      if (holds[h].from !== heldFrom) { heldFrom = holds[h].from; met.clear(); over = 0; }
-      for (const k of ks) met.add(k);
-      if (!chosen && t - heldFrom >= CAMP_S - 1e-6 && groupOn[q] && f.groups[q].some((g) => !g.some((k) => met.has(k)) && g.some((k) => f.groupFor[k][q] * GRID >= WAITS_S))) { if (over++ % (60 / GRID) === 0) camped++; }
+      let stay = 0; for (let k = 0; k < onAir.length; k++) if (ks.some((o) => truth.scene[q][o] === truth.scene[q][k])) { if (q - airedAt[k] > campQ) onAir[k] = 0; onAir[k]++; airedAt[k] = q; if (onAir[k] > stay) stay = onAir[k]; }
+      for (const k of ks) inAt[k] = q;
+      if (!chosen && stay > campQ && groupOn[q] && f.groups[q].some((g) => g.every((k) => q - inAt[k] >= campQ) && g.some((k) => f.groupFor[k][q] * GRID >= WAITS_S))) { if (q - campAt > campQ) over = 0; campAt = q; if (over++ % (60 / GRID) === 0) camped++; }
       if (groupOn[q]) { together++; if (two) togetherOn += part; }
       if (live[q]) {
         anyone++; if (does) shown++;
@@ -265,7 +266,7 @@ export function randomDirector(truth, seed, { lengths, sizes = [1], bodies = tru
   const frame = (id, t, size) => { const p = truth.place(id, t); return !p || size < 2 ? [id] : [id, ...bodies.filter((o) => o !== id).map((o) => { const x = truth.place(o, t); return [o, x ? Math.hypot(x[0] - p[0], x[1] - p[1], x[2] - p[2]) : Infinity]; }).filter(([, d]) => d <= NEAR_M).sort((x, y) => x[1] - y[1]).slice(0, size - 1).map(([o]) => o)]; };
   while (q < n) {
     const t = q * GRID, s = out.at(-1), len = Math.max(RULES.least / GRID, Math.round(lengths[Math.floor(next() * lengths.length)] / GRID)), size = sizes[Math.floor(next() * sizes.length)];
-    const was = s ? sceneOf(truth, s.souls, t - .01) : [], all = bodies.filter((id) => id !== last || bodies.length === 1).map((id) => { const souls = frame(id, t, size), now = sceneOf(truth, souls, t); return { id, souls, stays: !!s && sameSeen(was, now, s.souls, souls), back: jumpsBack(truth, left, now, t, was) }; });
+    const was = s ? sceneOf(truth, s.souls, t - .01) : [], all = bodies.filter((id) => id !== last || bodies.length === 1).map((id) => { const souls = frame(id, t, size), now = sceneOf(truth, souls, t); return { id, souls, stays: !!s && sameSeen(was, now, s.souls, souls), back: jumpsBack(truth, left, now, t, was, held * GRID) }; });
     const past = (until) => (until - held) * GRID > RULES.most, can = all.filter((x) => x.stays ? !past(q + len) : !x.back);
     const more = s && !can.length ? Math.min(len, RULES.most / GRID - Math.max(q - held, Math.round((s.to - s.from) / GRID))) : 0; // (nobody to go to: it goes on, 60 s at most)
     if (more > 0) { q = Math.min(n, q + more); s.to = q * GRID; continue; }

@@ -145,9 +145,10 @@ export async function run(shown, { seed, search = '', openS = 0, seconds = Infin
 export class Lens {
   views = []; last = null;
   see(t, { position, target, fov }, body, who, cut) {
-    const at = body ?? target, d = position.map((x, i) => x - at[i]), far = Math.hypot(...d) || 1e-6, dir = d.map((x) => x / far), size = far * Math.tan(fov * Math.PI / 360), l = this.last;
-    if (l && !cut && l.who === who && dir[0] * l.dir[0] + dir[1] * l.dir[1] + dir[2] * l.dir[2] > Math.cos(Math.PI / 6) && size < 1.6 * l.size && l.size < 1.6 * size) return;
-    this.last = { dir, size, who };
+    const from = (at) => { const d = position.map((x, i) => x - at[i]), far = Math.hypot(...d) || 1e-6; return { dir: d.map((x) => x / far), size: far * Math.tan(fov * Math.PI / 360) }; }, l = this.last, at = body ?? target;
+    const same = ({ dir, size }) => dir[0] * l.dir[0] + dir[1] * l.dir[1] + dir[2] * l.dir[2] > Math.cos(Math.PI / 6) && size < 1.6 * l.size && l.size < 1.6 * size;
+    if (l && !cut && l.who === who && (same(from(at)) || same(from(l.at)))) return; // (against where the Soul stood then: it alone has moved, not the camera)
+    this.last = { ...from(at), who, at: [...at] };
     if (!cut && this.views.length && t - this.views.at(-1) < 2) return; // (a glide under way belongs to the view it goes to)
     this.views.push(+t.toFixed(2));
   }

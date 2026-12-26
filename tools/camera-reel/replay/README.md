@@ -148,9 +148,9 @@ Each is from 0 to 1, more is better, and has a weight in the whole. **Named by t
 | `rules` | 1 − (hard rules broken, in 10 minutes) / 10, at least 0 | 3 | flicker and jumping back are what a viewer notices first |
 
 **Hard rules**: a shot lasts 6 s or more (3 s when the speaker changes inside one talk; the last shot is not counted); and no jump back: no change
-to a scene left less than 120 s ago in which nothing has begun since, unless it is the turn of that scene: something worth 2 or 3 goes on there, and nobody else outside the picture who does such a thing has
-waited longer to be seen (a rota among lone painters is no jumping back). And no camping: at most 120 s on one scene while another group (two or more Souls each
-doing something worth 2 or 3) has been at it for 60 s and has not been in the picture since that hold began. Camping counts once at 120 s and again every 60 s of it. It is a rule for
+to a scene left less than 120 s ago in which nothing has begun since, unless it is the turn of that scene: something worth 2 or 3 goes on there and went on in the scene left for it, and nobody else outside the
+picture who does such a thing has waited longer to be seen (a rota among lone painters is no jumping back; coming back from somebody idle or from the town is). And no camping: at most 120 s on one scene while another group (two or more Souls each
+doing something worth 2 or 3) has been at it for 60 s and was not in the picture for 120 s. Coming back to a scene within 120 s goes on with its clock: a look at the town ends nothing. Camping counts once past 120 s and again every 60 s of it. It is a rule for
 automatic Broadcast: whoever chose a channel stays there (`chosen` in `score`). The reference also keeps every view to 60 s, and the random directors every hold,
 unless nobody else does anything.
 
@@ -180,15 +180,16 @@ One director is better than another only if:
 2. it is not behind on any other question of the rule: `groups`, `rhythm`, `stays`, `ends`, `rules`, and the viewer's own Souls, `mineTie` and `mineWorse`.
    Behind is: clearly, beyond the noise, in any recording; or by 3 points in any recording where no noise is known; or, however little, in five of six recordings.
    And in every recording its middle view lasts 12 s or more, and it camps no more than the other;
+   and its camera (`camera`, below) has no more new views a minute than the other's over all recordings together, and in none more than a tenth more;
 3. that holds in at least **six independent recordings** (another world, or another cast; two pieces of one evening are one recording) in each of which every question
-   of the rule has been judged. A question with nothing to judge is "not judged": such a recording can speak against a director, and cannot make it better.
+   of the rule has been judged and the camera measured. A question with nothing to judge is "not judged": such a recording can speak against a director, and cannot make it better.
 
 Seeds that gave the same list are one viewing: their mean counts once. Where a director has one list only, no noise is known.
 
 `contest.mjs --verdict` reads several contests and says which of these hold.
 
 ### Random directors
-Both keep the hard rules and draw their shot lengths from those of today's director on the same recording (its shots of 6 to 60 s). They draw a body for
+Both keep the hard rules (a single jump back slipped through in 2 of 40 viewings) and draw their shot lengths from those of today's director on the same recording (its shots of 6 to 60 s). They draw a body for
 each shot, always another one; where every other body would be a jump back, the shot goes on. Neither takes town views. The framing holds what a
 director can see: the body drawn, first, and the nearest others within 8 m as the shot begins, as many as today's framings hold (that number is drawn from
 today's too). The true scenes are not told to it.
@@ -211,8 +212,8 @@ Both ask only what Broadcast opens with, not whether one's own Souls get their s
 `clean` (**cut within 2 s of the end**: of the departures `ends` counts, the share made within 2 s after the last thing there ended; polish, not a question),
 `left` (departures from a scene still developing, in 10 minutes), `changes` (of scene, in 10 minutes), `hold` (the middle hold, s), `over60` (share of the
 time in holds of more than 60 s), `length` (the middle time from cut to cut, s), `view` (the middle view, s), `camera` (a new view every … s, measured on the
-camera itself: a cut, another Soul in front, 30 degrees round it, or 1.6 times its size; the shot list does not tell when the camera wanders within a framing. Measured with
-`--camera <seeds>`), `angles` (cuts within one scene, in 10 minutes), `returns`, `short` and `camped` (hard rules broken, in 10
+camera itself: a cut, another Soul in front, 30 degrees round it, or 1.6 times its size, and not because the Soul alone has moved; the shot list does not tell when the camera wanders within a framing. Measured with
+`--camera <seeds>`; it is in the rule for a winner), `angles` (cuts within one scene, in 10 minutes), `returns`, `short` and `camped` (hard rules broken, in 10
 minutes; the table has them under `rules`, which cannot fall below 0), `nobody` (share of the time on a body no Soul has), `views` (on a town view), `first50` (seconds from an event's start to its first picture, the
 middle), `storylines` (of the talks and activities of two or more Souls that last 60 s, the share seen within 120 s).
 
@@ -285,3 +286,8 @@ difference of their means with its 95 % interval. That is the noise of the draws
     kind, and 30 more ended well, but only 30 of 350 were told. It is two numbers now: `ends`, seen to the end, and `clean`, cut within 2 s of it.
   - Openings at fewer than 6 different moments judge nothing about one's own Souls.
   - New lines without an aim: `clean` and `camera`.
+- The same day, after the fifth look; recording A had still not been scored.
+  - A look at the town every two minutes ended the camping; now the clock goes on, and a group is unseen when it was not in the picture for 120 s.
+  - Most jumps back let off as somebody's turn came from an idle scene or the town. Those count again.
+  - `camera` is in the rule for a winner, and no longer counts a view that is new only because the Soul moved.
+  - From here the scoreboard stays as it is until the owner has chosen a director.

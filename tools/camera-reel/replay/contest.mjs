@@ -86,7 +86,7 @@ export function duel(a, b) {
     const d = against(x, y); return [q, q === 'mineWorse' ? { ...d, by: -d.by, wins: 1 - d.wins } : d]; // (of `mineWorse` less is better)
   }));
   return { by, ahead: !!by.best && by.best.by >= AHEAD - 1e-9, // (behind: clearly; or by AHEAD where one of the two has one list only and no noise is known)
-    behind: WINNER.filter((q) => q !== 'best' && by[q] && by[q].by < 0 && (by[q].clear || (!Number.isFinite(by[q].give) && by[q].by <= 1e-9 - AHEAD))), camps: middleOf(viewings(a.camped, a.list)) > middleOf(viewings(b.camped, b.list)) + 1e-9, quick: middleOf(viewings(a.view, a.list), Infinity) < VIEW_S };
+    behind: WINNER.filter((q) => q !== 'best' && by[q] && by[q].by < 0 && (by[q].clear || (!Number.isFinite(by[q].give) && by[q].by <= 1e-9 - AHEAD))), camera: a.camera?.length && b.camera?.length ? [a, b].map((x) => middleOf(x.camera.map((s) => 60 / s))) : null, camps: middleOf(viewings(a.camped, a.list)) > middleOf(viewings(b.camped, b.list)) + 1e-9, quick: middleOf(viewings(a.view, a.list), Infinity) < VIEW_S };
 }
 /** The same over several contests: `[{ name, of, table }]`. */
 export function verdict(contests, a, b) {
@@ -94,15 +94,17 @@ export function verdict(contests, a, b) {
   // behind in five of six, however little each time (two pieces of one evening are one recording here too: their mean)
   const by = (w, q) => { const l = each.filter((e) => e.of === w && e.by[q]); return l.length ? l.reduce((s, e) => s + e.by[q].by, 0) / l.length : null; };
   const often = WINNER.filter((q) => { const v = worlds.map((w) => by(w, q)).filter((x) => x !== null); return q !== 'best' && v.length >= 6 && v.filter((x) => x < -1e-9).length >= v.length * 5 / 6 - 1e-9; });
-  const judged = worlds.filter((w) => WINNER.every((q) => by(w, q) !== null)).length, holds = each.every((e) => e.ahead && !e.behind.length && !e.quick && !e.camps) && !often.length;
-  return { each, apart: worlds.length, judged, often, better: holds && judged >= 6, holds };
+  // the camera itself: over all recordings together no more new views a minute than the other, and in none more than a tenth more
+  const seen = each.map((e, i) => [e.camera, contests[i].seconds ?? 1]).filter(([c]) => c), rate = (k) => seen.reduce((s, [c, l]) => s + c[k] * l, 0), restless = rate(0) > rate(1) * (1 + 1e-9) || seen.some(([[x, y]]) => x > 1.1 * y + 1e-9);
+  const judged = worlds.filter((w) => WINNER.every((q) => by(w, q) !== null) && each.some((e) => e.of === w && e.camera)).length, holds = each.every((e) => e.ahead && !e.behind.length && !e.quick && !e.camps) && !often.length && !restless;
+  return { each, apart: worlds.length, judged, often, restless, better: holds && judged >= 6, holds };
 }
-const duelLine = (d) => `${WINNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'not judged'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best` by 3 points'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}${d.quick ? '; its middle view is under 12 s, so it cannot win' : ''}${d.camps ? '; it camps more, so it cannot win' : ''}`;
+const duelLine = (d) => `${WINNER.map((q) => `\`${q}\` ${d.by[q] ? signed(d.by[q]) : 'not judged'}`).join(', ')}: ${d.ahead ? 'ahead on `best`' : 'NOT ahead on `best` by 3 points'}, ${d.behind.length ? `BEHIND on ${d.behind.map((q) => '`' + q + '`').join(', ')}` : 'not behind on the others'}${d.quick ? '; its middle view is under 12 s, so it cannot win' : ''}${d.camps ? '; it camps more, so it cannot win' : ''}; ${d.camera ? `new views a minute by the camera ${d.camera[0].toFixed(1)} against ${d.camera[1].toFixed(1)}` : 'the camera not measured'}`;
 
 async function main() {
   if (process.argv.includes('--verdict')) {
     const files = process.argv.slice(process.argv.indexOf('--verdict') + 1), contests = files.map((x) => JSON.parse(readFileSync(x, 'utf8'))), names = Object.keys(contests[0].table).filter((d) => contests.every((c) => c.table[d]));
-    for (const a of names.filter((d) => !d.startsWith('random'))) for (const b of names) if (a !== b) { const v = verdict(contests, a, b); console.log(`${a} against ${b}: ${v.better ? 'BETTER' : v.holds ? `ahead everywhere, but in ${v.apart} independent recordings, ${v.judged} of them with every question judged, not 6` : 'not better'}${v.often.length ? ` (behind in five of six on ${v.often.join(', ')})` : ''}\n${v.each.map((e) => `  ${e.name}: ${duelLine(e)}`).join('\n')}`); }
+    for (const a of names.filter((d) => !d.startsWith('random'))) for (const b of names) if (a !== b) { const v = verdict(contests, a, b); console.log(`${a} against ${b}: ${v.better ? 'BETTER' : v.holds ? `ahead everywhere, but in ${v.apart} independent recordings, ${v.judged} of them with every question judged, not 6` : 'not better'}${v.often.length ? ` (behind in five of six on ${v.often.join(', ')})` : ''}${v.restless ? ' (its camera has more new views)' : ''}\n${v.each.map((e) => `  ${e.name}: ${duelLine(e)}`).join('\n')}`); }
     return;
   }
   const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; }, has = (k) => args.includes('--' + k);
