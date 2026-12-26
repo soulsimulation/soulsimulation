@@ -11,15 +11,16 @@
 
 const AIM = 1000 / 45, SLOW = 1000 / 41, SPARE = 1000 / 46, HOLDS_30 = 1000 / 30 * 1.1;
 const REST_MS = 10_000, STEADY = 10, WINDOW_MS = 2000, HELD_MS = 120_000, HELD_MOST = 480_000;
-/** Nothing is judged in the first moment after the opening; then one look at a second of pictures, for a machine that is clearly too slow. */
+/** Nothing is judged in the first moment after the opening; then one look at a second of pictures, for a machine that is clearly too slow. By the
+ *  quicker ones: in these seconds every other picture may hold the first draw with a new program. */
 const FIRST_MS = 300, LOOK_MS = 1200, CLEARLY = SLOW * 1.15;
 /** The fixed part of a picture over that of one pixel a point: 36 % of a picture at 2. */
 const FIXED = 0.36 / 0.64 * 4;
 
 /** Milliseconds a picture without its stops, and those of the quicker ones; null where too few were drawn to tell. */
-export function pace(times: readonly number[]): { ms: number; quick: number } | null {
+export function pace(times: readonly number[], quicker = false): { ms: number; quick: number } | null {
   if (times.length < 3) return null;
-  const s = [...times].sort((a, b) => a - b), quick = s[s.length >> 2], own = s.filter((t) => t <= quick * 2.5);
+  const s = [...times].sort((a, b) => a - b), quick = s[quicker ? s.length >> 2 : s.length >> 1], own = s.filter((t) => t <= quick * (quicker ? 1.6 : 2.5));
   return { ms: own.reduce((a, b) => a + b, 0) / own.length, quick };
 }
 
@@ -44,7 +45,7 @@ export class LookSharpness {
     this.opened ||= now; if (now - this.opened < FIRST_MS) return null;
     this.from ||= now; if (took > 0) this.times.push(took);
     const long = now - this.from;
-    if (!this.looked && long >= LOOK_MS) { this.looked = true; const p = this.times.length < 12 ? null : pace(this.times); if (p && p.quick > CLEARLY) return this.down(now, p.ms, ratio); }
+    if (!this.looked && long >= LOOK_MS) { this.looked = true; const p = this.times.length < 12 ? null : pace(this.times, true); if (p && p.quick > CLEARLY) return this.down(now, p.ms, ratio); }
     if (long < WINDOW_MS || this.times.length < 3 && long < REST_MS) return null;
     const p = pace(this.times); this.times = []; this.from = now; if (!p) return null;
     const { ms } = p, { last } = this;

@@ -18,7 +18,7 @@
 // window held a frame over 250 ms, it never stepped down. A software renderer (SwiftShader, llvmpipe: no GPU) starts at
 // 0.5 and LiveWorld turns its shadows off. `?dpr=fixed` turns it off; `?dpr=<n>` pins a ratio.
 import type * as THREE from 'three';
-import { arrivalOver } from './arrival-marks.ts';
+import { cardGone } from './arrival-marks.ts';
 import { LookSharpness } from './look-sharpness.ts';
 
 const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -88,7 +88,7 @@ export class AdaptiveResolution {
     const took = this.last ? now - this.last : 0; this.last = now;
     if (look && this.max > 1.5) {
       this.window = []; this.windowStart = 0; this.look ??= new LookSharpness(this.max, MIN_PIXEL_RATIO);
-      if (!arrivalOver()) { this.look.closed(); return; }
+      if (!cardGone()) { this.look.closed(); return; }
       const to = this.look.next(now, took, this.ratio); if (to) this.set(to.ratio, now, to.ms);
       return;
     }
