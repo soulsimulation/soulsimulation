@@ -8,12 +8,17 @@ import { AirDust } from '../air-dust.ts';
 import { insertShaderText } from '../material-hooks.ts';
 import { registerLookFrame, registerLookPass, registerLookPatch } from '../registry.ts';
 import { passMaterial } from '../scene-passes.ts';
+import type { ShellMask } from '../shell-mask.ts';
+import { volumeShell } from './volume.ts';
 
 export const air = {
   /** The dust's own colour: what it does to the light it sends on. */
   tint: '#ffffff',
   /** Sunbeams: the share of the sun's light that 100 m of lit air send to an eye looking into the sun; 0: none. */
   beams: 0,
+  /** What is left of it with a high sun, 0 to 1 (`sunHigh`): with the sun in every pane of a roof at once the lit air is no
+   *  beam any more but a veil over all that is dark. */
+  beamsHigh: 1,
   /** What is left of that looking across the sun, 0 to 1. With the sun behind there is none. */
   aside: 0.15,
   /** How fast it falls from the one to the other: 0 evenly, towards 1 only close to the sun. */
@@ -23,10 +28,37 @@ export const air = {
   shelter: 8,
   /** What is left of it before bare sky and the far land: there a beam has nothing dark behind it and reads as a stain, 0 to 1. */
   sky: 1,
+  /** The same for an eye inside the shell the volume names: there the sky is behind a pane, dark round it, and the beam comes in
+   *  through that pane. */
+  skyInside: 1,
   /** How clearly shade cuts into it: 1 as it is, more: a ray with a little shade in it is a good deal darker. */
   crisp: 5,
   /** The same looking across the sun, where the air should show as beams and not as a veil. */
   shaft: 8,
+  /** Beams seen from the side, more than 63 degrees from the sun: there they lie side by side before a wall, where against the sun
+   *  they add up to one glow. So many times `beams` in place of `aside`; 0: no such light, and nothing below counts. It stays
+   *  off the ground, where it would be mist: none up to 2 metres above the foot of `subjects.box`, all from 4.5.
+   *  Such beams need the dust of a closed hall: where the volume names a shell, only an eye inside it sees them, less over the
+   *  last metres to a wall or door. From inside they also show beyond a door. */
+  side: 0,
+  /** Only where the shell has thick panes (`glass.thickness`, panes that carry their own): such a shell lets the sun in by wide
+   *  openings, and each makes a beam. Through one of many small holes, with a mere film for glass, thin beams add up to mist. */
+  sidePanes: false,
+  /** The sun's height in degrees up to which there is none of it; whole from half as high again. */
+  sideFrom: 0,
+  /** In place of `clear` and `through`: beams also stand close by. */
+  sideClear: 4,
+  sideThrough: 50,
+  /** In place of `shaft`: less, and more of the beams is left, with a softer edge. */
+  sideShaft: 4,
+  /** In place of `tint`: a beam should have the colour of the patch it leaves on a wall; '': as `tint`. */
+  sideTint: '',
+  /** The most it sends to the eye, as a share of the sun's light on white ground; it comes near that softly. 0: no such end. */
+  sideMost: 0,
+  /** How unevenly dust hangs in it, 0 to 1, in slow swells about that many metres wide; 0: evenly. */
+  swell: 0,
+  swellSize: 14,
+
   /** Metres before the eye that stay clear there: what is near keeps its darks. */
   clear: 15,
   /** Metres into the air by which a third of it is left: with all of a long view added up, beams melt into a veil. */
@@ -58,23 +90,36 @@ let still: MediaQueryList | null = null;
 /** Seconds the dust has been moving; one fixed instant on a `?shot` page and for people who ask for less motion. */
 export const dustTime = (seconds: number, shot: boolean, less: boolean) => shot || less ? 100 : seconds % 3600;
 
+/** How high the sun is: 0 up to 20 degrees, 1 from 50. */
+export const sunHigh = ({ position: p, target: { position: t } }: Pick<THREE.DirectionalLight, 'position' | 'target'>) => THREE.MathUtils.smoothstep((p.y - t.y) / Math.max(p.distanceTo(t), 1e-6), 0.34, 0.77);
+
+const eyeAt = new THREE.Vector3();
+/** How far inside a shell this place is, 0 to 1, without a step at the wall: the share of the places a few metres round it. */
+export function insideShell(shell: Pick<ShellMask, 'at'> | null, { x, y, z }: THREE.Vector3): number {
+  let inside = 0; if (!shell) return 0;
+  for (let k = -3; k <= 3; k++) for (let j = 0; j <= 1; j++) for (let i = -3; i <= 3; i++) inside += shell.at(x + i, y + j, z + k);
+  return THREE.MathUtils.smoothstep(inside / 98, 0.1, 0.9);
+}
+
 registerLookPass({
   id: 'air', order: 100, gives: 'light',
   wants: ({ air: k }) => k.beams > 0 || k.glow > 0,
   start: ({ uniforms }) => {
+    still ??= globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
     const none = { uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) } };
     const lamps = volumeUniforms(), strength = { uAirBeams: { value: 0 }, uAirGlow: { value: 0 } };
-    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 } });
+    march = passMaterial(MARCH_FRAG, { ...uniforms, ...airLight, ...none, ...lamps, uAirClose: { value: 0 }, ...strength, uAirThrough: { value: 50 }, uAirShelter: { value: 0 }, uAirClear: { value: 0 }, uAirSwell: { value: new THREE.Vector3(0, 14, 0) }, uAirNear: { value: new THREE.Vector2(4, 50) } });
     across = passMaterial(ACROSS_FRAG, { ...uniforms, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() } });
-    blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirBare: { value: 1 }, uAirTint: { value: new THREE.Color() } });
+    blur = passMaterial(BLUR_FRAG, { ...uniforms, ...airLight, ...strength, uVolumeLight: lamps?.uVolumeLight ?? none.uVolumeLight, tAir: { value: null }, uAirSize: { value: new THREE.Vector2() }, uAirOpen: { value: 0 }, uAirCrisp: { value: 1 }, uAirShaft: { value: 1 }, uAirBare: { value: 1 }, uAirTint: { value: new THREE.Color() }, uAirSideTint: { value: new THREE.Color() } });
     return () => { march?.dispose(); across?.dispose(); blur?.dispose(); march = across = blur = null; };
   },
-  draw: ({ record: { air: k, subjects: { box } }, light, height, map, fill }) => {
+  draw: ({ record: { air: k, subjects: { box }, volume: { shell } }, light, camera, height, seconds, shot, map, fill }) => {
     if (!march || !across || !blur) return null;
-    const lamps = march.uniforms.uVolumeLight.value as THREE.Color, sun = readAirLight(light, k, box) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
+    const lamps = march.uniforms.uVolumeLight.value as THREE.Color, inside = insideShell(volumeShell.now, camera.getWorldPosition(eyeAt)), sun = readAirLight(light, k, box, shell.length ? inside : 1) && k.beams > 0, glow = k.glow > 0 && lamps.r > 0 && !!march.uniforms.uVolume.value;
     if (!sun && !glow) return null;
     if (march.defines.STEPS !== k.steps) { march.defines.STEPS = k.steps; march.needsUpdate = true; }
-    march.uniforms.uAirBeams.value = sun ? k.beams / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirBare.value = k.sky;
+    march.uniforms.uAirBeams.value = sun ? k.beams * (1 + (k.beamsHigh - 1) * sunHigh(light.sun)) / 100 : 0; march.uniforms.uAirGlow.value = glow ? k.glow / 100 : 0; march.uniforms.uAirClose.value = k.glowFrom; march.uniforms.uAirShelter.value = k.shelter; march.uniforms.uAirThrough.value = k.through; march.uniforms.uAirClear.value = k.clear; (march.uniforms.uAirNear.value as THREE.Vector2).set(k.sideClear, k.sideThrough); blur.uniforms.uAirShaft.value = k.shaft; (blur.uniforms.uAirTint.value as THREE.Color).set(k.tint); (blur.uniforms.uAirSideTint.value as THREE.Color).set(k.sideTint || k.tint); blur.uniforms.uAirOpen.value = k.open; blur.uniforms.uAirCrisp.value = k.crisp; blur.uniforms.uAirBare.value = THREE.MathUtils.lerp(k.sky, k.skyInside, inside);
+    (march.uniforms.uAirSwell.value as THREE.Vector3).set(k.swell, Math.max(k.swellSize, 0.1), 0.2 * dustTime(seconds, shot, still?.matches ?? false));
     const scale = Math.min(0.5, k.rows / height), rough = map('air-rough', scale), half = map('air-half', scale), to = map('air', scale);
     fill(march, rough);
     across.uniforms.tAir.value = rough.texture; blur.uniforms.tAir.value = half.texture;
@@ -90,12 +135,12 @@ let dust: AirDust | null = null;
 registerLookFrame({
   id: 'air-dust', order: 100, // after the volume
   start: ({ scene }) => { const mine = dust = new AirDust(scene); still ??= globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null; return () => { mine.dispose(); if (dust === mine) dust = null; }; },
-  frame: ({ record: { air: k, subjects: { box } }, tier, light, renderer, camera, seconds, shot }) => {
+  frame: ({ record: { air: k, subjects: { box }, volume: { shell } }, tier, light, renderer, camera, seconds, shot }) => {
     if (!dust) return;
     dust.resize(tier === 'full' ? k.specks : 0);
     if (!k.specks || tier !== 'full') return;
     const u = dust.own, lamps = volumeUniforms();
-    dust.show(readAirLight(light, k, box) || (!!lamps?.uVolume.value && lamps.uVolumeLight.value.r > 0));
+    dust.show(readAirLight(light, k, box, shell.length ? insideShell(volumeShell.now, camera.getWorldPosition(eyeAt)) : 1) || (!!lamps?.uVolume.value && lamps.uVolumeLight.value.r > 0));
     u.uDustTime.value = dustTime(seconds, shot, still?.matches ?? false);
     u.uDustScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
     u.uDustLight.value.set(k.speckSun, k.speckLamp); u.uDustTint.value.set(k.tint); u.uAirClose.value = k.glowFrom;
