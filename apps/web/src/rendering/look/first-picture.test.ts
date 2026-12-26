@@ -365,3 +365,14 @@ void test('what was refused in a frame that was not drawn does not hold the cove
   for (let i = 0; i < 3; i++) { first.frame(); assert.equal(first.whole(() => {}, true), false, 'a picture the first one needs'); assert.equal(first.rest(), true); }
   done = true; first.frame(); assert.equal(first.whole(() => {}, true), true); assert.equal(first.rest(), false); assert.equal(draw(), true, 'all of it is there'); first.detach();
 });
+
+void test('after the cover the shadow of a new thing waits for its program and comes by itself; one that stands in for something seen throws its own at once', () => {
+  const { seen, renderer } = canvas(), { scene, camera } = world(), first = new FirstPicture(); renderer.shadowMap.enabled = true; renderer.shadowMap.autoUpdate = false; seen.ready = true; begin(first, renderer);
+  let asked = 0; const frame = () => { first.frame(); first.drawing(scene); renderer.render(scene, camera); first.drawing(null); return first.over(() => { asked++; renderer.shadowMap.needsUpdate = true; }); };
+  let n = 0; renderer.shadowMap.needsUpdate = true; while (!frame() && n++ < 60); assert.equal(first.waiting, false); for (let i = 0; i < 4; i++) frame(); asked = 0;
+  const add = (standsIn: boolean) => { // drawn many at once: another program for its shadow too
+    const o = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2); o.castShadow = true; o.userData.standsIn = standsIn; scene.add(o); return o; };
+  seen.ready = false; const { held } = seen; add(false); renderer.shadowMap.needsUpdate = true; for (let i = 0; i < 3; i++) frame();
+  assert.equal(seen.held, held, 'nobody waits'); assert.ok(asked >= 3, 'the map is drawn again until it is whole');
+  seen.ready = true; for (let i = 0; i < 6; i++) frame(); asked = 0; frame(); assert.equal(asked, 0, 'whole');
+});

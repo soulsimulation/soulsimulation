@@ -54,3 +54,7 @@ test('a machine far too slow goes under one pixel a point only as far as 30 a se
   const of = (full: number) => (r: number) => 4 + full * r * r / 4;
   const one = visit([[120, of(110)]]); assert.equal(one.ratio, 1, JSON.stringify(one.log)); const less = visit([[120, of(200)]]); assert.ok(less.ratio < 0.85 && less.ratio > 0.65, JSON.stringify(less.log)); assert.equal(visit([[240, of(2000)]]).ratio, 0.5);
 });
+test('pictures that hold a first draw, one in two of the first seconds, are not taken for a slow machine', () => {
+  let n = 0; const { log } = visit([[3, () => n++ % 2 ? 60 : 17], [120, () => 17]]);
+  assert.deepEqual(log, []);
+});
