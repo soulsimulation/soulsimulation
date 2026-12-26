@@ -823,7 +823,9 @@ export class WorldEntityLayer {
       // CE8: attention hints keep the current rev; the sites layer parses each message once.
       if (m.kind === 'world-build') { if ((m as { event?: unknown }).event === 'attention' || (typeof m.rev === 'number' && m.rev > this.sites.maxRev)) this.sites.apply(m); continue; }
       if (m.kind !== 'world-diff' || typeof m.seq !== 'number' || m.seq <= this.seq) continue;
-      if (lightDiffAhead(this.model,m,depictedTick)||wateringDiffAhead(this.model,m,depictedTick)||itemDiffAhead(this.model,m,depictedTick)||((m as DiffMsg).at??-Infinity)>=this.pastUpTo) return;
+      // #11064: looking back, the moment shown never reaches today's time: a change waits for the work on the past alone, which draws what was another then
+      const reached = this.pastUpTo === Infinity ? depictedTick : Infinity;
+      if (lightDiffAhead(this.model,m,reached)||wateringDiffAhead(this.model,m,reached)||itemDiffAhead(this.model,m,reached)||((m as DiffMsg).at??-Infinity)>=this.pastUpTo) return;
       this.stats.edgeSeen++;
       if (m.seq > this.seq + 1) { void this.resync(); return; }  // a gap: something was missed; take the whole picture again
       try { this.applyDiff(m as unknown as DiffMsg); this.stats.applied++; this.hands(depictedTick, true); } catch (e) { this.stats.lastError = String(e); this.seq = m.seq; }
