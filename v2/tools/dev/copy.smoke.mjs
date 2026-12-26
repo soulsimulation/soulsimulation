@@ -238,10 +238,11 @@ console.log(`gone on with in ${c.took} s: ${/^folder .*: (.*)$/m.exec(c.out)?.[1
 assert.match(c.out, /^folder .* MB, past back to /m);
 const same = soul(c, 'status');
 assert.deepEqual([c.world, same.soul, same.connected], [`http://127.0.0.1:${port}/w/pond-village/`, its, true], 'the same address, the same Soul');
-const page = (id) => id.replace(/-(\d+)$/, '.$1'), metres = (n) => n?.pos.map((um) => um / 1e6), was = await moment(c, before);
-// The minute that was open at the stop is in the past again some seconds after a start.
+const page = (id) => id.replace(/-(\d+)$/, '.$1'), metres = (n) => n?.pos.map((um) => um / 1e6);
+// The minute that was open at the stop, which may hold both moments, is in the past again some seconds after a start.
 let then;
 for (const end = Date.now() + 20_000; !(then = await moment(c, after)).has(page(hill)) && Date.now() < end;) await sleep(1000);
+const was = await moment(c, before);
 assert.deepEqual([metres(was.get(page(bench))), was.has(page(hill))], [[-6, 0, -4], false], 'before the change');
 assert.deepEqual([metres(then.get(page(bench))), then.has(page(hill))], [[-9, 0, -4], true], 'and after it, both from before the stop');
 done(god(c, 'move', bench, '--at', '-12,0,-4'));
