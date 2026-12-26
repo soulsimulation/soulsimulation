@@ -307,6 +307,10 @@ impl Tokens {
                 .ok()
                 .and_then(|b| b.try_into().ok())
                 .ok_or_else(bad)?;
+            // An operator of the site has no lasting token: only the short one the directory's word gives.
+            if matches!(grant, Grant::Actor(a) if replica::operator::acts(a)) {
+                continue;
+            }
             t.add(grant, hash);
             if let Some(a) = account {
                 t.set_account(grant, a);

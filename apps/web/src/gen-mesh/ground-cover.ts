@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import { blockCellsSteps, BLOCK_CELL } from './ecology.mesh.ts';
 import { browserQuality } from '../quality-tier.ts';
+import { comesNew } from '../rendering/newly-come.ts';
 import { COVER_CELL, KINDS, REC, cellKind, cellSites, areaKind, coverIndex, coverOf, coverOutline, coverPalette, prefix, type CellSites, type CoverIndex } from './ground-cover-recipe.ts';
 
 /** Per kind: full density within d0 (m), thinning as (d0/d)^exp, gone by dmax; survivors grow by up to maxScale. */
@@ -159,6 +160,7 @@ export class GroundCover {
       mesh.geometry.setAttribute('coverRank', rank);
       mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = true; mesh.raycast = () => {};
       mesh.name = `ground cover: ${kind}`; mesh.userData.cameraTransparent = true; mesh.userData.edenWindMode = 'grass'; mesh.userData.keepDetail = true;
+      comesNew(mesh);   // the first of a kind comes into range where nothing stood
       this.group.add(mesh);
       return { kind, k, mesh, rank };
     });

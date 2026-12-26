@@ -326,7 +326,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   put the slice and the limits on a machine live, restarting nothing: `sudo bash v2/tools/ops/memory-bounds.sh apply`
   (it backs up what it replaces and prints the undo, `memory-bounds.sh undo <backup>`); `memory-bounds.sh check` reads
   the effective values back from systemd and the cgroup files. `start_within_s` is how long `deploy` waits for the world to
-  serve (30 s when not listed). Once a build with this and #4069 is installed on production, the hand-added drop-ins
+  serve (120 s when not listed). Once a build with this and #4069 is installed on production, the hand-added drop-ins
   `worldd@<Eden>.service.d/40-memory.conf` and `30-start-timeout.conf` can be removed (`systemctl daemon-reload`
   after): `limits.conf` carries Eden's 4 GB (it sorts after `40-memory.conf`, so it already wins), and worldd's start-up progress replaces the raised start timeout.
   There is never a `CPUQuota`: it throttles the clock and slows world time. `MemoryHigh` stays `infinity`: below the

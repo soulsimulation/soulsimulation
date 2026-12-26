@@ -1324,6 +1324,25 @@ fn a_helpers_boxes_and_floors_stay_inside_its_area_and_what_stood_before_is_let_
     outside(r, 0, &reaches(&named(old), 1_500));
     // Moving it back inside passes, and so does removing one.
     by(&mut w, as_helper, vec![shift(old, 8_000)]).expect("back inside");
+    // A box put on it reaches over; one that the same edit takes off again does not.
+    let wing = Value::Array([2_500, 0, 500, 500, 0, 0, 2_000, 0, 0].map(mm).to_vec());
+    let hash = replica::edit::row_hash(&wing).expect("a box's hash");
+    let name = vec![mm(2_500), mm(0), Value::Bytes(hash.to_vec())];
+    let (node, field) = (Ref::Node(old), 12);
+    let put = Op::Rows {
+        node,
+        field,
+        rows: vec![wing],
+    };
+    let out = Op::RowsOut {
+        node,
+        field,
+        rows: vec![Value::Array(name)],
+    };
+    by(&mut w, as_helper, vec![put.clone(), out]).expect("put on and taken off");
+    let r = by(&mut w, as_helper, vec![put]);
+    let wing = format!("box 1 of {}", replica::world_model::show(old));
+    outside(r, 0, &reaches(&wing, 1_000));
     let remove = Op::Remove {
         node: Ref::Node(gone),
     };
@@ -1731,6 +1750,38 @@ fn a_helper_shapes_and_paints_the_land_of_its_own_area_and_the_ground_itself_is_
     stays_inside(r, 0, "tile 1 0 reaches 24000 mm over");
     let r = g.help(vec![set(25, Value::Array(tiles[..3].to_vec()))]);
     stays_inside(r, 0, "tile 0 0 reaches 8000 mm over");
+    // So is one taken out by its name; in an area that holds all of it, it goes and may be laid again.
+    let out = |x: i64, z: i64, row: &Value| {
+        let hash = replica::edit::row_hash(row).expect("a tile's hash");
+        let name = vec![mm(x), mm(z), Value::Bytes(hash.to_vec())];
+        Op::RowsOut {
+            node: ground,
+            field: 25,
+            rows: vec![Value::Array(name)],
+        }
+    };
+    let r = g.help(vec![out(0, 0, &ridge(200))]);
+    stays_inside(r, 0, "tile 0 0 reaches 8000 mm over");
+    let corner = flat((-1, -1));
+    let area = |to: i64| {
+        vec![helpers_row(
+            "c:house",
+            "part:house",
+            [-to, -to, to, to],
+            helper_id(7),
+        )]
+    };
+    g.areas(area(16_000));
+    let r = g.help(vec![
+        rows(corner.clone()),
+        out(-1, -1, &corner),
+        rows(flat((-2, 0))),
+    ]);
+    stays_inside(r, 2, "tile -2 0 reaches 16000 mm over");
+    g.help(vec![out(-1, -1, &corner)])
+        .expect("a tile inside goes");
+    g.help(vec![rows(corner)]).expect("and is laid again");
+    g.areas(area(8_000));
 
     // The rest of the ground is the whole world's.
     let whole = "the open ground is the whole world's";
