@@ -41,7 +41,11 @@
       "effects": []
     }
   },
-  "looks": {"model":"look:lawn"},
+  "looks": { "model": "look:lawn", "shape": {
+    "shapes": [
+      {"kind": "box", "at": [0, 20, 0], "size": [20000, 40, 20000], "tint": "grass", "material": "grass"}
+    ],
+    "round": 10, "palette": {"grass": "#6fa84a"}, "tags": ["ground", "grass"] } },
   "text": {
     "card": "A mown lawn: wander across it, or lie on the grass to nap or watch the sky.",
     "ground": "ground",

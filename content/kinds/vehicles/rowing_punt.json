@@ -55,6 +55,7 @@
         360,
         0
       ],
+      "yaw_mdeg": 90000,
       "stand": "plank"
     },
     "rider_b": {
@@ -66,6 +67,7 @@
         360,
         0
       ],
+      "yaw_mdeg": 90000,
       "stand": "plank"
     }
   },
@@ -76,6 +78,7 @@
       1350
     ]
   },
+  "looks": {"shape": {"shapes": [{"kind": "box", "at": [0, 75, -570], "size": [3250, 100, 180], "tint": "plank"}, {"kind": "box", "at": [0, 75, -380], "size": [3250, 100, 180], "tint": "cedar"}, {"kind": "box", "at": [0, 75, -190], "size": [3250, 100, 180], "tint": "plank"}, {"kind": "box", "at": [0, 75, 0], "size": [3250, 100, 180], "tint": "cedar"}, {"kind": "box", "at": [0, 75, 190], "size": [3250, 100, 180], "tint": "plank"}, {"kind": "box", "at": [0, 75, 380], "size": [3250, 100, 180], "tint": "cedar"}, {"kind": "box", "at": [0, 75, 570], "size": [3250, 100, 180], "tint": "plank"}, {"kind": "box", "at": [0, 285, -625], "size": [3350, 410, 70], "tint": "cedar"}, {"kind": "box", "at": [0, 510, -625], "size": [3390, 50, 100], "tint": "rim"}, {"kind": "box", "at": [-1625, 260, 0], "size": [110, 400, 1220], "tint": "cedar"}, {"kind": "box", "at": [0, 285, 625], "size": [3350, 410, 70], "tint": "cedar"}, {"kind": "box", "at": [0, 510, 625], "size": [3390, 50, 100], "tint": "rim"}, {"kind": "box", "at": [1625, 260, 0], "size": [110, 400, 1220], "tint": "cedar"}, {"kind": "box", "at": [-650, 325, 0], "size": [330, 70, 1200], "tint": "plank"}, {"kind": "box", "at": [-750, 542, -625], "size": [60, 15, 70], "tint": "metal"}, {"kind": "box", "at": [-750, 542, 625], "size": [60, 15, 70], "tint": "metal"}, {"kind": "box", "at": [650, 325, 0], "size": [330, 70, 1200], "tint": "plank"}, {"kind": "box", "at": [550, 542, -625], "size": [60, 15, 70], "tint": "metal"}, {"kind": "box", "at": [550, 542, 625], "size": [60, 15, 70], "tint": "metal"}, {"kind": "box", "at": [0, 382, -480], "size": [2200, 45, 45], "tint": "plank"}, {"kind": "box", "at": [1250, 382, -480], "size": [460, 35, 150], "tint": "blade"}, {"kind": "box", "at": [-1230, 382, -480], "size": [280, 55, 55], "tint": "rim"}, {"kind": "box", "at": [0, 382, 480], "size": [2200, 45, 45], "tint": "plank"}, {"kind": "box", "at": [1250, 382, 480], "size": [460, 35, 150], "tint": "blade"}, {"kind": "box", "at": [-1230, 382, 480], "size": [280, 55, 55], "tint": "rim"}], "round": 10, "palette": {"cedar": "#995b32", "rim": "#573623", "plank": "#c7985b", "metal": "#5d6966", "blade": "#d3b681"}, "tags": ["transport", "vehicle", "boat", "water", "rowing"]}},
   "motion": {
     "how": "fixed"
   },

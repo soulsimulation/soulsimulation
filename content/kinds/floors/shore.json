@@ -3,7 +3,12 @@
   "kind": "eden:shore",
   "owner": "place",
   "geometry": {"bounds_mm":[20000,300,20000]},
-  "looks": {"model":"look:shore"},
+  "looks": { "model": "look:shore", "shape": {
+    "shapes": [
+      {"kind": "box", "at": [0, 40, -1500], "size": [20000, 80, 17000], "tint": "sand", "material": "sand"},
+      {"kind": "box", "at": [0, 25, 8500], "size": [20000, 50, 3000], "tint": "wet", "material": "sand"}
+    ],
+    "round": 10, "palette": {"sand": "#d9bf86", "wet": "#b59a68"}, "tags": ["ground", "sand"] } },
   "text": {
     "card": "The beach or stony edge of a lake or pond, down to the water.",
     "ground": "ground",
