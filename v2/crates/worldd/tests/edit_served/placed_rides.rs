@@ -1,4 +1,4 @@
-//! #ISSUE, #11169, served: a boat and a balloon that a creator puts down in a running world go as one does that was there
+//! #11183, #11169, served: a boat and a balloon that a creator puts down in a running world go as one does that was there
 //! when the world was laid out. A Soul gets into the boat at the bank, rows it out and back and gets off; moved to
 //! another water it is rowed there, taken back it is where it was before, on dry ground it goes nowhere and says why, and
 //! all of it holds after a restart; one that an older build left without a course is given it by the next start. A
@@ -31,7 +31,11 @@ fn seeded(tag: &str) -> Shore {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
-    for f in ["body/humanoid.json", "vehicles/rowing_boat.json", "rides/balloon.json"] {
+    for f in [
+        "body/humanoid.json",
+        "vehicles/rowing_boat.json",
+        "rides/balloon.json",
+    ] {
         let name = Path::new(f).file_name().unwrap();
         std::fs::copy(root.join(f), entries.join(name)).expect("a shipped entry");
     }
@@ -123,9 +127,9 @@ impl Shore {
         let (copy, _) = served_copy(&self.w);
         let t = copy.tree();
         let on = t.children(t.handle(self.w.ground)?)?;
-        on.iter().filter_map(|&h| t.node(h)).find_map(|n| {
-            (replica::world_model::plain(n.kind().as_str()) == kind).then(|| n.id())
-        })
+        on.iter()
+            .filter_map(|&h| t.node(h))
+            .find_map(|n| (replica::world_model::plain(n.kind().as_str()) == kind).then(|| n.id()))
     }
 
     fn field(&self, thing: Id, f: u64) -> Option<Value> {
@@ -154,7 +158,10 @@ impl Shore {
                 return;
             }
             let waited = world_since(&self.w, from);
-            assert!(waited < Duration::from_secs(240), "{to:?}, {there}: at {x}, {z}");
+            assert!(
+                waited < Duration::from_secs(240),
+                "{to:?}, {there}: at {x}, {z}"
+            );
             pass(&self.w, Duration::from_millis(500));
         }
     }
@@ -187,12 +194,19 @@ fn a_boat_put_down_in_a_running_world_is_rowed() {
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     let boat = y.place(1, "eden:rowing_boat", MOORED);
     let [x, up, z] = y.at(boat);
-    assert_eq!([x, up, z], [MOORED[0], 150, MOORED[1]], "moored where it lies, on the water");
+    assert_eq!(
+        [x, up, z],
+        [MOORED[0], 150, MOORED[1]],
+        "moored where it lies, on the water"
+    );
     y.rows(&mut ada, boat, MOORED, OUT);
 
     // Moved to the other water, it is rowed there; the move taken back, here again.
     let node = Ref::Node(boat);
-    let moved = |to| Op::Move { node, at: y.spot(to) };
+    let moved = |to| Op::Move {
+        node,
+        at: y.spot(to),
+    };
     y.edit(30, moved(THERE));
     y.rows(&mut ada, boat, THERE, FAR);
     y.edit(60, moved(MOORED));
@@ -201,11 +215,20 @@ fn a_boat_put_down_in_a_running_world_is_rowed() {
     // On dry ground it goes nowhere, and says why.
     y.edit(90, moved(DRY));
     assert!(y.course(boat).is_none(), "on no course");
-    assert!(y.field(boat, F_STEER).as_ref().and_then(sim::courses::punts::Steer::read).is_none());
+    assert!(
+        y.field(boat, F_STEER)
+            .as_ref()
+            .and_then(sim::courses::punts::Steer::read)
+            .is_none()
+    );
     let got = ada.act("eden:ride", boat, BTreeMap::new());
     assert_eq!(got.kind, 1, "one may sit in it all the same: {got:?}");
     let got = steer(&mut ada, boat, OUT);
-    assert_eq!((got.kind, got.reason.as_str()), (2, "not-a-carrier"), "{got:?}");
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "not-a-carrier"),
+        "{got:?}"
+    );
     assert!(got.detail.contains("does not float"), "{got:?}");
     let got = ada.act("eden:stand", body_of(&y.w, ada.soul), BTreeMap::new());
     assert_eq!(got.kind, 1, "{got:?}");
@@ -242,7 +265,11 @@ fn a_balloon_put_down_in_a_running_world_flies_with_its_rider() {
     let mut ada = Hand::new(&y.socket, &y.w, y.w.souls[0]);
     let home = [0, -112_000];
     let balloon = y.place(1, "eden:balloon", home);
-    assert_eq!(y.at(balloon), [home[0], 0, home[1]], "it waits for its riders");
+    assert_eq!(
+        y.at(balloon),
+        [home[0], 0, home[1]],
+        "it waits for its riders"
+    );
     let got = ada.act("eden:ride", balloon, BTreeMap::new());
     assert_eq!(got.kind, 1, "into its basket: {got:?}");
     y.until(balloon, home, false);

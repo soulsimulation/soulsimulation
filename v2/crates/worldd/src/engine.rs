@@ -10110,7 +10110,8 @@ impl Engine {
         // #11169: the courses of what an edit put down, and of what the start found with none (Eden's launch balloon on a
         // world seeded before its rides flew).
         for given in slots.courses_given() {
-            self.out.extend(crate::carrier::begin(live, slots, given, now));
+            self.out
+                .extend(crate::carrier::begin(live, slots, given, now));
         }
         // N14: the courses of the rides whose runs were registered (a start) or registered again (a god edit).
         let changed = slots.runs_changed();
