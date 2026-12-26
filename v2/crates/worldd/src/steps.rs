@@ -1026,6 +1026,8 @@ struct Sent {
     to: Vec3,
     /// Its walk there has begun.
     under_way: bool,
+    /// It is on a ladder on its way there.
+    climbs: bool,
     /// The corners it still goes by, its place last: its place alone where it walks there straight. None while no such
     /// way is known: they are searched once it is under way.
     way: Option<Vec<Vec3>>,
@@ -1083,7 +1085,8 @@ fn i7794_one_lets_others_pass_for_ten_seconds_in_all_on_its_way_to_a_place() {
 /// way along a wall, or round a build). It would find the `i`th in its way there, and may not come past. Of two in each other's way so, the one with less left to go waits. While another's way is not known yet, one
 /// with less left that has not set out waits for that too: it could stand in it before it is. Everybody else sets out at
 /// once, and nobody waits for one that is past, has arrived or has left, nor for one that is `waiting` itself: asked for
-/// one after the other, somebody always goes.
+/// one after the other, somebody always goes. #9142: one on a ladder waits for nobody: it would hang there with no walk,
+/// at no work of its build's, with the ladder shut to the others.
 fn lets_pass(
     all: &[Sent],
     i: usize,
@@ -1105,7 +1108,7 @@ fn lets_pass(
                 && beside(*a, *b, at, room).into_iter().any(|q| !free(o, q))
         })
     };
-    if left(i) <= crate::bodies::ON_PLACE {
+    if all[i].climbs || left(i) <= crate::bodies::ON_PLACE {
         return None;
     }
     (0..all.len()).find(|&o| {
@@ -1152,6 +1155,7 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
         feet,
         to,
         under_way: way.is_some(),
+        climbs: false,
         way: way.filter(|w| !w.is_empty()).map(<[Vec3]>::to_vec),
     };
     // A build 1.8 m by 3.8 m between the two places, nobody's ground.
@@ -1218,6 +1222,12 @@ fn i7794_one_waits_only_where_the_others_way_has_no_room_beside_its_place() {
     let round_it = || sent(p(2_000, 0), short, None);
     assert_eq!(waits(&[along(), round_it()]), [Some(1), None]);
     assert_eq!(waits(&[round_it(), along()]), [Some(1), None]);
+    // #9142: not so one on a ladder.
+    let climbing = Sent {
+        climbs: true,
+        ..round_it()
+    };
+    assert_eq!(waits(&[climbing, along()]), [None, None]);
     // Three, the place of each in the way of the next: two of them stand, and the third goes.
     let corners = [p(-1_254, -2_254), p(1_254, -2_254), p(1_254, 2_254)];
     let ring = [0, 1, 2].map(|k: usize| {
@@ -2226,6 +2236,18 @@ fn turned_as_its_ground(q: Quat) -> bool {
         })
 }
 
+/// Whether a part `half` as long comes down between two of `radius` who carry it by its ends, `span` apart (all µm).
+fn comes_down_past(span: i64, half: i64, radius: i64) -> bool {
+    span / 2 >= half + radius
+}
+
+/// A joist, 1.829 m: as two take it up off the ground, and as they stand with it in their hands from a floor above.
+#[test]
+fn i9142_a_part_is_put_down_only_where_its_own_carriers_leave_it_room() {
+    let down = |each: i64| comes_down_past(2 * each * 1_000, 914_500, 280_000);
+    assert!(down(1_254) && !down(1_082));
+}
+
 #[test]
 fn i7794_a_part_on_its_side_is_not_turned_as_its_ground() {
     // A quarter turn onto its side.
@@ -3177,7 +3199,7 @@ impl Engine {
                         off.iter().position(|s| s.lets_another(m.body, *node, *at))
                     };
                     let kept = match &work {
-                        Ok(found @ (Some(_), places)) if below(found).is_none() => (free.iter())
+                        Ok((Some(_), places)) => (free.iter())
                             .zip(places)
                             .enumerate()
                             .find_map(|(k, (m, place))| Some((k, off(self, m, place)?))),
@@ -3192,8 +3214,23 @@ impl Engine {
                         for j in others {
                             let mut order = free.clone();
                             order.swap(k, j);
-                            let other =
-                                self.take_stations(&tree, b, site, &kind, (&members, &order), now);
+                            let other = match &work {
+                                // One handed down goes by its plan: that is as good for two alike on the same floor,
+                                // whichever of them stands where.
+                                Ok(found) if below(found).is_some() => {
+                                    let on = |n: usize| found.1.get(n).map(|p| Some(p.0) == ground);
+                                    let of = |n: usize| {
+                                        let who = free[n].body;
+                                        (hand_up::is_short(b, who), hand_up::frame_of(c, who))
+                                    };
+                                    if on(k) != on(j) || of(k) != of(j) {
+                                        continue;
+                                    }
+                                    Ok(found.clone())
+                                }
+                                _ => self
+                                    .take_stations(&tree, b, site, &kind, (&members, &order), now),
+                            };
                             let Ok(other) = other else {
                                 continue;
                             };
@@ -3207,6 +3244,9 @@ impl Engine {
                                 // Whoever stood in its way goes now: that does not send them back.
                                 if let Some(off) = self.stations_off.get_mut(&activity) {
                                     off[n].kept.by = None;
+                                }
+                                if let Some(planned) = self.hand_ups.get_mut(&activity) {
+                                    planned.trade(free[k].body, free[j].body);
                                 }
                                 (work, free) = (Ok(other), order);
                                 break;
@@ -3821,6 +3861,7 @@ impl Engine {
                             feet,
                             to: *to,
                             under_way,
+                            climbs: c.carried(m.body),
                             way,
                         },
                     ))
@@ -11233,6 +11274,9 @@ impl Engine {
         let (center, turn) = carry.load.lying((lay.position, lay.orientation))?;
         let (at, face) = guide(carry, center, turn)?;
         let (_, behind) = ends_at(carry, center, turn)?;
+        let c = &b.runner.controller;
+        let radius = hands.iter().map(|h| class_radius(c, h.body) * 1000).max();
+        let past_them = comes_down_past(carry.span, carry.load.half_length, radius.unwrap_or(0));
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
         // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
         // All given up, the first is tried again once something that was there has moved or gone. A minute on the crew
@@ -11308,8 +11352,9 @@ impl Engine {
             ]
             .map(replica::sky::int);
             // A put on bare ground turns a part as the ground is. One that lay turned otherwise, on its side say, is
-            // set down as its crew holds it, which is as it took it up.
-            let a = if turned_as_its_ground(lay.orientation) {
+            // set down as its crew holds it, which is as it took it up. #9142: so is one whose crew stands as near to it
+            // as whoever took it from a floor above: a put would bring it down on its own carriers.
+            let a = if turned_as_its_ground(lay.orientation) && past_them {
                 let put =
                     BTreeMap::from([(1, ground.to_value()), (3, Value::Array(point.to_vec()))]);
                 at_member(&m, crew, Verb::Put, put)

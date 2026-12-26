@@ -130,6 +130,20 @@ impl Planned {
         }
     }
 
+    /// The two change places in it: each goes where the other went.
+    pub(super) fn trade(&mut self, one: Id, other: Id) {
+        for w in &mut self.who {
+            *w = match *w {
+                w if w == one => other,
+                w if w == other => one,
+                w => w,
+            };
+        }
+        if let Some(stepped) = &mut self.stepped {
+            stepped.retain(|w| ![one, other].contains(w));
+        }
+    }
+
     pub(super) fn slot(&self) -> u64 {
         self.job.1
     }
@@ -1668,6 +1682,23 @@ mod tests {
         other.follows(again);
         assert!(other.steps_on(id(2), near), "another place");
         assert!(!plan(500, false).steps_on(id(2), near), "handed up");
+    }
+
+    /// Two who go change places: each has the other's, is sent onto it anew, and nobody else's changes.
+    #[test]
+    fn i9142_two_who_hand_a_part_down_change_places() {
+        let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+        let places = [0, 1, 2].map(|x| (id(9), at(500 * x, 0), Quat::IDENTITY));
+        let who = vec![id(2), id(3), id(4)];
+        let lies = (at(0, 0), Quat::IDENTITY);
+        let mut planned = Planned::new((id(1), 3), lies, who.clone(), places.to_vec());
+        planned.stepped = Some(who.into_iter().collect());
+        planned.trade(id(2), id(4));
+        assert_eq!(planned.who, [id(4), id(3), id(2)]);
+        assert_eq!(planned.places, places);
+        let near = crate::bodies::ON_PLACE;
+        let on = [2, 3, 4].map(|n| planned.steps_on(id(n), near));
+        assert_eq!(on, [true, false, true]);
     }
 
     /// Each two who differ raise it once either way round, with one of the two who come first before others, and those
