@@ -1167,6 +1167,16 @@ impl Pairing {
                 }
             }
             ("approved", Some(grant)) => {
+                // A retired Soul gets no key. Read under this lock, which a retire takes too: none comes in between.
+                match db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM soul_profiles_v1 WHERE grant_text=?1 AND retired_at IS NOT NULL)",
+                    params![grant],
+                    |r| r.get(0),
+                ) {
+                    Ok(false) => {}
+                    Ok(true) => return refused("soul-retired"),
+                    Err(_) => return failed("store"),
+                }
                 let code: String = match db.query_row(
                     "SELECT code FROM pair_requests_v1 WHERE secret_hash=?1",
                     params![to_hex(&hash)],
