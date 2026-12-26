@@ -1,0 +1,53 @@
+# Trial, never merged: the Soul client to be published next (soul 82f27e990a6c98548a679c8b40f011fb59f5e014) with a world kit built here from this very commit of main.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-pin-ahead-2
+on: { push: { branches: ['trial/r2-pin-ahead-2'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-pin-ahead-2', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 82f27e990a6c98548a679c8b40f011fb59f5e014, ENGINE: ffc2a6d08baa5c154faf95c932ffd3aaf2b6afe7, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.39, KIT: '2.50' }
+jobs:
+  client:
+    name: the client, built from soul with its own published kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git fetch -q origin "$SOUL_SHA" && git checkout -q "$SOUL_SHA"
+          npm install --no-audit --no-fund --silent && node tools/kit.mjs fetch
+          node tools/release.mjs build --version "$NEXT" --commit "$SOUL_SHA" --out "$GITHUB_WORKSPACE/client"; cat "$GITHUB_WORKSPACE/client/release.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: r2-client, path: client, if-no-files-found: error, retention-days: 3 }
+  pin:
+    needs: client
+    name: "${{ matrix.part }}, pin: ${{ matrix.pin }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy: { fail-fast: false, matrix: { pin: [next, main], part: [client] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The programs of the published kit, and the pin
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir "$RUNNER_TEMP/k" && gh release download kit-2.50 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.50.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k"
+          B="$RUNNER_TEMP/k/bin/linux-x64" P="$RUNNER_TEMP/k/lib"; { echo "V2_BIN=$B"; echo "V2_REPLICA_PKG=$P"; echo "SOULS_REPLICA_PKG=$P"; for p in worldd gatewayd directoryd testworld; do echo "$(echo $p | tr a-z A-Z)=$B/$p"; done; } >> "$GITHUB_ENV"; ls -l "$B"
+          mkdir -p v2/target && cp -r "$B" v2/target/debug && ln -sfn debug v2/target/release && mkdir -p v2/target/wasm-load && cp -r "$P" v2/target/wasm-load/pkg
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-client --dir "$RUNNER_TEMP/got"; T=$(find "$RUNNER_TEMP/got" -name "soul-client-$NEXT.tar" | head -1); test -s "$T"
+          if [ "${{ matrix.pin }}" = next ]; then echo "SOUL_RELEASE_FROM=$T" >> "$GITHUB_ENV"; node .github/trial/pin.mjs .github/trial/pin-main.json "$(dirname "$T")/release.json" > "$RUNNER_TEMP/pin.json" && cp "$RUNNER_TEMP/pin.json" v2/client/release.json; fi
+          head -8 v2/client/release.json
+      - name: The pick-up check, and the tests that read the pinned client
+        if: matrix.part == 'client'
+        timeout-minutes: 25
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund --prefix packages zod@4.6.7
+          mkdir -p packages/node_modules/@souls && ln -sfn ../../ground packages/node_modules/@souls/ground && ln -sfn ../../generators packages/node_modules/@souls/generators
+          red=0; one() { ( cd "$1" && timeout 900 node --test --test-reporter=tap --test-name-pattern='^0[.]6[.](39|38|37|10):' --test-name-pattern='^creator approval' "$2" > "$RUNNER_TEMP/one.tap" 2>&1 ) && echo "GREEN $2 $(grep -E '^# (pass|skipped)' "$RUNNER_TEMP/one.tap" | tr '\n' ' ')" || { red=1; echo "RED $2"; grep -E "^ *not ok|error:|expected:|actual:" "$RUNNER_TEMP/one.tap" | cut -c1-600 | head -14; tail -3 "$RUNNER_TEMP/one.tap" | cut -c1-400; }; }
+          node v2/client/pin.mjs check | cut -c1-300 || red=1
+          one . tools/playtest/conference/owned-seats.test.mjs
+          one v2 client/test/compat/pinned/walk.test.mjs; grep -E '^(ok|not ok) ' "$RUNNER_TEMP/one.tap" | cut -c1-200; grep -nE 'error|exit|Error' "$RUNNER_TEMP/one.tap" | cut -c1-400 | head -12; exit $red
