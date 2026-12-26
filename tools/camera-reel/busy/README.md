@@ -58,7 +58,7 @@ Data in `timetables/<name>.json`; `--check` and the tests read every one. `cast`
 | `together` | the first invites, the others accept | `activity` (as `together kinds` names it), `at`, `joinAt` (when each comes: it grows), `short` (it ends by itself) |
 | `carry` | a crew lifts a load and sets it down elsewhere | `load`, `bring`, `then` |
 | `ride` | board a thing at its stop | `thing`, `at` |
-| `solo` | acts one after another | `acts` (`paint:@street-easel-1 picture=…`), `again`, `rest`, `end` |
+| `solo` | acts one after another | `acts` (`paint:@street-easel-1 picture=…`), `again`, `rest`, `end`; `at` for what the world doesn't walk to: a bed to sow or weed has to be within an arm's reach of it |
 | `move` | walk or jog along points | `path`, `gait`, `again` |
 
 A Soul is in one scene at a time. Leave time for the walk to a seat: about 0.9 s a metre outside, up to 3 s a metre into a
