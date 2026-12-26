@@ -1,14 +1,17 @@
-// #9623: what ends a throwaway copy, with stand-ins for its programs (the real ones: copy.smoke.mjs).
+// #9623: what ends a copy, thrown away or one that stays (#10887), with stand-ins for its programs (the real ones:
+// copy.smoke.mjs).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { clean, running, script } from './copy.mjs';
+import { began, clean, end, holder, running, script } from './copy.mjs';
 import { fresh, keyOf, record } from './copy-page.mjs';
 import { kept, leftWords, readExport } from './export-file.mjs';
+import { at, born, hold, past, weighs } from './stays.mjs';
 
 const COPY = join(import.meta.dirname, 'copy.mjs'), RUN = join(import.meta.dirname, 'run.sh');
 const mine = [], folders = [];
@@ -51,6 +54,125 @@ test('clean refuses a folder that is not a copy\'s', async () => {
   for (const d of [plain, unmarked]) { await assert.rejects(clean(d), /is not a copy's folder/); assert.ok(existsSync(d)); }
 });
 
+const SHORT = tmpdir().length > 40 ? '/tmp' : tmpdir();   // a folder that stays has a short path (macOS's own is long)
+/** The folder of a copy that stays, on `port`, its world there (`whole`) or its first start broken off. */
+function stayed(port = 7400, whole = true) {
+  const d = realpathSync(mkdtempSync(join(SHORT, 'pond-')));
+  folders.push(d);
+  mkdirSync(join(d, 'world'));
+  if (whole) writeFileSync(join(d, 'world/world.json'), '{}');
+  writeFileSync(join(d, 'stays'), JSON.stringify({ copy: 'pond-village', port, ...(whole && { born: '2026-12-25T00:00:00.000Z' }) }));
+  return d;
+}
+const held = (d, p) => writeFileSync(join(d, 'run'), JSON.stringify({ pid: p.pid, began: began(p.pid) }));
+
+test('a copy that stays: its end stops its programs and deletes nothing, and leaves a later run and a folder with a longer name alone', async () => {
+  const d = stayed(), beside = `${d}2`, owner = await program('stands in for run.sh'), later = await program('a later run.sh');
+  mkdirSync(beside); folders.push(beside);
+  const [its, other] = [await program(join(d, 'world')), await program(join(beside, 'world'))];
+  writeFileSync(join(d, 'pids'), `${its.pid}\n${other.pid}\n`);
+  assert.deepEqual(running(d), [its.pid], 'what names pond-…2 is not of pond-…');
+  await assert.rejects(clean(d), /is not a copy's folder that goes at its end/);
+  held(d, later);
+  await end(d, owner.pid, { graceMs: 500 });
+  assert.ok(!ended(its) && existsSync(join(d, 'run')), 'the folder is a later run\'s by now');
+  held(d, owner);
+  const before = readdirSync(d).filter((f) => f !== 'run');
+  await end(d, owner.pid, { graceMs: 500 });
+  await until('its program ends', () => ended(its));
+  assert.ok(!ended(other));
+  assert.deepEqual(readdirSync(d), before);
+});
+
+test('a copy that stays is left as it is when run.sh is killed, its programs are not', async () => {
+  const d = stayed(), owner = await program('stands in for run.sh'), p = await program(join(d, 'world'));
+  writeFileSync(join(d, 'pids'), `${p.pid}\n`);
+  held(d, owner);
+  assert.equal(spawnSync(process.execPath, [COPY, 'guard', d, String(owner.pid)], { stdio: 'ignore' }).status, 0);
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.ok(!ended(p), 'nothing happens while run.sh runs');
+  owner.kill('SIGKILL');
+  await until('the program ends', () => ended(p));
+  await until('the folder is nobody\'s', () => !existsSync(join(d, 'run')));
+  assert.ok(existsSync(join(d, 'world/world.json')));
+});
+
+test('a second start on a folder whose world runs says where it is, and touches nothing', async () => {
+  const d = stayed(7461), owner = await program('stands in for run.sh'), all = () => readdirSync(d, { recursive: true }).sort();
+  held(d, owner);
+  const before = all();
+  for (const args of [['--dir', d], ['--dir', `${d}/`, '--page'], ['--copy', 'empty', '--dir', d, '--port', '7470']]) {
+    const r = spawnSync('bash', [RUN, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmpdir(), CADDY: 'true' } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, new RegExp(`this world runs already, at http://127\\.0\\.0\\.1:7461/w/pond-village/, and is left as it is.* or kill ${owner.pid}\n$`));
+  }
+  assert.deepEqual([all(), ended(owner)], [before, false]);
+  await assert.rejects(hold(d, process.pid, 'pond-village', 7461), /another start has just taken/);
+  assert.equal(holder(d).pid, owner.pid);
+});
+
+test('a copy that stays keeps its name and address for good, and what cannot be one is refused in words', () => {
+  const d = stayed(7462), fresh = `${d}-new`, plain = realpathSync(mkdtempSync(join(SHORT, 'plain-')));
+  folders.push(plain);
+  writeFileSync(join(plain, 'notes.txt'), 'x');
+  assert.deepEqual(at(d), { dir: d, copy: 'pond-village', port: 7462, born: '2026-12-25T00:00:00.000Z' });
+  assert.deepEqual(at(`${d}/`, 'pond-village', '7462'), at(d));
+  assert.deepEqual(at(fresh, 'empty', ''), { dir: fresh, copy: 'empty', port: 7400, born: '' });
+  assert.ok(!existsSync(fresh), 'looking makes nothing');
+  for (const [args, said] of [
+    [[d, 'empty'], /holds a copy of pond-village, not of empty/], [[d, 'world'], /holds a copy of pond-village, not of world/], [[d, '', '7470'], /7462\/w\/pond-village\/ for good.*leave out --port/],
+    [[plain, 'empty'], /holds something already \(notes\.txt\)/], [[join(plain, 'notes.txt'), 'empty'], /is a file, not a folder/], [[join(plain, 'a b'), 'empty'], /has a space or a sign/],
+    [[join(plain, 'x'.repeat(69)), 'empty'], /at most 68 work/],
+  ]) assert.throws(() => at(...args), said);
+  writeFileSync(join(d, 'stays'), JSON.stringify({ copy: 'world', port: 7462, born: 'x' }));
+  assert.throws(() => at(d, 'world'), /a file is read only once/);
+  rmSync(join(d, 'world/world.json'));
+  assert.throws(() => at(d), /has no world in it any more/);
+  writeFileSync(join(d, 'stays'), '{');
+  assert.throws(() => at(d), /nobody can tell whose folder this is/);
+});
+
+test('a first start broken off before its world was whole begins anew, and one that was whole loses nothing', async () => {
+  const port = await new Promise((ok) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+  const half = stayed(port, false), whole = stayed(port);
+  assert.deepEqual(at(half, 'empty', String(port)), { dir: half, copy: 'empty', port, born: '' }, 'as it is asked for now');
+  for (const d of [half, whole]) {
+    const left = await program(join(d, 'world'));
+    for (const f of ['store', 'home', 'tmp']) mkdirSync(join(d, f));
+    for (const f of ['god.up', 'soul', 'mine.txt']) writeFileSync(join(d, f), '');
+    writeFileSync(join(d, 'pids'), `${left.pid}\n`);
+    writeFileSync(join(d, 'run'), JSON.stringify({ pid: 999_999, began: 'some day' }));   // a run that was killed with its watcher
+    await hold(d, process.pid, 'empty', port, 1);
+    await until('what that run left has ended', () => ended(left));
+    assert.equal(holder(d).pid, process.pid);
+  }
+  assert.deepEqual(readdirSync(half).sort(), ['mine.txt', 'run', 'stays']);
+  assert.deepEqual(readdirSync(whole).sort(), ['home', 'mine.txt', 'run', 'soul', 'stays', 'store', 'world']);
+  assert.deepEqual([half, whole].map((d) => at(d).runs), ['empty', 'pond-village'].map((n) => `http://127.0.0.1:${port}/w/${n}/`));
+  born(half);
+  assert.match(JSON.parse(readFileSync(join(half, 'stays'), 'utf8')).born, /^20/);
+  const busy = stayed(port), s = createServer();
+  await new Promise((ok) => s.listen(port, '127.0.0.1', ok));
+  await assert.rejects(hold(busy, process.pid, '', port, 1), /is taken by another program: this world's address is .* for good/);
+  s.close();
+  assert.ok(!existsSync(join(busy, 'run')), 'refused, it is nobody\'s');
+});
+
+test('a folder says how large it is and from when to when its past goes', () => {
+  const d = stayed(), day = (n, ...files) => { mkdirSync(join(d, 'world/history/bundles', n), { recursive: true }); for (const f of ['index', ...files]) writeFileSync(join(d, 'world/history/bundles', n, f), ''); };
+  mkdirSync(join(d, 'store'));
+  assert.match(weighs(d), /^\d+ MB, no past$/, 'an empty store is none');
+  writeFileSync(join(d, 'store/world'), '');
+  day('00000000', '00000000000000000000');   // the world's own beginning, before it has a clock
+  assert.match(weighs(d), /^\d+ MB, its past begins now$/);
+  day('00020813', '00001798256520000000-1d96', '00001798256700000000');
+  day('00020814');
+  assert.deepEqual(past(d), { from: 1798256520000, to: 1798256700000, goesOn: true });
+  assert.match(weighs(d), /^\d+ MB, past back to Dec \d+, \d/);
+  rmSync(join(d, 'store'), { recursive: true });
+  assert.match(weighs(d), /past from Dec .* to Dec .*, and no more of it is saved$/);
+});
+
 test('the guard cleans up when run.sh is killed, and not before', async () => {
   const d = folder(), owner = await program('stands in for run.sh'), p = await program(join(d, 'world'));
   writeFileSync(join(d, 'pids'), `${p.pid}\n`);
@@ -84,7 +206,10 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
   for (const [args, said, env] of [
     [['--copy', 'no-such'], /takes a template's name, one of: .*pond-village/],
     [['--copy', '../eden'], /takes a template's name/],
-    [['--copy', 'pond-village', '--dir', tmp], /leave out --dir/],
+    [['--copy', 'pond-village', '--dir', files], /holds something already \(.*\): a copy that stays takes a new or an empty folder/],
+    [['--copy', 'pond-village', '--dir', join(files, 'none/deeper')], /there is no folder .*none to make deeper in/],
+    [['--page', '--dir', files], /--page goes with --copy, or with the --dir of a copy that stays/],
+    [['--copy', 'pond-village'], /WORLDD_HISTORY_MOST_BYTES is a number of bytes above 0/, { WORLDD_HISTORY_MOST_BYTES: '2GB' }],
     [['--host', '0.0.0.0', '--copy', 'pond-village'], /leave out --host/],
     [['--copy', tmp], /never a world's folder or address/],
     [['--copy', 'https://soul.game/w/eden/'], /never a world's folder or address/],
