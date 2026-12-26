@@ -38,7 +38,7 @@ test('docs and plain tools changes run no job', () => {
 
 test('web changes run the typecheck/build, the web unit suite and the mars engine suite the page imports', () => {
   assert.deepEqual(names(['apps/web/src/main.ts']), ['types-web', ...LEGS('web'), 'mars-engine']);
-  assert.deepEqual(LEGS('web'), ['web-0', 'web-1', 'web-2'], '#8363: the suite in parallel legs');
+  assert.deepEqual(LEGS('web'), ['web-0', 'web-1', 'web-2', 'web-3'], '#8363: the suite in parallel legs');
 });
 
 test('launcher and client-cli changes run their own unit tests', () => {
@@ -169,6 +169,8 @@ test('A4: ci-ok names what nothing checked, and fails when no job ran; a docs-on
   assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'pull_request'), []);
   // and the sources they import from their own folder (#6679), not a sibling they do not import
   assert.deepEqual(unscopedFiles(['tools/first-day/report.mjs', 'tools/first-day/script.mjs', 'tools/first-day/no-such.mjs'], 'pull_request'), ['tools/first-day/no-such.mjs']);
+  // a running world's extension (#10541): its test runs in the repo job and checks its three sources, not a file it does not import
+  assert.deepEqual(unscopedFiles(['extend', 'extension', 'extension.test', 'record', 'no-such'].map(f => `tools/worlds/extend/${f}.mjs`), 'pull_request'), ['tools/worlds/extend/no-such.mjs']);
   assert.deepEqual(repoTestImports('tools/x/x.test.mjs', () => "import { a } from './a.mjs';\nimport { b } from '../y/b.mjs';\n"), ['tools/x/a.mjs']);
   assert.deepEqual(unscopedFiles(['tools/god-skill/a.mjs'], 'schedule'), []);
   assert.deepEqual(unscopedFiles(null, 'pull_request'), [], 'no diff: a full run');
@@ -232,7 +234,7 @@ test('routing: the long legs go to CI_HEAVY_RUNNER; the short legs and smoke sta
 
 test('routing: the short legs go to CI_LIGHT_RUNNER when set', () => {
   const light = JOBS.filter(j => j.light).map(j => j.name).sort();
-  assert.deepEqual(light, ['client-cli', 'decoder', 'floaters', 'kinds', 'launcher-fast', 'ops-tools', 'pickup', 'playtest', 'playtest-nightly', 'set-down', 'soul-tools', 'template-clear', 'types-web', 'web-0', 'web-1', 'web-2']);
+  assert.deepEqual(light, ['client-cli', 'decoder', 'floaters', 'kinds', 'launcher-fast', 'ops-tools', 'pickup', 'playtest', 'playtest-nightly', 'set-down', 'soul-tools', 'template-clear', 'types-web', 'web-0', 'web-1', 'web-2', 'web-3']);
   for (const job of JOBS) assert.deepEqual(runnerFor(job, 'souls-heavy', 'souls-light'), job.heavy ? 'souls-heavy' : job.light ? 'souls-light' : 'ubuntu-latest', job.name);
   assert.ok(jobsFor(['package.json']).include.some(j => j.light === true), 'the flag reaches the matrix');
 });
@@ -583,7 +585,7 @@ test('the local smoke runs for web, e2e, v2 and its start\'s changes, or with no
 // Music source changes must retain the web generation/composition checks after leaving vendor/.
 test('owned music source selects web build, web tests and package checks', () => {
   const names = jobsFor(['packages/music/source/site/pieces/pixel-town.js']).include.map(j => j.name);
-  assert.deepEqual(names.sort(), ['packages', 'types-web', 'web-0', 'web-1', 'web-2']);
+  assert.deepEqual(names.sort(), ['packages', 'types-web', 'web-0', 'web-1', 'web-2', 'web-3']);
 });
 
 test('the daily run and manual runs check everything; pull request, merge group and push runs stay scoped', () => {
@@ -837,7 +839,7 @@ test('low-risk: a diff confined to the allowlist runs soul-tools, kinds (and pla
 });
 
 test('low-risk: form-rules source keeps the web jobs, because apps/web imports it', () => {
-  assert.deepEqual(names(['packages/form-rules/src/looks.ts']).sort(), ['kinds', 'soul-tools', 'types-web', 'web-0', 'web-1', 'web-2']);
+  assert.deepEqual(names(['packages/form-rules/src/looks.ts']).sort(), ['kinds', 'soul-tools', 'types-web', 'web-0', 'web-1', 'web-2', 'web-3']);
   const importer = readFileSync(fileURLToPath(new URL('../../apps/web/src/gen-mesh/vocab-look.ts', import.meta.url)), 'utf8');
   assert.match(importer, /packages\/form-rules\/src\/looks\.ts/);
 });

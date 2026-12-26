@@ -118,7 +118,11 @@ Rules that hold across both tables:
 - An aerial over each cluster of Souls: 3 or more on a 30 m grid, from the side with the lowest skyline and the deepest background, never into the sun. Its id is `area:<cell>`, so the memory tells areas apart.
 - The world itself: an orbit over what is built where a world has no named place, and a view of each of its largest built places. So every world has at least one view.
 
-At night only views with a Soul within `VIEW_NEAR` (30 m) are drawn, when any has one, lit things first.
+At night only views with a Soul within `VIEW_NEAR` (30 m) are drawn, when any has one, lit things first. While nobody does
+anything, a view gives way after its hold to a Soul there, the one shown longest ago first, and then a view may come again
+(`nightTurn`, #10939); one asleep has a turn only when nobody there is awake. By night a Soul who stands idle is shown for as
+long as a view (`LANDMARK_HOLD`, 14 s). When it begins something in that time, its hold starts anew, once: it is shown from
+there for up to `MAX_HOLD`.
 
 **When nothing films a choice.**
 - Until the planner's chunk has loaded, or on a frame it answers nothing, Broadcast holds the view already on screen; with none, the opening town view.

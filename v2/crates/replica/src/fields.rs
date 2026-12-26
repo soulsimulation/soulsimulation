@@ -89,6 +89,11 @@ const RESERVED: &[Reserved] = &[
     r(crate::sky::F_WEATHER_NEXT, "sky::F_WEATHER_NEXT", On::World),
     r(crate::arrival::F_ARRIVAL, "arrival::F_ARRIVAL", On::World),
     r(crate::arrival::F_POINT, "arrival::F_POINT", On::World),
+    // #8641: a world's own paces, on its root, written by the world alone. Kept on things too, so no kind's state
+    // takes the number.
+    r(crate::paces::F_PACES, "paces::F_PACES", On::Thing),
+    // #10895: the rule of its own a world goes by, on its root, as the paces are.
+    r(crate::addons::F_ADDONS, "addons::F_ADDONS", On::Thing),
     r(crate::schedule::F_COURSE, "schedule::F_COURSE", On::Thing),
     r(crate::schedule::F_HOURS, "schedule::F_HOURS", On::Thing),
     r(crate::schedule::F_PLACE, "schedule::F_PLACE", On::Thing),
@@ -137,6 +142,8 @@ const RESERVED: &[Reserved] = &[
         "schedule::calls::F_CALLS",
         On::Thing,
     ),
+    // #4932: a way that is a road, and how it is driven.
+    r(crate::road::F_ROAD, "road::F_ROAD", On::Thing),
     r(140, "edit::claims F_DISTRICTS (#3879)", On::Place),
     r(141, "edit::claims F_CLAIMS (#3879)", On::Place),
     r(142, "F_ZONES (#3913)", On::Place),
@@ -152,6 +159,9 @@ const RESERVED: &[Reserved] = &[
         "bodies::F_DEFAULT_FAMILY",
         On::Thing,
     ),
+    // #10197: a world made before its tiles were kept in blocks, turned since; on its root, written by the world alone.
+    // Kept on things too, as the one above.
+    r(crate::tree::F_IN_BLOCKS, "tree::F_IN_BLOCKS", On::Thing),
 ];
 
 /// A thing's words, as a creator's naming pass sets them: its title (the import's name field, 4), its other names
@@ -201,9 +211,21 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
             crate::arrival::POINT_REFUSED,
             "where the world's host puts new Souls is written only by the world",
         )),
+        crate::paces::F_PACES => Some((
+            crate::paces::REFUSED,
+            "how fast a walk, a jog and a run go is set by the world's host (`worldd pace`), from the next start",
+        )),
+        crate::addons::F_ADDONS => Some((
+            crate::addons::REFUSED,
+            "a rule of a world's own is set by the world's host (`worldd addon`), from the next start",
+        )),
         crate::roam::F_ROAM | crate::roam::F_ROAM_NOW => Some((
             crate::roam::WORLD_ONLY,
             "where a thing the world moves itself walks is written only by the world",
+        )),
+        crate::tree::F_IN_BLOCKS => Some((
+            crate::tree::IN_BLOCKS_REFUSED,
+            "whether the world keeps its tiles in blocks is written only by the world",
         )),
         _ => None,
     }

@@ -30,8 +30,9 @@ fn of(all: &[(String, Json)], kinds: &[&str]) -> Vec<(String, Json)> {
     out
 }
 
+/// What `closed` keeps from view, and from whom.
 fn text(closed: &Closed) -> String {
-    format!("{closed:?}")
+    format!("{:?} {:?}", closed.kinds, closed.kept)
 }
 
 fn names(stand: &[(String, Json)]) -> Vec<&str> {

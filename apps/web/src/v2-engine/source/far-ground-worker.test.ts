@@ -68,8 +68,10 @@ const sheetAt = (v: number) => { const squares = squaresAt(v), hash = sha(JSON.s
 const nodeAt = (v: number) => new Map<number, unknown>([[1, id], [2, 'eden:ground@1'],
   [6, new Map<number, unknown>([[24, 64_000], [25, new Map<number, unknown>([[1, 1], [2, [[0, 0, Buffer.from(sheetAt(v).hash, 'hex'), 9]]], [3, [0, -64, 512, 192]]])], [103, 'souls:desert']])],
   [7, new Map<number, unknown>([[2, [0, 0, 0]], [3, [1 << 30, 0, 0, 0]]])]]);
+/** Two places, one of them the world's bounds (field 20: what it is made from). */
+const place = (n: number, from: string) => new Map<number, unknown>([[1, [new Uint8Array(16).fill(3), n]], [2, 'eden:place@1'], [6, new Map<number, unknown>([[20, from]])]]);
 Object.assign(globalThis, {
-  farSnapshot: (v: number) => encode([nodeAt(v)]),
+  farSnapshot: (v: number) => encode([nodeAt(v), place(8, 'eden:extent'), place(9, 'eden:garden')]),
   // query 5: what a part changed; 1 and 7: a node, or several, as they are
   farQuery: (q: Uint8Array, v: number) => encode(q[2] === 5 ? [[id, v]] : q[2] === 7 ? [nodeAt(v)] : nodeAt(v)),
 });
@@ -143,6 +145,7 @@ test('a large ground comes from afar with the first picture, its squares as they
     assert.deepEqual(ground.far, [{ x: 0, z: 0, hash: sheetAt(0).hash, bytes: 9 }]);
     assert.deepEqual(ground.farBox, [0, -64, 512, 192], 'how far the ground goes');
     assert.equal(ground.groundPalette, 'souls:desert');
+    assert.deepEqual((first[1] as { s: { nodes: NodeRec[] } }).s.nodes.map((n) => n.bounds), [undefined, true, undefined], 'which place says the bounds');
     await w.want([[1, 0]]);
     const square = w.grounds().at(-1)!;
     assert.deepEqual(square, { t: 'square', ground: GROUND, x: 1, z: 0, hash: sha('q1'), tiles: [[0, 1, new Uint8Array([7]), new Uint8Array([9])]] });

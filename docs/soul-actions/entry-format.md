@@ -535,7 +535,10 @@ tightest bend, whole millimetres, 1000000 at most; its own length when it says n
 is room for all of its size, and beside it for each rider to step off (but for the first metre or so, where they got on),
 on ground level enough for it, in bends no tighter than its turning circle. With no such way the
 steer is refused `no-way-for-its-size`, naming its size, how wide a way it needs with its riders stepping off beside it, and
-the nearest place a way was found to, and nothing moves; where none was found by the act's deadline, or within what one search may read, it is refused
+the nearest place a way was found to, and nothing moves; at a point where it has no room whichever way it faces it is refused
+so at once, before any way is looked for, and named the nearest place that has, on the same side of a wall or a fence where
+there is one, or the road beside it. A point on a road is come to in the lane beside it: there this is asked only once no way
+was found by the roads. Where none was found by the act's deadline, or within what one search may read, it is refused
 `no-way-in-time`, which says that there may be one all the same. On its way it keeps the
 ground free that it needs to come to a stand: it brakes before a body, a load, another vehicle or ground that has changed,
 waits up to 4 s, or 20 s for another vehicle that drives by or, of two in each other's way, goes first; then it looks for
@@ -548,6 +551,16 @@ and it goes to the end of its way. Any rider stops it
 where to, and, while it waits, since when, until when at most, whether a way round is being looked for and for whom, where
 everybody may be told of that one. It has no other memory of its ride: started again in
 the middle, a world has it go on from there, to where it was steered before when a later steer's way was still looked for.
+**On roads** (#4932, `v2/crates/sim/src/courses/driven/ways.rs`). A way in the world that says it is a road (its template's
+`drive`: `both` directions or `along` its line; `side`: `right` or `left`; field 120 of its node) is kept to by every
+driven thing: where a road helps, it comes onto it from the open ground, drives in the middle of its own side's half, turns
+into the next road where the two meet, and leaves it for the last stretch. Steered to a point on a road, it stands in its lane
+beside that point. A road counts as helping where the way by it is
+shorter than the way over the ground, a metre off the roads counted as three on them. In a road with no room for two of
+the thing side by side, and in one driven one way, it keeps to the middle; by the roads it never drives against one driven one
+way. Past what stands in its lane it goes aside, first toward the middle of the road and no farther than it has to, and back
+into the lane. With no way by the roads, or none found soon, it looks for one as if there were none: that one knows no lanes and
+no directions. So does it where the way by the roads takes more than three times as long. On ground without roads nothing is different.
 Getting on and off is only while it stands still, and only where the rider could stand (`level`, `shallow`) or swim
 (`deep_water`): `dismount(entry, {moving, spot})` answers with the code `moving` or `no_footing` and a reason naming the
 spot (`door`, `stairs`, `ladder`, `blocked`). The cases are `tools/entry/cases/vehicle.json`.
@@ -1045,6 +1058,8 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
 }
 ```
 
+- **Its name**, and each argument's in `takes`, is one word an act is sent with: a small letter first, then small letters,
+  digits and `_`. A definition with any other is refused (`kind.invalid`).
 - **who** may: `anyone`, `holder`, `world` (a form a timer starts, and only such a form), or `{"link": <type>}`.
 - **starts**: `act` (a Soul's act) or `timer` (set by a `timer` change).
 - **ends** (#6929, optional): a key of the text table, why the thing's activity is over once this form's effects are
