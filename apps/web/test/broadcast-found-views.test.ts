@@ -43,14 +43,22 @@ async function world(lookMs: number | undefined, named: { id: string; label: str
     step() { n++; return b.sample(frame, records, scene, 1000 + n, .016, 16 / 9, 50 + later + n / 60, .016, roots); } };
 }
 const told = (w: { b: Inside }) => JSON.stringify([w.b.found!.merged!.views, w.b.found!.merged!.landmarks]);
+const hall = [{ id: 'god:x', label: 'The hall', p: [20, 9, 20] as [number, number, number], target: [0, 2, 0] as [number, number, number], radius: 8 }];
+/** Frames until the next search has begun and is through. */
+const again = (w: { b: Inside; step(): unknown }) => { let n = 0; do { w.step(); assert.ok(++n < 2000, 'it looks again'); } while (!w.b.search); do { w.step(); assert.ok(++n < 2000, 'the search comes to an end'); } while (w.b.search); return n; };
+/** Into a search that goes in pieces, two views done: the second one, for without a named view the first goes in one go. */
+const halfway = (w: { b: Inside; step(): unknown }) => { let n = 0; do { w.step(); assert.ok(++n < 2000, 'a search in pieces'); } while (!(w.b.search && w.b.search.done > 1)); };
+/** Until the search under way is through. */
+const ends = (w: { b: Inside; step(): unknown }) => { let n = 0; while (w.b.search) { w.step(); assert.ok(++n < 2000, 'the search comes to an end'); } };
 /** Frames until the search is through. */
 const through = (w: { b: Inside; step(): unknown }) => { let n = 0; do { w.step(); assert.ok(++n < 2000, 'the search comes to an end'); } while (!w.b.found); return n; };
 
 test('#10665: found a piece a frame, the views are those found in one go, in the same order, to the last digit', async () => {
-  for (const named of [[], [{ id: 'god:x', label: 'The hall', p: [20, 9, 20] as [number, number, number], target: [0, 2, 0] as [number, number, number], radius: 8 }]]) {
+  for (const named of [[], hall]) {
     const whole = await world(Infinity, named), pieces = await world(0, named), usual = await world(undefined, named);
     assert.equal(through(whole), 1, 'in one go: in the frame that asks');
-    assert.ok(through(pieces) > 8, 'no time to spare: a piece a frame'); through(usual);
+    // (a world without a named view has nothing to show until then: its first search goes in one go, so the camera begins when it did)
+    const n = through(pieces); if (named.length) assert.ok(n > 8, 'no time to spare: a piece a frame'); else { assert.equal(n, 1, 'no picture later than before'); again(pieces); } through(usual);
     assert.ok(whole.b.found!.merged!.views.length >= (named.length ? 2 : 5), told(whole));
     assert.equal(told(pieces), told(whole)); assert.equal(told(usual), told(whole));
   }
@@ -59,7 +67,7 @@ test('#10665: found a piece a frame, the views are those found in one go, in the
 test('#10665: a Broadcast built with a seed finds its views in the frame that asks', async () => { assert.equal(through(await world(undefined, [], 7)), 1); });
 
 test('#10665: until they are found, the named views alone; after that the views found before', async () => {
-  const w = await world(0, [{ id: 'god:x', label: 'The hall', p: [20, 9, 20], target: [0, 2, 0], radius: 8 }]);
+  const w = await world(0, hall);
   assert.ok(w.step(), 'a view from the first frame on'); assert.equal(w.b.found, null);
   through(w); const before = told(w);
   let looking = 0; for (let i = 0; i < 90; i++) { assert.ok(w.step()); if (w.b.search) looking++; assert.equal(told(w), before); }
@@ -68,12 +76,33 @@ test('#10665: until they are found, the named views alone; after that the views 
 
 test('#10665: what is built while it looks is looked at: no view from inside it', async () => {
   const plain = await world(0); through(plain); const eye = (plain.b.found!.merged!.views[0] as { p: number[] }).p;
-  const w = await world(0); do w.step(); while (!(w.b.search && w.b.search.done > 1));   // its first view has passed
+  const w = await world(0); halfway(w);   // its first view has passed
   const tower: Box = [eye[0], eye[2], 6, eye[1] + 3], more = [...houses, tower];
   w.root.clear(); w.root.add(...drawn(more).children); w.root.updateMatrixWorld(true); w.build(more);
-  through(w);
+  ends(w);
   const inside = (v: { p: number[] }) => Math.abs(v.p[0] - tower[0]) < 3 && Math.abs(v.p[2] - tower[1]) < 3 && v.p[1] < tower[3];
   assert.ok(!(w.b.found!.merged!.views as { p: number[] }[]).some(inside), told(w));
+});
+
+test('#10665: what is built late in a search, after its first second, is not filmed from inside either', async () => {
+  const plain = await world(0); through(plain); const eyes = (plain.b.found!.merged!.views as { p: number[] }[]).map(v => v.p);
+  const w = await world(0); halfway(w);
+  w.wait(1.2); w.step(); assert.ok(w.b.search, 'still looking');
+  const towers = eyes.map((e): Box => [e[0], e[2], 6, e[1] + 3]), more = [...houses, ...towers];
+  w.root.clear(); w.root.add(...drawn(more).children); w.root.updateMatrixWorld(true); w.build(more); ends(w);
+  const inside = (v: { p: number[] }) => towers.some(([x, z, , high]) => Math.abs(v.p[0] - x) < 3 && Math.abs(v.p[2] - z) < 3 && v.p[1] < high);
+  // (all are built over: none may be left, not even a list of none)
+  assert.ok(!(w.b.found!.merged?.views as { p: number[] }[] | undefined)?.some(inside));
+});
+
+test('#10665: back after a while without a picture, the world built over meanwhile: no view from before is offered', async () => {
+  for (const named of [[], hall]) {
+    const w = await world(0, named); through(w); const eyes = (w.b.found!.merged!.views as { id: string; p: number[] }[]).filter(v => v.id !== 'god:x').map(v => v.p); assert.ok(eyes.length >= 2);
+    const towers = eyes.map((e): Box => [e[0], e[2], 6, e[1] + 3]), more = [...houses, ...towers];
+    w.wait(600); w.root.clear(); w.root.add(...drawn(more).children); w.root.updateMatrixWorld(true); w.build(more); w.step();
+    const inside = (v: { id: string; p: number[] }) => v.id !== 'god:x' && towers.some(([x, z, , high]) => Math.abs(v.p[0] - x) < 3 && Math.abs(v.p[2] - z) < 3 && v.p[1] < high);
+    assert.ok(!(w.b.found?.merged?.views as { id: string; p: number[] }[] | undefined)?.some(inside), 'in the first picture already');
+  }
 });
 
 test('#10665: a world always being built still has its views found', async () => {

@@ -229,6 +229,8 @@ export class WorldBroadcast {
   private found: { at: number; base: string; merged: Views | null } | null = null;
   private foundTour: WorldTour | null = null;
   private readonly lookMs: number;
+  /** No picture was drawn for a while (the page was hidden): the views found before are of another scene, and the next search goes in one go. */
+  private back = false;
   /** #10665: the found views being looked for: when it began and last went on, what it began from, the views to check (null: not listed yet), how
    *  many of them are done with, which passed, and whether the scene was listed for the checks. */
   private search: { at: number; last: number; base: string; bodies: { p: readonly number[] }[]; changes: number; all: readonly FoundView[] | null; done: number; step: number; ok: FoundView[]; ready?: boolean } | null = null;
@@ -338,7 +340,8 @@ export class WorldBroadcast {
     const base = named ? named.views.map(v => v.id).join('|') : '', kept = this.found?.base === base ? this.found : null;
     if (kept && d.now - kept.at < 1 && d.now >= kept.at) return kept.merged;
     if (this.search?.base !== base || d.now < this.search.at) this.search = { at: d.now, last: d.now, base, bodies: d.bodies.map(b => ({ p: [...b.p] })), changes: this.space?.stats?.changes ?? 0, all: null, done: 0, step: 0, ok: [] };
-    if (this.lookMs === Infinity) this.look(hints, named);
+    // (nothing to show yet, no named view and none found: at once, or the camera would wait at its arrival picture)
+    if (this.lookMs === Infinity || this.back || !named && !this.found) { this.back = false; this.look(hints, named, Infinity); }
     return this.found?.base === base ? this.found.merged : named;
   }
   /** The planner's map of open space, once it has one. */
@@ -346,10 +349,10 @@ export class WorldBroadcast {
   /** #10665: goes on with the search for up to `lookMs`: lists what is built and the views, then checks one view after the
    *  other against the scene as it is drawn now. The map of open space changed meanwhile: from the start again (for up to
    *  a second), so no view is offered into something just built. */
-  private look(hints: Hints, named: Views | null) {
+  private look(hints: Hints, named: Views | null, ms = this.lookMs) {
     const m = this.viewsModule, d = this.drawn, s = this.search;
     if (!m || !d || !s || s.base !== (named ? named.views.map(v => v.id).join('|') : '')) return;
-    const until = performance.now() + this.lookMs, over = () => performance.now() >= until, client = this.space, changes = client?.stats?.changes ?? 0;
+    const until = performance.now() + ms, over = () => performance.now() >= until, client = this.space, changes = client?.stats?.changes ?? 0;
     if (d.now - s.last > 2) { this.search = null; return; }  // (Broadcast was off meanwhile: whoever asks next begins anew)
     s.last = d.now;
     if (s.changes !== changes && d.now - s.at < 1) { s.changes = changes; s.ready = false; s.all = null; s.done = s.step = 0; s.ok = []; }
@@ -370,7 +373,7 @@ export class WorldBroadcast {
       // (once a search and after each change, not once a frame: it walks the whole scene)
       if (!s.ready) { r.prepare(d.roots); s.ready = true; }
       const ends = found.map(v => openingMove(v).at(1).position);
-      if (this.lookMs < Infinity && !r.warm(found.slice(s.done).map((v, i) => ({ near: [v.p, ends[s.done + i]], eye: v.p, target: v.target })), .8, until)) return;
+      if (ms < Infinity && !r.warm(found.slice(s.done).map((v, i) => ({ near: [v.p, ends[s.done + i]], eye: v.p, target: v.target })), .8, until)) return;
       // (one check at least, so it always gets on; the matrices are those `prepare` brought up to date, then those of the frame last drawn)
       r.drawn(() => { do { const v = found[s.done];
         const ok = s.step === 0 ? r.clear(v.p, .8) : s.step === 1 ? r.clear(ends[s.done], .8) : r.reach(v.p, v.target) >= Math.min(Math.hypot(v.p[0] - v.target[0], v.p[1] - v.target[1], v.p[2] - v.target[2]) * .6, 25);
@@ -379,6 +382,8 @@ export class WorldBroadcast {
         s.done++; s.step = 0;
       } while (s.done < found.length && !over()); });
       if (s.done < found.length) return;
+      // (changed after the first second: what has passed is looked at once more, in the frame that offers it)
+      if (s.changes !== changes && s.ok.length) { r.prepare(d.roots); s.ok = r.drawn(() => s.ok.filter(v => { const end = openingMove(v).at(1).position; return r.clear(v.p, .8) && r.clear(end, .8) && r.reach(v.p, v.target) >= Math.min(Math.hypot(v.p[0] - v.target[0], v.p[1] - v.target[1], v.p[2] - v.target[2]) * .6, 25); })); }
     }
     this.search = null;
     const rank = new Map(all.map(v => [v.id, v.rank]));
@@ -509,6 +514,7 @@ export class WorldBroadcast {
     if (!scene || !Number.isFinite(tick) || !Number.isFinite(dt) || dt <= 0) return null;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
     const people = Object.keys(frame).filter(id => records[id]?.kind === 'human').sort(); this.people = people;
+    if (this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
     if (!people.length) { // nobody here at all: the town tour (Eden), else nothing to direct
