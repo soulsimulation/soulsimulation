@@ -302,7 +302,7 @@ fn read(ty: &str, v: &Cbor) -> Option<Json> {
 /// a walker where its last written motion sample left it, which is behind it while it walks (#10978). None: as the tree has it.
 pub(crate) fn placed_near(
     tree: &Tree,
-    now: Option<(Id, Vec3)>,
+    now: Option<(Id, replica::pose::Vec3)>,
     body: Id,
     thing: Id,
     within: i64,
@@ -314,7 +314,7 @@ pub(crate) fn placed_near(
 /// thing stands in, or the one what it stands on stands in).
 fn placed(
     tree: &Tree,
-    now: Option<(Id, Vec3)>,
+    now: Option<(Id, replica::pose::Vec3)>,
     body: Id,
     thing: Id,
     place: &Place,
