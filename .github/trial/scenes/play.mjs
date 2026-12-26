@@ -1,7 +1,7 @@
 // TRIAL, never merged: two scenes of a fresh Eden world with scripted Souls, seen on its page as they happen, then again
 // from the world's history: a picture saved on an easel, and a rowing boat rowed over the lake.
 //   node .github/trial/scenes/play.mjs easel|works|boat
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startOldPage } from '../../../tools/playtest/arena/new-engine/old-page.mjs';
@@ -13,7 +13,7 @@ import { capture } from '../../../tools/launch-video/capture.mjs';
 import { entityId } from '../../../apps/web/src/v2-engine/entity-id.ts';
 import { cameraShot, historyCovering, namedShot, rangeShot } from '../../../tools/launch-video/scene.mjs';
 
-const what = process.argv[2] ?? 'easel', dir = resolve(`.local/scene-${what}`), OUT = process.env.LOOKS_OUT ?? dir;
+const what = process.argv[2] ?? 'easel', dir = what === 'trips' && process.env.TMPDIR ? join(process.env.TMPDIR, 'scene') : resolve(`.local/scene-${what}`), OUT = process.env.LOOKS_OUT ?? dir;
 rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
 const t0 = Date.now(), facts = [];
 const say = (note, more = {}) => { const o = { at: +((Date.now() - t0) / 1000).toFixed(1), note, ...more }; facts.push(o); console.log(JSON.stringify(o).slice(0, 1800)); writeFileSync(join(OUT, 'facts.json'), JSON.stringify(facts, null, 1)); };
@@ -385,7 +385,7 @@ async function trips() {
   const save = () => writeFileSync(join(OUT, `trips-rows.json`), JSON.stringify({ marks, heard, rows, read, errors: viewer.errors }));
   let a = await look(); await sleep(3000);
   const wrong = async () => { await take(a); const r = rows.at(-1), t = read.findLast((x) => x[1] === 'Sol' && x[8] === 'ground'); return !r?.[5] || !t ? null : +Math.hypot(r[5][0] - t[4], r[5][2] - t[6]).toFixed(2); };
-  for (let n = 1; n <= 4; n++) {
+  for (let n = 1; n <= Number(process.env.TRIPS ?? 4); n++) {
     mark('boards' + n); let on = await sol.cli('act', `ride:${b}`, '--wait'); for (let k = 0; k < 4 && on?.stillRunning; k++) on = await sol.cli('receipt');
     mark('sits' + n); await sleep(4000); await still(a.p, 'seated-' + n);
     mark('leaves' + n); const off = await sol.cli('act', 'walk:-125.5,24.3', '--wait'); mark('ashore' + n); await sleep(4000); await still(a.p, 'ashore-' + n);
@@ -397,7 +397,11 @@ async function trips() {
     }
     save();
   }
-  walking = false; await take(a); mark('end'); save(); say('heard', { heard: heard.slice(0, 30), readErrors: viewer.errors }); await a.close(); await end(); await Promise.race([pace, sleep(20_000)]);
+  walking = false; await take(a); mark('end'); save();
+  // when each part of the stream was written, and what the world said meanwhile
+  const at = join(dir, 'world/world/world/views'), parts = readdirSync(at, { recursive: true }).filter((f) => /everyone.*\/\d+$/.test(f)).map((f) => [Number(f.split('/').pop()), +(statSync(join(at, f)).mtimeMs / 1000).toFixed(3)]).sort((x, y) => x[1] - y[1]);
+  writeFileSync(join(OUT, 'parts.json'), JSON.stringify(parts)); copyFileSync(join(dir, 'world/world/logs/worldd.log'), join(OUT, 'worldd.log.txt')); say('parts', { n: parts.length, disk: dir.startsWith('/tmp') ? 'system disk' : 'checkout' });
+ say('heard', { heard: heard.slice(0, 30), readErrors: viewer.errors }); await a.close(); await end(); await Promise.race([pace, sleep(20_000)]);
 }
 async function float() {
   const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
