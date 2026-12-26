@@ -276,7 +276,8 @@ function main([mode, ...argv]) {
     console.error('usage: guards.mjs paths | staged | scrub --base <ref> [--head <ref>] | ledger --base <ref> [--head <ref>] | addon --base <ref> [--head <ref>]');
     return 2;
   }
-  for (const p of problems) console.log(process.env.GITHUB_ACTIONS ? `::error::${p}` : `  ${p}`);
+  // A file's name is anybody's text: on one line it can't speak to the runner.
+  for (const p of problems.map(q => q.replace(/[\r\n]+/g, ' '))) console.log(process.env.GITHUB_ACTIONS ? `::error::${p}` : `  ${p}`);
   if (problems.length && (mode === 'scrub' || mode === 'staged')) console.log('Replace private values with env vars, config or neutral wording (or mark a deliberate fixture line with `scrub-guard: allow`).');
   return problems.length ? 1 : 0;
 }
