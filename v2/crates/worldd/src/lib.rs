@@ -39,6 +39,7 @@ pub mod kept_ways;
 pub mod lines;
 pub mod loose;
 pub mod measures;
+mod memory_room;
 pub mod moves;
 pub mod needs;
 pub mod no_reach;

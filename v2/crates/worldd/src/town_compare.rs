@@ -9,8 +9,13 @@
 //! and compared on a thread of its own, behind every other thread of the world, one body size at a time, in pieces with
 //! rests between them ([`rest`]). The worlds of one machine take turns: one looks at a time ([`Turn`]).
 //!
+//! A look holds one whole ground more than the world does, so none is begun with less than [`ROOM`] left under the
+//! world's memory limit, and one under way is given up when less than [`FLOOR`] is: the world comes first. Either is
+//! said (`edit-check.town-not-compared: …`) and tried again later.
+//!
 //! `WORLDD_TOWN_COMPARE_S` sets the seconds between two looks (0: never).
 use crate::measures::EDIT_CHECKS;
+use crate::memory_room;
 use sim::walk::town::{Town, compared::Kept};
 use std::cell::Cell;
 use std::fs::File;
@@ -25,19 +30,27 @@ const FIRST: Duration = Duration::from_secs(600);
 /// How long the ground must have stood as it is: edits one after another, for however long, are looked at once, after
 /// the last.
 const STILL: Duration = Duration::from_secs(20);
-/// How soon it asks again while another world of the machine looks.
+/// How soon it asks again while another world of the machine looks, or too little memory is left.
 const AGAIN: Duration = Duration::from_secs(60);
 /// How much a look works on end, in the time of its core, and how many times as long it then rests: a fifth of a core.
 const WORK: Duration = Duration::from_millis(50);
 const RESTS: u32 = 4;
 /// The file whose lock is the machine's one look, in the folder its worlds share.
 const LOCK: &str = "ground-look.lock";
+/// The memory that must be left to begin a look, and to go on with it, bytes ([`memory_room::left`]). The largest one
+/// measured took 104 MB.
+const ROOM: u64 = 150 << 20;
+const FLOOR: u64 = 75 << 20;
 
 pub struct Looks {
     from: Instant,
     when: When,
     /// A look is out, or none can be taken: no other is begun.
     out: Arc<AtomicBool>,
+    /// The last look was given up: the ground cut before it is still to be looked at.
+    owed: Arc<AtomicBool>,
+    /// That too little memory is left was said since the last look was begun.
+    short: bool,
     lock: PathBuf,
 }
 
@@ -45,7 +58,7 @@ pub struct Looks {
 struct When {
     every: Duration,
     next: Duration,
-    /// Not asked before this: another world was looking.
+    /// Not asked before this: another world was looking, or too little memory was left.
     again: Duration,
     /// The parts put on the ground as last seen, and since when.
     seen: u64,
@@ -69,9 +82,7 @@ impl When {
             (self.seen, self.since) = (parts, now);
         }
         let still = now - self.since >= STILL.min(self.every);
-        cut && !self.every.is_zero()
-            && still
-            && now >= self.next.max(self.again)
+        cut && !self.every.is_zero() && still && now >= self.next.max(self.again)
     }
 
     fn begun(&mut self, now: Duration) {
@@ -98,7 +109,8 @@ fn taken() -> Duration {
     Duration::new(s.unwrap_or(0), ns.unwrap_or(0))
 }
 
-/// Before each piece of a look: a rest, [`RESTS`] times as long as the work since the last, once that is [`WORK`].
+/// Before each piece of a look: a rest, [`RESTS`] times as long as the work since the last, once that is [`WORK`];
+/// then it goes on only if the world has the memory for it.
 fn rest() {
     let now = taken();
     let work = now.saturating_sub(RESTED.get());
@@ -106,6 +118,49 @@ fn rest() {
         worked(work);
         RESTED.set(now);
         std::thread::sleep(work * RESTS);
+        go_on(memory_room::left());
+    }
+}
+
+/// What a look is given up with: the memory left, bytes.
+struct Short(u64);
+
+/// Gives the look up, from wherever in its work it is, when less than [`FLOOR`] is left. Nothing it holds is locked,
+/// and what it built goes with it.
+pub(crate) fn go_on(left: Option<u64>) {
+    if let Some(left) = left.filter(|l| *l < FLOOR) {
+        std::panic::resume_unwind(Box::new(Short(left)));
+    }
+}
+
+/// How a look ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    Compared,
+    GivenUp,
+    Panicked,
+}
+
+/// Runs `look`, and gives its line for the log and how it ended.
+pub(crate) fn ended(look: impl FnOnce() -> String) -> (String, End) {
+    let e = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(look)) {
+        Ok(line) => return (line, End::Compared),
+        Err(e) => e,
+    };
+    match e.downcast_ref::<Short>() {
+        Some(Short(left)) => {
+            let (left, floor) = (left >> 20, FLOOR >> 20);
+            let line = format!(
+                "worldd: edit-check.town-not-compared: given up, {left} MB left under the world's memory limit and \
+                 {floor} needed to go on; tried again later"
+            );
+            (line, End::GivenUp)
+        }
+        None => {
+            let line = "worldd: comparing the edit checker's ground with one built whole panicked: not compared \
+                        again until the next start";
+            (line.into(), End::Panicked)
+        }
     }
 }
 
@@ -151,6 +206,8 @@ impl Default for Looks {
             from: Instant::now(),
             when: When::new(every.map_or(EVERY, Duration::from_secs)),
             out: Arc::default(),
+            owed: Arc::default(),
+            short: false,
             lock: std::env::var_os("WORLDS_ROOT")
                 .map_or_else(std::env::temp_dir, PathBuf::from)
                 .join(LOCK),
@@ -164,8 +221,18 @@ impl Looks {
     #[allow(clippy::disallowed_methods)] // As in `default`.
     pub fn idle(&mut self, town: &mut Town, parts: u64) {
         let now = self.from.elapsed();
-        if self.out.load(Ordering::Acquire) || !self.when.due(now, parts, town.was_recut()) {
+        if self.out.load(Ordering::Acquire) {
             return;
+        }
+        let cut = town.was_recut() || self.owed.load(Ordering::Relaxed);
+        if !self.when.due(now, parts, cut) {
+            return;
+        }
+        if let Err(line) = self.room(memory_room::left()) {
+            if let Some(line) = line {
+                eprintln!("{line}");
+            }
+            return self.when.put_off(now);
         }
         let turn = match turn(&self.lock) {
             Ok(Turn::Ours(file)) => file,
@@ -180,32 +247,43 @@ impl Looks {
             }
         };
         self.when.begun(now);
+        self.short = false;
+        self.owed.store(false, Ordering::Relaxed);
         town.take_recut();
         let from = Instant::now();
         let kept = town.kept();
         let handed = from.elapsed();
-        let out = Arc::clone(&self.out);
+        let (out, owed) = (Arc::clone(&self.out), Arc::clone(&self.owed));
         out.store(true, Ordering::Release);
         let begun = std::thread::Builder::new()
             .name("town-compare".into())
             .spawn(move || {
                 let _turn = turn;
                 behind_all_others();
-                let look = std::panic::AssertUnwindSafe(|| said(&kept, parts, handed));
-                match std::panic::catch_unwind(look) {
-                    Ok(line) => {
-                        eprintln!("{line}");
-                        out.store(false, Ordering::Release);
-                    }
-                    Err(_) => eprintln!(
-                        "worldd: comparing the edit checker's ground with one built whole panicked: not compared \
-                         again until the next start"
-                    ),
-                }
+                let (line, end) = ended(|| said(&kept, parts, handed));
+                eprintln!("{line}");
+                owed.store(end == End::GivenUp, Ordering::Relaxed);
+                out.store(end == End::Panicked, Ordering::Release);
             });
         if begun.is_err() {
+            self.owed.store(true, Ordering::Relaxed);
             self.out.store(false, Ordering::Release);
         }
+    }
+
+    /// Whether the memory `left` is enough to begin a look; if not, the line that says so, the first time.
+    fn room(&mut self, left: Option<u64>) -> Result<(), Option<String>> {
+        let Some(left) = left.filter(|l| *l < ROOM) else {
+            return Ok(());
+        };
+        let said = std::mem::replace(&mut self.short, true);
+        Err((!said).then(|| {
+            let (left, room) = (left >> 20, ROOM >> 20);
+            format!(
+                "worldd: edit-check.town-not-compared: {left} MB left under the world's memory limit and {room} \
+                 needed: asked again every minute, said once"
+            )
+        }))
     }
 }
 
@@ -277,6 +355,37 @@ mod tests {
         assert!(w.due(s(18_019), 17_999, true), "once, after the last");
         let mut off = When::new(Duration::ZERO);
         assert!(!off.due(s(9_000), 5, true), "switched off");
+    }
+
+    #[test]
+    fn no_look_is_begun_without_room_for_it_and_that_is_said_once() {
+        let mut looks = Looks::default();
+        assert_eq!(looks.room(None), Ok(()), "no limit");
+        assert_eq!(looks.room(Some(ROOM)), Ok(()));
+        let line = looks.room(Some(ROOM - 1)).unwrap_err().unwrap();
+        let first = "worldd: edit-check.town-not-compared: 149 MB left ";
+        assert!(line.starts_with(first), "{line}");
+        assert_eq!(looks.room(Some(0)), Err(None), "said");
+        assert_eq!(looks.room(Some(ROOM)), Ok(()), "asked again");
+    }
+
+    #[test]
+    fn a_look_is_given_up_when_the_memory_runs_low() {
+        go_on(None);
+        go_on(Some(FLOOR));
+        let (line, end) = ended(|| {
+            // A look's work is done on threads of its own too.
+            std::thread::scope(|s| s.spawn(|| go_on(Some(FLOOR - 1))).join())
+                .unwrap_or_else(|e| std::panic::resume_unwind(e));
+            "went on".into()
+        });
+        assert_eq!(end, End::GivenUp, "{line}");
+        let first = "worldd: edit-check.town-not-compared: given up, 74 MB left ";
+        assert!(line.starts_with(first), "{line}");
+        assert_eq!(
+            ended(|| "as it was".into()),
+            ("as it was".into(), End::Compared)
+        );
     }
 
     #[test]
