@@ -215,7 +215,7 @@ test('#9142: the row of two storeys stands on the 6.1 m frame: storey 1 as the o
   assert.deepEqual([e.slots.frame_1.turn_mdeg, e.slots.frame_2.turn_mdeg, e.slots.frame_3.turn_mdeg], [180000, undefined, undefined]);
   // Both end frames lie with their heads away from the row, and are raised from outside it: turn and lay together.
   assert.deepEqual([1, 2, 3].map(i => e.slots[`frame_${i}`].approach_mdeg), [180000, undefined, 180000]);
-  assert.deepEqual(e.children, {build: {kind: 'mars:carry_activity', most: 1}});
+  assert.deepEqual(e.children, {build: {kind: 'mars:carry_activity', most: 1}, take_apart: {kind: 'mars:take_apart_activity', most: 1}});
   const tall = kinds.get('mars:rack_upright_6m');
   assert.deepEqual(tall.geometry.ladders.map(l => [l.face, l.top_mm]), [['back', 3840], ['back', 1800], ['front', 1800], ['front', 3840]]);
   assert.equal(tall.state.symmetry.default, 'front_back');
