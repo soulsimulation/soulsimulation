@@ -13,7 +13,7 @@ import { buildNodes } from '../v2-engine/creator-build.ts';
 import { closedWords, emptyWords, IN_CLOSED, inClosed, lineKey, toldWords, undoOf, whoWords, withKept, type KeptEdit, type Line } from '../v2-engine/kept-edits.ts';
 import { v2HistoryBase } from '../v2-engine/history.ts';
 import { ago } from './GodModal.tsx';
-import { refusedPlainly } from './refused-plainly.ts';
+import { refusedName, refusedPlainly } from './refused-plainly.ts';
 
 export const REFRESH_MS = 10_000;
 /** World time now, µs: the stream's newest (use-v2-souls.ts `__soulsV2`), else the clock (world time is wall time). */
@@ -63,11 +63,11 @@ function EditList({ base, grant, kept, undo }: { base: string; grant: string | n
     catch { setError('The earlier edits could not be read. Try again.'); }
     finally { setBusy(false); }
   };
-  const [turning, setTurning] = useState<number | null>(null), [note, setNote] = useState('');
+  const [turning, setTurning] = useState<number | null>(null), [note, setNote] = useState(''), [refused, setRefused] = useState<string>();
   const turn = async (first: number) => {
-    setTurning(first); setNote('');
+    setTurning(first); setNote(''); setRefused(undefined);
     try { setNote(await undo(first)); const o = await ask.current(before ?? 0).catch(() => null); if (o) setOwn(o); }
-    catch (e) { setNote(refusedPlainly((e as Error).message)); }
+    catch (e) { const said = (e as Error).message; setNote(refusedPlainly(said)); setRefused(refusedName(said)); }
     finally { setTurning(null); }
   };
   const me = grant?.replace(/^creator-/, '') ?? null, nodes = buildNodes(), nowMs = worldNowUs() / 1000;
@@ -86,7 +86,7 @@ function EditList({ base, grant, kept, undo }: { base: string; grant: string | n
       </li>)}
     </ol>}
     {shown && (own || !!shown.length) && <p className="gm-empty" data-edit-log-own="1">{closedWords(!!own)}</p>}
-    {note && <p className="gm-empty" role="status" data-edit-log-note="1">{note}</p>}
+    {note && <p className="gm-empty" role="status" data-edit-log-note="1" data-refused={refused}>{note}</p>}
     {error && <p className="gm-error" role="status">{error}</p>}
     {before !== null && <button type="button" className="gm-textbtn gm-edits-earlier" data-edit-log-earlier="1" disabled={busy} onClick={() => void more()}>{busy ? 'Reading…' : 'Earlier'}</button>}
   </section>;

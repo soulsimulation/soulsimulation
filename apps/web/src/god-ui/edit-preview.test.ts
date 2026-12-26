@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { EditPreview, PREVIEW_BOXES, floorUnder, kindSize, previewBoxes, thingIn, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, PREVIEW_BOXES, floorUnder, kindSize, previewBoxes, thingIn, thingSize, within, type Box, type DrawnThing } from './edit-preview.ts';
 import type { BuildNode } from '../v2-engine/creator-build.ts';
 import { previewedAt } from '../v2-engine/previewed.ts';
 
@@ -75,4 +75,9 @@ test('in a room a thing stands on its floor, turned as the room is; outside it, 
   nodes.set(...node('b1', 'x:bench', 'r', [3, 0, 0])); nodes.set(...node('b2', 'x:bench', 'r', [-3, 0, 0])); nodes.set(...node('b3', 'x:bench', 'up', [3, 0, 0]));
   const at = (to: number[]) => { const e = new THREE.Vector3(10, 2.7, 1); return thingIn(nodes, 'r', new THREE.Ray(e, new THREE.Vector3(...to as [number, number, number]).sub(e).normalize()), () => [1.6, 0.9, 0.5]); };
   assert.equal(at([10, 1.5, -3]), 'b1'); assert.equal(at([10, 1.5, 3]), 'b2'); assert.equal(at([10, 1.5, -2.3]), 'b1', 'long the way it is turned'); assert.equal(at([11, 1.5, -3]), null); assert.equal(at([10, 1.1, 1.2]), null);
+  // what stands on a thing in the room is in the room too, and a thing is as large as it is itself
+  nodes.set(...node('v', 'x:bench', 'b1', [0, 0.9, 0])); nodes.set(...node('out', 'x:bench', 'g', [10, 1.1, -3]));
+  assert.equal(at([10, 2.4, -3]), 'v'); assert.equal(at([10, 1.5, -3]), 'b1');
+  assert.ok(within(nodes, 'v', 'r')); assert.ok(!within(nodes, 'v', 'up')); assert.ok(!within(nodes, 'out', 'r')); assert.ok(!within(nodes, 'h', 'r'));
+  assert.deepEqual(thingSize({ ...nodes.get('v')!, scale: 1_500_000 }, () => [2, 1, 0.5]), [3, 1.5, 0.75]); assert.deepEqual(thingSize(nodes.get('v')!, () => [2, 1, 0.5]), [2, 1, 0.5]); assert.equal(thingSize(nodes.get('v')!, () => null), null);
 });

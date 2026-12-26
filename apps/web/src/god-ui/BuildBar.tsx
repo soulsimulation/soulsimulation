@@ -16,7 +16,7 @@ import { choose, chosen } from './message-about.ts';
 import { entityId } from '../v2-engine/entity-id.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
 import { refusedName, refusedPlainly } from './refused-plainly.ts';
-import { EditPreview, floorUnder, kindSize, previewBoxes, roomRound, thingIn, type Box, type DrawnThing } from './edit-preview.ts';
+import { EditPreview, floorUnder, kindSize, previewBoxes, roomRound, thingIn, thingSize, within, type Box, type DrawnThing } from './edit-preview.ts';
 
 type Entity = { layer?: { group?: THREE.Object3D; drawn?: ReadonlyMap<string, DrawnThing>; terrainMeshes?(): THREE.Object3D[] }; camera?: THREE.Camera; scene?: THREE.Scene;
   renderer?: { domElement: HTMLCanvasElement; compile?(o: THREE.Object3D, camera: THREE.Camera, scene: THREE.Scene): unknown }; controls?: { enabled: boolean } };
@@ -138,8 +138,11 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       const nodes = buildNodes(); if (!nodes) return null;
       aim(x, y);
       const here = boxed && roomRound(nodes, ray.ray.origin);
-      if (here) return thingIn(nodes, here.room, ray.ray, (k) => kindSize(k, live.current.entries));
       const hits = w.layer?.group ? ray.intersectObject(w.layer.group, true) : [];
+      if (here) { // what is drawn there, if it is in this room; else the box the pointer is in
+        for (const h of hits) for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { const e = o.userData.entity, id = typeof e === 'string' ? thingOf(nodes, e) : null; if (id && within(nodes, id, here.room)) return id; }
+        return thingIn(nodes, here.room, ray.ray, (k) => kindSize(k, live.current.entries));
+      }
       for (const h of hits) for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { const e = o.userData.entity; const id = typeof e === 'string' ? thingOf(nodes, e) : null; if (id) return id; }
       const at = hits[0]?.point ?? groundAt(x, y);
       return at ? thingNear(nodes, [at.x, at.z]) : null;
@@ -187,7 +190,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     const boxed = previewBoxes() ? new EditPreview({ scene: () => world()?.scene, drawn: (e) => world()?.layer?.drawn?.get(e), warm: (o) => { if (w.scene) w.renderer?.compile?.(o, camera, w.scene); } }) : null;
     /** The box of thing `id` at `to` (where it stands, if not said), turned by `by`; null when the page can't say how large it is. */
     const boxOfThing = (id: string, to?: readonly number[] | null, by = 0): Box | null => {
-      const nodes = buildNodes(), n = nodes?.get(id), at = n && placedOf(nodes!, id), size = n && kindSize(n.kind, live.current.entries);
+      const nodes = buildNodes(), n = nodes?.get(id), at = n && placedOf(nodes!, id), size = n && thingSize(n, (k) => kindSize(k, live.current.entries));
       return at && size ? { at: [...(to ?? at.p)] as Box['at'], yaw: at.yaw + by, size } : null;
     };
     /** Shows `b` until the edit `sent` is answered, and its thing is drawn. */
@@ -259,6 +262,7 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       ring.visible = !boxed; ring.position.set(g.x, g.y + 0.05, g.z);
     };
     const onUp = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') over = null; // a lifted finger points at nothing
       const p = press; press = null; if (!p) return;
       if (p.from) {
         e.stopPropagation(); if (w.controls) w.controls.enabled = true;
@@ -291,6 +295,12 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
       }
       select(e.clientX, e.clientY);
     };
+    /** The browser took the press for itself (a second finger, a system gesture): nothing is placed or moved. */
+    const onCancel = () => {
+      over = null; dragTo = null; if (press?.drag && w.controls) w.controls.enabled = true;
+      if (press?.from) box.visible = false;
+      press = null;
+    };
     const onKey = (e: KeyboardEvent) => {
       if (typing(e.target)) return;
       if (e.key === 'Escape') { e.stopPropagation(); if (box.visible) setDraft(null); else if (live.current.selected) setSelected(null); else live.current.onClose(); return; }
@@ -312,12 +322,14 @@ export function BuildBar({ creator, start, onClose: closed }: { creator: Promise
     host.addEventListener('pointerdown', onDown, true);
     window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
       setBuildClicks(false); clearInterval(follow); cancelAnimationFrame(aiming); boxed?.dispose();
       host.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
       window.removeEventListener('keydown', onKey, true);
       if (w.controls) w.controls.enabled = true;
       ring.removeFromParent(); ring.geometry.dispose(); (ring.material as THREE.Material).dispose();

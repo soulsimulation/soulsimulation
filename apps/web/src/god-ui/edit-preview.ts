@@ -27,6 +27,18 @@ export function kindSize(kind: string, entries: readonly unknown[] | null = null
   return sizeOf(bounds[k]) ?? sizeOf(e?.geometry?.bounds_mm);
 }
 
+/** How large thing `n` itself is: its kind's size (`of`), larger or smaller as this one is. */
+export function thingSize(n: BuildNode, of: (kind: string) => Size | null): Size | null {
+  const s = of(n.kind), k = (n.scale ?? 1e6) / 1e6;
+  return s && [s[0] * k, s[1] * k, s[2] * k];
+}
+/** Whether thing `id` is in `room`: on its floor, or on something that is. */
+export function within(nodes: ReadonlyMap<string, BuildNode>, id: string, room: string): boolean {
+  let n = nodes.get(id);
+  for (let deep = 0; n?.parent && deep < 32; deep++) { if (n.parent === room) return true; n = nodes.get(n.parent); }
+  return false;
+}
+
 type Room = { room: string; floor: number; yaw: number; holds(x: number, z: number): boolean };
 /** The room `eye` is in: the one with the nearest floor below it. Null outside every room. */
 export function roomRound(nodes: ReadonlyMap<string, BuildNode>, eye: THREE.Vector3): Room | null {
@@ -47,13 +59,13 @@ export function floorUnder(nodes: ReadonlyMap<string, BuildNode>, eye: THREE.Vec
   const at = eye.clone().addScaledVector(along, (eye.y - r.floor) / -along.y);
   return r.holds(at.x, at.z) ? { at, yaw: r.yaw, room: r.room } : null;
 }
-/** The first thing of `room` whose box the ray meets: in a room a click means what stands in it, never the house round it. */
+/** The first thing in `room` whose box the ray meets: in a room a click means what stands in it, never the house round it. */
 export function thingIn(nodes: ReadonlyMap<string, BuildNode>, room: string, ray: THREE.Ray, size: (kind: string) => Size | null): string | null {
   let best: string | null = null, near = Infinity;
   const up = new THREE.Vector3(0, 1, 0), box = new THREE.Box3(), own = new THREE.Ray(), hit = new THREE.Vector3();
   for (const n of nodes.values()) {
-    if (n.parent !== room || !isThing(n)) continue;
-    const at = placedOf(nodes, n.id), s = at && size(n.kind); if (!s) continue;
+    if (!isThing(n) || !within(nodes, n.id, room)) continue;
+    const at = placedOf(nodes, n.id), s = at && thingSize(n, size); if (!s) continue;
     const foot = new THREE.Vector3(...at.p);
     own.origin.copy(ray.origin).sub(foot).applyAxisAngle(up, -at.yaw); own.direction.copy(ray.direction).applyAxisAngle(up, -at.yaw);
     box.min.set(-s[0] / 2, 0, -s[2] / 2); box.max.set(s[0] / 2, s[1], s[2] / 2);
