@@ -1,0 +1,408 @@
+//! #10932: a step of an activity hands a thing on. It is its actor's ordinary give, made to whoever holds the role that
+//! says it is handed such a thing: nothing moves before the other's own yes, and the yes, the no, the reach and the free
+//! hand are asked as for every give (`sim::activity::offer`). In lockstep, each act arriving at the tick it says.
+use super::*;
+
+/// A kitchen: fillers hand dumplings (here the test world's vessels) to the one who boils them.
+const KITCHEN: &str = r#"{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
+  "links": { "filler": { "n": 1, "from": "body", "most": 3, "audience": { "rule": "everyone" } },
+    "boiler": { "n": 2, "from": "body", "most": 1, "audience": { "rule": "everyone" } } },
+  "geometry": { "bounds_mm": [300, 100, 300] },
+  "roles": { "filler": { "need": "optional", "places": { "in": "here", "within_mm": 3000 } },
+    "boiler": { "need": "optional", "places": { "in": "here", "within_mm": 3000 },
+      "handed": { "kinds": ["test:vessel"], "by": "filler" } } },
+  "forms": {
+    "fills": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "link", "link": "filler", "from": "actor", "event": "filler_came" }] },
+    "boils": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "link", "link": "boiler", "from": "actor", "event": "boiler_came" }] },
+    "stops": { "who": { "link": "filler" }, "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "unlink", "link": "filler", "from": "actor", "event": "filler_left" }] },
+    "hand_on": { "who": { "link": "filler" }, "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
+      "steps": [{ "step": "wait", "us": 200000 }],
+      "effects": [{ "change": "offer", "what": { "held": "test:vessel" }, "to": { "link": "boiler" },
+        "event": "held_out" }] },
+    "drop_in": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }], "steps": [],
+      "effects": [{ "change": "remove", "what": { "held": "test:vessel" }, "event": "dropped_in" }] } } }"#;
+
+/// A tick of the bodies, µm; `hand_on` waits four of them before it holds its dumpling out.
+const TICK: i64 = 50_000;
+
+fn kitchen() -> Id {
+    id(40)
+}
+
+/// The boiler and three fillers, by their Souls, which are their bodies here.
+fn cooks() -> [Id; 4] {
+    [w1(), w2(), id(44), id(45)]
+}
+
+fn dumplings() -> [Id; 4] {
+    [id(50), id(51), id(52), id(53)]
+}
+
+/// Where cook `k` stands: two fillers within a metre of the boiler, the third 2.2 m from it.
+fn stand(k: usize) -> Vec3 {
+    let (dx, dz) = [(0, 800_000), (-900_000, 800_000), (0, 1_700_000), (0, -1_400_000)][k];
+    Vec3::new(-54_000_000 + dx, 0, 40_000_000 + dz)
+}
+
+/// The give, as the world pins it, open for a minute here (`replica/fixtures/activities/give.diag`).
+fn give_kind() -> ActivityKind {
+    let role = |r: &str| {
+        let voice = Value::Map(BTreeMap::from([(1, Value::Uint(2)), (2, Value::Uint(4))]));
+        Value::Map(BTreeMap::from([
+            (1, Value::Text(name(r))),
+            (2, Value::Text(name("souls:here"))),
+            (3, Value::Array(vec![voice])),
+        ]))
+    };
+    let hash = "0".repeat(63) + "9";
+    ActivityKind::from_value(&Value::Map(BTreeMap::from([
+        (1, Value::Text(name(&format!("souls:give@1220{hash}")))),
+        (2, Value::Uint(1)),
+        (3, Value::Array(vec![role("souls:giver"), role("souls:taker")])),
+        (4, Value::Uint(60_000_000)),
+        (5, Value::Uint(400_000)),
+    ])))
+    .expect("the give")
+}
+
+/// The world as built: each filler holds a dumpling in its first hand, and the boiler one in each of its first `full`.
+fn built_with(full: u64) -> Replica {
+    let g = ground();
+    let mut all = built();
+    all.extend((2..4).map(|k| create(cooks()[k], WALKER, g, stand(k))));
+    for (_, c) in &mut all {
+        if let Change::Create { node, pose, .. } = c
+            && let Some(k) = cooks().iter().position(|who| who == node)
+        {
+            pose.position = stand(k);
+        }
+    }
+    let middle = Vec3::new(-54_000_000, 0, 40_000_000);
+    all.push(create(kitchen(), RACK, g, middle));
+    let theirs = (1..4).map(|k| (dumplings()[k], cooks()[k], 1));
+    let its = (0..full).map(|h| (id(60 + h), cooks()[0], 1 + h));
+    for (thing, who, hand) in theirs.chain(its) {
+        let (on, mut change) = create(thing, VESSEL, who, Vec3::ZERO);
+        if let Change::Create { pose, .. } = &mut change {
+            pose.frame.slot = Some(hand);
+            pose.support = Support::Slot;
+        }
+        all.push((on, change));
+    }
+    world_of(zone_place(), all)
+}
+
+struct Shift {
+    run: Run,
+    made: Replica,
+    sequence: BTreeMap<Id, u64>,
+    replies: Vec<std::sync::mpsc::Receiver<Vec<u8>>>,
+    tick: i64,
+}
+
+impl Shift {
+    /// A shift in a world on `store`, everybody in their role by tick 10.
+    fn new(full: u64) -> Shift {
+        let mut s = Shift::on(built_with(full), Mem::with(Vec::new()));
+        s.ask(1, 0, "test:boils", kitchen());
+        for k in 1..4 {
+            s.ask(1, k, "test:fills", kitchen());
+        }
+        s.to(10);
+        assert_eq!(s.said(), vec![Ok(()); 4], "everybody has a role");
+        s
+    }
+
+    fn on(made: Replica, store: Mem) -> Shift {
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.bodies = Some(Box::new(|_: &worldd::bodies::Placed| {
+            let (town, g) = town();
+            let frame = Frame {
+                node: g,
+                slot: None,
+            };
+            let place = |k: usize| {
+                town.surfaces[&g].place(cooks()[k], frame, stand(k), Quat::IDENTITY)
+            };
+            let more = [place(2)?, place(3)?];
+            let mut b = bodies_on(town, g, [(g, stand(0)), (g, stand(1))])?;
+            for p in more {
+                b.add_body(humanoid(), p)?;
+            }
+            Ok(b)
+        }));
+        let mut rules = tree_rules();
+        rules.souls.extend(cooks());
+        cfg.engine = Some((rules, vec![give_kind()]));
+        let Json::Obj(mut all) = entries() else {
+            unreachable!("the entries")
+        };
+        all.retain(|(kind, _)| kind != RACK);
+        all.push((RACK.into(), parse(KITCHEN).unwrap()));
+        let kinds = Rules {
+            kinds: Json::Obj(all).into(),
+            moves: Json::Obj(Vec::new()),
+        };
+        let world = answers::start(made.frozen(), kinds, store.clone(), cfg).expect("it starts");
+        Shift {
+            run: Run {
+                world,
+                store,
+                path: std::path::PathBuf::new(),
+            },
+            made,
+            sequence: BTreeMap::new(),
+            replies: Vec::new(),
+            tick: 0,
+        }
+    }
+
+    /// Cook `k` asks `verb` of `target`, arriving at `tick`.
+    fn ask(&mut self, tick: i64, k: usize, verb: &str, target: Id) {
+        let who = cooks()[k];
+        let sequence = self.sequence.entry(who).or_default();
+        *sequence += 1;
+        let bytes = intent_bytes(who, *sequence, verb, Some(target), BTreeMap::new());
+        let (reply, rx) = std::sync::mpsc::channel();
+        let sent = answers::Event::ArrivalAt { tick, bytes, reply };
+        self.run.world.events.send(sent).unwrap();
+        self.replies.push(rx);
+    }
+
+    fn to(&mut self, tick: i64) {
+        let (done, ran) = std::sync::mpsc::channel();
+        let to = answers::Event::RunTo { tick, done };
+        self.run.world.events.send(to).unwrap();
+        ran.recv().unwrap();
+        self.tick = tick;
+    }
+
+    /// The one end of each act asked since the last call, in order: done, or its refusal's name.
+    fn said(&mut self) -> Vec<Result<(), String>> {
+        let last = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
+            let mut ends = rx
+                .try_iter()
+                .filter(|f| answers::progress_of(f).is_none());
+            let end = ends.next().expect("an answer");
+            assert!(ends.next().is_none(), "one answer");
+            answer_in(&end).1.map(|_| ())
+        };
+        std::mem::take(&mut self.replies).iter().map(last).collect()
+    }
+
+    /// Acts `verb` of cook `k` at `target` now, and runs until it is answered.
+    fn does(&mut self, k: usize, verb: &str, target: Id) -> Result<(), String> {
+        self.ask(self.tick + 1, k, verb, target);
+        self.to(self.tick + 10);
+        self.said().remove(0)
+    }
+
+    /// Every give offered so far: its offer, the giver, those asked, the thing.
+    fn offers(&self) -> Vec<(Id, Id, Vec<Id>, Id)> {
+        let read = |v: &Value| replica::effects::read_id(v).unwrap();
+        let of = |f: BTreeMap<u64, Value>| {
+            let Value::Array(asked) = &f[&3] else {
+                panic!("who is asked")
+            };
+            let asked = asked.iter().map(read).collect();
+            (read(&f[&1]), read(&f[&5]), asked, read(&f[&6]))
+        };
+        said(&self.run, replica::activity::OFFER)
+            .into_iter()
+            .map(of)
+            .collect()
+    }
+
+    /// Whose hand `thing` is in, when it is in one; none when it is no more.
+    fn holder(&self, thing: Id) -> Option<Id> {
+        let now = self.run.replay_on(self.made.frozen());
+        let t = now.tree();
+        let n = t.node(t.handle(thing)?)?;
+        n.slot().and(n.parent())
+    }
+
+    /// Stopped and started again on its log.
+    fn again(self) -> Shift {
+        let (store, made) = (self.run.store.clone(), self.made.frozen());
+        self.run.world.stop();
+        let mut next = Shift::on(made, store);
+        next.sequence = self.sequence;
+        next
+    }
+
+    fn over(self) -> Vec<u8> {
+        let log = self.run.store.0.lock().unwrap().bytes.clone();
+        self.run.world.stop();
+        log
+    }
+}
+
+/// The step holds the dumpling out, and nothing more: it is the filler's until the boiler's own yes, which a give's
+/// answer is. A second yes finds no offer. The act's one answer is its own.
+#[test]
+fn i10932_what_a_step_holds_out_is_the_others_only_with_its_own_yes() {
+    let mut s = Shift::new(0);
+    let [boiler, filler, ..] = cooks();
+    let dumpling = dumplings()[1];
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    let [(offer, giver, asked, thing)] = &s.offers()[..] else {
+        panic!("one offer: {:?}", s.offers())
+    };
+    assert_eq!((*giver, *thing), (filler, dumpling));
+    assert_eq!(asked, &[boiler], "the one who holds the role it names");
+    let offer = *offer;
+    assert_eq!(s.holder(dumpling), Some(filler), "nothing moves before the yes");
+    s.to(s.tick + 100);
+    assert_eq!(s.holder(dumpling), Some(filler), "nor five seconds on");
+    assert_eq!(s.does(0, "activity:accept", offer), Ok(()));
+    assert_eq!(s.holder(dumpling), Some(boiler));
+    assert_eq!(
+        s.does(0, "activity:accept", offer),
+        Err("offer-missing".to_owned()),
+        "a yes sent twice"
+    );
+    assert_eq!(s.holder(dumpling), Some(boiler));
+    s.over();
+}
+
+/// A no, and a give nobody answers, leave the thing where it is; for a minute after, the same act of that filler's is done
+/// and asks the boiler nothing, while another filler's does.
+#[test]
+fn i10932_a_no_leaves_it_with_the_giver_and_the_step_does_not_ask_again_at_once() {
+    let mut s = Shift::new(0);
+    let [boiler, filler, other, _] = cooks();
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    let offer = s.offers()[0].0;
+    assert_eq!(s.does(0, "activity:decline", offer), Ok(()));
+    assert_eq!(s.holder(dumplings()[1]), Some(filler));
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()), "done");
+    assert_eq!(s.offers().len(), 1, "and nobody asked");
+    assert_eq!(s.does(2, "test:hand_on", kitchen()), Ok(()));
+    assert_eq!(s.offers()[1..].len(), 1, "another filler asks");
+    assert_eq!(s.offers()[1].1, other);
+    // Nobody answers that one: it lapses after the give's own time (a minute here).
+    let minute = 60_000_000 / TICK;
+    s.to(s.tick + minute + 5);
+    let lapsed = said(&s.run, replica::activity::OFFER_LAPSED);
+    assert_eq!(lapsed.len(), 1, "{lapsed:?}");
+    assert_eq!(s.holder(dumplings()[2]), Some(other));
+    // A minute after the no the first may ask again.
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    assert_eq!(s.offers().len(), 3);
+    assert_eq!(s.offers()[2].2, [boiler]);
+    s.over();
+}
+
+/// The yes is refused as every give's is: with the taker's hands full, with the giver out of reach, and once the giver no
+/// longer holds the thing. The thing stays where it is, and the offer open.
+#[test]
+fn i10932_the_yes_is_refused_as_every_gives_is() {
+    let mut s = Shift::new(2);
+    let [boiler, filler, _, far] = cooks();
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    assert_eq!(s.does(3, "test:hand_on", kitchen()), Ok(()));
+    let (near, beyond) = (s.offers()[0].0, s.offers()[1].0);
+    let yes = |s: &mut Shift, offer: Id| s.does(0, "activity:accept", offer);
+    assert_eq!(yes(&mut s, near), Err("give.no-free-hand".to_owned()));
+    assert_eq!(s.holder(dumplings()[1]), Some(filler));
+    assert_eq!(s.does(0, "test:drop_in", kitchen()), Ok(()));
+    assert_eq!(yes(&mut s, beyond), Err("give.too-far".to_owned()));
+    assert_eq!(s.holder(dumplings()[3]), Some(far));
+    // The same offer, its hands free now.
+    assert_eq!(yes(&mut s, near), Ok(()));
+    assert_eq!(s.holder(dumplings()[1]), Some(boiler));
+
+    assert_eq!(s.does(2, "test:hand_on", kitchen()), Ok(()));
+    let gone = s.offers()[2].0;
+    assert_eq!(s.does(2, "test:drop_in", kitchen()), Ok(()));
+    let said = yes(&mut s, gone);
+    println!("a yes once the thing is no more: {said:?}");
+    assert!(said.is_err());
+    assert_eq!(s.holder(dumplings()[2]), None, "it is not made again");
+    s.over();
+}
+
+/// Two fillers hold theirs out in one tick, and one of them leaves the kitchen in that same tick. Each dumpling is in one
+/// hand, its filler's, until the yes, and in one hand after it. Played twice, the world writes the same log.
+#[test]
+fn i10932_offers_of_one_tick_come_in_one_order_and_a_leave_in_that_tick_loses_nothing() {
+    let play = || {
+        let mut s = Shift::new(0);
+        let [boiler, first, second, _] = cooks();
+        s.ask(20, 2, "test:hand_on", kitchen());
+        s.ask(20, 1, "test:hand_on", kitchen());
+        // Where the steps' waits end: the first lands within a tick or two of 24.
+        s.to(23);
+        let held = [1, 2].map(|k| s.holder(dumplings()[k]));
+        assert_eq!(held, [Some(first), Some(second)]);
+        s.to(40);
+        assert_eq!(s.said(), [Ok(()), Ok(())]);
+        let offers = s.offers();
+        assert_eq!(offers.len(), 2);
+        s.ask(41, 1, "test:stops", kitchen());
+        s.ask(41, 0, "activity:accept", offers[0].0);
+        s.ask(41, 0, "activity:accept", offers[1].0);
+        s.to(50);
+        println!("a leave and two yeses in one tick: {:?}", s.said());
+        for k in [1, 2] {
+            assert_eq!(s.holder(dumplings()[k]), Some(boiler), "one hand");
+        }
+        let order: Vec<(Id, Id)> = offers.iter().map(|o| (o.1, o.3)).collect();
+        (order, s.over().len())
+    };
+    let (one, two) = (play(), play());
+    println!("in this order: {one:?}");
+    assert_eq!(one, two);
+}
+
+/// The act stopped before its step is through, or left with the role in the tick it would hold its dumpling out: the
+/// dumpling is its filler's all along, whatever the boiler is offered.
+#[test]
+fn i10932_a_giver_that_leaves_as_it_holds_it_out_has_it_still_or_the_other_has() {
+    for leaves in 20..28 {
+        let mut s = Shift::new(0);
+        let [boiler, filler, ..] = cooks();
+        s.ask(20, 1, "test:hand_on", kitchen());
+        s.ask(leaves, 1, "test:stops", kitchen());
+        s.to(40);
+        let (said, offers) = (s.said(), s.offers());
+        println!("left at tick {leaves}: {said:?}, offers {}", offers.len());
+        assert_eq!(said[1], Ok(()), "a leave is always taken");
+        assert_eq!(s.holder(dumplings()[1]), Some(filler));
+        assert!(offers.len() <= 1);
+        if let Some(offer) = offers.first() {
+            assert_eq!(said[0], Ok(()), "what was held out was done");
+            assert_eq!(s.does(0, "activity:accept", offer.0), Ok(()));
+            assert_eq!(s.holder(dumplings()[1]), Some(boiler));
+        }
+        s.over();
+    }
+}
+
+/// The world started again between the offer and the yes: the dumpling is the filler's, once, and is held out again.
+#[test]
+fn i10932_a_restart_between_the_offer_and_the_yes_neither_loses_nor_doubles_it() {
+    let mut s = Shift::new(0);
+    let [boiler, filler, ..] = cooks();
+    let dumpling = dumplings()[1];
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    let before = s.offers()[0].0;
+    let mut s = s.again();
+    assert_eq!(s.holder(dumpling), Some(filler));
+    s.to(5);
+    let said = s.does(0, "activity:accept", before);
+    println!("a yes to the offer from before the restart: {said:?}");
+    if said.is_err() {
+        assert_eq!(s.holder(dumpling), Some(filler), "the giver's still");
+        assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+        let offers = s.offers();
+        assert_eq!(offers.len(), 2, "it is held out again");
+        assert_eq!(s.does(0, "activity:accept", offers[1].0), Ok(()));
+    }
+    assert_eq!(s.holder(dumpling), Some(boiler));
+    s.over();
+}
