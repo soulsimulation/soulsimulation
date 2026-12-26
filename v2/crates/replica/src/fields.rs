@@ -92,6 +92,8 @@ const RESERVED: &[Reserved] = &[
     // #8641: a world's own paces, on its root, written by the world alone. Kept on things too, so no kind's state
     // takes the number.
     r(crate::paces::F_PACES, "paces::F_PACES", On::Thing),
+    // #10895: the rule of its own a world goes by, on its root, as the paces are.
+    r(crate::addons::F_ADDONS, "addons::F_ADDONS", On::Thing),
     r(crate::schedule::F_COURSE, "schedule::F_COURSE", On::Thing),
     r(crate::schedule::F_HOURS, "schedule::F_HOURS", On::Thing),
     r(crate::schedule::F_PLACE, "schedule::F_PLACE", On::Thing),
@@ -212,6 +214,10 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
         crate::paces::F_PACES => Some((
             crate::paces::REFUSED,
             "how fast a walk, a jog and a run go is set by the world's host (`worldd pace`), from the next start",
+        )),
+        crate::addons::F_ADDONS => Some((
+            crate::addons::REFUSED,
+            "a rule of a world's own is set by the world's host (`worldd addon`), from the next start",
         )),
         crate::roam::F_ROAM | crate::roam::F_ROAM_NOW => Some((
             crate::roam::WORLD_ONLY,
