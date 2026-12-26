@@ -539,6 +539,7 @@ mod tests {
             apart,
             grips: &loose,
             over: &|_, _| None,
+            into: &|_, _, _, _| false,
             reads: &|_| crate::assembly::Reads {
                 fixed: None,
                 ground: 0,

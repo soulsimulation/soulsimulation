@@ -420,6 +420,7 @@ mod tests {
             apart: &stands,
             grips: &grips,
             over: &high,
+            into: &|_, _, _, _| false,
             reads: &|_| Reads {
                 fixed: None,
                 ground: 0,

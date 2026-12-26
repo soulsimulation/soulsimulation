@@ -2578,6 +2578,25 @@ fn holders_stand<'a>(
     .collect()
 }
 
+/// Whether `load`, its carry's node going straight between two poses, goes into the body of `holder`, its feet staying
+/// where they are (#9142, [`sim::activity::carry::clear::enters`]). Over its head it does not.
+fn goes_into(
+    c: &Controller,
+    load: &Load,
+    (holder, feet): (Id, Vec3),
+    way: [(Vec3, replica::pose::Quat); 2],
+) -> bool {
+    use sim::activity::carry::clear;
+    let room = body_room(c, holder);
+    let stands = clear::Stands {
+        body: holder,
+        feet,
+        radius: room.radius * 1000,
+        height: room.high * 1000,
+    };
+    clear::enters(load, way, &stands).unwrap_or(false)
+}
+
 /// `part.through-holder` (#8486): `thing` would go `met.1` µm into the body of `met.0` on its way into its carriers'
 /// hands, and cannot be held clear of them from where they stand. `ends`: its front and back; `places`: where its back
 /// and its front stand clear of it (mm).
@@ -6728,6 +6747,9 @@ impl Engine {
                     let over = |crew: &[crate::assembly::Carrier], turn: replica::pose::Quat| {
                         hand_down::over_heads(bodies, &load, crew, turn)
                     };
+                    let into = |body: Id, feet: Vec3, a, b| {
+                        goes_into(bodies, &load, (body, feet), [a, b])
+                    };
                     let reads = |t: &Tree| crate::assembly::Reads {
                         fixed: geometry(t).clone(),
                         ground: town.versions.of(ground),
@@ -6753,6 +6775,7 @@ impl Engine {
                         apart: &stays,
                         grips: &grip_points,
                         over: &over,
+                        into: &into,
                         reads: &reads,
                     };
                     // #5612: what a put's step of its own carrier just clear of its part is judged against, read only

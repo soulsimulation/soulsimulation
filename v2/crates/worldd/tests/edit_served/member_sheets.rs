@@ -1158,6 +1158,38 @@ fn i9142_others_carry_it_where_two_tall_ones_find_no_way() {
     println!("told:\n{}", one.told().join("\n"));
 }
 
+/// The chest lies on the stage's own floor, off its place there. Two fetch it down and lay it: it goes into neither of
+/// them on its way in, though one of the two reaches it from where it would go through them (#9142).
+#[test]
+fn i9142_a_long_chest_that_lies_on_a_low_stage_goes_into_nobody() {
+    let plan = ("stage_plan", &stage(2_010)[..]);
+    let mut one = open_plan(plan, 3, "stage-lies", (5, 0), None, false);
+    let (w, (socket, author)) = (&one.row.w, one.row.creator());
+    let (copy, rules) = served_copy(w);
+    let t = copy.tree();
+    let block = in_slot(t, one.row.row, 1).unwrap();
+    let on = (t.children(t.handle(block).unwrap()).unwrap().iter())
+        .map(|h| t.node(*h).unwrap())
+        .find(|n| n.kind().as_str().starts_with(replica::kinds::ways::FLOOR))
+        .unwrap()
+        .id();
+    let mut op = on_ground(w, &rules, "mars:long_chest", (0, 0));
+    let Op::Place { parent, at, .. } = &mut op else {
+        unreachable!()
+    };
+    (*parent, at.position) = (Ref::Node(on), v3(0, 2_010_000, 600_000));
+    at.support = Support::Surface {
+        surface: on,
+        height: 2_010_000,
+    };
+    let ids = super::member_bay::edit_from(w, socket, author, 2_000_000, &[op], true);
+    let from = world_tick(w);
+    one.sheets.extend(ids.values());
+    one.from = from;
+    one.lay(1, Duration::from_secs(300));
+    println!("told:\n{}", one.told().join("\n"));
+}
+
 /// So too with one among them who reaches less high than most, who is asked last.
 #[test]
 fn i9142_others_carry_it_with_a_short_one_among_them() {

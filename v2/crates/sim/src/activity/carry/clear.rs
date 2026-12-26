@@ -187,6 +187,18 @@ pub fn meets(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Optio
     Ok(None)
 }
 
+/// How much farther into a carrier's body its load may go than it is as it sets off, µm: about as far as a walk ends off
+/// its mark, a touch.
+const TOUCH: i64 = 60_000;
+
+/// Whether `load`, its node going straight from one pose to the other, goes more than [`TOUCH`] farther into `holder`'s
+/// body than it is as it sets off.
+pub fn enters(load: &Load, way: [(Vec3, Quat); 2], holder: &Stands) -> R<bool> {
+    let began = depth(load, way[0], holder)?;
+    let met = meets(load, &way, std::slice::from_ref(holder))?;
+    Ok(met.is_some_and(|(_, deep)| deep > began + TOUCH))
+}
+
 /// How many times the way from `from` to `to` is read.
 fn reads(load: &Load, from: (Vec3, Quat), to: (Vec3, Quat)) -> R<i64> {
     let mut far = 0;
