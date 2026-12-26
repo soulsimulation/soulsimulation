@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { browserQuality } from '../quality-tier.ts';
+import { pageWorldId } from '../inline-config.ts';
+import { lookHere } from './look/first-names.ts';
+import { sameTextOnPhones } from './phone-same-text.ts';
 /** The look pass for entity (god) worlds — presentation only, deterministic for shots (no time, no randomness):
  *
  *  1. Ambient occlusion: the scene is drawn into a multisampled target with a depth texture; a half-resolution
@@ -184,8 +187,11 @@ let detailInstalled = false;
 /** Patch the lit materials' shared chunks once (after installNightLighting, whose world-position varying it reads). */
 export function installMaterialDetail() {
   if (detailInstalled) return; detailInstalled = true;
+  // where the look runs on a phone it has its own texts; ?sametext=0: before/after comparisons
+  const tier = browserQuality().tier, search = typeof location === 'undefined' ? '' : location.search;
+  if (tier === 'phone' && lookHere(pageWorldId ?? '', tier, search) === null && new URLSearchParams(search).get('sametext') !== '0') sameTextOnPhones();
   THREE.ShaderChunk.lights_pars_begin += NOISE_GLSL;
-  THREE.ShaderChunk.normal_fragment_maps += DETAIL_GLSL(browserQuality().tier === 'phone' ? '' : HIGH_GLSL);
+  THREE.ShaderChunk.normal_fragment_maps += DETAIL_GLSL(tier === 'phone' ? '' : HIGH_GLSL);
   for (const name of ['lambert', 'phong', 'standard', 'physical', 'toon'] as const) { const lib = THREE.ShaderLib[name]; if (lib) lib.uniforms.uEdenDetail = { value: DETAIL }; }
 }
 export function setMaterialDetail(k: number) { DETAIL.x = Math.max(0, Math.min(1, k)); }
