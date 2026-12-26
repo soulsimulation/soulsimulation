@@ -1121,10 +1121,11 @@ impl Header {
         }
     }
 
-    /// Whether the world keeps a field of tiles in blocks ([`crate::tree::Tree::cut_fields`]): it was made since there
-    /// are any. Every copy of a world, whatever it starts from (a checkpoint, the log, a stream), asks this and nothing
-    /// else. A header without the word is one from before, and its world stays in the form it was made in: a build from
-    /// then goes on with it.
+    /// Whether the world was made with its fields of tiles in blocks ([`crate::tree::Tree::cut_fields`]): since there are
+    /// any. A header without the word is one from before, and its world stays in the form it was made in, so a build from
+    /// then goes on with it, until its operator has it turned. What a world does now is its tree's to say
+    /// ([`crate::tree::Tree::tiles_in_blocks`]): every copy of a world, whatever it starts from (a checkpoint, the log, a
+    /// stream), asks that.
     pub fn tiles_in_blocks(&self) -> bool {
         self.begins_with().is_some()
     }
