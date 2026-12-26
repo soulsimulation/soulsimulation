@@ -80,6 +80,7 @@ import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
+import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
 import { handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
@@ -262,11 +263,15 @@ type View = {
   /** Per leg: ankle in the shin's frame, rest foot rotation relative to the holder, lateral offset (m, + = right). */
   ankle: THREE.Vector3[];
   footRest: THREE.Quaternion[];
+  /** #11075: every bone as the figure is made, before any clip. */
+  made?: Map<THREE.Object3D, { p: THREE.Vector3; q: THREE.Quaternion }>;
   footLat: number[];
   /** Skinned vertices of each foot / hand (by the side the leg / arm has: +1 left): the prone layer keeps them on the deck. */
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
   /** PERF-PASSES: restNeed's lowest samples from its last full pass (see restNeed). */
-  restCache?: { key: string; n: number; refs: VertexRefs };
+  restCache?: RestCache;
+  /** #11075: the same for a sleeper on the ground, once it is settled. */
+  asleepCache?: Partial<Record<AsleepPart, RestCache>>;
   stairShoes?:ReturnType<typeof stairShoeRefs>;
   stairContact?:StairRigContact|null;
   stairGoals?:[number,number,number][];
@@ -814,7 +819,8 @@ export class HumanViews {
     const seen = (o: Out) => o.shade <= BODY_R || holds && o.shade <= NEAR_VIEW_M, near = now.shade <= NEAR_VIEW_M, was: Out = { out: v.out!, shade: v.shade! };
     if (seen(now) && (hands || !seen(was)) || now.out <= BODY_R && was.out > BODY_R || near && was.shade > NEAR_VIEW_M) return true;
     const d = Math.hypot(p[0] - w.eye.x, p[1] + 0.9 - w.eye.y, p[2] - w.eye.z);
-    const every = seen(now) ? d < w.nearM ? 1 : d < w.farM ? 2 : 4 : near || holds ? 8 : FAR_OUT_EVERY; // (what one holds may give light, far)
+    const breathes = v.asleepCache && v.activity === ASLEEP && p.every((x, i) => x === v.prev.p[i]); // #11075: settled asleep on the ground
+    const every = seen(now) ? breathes ? d < w.nearM ? 4 : 8 : d < w.nearM ? 1 : d < w.farM ? 2 : 4 : near || holds ? 8 : FAR_OUT_EVERY; // (what one holds may give light, far)
     return every === 1 || (frame + Math.floor(v.vary * FAR_OUT_EVERY)) % every === 0;
   }
   /** Who this body does something together with, and what it holds along with others: those are posed on the same draws. */
@@ -2408,6 +2414,12 @@ export class HumanViews {
     if (v.pedals && v.pedals.weight > 0 && v.dims && v.legs.length >= 2) pedalLegs(v, v.pedals);
     const freeContacts=noOwner||freeFloor&&freeBody&&!engineHands&&!gripping&&!v.handHold&&!v.rps&&!v.partner&&!v.propWanted&&!v.prop?.obj.visible&&!v.shore&&!waterFrom&&sitW===0;
     if (freeContacts && (act?.lying || pc && (pc.age < ACT_BLEND || phase !== undefined || lib.posture))) fitFreeGround(v, h, v.cur.p[1]);
+    // #11075: asleep on the ground, over its sitting down there; or just woken (never in the source of a change: it would be laid on twice)
+    const asleep = v.activity === ASLEEP, woken = !asleep && v.prevAct === ASLEEP;
+    if ((asleep || woken || v.activity === GETS_UP) && freeBody && v.spine && v.dims && !sourcePose) {
+      const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
+      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made!, tall: v.rig.template.bodyScale ?? 1 }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1));
+    }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
     // (what the hands take or give while a wave or a grasp is drawn by its clip changes nothing: the clip has the arms. #9684: they do go over into it as it begins)
@@ -3192,6 +3204,7 @@ function measure(v: View) {
   };
   v.ankle = legs.map((l) => ankleLocal(l));
   v.footRest = legs.map((l) => l.foot.getWorldQuaternion(new THREE.Quaternion()));
+  v.made = new Map(poseBones(rig.model).map((o) => [o, { p: o.position.clone(), q: o.quaternion.clone() }]));
   v.footLat = feet.map((f) => f.z);
   v.surf = shape.surf;
   v.stairShoes=stairShoeRefs(rig,v.legs);
@@ -3234,6 +3247,7 @@ function skinnedPoints(rig: Rig, stride: number, out: (p: THREE.Vector3, part: B
 
 /** Skinned vertices of a mesh (indices). Bodies of one template share the lists, so nothing may write to them. */
 type VertexRefs = { mesh: THREE.SkinnedMesh; idx: readonly number[] }[];
+type RestCache = { key: string; n: number; refs: VertexRefs };
 /** The same while its lists are being gathered. */
 type GatheredRefs = { mesh: THREE.SkinnedMesh; idx: number[] }[];
 
@@ -3316,15 +3330,29 @@ function surfaceRefs(rig: Rig, limbSides: ReadonlyMap<THREE.Object3D, number>) {
 const REST_KEEP = 48, REST_FULL_EVERY = 8;
 export function restNeed(v: View, layout: string, bench: number, floor: number): number {
   const h = v.rig.holder, key = `${layout}|${bench}|${Math.round(h.position.x * 20)}|${Math.round(h.position.z * 20)}|${Math.round(h.rotation.y * 100)}`, c = v.restCache, under = (x: number, z: number) => (bench ? floor : groundUnder(x, z, floor)) + 0.012;
+  const r = restOn(c, key, REST_FULL_EVERY, v.surf.body ?? [], under);
+  v.restCache = r.cache;
+  return r.need;
+}
+/** How far these vertices must rise to rest on `under`; with the REST_KEEP nearest to it, which are all it reads while `key` stays, `every` times. */
+function restOn(c: RestCache | undefined, key: string, every: number, all: VertexRefs, under: (x: number, z: number, y: number) => number): { need: number; cache: RestCache } {
   let need = -Infinity;
-  if (c && c.key === key && ++c.n < REST_FULL_EVERY) { eachSkinnedWorld(c.refs, _vp, (p) => { need = Math.max(need, under(p.x, p.z) - p.y); }); return need; }
+  if (c && c.key === key && ++c.n < every) { eachSkinnedWorld(c.refs, _vp, (p) => { need = Math.max(need, under(p.x, p.z, p.y) - p.y); }); return { need, cache: c }; }
   const scored: { mesh: THREE.SkinnedMesh; i: number; n: number }[] = [];
-  for (const r of v.surf.body ?? []) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = under(p.x, p.z) - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
+  for (const r of all) { let k = 0; eachSkinnedWorld([r], _vp, (p) => { const n = under(p.x, p.z, p.y) - p.y; scored.push({ mesh: r.mesh, i: r.idx[k++], n }); if (n > need) need = n; }); }
   scored.sort((a, b) => b.n - a.n);
   const refs: GatheredRefs = [];
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
-  v.restCache = { key, n: 0, refs };
-  return need;
+  return { need, cache: { key, n: 0, refs } };
+}
+/** #11075: the same for a part of one asleep on the ground. Settled, it only breathes. Its seat is what is near its hip joints, of its trunk and its thighs. */
+const SEAT_ROUND = .22, _vq = V();
+function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean): number {
+  const h = v.rig.holder.position, { leg, foot, hand, body } = v.surf, seat = part === 'seat', hip = v.legs[0].upper.getWorldPosition(V()).add(v.legs[1].upper.getWorldPosition(_vq)).multiplyScalar(.5), round = (SEAT_ROUND * (v.rig.template.bodyScale ?? 1)) ** 2;
+  const all = typeof part === 'number' ? [...leg?.get(part) ?? [], ...foot.get(part) ?? []] : [...leg?.values() ?? [], ...(seat ? [body ?? []] : [...foot.values(), ...hand.values()])].flat();
+  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 90 + Math.floor(v.vary * 60), all, (x, z, y) => ((x - hip.x) ** 2 + (y - hip.y) ** 2 + (z - hip.z) ** 2 < round) === seat ? groundUnder(x, z, floor) + .008 : -Infinity);
+  if (settled) (v.asleepCache ??= {})[part] = r.cache; else v.asleepCache = undefined;
+  return r.need;
 }
 /** Lowest point (world y) of these vertices as rendered now (bone world matrices up to date): lowest-point.ts. */
 export function lowestY(refs: VertexRefs | undefined) {

@@ -6,6 +6,7 @@
 // either side, the wheels of the front one stand the way it goes round its bend: by how far it turns for each metre it goes.
 import * as THREE from 'three';
 import { crankTurn, goneAt, type Rolled } from '../../../../mars/viewer/app/engine-view/way-gone.ts';
+import { swungLevers } from '../../../../mars/viewer/app/engine-view/levers.ts';
 
 export { CRANK_TURN_M, type Rolled } from '../../../../mars/viewer/app/engine-view/way-gone.ts';
 
@@ -40,9 +41,26 @@ function rollingParts(obj: THREE.Object3D): Part[] {
   return out;
 }
 
+const levers = new WeakMap<THREE.Object3D, THREE.Object3D[]>(), leverTurn = new THREE.Matrix4();
+/** #11068: the levers of a thing (its parts with that role and a pivot of their own) are turned as whoever drives it swings them
+ *  now (levers.ts), each about its pivot, and lie as they are built while nobody does. */
+function swing(obj: THREE.Object3D): void {
+  let own = levers.get(obj);
+  if (!own) { own = []; obj.traverse((o) => { if (o.userData.role === 'lever' && o.userData.pivoted === true) own!.push(o); }); levers.set(obj, own); }
+  if (!own.length) return;
+  const s = swungLevers.get(String(obj.userData.entity));
+  for (const o of own) {
+    const i = s ? s.pivots.findIndex((p) => Math.hypot(o.position.x - p[0], o.position.y - p[1], o.position.z - p[2]) < 0.005) : -1;
+    if (i < 0) { o.quaternion.identity(); continue; }
+    const [a, b, c] = s!.turns[i];
+    o.quaternion.setFromRotationMatrix(leverTurn.set(a[0], a[1], a[2], 0, b[0], b[1], b[2], 0, c[0], c[1], c[2], 0, 0, 0, 0, 1));
+  }
+}
+
 /** Turn the wheels of `obj`, which is drawn where it now is, by the way it has gone since `was` (null: it is seen for the
  *  first time). Returns what to give next time, or null when nothing on it rolls. */
 export function roll(obj: THREE.Object3D, was: Rolled | null): Rolled | null {
+  swing(obj);
   const turning = rollingParts(obj); if (!turning.length) return null;
   const { x, z } = obj.position, next = was ?? { x, z, gone: 0 };
   way.set(0, 0, 1).applyQuaternion(obj.quaternion);   // its front is +z

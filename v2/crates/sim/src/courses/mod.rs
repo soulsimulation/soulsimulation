@@ -29,7 +29,9 @@ pub mod rides;
 
 use replica::group::{Belonging, Group, Leave, Member, Outline};
 use replica::ids::Id;
-pub use replica::schedule::course::{Course, Leg, Shape, Station, Stop, Stopped, Table};
+pub use replica::schedule::course::{
+    Course, Going, Leg, Shape, Station, Stop, Stopped, Table, Way,
+};
 
 /// The moving node `node` and the bodies on it as E23's group: its track steers, each body is a rider (its child,
 /// owned by its slot), the outline is rigid, and a body leaves at a stop, which the loaded table promises within its
