@@ -1,0 +1,17 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:yard_hut",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A small shed of boards and sheet metal in a yard, open at the front.",
+    "building": "building",
+    "shed": "shed",
+    "garden_shed": "garden shed",
+    "shack": "shack",
+    "outbuilding": "outbuilding",
+    "storage_hut": "storage hut"
+  },
+  "card": { "text": "card", "category": "building", "synonyms": ["shed", "garden_shed", "shack", "outbuilding", "storage_hut"] }
+}

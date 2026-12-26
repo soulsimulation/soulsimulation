@@ -336,6 +336,9 @@ pub(crate) fn walk_observation(
     {
         return bad("observation terminal differs");
     }
+    if !rows.is_empty() {
+        reader.whole()?;
+    }
     Ok((reader.fast_rows, reader.whole_rows, times.late))
 }
 

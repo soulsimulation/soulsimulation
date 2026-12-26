@@ -26,7 +26,7 @@ The view tier runs inside each world's process (`worldd`), so it has no unit of 
 `souls` in `souls.slice`, whose `MemoryMax` is 24 GB (14 GB until 24 Nov, 18 GB until 29 Nov, when 17 worlds filled it): eleven worlds at their measured peaks (Eden 1.7 GB, the others
 0.85 GB) with a third to spare, inside what the production host has left beside today's system (its units' comment has
 the numbers), and `MemoryLow` 2 GB for Eden's.
-Inside it a world may use 2 GB (O1) unless `v2/tools/ops/units/world-limits.json` gives it more (Eden 4 GB; the
+Inside it a world may use 2 GB (O1) unless `v2/tools/ops/units/world-limits.json` gives it more (Eden and Bombay Beach 4 GB; the
 install writes its `worldd@<world>.service.d/limits.conf`, [world-restarting](world-restarting.md#how-a-world-runs)),
 a gateway 512 MB, the directory 256 MB, the origin 2 GB for all its processes (6 on 8 cores, `ORIGIN_PROCESSES`;
 [viewer cache](../viewer-cache.md)). The processor and the disk are shared, never capped: the slice's `CPUWeight`

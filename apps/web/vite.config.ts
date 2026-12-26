@@ -4,6 +4,7 @@ import { entryPrefetchScript } from './src/snapshot-prefetch.ts';
 import { worldListPrefetchScript } from './src/world-list-prefetch.ts';
 import { rewritePhasedHtml } from './src/phased-entry.ts';
 import { bodySlotsOf } from './src/v2-engine/take-bodies.ts';
+import { kindCard, type KindCard } from './src/v2-engine/kind-card.ts';
 import { planPlaces, type PlanPlaces } from './src/v2-engine/plan-entry.ts';
 import { writtenFields } from './src/v2-engine/written-fields.ts';
 import { anonymousHello } from '../../packages/client/src/hello.ts';
@@ -359,7 +360,8 @@ function vendorGroups() {
  *  `KIND_STATE_URL`: a data file of each kind's state fields by name and number, which the page names a thing's fields by
  *  (world-state.ts), fetched with the looks. `KIND_PLANS` (#5508), and a plan's looks: the places that say it is a plan.
  *  `KIND_JOINS` (#7967): how many bodies may join a thing at once, by its links from bodies (Explore's gatherings).
- *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover. */
+ *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover.
+ *  `KIND_CARDS_URL`: a data file of each kind's one line for people and its open words, read when a thing's card first opens. */
 /** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
  *  and its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). */
 const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
@@ -403,7 +405,7 @@ export function kindBounds(): Plugin {
       if (!id.endsWith('/src/v2-engine/source/kind-bounds.ts')) return null;
       const slots: Record<string, ReturnType<typeof bodySlotsOf>> = {}, plans: Record<string, PlanPlaces> = {};
       const out: Record<string, number[]> = {}, looks: Record<string, unknown> = {}, state: Record<string, Record<string, unknown[]>> = {}, joins: Record<string, number> = {};
-      const cover: Record<string, { cover: string; palettes?: string[] }> = {};
+      const cover: Record<string, { cover: string; palettes?: string[] }> = {}, cards: Record<string, KindCard> = {};
       for (const family of readdirSync(dir)) for (const f of readdirSync(join(dir, family))) {
         if (!f.endsWith('.json')) continue;
         const file = join(dir, family, f), e = JSON.parse(readFileSync(file, 'utf8')) as { kind?: unknown; roams?: unknown; owner?: unknown; roles?: unknown; state?: unknown; links?: Record<string, { from?: unknown; most?: unknown }>; points?: Record<string, { role?: unknown }>; geometry?: { bounds_mm?: unknown }; looks?: { shape?: { shapes?: unknown }; table?: unknown } };
@@ -412,6 +414,8 @@ export function kindBounds(): Plugin {
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
         if (typeof e.kind === 'string' && (g?.cover === 'plants' || g?.cover === 'ground')) cover[e.kind] = { cover: g.cover, ...(Array.isArray(g.palettes) ? { palettes: g.palettes.map(String) } : {}) };
         if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
+        const line = kindCard(e);
+        if (line) cards[e.kind] = line;
         // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
         const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
         if (together > 1) joins[e.kind] = together;
@@ -438,7 +442,8 @@ export function kindBounds(): Plugin {
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
-      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};\nexport const KIND_JOINS = ${JSON.stringify(joins)};\nexport const KIND_COVER = ${JSON.stringify(cover)};`, map: null };
+      const cardsUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-cards.json', source: JSON.stringify(cards) })}` : 'null';
+      return { code: `export const KIND_BOUNDS = ${JSON.stringify(out)};\nexport const KIND_PLANS = ${JSON.stringify(plans)};\nexport const KIND_LOOKS_URL = ${url};\nexport const KIND_STATE_URL = ${stateUrl};\nexport const KIND_CARDS_URL = ${cardsUrl};\nexport const KIND_SLOTS = ${JSON.stringify(slots)};\nexport const KIND_JOINS = ${JSON.stringify(joins)};\nexport const KIND_COVER = ${JSON.stringify(cover)};`, map: null };
     },
   };
 }

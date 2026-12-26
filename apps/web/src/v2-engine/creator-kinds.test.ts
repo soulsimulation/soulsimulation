@@ -326,12 +326,13 @@ test('held pictures resolve the exact loaded bowl revision, canonical grip and c
   const entry = {id:'bowl',kind:'eden:soup_bowl@aa',parent:'body',slot:7,pos:[0,0,0],rot:[Q,0,0,0]} as const;
   for (const quantity of [2,1,0,2]) {
     const held = k.held({...entry,fields:{28:quantity}})!;
-    assert.deepEqual(held.grip,[.12,.06,0]); assert.equal(held.state.soup,quantity);
+    assert.deepEqual(held.points.grip.at,[.12,.06,0]); assert.equal(held.state.soup,quantity);
     assert.deepEqual(held.points.bite.at,[-.11,.1,0]);
     assert.equal(held.def.make.kind,'gen'); assert.doesNotMatch(held.def.ref,/-box@/);
   }
-  assert.equal(k.held({...entry,fields:{28:{big:'9007199254740993'}}}),null,'lossless large integer is unsupported, never default full soup');
-  assert.equal(k.held({...entry,fields:{28:{value:{big:'9007199254740993'},per_s:-1,set_us:{big:'10000000'}}}}),null,'timed state requires its authoritative clock, not a default');
+  // (a value this shape cannot show never takes the bowl out of the hand)
+  assert.equal(k.held({...entry,fields:{28:{big:'9007199254740992'}}})!.state.soup,9007199254740992,'a large whole number is read as one, never default full soup');
+  assert.equal(k.held({...entry,fields:{28:{value:{big:'9007199254740993'},per_s:-1,set_us:{big:'10000000'}}}})!.state.soup,undefined,'timed state requires its authoritative clock, not a default');
   assert.equal(k.held({...entry,kind:'eden:soup_bowl@bb'}),null);
   assert.equal(k.held({...entry,kind:'eden:soup_bowl'}),null);
   k.apply([],['entry:bowl']); assert.equal(k.held(entry),null);
@@ -344,7 +345,7 @@ test('#8219: the hand a card table deals is drawn in the hand as its own fan, fr
   k.apply([node('entry:hand','souls:kind',[0,0,0],{defines:'eden:table_hand@aa',entry:bytes(hand)})],[]);
   const held = k.held({id:'hand',kind:'eden:table_hand@aa',parent:'body',slot:7,pos:[0,0,0],rot:[Q,0,0,0],fields:{28:5}})!;
   assert.ok(held, 'its own picture, not the page\'s stand-in prop');
-  assert.deepEqual(held.grip,[0,.008,0]); assert.equal(held.state.cards,5);
+  assert.deepEqual(held.points.grip.at,[0,.008,0]); assert.equal(held.state.cards,5);
   assert.equal(held.def.make.kind,'gen'); assert.doesNotMatch(held.def.ref,/-box@/);
 });
 
@@ -433,14 +434,16 @@ test('#7092: a live-placed apple and carry weight in the hand are drawn from the
     parts.addLooks(new Map([['eden:apple', look(apple)], ['eden:carry_weight', look(weight)]]));
     const a = heldKindOf({ ...held('a.1', APPLE), fields: { 28: 0 } }), w = heldKindOf(held('w.1', WEIGHT));
     assert.ok(a && w, 'both resolve, with no template thing of either kind');
-    assert.deepEqual(a.grip, [0, 0.04, 0]); assert.deepEqual(w.grip, [0, 0.13, 0]);
+    assert.deepEqual(a.points.grip.at, [0, 0.04, 0]); assert.deepEqual(w.points.grip.at, [0, 0.13, 0]);
     for (const [d, e] of [[a, apple], [w, weight]] as const) {
       assert.equal(d.def.make.kind, 'gen'); assert.doesNotMatch(d.def.ref, /-box@/);
       assert.equal((d.def.make.kind === 'gen' ? (d.def.make.args?.shapes as unknown[]) : []).length, e.looks.shape.shapes.length, `${e.kind}: its own entry's shape`);
     }
     assert.equal(a.state.bites, 0);
-    // a revision the world's appearance does not bind keeps the stand-in: no alias to another revision of the name
-    assert.equal(heldKindOf(held('a.2', APPLE.replace(/.$/, '0'))), null);
+    // a revision the world's appearance does not bind has no entry of its own: no alias to another revision of the name, but
+    // the look the page draws a thing of that name with where it stands
+    const other = held('a.2', APPLE.replace(/.$/, '0'));
+    assert.equal(kinds.held(other), null); assert.ok(heldKindOf(other));
     assert.equal(heldKindOf(held('a.3', 'eden:apple')), null);
   } finally { release(); }
 });
@@ -461,10 +464,10 @@ test('#10528: every kind that can be taken by its one grip is drawn in its own s
   assert.deepEqual(lost, [], 'drawn as the stand-in');
   assert.ok(taken.length >= 78, `${taken.length} kinds`);
   assert.ok(taken.some((e) => plain(e).some((f) => f.type === 'timed')), 'one of them has a value that changes with time');
-  // the plain values are read beside it, and one the page cannot read is still refused
+  // the plain values are read beside it, a large one too
   const kettle = taken.findIndex((e) => plain(e).some((f) => f.type === 'timed')), n = Object.fromEntries(Object.entries(taken[kettle].state as Record<string, Field>).map(([k, f]) => [k, f.n]));
   assert.equal(held(rows[kettle].kind, { [n.water]: 1700, [n.heat]: { value: 1, per_s: 500, set_us: 1 } })!.state.water, 1700);
-  assert.equal(held(rows[kettle].kind, { [n.water]: { big: '9007199254740993' } }), null);
+  assert.equal(held(rows[kettle].kind, { [n.water]: { big: '9007199254740992' } })!.state.water, 9007199254740992);
 });
 
 test('#9130: a face that follows a thing draws that thing\'s words as the stream holds them: a talk\'s slide on a display, both off once cleared', async () => {

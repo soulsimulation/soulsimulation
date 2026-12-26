@@ -4031,8 +4031,8 @@ pub struct Acts {
     /// [`Acts::ended`] with nothing of them written ([`Acts::stopped_short`], #8276).
     approached: BTreeSet<Id>,
     short: BTreeSet<Id>,
-    /// The steps the refused runs of the last [`Acts::ended`] stated, by intent ([`Acts::next_step`], #9480).
-    next: BTreeMap<Id, Box<replica::intents::NextStep>>,
+    /// What the refused runs of the last [`Acts::ended`] stated beside their words, by intent ([`Acts::stated`], #9480).
+    stated: BTreeMap<Id, sim::forms::Stated>,
     /// The Soul's own walk (its driver) each body's run started beside (#4171): a point or a look while walking. Only
     /// a walk sent after the run leaves it (intents rule 10); the walk it started beside goes on with it.
     beside: BTreeMap<Id, Driver>,
@@ -6820,7 +6820,7 @@ impl Acts {
             blocked: BTreeMap::new(),
             approached: BTreeSet::new(),
             short: BTreeSet::new(),
-            next: BTreeMap::new(),
+            stated: BTreeMap::new(),
             planning: RefCell::new(Planning::default()),
             makes: RefCell::new(Makes::default()),
             aims: BTreeMap::new(),
@@ -7863,6 +7863,7 @@ impl Acts {
         // #9480: the step the first refusal states, when it is one of the rules' or a wait for a ride, or the place it
         // says to walk to.
         let mut next = None;
+        let mut said = None;
         let mut place = None;
         // #9990: the candidate refused first, and the arguments it had by then.
         let mut asked = None;
@@ -8891,7 +8892,7 @@ impl Acts {
                     })
                 {
                     if first.is_none() {
-                        next = e.next;
+                        (next, said) = (e.next, e.said);
                     }
                     first.get_or_insert(e.refusal);
                     continue;
@@ -9136,6 +9137,7 @@ impl Acts {
             refusal: first.unwrap_or_else(|| refusal("no_candidate", "")),
             place,
             next,
+            said,
         };
         let entry = asked.filter(|_| by_soul).and_then(|(node, form)| {
             let n = tree.node(tree.handle(*node)?)?;
@@ -9891,7 +9893,7 @@ impl Acts {
     /// from the other by the one hiding rule (`tree`'s), its words say "somebody", as the wait's own words do.
     pub fn ended(&mut self, tree: &Tree) -> Vec<(Id, String, Option<String>)> {
         self.short.clear();
-        self.next.clear();
+        self.stated.clear();
         let named = std::mem::take(&mut self.forms.way_named);
         std::mem::take(&mut self.forms.ended)
             .into_iter()
@@ -9921,8 +9923,8 @@ impl Acts {
                 if approach && e.how.as_str() == BLOCKED && !self.forms.known(id) {
                     self.short.insert(id);
                 }
-                if let Some(next) = next {
-                    self.next.insert(id, next);
+                if next.is_some() || e.said.is_some() {
+                    self.stated.insert(id, (next, e.said));
                 }
                 Some((id, e.how.as_str().to_owned(), why))
             })
@@ -9957,9 +9959,10 @@ impl Acts {
         self.short.contains(&intent)
     }
 
-    /// The step `intent`'s run, one of those the last [`Acts::ended`] gave, was refused with beside its words (#9480).
-    pub fn next_step(&mut self, intent: Id) -> Option<Box<replica::intents::NextStep>> {
-        self.next.remove(&intent)
+    /// What `intent`'s run, one of those the last [`Acts::ended`] gave, was refused with beside its words: the step
+    /// (#9480) and the words in their parts.
+    pub fn stated(&mut self, intent: Id) -> sim::forms::Stated {
+        self.stated.remove(&intent).unwrap_or_default()
     }
 
     /// A timer's run whose entries the world refused to write at `at` (#3991): the [`TIMER_REFUSED`] entry naming why,

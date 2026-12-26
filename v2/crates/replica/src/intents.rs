@@ -497,11 +497,8 @@ pub const CUT_MARK: &str = "…";
 /// room left for the mark before it is said alone, `next: <step>`, whole; only one over the cap alone is cut, at a word,
 /// with the mark.
 pub fn answer_detail(text: &str) -> Option<String> {
-    let text: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let text = text.trim();
+    let text = printable(text);
+    let text = text.as_str();
     if text.len() <= DETAIL_MOST {
         return (!text.is_empty()).then(|| text.to_owned());
     }
@@ -546,6 +543,104 @@ fn cut_at_word(text: &str, most: usize) -> String {
         "{}{CUT_MARK}",
         kept.trim_end_matches(|c: char| c.is_whitespace() || ",;:".contains(c))
     )
+}
+
+/// A refusal's words in their parts, by the code that writes them (its field 13): the world's own words, the words the
+/// kind's author wrote for it, what changes by itself, and what to do next, so that a reader
+/// takes the step as a fact and no line apart. As `{1: what, 2: own, 3:
+/// then, 4: step}`, each at most [`DETAIL_MOST`] bytes, one that is empty left out; the detail (field 8) says them in
+/// one, for a reader that knows no parts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    /// What is wrong, in the world's words.
+    pub what: String,
+    /// The kind's own words for it.
+    pub own: Option<String>,
+    /// What the world adds after them, with its own `; ` before it.
+    pub then: String,
+    /// What to do next, in the world's words.
+    pub step: Option<String>,
+}
+
+impl Said {
+    /// `said`, when `words` are what it says.
+    pub fn of<'a>(said: Option<&'a Said>, words: &str) -> Option<&'a Said> {
+        said.filter(|s| s.words() == words)
+    }
+
+    /// The parts in one: `<what>: <own><then>; next: <step>`.
+    pub fn words(&self) -> String {
+        let step = self.step.as_deref();
+        format!(
+            "{}{}",
+            self.before(),
+            step.map_or_else(String::new, |s| format!("{NEXT_STEP}{s}"))
+        )
+    }
+
+    fn before(&self) -> String {
+        let own = self.own.as_deref();
+        format!(
+            "{}{}{}",
+            self.what,
+            own.map_or_else(String::new, |s| format!(": {s}")),
+            self.then
+        )
+    }
+
+    /// The parts in one as an answer carries them ([`answer_detail`]): over [`DETAIL_MOST`] bytes, what is before the
+    /// world's own step is cut, and that step is kept whole.
+    pub fn detail(&self) -> Option<String> {
+        let Some(step) = self.step.as_deref() else {
+            let text = printable(&self.before());
+            return (!text.is_empty()).then(|| fitted(&text));
+        };
+        let (before, step) = (printable(&self.before()), printable(step));
+        let step = format!("{NEXT_STEP}{step}");
+        if before.len() + step.len() <= DETAIL_MOST {
+            return Some(format!("{before}{step}"));
+        }
+        if step.len() + CUT_MARK.len() <= DETAIL_MOST {
+            return Some(format!(
+                "{}{step}",
+                cut_at_word(&before, DETAIL_MOST - step.len())
+            ));
+        }
+        Some(fitted(step.trim_start_matches([';', ' '])))
+    }
+
+    pub fn to_value(&self) -> Value {
+        let parts = [
+            (1, Some(&self.what)),
+            (2, self.own.as_ref()),
+            (3, Some(&self.then)),
+            (4, self.step.as_ref()),
+        ];
+        let parts = parts
+            .into_iter()
+            .filter_map(|(n, s)| Some((n, fitted(&printable(s?)))));
+        map(parts
+            .filter(|(_, s)| !s.is_empty())
+            .map(|(n, s)| (n, Value::Bytes(s.into_bytes())))
+            .collect())
+    }
+}
+
+/// `text` on one line, nothing in it that is not printed.
+fn printable(text: &str) -> String {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    text.trim().to_owned()
+}
+
+/// `text` whole within [`DETAIL_MOST`] bytes, else cut at a word.
+fn fitted(text: &str) -> String {
+    match text.len() <= DETAIL_MOST {
+        true => text.to_owned(),
+        false => cut_at_word(text, DETAIL_MOST),
+    }
 }
 
 /// A refusal's place to stand (its field 9, #8833): the node to stand on (the open ground, a floor of a building, a
@@ -802,7 +897,8 @@ pub enum Answer {
     /// reason; the detail is for reading. `9: stand`, the place to stand that is the refusal's next step ([`Stand`],
     /// #8833), left out when it has none: a fact, so no client reads a point out of the words. `10: next`, the
     /// refusal's next step ([`NextStep`], #9480), left out when the code that refused states none. An answer goes to
-    /// the asker alone.
+    /// the asker alone. `13: said`, the same words in their parts ([`Said`]), left out when the code that refused gives
+    /// none.
     Refused {
         actor: Actor,
         sequence: u64,
@@ -813,6 +909,7 @@ pub enum Answer {
         detail: Option<String>,
         stand: Option<Stand>,
         next: Option<Box<NextStep>>,
+        said: Option<Box<Said>>,
     },
     /// `{1: actor, 2: sequence, 3: 3, 4: intent id}`: a move accepted, to be resolved.
     Accepted {
@@ -905,6 +1002,7 @@ impl Answer {
                 detail,
                 stand,
                 next,
+                said,
             } => {
                 let mut m = head(a, sequence, 2);
                 m.push((4, Value::Text(reason.clone())));
@@ -923,6 +1021,7 @@ impl Answer {
                 );
                 m.extend(stand.map(|s| (9, s.to_value())));
                 m.extend(next.as_ref().map(|n| (10, n.to_value())));
+                m.extend(said.as_ref().map(|s| (13, s.to_value())));
                 map(m)
             }
             Answer::Accepted {

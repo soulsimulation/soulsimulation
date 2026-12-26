@@ -46,9 +46,12 @@
   },
   "text": {
     "card": "One choice on a poll board; a Soul votes for it with a tally mark.",
+    "vote": "vote",
+    "choice": "choice",
+    "answer": "answer",
     "already_voted": "You have already voted in this poll; take your vote back to vote again.",
     "no_vote_here": "You have no vote on this choice to take back.",
     "option": "option"
   },
-  "card": { "text": "card", "category": "option" }
+  "card": { "text": "card", "synonyms": ["vote", "choice", "answer"], "category": "option" }
 }
