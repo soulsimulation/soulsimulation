@@ -552,7 +552,7 @@ async function run(stream: URL) {
     const still = told?.(), onTop = still ? { early: still } : {};
     // a page's first part may be too short to fill a chunk of its picture, and the next may not come: it is told when this one began
     if (rest && !timed && known.size) post({ t: 'pointer', p: { ...ptr, quietUntil: rest.from, worldTo: worldTo(ptr) } });
-    if (rest) { timed = true; rest.said = [...passed.take().said ?? [], ...rest.said ?? []]; }
+    if (rest) { timed = true; rest.said = [...passed.take(rest.number).said ?? [], ...rest.said ?? []]; }
     const begun = starts.take(upTo); // #10941: of the parts up to the one this shows, those not told yet
     if (rest) rest.told = begun?.rows ?? [];
     if (rest) post({ t: 'part', p: { ...rest, ...onTop, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
@@ -655,7 +655,7 @@ async function run(stream: URL) {
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
       nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
-    passed.drop();
+    if (active === p.generation) passed.drop(); else passed.next();
     copyTo = null;
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
@@ -733,12 +733,12 @@ async function run(stream: URL) {
       await checkHead(p);
       const played = JSON.parse(apply(n, () => player.playDeferred(bytes)));
       [version, copyTo] = [played.version, played.to];
-      const { said: lines, wrote, ...told } = toldIn(bytes), lack = () => lines.some((x) => !x.private && !words.has(x.ref)), again = n <= shownTo;
+      const { said: lines, wrote, ...told } = toldIn(bytes), lack = () => lines.some((x) => !x.private && !words.has(x.ref));
       passed.add(told);
       starts.add(n, wrote, [], (id) => known.get(id)?.kind, played.to);
       addWords(await wordsFile(path(p, `${n}.text`), said, lack() ? WORDS_TRIES : 1));
       for (const x of lines) if (!x.private) x.words = words.get(x.ref) ?? null;
-      if (!again) passed.add({ said: lines }); // once they have their words, which may be after the first picture: the next copy or part takes them
+      passed.lines(n, lines); // once they have their words, which may be after the first picture: the next copy or part takes them
       any = true;
       playedAt = performance.now();
       if (performance.now() - saidAt >= CATCHING_MS) { saidAt = performance.now(); post({ t: 'catching', behind: (p.newest ?? n) - n }); }
@@ -1059,7 +1059,7 @@ async function run(stream: URL) {
             });
             try { player.cross(latest.generation!, latest.legacyHash!); } catch (e) { retake = anew = true; post({ t: 'out-of-step', waits: false }); throw e; }
             left = active; leftAt = performance.now();
-            active = latest.generation; shownTo = joinedTo = -1; starts.next(false);
+            active = latest.generation; shownTo = joinedTo = -1; starts.next(false); passed.next();
           } else await install(latest);
         } else if (!latest.generation && active !== undefined) throw new Error('stream-generation-gap');
         else { starting = true; await install(latest); }

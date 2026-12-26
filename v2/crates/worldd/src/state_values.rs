@@ -247,7 +247,7 @@ mod tests {
             .expect("the test world loads");
         let id = |n: u64| Id::new(Scope([0x11; 16]), n).expect("an id");
         let boot = replica::rules::json::parse(
-            r#"{"eden:hut":{"kind":"eden:hut","building":{}},"eden:cup":{"kind":"eden:cup"}}"#,
+            r#"{"eden:hut":{"kind":"eden:hut","building":{}},"eden:mug":{"kind":"eden:mug"}}"#,
         )
         .expect("entries");
         let place = |name: u64, kind: &str, parent: Ref| Op::Place {
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(said(None, vec![hut(1)]), None);
         let floor = place(2, "eden:floor@1220ab", Ref::New(1));
         assert_eq!(said(Some("claim:a"), vec![hut(1), floor]), None);
-        let cup = place(1, "eden:cup@1220ab", ground);
-        assert_eq!(said(Some("claim:a"), vec![cup]), None);
+        let mug = place(1, "eden:mug@1220ab", ground);
+        assert_eq!(said(Some("claim:a"), vec![mug]), None);
     }
 }
