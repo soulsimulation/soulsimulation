@@ -199,6 +199,14 @@ const handIn = (look: Record<string, unknown> | undefined, slot: number | null |
   const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === slot)?.[0];
   return r === 'souls:hand-left' ? 'left' : r === 'souls:hand-right' ? 'right' : undefined;
 };
+/** #11237: how high a body of 1.75 m holds a hand out to another, mm: standing over its ground, sitting over its seat; and how far
+ *  each of the two hands is from the middle of the thing between them. */
+const MEET_UP = { stands: 1050, sits: 450, side: 40 };
+/** How tall a body is drawn, as a share of 1.75 m: its look's `height`; 1 for a look that names none. */
+const tallOf = (look: Record<string, unknown> | undefined): number => {
+  const h = (look?.params as { height?: unknown } | undefined)?.height;
+  return typeof h === 'number' && Number.isFinite(h) && h > 0 ? h / 1.75 : 1;
+};
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new NodeTree();
@@ -673,16 +681,32 @@ export class V2Bridge {
       if (!c.pose || (n && isBody(n))) continue;
       const from = n?.parent && this.tracks.has(n.parent) ? n.parent : null, to = this.tracks.has(c.pose.parent) ? c.pose.parent : null;
       // a hand to another hand: each is a change of its own (a put from the one, a take into the other)
-      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot) });
-      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: null, inHand: n!.pos });
+      const meet = from && to && to !== from ? this.handsMeet(from, to, c.at) : null;
+      if (to && to !== from) out.push({ node: c.node, at: c.at, body: to, slot: c.pose.slot, take: true, touch: meet?.[1] ?? this.gripAt(c.node, to, c.pose.pos, c.at, c.pose.slot) });
+      if (from && to !== from) out.push({ node: c.node, at: c.at, body: from, slot: n!.slot, take: false, touch: meet?.[0] ?? null, inHand: n!.pos });
       if (!steps || !n) continue;
       this.nodes.set(c.node, { ...n, ...c.pose });
       if (from === to) continue;
-      if (from) { out.at(-1)!.touch = this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
+      if (from) { out.at(-1)!.touch = meet?.[0] ?? this.gripAt(c.node, from, n.pos, c.at, n.slot); this.letGo(c.node, c.at); }
       if (to) { this.heldBy.set(c.node, to); inTime(this.tracks.get(to)!.held, { at: c.at, prop: propOf(n.kind) }); }
       this.observeHeld(c.at);
     }
     return out;
+  }
+
+  /** #11237: where the giver's hand and the taker's are when a thing goes from the one into the other at `t`, world mm `[x, z, y]`.
+   *  The world keeps a held thing at its holder's own point, on the ground: no place for a hand to go to. So they meet halfway
+   *  between the two, at the height the two hold a hand out (MEET_UP), each on its own side of the thing. A listed stand-in:
+   *  the world says who gives, who takes and when. Null while the page has not placed them both. */
+  private handsMeet(giver: string, taker: string, t: number): [giver: [number, number, number], taker: [number, number, number]] | null {
+    const [a, b] = [giver, taker].map((id) => {
+      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.findLast((s) => s.at <= t)?.seat;
+      return p && { x: p[0], z: p[2], up: p[1] + (seat && !seat.ride ? seat.height + MEET_UP.sits * tallOf(track!.drawn?.drawn.look) : MEET_UP.stands * tallOf(track!.drawn?.drawn.look)) };
+    });
+    if (!a || !b) return null;
+    const dx = b.x - a.x, dz = b.z - a.z, side = Math.min(0.5, MEET_UP.side / (Math.hypot(dx, dz) || 1)), up = (a.up + b.up) / 2;
+    const on = (k: number): [number, number, number] => [a.x + dx * k, a.z + dz * k, up];
+    return [on(0.5 - side), on(0.5 + side)];
   }
 
   /** #8364: each take's and put's reach on its holder's track, and the chunks it falls in made again (a reach starts
