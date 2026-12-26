@@ -528,8 +528,8 @@ impl Engine {
             }
             Some(false)
         };
-        // #9142: a take-apart brings nothing here. Its holders stand in front of the face that nothing hangs on, in from
-        // the end: whoever takes out what hangs on the other face stands at its end, past the edge.
+        // #9142: a take-apart brings nothing here. Its holders stand in front of the face that nothing hangs on, in
+        // from the end: whoever takes out what hangs on the other face stands at its end, past the edge.
         let out = super::steps::member_parent(t, activity)
             .and_then(|a| t.node(t.handle(a)?))
             .is_some_and(|a| self.member_takes_apart(a.kind()));

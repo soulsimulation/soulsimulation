@@ -6778,19 +6778,15 @@ impl Engine {
         )?;
         // Each of `hands`, in their order: its place, how far that is from the part's own line, and its size.
         let mut to = Vec::new();
-        for k in who.len() - hands.len()..who.len() {
+        for (k, &(size, feet, _)) in who.iter().enumerate().skip(who.len() - hands.len()) {
             let station = stations.iter().find(|s| s.0 == k);
             let p = station.ok_or_else(invalid_station)?.1;
-            let own = super::holding_stance::inverse(world, p).ok_or_else(invalid_station)?;
-            let out = spec.half_width + grips::HOLD_STAND + who[k].0.reach_more_mm() * 1000;
-            let p = world
-                .point(Vec3::new(own.x.signum() * out, 0, own.z))
-                .map_err(|_| invalid_station())?;
-            let point = Vec3::new(p.x, who[k].1.y, p.z);
-            check_delta(who[k].1, point)?;
+            let (own, p) = held_from(world, &spec, size, p).ok_or_else(invalid_station)?;
+            let point = Vec3::new(p.x, feet.y, p.z);
+            check_delta(feet, point)?;
             let face =
                 sim::activity::carry::yaw_toward([world.pos.x - point.x, world.pos.z - point.z])?;
-            to.push((own.z.abs(), who[k].0, (ground, point, face)));
+            to.push((own.z.abs(), size, (ground, point, face)));
         }
         let near = |i: usize, j: usize| {
             let ((_, a, (_, p, _)), (_, b, (_, q, _))) = (&to[i], &to[j]);
@@ -8071,6 +8067,34 @@ mod station_tests {
                 intent: id(30 + n),
             })
             .collect()
+    }
+
+    /// #9142: the one of two at one side of a standing part who stands behind the other keeps off it by both bodies'
+    /// room, and reaches the part from there: from where a holder stands, not from as far out as a lifter walks.
+    #[test]
+    fn i9142_the_second_at_a_side_of_a_standing_part_reaches_it_past_the_first() {
+        use sim::activity::carry::{GRIP_REACH, raise};
+        let size = replica::kinds::sizes::Size::Standard;
+        let spec = Spec {
+            height: 6_096_000,
+            half_width: 609_500,
+            half_thick: 38_000,
+            crew: 4,
+            symmetric: true,
+        };
+        let world = sim::ground::scene::Xform::IDENTITY;
+        for side in [-1, 1] {
+            let lifts = spec.half_width + raise::Raise::side_for(size);
+            let to = Vec3::new(side * lifts, 0, raise::FILE);
+            let (own, near) = held_from(world, &spec, size, to).unwrap();
+            assert_eq!((own, near.z), (to, raise::FILE));
+            // Two bodies' room and the walk's slack from the one on the base line.
+            let past = size.apart_mm(size) * 1000 + sim::spots::WAY_SLACK;
+            let post = Vec3::new(side * spec.half_width, 0, 0);
+            let reach = |x: i64| apart(Vec3::new(x, 0, past), post);
+            assert!(reach(near.x) <= GRIP_REACH, "{}", reach(near.x));
+            assert!(reach(to.x) > GRIP_REACH, "{}", reach(to.x));
+        }
     }
 
     /// #9142: one of those at a standing part who stopped short of its hold keeps its place among them: who comes next
@@ -10407,6 +10431,21 @@ enum ApproachWalk {
     Passage(crate::assembly::Walk, Refusal),
 }
 
+/// #9142: where one of class `size` holds the standing part at `world` from, for `p`, its place as the part is laid
+/// down: `p` in the part's own frame, and on the ground as far off the part's plane, but no farther out than a holder
+/// stands.
+fn held_from(
+    world: sim::ground::scene::Xform,
+    spec: &Spec,
+    size: replica::kinds::sizes::Size,
+    p: Vec3,
+) -> Option<(Vec3, Vec3)> {
+    let own = super::holding_stance::inverse(world, p)?;
+    let out = spec.half_width + grips::HOLD_STAND + size.reach_more_mm() * 1000;
+    let near = world.point(Vec3::new(own.x.signum() * out, 0, own.z)).ok()?;
+    Some((own, near))
+}
+
 /// #9142: who takes a standing part down together, each with whether its hands are on it: those who hold it, then the
 /// others of its crew, then `hands`, who come to it now.
 fn who_takes(holds: &[grips::Hold], crew: &[Member], hands: &[&Member]) -> Vec<(Id, bool)> {
@@ -10508,6 +10547,26 @@ impl Engine {
         })
     }
 
+    /// Who holds a part for crew `a` of `parent` (`holds`) keeps the place they were sent to it at no longer than they
+    /// stand there.
+    fn leave_pickups(
+        &self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        (parent, a): (Id, Id),
+        holds: &[grips::Hold],
+    ) {
+        for hand in holds {
+            let of = self.activities.everyone(a);
+            let worker = of.and_then(|ms| ms.iter().find(|w| w.body == hand.body));
+            if let Some(w) = worker
+                && self.follower_join(tree, w.body, w.soul) == Some((a, w.intent))
+            {
+                b.release_vacated_pickup(parent, w.body, w.intent);
+            }
+        }
+    }
+
     /// The membership rule itself decides how many grips are still needed.
     /// Try a single departure on a disposable tree. A needed holder stays, with no unseat request.
     fn release_workers(
@@ -10554,6 +10613,8 @@ impl Engine {
                             .is_some_and(|k| k.get(&slot).is_some_and(Vec::is_empty))
                     }))
             {
+                // #9142: they stay, but not where they came to it: another may be sent to the place they stepped from.
+                self.leave_pickups(tree, b, (parent, a), &h.holds);
                 continue;
             }
             if self.follower_join(tree, m.body, m.soul) != Some((a, m.intent))
@@ -10571,17 +10632,7 @@ impl Engine {
             {
                 // A seated part may still need its holder. Leave the hold and
                 // its physical footprint alone, even if departure below fails.
-                for hand in h.holds {
-                    if let Some(worker) = self
-                        .activities
-                        .everyone(a)
-                        .and_then(|ms| ms.iter().find(|w| w.body == hand.body))
-                        && self.follower_join(tree, worker.body, worker.soul)
-                            == Some((a, worker.intent))
-                    {
-                        b.release_vacated_pickup(parent, worker.body, worker.intent);
-                    }
-                }
+                self.leave_pickups(tree, b, (parent, a), &h.holds);
             }
             let mut tr = tree.frozen();
             let from = self.activities.stream.len();
@@ -10953,7 +11004,30 @@ impl Engine {
                 .iter()
                 .map(|h| Ok((body_class(c, h.body), stands(c, h.body)?.1, false)))
                 .collect::<R<Vec<_>>>()?;
-            let places = raise::down_stations((spec, &grips), (part, at.pos, at.rot), way, &who)?;
+            let mut places =
+                raise::down_stations((spec, &grips), (part, at.pos, at.rot), way, &who)?;
+            // #9142: with two at a side, as near its ends as its holders stand: the one behind keeps off the one on the
+            // base line, and would not reach the part from farther out as well.
+            if places.len() > 2 {
+                for (k, p) in &mut places {
+                    let near = held_from(at, &spec, who[*k].0, *p).ok_or_else(stale)?.1;
+                    *p = Vec3::new(near.x, p.y, near.z);
+                }
+                // One who held it from in front of its face stands where it comes down.
+                let astride = |p: Vec3| {
+                    let own = super::holding_stance::inverse(at, p);
+                    own.is_none_or(|own| own.x.abs() < spec.half_width)
+                };
+                if let Some(k) = (0..who.len()).find(|&k| astride(who[k].1)) {
+                    let why = format!(
+                        "{} stands in front of {}; next: it goes to its end",
+                        show(hands[k].body),
+                        show(part)
+                    );
+                    refused.push((refusal("part.grip-out-of-reach", why), places));
+                    continue;
+                }
+            }
             // Either of two may ask; of more, the one at the lead's place.
             let ask = if places.len() > 2 { 1 } else { places.len() };
             let mut first = None;
