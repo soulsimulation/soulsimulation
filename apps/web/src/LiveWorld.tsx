@@ -9,7 +9,7 @@ import { playSpeed, v2History } from './v2-engine/history.ts';
 import { LINK_NOTES, linkNote, linkPlace, onLinkNote, pointPose, sayLinkNote } from './place-link.ts';
 import { CABIN, entityOf, soulIdOf } from './v2-engine/bridge.ts';
 import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
-import { bodyMove, carry, carryPoint, rideOf } from './v2-engine/drawn-frame.ts';
+import { bodyMove, carry, carryPoint, rideOf } from './v2-engine/carried-body.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { aimAt, installCapture, resolveSpot, spots, type CaptureNode } from './v2-engine/capture.ts';
 import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';

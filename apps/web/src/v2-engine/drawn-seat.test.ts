@@ -19,7 +19,7 @@ import { WorldEntityLayer } from '../WorldEntityLayer.ts';
 import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import { V2Bridge } from './bridge.ts';
-import { bodyMove, carry, carryPoint, partMove, rideOf } from './drawn-frame.ts';
+import { bodyMove, carry, carryPoint, partMove, rideOf } from './carried-body.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { TICKS, TICK_US } from './takes.ts';
 
