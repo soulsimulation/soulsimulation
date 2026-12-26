@@ -3929,22 +3929,46 @@ fn has_words(v: &Value) -> bool {
 /// checker waits for the snapshot however long the tick takes, so the same inputs write the same log (S10c).
 const FRESH_WAIT: Duration = Duration::from_millis(100);
 
-/// Takes back the body the log has for `soul` (its `souls:body-of` link, after a restart): whether it has one.
-fn takes_back(life: &mut Life, tree: &replica::tree::Tree, soul: Id) -> bool {
-    let found = tree
-        .links_at(soul)
+/// The body the log has for `soul`, and its `souls:body-of` link.
+fn body_in_log(tree: &replica::tree::Tree, soul: Id) -> Option<(Id, Id)> {
+    tree.links_at(soul)
         .iter()
         .filter(|e| tree.ty(e).as_str() == BODY_OF)
         .find_map(|e| {
             let (_, [body, _], _, _) = tree.link(e.link)?;
             tree.handle(body)?;
             Some((body, e.link))
-        });
-    let Some((body, link)) = found else {
+        })
+}
+
+/// Takes back the body the log has for `soul`, after a restart: whether it has one.
+fn takes_back(life: &mut Life, tree: &replica::tree::Tree, soul: Id) -> bool {
+    let Some((body, link)) = body_in_log(tree, soul) else {
         return false;
     };
     life.adopt(soul, body, link);
     true
+}
+
+/// Whether `body` is alone in a crew and holds the part that crew is on where it stands: nobody waits for it there.
+fn holds_alone(tree: &replica::tree::Tree, body: Id) -> bool {
+    let members = |end: Id| {
+        tree.links_at(end)
+            .iter()
+            .filter(|e| tree.ty(e).as_str() == replica::activity::MEMBER)
+            .map(|e| e.other)
+    };
+    members(body).any(|crew| {
+        let part = tree
+            .handle(crew)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.parent());
+        let holders = part.and_then(|part| {
+            let holds = engine::holds_on(tree, crew);
+            sim::activity::carry::grips::holders_of(holds.as_ref(), part)
+        });
+        members(crew).all(|m| m == body) && holders.is_some_and(|h| h.contains(&body))
+    })
 }
 
 /// The body an intent drives: the Soul's own, or the one a creator names.
@@ -14221,8 +14245,8 @@ impl Clock {
 
     fn take_presence(&mut self, now: Micros) {
         // #10926: the newest tick due, as `opened` has it: what loading took and the ticks owed are over by then.
-        let from = self.newest_due.map_or(now, |due| due.max(now));
-        self.away.begins(from);
+        let newest = self.newest_due.map_or(now, |due| due.max(now));
+        self.away.begins(now, newest);
         let mut told = false;
         for i in std::mem::take(&mut self.presence) {
             let embodied: Vec<Id> = self
@@ -14242,9 +14266,31 @@ impl Clock {
         if told {
             e.kept_retain(|soul| away.since(soul));
         }
-        // Due now, and those holding a part alone whose crew changed since (still away since then).
+        // Due to leave now, and those holding a part alone whose crew changed since (still away since then).
+        let tree = self.replica.tree();
+        let mut leaving = self.away.leaving(now);
+        // #10926: after a restart one who is left alone at a part it holds has the whole time again: nobody waits for it.
+        leaving.retain(|&(soul, _)| {
+            let body = self.life.as_ref().map_or(Some(soul), |l| {
+                let log = || body_in_log(tree, soul).map(|b| b.0);
+                l.life.body_of(soul).or_else(log)
+            });
+            let holds = !self.away.is_gone(soul, now) && body.is_some_and(|b| holds_alone(tree, b));
+            if holds {
+                self.away.leaves_with_place(soul);
+            }
+            !holds
+        });
+        let changed = e.kept_changed();
+        leaving.extend(&changed);
+        if !leaving.is_empty() {
+            for soul in e.gone(tree, &mut b.runner.controller, &leaving, now) {
+                self.away.leaves_again(soul, now);
+            }
+        }
+        // And those whose place is another's to take by now.
         let mut gone = self.away.gone(now);
-        gone.extend(e.kept_changed());
+        gone.extend(changed.iter().filter(|g| self.away.is_gone(g.0, now)));
         if gone.is_empty() {
             return;
         }
@@ -14252,12 +14298,9 @@ impl Clock {
         if let Some(l) = self.life.as_mut() {
             for &(soul, _) in &gone {
                 if l.life.body_of(soul).is_none() {
-                    takes_back(&mut l.life, self.replica.tree(), soul);
+                    takes_back(&mut l.life, tree, soul);
                 }
             }
-        }
-        for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
-            self.away.again(soul, now);
         }
         // #5759, #5774: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent),
         // or held standing in a standing slot a form handed it into (a speaker at its lectern), stands up; the form's
@@ -15424,7 +15467,7 @@ pub fn start<S: Storage + 'static>(
     // mappings follow, and the configured rate's (E7b).
     let (line, mapping, publish) = timeline(&world, cfg.rate, real0, tick_us)?;
     // #5378: whose clients are away and since when, rebuilt as the checkpoint carried it and each presence word logged
-    // after it, at its tick. How long that is counts from the first tick on (#10926, `Away::begins`).
+    // after it, at its tick. The time it was down and loaded is taken off at the first tick (#10926, `Away::begins`).
     let mut away_state = crate::away::Away::after(cfg.gone_after);
     if let Some(a) = &carried_away
         && away_state.carried(a).is_none()

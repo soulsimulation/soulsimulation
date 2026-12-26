@@ -13,14 +13,16 @@
 //! - **A gateway that goes** is taken as a whole word with nobody here: its Souls' clients cannot reach the world. Only
 //!   the connection that sent the newest whole word speaks for the gateway; a word or an end on an older one (a
 //!   gateway being replaced) is passed over.
-//! - **Asked once.** A Soul away [`GONE_AFTER`] is given to the engine once. One that is the only holder of a part is
-//!   asked again by the engine when its crew changes; one refused for a passing reason (its part on its way up) is
-//!   asked again after [`AGAIN`].
+//! - **Asked once.** A Soul away [`GONE_AFTER`] is given to the engine once, for its activities ([`Away::leaving`]) and for
+//!   the place it keeps ([`Away::gone`]). One that is the only holder of a part is asked again by the engine when its crew
+//!   changes; one refused for a passing reason (its part on its way up) is asked again after [`AGAIN`].
 //! - **Awake while one is due.** A world with a Soul due here does not go to sleep (at most [`GONE_AFTER`]).
 //! - **Counted while the world runs** (#10926). Since when a Soul is away is kept over a restart, but nobody can be here
-//!   while the world is down or loads: [`GONE_AFTER`] is counted from where loading ended at the earliest
-//!   ([`Away::begins`]), not from the first of the ticks a world owes after a stop, which it runs back to back. So
-//!   whoever is back within it finds themselves as they were, however long the world was down.
+//!   while the world is down or loads, nor in the ticks it owes after a stop, which it runs back to back: none of that is
+//!   counted ([`Away::begins`]). What a Soul was away before the stop is counted where others wait for it: a crew lets it
+//!   go on the tick it would have without the restart (#9372). For the place it keeps (a wheel, a seat, a turn, a part it
+//!   holds alone) the whole of [`GONE_AFTER`] begins again where loading ended, so whoever is back within it finds
+//!   themselves there, however long the world was down.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,7 +40,7 @@ pub const PRESENCE: u64 = 33;
 /// How long after a Soul the engine could not free for a passing reason is asked again.
 pub const AGAIN: Micros = 10 * MICROS_PER_SECOND;
 
-/// How many Souls gone are given to the engine in one tick at most, the longest away first: two minutes after a start
+/// How many Souls gone lose the place they keep in one tick at most, the longest away first: two minutes after a start
 /// everybody who has not come back is due at once.
 pub const EACH_TICK: usize = 4;
 
@@ -114,10 +116,12 @@ pub struct Away {
     here: BTreeSet<Id>,
     /// Since when each Soul known away has been away, µs of world time.
     since: BTreeMap<Id, Micros>,
-    /// When each away Soul is next given to the engine, and the Soul.
+    /// When each away Soul next loses the place it keeps, and the Soul.
     due: BTreeSet<(Micros, Id)>,
-    /// The newest tick due as this start's first ran: what the time away is counted from at the earliest. None before.
-    began: Option<Micros>,
+    /// When each away Soul next leaves its activities, and the Soul.
+    leaves: BTreeSet<(Micros, Id)>,
+    /// This start's first tick, and the newest tick due as it ran. None before.
+    began: Option<(Micros, Micros)>,
 }
 
 impl Default for Away {
@@ -136,22 +140,28 @@ impl Away {
             here: BTreeSet::new(),
             since: BTreeMap::new(),
             due: BTreeSet::new(),
+            leaves: BTreeSet::new(),
             began: None,
         }
     }
 
-    /// The world runs its first tick since it started, `at` the newest tick due then: whoever is away gets the whole time
-    /// again from there, as nobody could be back before it. The ticks a world owes, for the time it was down and the time
-    /// it loaded, run back to back first, all of them before `at`. Any later tick is passed over.
-    pub fn begins(&mut self, at: Micros) {
+    /// The world runs its first tick since it started, the one at `first`, `newest` the newest tick due then. The ticks a
+    /// world owes, for the time it was down and the time it loaded, run back to back between the two, and nobody could be
+    /// back before `newest`. Any later tick is passed over.
+    pub fn begins(&mut self, first: Micros, newest: Micros) {
         if self.began.is_some() {
             return;
         }
-        self.began = Some(at);
-        self.due = std::mem::take(&mut self.due)
-            .into_iter()
-            .map(|(due, soul)| (due.max(at + self.after), soul))
-            .collect();
+        self.began = Some((first, newest));
+        self.all_due();
+    }
+
+    /// Each Soul away is due from its since.
+    fn all_due(&mut self) {
+        let souls = || self.since.iter();
+        let due = souls().map(|(s, t)| (self.place_until(*t), *s)).collect();
+        let leaves = souls().map(|(s, t)| (self.member_until(*t), *s)).collect();
+        (self.due, self.leaves) = (due, leaves);
     }
 
     /// A presence frame on gateway connection `conn`: the input to record and apply at the next tick, or `None` when
@@ -233,18 +243,29 @@ impl Away {
             }
         }
         self.due.retain(|(_, s)| self.since.contains_key(s));
+        self.leaves.retain(|(_, s)| self.since.contains_key(s));
     }
 
     fn left(&mut self, soul: Id, now: Micros) {
         if let std::collections::btree_map::Entry::Vacant(e) = self.since.entry(soul) {
             e.insert(now);
-            self.due.insert((self.counted(now) + self.after, soul));
+            self.due.insert((self.place_until(now), soul));
+            self.leaves.insert((self.member_until(now), soul));
         }
     }
 
-    /// What the time of one away since `since` is counted from.
-    fn counted(&self, since: Micros) -> Micros {
-        self.began.map_or(since, |began| since.max(began))
+    /// Until when one away since `since` keeps its place: the whole time, begun again where this start's loading ended.
+    fn place_until(&self, since: Micros) -> Micros {
+        self.began.map_or(since, |(_, newest)| since.max(newest)) + self.after
+    }
+
+    /// Until when one away since `since` stays in its activities: the time the world runs, before this start and after it.
+    fn member_until(&self, since: Micros) -> Micros {
+        match self.began {
+            // Its last tick before the start is the one before `first`.
+            Some((first, newest)) if since < first => since + (newest - first) + self.after,
+            _ => self.place_until(since),
+        }
     }
 
     /// Since when `soul`'s client has been away, if the world knows it is.
@@ -252,17 +273,53 @@ impl Away {
         self.since.get(&soul).copied()
     }
 
-    /// Whether `soul`'s client has been away [`GONE_AFTER`] at `now`, as far as the world knows.
+    /// Whether `soul`'s client has been away [`GONE_AFTER`] at `now`, as far as the world knows: the place it keeps is
+    /// another's to take.
     pub fn is_gone(&self, soul: Id, now: Micros) -> bool {
         self.known
             && self
                 .since(soul)
-                .is_some_and(|since| now >= self.counted(since) + self.after)
+                .is_some_and(|since| now >= self.place_until(since))
     }
 
-    /// The Souls away [`GONE_AFTER`] or more by `now` not yet given to the engine (or due again), with since when;
-    /// each is taken off the due list, [`EACH_TICK`] at most, the rest at the next ticks. Nothing before the first
-    /// whole word.
+    /// The Souls that leave their activities by `now`, away [`GONE_AFTER`] or more, not yet given to the engine for that
+    /// (or due again), with since when: every one on the tick it is due, as its crew waits for it. Nothing before the
+    /// first whole word.
+    pub fn leaving(&mut self, now: Micros) -> Vec<(Id, Micros)> {
+        let mut out = Vec::new();
+        while self.known
+            && let Some(&(at, soul)) = self.leaves.first()
+            && at <= now
+        {
+            self.leaves.pop_first();
+            if let Some(&since) = self.since.get(&soul) {
+                out.push((soul, since));
+            }
+        }
+        out
+    }
+
+    /// `soul`, still away, could not be let go of its activities: asked again [`AGAIN`] after `now`, for its place too once
+    /// that is another's to take.
+    pub fn leaves_again(&mut self, soul: Id, now: Micros) {
+        if self.since.contains_key(&soul) {
+            self.leaves.insert((now + AGAIN, soul));
+        }
+        if self.is_gone(soul, now) {
+            self.again(soul, now);
+        }
+    }
+
+    /// `soul`, still away, is at a place in its activity that nobody waits for: it leaves that when it loses its place.
+    pub fn leaves_with_place(&mut self, soul: Id) {
+        if let Some(since) = self.since(soul) {
+            self.leaves.insert((self.place_until(since), soul));
+        }
+    }
+
+    /// The Souls that lose the place they keep by `now`, away [`GONE_AFTER`] or more, not yet given to the engine for that
+    /// (or due again), with since when; each is taken off the due list, [`EACH_TICK`] at most, the rest at the next
+    /// ticks. Nothing before the first whole word.
     pub fn gone(&mut self, now: Micros) -> Vec<(Id, Micros)> {
         if !self.known {
             return Vec::new();
@@ -280,7 +337,7 @@ impl Away {
         out
     }
 
-    /// `soul`, still away, could not be freed: asked again [`AGAIN`] after `now`.
+    /// `soul`, still away, could not be taken from its place: asked again [`AGAIN`] after `now`.
     pub fn again(&mut self, soul: Id, now: Micros) {
         if self.since.contains_key(&soul) {
             self.due.insert((now + AGAIN, soul));
@@ -334,14 +391,15 @@ impl Away {
         }
         self.known = matches!(m.get(&1), Some(Value::Uint(1)));
         self.here = here;
-        self.due = since.iter().map(|(s, t)| (t + self.after, *s)).collect();
         self.since = since;
+        self.all_due();
         Some(())
     }
 
     /// The next time a Soul is due, for a clock that sleeps between ticks (O2).
     pub fn next_due(&self) -> Option<Micros> {
-        self.known.then(|| self.due.first().map(|d| d.0)).flatten()
+        let firsts = [&self.due, &self.leaves].map(|d| d.first().map(|d| d.0));
+        firsts.into_iter().flatten().min().filter(|_| self.known)
     }
 }
 
@@ -441,13 +499,16 @@ mod tests {
         assert_eq!((back.since(a), back.since(b)), (None, Some(0)));
     }
 
-    /// #10926: eighty gone at once are given to the engine over twenty ticks, each once.
+    /// #10926: eighty gone at once leave their activities on that tick, and lose their places over twenty, each once.
     #[test]
     fn i10926_many_gone_at_once_are_spread_over_the_ticks() {
         let mut w = Away::default();
         let all: BTreeSet<Id> = (1..=80).map(id).collect();
         let i = w.told(1, all.iter().map(|s| (*s, false)).collect(), true);
         w.apply(&i.expect("a whole word"), 0);
+        assert!(w.leaving(GONE_AFTER - 1).is_empty());
+        assert_eq!(w.leaving(GONE_AFTER).len(), 80, "no crew waits longer");
+        assert!(w.leaving(GONE_AFTER).is_empty(), "each once");
         let mut given = BTreeSet::new();
         for tick in 0..20 {
             let now = GONE_AFTER + tick * 50_000;
@@ -460,8 +521,9 @@ mod tests {
         assert_eq!(w.next_due(), None);
     }
 
-    /// #10926: a world down for an hour gives everybody away the whole time again from its first tick on, by the newest
-    /// one due, whether they went before it stopped or are not there as it starts; since when they are away stays.
+    /// #10926: a world down for an hour counts none of it. Everybody away keeps their place for the whole time again from
+    /// its first tick on, by the newest one due, whether they went before it stopped or are not there as it starts. Their
+    /// crews let them go when they were away for that time while the world ran. Since when they are away stays.
     #[test]
     fn i10926_the_time_a_world_is_down_counts_for_nobody() {
         let (a, b) = (id(1), id(2));
@@ -470,16 +532,40 @@ mod tests {
         before.apply(&i.expect("a whole word"), 0);
         let mut w = Away::default();
         w.carried(&before.to_value()).expect("it reads");
-        let start = 3_600 * MICROS_PER_SECOND;
-        w.begins(start);
-        w.begins(start + GONE_AFTER);
+        let (stopped, start) = (30 * MICROS_PER_SECOND, 3_600 * MICROS_PER_SECOND);
+        w.begins(stopped, start);
+        w.begins(start + GONE_AFTER, start + GONE_AFTER);
         // The ticks it owes come first, back to back, and the gateway's word with one of them.
         assert!(!w.is_gone(a, start - 5) && w.gone(start - 5).is_empty());
         let i = w.told(1, vec![(a, false), (b, false)], true);
         w.apply(&i.expect("a whole word"), start - 5);
+        let left = start + GONE_AFTER - stopped;
+        assert!(w.leaving(left - 1).is_empty());
+        assert_eq!(w.leaving(left), vec![(a, 0)], "30 s of it before the stop");
         assert!(!w.is_gone(a, start + GONE_AFTER - 1));
         assert!(w.gone(start + GONE_AFTER - 1).is_empty());
+        assert!(w.leaving(start + GONE_AFTER - 1).is_empty());
         assert!(w.is_gone(a, start + GONE_AFTER));
+        assert_eq!(w.leaving(start + GONE_AFTER), vec![(b, start - 5)]);
         assert_eq!(w.gone(start + GONE_AFTER), vec![(a, 0), (b, start - 5)]);
+    }
+
+    /// #9372: a world started again on the tick a Soul is due lets its crew go on without it on that tick. Its place is
+    /// kept for the whole time from there, and one that holds a part alone stays at it as long.
+    #[test]
+    fn i10926_a_crew_waits_no_longer_for_a_restart() {
+        let (a, b) = (id(1), id(2));
+        let mut w = Away::default();
+        let i = w.told(1, vec![(a, false), (b, false)], true);
+        w.apply(&i.expect("a whole word"), 0);
+        w.begins(GONE_AFTER, GONE_AFTER);
+        assert_eq!(w.next_due(), Some(GONE_AFTER), "the world stays awake");
+        assert_eq!(w.leaving(GONE_AFTER), vec![(a, 0), (b, 0)]);
+        w.leaves_with_place(b);
+        assert!(!w.is_gone(a, GONE_AFTER) && w.gone(GONE_AFTER).is_empty());
+        assert!(w.leaving(2 * GONE_AFTER - 1).is_empty());
+        assert_eq!(w.leaving(2 * GONE_AFTER), vec![(b, 0)]);
+        assert_eq!(w.gone(2 * GONE_AFTER), vec![(a, 0), (b, 0)]);
+        assert_eq!(w.next_due(), None);
     }
 }
