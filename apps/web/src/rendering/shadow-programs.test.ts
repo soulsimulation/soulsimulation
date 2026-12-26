@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { arrivalMark } from '../arrival-marks.ts';
 import { ShadowPrograms } from './shadow-programs.ts';
 
 /** three's own renderer over a canvas that only keeps count: programs linked, how often the page was held for one that was not ready, draws. */
@@ -49,6 +50,17 @@ void test('one after another, the page goes on meanwhile; the end stops it, and 
   const early = new ShadowPrograms(renderer, scene, camera); await early.ask(async () => {}); assert.equal(seen.linked, 0);
   seen.ready = true; renderer.render(scene, camera); seen.ready = false; const { linked } = seen, p = new ShadowPrograms(renderer, scene, camera); let waits = 0;
   await p.ask(async () => { waits++; assert.equal(seen.linked, linked + 1, 'the next one waits for this'); if (waits === 3) p.dispose(); }); assert.equal(waits, 3); assert.equal(seen.held, 0);
+});
+
+void test('it waits for the card and for the first figures, and not for ever where nobody is', async () => {
+  arrivalMark('card-done');
+  for (const comes of [5, Infinity, 0]) {
+    const { seen, renderer } = canvas(), { scene, camera } = world(); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; seen.ready = true; renderer.render(scene, camera);
+    const body = () => { const o = new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); o.bind(new THREE.Skeleton([])); scene.add(o); }; if (!comes) body();
+    const { linked } = seen, p = new ShadowPrograms(renderer, scene, camera); let waited = 0, looks = 0, from = -1;
+    await p.start(async (ms) => { if (seen.linked > linked && from < 0) from = waited; if (ms === 500 && ++looks === comes) body(); waited += ms; });
+    assert.ok(comes === 0 ? from >= 0 && from < 100 : comes === 5 ? from >= 4500 && from < 5000 : from >= 22_000 && from < 23_000, `${comes}: first asked after ${from} ms`); p.dispose();
+  }
 });
 
 void test('a browser that cannot tell whether a program is ready is left as it is', async () => {
