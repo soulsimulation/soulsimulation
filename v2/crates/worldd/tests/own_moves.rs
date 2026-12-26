@@ -368,7 +368,10 @@ async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_from_too_
     god.refused(
         &w,
         &tall("mine:bell", "rim", 1000, 500, &at("rim")),
-        ["moves.ring_wide.draw.keys.2.at_permille", "at 400, not at 500"],
+        [
+            "moves.ring_wide.draw.keys.2.at_permille",
+            "at 400, not at 500",
+        ],
     )
     .await;
 

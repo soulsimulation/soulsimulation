@@ -435,7 +435,10 @@ fn touching(
 
 /// Whether movement `m` goes to a point of the thing.
 fn to_point(m: &Json) -> bool {
-    let keys = m.get("draw").and_then(|d| d.get("keys")).and_then(Json::arr);
+    let keys = m
+        .get("draw")
+        .and_then(|d| d.get("keys"))
+        .and_then(Json::arr);
     keys.is_some_and(|k| k.iter().any(|k| at_point(k).next().is_some()))
 }
 
