@@ -1,0 +1,56 @@
+# Trial, never merged (#10991, #10974): Build's boxes, and a creator's own kinds, on a local world's built page, filmed on a hosted Mac.
+name: trial l17 films
+on: { push: { branches: [trial/l17-films] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  films:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: look, ref: 06983d0ef33ab3747e1af114065811030755a30e, worlds: 'hello-hamlet:look:12 hello-hamlet:look:22 hello-hamlet:mends:12' }
+          - { name: own-after, ref: 1fa70d496ee9321eec3917301ade6ce24d2d556d, worlds: 'hello-hamlet:own:12 mars-bombay-beach:all:12' }
+          - { name: own-before, ref: f1c7112a25f3aa4ada77c1a27b85d1aa2591be34, worlds: 'hello-hamlet:own:12 mars-bombay-beach:all:12' }
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0, ref: '${{ matrix.ref }}' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: .local/trial }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: 8bbb2c28904597b4926e71e2fe72bb011a7ad81a, path: .local/client }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: brew install --quiet caddy ffmpeg > /dev/null; pnpm install --frozen-lockfile > /dev/null; node tools/assets/pull.mjs --set web,runtime --quiet
+      - name: engine
+        run: node v2/tools/dev/engine-build.mjs --env | tee -a "$GITHUB_ENV"
+      - name: page
+        run: |
+          pnpm build 2>&1 | tail -3
+          W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
+          (cd $W && V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn && node $W/../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG $W/node_modules/.page-build/inputs.json)
+          (cd apps/web && pnpm exec playwright install chromium > /dev/null)
+      - name: client
+        run: cd .local/client; npm ci --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch | tail -2
+      - name: scenes
+        run: |
+          unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SOUL_CLIENT_SRC=$PWD/.local/client/src TRIAL_LINE=$PWD/.local/trial/.github/trial/l17/line.mjs
+          mkdir -p tools/look-proof films; cp .local/trial/.github/trial/l17/*.mjs tools/look-proof/; R=0; K=0
+          for j in ${{ matrix.worlds }}; do
+            IFS=: read -r w what hour <<< "$j"; o=films/$K-$what-$hour; mkdir -p $o .local/work-$K
+            printf '{"template":"worlds/templates/%s.json","%s":true,"query":"boxes=1&hour=%s:00","size":[1280,720]}' $w $what $hour > .local/job-$K.json
+            node --max-old-space-size=4000 tools/look-proof/l17-m1.mjs .local/job-$K.json $o .local/work-$K || R=1
+            (cd $o; for f in */; do [ -f "$f/times.json" ] && tar -cf "${f%/}.tar" "$f" && rm -r "$f"; done; true)
+            if ls $o/*.tar > /dev/null 2>&1; then node tools/look-proof/film.mjs $o; rm -r $o/*.tar; find $o -mindepth 1 -maxdepth 1 -type d -exec rm -r {} +; fi
+            K=$((K + 1))
+          done; exit $R
+      - if: always()
+        run: ls -lR films | head -80
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: 'films-${{ matrix.name }}', path: films, retention-days: 7, if-no-files-found: warn }
