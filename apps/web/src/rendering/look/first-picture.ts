@@ -61,6 +61,9 @@ export class FirstPicture {
   private left = false; /** In the last frame something that is kept, or that the look lays on the ground, was still without its program or its turn. */ unfinished = false;
   private renderer: THREE.WebGLRenderer | null = null;
   private undo: (() => void) | null = null;
+  private readonly longest: number;
+  /** `longest`: so long at most the cover waits for the first whole picture. */
+  constructor(longest = LONGEST_MS) { this.longest = longest; }
   private busy = () => false; private mark = () => {};
   private readonly drawnInto = new WeakMap<Program, Set<string>>(); private readonly askedIn = new WeakMap<Program, number>();
   /** What was laid out later and has been drawn once: from then on it is never left out. */
@@ -160,7 +163,7 @@ export class FirstPicture {
     if (shade.asked = !!shade.since) again(shade.missed > 0);
     // what was begun last is still to be done: the page would stand just after the cover
     if (missed || shade.since || this.marked && !this.out || !settled() && now - shade.whole < SETTLES_MS) {
-      if (!this.out && now - this.from > LONGEST_MS) { this.out = true; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${LONGEST_MS / 1000} s, the page waits for them now`); }
+      if (!this.out && now - this.from > this.longest) { this.out = true; if (missed || shade.since) console.warn(`look: ${missed || 'shadow'} draws of the first picture had no program after ${this.longest / 1000} s, the page waits for them now`); }
       return false;
     }
     this.waiting = this.out = false; this.most = 1; return this.shows = true;
