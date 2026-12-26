@@ -855,8 +855,8 @@ export class WorldDirector {
     const cur = this.current;
     const curNow = cur?.kind === 'subjects' ? all.find(c => c.key === cur.key) ?? null : null;
     // #10939: a Soul filmed while it stood idle begins something: its hold starts anew, once, so its beginning is
-    // not cut off; until then its turn is as long as a view's
-    if (this.turn === 'idle' && curNow && curNow.score >= LANDMARK_SCORE) { this.turn = 'begun'; this.since = now; this.cooling.delete(curNow.key); }
+    // not cut off; until then its turn is as long as a view's (#11185: by day, to walk is to begin something too)
+    if (this.turn === 'idle' && curNow && (curNow.score >= LANDMARK_SCORE || (!night(input) && this.walker(input, curNow.focus)))) { this.turn = 'begun'; this.since = now; this.cooling.delete(curNow.key); }
     const held = now - this.since, longest = this.turn === 'idle' ? LANDMARK_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
@@ -924,6 +924,8 @@ export class WorldDirector {
       const taken = !!best && ((held >= MIN_CUT && this.fresh(best, now) && better > 0) || (held >= 3 && better >= 4) || (held >= MIN_HOLD && better >= 1));
       if (!taken) { if (held < CAST_HOLD && this.walker(input, cur.focus)) return cur; return input.landmarks.length && !(this.viewHeld(now) && best) ? this.landmark(input, now, false) ?? this.spent(input, now, floor) ?? best : best; }
     }
+    // #11185: by day another Soul who begins to walk takes over from one who stands idle, as soon as a cut may come
+    if (this.cast && this.turn === 'idle' && !night(input) && cur?.kind === 'subjects' && held >= MIN_CUT && !worth.length) { const walks = this.castTurn(input, floor); if (walks) return walks; }
     if (cur?.kind === 'subjects') {
       if (curNow && !this.isCooling(cur.key)) {
         // (#6510: a Soul and a thing take Souls on screen only by the rule above: at TIER2_AFTER s, never before a close)

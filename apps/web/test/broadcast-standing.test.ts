@@ -204,6 +204,24 @@ test('#11185: a small world with one view, by day: the Soul who stands or sits t
   }
 });
 
+/** Two idle Souls and one view by day; `who` walks from `from` on for `long` seconds. Each shot: when it begins, and whom it is of. */
+const walking = (who: 'a' | 'b', from: number, seed = 1, long = 60) => {
+  const L: Landmark[] = [{ id: 'world:overview', label: 'The world', p: [14, 9, 14], target: [0, 1, 0] }], d = new WorldDirector(seed, { cast: true }), out: [number, string][] = [];
+  for (let t = 0; t < 120; t += .25) { const gone = 1.3 * Math.max(0, Math.min(t - from, long)), at = (id: string, z: number) => body(id, id === who ? gone : 0, z, id === who && t >= from && t < from + long ? 'walk' : 'idle');
+    const c = d.choose({ bodies: [at('a', 0), at('b', 9)], speaking: new Map(), now: t, landmarks: L, daylight: .8 }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (out.at(-1)?.[1] !== k) out.push([t, k]); }
+  return out;
+};
+
+test('#11185: by day another Soul who begins to walk during an idle Soul\'s turn is filmed: early in the turn as soon as a cut may come, later after one view at most', () => {
+  for (let from = 14.25; from < 28; from += .25) { const seen = walking('b', from), i = seen.findIndex(([, k]) => k === 'b'), at = seen[i]?.[0] ?? Infinity, say = `walks at ${from}: ${seen.slice(0, 5).join(' | ')}`;
+    assert.deepEqual(seen[1], [14, 'a'], say); assert.ok(at <= (from < 22 - .5 ? Math.max(20, from) + .5 : from + 14.25), say); assert.ok(seen[i + 1][0] - at >= 18, say); }
+});
+
+test('#11185: by day the idle Soul who begins to walk during its own turn stays on screen', () => {
+  for (let from = 14.25; from < 28; from += .25) { const seen = walking('a', from), say = `walks at ${from}: ${seen.slice(0, 5).join(' | ')}`;
+    assert.deepEqual(seen[1], [14, 'a'], say); assert.ok(seen[2][0] - from >= 18, say); }
+});
+
 for (const daylight of [0, .8]) for (const stories of [false, true]) test(`an idle Soul's turn ${daylight ? 'by day' : 'at night'}${stories ? ', ?director=stories' : ''}: short while it stands idle, its whole beginning once it begins something, and a line heard at once`, () => {
   const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [0, 1, 0] }];
   /** Each shot: when it begins, and whom it is of (a line that is spoken: 'line'). */
