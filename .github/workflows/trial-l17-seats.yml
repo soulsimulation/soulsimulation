@@ -1,6 +1,6 @@
 # Trial, never merged (#11201): sitters in a moored sailboat and sleepers under covers, on a built page, on a hosted Mac.
 name: trial l17 seats
-on: { push: { branches: [trial/l17-seats-roll] } }
+on: { push: { branches: [trial/l17-seats-own] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -11,7 +11,8 @@ jobs:
       matrix:
         include:
           - { name: seats-before, ref: d7d25203c29e219c917deb271d150bfd98523041, worlds: 'hello-hamlet:seats:off' }
-          - { name: seats-after, ref: 0c7a7b02ee6f3873b321652fea5859802c34ecc3, worlds: 'hello-hamlet:seats:off' }
+          - { name: seats-after, ref: e1b41d95feba10847a8b818b3d9139ba5bcc09ea, worlds: 'hello-hamlet:seats:off' }
+          - { name: seats-after-turned, ref: 0c7a7b02ee6f3873b321652fea5859802c34ecc3, worlds: 'hello-hamlet:seats:off' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
