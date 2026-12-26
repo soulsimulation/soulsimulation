@@ -63,7 +63,11 @@ const FAMILY: &str = "family";
 
 /// The zone's open ground on `copy`: the first node of the open ground's kind, breadth first from the root.
 pub fn open_ground(copy: &Replica) -> Option<Id> {
-    let tree = copy.tree();
+    ground_in(copy.tree())
+}
+
+/// [`open_ground`] of a tree.
+pub(crate) fn ground_in(tree: &Tree) -> Option<Id> {
     let mut queue = VecDeque::from([tree.root()]);
     while let Some(h) = queue.pop_front() {
         let n = tree.node(h)?;

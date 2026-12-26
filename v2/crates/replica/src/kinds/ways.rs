@@ -171,6 +171,58 @@ impl Deck {
     }
 }
 
+/// How a thing laid along a line stands up from the ground and stops who comes to it (#11141, `geometry.border`): a hedge,
+/// a fence, a wall round a garden. The world gives it boxes along its line (`sim::borders`), as thick and as high as its
+/// kind says, whatever width its line was laid with. Lengths are whole mm: `thick_mm` and `high_mm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Border {
+    pub thick: i64,
+    pub high: i64,
+}
+
+impl Border {
+    /// How thick one may be, mm.
+    pub const THICK: std::ops::RangeInclusive<i64> = 50..=5_000;
+    /// How high one may be, mm.
+    pub const HIGH: std::ops::RangeInclusive<i64> = 50..=12_000;
+
+    /// The border `entry` states, none where it states none, or why it cannot be read.
+    pub fn read(entry: &Value) -> Result<Option<Border>, String> {
+        let geometry = entry.get("geometry");
+        let Some(b) = geometry.and_then(|g| g.get("border")) else {
+            return Ok(None);
+        };
+        let Some(stated) = b.obj() else {
+            return Err("geometry.border is an object".to_owned());
+        };
+        let keys = ["thick_mm", "high_mm"];
+        if let Some((k, _)) = stated.iter().find(|(k, _)| !keys.contains(&k.as_str())) {
+            return Err(format!(
+                "geometry.border.{k} is none of {}",
+                keys.join(", ")
+            ));
+        }
+        if geometry.is_some_and(|g| g.get("deck").is_some()) {
+            return Err("geometry states deck or border, not both".to_owned());
+        }
+        let read = |key: &str, within: std::ops::RangeInclusive<i64>| {
+            let what = format!("geometry.border.{key}");
+            match whole(b.get(key), &what)? {
+                v if within.contains(&v) => Ok(v),
+                _ => Err(format!(
+                    "{what} is {} to {} mm",
+                    within.start(),
+                    within.end()
+                )),
+            }
+        };
+        Ok(Some(Border {
+            thick: read("thick_mm", Border::THICK)?,
+            high: read("high_mm", Border::HIGH)?,
+        }))
+    }
+}
+
 /// Everything an entry declares a thing is walked on and up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ways {
