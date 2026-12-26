@@ -100,7 +100,7 @@ test('a hammock, by the same rule, rocks a little to the sides with whoever lies
 
 test('the page draws a swing and a hammock by the library: what hangs there hangs where the entry has it, and every part a looks row moves is there', () => {
   for (const [entry, name, places] of [[swings, 'core-swings', 2], [hammock, 'core-hammock', 1]] as const) {
-    const def = ([...play, ...vocab] as unknown as { name: string; make: { args: object } }[]).find((d) => d.name === name)!, args = parseKitArgs(def.make.args); assert.ok(args.success);
+    const def = ([...play, ...vocab] as unknown as { name: string; make: { args: Record<string, unknown> } }[]).find((d) => d.name === name)!, args = parseKitArgs(def.make.args); assert.ok(args.success);
     const obj = buildKit(args.data, { materials: lib, tint: (_k, f) => f }), at = (o: THREE.Object3D) => o.position.toArray().map((x) => +x.toFixed(3)), hung = obj.children.filter((o) => o.userData.role === 'hang' && o.userData.pivoted);
     assert.equal(hung.length, places, name); assert.deepEqual(hung.map(at), drawn(entry).hung.map(at), name);
     const roles = new Set(entry.looks.shape.shapes.map((x: { role?: string }) => x.role)); for (const row of entry.looks.table ?? []) assert.ok(roles.has(row.part), `${name}: a row moves ${row.part}`);
