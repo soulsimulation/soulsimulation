@@ -159,12 +159,18 @@ on the same page, never "could not be loaded"), Back again, From the start, Link
 Broadcast menu, the sound switch, Explore, its places, following a Soul from
 Explore (a world whose Explore lists no Soul passes that step with "no Soul listed in Explore: nothing to follow"),
 New Soul (the dialog opens; nothing is submitted) and Sign in (a sign-in form must appear). A world fails on a
-failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is the
-only exception and is empty. A world still for days has no history index for those days, and the page's walk asks for each on its way back to
+failed step, any console error, or any 4xx/5xx answered by the page's own origin; the `ALLOW` list in the script is
+empty. Two kinds of 404 pass. One is a file of the world's own (`/w/<slug>/v2/uploads/1220…`) that its creator took away:
+a moment of the past still asks for it. The world as it is now is asked who names the file, on a page of its own opened
+live, 170 s at most in all. Nobody names it: a note. Somebody does, or nobody could be asked: the step fails
+(`settleUploads`). The other 404 that passes: a world still for days has no history index for those days, and the page's walk asks for each on its way back to
 the newest day that has one (v2/docs/archive.md rule 8): such a 404 passes when the page found an index on the nearest
 day it read below it with every day between read, the day is not after the world's own today, and the world had no
 public event that day (its `history/everyone/events/<day>` is not there). A day index missing for a day with public
-events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`). A world whose `load` step fails has nothing to click: its remaining steps are not run and
+events, past the world's first day (no index found below) or after its today still fails (`walkBackMiss`).
+A moment of the past that comes only after the old limit (25 s, 45 s in the link's tab), while the page
+said it was loading, passes with a note too. Notes are in the log, in `summary.json` (`notes`) and in the run's warnings.
+A world whose `load` step fails has nothing to click: its remaining steps are not run and
 are reported as `skipped-after-load-failure`, which fails the world as a failed step does. A page that loses its WebGL
 context (`webglcontextlost` on a connected canvas) that the page did not release itself (a page's own
 `WEBGL_lose_context.loseContext()`, as when the arrival light ends, is not a loss; #7106) fails its world with one line, "the GPU runner lost the WebGL
