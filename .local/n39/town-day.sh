@@ -50,7 +50,7 @@ alone() { local now; now=$(others); if [ "$now" = "$BEFORE" ]; then say "every o
 health() {
   node -e 'const fs=require("fs"),t=fs.readFileSync(process.argv[1],"utf8");let j=null;try{j=JSON.parse(t)}catch{}
     const bad=/^(stopped|degraded|fenced|claim-taken|off)$/;let n=0;const o=[];
-    for(const k of ["stream","stream_backup","shipping","backup","archive","tiles","disk"]){const v=j?.[k]?.state??(new RegExp("\""+k+"\":\\{\"state\":\"([^\"]*)").exec(t)?.[1]);if(v&&bad.test(v)&&k!=="tiles")n++;o.push(k+" "+(v??"-")+(j?.[k]?.behind_s?" ("+j[k].behind_s+" s behind)":""))}
+    for(const k of ["stream","stream_backup","shipping","backup","archive","tiles","disk"]){const v=j?.[k]?.state??(new RegExp("\""+k+"\":\\{\"state\":\"([^\"]*)").exec(t)?.[1]);if(v&&bad.test(v)&&k!=="tiles"&&!(k==="backup"&&v==="off"&&process.env.TOWN_NO_BUCKET==="1"))n++;o.push(k+" "+(v??"-")+(j?.[k]?.behind_s?" ("+j[k].behind_s+" s behind)":""))}
     console.log("health: "+o.join(", "));process.exit(n?1:0)' "$F/health.json"
 }
 page() { curl -sS -m 25 -H 'accept: text/html' -H 'cache-control: no-cache' "$PAGE" | grep -oE '"v2Views":(true|false)' | head -1 | cut -d: -f2 || true; }

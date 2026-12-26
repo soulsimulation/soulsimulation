@@ -55,14 +55,14 @@ for n in alpha $TOWN; do
   sudo env DIRECTORYD_WORLD_STORE=$D/worlds/directory $L/register-world $n --instance "$i" --creator "$OWNER" --authority $E/placement-data/authority.json > /dev/null
   for _ in $(seq 60); do sudo test -f "$D/worlds/worlds/$i/views/world.json" && break; sleep 1; done
   s=$(sudo sed -n 's/.*"stream": *"\([^"]*\)".*/\1/p' "$D/worlds/worlds/$i/views/world.json")
-  sudo -u souls node --input-type=module -e 'const {updateWorldRoute}=await import(process.argv[1]);const [,,f,w,i,p,s]=process.argv;await updateWorldRoute(f,w,{canonical:true,gateway:`http://127.0.0.1:${p}`,stream:`/s/w/${i}/${s}`,history:`/s/w/${i}/history/`})' "$L/ops/proxy/route-config.mjs" "$D/routes/worlds.json" $n "$i" $port
+  sudo -u souls node --input-type=module -e 'const {updateWorldRoute}=await import(process.argv[1]);const [,,f,w,i,p,s]=process.argv;await updateWorldRoute(f,w,{canonical:true,gateway:`http://127.0.0.1:${p}`,stream:`/s/w/${i}/${s}`,history:`/s/w/${i}/history/`})' "$L/ops/proxy/route-config.mjs" "$D/routes/worlds.json" $n "$i" $port "$s"
   port=$((port + 1)); W=$i
 done
 sudo chown -R souls:souls "$D/worlds"; sleep 15
 as() { sudo env PATH="$PATH" TOWN_PAGE=http://127.0.0.1:7398/ "$@"; }
-town() { as bash "$T/.local/n39/town-day.sh" "$SHA" "$@"; }
+BUCKET=1; town() { as TOWN_NO_BUCKET=$BUCKET bash "$T/.local/n39/town-day.sh" "$SHA" "$@"; }
 refuses "the wrong commit, or the release left it behind" "a world that still runs the build from before" town blocks
-sudo -u souls env MALLOC_ARENA_MAX=2 "$BIN/worldd" entries stage --dir "$D/worlds/worlds/$W" --kinds "$T/content/kinds" 2>&1 | tail -1 | cut -c1-200 | mask
+sudo -u souls env MALLOC_ARENA_MAX=2 "$D/worlds/builds/$NEW/worldd" entries stage --dir "$D/worlds/worlds/$W" --kinds "$REL/reseed/kinds" 2>&1 | tail -1 | cut -c1-200 | mask
 expect ok "the release moves it" sudo env WORLDS_ROOT=$D/worlds "$REL/bin/deploy" "$W" "$NEW" --window-s 10
 sudo node "$T/.local/n39/page.mjs" /srv/sim-worlds/production/tools "$D/routes/worlds.json" "$L/client" $TOWN > /tmp/page.log 2>&1 & sleep 3; tail -3 /tmp/page.log
 # its things and its ground, as the world's own program reads them from the disk (the deploy compares every field itself)
@@ -83,6 +83,7 @@ expect ok "room-back" town room-back; [ "$(systemctl show "worldd@$W" -p MemoryM
 expect ok "room" town room; sudo systemctl daemon-reexec; sleep 2; sudo rm -rf "/run/systemd/system.control/worldd@$W.service.d"; sudo systemctl daemon-reload
 [ "$(systemctl show "worldd@$W" -p MemoryMax --value)" = 3221225472 ] && yes "3 GB from the file alone, as after a machine's start" || nay "$(systemctl show "worldd@$W" -p MemoryMax --value)"
 say "BLOCKS"
+BUCKET=''; refuses "does not go on" "blocks where the world has no bucket" town blocks; BUCKET=1   # this machine has none; from here on it says so
 expect ok "blocks" town blocks; [ "$(sudo sh -c "ls $D/worlds/worlds/$W" | grep -c before-blocks)" = 1 ] && yes "the copy before-blocks lies in its folder" || nay "no copy"
 refuses "in blocks already" "blocks once more" town blocks; expect ok "state" town state
 expect ok "one-piece, the way back" town one-piece; refuses "in one piece" "one-piece once more" town one-piece
