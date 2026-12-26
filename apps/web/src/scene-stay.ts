@@ -30,6 +30,8 @@ const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 const TURNS = .4, SPRING = 3, LEAD = 1 / 3, ROOM = .7;
 /** A search for a place takes so long of one picture at most (ms, and the step it is at): the picture on screen stands meanwhile. */
 const PER_PICTURE = 6;
+/** Who stands takes less of the picture's height than this: small, only where no other place is as good. */
+const SMALL = .5;
 /** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
 export const LOOK = 24;
 /** A scene's row while only the number of scenes is shown. */
@@ -53,8 +55,8 @@ const holds = (p: V3, to: V3, heads: readonly V3[], aspect: number) => {
 };
 /** The camera's place in a room: since when, who was there and whom it is of, how many it showed and what it was worth then; when it was last judged, since when it is worse. `turn`: where it looked and where its people's middle was when it was chosen, and how fast it turns now (m/s; null: it stands); `was`, `goes`: where that middle was a picture ago and how fast it goes, evened out. */
 type Place = { room: number; pose: CameraPose; turn: { look: V3; middle: V3; v: V3 | null; was: V3; goes: V3 }; since: number; who: string; of: string[]; seen: number; worth: number; judged: number; listed: number; badAt: number | null };
-type Judged = { seen: number; worth: number; clear: number };
-type Found = { pose: CameraPose; of: string[]; seen: number; worth: number; rank: number } | null;
+type Judged = { seen: number; worth: number };
+type Found = { pose: CameraPose; of: string[]; seen: number; worth: number } | null;
 /** A search under way: in which room, for whom, and what the place on screen was worth when it began. */
 type Search = { room: number; ids: string[]; is: Judged; steps: Generator<undefined, Found> };
 /** The indoor camera's choice (camera/interior.ts); `bodyView`: the one for several people at once. */
@@ -247,24 +249,18 @@ export class SceneStay {
   }
   /** The rooms and the indoor camera's places in them, once the page has them. */
   private get rooms(): Rooms | null { return (this.b.stage as unknown as { follow?: { interior?: { plans?: Rooms } } } | null)?.follow?.interior?.plans ?? null; }
-  /** What a viewer sees from a place: whose head is whole in the picture and hidden by nothing and nobody, faces before backs; less
-   *  what stands big before the lens (an open door) for the share `clear`, asked where a place is chosen. `rays`: false: as good as it can be,
-   *  asked of nothing. */
-  private judge(v: CameraPose, ids: readonly string[], aspect: number, rays = true, choosing = false): Judged {
+  /** What a viewer sees from a place: whose head is whole in the picture and hidden by nothing and nobody, faces before backs;
+   *  `rays`: false: as good as it can be, asked of nothing. */
+  private judge(v: CameraPose, ids: readonly string[], aspect: number, rays = true): Judged {
     const p = v.position as V3, f = this.frame, to = v.target as V3, flat = Math.max(.01, Math.hypot(to[0] - p[0], to[2] - p[2])), side: V3 = [-(to[2] - p[2]) / flat, 0, (to[0] - p[0]) / flat];
-    let seen = 0, worth = 0, near = Infinity;
+    let seen = 0, worth = 0;
     for (const id of ids) {
-      const h = headOf(f[id]), by = (x: number, y: number): V3 => [h[0] + side[0] * x, h[1] + y, h[2] + side[2] * x], d = off(p, h); near = Math.min(near, d);
+      const h = headOf(f[id]), by = (x: number, y: number): V3 => [h[0] + side[0] * x, h[1] + y, h[2] + side[2] * x], d = off(p, h);
       if (d < 1.3 || ![by(0, .25), by(0, -.2), by(.25, 0), by(-.25, 0)].every(q => this.of.inFrame(v, aspect, q))) continue;
       if (this.coveredFrom(p, id) || rays && ![-.1, .1].every(x => this.b.rendered.reach(p, by(x, 0)) >= off(p, by(x, 0)) - .3)) continue;
       const t = turned(f[id], p); seen++; worth += t > .2 ? 2 : t > -.35 ? 1.3 : 1;
     }
-    if (!choosing || !seen) return { seen, worth, clear: 1 };
-    // (eight looks over the picture, half as far as the nearest of them; the lowest part is floor and table)
-    const tall = Math.tan(v.fov * Math.PI / 360), up = (to[1] - p[1]) / off(p, to), level = Math.sqrt(1 - up * up), ahead: V3 = [(to[0] - p[0]) / flat * level, up, (to[2] - p[2]) / flat * level], above: V3 = [-(to[0] - p[0]) / flat * up, level, -(to[2] - p[2]) / flat * up];
-    let clear = 0;
-    for (const x of [-.8, -.3, .3, .8]) for (const y of [.5, -.1]) { const q = [0, 1, 2].map(i => p[i] + (ahead[i] + side[i] * x * tall * aspect + above[i] * y * tall) * near / 2) as [number, number, number]; if (this.b.rendered.reach(p, q) >= off(p, q) - .05) clear++; }
-    return { seen, worth, clear: clear / 8 };
+    return { seen, worth };
   }
   /** The places for these people in their room: the indoor camera's (camera/interior.ts: it knows the walls and the things in it),
    *  those round them, and at last the ones that show the room. */
@@ -277,14 +273,15 @@ export class SceneStay {
     const y = Math.min(plan.y0 + 1.6, plan.y1 - .25), round = [3.4, 2.4, 1.7].flatMap(r => Array.from({ length: 12 }, (_, i): V3 => [aim[0] + Math.cos(me.yaw + i * Math.PI / 6) * r, y, aim[2] + Math.sin(me.yaw + i * Math.PI / 6) * r])).filter(q => plans.map.roomAt(q[0], q[1], q[2]) === room);
     return [...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...round].map(q => ({ position: [...q], target: aim, fov: Math.min(LENS[1], Math.max(LENS[0], holds(q, aim, heads, aspect) + 6, 360 / Math.PI * Math.atan(ROOM / off(q, aim) / aspect))) }) as unknown as CameraPose);
   }
-  /** The best place for these people: the likeliest first; once none can be better than the best, nothing more is asked. */
+  /** The best place for these people: the likeliest first, of equal ones those from which a body takes a good part of the picture's height (`SMALL`); once none can be better than the best, nothing more is asked. */
   private *find(room: number, of: string[], aspect: number): Generator<undefined, Found> {
-    const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false).worth })).sort((a, b) => b.most - a.most);
+    const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? 1 : 0;
+    const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false).worth })).sort((a, b) => b.most - a.most || small(a.pose) - small(b.pose));
     let top: Found = null;
     for (const { pose, most } of all) {
-      if (top && most <= top.rank) break;
+      if (top && most <= top.worth) break;
       yield; if (!this.b.rendered.clear(pose.position, .25)) continue;
-      const j = this.judge(pose, of, aspect, true, true), rank = j.worth * j.clear; if (!top || rank > top.rank) top = { pose, of, seen: j.seen, worth: j.worth, rank };
+      const j = this.judge(pose, of, aspect); if (!top || j.worth > top.worth) top = { pose, of, ...j };
     }
     return top;
   }
@@ -316,7 +313,7 @@ export class SceneStay {
     if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : roomOf(here[0])) || on.search.ids.some(id => !frame[id]))) on.search = null;
     if (!on.search && (!was || now - was.judged >= wait)) {
       let room = was?.room ?? roomOf(here[0]), ids = within(room);
-      let is: Judged = { seen: 0, worth: 0, clear: 1 }, search = !was;
+      let is: Judged = { seen: 0, worth: 0 }, search = !was;
       if (was) {
         if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect));
         if (who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;

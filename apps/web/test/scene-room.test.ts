@@ -84,9 +84,9 @@ test('in a room the camera takes a place there at once, both heads whole and bot
 test('three in a ring: all three heads whole, and at least two faces', async () => {
   const w = await stay(THREE, OUTSIDE), p = w.at(); for (const id of Object.keys(THREE)) assert.ok(whole(w, id), id); assert.ok(Object.keys(THREE).filter((id) => w.face(p, id)).length >= 2); w.close();
 });
-test('an open door big before the lens costs a place its rank, though it hides nobody', async () => {
-  const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; places(w, [a, b]); w.again(); assert.deepEqual(w.at(), a);
-  const leaf: Box = [4.6, 0, 3.9, 5.6, 2.1, 3.95]; w.boxes.push(leaf); assert.ok(whole(w, 'ada') && whole(w, 'bo')); w.again(); assert.deepEqual(w.at(), b); w.close();
+test('two places that show both faces, the first from the far end, where they are small: the nearer one; the far one where no other shows as much', async () => {
+  const w = await stay({ ada: { at: [5.3, 1.2], to: [0, 1.6] }, bo: { at: [5.3, 2.2], to: [0, 1.6] } }, OUTSIDE), far: V = [-1.5, 1.6, 1.5], near: V = [2.2, 1.6, 1.7]; places(w, [far, near]); w.again(); assert.deepEqual(w.at(), near);
+  places(w, [far]); w.again(); assert.deepEqual(w.at(), far); w.close();
 });
 test('an open door between the camera and one of them: that place is none while another shows both', async () => {
   const w = await stay(TWO, OUTSIDE), a: V = [4.1, 1.6, 4.7], b: V = [4.1, 1.6, .3]; w.boxes.push([4.5, 0, 3, 5, 2.1, 3.05]); assert.ok(!w.sees(a, 'bo') && w.sees(a, 'ada')); places(w, [a, b]); w.again(); assert.deepEqual(w.at(), b); w.close();
