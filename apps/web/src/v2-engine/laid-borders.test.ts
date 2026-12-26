@@ -2,19 +2,22 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { borderOf, borderParams } from './laid-borders.ts';
 import { CreatorKinds } from './creator-kinds.ts';
+import { shapeFields } from './source/shape-fields.ts';
+import type { NodeRec } from './source/source.ts';
 
 test('#11141: a kind says how thick and how high its things stand along a line, and in which colour', () => {
   assert.deepEqual(borderOf({ border: { thick_mm: 800, high_mm: 1200 } }), { thick: 0.8, high: 1.2 });
   assert.deepEqual(borderOf({ border: { thick_mm: 100, high_mm: 900 }, parts: [{ color: 'red' }, { color: '#3f6b35' }], palette: { a: '#ffffff' } }), { thick: 0.1, high: 0.9, colour: '#3f6b35' });
   for (const border of [undefined, [800, 1200], { thick_mm: 800 }, { thick_mm: '800', high_mm: 1200 }, { thick_mm: 0, high_mm: 1200 }]) assert.equal(borderOf({ border }), undefined);
-  assert.deepEqual(borderParams({ fields: { 172: [[4000, 2000], 'x', [1]] } }), { gates: [{ at: 4, width: 2 }] });
+  assert.deepEqual(borderParams({ openings: [[4000, 2000], [1]] }), { gates: [{ at: 4, width: 2 }] });
   assert.equal(borderParams({}), undefined);
 });
 
 type Up = { id: string; def: string; shape?: unknown; params?: Record<string, unknown> };
 const S = 2 ** 30, still = { pos: [0, 0, 0] as [number, number, number], rot: [S, 0, 0, 0] as [number, number, number, number] };
 const root = { id: 'r.1', kind: 'eden:world@1220ab', parent: null, ...still };
-const row = (kind: string, fields?: Record<number, unknown>) => ({ id: 'ee.1', kind, parent: 'r.1', ...still, line: [[0, 0], [8000, 0]], lineWidth: 2000, ...(fields ? { fields } : {}) });
+/** A thing laid along a line, its shape read as the page's reader and the history's read it from the world's record. */
+const row = (kind: string, fields?: Record<number, unknown>) => { const rec: Pick<NodeRec, 'id' | 'kind' | 'parent' | 'pos' | 'rot' | 'openings'> = { id: 'ee.1', kind, parent: 'r.1', ...still }; shapeFields(rec, new Map<number, unknown>([[16, [[0, 0], [8000, 0]]], [17, 2000], ...Object.entries(fields ?? {}).map(([k, v]) => [Number(k), v] as [number, unknown])])); return rec; };
 function page() {
   const k = new CreatorKinds(), layer = { seq: 1, model: { entities: new Map<string, Up>(), defs: new Map<string, unknown>() } };
   let at = 0;

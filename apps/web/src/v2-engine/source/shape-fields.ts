@@ -6,12 +6,13 @@ import type { NodeRec } from './source.ts';
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
 const rows = (v: unknown) => (v as unknown[][]).map((r) => r.map(num));
-export function shapeFields(rec: Pick<NodeRec, 'outline' | 'slots' | 'surfaces' | 'line' | 'lineWidth' | 'waterLevel' | 'scale' | 'tint'>, f: ReadonlyMap<number, unknown>): void {
+export function shapeFields(rec: Pick<NodeRec, 'outline' | 'slots' | 'surfaces' | 'line' | 'lineWidth' | 'openings' | 'waterLevel' | 'scale' | 'tint'>, f: ReadonlyMap<number, unknown>): void {
   if (Array.isArray(f.get(11))) rec.outline = rows(f.get(11));
   if (Array.isArray(f.get(13))) rec.slots = rows(f.get(13));
   if (f.has(14)) rec.surfaces = (f.get(14) as unknown[][]).map((r) => [num(r[0]), rows(r[1])]);
   if (Array.isArray(f.get(16))) rec.line = rows(f.get(16));
   if (f.has(17)) rec.lineWidth = num(f.get(17));
+  if (Array.isArray(f.get(172))) rec.openings = rows(f.get(172));
   if (f.has(18)) rec.waterLevel = num(f.get(18));
   if (f.has(23)) rec.scale = num(f.get(23));
   // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)

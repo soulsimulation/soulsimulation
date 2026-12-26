@@ -48,7 +48,7 @@ export { heldKindOf } from './held-kind.ts';
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };
+  line?: number[][]; lineWidth?: number; openings?: number[][]; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; surfaces?: [number, number[][]][]; gone?: true; name?: string | null; roam?: object };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
