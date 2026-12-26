@@ -50,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const OPS_MOST: usize = 256;
 /// The most operations a batch may come to with what the world adds to it: a building's floors, rooms, doors and ways,
 /// a part's joints.
-pub const OPS_WITH_PARTS_MOST: usize = 4 * OPS_MOST;
+pub const OPS_WITH_PARTS_MOST: usize = 2 * OPS_MOST;
 /// The most nodes a batch may change.
 pub const NODES_MOST: usize = 4096;
 
