@@ -42,50 +42,76 @@ Fixed on 26 December 2026. A change after that is a new line under "Changes", wi
 
 **Time** goes in half seconds. **Known afterwards:** starts and ends are the real ones, not what the page could know.
 
-**Worth of a Soul at a moment**: the largest of: says a line 3; hands a thing over 3 (for 3 s); is in a talk 2; does an act, a
-gesture or a joint activity that has begun 2; walks, or is on its way to an act or activity 1; else 0. Times its **freshness**:
-half as much every 20 s since its last news, never under 0.3. **News** of a Soul: something of worth 2 or 3 that it takes part in
-begins or ends, or a line is said in its talk. For a walk, the walk's start. What is said in private counts nothing.
+### Worth
+**What a Soul does, at a moment**: 3 when it says a line in a talk, or moves (walks, or makes a movement of 1 s or more) in a joint activity that has
+begun; 2 when it is in a talk or a joint activity otherwise, does an act by itself, or says a line outside a talk; 1 when it walks, or is on its way to an
+act or activity; 1 for anything **brief**: over within 4 s, alone or together (a glance, a nod, a high five, a thing handed over); else 0. It counts
+from when that Soul joins to when it leaves, not from the thing's start to its end. What is said in private counts nothing.
 
-**Scene** of a Soul: the Souls joined to it by a talk, an activity, an offer or a thing handed over, or who stand within 4 m while
-both do something; and those joined to them. **Worth of a scene**: its Souls' worths, the largest first, times 1, 1/2, 1/4 …
+Times its **freshness**: 1 at its last news, falling to 0.7, half of the way every 20 s. **News**: something begins or ends that is not brief or is done
+together; a line is said; somebody joins or leaves. For freshness alone also: a walk begins.
 
-**Shot**: from one picture cut to the next. Its Souls are those the framing was asked to show. **Interest shown** at a moment: the worth
-of the best scene among its Souls; a town view and a body nobody plays show 0.
+**Scene** of a Soul: the Souls joined to it at that moment by a talk, an activity or a thing handed over, or who stand within 4 m while both do
+something; and those joined to them. **Worth of a scene**: its Souls' worths, the largest first, times 1, 1/2, 1/3, 1/4 …: each more counts.
 
-**Choice**: a cut to a shot of another choice of Broadcast's. A cut to another angle of the same choice is not one; it is counted alone.
+| Happening | As it begins | After 100 s |
+|---|---|---|
+| Five dance together | 6.8 | 4.9 |
+| Three dance together | 5.5 | 3.9 |
+| Four talk, a line every 5 s | 5.1 | 5.1 |
+| Two talk, a line every 5 s | 4.0 | 4.0 |
+| Two carry a beam | 4.5 | 3.2 |
+| Two sit at a game together | 3.0 | 2.1 |
+| One paints | 2.0 | 1.4 |
+| Two high-five (1 s) | 1.5 | over |
+| One walks | 1.0 | 0.7 |
+| One glances about (1 s) | 0.7 | over |
+
+(Made by `worths.mjs`. A glance is no news, so it does not even begin fresh.)
+
+### What is judged is what is seen
+**Picture**: the Souls the framing was asked to show, at a moment; its scenes are theirs. What the director calls its choice is never read.
+**Interest shown**: the worth of the best scene in the picture; a town view and a body nobody plays show 0.
+
+**Change of scene**: from one picture to the next, by a cut or a glide, no scene of the old one is in the new one. Turning to another Soul of the same
+scene, or to another angle, is none. **Hold**: the time from one change of scene to the next, whatever is cut or glided within it.
+**Shot**: from one cut to the next; a glide does not end it.
+
+**Clearly better**: worth 1.25 times as much or more over the next 6 s.
 
 ### Questions
-Each is a share from 0 to 1, more is better, and has a weight in the whole. **The whole** is their weighted mean; a question with
-nothing to judge in a list is left out of that list's mean.
+Each is from 0 to 1, more is better, and has a weight in the whole. **Named by the owner** are `best`, `groups`, `rhythm`, `stays` and `ends`.
 
 | Question | Definition | Weight | Why this weight |
 |---|---|---|---|
-| `best` | interest shown, summed, as a share of the most any path of shots of 6 to 60 s could show (found exactly, by dynamic programming) | 4 | what is worth watching is on screen: what a viewer comes for |
-| `air` | of the half seconds in which some Soul is worth more than 0, the share in which a Soul on screen is | 2 | never miss live action; half of `best`, because the two overlap |
-| `first15` | of the events, the share with one of their Souls on screen within 15 s of their start. Events: a talk, a begun activity, a thing handed over, an act of 4 s or more once it has begun | 2 | something new is found in time |
+| `best` | interest shown, summed, as a share of the most any path of shots of 6 to 60 s, each on another Soul than the last, could show (exact, by dynamic programming; it knows no longest hold) | 4 | what is worth watching is on screen: what a viewer comes for |
+| `air` | of the half seconds in which some Soul does something, the share in which a Soul in the picture does | 2 | never miss live action; half of `best`, because the two overlap |
+| `first15` | of the events, the share with one of those who began them in a picture within 15 s of their start. Events: a talk, a begun activity, a thing handed over, an act that is not brief | 2 | something new is found in time |
 | `first8` | the same within 8 s | 1 | sooner is better, but it counts the same events again |
-| `stays` | of the choices away from Souls, the share that do not leave a scene still developing: one with news within the next 5 s, for one not worth 1.25 times as much over the next 6 s | 2 | stay until the play is over |
-| `reason` | of the choices, the share with something of worth 2 or 3 beginning or ending in the scene left or the scene taken, from 2 s before the cut to 1.1 s after | 2 | every cut has a reason |
-| `ends` | of the choices away from a Soul that did something of worth 2 or 3 in the 10 s before, the share made within 2 s after its end with nothing of it going on | 1 | few cuts count here, so it is the noisiest |
-| `groups` | of the talks and activities of two or more Souls that last 60 s, the share on screen within 120 s of their start (or the opening) | 1 | only a few such groups in a recording |
-| `main` | share of the air time on Souls in which the first Soul of the framing is worth the most in its scene (or as much) | 1 | the framing itself is not judged here |
-| `rhythm` | 1 when the middle shot is 12 to 25 s long; shorter: its length / 12; longer: 25 / its length | 1 | one number for the whole list |
-| `rules` | of the shots, the share that keep all three hard rules | 3 | flicker, jumping back and frozen shots are what a viewer notices first |
+| `stays` | 1 − (departures from a scene still developing, in 10 minutes) / 10, at least 0. A departure: a change of scene away from Souls. Still developing: news in it within the next 5 s, and the next scene is not clearly better | 2 | stay until the play is over |
+| `reason` | of the changes of scene, the share with news in the scene left or the scene taken, from 2 s before to 1.1 s after | 2 | every cut has a reason |
+| `ends` | of the departures from a scene in which something worth 2 or 3 went on in the 10 s before, not counting those to a clearly better one: the share made when nothing worth 2 or 3 goes on there any more | 1 | few departures count, so it is the noisiest |
+| `groups` | of the half seconds in which some scene has two or more Souls each doing something worth 2 or 3, the share in which such a scene is in the picture | 1 | only some recordings have many |
+| `main` | share of the time on Souls in which the first Soul of the framing is worth the most in its scene (or as much) | 1 | the framing itself is not judged here |
+| `rhythm` | of the half seconds in which some Soul does something, the share that is in a good part of a hold: the hold lasts 6 s or more; not past its 60th second, unless nobody outside the scene does anything; and somebody in the scene has done something within the last 5 s | 1 | 15 s, 30 s, sometimes 60 s; dead air is no hold |
+| `rules` | 1 − (hard rules broken, in 10 minutes) / 10, at least 0 | 3 | flicker and jumping back are what a viewer notices first |
 
-**Hard rules**: a shot lasts 6 s or more (3 s when the speaker changes inside one talk; the last shot is not counted); 60 s at most; and no jump
-back: no choice of a scene left less than 120 s ago in which nothing of worth 2 or 3 has begun since.
+**Hard rules**: a shot lasts 6 s or more (3 s when the speaker changes inside one talk; the last shot is not counted); and no jump back: no change
+to a scene left less than 120 s ago in which nothing has begun since. The reference and the random directors also keep every hold to 60 s, unless nobody
+else does anything.
 
-### The reference and the aims
-**Reference path**: one path of shots, knowing the whole recording, that keeps every hard rule and has the highest whole that a search finds
-(`reference` in score.mjs: started from exact paths for a simpler score, then improved step by step on the whole itself). It is the best found,
-not proved the best: a list that beats it shows a fault of the search, and the table says so.
-
-- The aim of a question is **85 %** of what the reference reaches; the aim of the whole is **90 %** of the reference's.
+### The reference, the aims, and what is left out
 - **Reach** of a question: the most a path found for that question alone gets under the hard rules. Where this is not above the 90th in a hundred
-  of the fair random director, the recording cannot tell a good director from chance there: the question is no aim in that table, only a number.
-  `rules` keeps its aim always: the random directors keep the hard rules because they are made to, not by luck.
-- The whole is also given with three other sets of weights. Where one of them changes the order of the directors, the table says so.
+  of `random, Souls`, the recording cannot tell a good director from chance: the question is **out** there. It has no aim, and it is not in the whole.
+  The questions the owner named and `rules` are never out for this reason; the table still says where chance gets as far. A question with nothing
+  to judge in a recording is out there for everybody.
+- **Reference path**: one path of shots, knowing the whole recording, that keeps the hard rules and has the highest whole (of the questions that are not
+  out) that a search finds (`reference` in score.mjs). It is the best found, not proved the best; a list that beats it is named under the table.
+- The aim of a question is **85 %** of what the reference reaches; the aim of the whole is **90 %** of the reference's.
+
+### The whole is only a hint
+**The whole** is the weighted mean of the questions that are not out. The weights were written after a first table of single measures had been seen, and the
+order of the directors can turn with them. So it is never quoted alone and decides nothing. It is also given with three other sets of weights:
 
 | Weights | best | air | first15 | first8 | stays | reason | ends | groups | main | rhythm | rules | Sense |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -94,31 +120,41 @@ not proved the best: a list that beats it shows a fault of the search, and the t
 | `craft` | 2 | 1 | 1 | 1 | 3 | 3 | 3 | 1 | 1 | 2 | 3 | how it is cut counts most |
 | `events` | 4 | 2 | 3 | 2 | 0 | 0 | 0 | 2 | 1 | 0 | 1 | what is seen counts most |
 
+### The rule for a winner
+One director is better than another only if, beyond the noise:
+1. it is ahead on `best` in every recording;
+2. it is not behind on any other question the owner named (`groups`, `rhythm`, `stays`, `ends`) in any recording;
+3. that holds in at least **six independent recordings**: another world, or another cast. Two pieces of one evening are one recording.
+
+`contest.mjs --verdict` reads several contests and says which of these hold.
+
 ### Random directors
-Both keep the three hard rules and draw their shot lengths from those of today's director on the same recording (its shots of 6 to 60 s). They
-draw a body for each shot, always another one; where every other body would be a jump back, the shot goes on. Neither takes town views.
-**`random, all bodies`** draws among all bodies in the world, also those nobody plays, as today's director may: the fair opponent of a director
-that does not know them apart. **`random, Souls`** draws among played Souls only: the fair opponent of one that does. The second is the one
-used for reach.
+Both keep the hard rules and draw their shot lengths from those of today's director on the same recording (its shots of 6 to 60 s). They draw a body for
+each shot, always another one; where every other body would be a jump back, the shot goes on. Neither takes town views. The framing holds what a
+director can see: the body drawn, first, and the nearest others within 8 m as the shot begins, as many as today's framings hold (that number is drawn from
+today's too). The true scenes are not told to it.
+**`random, all bodies`** draws among all bodies in the world, also those nobody plays: the fair opponent of a director that does not know them apart.
+**`random, Souls`** draws among played Souls only: the fair opponent of one that does. The second is the one used for reach.
 
 ### About many viewings
 A single path cannot answer these; their aims are the plan's own.
 
 | Measure | Definition | Aim |
 |---|---|---|
-| `sameRates` | one seed at 10, 20, 30 and 60 frames a second: share of half seconds in which all four film the same choice | 95 % or more |
-| `opening` | 200 openings with 200 seeds at one moment with several scenes: share of the commonest first choice of Souls | 40 % or less |
-| `mineTie` | openings where the two best scenes are within 10 % of each other over the next 10 s and the viewer's Soul is in one: share whose first choice of Souls is that scene | 70 % or more |
+| `sameRates` | one seed at 10, 20, 30 and 60 frames a second: share of half seconds in which all four show the same scene (or the same body nobody plays, or a view) | 95 % or more |
+| `opening` | 200 openings with 200 seeds at one moment with several scenes: share of the commonest first scene | 40 % or less |
+| `mineTie` | openings where the two best scenes are within 10 % of each other over the next 10 s and the viewer's Soul is in one: share whose first scene is that one | 70 % or more |
 | `mineWorse` | the same, where the best scene is worth at least twice the viewer's | under 10 % |
 
 ### Numbers without an aim
-`nobody` (share of all time on a body no Soul has), `views` (on a town view), `first50` (seconds from an event's start to its first shot, the middle),
-`length` (the middle shot length), `returns`, `short`, `long` (hard rules broken, in 10 minutes), `angles` (cuts to another angle of the same choice, in 10
-minutes).
+`left` (departures from a scene still developing, in 10 minutes), `changes` (of scene, in 10 minutes), `hold` (the middle hold, s), `over60` (share of the
+time in holds of more than 60 s), `length` (the middle shot, s), `angles` (cuts within one scene, in 10 minutes), `returns` and `short` (hard rules broken, in 10
+minutes), `nobody` (share of the time on a body no Soul has), `views` (on a town view), `first50` (seconds from an event's start to its first picture, the
+middle), `storylines` (of the talks and activities of two or more Souls that last 60 s, the share seen within 120 s).
 
 **Noise**: every number is the middle of its seeds with the range from the 10th to the 90th in a hundred. Two directors are compared by the
-difference of their means with its 95 % interval, and by how often a seed of the one beats a seed of the other. That is the noise of the draws on
-one recording; what another recording would say is only known from another recording.
+difference of their means with its 95 % interval. That is the noise of the draws on one recording, not of other worlds. The table says how many
+**different lists** a director's seeds gave: where there is one, its range says nothing, and it counts as one viewing.
 
 ## Tests
 `node --test tools/camera-reel/replay/*.test.mjs`: every measure is shown one good and one bad made-up shot list.
@@ -133,3 +169,20 @@ one recording; what another recording would say is only known from another recor
   the single measures of the first table were known by then.
 - 26 December, after a trial of the new table with four seeds, before the contests: `rules` keeps its aim (see "The reference and the aims"); shots of
   5.94 s count as 6 s among the lengths the random directors draw from, as they do for the hard rule.
+- 26 December, after a second reader and before any whole score was computed anew. No new director had been scored. The weights are the same as before.
+  - Cuts were judged only where the director's own name for its choice changed: the same pictures scored 80 or 94 by how they were called. Now the
+    scene in the picture decides (`stays`, `reason`, `ends`, `rules`, `rhythm`, and all measures about many viewings).
+  - Turning to another Soul of the same scene counted as leaving it. It no longer does. `stays` was a share, which hid how often it happens; it is
+    now a count in 10 minutes.
+  - `rhythm` was the middle shot length: holds of minutes on one scene passed, and a middle of 30 s did not. It now looks at holds. The longest
+    hold moved from `rules` to `rhythm`, and `rules` became a count, because more cuts made the old share better.
+  - Whoever ever joined an activity counted from its start to its end; now from joining to leaving.
+  - Three Souls that had danced for 100 s were worth 1.05, one glance of a second 1.97. The worths are new (the table of ten). Brief things alone are no
+    longer news, so a glance is no reason for a cut.
+  - `ends` asked for a cut within 2 s of the end. The world says that a talk is over only up to 8 s after its last line, so almost no cut could
+    count; now it asks whether the thing was let end, and it looks at the whole scene.
+  - `groups` was "seen once within 2 minutes", which chance reaches; that is now the number `storylines`. `groups` asks how much of the time with
+    Souls doing something together is shown.
+  - Random was handed the whole true scene as its framing. It now gets what a director can see.
+  - Questions that were out still counted in the whole. Out now means out; the owner's questions are never out.
+  - The rule for a winner is new, and the whole decides nothing.
