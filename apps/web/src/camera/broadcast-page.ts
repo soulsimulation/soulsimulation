@@ -14,7 +14,7 @@ import { NewFollow, groupsIn, nodeFor, type Entity, type PlanFrame } from './fol
 import { freshOpening, inView, Programme, Trajectories, type Beat, type ProgrammeChoice } from './broadcast-programme.ts';
 import type { Beat as Step, Scale, Sequences } from './broadcast-sequences.ts';
 import { Moves, onScreen, want, type MoveKind, SHARES } from './broadcast-moves.ts';
-import { INTERIOR, sizeFor } from './interior.ts';
+import { INTERIOR, sizeFor, spanLens } from './interior.ts';
 import { stories, type Story } from './broadcast-interest.ts';
 import type { Events, EventBody } from './broadcast-events.ts';
 
@@ -67,6 +67,8 @@ export class BroadcastStage {
   private shownKey: string | null = null;
   /** #6510: the choice whose close beat was filmed (a close, or the closing wide), while it stays on screen. */
   private closedKey: string | null = null;
+  /** #11164: the Soul shown with the lead (`Interior.beside`). */
+  private with: { id: string; lead: string } | null = null;
   /** #6510: whether the choice `key` on screen has had its close beat. */
   closedOn(key: string): boolean { return this.closedKey === key && this.shownKey === key; }
 
@@ -101,7 +103,7 @@ export class BroadcastStage {
   leave(): void {
     if (this.away) return;
     this.away = true; this.follow.release(); this.programme.reset(); this.stuckSince = null; this.beat = null;
-    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.rounded = false; this.traj.reset();
+    this.moves.reset(); this.planned = this.moved = null; this.cueLead = null; this.shownKey = null; this.with = null; this.rounded = false; this.traj.reset();
   }
 
   /** #6577: the move round the story showed its first frame (its beat runs from now); or there is none clear (the
@@ -208,6 +210,15 @@ export class BroadcastStage {
     // (#6509: the Soul the scale is measured on first: a scene's focus, as the rundown records it)
     const ids = b.kind === 'scene' ? input.members.map((m) => m.id).sort((x, y) => +(y === choice.focus) - +(x === choice.focus)) : [b.lead];
     const at = ids.map((id) => f.entities[id]?.p).filter((p): p is readonly number[] => !!p);
+    // #11164: a place in a room taken because somebody sat down right by the lens shows that Soul too, while both fit
+    const near = this.follow.interior.beside; this.follow.interior.beside = null;
+    if (out.cut || this.with?.lead !== b.lead) {
+      const id = near && b.kind !== 'scene' ? Object.keys(f.entities).find((x) => x !== b.lead && Math.hypot(f.entities[x]!.p[0] - near[0], f.entities[x]!.p[1] - near[1], f.entities[x]!.p[2] - near[2]) < 0.3) : undefined;
+      this.with = id ? { id, lead: b.lead } : null;
+    }
+    const other = this.with ? f.entities[this.with.id]?.p : null;
+    if (!other || !at.length || spanLens(out.eye, [...at, other] as unknown as Vec3[], f.aspect) > INTERIOR.direct.fov) this.with = null;
+    else if (asked?.scale !== 'C') at.push(other);
     const act = f.entities[b.lead]?.activity, acting = typeof act === 'string' && !PLAIN.test(act), talking = speaking.has(b.lead);
     const cue = b.kind !== 'scene' && this.cueLead === b.lead && ((acting && !this.wasActing) || (talking && !this.wasSpeaking));
     this.cueLead = b.kind === 'scene' ? null : b.lead; this.wasActing = acting; this.wasSpeaking = talking;

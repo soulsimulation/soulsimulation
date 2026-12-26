@@ -136,7 +136,8 @@ export const INTERIOR = {
    *  limiter's count spent) is cut away from, at most once in `again` s, to a place it does not come near in the next `ahead` s of its known way.
    *  (`near`: at 1.45 m somebody seated is a head and a shoulder, #11164.) Such a place is `gain` m farther from
    *  everybody than that, so that no cut is made for a step to the side. `behind`: what it costs there that somebody
-   *  stands right before or behind the lead, the two within `apart` of each other as the camera sees them.
+   *  stands right before or behind the lead, the two within `apart` of each other as the camera sees them,
+   *  or that no lens allowed indoors holds both.
    *  `size`: a standing person is meant to take at least `few` of the frame's height with one or two filmed, `many` with
    *  more (`fill` over that is what the lens is set for); a place where the lens that holds them all leaves the farthest
    *  smaller costs up to `cost`. `low`: what a thing on the map before the lead's feet or knees costs, each.
@@ -365,11 +366,12 @@ export class RoomPlans {
         if (clear && (share || this.large(e, lead, clear).too)) continue;
         let score = bonus + 0.3 * Math.min(d, D.far) - D.steep.cost * Math.min(1, Math.max(0, Math.atan2(y - p.y0 - D.steep.aim, d) - D.steep.from) / D.steep.over);
         // (how large the farthest of them stands, through the lens that holds them all; what stands before their legs)
-        const lens = Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), spanLens(e, bodies, aspect))), far = Math.max(...bodies.map((b) => Math.hypot(x - b[0], z - b[2])));
+        const span = spanLens(e, bodies, aspect), lens = Math.min(D.fov, Math.max(lensFor(d, fill, D.fov), span)), far = Math.max(...bodies.map((b) => Math.hypot(x - b[0], z - b[2])));
         score -= S.cost * Math.max(0, 1 - 1.75 / (2 * far * Math.tan((lens * DEG) / 2)) / tall);
         for (const h of LOW) if (!sees(this.map, e, lead[0], lead[1] + h, lead[2])) score -= S.low;
         // (from three-quarter front on, no face is better than another; profile and back lose to it)
         if (front !== null) score += 1.2 * Math.min(0.64, Math.cos(Math.atan2(z - lead[2], x - lead[0]) - front));
+        if (clear && span > D.fov) score -= D.large.behind;
         if (clear) for (let k = 3; k < all.length; k += 3) {
           const turn = Math.atan2(all[k + 2] - z, all[k] - x) - Math.atan2(lead[2] - z, lead[0] - x);
           if (Math.abs(all[k + 1] - p.y0) < 1 && Math.cos(turn) > Math.cos(D.large.apart)) { score -= D.large.behind; break; }
@@ -747,6 +749,8 @@ export class Interior {
   private noneFor = '';
   /** Broadcast: since when a Soul has filled the picture (`large`), and when the camera last left a place for that. */
   private largeSince: number | null = null; private largeAt = -Infinity;
+  /** Broadcast: who came so near that the camera left its place this frame (feet), until the stage has read it. */
+  beside: Vec3 | null = null;
   /** Whether the place held has shown the Soul at all (one that never did was not blocked by a thing that came). */
   private shown = false;
 
@@ -804,11 +808,14 @@ export class Interior {
         const L = I.direct.large;
         this.largeSince = P.large(e, feet, [...D.bodies.flat(), ...s.others], D.lens, D.aspect).too ? this.largeSince ?? t : null;
         if ((D.stray || this.largeSince !== null && t - this.largeSince > (free ? L.wait : I.direct.long) && t - this.largeAt >= L.again && t - this.at >= I.gap) && !flight) {
-          const other = view('large', D.bodies, null, false, null, Array.from(p.slice(0, (Math.round(Math.min(s.known, L.ahead) / STEP) + 1) * 3)));
+          // (the one who came so near, if not the lead, is in the scene: a place that shows both, #11164)
+          let by: Vec3 | null = null;
+          for (let k = 0; k < s.others.length; k += 3) if (Math.abs(s.others[k + 1] - c[1]) < 1 && Math.hypot(s.others[k] - e[0], s.others[k + 2] - e[2]) < Math.min(L.near, by ? Math.hypot(by[0] - e[0], by[2] - e[2]) : Infinity)) by = [s.others[k], s.others[k + 1], s.others[k + 2]];
+          const other = view('large', by ? [...D.bodies, by] : D.bodies, null, false, null, Array.from(p.slice(0, (Math.round(Math.min(s.known, L.ahead) / STEP) + 1) * 3)));
           if (other === 'pending') return this.held;
           // (#11216: the same place once more is no other place: the camera stays, and there is no cut)
           if (other && Math.hypot(other.shot.anchor![0] - e[0], other.shot.anchor![2] - e[2]) <= I.direct.aside) { this.largeAt = t; this.largeSince = null; return this.held; }
-          if (other) { this.set(other, true); this.at = this.largeAt = t; this.largeSince = this.lostSince = null; return this.held; }
+          if (other) { this.set(other, true); this.beside = by; this.at = this.largeAt = t; this.largeSince = this.lostSince = null; return this.held; }
         }
       }
       // settled: once, a close steady view from the face side (when the limiter's spacing has a cut, or the Soul is hidden)
