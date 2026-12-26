@@ -2909,17 +2909,19 @@ impl Engine {
             let c = &b.runner.controller;
             let out = self.member_takes_apart(&kind);
             // #7793: a crew whose part is out of its place and out of its hands has done its work: its part's name
-            // is taken off it, and it is released as a build's crew is.
+            // is taken off it, and it is released as a build's crew is. #9142: so is that of a crew too few for a part
+            // that still stands: it holds on, and others come to it again.
             if out
                 && let Some(a) = child
                 && !self.carries.contains_key(&a)
                 && !self.working(c, a, now)
                 && !self.raise_parked(a)
                 && let Some(part) = named_load(&tree, a)
-                && tree
-                    .handle(part)
-                    .and_then(|h| tree.node(h))
-                    .is_none_or(|n| n.parent() != Some(plan))
+                && (self.too_few_left(&tree, plan, a, part)
+                    || tree
+                        .handle(part)
+                        .and_then(|h| tree.node(h))
+                        .is_none_or(|n| n.parent() != Some(plan)))
                 && !self.taken_on(&tree, a, part)
             {
                 let empty = Value::Array(vec![]);
@@ -6536,7 +6538,9 @@ impl Engine {
             .and_then(|(crew, _)| self.activities.members(*crew))
             .map_or(0, <[Member]>::len);
         if let Some((_, holds)) = &formed {
-            if holds.is_empty() || holds.len() < joined {
+            // #9142: of a larger crew, two hold it up. One more who stopped short of its hold is of the crew all the
+            // same: the lowering walks it to its very place ([`Engine::member_lays_down`]).
+            if holds.is_empty() || holds.len() < joined.min(2) {
                 return Err(refusal(
                     "member.holder-missing",
                     format!("{} is held by {} of {joined}", show(part), holds.len()),
@@ -6573,6 +6577,19 @@ impl Engine {
             }
         };
         Ok((Some((part, slot)), places))
+    }
+
+    /// #9142: whether crew `crew` of a take-apart is at work on a part that still stands in its place in `plan`, with
+    /// fewer than take it down: one of them has gone from the world. A leave takes the work off the crew by itself.
+    fn too_few_left(&self, tree: &Tree, plan: Id, crew: Id, part: Id) -> bool {
+        let node = tree.handle(part).and_then(|h| tree.node(h));
+        let stands = node.is_some_and(|n| n.parent() == Some(plan) && n.slot().is_some());
+        let left = self.activities.members(crew).map_or(0, <[Member]>::len);
+        stands
+            && self.part_stands(tree, part)
+            && !self.raising.contains_key(&crew)
+            && holds_on(tree, crew).is_some_and(|h| h.load == part && h.phase == grips::HELD)
+            && self.standing_crew(tree, part).is_some_and(|n| left < n)
     }
 
     /// #9142: which way standing `part`, in place `slot` of `plan`, is laid down first: toward where it lay when it was
@@ -6617,10 +6634,9 @@ impl Engine {
             true => [-x, -z],
             false => [x, z],
         };
+        let takers = who_takes(holds, self.activities.members(crew).unwrap_or(&[]), hands);
         let mut who = Vec::new();
-        for (body, holds) in (holds.iter().map(|h| (h.body, true)))
-            .chain(hands.iter().map(|m| (m.body, false)))
-        {
+        for (body, holds) in takers {
             let (floor, feet) = stands(c, body)?;
             if floor != ground {
                 return Err(refusal(
@@ -6641,7 +6657,7 @@ impl Engine {
         )?;
         // Each of `hands`, in their order: its place, how far that is from the part's own line, and its size.
         let mut to = Vec::new();
-        for k in holds.len()..who.len() {
+        for k in who.len() - hands.len()..who.len() {
             let station = stations.iter().find(|s| s.0 == k);
             let p = station.ok_or_else(invalid_station)?.1;
             let own = super::holding_stance::inverse(world, p).ok_or_else(invalid_station)?;
@@ -7934,6 +7950,27 @@ mod station_tests {
                 intent: id(30 + n),
             })
             .collect()
+    }
+
+    /// #9142: one of those at a standing part who stopped short of its hold keeps its place among them: who comes next
+    /// is counted after it, not in its stead, and is the only one sent.
+    #[test]
+    fn i9142_one_whose_hands_are_not_on_a_standing_part_yet_is_still_one_of_its_crew() {
+        let all = joined(4);
+        let hold = |m: &Member| grips::Hold {
+            body: m.body,
+            grip: String::new(),
+            at: Vec3::ZERO,
+            hands: [Vec3::ZERO; 2],
+        };
+        let holds = [hold(&all[1]), hold(&all[0])];
+        let got = who_takes(&holds, &all[..3], &[&all[3]]);
+        let want = [(1, true), (0, true), (2, false), (3, false)];
+        assert_eq!(got, want.map(|(k, on)| (all[k].body, on)));
+        // All with their hands on it: only who comes is new.
+        let got = who_takes(&holds, &all[..2], &[&all[2], &all[3]]);
+        let want = [(1, true), (0, true), (2, false), (3, false)];
+        assert_eq!(got, want.map(|(k, on)| (all[k].body, on)));
     }
 
     /// #8145: nor do turns send those too tall back for good ([`in_turn`]). Who goes is chosen again whenever somebody's
@@ -10222,6 +10259,16 @@ enum ApproachWalk {
     /// One walk of a crew's way with room for its part ([`super::route`]): it turns the crew, or goes round something.
     Leg(Member, Id, Vec3, Quat),
     Passage(crate::assembly::Walk, Refusal),
+}
+
+/// #9142: who takes a standing part down together, each with whether its hands are on it: those who hold it, then the
+/// others of its crew, then `hands`, who come to it now.
+fn who_takes(holds: &[grips::Hold], crew: &[Member], hands: &[&Member]) -> Vec<(Id, bool)> {
+    let held = |b: Id| holds.iter().any(|h| h.body == b);
+    (holds.iter().map(|h| (h.body, true)))
+        .chain((crew.iter().filter(|m| !held(m.body))).map(|m| (m.body, false)))
+        .chain(hands.iter().map(|m| (m.body, false)))
+        .collect()
 }
 
 /// How much further from its plan than a crew a thing may lie and still shut its way round, µm.
