@@ -44,7 +44,7 @@ test('a moment missing is no end; longer is; one alone is not the pair that part
 test('a high five in passing does not end the scene of one alone', () => {
   const { go } = book(), id = go(0, [group(['a']), group(['b'])]).find((s) => s.members[0] === 'a')!.id;
   hold((t) => go(t, [group(['a', 'b'], 'pair:high-five')], id), .5, 2);
-  hold((t) => assert.ok(go(t, [group(['a']), group(['b'])], id).some((s) => s.id === id && s.members.join() === 'a')), 3, 10);
+  hold((t) => assert.ok(go(t, [group(['a'], 'soul:a', 2), group(['b'], 'soul:b', 2)], id).some((s) => s.id === id && s.members.join() === 'a')), 3, 10);
 });
 test('a name changes once the new facts have held for a moment, and at once when it names somebody who left', () => {
   const b = new SceneBook(), told = (name: string, sig: string, by: string[] = []) => () => ({ facts: { people: [{ id: 'a', name: 'a' }] }, name: { name, detail: '', by, sig } });

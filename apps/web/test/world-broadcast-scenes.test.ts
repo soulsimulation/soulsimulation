@@ -36,10 +36,14 @@ test('without a press Broadcast is as it was; the line only counts', async () =>
 });
 test('right: the next scene at once, and only that scene for minutes; right again: the one after', async () => {
   const w = await open(); w.play(20); assert.equal(channels.read().count, 3);
+  const planner = (w.b as unknown as { stage: { shot(c: unknown, f: { entities: object }, ...r: unknown[]): unknown } }).stage, shot = planner.shot.bind(planner), asked = new Set<string>();
+  planner.shot = (c, f, ...r) => { for (const id of Object.keys(f.entities)) asked.add(id); return shot(c, f, ...r); };
   channels.step(1); const first = channels.on, a = w.play(180);
   assert.equal(channels.on, first); assert.ok(a.slice(1).every((r) => r.key === 'scene:' + first), 'the director holds it');
   const people = [...new Set(a.flatMap((r) => r.souls))]; assert.ok(with_(a.slice(1), ...people) && people.length <= 2, people.join());
   assert.equal(a.findIndex((r) => r.key === 'scene:' + first), 0, 'on the very next frame, whatever was cut to a moment ago');
+  // (the planner is told of nobody else, so it films no other group)
+  assert.deepEqual([...asked].sort(), people.sort());
   w.play(1); channels.step(1); const b = w.play(1); assert.notEqual(channels.on, first); assert.equal(b[0]!.key, 'scene:' + channels.on); assert.ok(!b.some((r) => r.souls.some((s) => people.includes(s))));
   w.close();
 });
@@ -85,4 +89,11 @@ test('automatic again: on to something else at once when a cut is due, and not s
   const seen: { t: number; focus: string }[] = [];
   for (let t = 200; t < 240; t += .25) { const c = d.choose(at(t)); const f = c?.kind === 'subjects' ? c.focus : c?.key ?? ''; assert.ok(!c?.key.startsWith('scene:')); if (seen.at(-1)?.focus !== f) seen.push({ t, focus: f }); }
   assert.notEqual(seen.at(-1)!.focus, 'ada'); assert.equal(seen.filter((s, i) => i > 0 && s.focus === 'ada').length, 0, JSON.stringify(seen)); assert.ok(seen.find((s) => s.focus !== 'ada')!.t < 208, 'soon ' + JSON.stringify(seen));
+});
+test('automatic again a moment after the press: the scene is no choice of the director\'s any more', () => {
+  const d = new WorldDirector(1), all = bodies(['ada', 0, 'paint'], ['bo', 60, 'paint'], ['cass', 120, 'paint']);
+  const at = (now: number, stay = false): DirectorInput => ({ bodies: all, speaking: new Map(), now, landmarks: [], ...(stay ? { stay: { kind: 'subjects', key: 'scene:1', label: 'painting', score: 3, focus: 'ada', members: ['ada'], tier: 1, why: 'stay' } as never } : {}) });
+  for (let t = 0; t < 10; t += .25) d.choose(at(t));
+  for (let t = 10; t < 11; t += .25) d.choose(at(t, true));
+  for (let t = 11; t < 40; t += .25) { const c = d.choose(at(t)); assert.ok(c && !c.key.startsWith('scene:'), `${t}: ${c?.key}`); }
 });
