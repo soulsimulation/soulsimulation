@@ -167,17 +167,25 @@ fn header(zone: Id) -> Header {
     Header::read(&encode(&v).unwrap()).unwrap()
 }
 
+/// The middle of a place with room for a body of the usual size alone, all round as far as a birth looks: lanes 0.8 m
+/// wide between walls along x.
+const LANES: Vec3 = Vec3 {
+    x: 30_000_000,
+    y: 0,
+    z: -30_000_000,
+};
+
 /// The world as built: the zone, the open ground in it, and on the ground two walls along x, their inner faces 0.4 m
-/// either side of the first birth's spot.
+/// either side of the first birth's spot, and the walls of [`LANES`].
 fn world() -> Replica {
     let (z, g) = (Id::new(LINEAGE, 0).unwrap(), ground());
     let h = header(z);
     let mut r = Replica::start(h.stored()).expect("a replica");
     let s = first_spot();
     let (cx, cz) = (s.x / 1000, s.z / 1000);
-    let wall = |dz: i64| {
+    let wall = |x: i64, z: i64, half: i64| {
         Value::Array(
-            [cx, cz + dz, 3_000, 250, 0, 0, 2_500]
+            [x, z, half, 250, 0, 0, 2_500]
                 .iter()
                 .map(|v| match u64::try_from(*v) {
                     Ok(u) => Value::Uint(u),
@@ -222,7 +230,10 @@ fn world() -> Replica {
         }
         .to_value()
     };
-    let walls = BTreeMap::from([(12, Value::Array(vec![wall(650), wall(-650)]))]);
+    let mut walls = vec![wall(cx, cz + 650, 3_000), wall(cx, cz - 650, 3_000)];
+    let lanes = (-14..14).map(|k| LANES.z / 1000 + 650 + 1_300 * k);
+    walls.extend(lanes.map(|z| wall(LANES.x / 1000, z, 18_000)));
+    let walls = BTreeMap::from([(12, Value::Array(walls))]);
     let effects = vec![
         create(0, g, GROUND, z, BTreeMap::new()),
         create(1, Id::new(Scope([0x7e; 16]), 1).unwrap(), WALL, g, walls),

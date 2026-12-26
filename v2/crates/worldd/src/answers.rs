@@ -8725,6 +8725,7 @@ impl Clock {
                 .into_iter()
                 .partition(|h| h.0 == x.soul);
             l.unborn = rest;
+            self.wardrobe.answered(x.soul);
             taken.push((x.clone(), mine));
         }
         // A birth that found no place after the whole search is withdrawn, and its Soul's waiting intents are refused
@@ -8739,6 +8740,12 @@ impl Clock {
             .filter_map(|s| Some((s, l.life.held_back(s)?)))
             .collect();
         for (soul, why) in held {
+            // What it wears never keeps a Soul out: it is tried once more in the usual size, at the next tick (#11034).
+            if (dressed.get(&soul)).is_some_and(|d| self.wardrobe.no_room(soul, d)) {
+                l.life.try_again(soul);
+                continue;
+            }
+            self.wardrobe.answered(soul);
             l.life.withdraw(soul);
             let (mine, rest) = std::mem::take(&mut l.unborn)
                 .into_iter()
@@ -8811,9 +8818,9 @@ impl Clock {
             }) {
                 Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
                     // #7565, #11034: what the body is born wearing is carried in the join the world records.
-                    if let Some(wears) = dress.as_ref().and_then(|d| d.wears.as_ref()) {
+                    if let Some(dress) = &dress {
                         let wearing = self.wear.as_ref();
-                        (intent.parameters).extend(worn::recorded(x.soul, wears, wearing));
+                        (intent.parameters).extend(worn::recorded(x.soul, dress, wearing));
                     }
                     let mut kept = Vec::new();
                     let value = words::keep(
