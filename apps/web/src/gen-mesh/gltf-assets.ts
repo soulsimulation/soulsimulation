@@ -19,6 +19,8 @@ import { mergeStatic } from './static-merge.ts';
 import { preciseBounds } from './fast-geometry.ts';
 import { addShadowProxy } from './shadow-proxy.ts';
 import { mirrorPlainLight } from './plain-metal.ts';
+import { LOOK_WORLDS } from '../rendering/look/first-names.ts';
+import { pageWorldId } from '../inline-config.ts';
 import { captureTexturePreparation, compileModel, fitTextures, uploadTextures } from './texture-budget.ts';
 import { decodedImagesOf, fetchInWorker, warmAssetWorker } from './asset-fetch.ts';
 import { early } from './lazy-assets.ts';
@@ -48,7 +50,9 @@ const failed = new Set<string>();
 /** Load (once) and parse a GLB by sha. Rejects on 404 or a parse error; a failure is retried after 30 s.
  *  A load still in flight on a loader that has since been replaced (LiveWorld re-mounts its scene on a new welcome and
  *  aborts the old scene's LoadingManager) is not reused, and its abort is not a failure: the new scene loads it again. */
-export function loadAsset(sha: string): Promise<GLTF> { return load(sha, sources.has(sha) ? prepareBrought : prepare); }
+export function loadAsset(sha: string): Promise<GLTF> { return load(sha, mirrorsPlainLight(sha) ? prepareBrought : prepare); }
+/** Not in a world with a look of its own (LOOK_WORLDS), on no device: what stands there was made for that look. */
+export const mirrorsPlainLight = (sha: string, world = pageWorldId) => sources.has(sha) && !LOOK_WORLDS.has(world ?? '');
 /** Another level of detail of a file already shown (rendering/look/detail-levels.ts), by sha or address: loaded the same way, but its meshes stay as
  *  they are in the file (nothing merged, no shadow proxy, no pass over its vertices), and it is decoded off the main thread. */
 export const loadLevel = (file: string) => { if (!/^[0-9a-f]{64}$/.test(file)) setAssetSource(file, new URL(file, location.href).href); return load(file, dress, code().then((c) => c.decodeBeside())); };
