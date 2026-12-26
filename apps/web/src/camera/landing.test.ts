@@ -250,6 +250,6 @@ test('a choice that takes too long ends with the best stand so far', () => {
     const world: LandingWorld = { bodies: [], ground: () => 0, solid: (o, d, far) => { t += 10; const wall = d[1] === 0 || Math.abs(d[1]) < 0.3 ? 3.1 : Infinity, down = d[1] < 0 ? o[1] / -d[1] : Infinity, v = Math.min(wall, down); return v <= far ? v : null; } };
     const click: Click = { eye: [0, 40, 40], yaw: 0, point: [0, 0, 0], normal: null, half: 0.4142, aspect: 16 / 9 }; performance.now = () => t;
     const run = (limit: number) => { t = 0; const next = choosing(world, (w) => landing(click, w), 8, () => true, limit); let found = null, slices = 0; for (; !found && slices < 5000; slices++) { t += 16; found = next(); } return { found: found!.chosen!, t }; }, whole = run(Infinity), short = run(1500);
-    assert.ok(whole.t > 6000, `${whole.t} ms without a limit`); assert.ok(short.t < 1500 + 5000 && short.t < whole.t, `${short.t} ms`); assert.ok(Math.abs(short.found.eye[1] - LANDING.eye) < 0.01);
+    assert.ok(whole.t > 6000, `${whole.t} ms without a limit`); assert.ok(short.t < 2500 && short.t < whole.t, `${short.t} ms`); assert.ok(Math.abs(short.found.eye[1] - LANDING.eye) < 0.01);
   } finally { performance.now = now; }
 });
