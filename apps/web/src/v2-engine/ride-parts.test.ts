@@ -8,6 +8,7 @@ import { buildKit, parseKitArgs } from '../gen-mesh/kit.mesh.ts';
 import { MaterialLib } from '../gen-mesh/materials.ts';
 import { animate, hasMotion } from '../gen-mesh/motion.ts';
 import { kindDef } from './creator-kinds.ts';
+import { coursePlaces, placeAt, seatKey, type CourseAt } from './course-samples.ts';
 import { needsCar, rideFacts, ringTurn, turningParts } from './seat-turns.ts';
 
 type V3 = [number, number, number];
@@ -58,4 +59,13 @@ test('#11025: the page draws no second car where a ride has its own; a cable car
   // no gondola of its own, or a table that turns nothing: riders on a ring that turns over need a car, as before
   const bare = entry('big_wheel'); bare.looks.table = bare.looks.table.filter((r) => r.part !== 'gondola'); assert.equal(car(bare), true);
   const still = entry('big_wheel'); still.looks.table = []; assert.deepEqual([turningParts(still), car(still)], [null, true]);
+});
+
+test('#11025: a seat that stands is posted by where it stands, not ten times a second, and is where the world has it all the way', () => {
+  const T = 1_000_000_000_000, S = 1_000_000; let asked = 0; // stands, goes 3 m in 2.5 s from 41.3 s on, stands again
+  const x = (s: number) => Math.min(3, Math.max(0, (s - 41.3) / 2.5 * 3)), at: CourseAt = (_f, t) => { asked++; const s = (Number(t) - T) / S, goes = s > 41.3 && s < 43.8; return [BigInt(Math.round(x(s) * S)), 0n, 0n, goes ? 1_200_000n : 0n, 0n, 0n]; };
+  const seat = coursePlaces(at, [{ id: 'r', seats: { 1: new Uint8Array([1]) } }], T, T + 60 * S)[seatKey('r', 1)]!;
+  for (let s = 0; s <= 60; s += 0.05) assert.ok(Math.abs(placeAt(seat, T + s * S)![0] / S - x(s)) < 0.12, `at ${s.toFixed(2)} s`);
+  assert.ok(seat.length / 4 < 120 && asked < 260, `${seat.length / 4} places from ${asked} asks, not 601`);
+  assert.equal(coursePlaces(at, [{ id: 'r', course: new Uint8Array([1]) }], T, T + 60 * S).r!.length / 4, 601, 'a thing on its own way as before');
 });

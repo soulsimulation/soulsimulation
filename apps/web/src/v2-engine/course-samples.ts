@@ -14,6 +14,10 @@ export type CourseAt = (field: Uint8Array, t: bigint) => ArrayLike<bigint>;
  *  [`seatKey`]. */
 export type CoursePlaces = Record<string, number[]>;
 
+/** #11025: how many steps on a seat that stands is asked for next: a ride's seats stand for minutes at each stop, and go on to another
+ *  place for longer than this (2 s), so one that stands at the same place at both ends stood between them. */
+const STILL_STEPS = 20;
+
 /** At most this many places a node, the newest (an hour at COURSE_STEP_US). A generation's first part runs from world
  *  time 0 to now (live bench-eden, 24 Nov: from 0 to 1.8e15 µs): stepping all of it pushed past the largest array and
  *  the part was never shown, so the page said "Catching up" for good. */
@@ -43,7 +47,7 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
   const times: number[] = [];
   for (let t = Math.max(Math.floor(from / step), Math.ceil(to / step) - COURSE_MAX_PLACES) * step; t < to; t += step) times.push(t);
   times.push(to);
-  const one = (key: string, course: Uint8Array, facing?: string) => {
+  const one = (key: string, course: Uint8Array, facing?: string, stands = false) => {
     const read = (i: number) => { try { return courseAt(course, BigInt(Math.floor(times[i]))); } catch { return null; } };
     // a course the replica refuses is not moved; one that began within the span has its places from there on
     let first = times.length - 1;
@@ -51,9 +55,12 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
     if (read(0)) first = 0;
     for (let lo = 0; first - lo > 1;) { const mid = (lo + first) >> 1; if (read(mid)) first = mid; else lo = mid; }
     const flat: number[] = [], faces: number[] = [];
+    const still = (v: ArrayLike<bigint>, w: ArrayLike<bigint> | null) => !!w && [3, 4, 5].every((k) => !v[k] && !w[k]) && [0, 1, 2].every((k) => v[k] === w[k]);
     for (let i = first; i < times.length; i++) {
       const v = read(i);
       if (!v) return;
+      // the places between two of a seat that stands are the same: only its last is posted (`placeAt` goes straight between two)
+      if (stands && i + STILL_STEPS < times.length && still(v, read(i + STILL_STEPS))) { flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2])); i += STILL_STEPS - 1; continue; }
       flat.push(times[i], Number(v[0]), Number(v[1]), Number(v[2]));
       if (facing && v.length > 6) { const yaw = Number(v[6]) / 180_000 * Math.PI; faces.push(times[i], Math.sin(yaw) * 1e6, Math.cos(yaw) * 1e6, 0); }
     }
@@ -62,7 +69,7 @@ export function coursePlaces(courseAt: CourseAt, nodes: Iterable<{ id: string; c
   };
   for (const n of nodes) {
     if (n.course) one(n.id, n.course, facingKey(n.id));
-    for (const [slot, c] of Object.entries(n.seats ?? {})) one(seatKey(n.id, Number(slot)), c);
+    for (const [slot, c] of Object.entries(n.seats ?? {})) one(seatKey(n.id, Number(slot)), c, undefined, true);
   }
   return out;
 }
