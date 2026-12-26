@@ -85,6 +85,26 @@ test('far-land/1: a world of 4 km has its ring 300 m past its farthest corner, a
   assert.ok(Math.abs(near - want) < 0.01 && Math.abs(far - want) < 0.01, `${near} to ${far}, not ${want}`);
 });
 
+test('#10837: a range spans one turn at most, whatever its bearings say; one that is no number draws nothing', () => {
+  const w = world(), entity = [...w.entities.values()].find((e) => (w.resolvedDef(e.def)?.make as { gen?: string } | undefined)?.gen === 'panorama/1')!, water = (entity.params as { water?: unknown }).water;
+  const drawn = (from: unknown, to: unknown, wet: unknown = water) => {
+    entity.params = { ...entity.params, water: wet, ranges: [{ from, to, d: 15000, h: 500, foothills: 0 }] } as never;
+    const mesh = build(w, 'panorama/1').obj.children[0] as THREE.Mesh, at = (n: string) => mesh.geometry.attributes[n].array as Float32Array;
+    assert.ok(!at('position').some((v) => !Number.isFinite(v)), `${from} to ${to}`);
+    return { ...(mesh.userData.panorama as { tris: number; ranges: number }), position: at('position'), color: at('color'), far: at('far') };
+  };
+  const none = drawn(NaN, 90), turn = drawn(0, 360), quarter = drawn(300, 390); assert.equal(none.ranges, 0); assert.equal(turn.ranges, 1);
+  assert.equal(turn.tris - none.tris, 1200 * 20, 'a turn is 1,200 columns'); assert.equal(quarter.tris - none.tris, 300 * 20);
+  // the small ones first: a page that still counts them all fails here, and does not stand still at 1e9
+  for (const [from, to] of [[0, 1e4], [0, 1e9], [0, Number.MAX_VALUE], [1e9, 2e9], [-1e9, 1e9]]) assert.equal(drawn(from, to).tris, turn.tris, `${from} to ${to}`);
+  for (const [from, to] of [[0, Infinity], [0, -Infinity], [0, NaN], [Infinity, 90], [-Infinity, Infinity], [1e300, 90]]) assert.equal(drawn(from, to).tris, none.tris, `${from} to ${to}`);
+  // `to` before `from`: over north, the same mountains as with 360 added, however many turns it lies back
+  for (const to of [30, -330, 30 - 3.6e9]) { const over = drawn(300, to); for (const k of ['position', 'color', 'far'] as const) assert.deepEqual(over[k], quarter[k], `300 to ${to}: ${k}`); }
+  assert.ok(drawn(0, -1e9).tris <= turn.tris);
+  // the far sea's bearings are reckoned too: from 3.6e9 + 135 is from 135
+  const sea = drawn(0, 90, { from: 135, to: 225 }); for (const wet of [{ from: 3.6e9 + 135, to: 225 }, { from: 135, to: 225 - 3.6e9 }]) assert.deepEqual(drawn(0, 90, wet).color, sea.color, JSON.stringify(wet));
+});
+
 test('panorama/1: every range drawn, layered far to near, within budget; sea bearings carry water', () => {
   const w = world(), { obj } = build(w, 'panorama/1');
   const mesh = obj.children[0] as THREE.Mesh, st = mesh.userData.panorama as { tris: number; ranges: number };
