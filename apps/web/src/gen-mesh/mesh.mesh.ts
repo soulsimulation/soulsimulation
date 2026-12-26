@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { frameHook, instantiate, loadAsset, loadLevel, type ModelInstance } from './gltf-assets.ts';
 import { levelSource } from './placed-models.ts';
-import { assetShown, deferLoad, isEager, LIGHT_FIRST, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
+import { assetShown, deferLoad, isEager, LIGHT_FIRST, modelPlace, noteDeferred, plannedArrivalEye } from './lazy-assets.ts';
 import { registerMesh, type MeshBuilder } from './registry.ts';
 import { assetHidden } from '../moderation-hidden.ts';
 import { bindMotionModel, makeRig, type Gait } from './motion.ts';
@@ -70,7 +70,7 @@ const meshBuilder: MeshBuilder = {
       holder.userData.lodAsset = sha;
     };
     // VOCAB-MECH: GLBs outside the eager set load when the thing comes near the camera or in the background (lazy-assets.ts)
-    const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { return loadAsset(sha).then((gltf) => {
+    const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { modelPlace(sha, target, ctx.def.size.box, GLB_INSTANCING && !b && !lookKey(ctx)); return loadAsset(sha).then((gltf) => {
       kept.add(sha);
       if (gone) return;
       const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });
