@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AHEAD, MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, RULES, WINNER, SHARE, VIEW_S, WEIGHTS, WHOLE_SHARE, commonest, firstScene, meets, mostInterest, pictures, quantile, randomDirector, reference, sameChoices, score, tookMine, whole } from './score.mjs';
 import { GRID } from './truth.mjs';
-import { directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
+import { changedSince, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 
 const HERE = fileURLToPath(import.meta.url), RATES = [10, 20, 30, 60];
 
@@ -127,18 +127,20 @@ async function main() {
   const rateSeeds = has('no-rates') ? 0 : Math.min(10, seeds), openings = has('no-openings') ? 0 : Number(opt('openings', 200));
   for (const d of names) {
     for (let s = 1; s <= seeds; s++) add(d, 'whole', { seed: s, seconds });
-    if (of(d).search) for (let s = 1; s <= Math.min(3, seeds); s++) add(d, 'bare', { seed: s, seconds, search: '' }); // (is it switched on?)
     for (let s = 1; s <= Math.min(seeds, Number(opt('camera', 0))); s++) add(d, 'camera', { seed: s, seconds });
     for (let s = 1; s <= rateSeeds; s++) for (const r of RATES) if (r !== fps) add(d, 'rate', { seed: s, seconds, fps: r });
     if (at.most) for (let s = 1; s <= openings; s++) add(d, 'opening', { seed: s, openS: at.most.at, seconds: 40 });
     if (openings) for (const [what, list] of [['tie', at.tie], ['worse', at.worse]]) for (const m of list) for (let s = 1; s <= 10; s++) { const k = what === 'tie' ? (s % 2 ? m.first.k : m.second.k) : m.second.k; add(d, what, { seed: s, openS: m.at, seconds: 40, mine: [soulOf.get(truth.ids[k])], owns: truth.ids[k] }); }
+    // (is it switched on? The same without its query: three whole ones, and a few openings with one's own Souls)
+    if (of(d).search) for (const [what, n] of [['whole', 3], ['tie', 4], ['worse', 4]]) for (const j of jobs.filter((x) => x.d === d && x.what === what).slice(0, n)) jobs.push({ ...j, what: 'bare', as: what, options: { ...j.options, search: '' } });
   }
   const old = opt('again') ? JSON.parse(readFileSync(opt('again'), 'utf8')) : null, before = new Map((old?.lists ?? []).map((l) => [sameKey(l, old.ran?.[l.director]), l])); before.delete(null);
   for (const j of jobs) { const l = before.get(sameKey({ what: j.what, ...j.options }, ran[j.d])); if (l) { j.shots = l.shots; j.views = l.views; } }
   const todo = jobs.filter((j) => !j.shots); if (old) console.error(`${jobs.length - todo.length} viewings taken from before, ${todo.length} held now${old.ran ? '' : ': the lists of before do not say what code they ran with'}`);
   if (todo.length) { const done = await runAll(todo, n, (s) => console.error(s)); todo.forEach((j, i) => { j.shots = done[i].shots; j.views = done[i].views; }); }
+  const changed = changedSince(ran, directors); if (changed.length) throw new Error(`the code or the recording of ${changed.join(' and ')} was changed while the contest ran: its lists are not kept`);
   const keep = (ref) => { mkdirSync(out_, { recursive: true }); writeFileSync(join(out_, 'shots.json'), JSON.stringify({ name, ran, reference: ref, lists: jobs.map((j) => ({ director: j.d, what: j.what, ...j.options, shots: j.shots, ...(j.what === 'camera' ? { views: j.views } : {}) })) })); };
-  keep(null); const listsOf = (what) => names.map((d) => [d, jobs.filter((j) => j.d === d && j.what === what).map((j) => j.shots)]), like = notSwitchedOn(listsOf('whole'), new Map(listsOf('bare')));
+  keep(null); const like = notSwitchedOn(jobs);
   if (like.length && !has('like-today')) throw new Error(`${like.join(' and ')} films exactly as today's, or as its checkout without the query: is the name in the query right, and the code? (--like-today lets it through)`);
   const span = { from: 0, to: seconds }, ceiling = mostInterest(truth, span).interest, search = { ...span, ceiling, tries: 30_000, rounds: 6 };
   const many = (lists) => { const all = lists.map((l) => score(l, truth, { ceiling })), o = {}; for (const a of all) for (const [k, v] of Object.entries(a)) (o[k] ??= []).push(v); return o; };

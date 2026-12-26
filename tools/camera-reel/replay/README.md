@@ -59,9 +59,11 @@ One process may show one recording many times, but only that one: the page's mod
 Beside every result stand each director's commit, query and code: the sum of the files the box loads from its checkout.
 
 - A name nobody knows, one that is there twice, or a second `today` is an error.
-- So is a director that films exactly as today's, or as its own checkout does without the query (three seeds of that are held too): a misspelt query runs
-  today's, and every difference would be 0. `--like-today` lets it through, and the table says so.
+- So is a director that films exactly as today's, or as its own checkout does without the query (a few viewings of that are held too), the openings with one's own
+  Souls included: a misspelt query runs today's, and every difference would be 0. `--like-today` lets it through, and the table says so.
+- Not found out: a second switch that is misspelt beside a right one. `director=stories&empty=of` runs plain stories.
 - `--again` takes a stored list only for the same code, query and recording. Lists from before this was written down are held again.
+  The code is summed again when the last viewing is over: if a file was changed meanwhile, that is an error and no list is kept.
 - `--verdict` says so if a director's code or query is not the same in all its contests.
 
 ## What it cannot judge

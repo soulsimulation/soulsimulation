@@ -45,9 +45,13 @@ export function directorsOf(names, codes, { here, rec, known }) {
 /** A viewing is the same if everything it was given is, the code and the recording too. A list that doesn't say what it ran with is never the same. */
 export const sameKey = (o, ran) => ran ? JSON.stringify([ran.code, o.search ?? ran.query, ran.rec, o.what, o.seed, o.fps, o.openS ?? 0, o.seconds, o.mine ?? []]) : null;
 
-/** The directors that film as if they were not switched on, seed for seed: like `today` here, or like their own checkout without the query (`bare`: a few
- *  seeds of that, by name). `lists`: `[name, lists by seed]`. */
-export function notSwitchedOn(lists, bare = new Map()) {
-  const all = (l, as) => l.length > 0 && as.length > 0 && as.slice(0, l.length).every((x, i) => JSON.stringify(x) === JSON.stringify(l[i])), today = lists.find(([d]) => d === 'today')?.[1] ?? [];
-  return lists.filter(([d, l]) => d !== 'today' && (all(l, today) || all(l, bare.get(d) ?? []))).map(([d]) => d);
+/** The directors whose code or recording is not what it was when they began (`ran`): somebody has changed a file meanwhile, so nobody knows what their lists come from. */
+export const changedSince = (ran, directors) => Object.keys(ran).filter((d) => { const x = directors.get(d); return codeOf(x.code).sum !== ran[d].code || sha(readFileSync(x.rec)) !== ran[d].rec; });
+
+/** The directors that film as if they were not switched on: like `today` here, or like their own checkout without the query, in every viewing both have, the
+ *  openings with one's own Souls too. `jobs`: a contest's viewings, `{ d, what, options, shots }`; `bare`: one without the query, `as` the kind it stands beside. */
+export function notSwitchedOn(jobs) {
+  const of = (l) => new Map(l.map((j) => [JSON.stringify([j.as ?? j.what, j.options.seed, j.options.fps, j.options.openS ?? 0, j.options.mine ?? []]), JSON.stringify(j.shots)])), held = jobs.filter((j) => j.what !== 'camera'), today = of(held.filter((j) => j.d === 'today' && j.what !== 'bare'));
+  const like = (own, other) => { const both = [...own.keys()].filter((k) => other.has(k)); return both.length > 0 && both.every((k) => own.get(k) === other.get(k)); };
+  return [...new Set(jobs.map((j) => j.d))].filter((d) => { if (d === 'today') return false; const own = of(held.filter((j) => j.d === d && j.what !== 'bare')); return like(own, today) || like(own, of(held.filter((j) => j.d === d && j.what === 'bare'))); });
 }

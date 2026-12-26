@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
 import { against, different, duel, listNumbers, ranIn, verdict } from './contest.mjs';
-import { codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
+import { changedSince, codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
 import { Lens } from './box.mjs';
 
@@ -307,9 +307,10 @@ test('the switch: a name nobody knows, one that is there twice, or a second toda
   assert.throws(() => dirs(['today'], ['random, Souls=/x']), /can't be called/); assert.throws(() => dirs(['today'], ['rota']), /--code rota/);
 });
 test('the switch: a misspelt query films as today, or as its checkout without the query, and is found out', () => {
-  const today = [[1], [2], [3]], it = (lists, bare) => notSwitchedOn([['today', today], ['rota', lists]], new Map([['rota', bare]]));
-  assert.deepEqual(it([[1], [2], [3]], [[1], [2]]), ['rota'], 'as today'); assert.deepEqual(it([[7], [8], [9]], [[7], [8]]), ['rota'], 'as its own checkout does without');
-  assert.deepEqual(it([[7], [2], [3]], [[1], [2]]), [], 'one seed is another'); assert.deepEqual(it([[7], [8], [9]], []), [], 'no query to leave out');
+  const v = (d, what, seed, shots, mine, as) => ({ d, what, options: { seed, fps: 20, openS: mine ? 40 : 0, ...(mine ? { mine } : {}) }, shots, ...(as ? { as } : {}) });
+  const it = (whole, own, bare = []) => notSwitchedOn([v('today', 'whole', 1, [1]), v('today', 'whole', 2, [2]), v('today', 'tie', 1, [3], ['me']), v('rota', 'whole', 1, whole[0]), v('rota', 'whole', 2, whole[1]), v('rota', 'tie', 1, own, ['me']), v('rota', 'camera', 1, [99]), ...bare]);
+  assert.deepEqual(it([[1], [2]], [3]), ['rota'], 'as today'); assert.deepEqual(it([[1], [8]], [3]), [], 'one seed is another'); assert.deepEqual(it([[1], [2]], [9]), [], "another only for one's own Souls");
+  const bare = [v('rota', 'bare', 1, [7], null, 'whole'), v('rota', 'bare', 1, [9], ['me'], 'tie')]; assert.deepEqual(it([[7], [8]], [9], bare), ['rota'], 'as its own checkout does without'); assert.deepEqual(it([[7], [8]], [6], bare), [], "but for one's own Souls");
 });
 test('the switch: lists are taken again only for the same code, query and recording', () => {
   const o = { what: 'whole', seed: 1, fps: 20, seconds: 60 }, ran = { commit: 'c1', code: 'k', query: 'director=rota', rec: 'r' }, k = sameKey(o, ran);
@@ -320,6 +321,8 @@ test('the switch: the code is the files the box loads, and the commit is known',
   const make = (a, more = {}) => { const d = mkdtempSync(join(tmpdir(), 'code-')); for (const [f, text] of Object.entries({ 'tools/camera-reel/replay/box.mjs': "const { x } = await import('../../../apps/web/src/a.ts');", 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/src/a.ts': "import { b } from './b.ts';", 'apps/web/src/b.ts': a, ...more })) { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), text); } return d; };
   const one = make('1'); assert.equal(codeOf(one).files, 4); assert.equal(codeOf(make('1', { 'apps/web/src/other.ts': 'x' })).sum, codeOf(one).sum, 'wherever it lies, whatever else is there'); assert.notEqual(codeOf(make('2')).sum, codeOf(one).sum, 'a file two imports away');
   const run = { code: one, rec: join(one, 'apps/web/src/a.ts'), search: 'q' }; assert.equal(commitOf(one), null); assert.throws(() => ranWith(run), /which commit/); writeFileSync(join(one, 'COMMIT'), 'abc123\n'); assert.deepEqual([ranWith(run).commit, ranWith(run).query], ['abc123', 'q']);
+  const rec = join(one, 'r.rec'); writeFileSync(rec, 'r'); const x = { ...run, rec }, ran = { rota: ranWith(x) }, now = () => changedSince(ran, new Map([['rota', x]]));
+  assert.deepEqual(now(), []); writeFileSync(join(one, 'apps/web/src/b.ts'), '3'); assert.deepEqual(now(), ['rota'], 'a file changed while it ran'); writeFileSync(join(one, 'apps/web/src/b.ts'), '1'); assert.deepEqual(now(), []); writeFileSync(rec, 's'); assert.deepEqual(now(), ['rota'], 'or the recording');
 });
 test('the switch: several contests are of one director only with the same code and query', () => {
   const c = (code, query = 'q', like = []) => ({ ran: { rota: { commit: 'c', code, query } }, like }), one = (...l) => ranIn(l, 'rota').one;
