@@ -670,10 +670,7 @@ async fn a_picture_is_never_called_unused_and_goes_only_when_the_creator_says_so
     let at = format!("/v2/uploads/{picture}");
     let (status, said) = http(&base, "DELETE", &at, &token, b"").await;
     assert_eq!(status, 409, "{said}");
-    assert!(
-        said.contains("\"refused\":\"upload.maybe-used\""),
-        "{said}"
-    );
+    assert!(said.contains("\"refused\":\"upload.maybe-used\""), "{said}");
     assert!(dir.join(&picture).is_file(), "kept");
     let (status, said) = http(&base, "DELETE", &at, &token, b"{\"anyway\":true}").await;
     assert_eq!(status, 200, "{said}");
