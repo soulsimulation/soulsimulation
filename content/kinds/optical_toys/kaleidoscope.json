@@ -446,6 +446,36 @@
           ],
           "tint": "red",
           "when": "@pattern=5"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            965,
+            -80
+          ],
+          "size": [
+            120,
+            90,
+            30
+          ],
+          "round": 0,
+          "tint": "wood"
+        },
+        {
+          "kind": "box",
+          "at": [
+            0,
+            965,
+            80
+          ],
+          "size": [
+            120,
+            90,
+            30
+          ],
+          "round": 0,
+          "tint": "wood"
         }
       ],
       "palette": {

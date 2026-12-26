@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { coreLibrary, type StoredDef } from '../../../../packages/world-compiler/src/index.ts';
+import { knownKinds, type Row } from './known-kinds.ts';
 import { entriesIn, slotNumbers, withMap, withThings } from './with.ts';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
@@ -110,4 +111,13 @@ test("each Eden seat kind's seat n, as the engine numbers its entry's slots, is 
   for (const w of ['core-picnic-table@1 seat_1: surface top', 'core-parasol-table@1 seat_1: surface top', 'core-canoe@1 back: seat front', 'core-narrowboat@1 stern: bed berth']) {
     assert.ok(before.includes(w), `${w} in ${JSON.stringify(before)}`);
   }
+});
+
+// known-kinds.ts (#11113); tools/template-clear holds its list to the templates.
+test('a row of the known kinds stays as it is, but for more slots or a look the page has since', () => {
+  const kept: Row[] = [['eden:a', '1', 1, 'file', '1=ab'], ['eden:gone', '9', 0, 'page', '1']], look = (ref: string) => ({ ref, body: JSON.stringify({ hash: `h${ref[2]}` }) });
+  const facts = { kinds: [{ ref: 'core-a@2', hash: '2', name: 'core:a', slots: 2 }, { ref: 'b@1', hash: '3', name: 'eden:eden_b', slots: 0 }, { ref: 'b@2', hash: '4', name: 'eden:eden_b', slots: 0 }, { ref: 'c@1', hash: '5', name: 'core:c', slots: 0 }], things: [{ ref: 'b@1', slots: [{ n: 3 }] }], ground: { defs: [look('b@1'), look('b@2')] } };
+  assert.deepEqual(knownKinds([facts], new Set(['eden:c']), (k) => k === 'eden:a', kept), [['eden:a', '1', 2, 'page', '1=ab,2'], ['eden:b', '4', 3, 'file', '1=h1,2=h2'], ['eden:gone', '9', 0, 'page', '1']]);
+  assert.throws(() => knownKinds([{ kinds: [{ ref: 'd@1', hash: '6', name: 'core:d', slots: 0 }], things: [] }], new Set(), () => false), /eden:d: neither/);
+  assert.throws(() => knownKinds([{ kinds: [{ ref: 'other@1', hash: '6', name: 'core:d', slots: 0 }], things: [] }], new Set(), () => true), /is not its name/);
 });
