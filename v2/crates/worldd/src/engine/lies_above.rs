@@ -227,7 +227,7 @@ impl Engine {
         // Those two had it on its way and it stood still: others of the build may bring it out.
         if self.fetches.left.contains_key(&(part, in_order(who))) {
             self.hand_up_plans.takes_more();
-            let [a, b] = who.map(show);
+            let [a, b] = who.map(|m| seen_as(tree, &self.closed, m));
             let why = format!(
                 "{} lies on a floor of this build; {a} and {b} came to a stop with it on its way out and are not asked \
                  for it again for {} minutes; next: another member joins, or another such part is brought",
