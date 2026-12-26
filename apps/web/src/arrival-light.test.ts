@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DISC_RADIUS, FILL_MS, FULL_MS, HOLD, KEPT_MS, WAIT, fillMs, LEAD, MIN_S, PEAK, SOLID, START, growth, lightRadius, lightScale, startClock, startLight, tickClock } from './arrival-light.ts';
+import { DISC_RADIUS, FILL_MS, FULL_MS, HOLD, WAIT, fillMs, LEAD, MIN_S, PEAK, SOLID, START, growth, lightRadius, lightScale, startClock, startLight, tickClock } from './arrival-light.ts';
 
 /** The light's phase each frame, at 30 fps, for a progress that is a function of seconds. */
 const run = (progress: (t: number) => number, seconds: number) => { let c = startClock(); const out: number[] = []; for (let i = 1; i <= seconds * 30; i++) out.push((c = tickClock(c, progress(i / 30), 1 / 30)).phase); return out; };
@@ -99,9 +99,45 @@ test('the end of the light does not need frames: it starts from the props, on a 
   assert.doesNotMatch(step, /fill\(\)|settle\(\)|dataset/, 'the frame loop only draws');
 });
 
-test('the context of the light is given back well after the cover, not just then', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] }); let lost = 0;
-  const gl = new Proxy({}, { get: (_, name) => name === 'getExtension' ? () => ({ loseContext: () => { lost++; } }) : /^[A-Z_]+$/.test(String(name)) ? 1 : () => ({}) });
-  const canvas = { getContext: () => gl, addEventListener() {}, removeEventListener() {} } as unknown as HTMLCanvasElement, light = startLight(canvas, () => {}); assert.ok(light);
-  light.stop(); t.mock.timers.tick(KEPT_MS - 1); assert.equal(lost, 0); t.mock.timers.tick(1); assert.equal(lost, 1);
+/** A page whose canvases count the contexts made and given back, and that can be hidden. */
+const page = (t: { after(f: () => void): void }) => {
+  const p = { visible: 'visible', made: 0, lost: 0, cleared: 0, alive: (): number => p.made - p.lost, show(state: string): void { p.visible = state; doc.dispatchEvent(new Event('visibilitychange')); } };
+  const canvas = () => {
+    const c = new EventTarget() as EventTarget & Record<string, unknown>; let gone = false; p.made++;
+    const lose = () => { if (!gone) { gone = true; p.lost++; c.dispatchEvent(new Event('webglcontextlost')); } };
+    const gl = new Proxy({}, { get: (_, name) => name === 'getExtension' ? () => ({ loseContext: lose }) : name === 'isContextLost' ? () => gone : name === 'clear' ? () => { p.cleared++; } : /^[A-Z_]+$/.test(String(name)) ? 1 : () => ({}) });
+    return Object.assign(c, { getContext: () => gl, setAttribute() {}, lose });
+  };
+  const doc = Object.assign(new EventTarget(), { createElement: canvas }); Object.defineProperty(doc, 'visibilityState', { get: () => p.visible });
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'document'); Object.defineProperty(globalThis, 'document', { value: doc, configurable: true });
+  t.after(() => { p.show('hidden'); if (before) Object.defineProperty(globalThis, 'document', before); else Reflect.deleteProperty(globalThis, 'document'); });
+  return p;
+};
+const never = () => assert.fail('the light was not lost');
+
+test('the context of the light is given back only while the page is hidden, at no time while someone looks', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); const p = page(t), light = startLight(never); assert.ok(light);
+  light.stop(); t.mock.timers.tick(3_600_000); p.show('visible'); assert.equal(p.lost, 0, 'a page that is never hidden keeps it');
+  p.show('hidden'); assert.equal(p.lost, 1); p.show('visible'); p.show('hidden'); assert.equal(p.lost, 1, 'once');
+});
+
+test('a page hidden during its arrival keeps the light it still needs, and gives it back if the light ends unseen', (t) => {
+  const p = page(t), light = startLight(never); assert.ok(light);
+  p.show('hidden'); assert.equal(p.lost, 0); p.show('visible'); p.show('hidden'); assert.equal(p.lost, 0);
+  light.stop(); assert.equal(p.lost, 1);
+});
+
+test('a second arrival on the same page draws with the same context: there is never more than one', (t) => {
+  const p = page(t), first = startLight(never); assert.ok(first); assert.equal(p.cleared, 0);
+  assert.equal(startLight(never), null, 'while one light draws, another arrival has the plain disc');
+  first.stop(); const second = startLight(never); assert.ok(second); assert.equal(second.canvas, first.canvas); assert.equal(p.made, 1); assert.equal(p.cleared, 1, 'without the last picture of the first');
+  p.show('hidden'); assert.equal(p.lost, 0, 'the second still draws'); p.show('visible'); second.stop(); p.show('hidden'); assert.equal(p.alive(), 0);
+  p.show('visible'); const third = startLight(never); assert.ok(third); assert.notEqual(third.canvas, first.canvas); assert.equal(p.alive(), 1, 'after a give-back a new one'); third.stop();
+});
+
+test('a light the browser takes away leaves the disc, and the next arrival makes its own', (t) => {
+  const p = page(t); let lost = 0; const light = startLight(() => { lost++; }); assert.ok(light);
+  (light.canvas as unknown as { lose(): void }).lose(); assert.equal(lost, 1); assert.equal(p.alive(), 0);
+  const next = startLight(never); assert.ok(next); assert.equal(p.alive(), 1); next.stop();
+  (next.canvas as unknown as { lose(): void }).lose(); const later = startLight(never); assert.ok(later); assert.equal(p.alive(), 1, 'one lost between two arrivals is not drawn on'); later.stop();
 });

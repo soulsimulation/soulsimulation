@@ -34,7 +34,7 @@ export function wireHands(parts: CarriedParts, world: WorldState, kinds: Creator
   setHandStep((layer, tick, again) => handsNow(parts, world, kinds, layer, bodiesTick(chunks(), tick), again));
   return (layer: LayerLike | undefined, at: number, now: number, said: readonly unknown[], plans: boolean): readonly unknown[] => {
     const moving = parts.frames(at);
-    world.frames(moving);
+    kinds.borne = world.frames(moving);
     const diff = world.next(layer, now);
     // what the Souls said aloud (take-speech.ts; the speech layer and dialogue dock read it as public) and the world
     // diffs, in one log: a diff is never dropped when the speech changes
