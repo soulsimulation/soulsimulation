@@ -76,7 +76,9 @@
         {"kind":"extrude","at":[0,355,100],"polygon":[[-720,-195],[720,-195],[720,195],[-720,195]],"h":290,"tint":"seat"},
         {"kind":"extrude","at":[0,355,-1200],"polygon":[[-770,-195],[770,-195],[770,195],[-770,195]],"h":290,"tint":"seat"},
         {"kind":"extrude","at":[0,530,-2550],"polygon":[[-145,-120],[145,-120],[145,120],[-145,120]],"h":440,"tint":"motor"},
-        {"kind":"box","at":[0,150,-2600],"size":[100,600,100],"round":0,"tint":"motor"}
+        {"kind":"box","at":[0,150,-2600],"size":[100,600,100],"round":0,"tint":"motor"},
+        {"kind":"box","at":[-810,585,878],"size":[170,50,50],"round":0,"tint":"hull"},
+        {"kind":"box","at":[810,585,878],"size":[170,50,50],"round":0,"tint":"hull"}
       ],
       "palette": {"hull":"#f4f2ec","stripe":"#2f4a6b","deck":"#c79a63","glass":"#3b4b55","seat":"#e8e4dc","motor":"#3a3c3e"},
       "tags": ["vehicle","water","boat"]

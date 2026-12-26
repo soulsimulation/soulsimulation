@@ -6,6 +6,7 @@
 import { GLINT_HUE } from '../glint-hue.ts';
 import * as THREE from 'three';
 import { shownTo } from '../atmosphere/sky-depth.ts';
+import { detailFromTheStart } from '../WorldWaterDetail.ts';
 
 const shared = { uTime: { value: 0 }, uViewEnd: { value: 1e9 } };
 let last = -1;
@@ -38,7 +39,8 @@ export function waterMaterial(opts: { flow?: number; color?: string; opacity?: n
   const key = `${flow}|${color}|${opacity}|${bed ? `${bed.x} ${bed.z} ${bed.r}` : ''}`;
   const hit = cache.get(key); if (hit) return hit;
   // flowing water: a softer glint (no white glare bands at grazing angles)
-  const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false });
+  const m = new THREE.MeshStandardMaterial({ color, transparent: true, opacity, roughness: flow > 0 ? 0.34 : 0.18, metalness: flow > 0 ? 0.06 : 0.12, side: THREE.DoubleSide, depthWrite: false,
+    forceSinglePass: true });   // seen from above and from below, never one side through the other: one pass, one program
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = shared.uTime;
     shader.uniforms.uGlintHue = GLINT_HUE;
@@ -92,10 +94,10 @@ export function setWaterUv(g: THREE.BufferGeometry, uv?: number[]) {
   if (!uv) { const p = g.attributes.position as THREE.BufferAttribute; uv = []; for (let i = 0; i < p.count; i++) uv.push(p.getX(i), p.getZ(i)); }
   g.setAttribute('waterUv', new THREE.Float32BufferAttribute(uv, 2));
 }
-/** A water mesh that keeps the shared clock moving while it is drawn. */
-export function waterMesh(g: THREE.BufferGeometry, m: THREE.Material, name: string): THREE.Mesh {
+/** A water mesh that keeps the shared clock moving while it is drawn. `of`: the name of what it will be part of. */
+export function waterMesh(g: THREE.BufferGeometry, m: THREE.Material, name: string, of = ''): THREE.Mesh {
   if (!g.attributes.waterUv) setWaterUv(g);
-  const mesh = new THREE.Mesh(g, m); mesh.name = name; mesh.userData.cameraTransparent = true; mesh.renderOrder = 2;
+  const mesh = new THREE.Mesh(g, m); mesh.name = name; mesh.userData.cameraTransparent = true; mesh.renderOrder = 2; detailFromTheStart(mesh, of);
   mesh.onBeforeRender = (_r, _s, camera) => { tickWater(); shared.uViewEnd.value = shownTo((camera as THREE.PerspectiveCamera).far); };
   return mesh;
 }
