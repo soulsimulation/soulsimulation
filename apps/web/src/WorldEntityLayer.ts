@@ -128,9 +128,11 @@ let farGround: typeof import('./FarGround.ts') | null = null;
 const EVERY = { has: () => true };
 /** So long a real square waits for its neighbour where something lies on both; after that it is shown alone. */
 const TOGETHER_MS = 2000;
-/** Real ground so near the camera waits for nothing: it is shown as soon as it is made. What lies on it is laid on it in that frame as far
- *  as `AT_ONCE_MS` go, small things first; the wide fields follow, `FOLLOW_MS` a frame: built whole in that frame they held a slowed phone for 1 to 3 s. */
-const NEAR_M = 100, AT_ONCE_MS = 30, FOLLOW_MS = 12, SMALL_M2 = 2500;
+/** Real ground so near the camera waits for nothing but a wide field on it (`SMALL_M2`): it is shown as soon as it is made, and what lies on it is laid
+ *  on it in that frame as far as `AT_ONCE_MS` go, small things first; the rest follows, a share of each frame (`followMs`). A field shown on other
+ *  ground than it lies on hung 0.8 m over a shore for up to 5 s on a slowed phone, so a square under one that the simple ground
+ *  misses by more than `HOLD_M` is held until the field is laid too, `HOLD_MS` at most: after that the ground comes and the field follows. */
+const NEAR_M = 100, AT_ONCE_MS = 30, FOLLOW_MS = 12, FOLLOW_MOST_MS = 30, FOLLOW_SHARE = 0.3, SMALL_M2 = 2500, HOLD_MS = 8000, HOLD_M = 0.1;
 const squareOf = (tile: string) => tile.split(',').map((v) => Math.floor(Number(v) / SECTOR_TILES)).join(',');
 /** How long the first picture waits for the full ground near its camera; what is late is drawn simply until it comes. */
 const LAND_FIRST_MS = 1500;
@@ -282,7 +284,7 @@ export class WorldEntityLayer {
   /** How far the camera must see (m): in a large world from one corner over the land drawn past the other; 0 where the usual
    *  view is enough (`seeTo`). */
   viewEnd = 0;
-  private groundWork: { key: string; steps: Generator<void, THREE.Mesh>; mesh: THREE.Mesh | null; ready: boolean; made?: number; lay?: Generator<void>; laid?: boolean } | null = null;
+  private groundWork: { key: string; steps: Generator<void, THREE.Mesh>; mesh: THREE.Mesh | null; ready: boolean; made?: number; lay?: Generator<void>; laid?: boolean; wide?: boolean; heldFrom?: number } | null = null;
   /** Points of the screen that a metre fills at a metre's distance, from the last picture. */
   private perM = 1300;
   /** Whether this world's ground is drawn by distance: a large one, or any under `?stream=<m>`; `?stream=0` never. */
@@ -300,11 +302,13 @@ export class WorldEntityLayer {
     const made = this.groundMade, wanted = far.wanted(this.streamEye, this.perM, made.size ? { has: (k) => this.sectors.has(k) || made.has(k) } : this.sectors), want = new Set(wanted);
     for (const key of [...this.sectors.keys()]) if (!want.has(key)) { this.dropSector(key); this.streamStats.sectorsDropped++; }
     for (const key of [...made.keys()]) if (!want.has(key)) this.dropMade(key);
-    if (made.size && (performance.now() - this.madeSince > TOGETHER_MS || [...made.keys()].some((k) => this.underEye(k)))) { this.showMade(); return; }   // however long the next one takes
-    const here = wanted.find((k) => !this.sectors.has(k) && (!this.land || this.land.held(k)) && this.underEye(k)); let w = this.groundWork;
+    const more = this.followMs(until);
+    // however long the next one takes; near the camera only for one that is near too: what is further off hangs where nobody is close to it
+    if (made.size) { const t0 = performance.now(), near = [...made.keys()].some((k) => this.underEye(k)), due = near ? this.alsoUnder(wanted) : undefined; if (near ? !due || !this.underEye(due) || t0 - this.heldSince > HOLD_MS : t0 - this.madeSince > TOGETHER_MS) { this.showMade(); return; } }
+    const here = wanted.find((k) => !this.sectors.has(k) && !made.has(k) && (!this.land || this.land.held(k)) && this.underEye(k)); let w = this.groundWork;
     if (w && (!want.has(w.key) || here && !this.underEye(w.key))) { this.dropWork(); w = null; }
     // the fields follow once every square near the camera is made: that one comes first, with all its time; then what is far
-    if (this.following && !(here && !w?.mesh)) { const t = performance.now(); this.follow(t + FOLLOW_MS); if (!here) return; until += performance.now() - t; }
+    if (this.following && !(here && !w?.mesh)) { const t = performance.now(); this.follow(t + more); if (!here) return; until += performance.now() - t; }
     if (!w) {
       const next = here ?? (made.size ? this.alsoUnder(wanted) : undefined); if (made.size && !next) { this.showMade(); return; }
       const key = next ?? wanted.find((k) => !this.sectors.has(k) && (!this.land || this.land.held(k))); if (!key) { if (this.ahead.size) this.dropAhead(); far.sharpen(this.streamEye, this.farColours()); return; } // all there: a square's finer colours
@@ -313,7 +317,7 @@ export class WorldEntityLayer {
     }
     while (!w.mesh && performance.now() < until) { const r = w.steps.next(); if (r.done) w.mesh = r.value; }
     // what lies on the square is laid on its real ground beside what is seen, a few ms a frame; both change in one frame
-    const near = this.underEye(w.key), lies = !!w.mesh && !!this.land?.rough(w.key);
+    const lies = !!w.mesh && !!this.land?.rough(w.key), eye = this.underEye(w.key), held = eye && lies && this.holds(w), near = eye && !held; if (held) until = Math.max(until, performance.now() + more);
     if (lies && !w.laid && !(near && w.ready)) { w.lay ??= this.layAhead(w.key); while (!w.laid && performance.now() < until) w.laid = !!w.lay.next().done; if (!w.laid && !near) return; }
     // a worker finishes its colours: it takes the simple form's place once it looks as it will stay
     if (w.mesh && !w.ready && performance.now() - (w.made ??= performance.now()) > COLOURS_LATE_MS) (w.mesh.userData.finish as () => void)();   // no answer: the colours it has; the finer ones may still come
@@ -326,7 +330,17 @@ export class WorldEntityLayer {
   }
   /** Real squares that wait for the one beside them (`alsoUnder`). */
   private readonly groundMade = new Map<string, THREE.Mesh>(); private madeSince = 0;
+  /** Since when ground near the camera has been held for a field, 0: none is; and when the last step was. */
+  private heldSince = 0; private steppedAt = 0;
+  /** Whether this near square waits for a wide field that is drawn on it and lies on other ground. */
+  private holds(w: NonNullable<typeof this.groundWork>): boolean {
+    if (!(w.wide ??= this.far!.missOf(w.key) > HOLD_M && [...this.offOn(w.key)].some(([, , , size]) => size > SMALL_M2))) return false;
+    const now = performance.now(); this.heldSince = w.heldFrom ??= this.groundMade.size && this.heldSince || now; return now - w.heldFrom <= HOLD_MS;
+  }
+  /** So much of this frame goes into what is laid near the camera: a slow device gets as big a part of its longer frames, or it would wait four times as long (`until` moves on by a frame each frame). */
+  private followMs(until: number): number { const dt = until - this.steppedAt; this.steppedAt = until; return Math.min(FOLLOW_MOST_MS, Math.max(FOLLOW_MS, dt * FOLLOW_SHARE)); }
   private showMade() {
+    this.heldSince = 0;
     const now = new Set(this.groundMade.keys()); for (const [key, mesh] of this.groundMade) { this.placeSector(key, mesh); this.streamStats.sectors++; } this.groundMade.clear();
     // what lies only on a square still under way waits for that one
     const later = [...this.ahead].filter(([, p]) => !this.squaresUnder(p.e, p.builder)?.some((k) => now.has(k))); for (const [id] of later) this.ahead.delete(id);
@@ -339,10 +353,16 @@ export class WorldEntityLayer {
   private follow(until: number) { const f = this.following; while (f && this.following === f && performance.now() < until) if (f.next().done) this.following = null; }
   /** A new square's small things first (`SMALL_M2`, whatever builds them); then what was under way goes on, a half-built field too; then its wide fields. */
   private *layNext(square: string, before: Generator<void> | null): Generator<void> { yield* this.layBehind(square, true); if (before) yield* before; yield* this.layBehind(square); }
+  /** What is drawn on this square and lies on other ground than its real one, with its size on the ground (m²; no shape: without end). */
+  private *offOn(square: string): Generator<[Entity, StoredDef, MeshBuilder, number]> {
+    const m = this.model!, tiles = new Set(this.sectorTiles(square).map(([x, z]) => `${x},${z}`));
+    for (const e of m.entities.values()) {
+      if (e.in.parent !== 'world' || !this.drawn.get(e.id)?.world || !this.reaches(e, tiles)) continue; const def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def); if (!def || !builder) continue;
+      const b = shapeBounds(e); if (!this.rightHere(this.drawn.get(e.id)!.obj.userData.laidOn, e, builder, square)) yield [e, def, builder, b ? (b[2] - b[0]) * (b[3] - b[1]) : Infinity];
+    }
+  }
   private *layBehind(square: string, small = false): Generator<void> {
-    const m = this.model!, tiles = new Set(this.sectorTiles(square).map(([x, z]) => `${x},${z}`)), off: [Entity, StoredDef, MeshBuilder, number][] = [];
-    const right = (e: Entity, builder: MeshBuilder) => this.rightHere(this.drawn.get(e.id)?.obj.userData.laidOn, e, builder);
-    for (const e of m.entities.values()) { if (e.in.parent !== 'world' || !this.drawn.get(e.id)?.world || !this.reaches(e, tiles)) continue; const def = m.resolvedDef(e.def), builder = def && this.builderFor(e, def); if (!def || !builder) continue; const b = shapeBounds(e), size = b ? (b[2] - b[0]) * (b[3] - b[1]) : Infinity; if (!(small && size > SMALL_M2) && !right(e, builder)) off.push([e, def, builder, size]); }
+    const m = this.model!, off = [...this.offOn(square)].filter((q) => !(small && q[3] > SMALL_M2)), right = (e: Entity, builder: MeshBuilder) => this.rightHere(this.drawn.get(e.id)?.obj.userData.laidOn, e, builder);
     for (const [e, def, builder] of off.sort((a, b) => a[3] < b[3] ? -1 : +(a[3] > b[3]))) {
       const there = () => m.entities.get(e.id) === e && !!this.drawn.get(e.id)?.world && !right(e, builder);
       while (there()) { // begun again when other tiles came under it meanwhile
