@@ -289,6 +289,11 @@ impl Activities {
             fields.insert(7, at(k.proposal_lasts));
             fields.insert(8, at(latest));
         }
+        // #10932: an asker in another role than the kind's own for asking says so: one asked reads what each side does
+        // before its yes, and may not have the offer's node by then.
+        if k.offerer().is_some_and(|r| r.name != *role) {
+            fields.insert(9, Value::Text(role.clone()));
+        }
         // B10: the asker's role link on the activity's thing, when it is offered at one.
         let bound: Vec<Bound> = match given {
             Some(_) => Vec::new(),

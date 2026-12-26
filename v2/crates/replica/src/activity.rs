@@ -745,8 +745,9 @@ impl Node {
 /// An offer: a proposal of a two-role kind with the asker already in its role, asked of other bodies until it
 /// expires. `souls:offer {1: activity, 2: kind, 3: [body asked, ...], 4: expires µs, 5: the asker's body}`, one
 /// effect however many it asks; 6 names the thing a give hands over, and a group's offer to several says how long
-/// each accept keeps it open (7, µs) and the latest it stays open (8, µs). The bodies asked are resolved when it is
-/// written (T8): one who comes in later was not.
+/// each accept keeps it open (7, µs) and the latest it stays open (8, µs). 9 is the asker's role where that is not the
+/// kind's own for asking ([`ActivityKind::offerer`], #10932). The bodies asked are resolved when it is written (T8):
+/// one who comes in later was not.
 pub const OFFER: &str = "souls:offer";
 /// An answer of no: `souls:offer-declined {1: offer, 2: the asker's body, 3: [the body that declined]}`.
 pub const OFFER_DECLINED: &str = "souls:offer-declined";
