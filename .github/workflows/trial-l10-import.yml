@@ -8,8 +8,8 @@ defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   BRAIN_MODE: fake
-  ENGINE_WITH: 'a15b92e4f8d08cace97cdab7ecde3ca50870ec00'
-  CLIENT_WITH: 'f648f8342b8f4d225d64f81e8dfcbc9839e6d0bc'
+  ENGINE_WITH: 'd7d25203c29e219c917deb271d150bfd98523041'
+  CLIENT_WITH: ''
 jobs:
   import:
     runs-on: ubuntu-24.04
@@ -27,7 +27,7 @@ jobs:
           if [ -n "$ENGINE_WITH" ]; then git merge --no-edit "$ENGINE_WITH"; fi
           git clone --quiet https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul"; cd "$RUNNER_TEMP/soul"
           if [ -n "$CLIENT_WITH" ]; then git config user.name trial; git config user.email trial@users.noreply.github.com; git merge --no-edit "$CLIENT_WITH"; fi
-          echo "client $(git rev-parse HEAD^{tree}) $(git log -1 --format='%H %s')"; cd "$GITHUB_WORKSPACE"; echo "engine $(git rev-parse HEAD^{tree}) $(git log -2 --format='%H %s')"
+          echo "client $(git rev-parse HEAD^{tree}) $(git log -1 --format='%H %s')"; cd "$GITHUB_WORKSPACE"; git diff --stat "$ENGINE_WITH" HEAD; echo "engine $(git rev-parse HEAD^{tree}) $(git log -2 --format='%H %s')"
       - run: pnpm install --frozen-lockfile
       - name: Restore media cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
