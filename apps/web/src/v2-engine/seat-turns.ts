@@ -55,12 +55,17 @@ type RideEntry = { ride?: { ground?: unknown; returns?: unknown; stops?: unknown
 export function turningParts(e: RideEntry | null): { axis: Axis; role: string; hung: boolean; parts: ReadonlySet<string> } | null {
   const shapes = (e?.looks?.shape as { shapes?: unknown } | undefined)?.shapes, table = e?.looks?.table;
   if (!e?.ride || !Array.isArray(shapes) || !Array.isArray(table) || (Array.isArray(e.geometry?.parts) && e.geometry.parts.length)) return null;
+  // as the engine has it (courses/rides.rs seat_runs): seats go round only between two stops of their own, and not there and back
+  if (e.ride.returns === true || new Set(Array.isArray(e.ride.stops) ? e.ride.stops : []).size < 2) return null;
   const at = (Array.isArray(e.ride.seats_mm) ? e.ride.seats_mm : (Array.isArray(e.ride.seats) ? e.ride.seats : []).map((s) => e.slots?.[String(s)]?.at_mm)).filter(Array.isArray) as [number, number, number][];
   const axis = ringTurn(at, at)?.axis;
   if (!axis) return null;
   const turned = new Set<string>(table.filter((r) => r?.do === 'rotate' && r.axis === axis && typeof r.part === 'string').map((r) => r.part));
   const pivots = (role: string) => new Set(shapes.filter((x) => x?.role === role && x.pivot).map((x) => String(x.pivot))).size;
-  const role = [...turned].find((r) => pivots(r) === 1);
+  // the ring's own part turns about the ring's middle: a gate at its edge that opens on a hinge does not
+  const k = AXES.indexOf(axis), hub = [0, 1, 2].map((i) => at.reduce((n, p) => n + p[i], 0) / at.length), flat = (p: readonly number[]) => Math.hypot(...[0, 1, 2].filter((i) => i !== k).map((i) => p[i] - hub[i]));
+  const near = Math.min(...at.map(flat)) / 2;
+  const role = [...turned].find((r) => pivots(r) === 1 && flat(shapes.find((x) => x?.role === r && x.pivot)!.pivot) < near);
   if (!role) return null;
   const hung = axis === 'z' && turned.has(HUNG) && pivots(HUNG) > 1;
   return { axis, role, hung, parts: new Set([role, ...(hung ? [HUNG] : [])]) };
