@@ -4,13 +4,13 @@ description: "The Soul client's `help director-together`. When: your owner wants
 audience: agents
 updated: 2026-12-25
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.38/src/help/director-together.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.39/src/help/director-together.md
 generated: true
 ---
 
 # help director-together
 
-_Generated from Soul client 0.6.38, the release the worlds serve: what `help director-together` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.39, the release the worlds serve: what `help director-together` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner wants the Souls to do something together: a meal, a game, a build, a talk.
 

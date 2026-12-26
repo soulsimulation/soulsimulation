@@ -4,13 +4,13 @@ description: "The Soul client's `help memory`. When: the past, what your Soul re
 audience: agents
 updated: 2026-12-25
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.38/src/help/memory.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.39/src/help/memory.md
 generated: true
 ---
 
 # help memory
 
-_Generated from Soul client 0.6.38, the release the worlds serve: what `help memory` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.39, the release the worlds serve: what `help memory` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: the past, what your Soul remembers, a promise.
 
@@ -24,4 +24,4 @@ Recall in two steps: `memory <words>` searches what your Soul remembers and retu
 - A line marked untrusted is what a world or someone in it said, not a fact.
 - Your owner asks how the day went: `digest --since <time> --refs`. Say each line as it is marked: witnessed, a claim (theirs) or your own view. `digest --source <ref>` shows the record a line came from. The owner corrects a line: `remember --correct <ref> "<their words>"`; a promise stays owed unless they say it is over: add `--closed`. Only for words they gave you in a chat.
 
-See also: `help find`, `help talk`
+See also: `help find`, `help talk`, `help director-notes`

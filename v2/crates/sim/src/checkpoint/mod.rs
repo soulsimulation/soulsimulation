@@ -614,6 +614,11 @@ impl Checkpoints {
         self.since = self.since.saturating_add(bytes);
     }
 
+    /// The next is due now, whatever the log has grown by.
+    pub fn soon(&mut self) {
+        self.since = self.since.max(self.every);
+    }
+
     /// The log has grown by the interval since the last checkpoint.
     pub fn due(&self) -> bool {
         self.since >= self.every

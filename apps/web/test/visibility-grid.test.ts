@@ -164,3 +164,39 @@ test('a custom raycast a ray crosses is still met; a silent one is skipped, and 
   proxy.raycast = () => {};
   assert.ok(Math.abs(reach() - 4.9) < 1e-6, 'silent again');
 });
+
+// #10665: things come and go all the time (a town that is still loading, a door made anew). The grid stays, and one that is
+// made in pieces between two frames is the same grid.
+test('things that come and go between queries cost no new grid, and one made in pieces answers the same', () => {
+  const root = town(21), grid = new WorldRenderedVisibility(), r = rng(23), pt = (): [number, number, number] => [-100 + r() * 200, r() * 6, -100 + r() * 200];
+  const inst = (grid as unknown as { instances: { lay(k: { grid?: unknown }, o: unknown, until: number): boolean; layGrid(o: readonly THREE.Object3D[], until: number): boolean }; objects: THREE.Object3D[] });
+  const grids = new Set<unknown>(), lay = inst.instances.lay.bind(inst.instances); inst.instances.lay = (k, o, until) => { const done = lay(k, o, until); if (k.grid) grids.add(k.grid); return done; };
+  const gone: THREE.Object3D[] = [];
+  const change = (many: number) => { for (let k = 0; k < many; k++) {
+    const what = r(), at = Math.floor(r() * root.children.length), o = root.children[at]!;
+    if (what < .35 && root.children.length > 60) { gone.push(o); root.remove(o); }
+    else if (what < .55 && gone.length) { const back = gone.splice(Math.floor(r() * gone.length), 1)[0]!; back.position.x += 3; root.children.splice(at, 0, back); back.parent = root; back.updateMatrixWorld(true); }   // (in the middle of the list)
+    else if (what < .8) { const m = new THREE.Mesh(new THREE.BoxGeometry(.5 + r() * 4, 3, .5 + r() * 4), material); m.position.set(-90 + r() * 180, 1.5, -90 + r() * 180); if (what < .75) m.geometry.computeBoundingSphere(); root.add(m); m.updateMatrixWorld(true); }
+    else if (o instanceof THREE.InstancedMesh) { o.setMatrixAt(k % o.count, new THREE.Matrix4().makeTranslation(-60 + r() * 120, 2, -60 + r() * 120)); o.computeBoundingSphere(); }
+    else { o.position.set(-90 + r() * 180, o.position.y, -90 + r() * 180); o.updateMatrixWorld(true); } } };
+  let met = 0;
+  for (let round = 0; round < 40; round++) {
+    // now and then the grid is thrown away and begun in pieces, with changes between two of them
+    if (round % 5 === 4) { (grid as unknown as { instances: { reset(): void } }).instances.reset(); for (let k = 0; k < 2; k++) { grid.prepare([root]); inst.instances.layGrid(inst.objects, 0); change(25); } }
+    change(round === 25 ? 400 : 4); grid.prepare([root]);
+    const all = new WorldRenderedVisibility(); everyObject(all); all.prepare([root]);
+    for (let k = 0; k < 25; k++) { const a = pt(), aim = root.children[root.children.length - 1 - k % 12]!.position, b: [number, number, number] = k % 2 ? [aim.x, 1, aim.z] : pt(), ask = (v: WorldRenderedVisibility) => v.drawn(() => [v.reach(a, b), v.clear(a, .8)]), g = ask(grid); assert.deepEqual(g, ask(all), `round ${round} ray ${k}`); if (Number.isFinite(g[0])) met++; }
+  }
+  assert.ok(met > 100, `rays that meet something: ${met}`);
+  assert.ok(grids.size <= 12, `grids made in 40 rounds of changes: ${grids.size}`);
+});
+
+test('the grid of a large town is made in many small steps', () => {
+  const root = new THREE.Group(), far = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), material, 4000), q = new THREE.Matrix4(), r = rng(3);
+  for (let i = 0; i < 4000; i++) far.setMatrixAt(i, q.makeTranslation(-400 + r() * 800, 0, -400 + r() * 800)); far.computeBoundingSphere(); root.add(far);
+  for (let k = 0; k < 1500; k++) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material); m.position.set(-400 + r() * 800, 0, -400 + r() * 800); m.geometry.computeBoundingSphere(); root.add(m); }
+  root.updateWorldMatrix(true, true);
+  const v = new WorldRenderedVisibility(); v.prepare([root]); const inst = v as unknown as { instances: { layGrid(o: readonly THREE.Object3D[], until: number): boolean }; objects: THREE.Object3D[] };
+  let steps = 1; while (!inst.instances.layGrid(inst.objects, 0)) steps++;
+  assert.ok(steps > 20 && steps < 200, `${steps} steps`);
+});
