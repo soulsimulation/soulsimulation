@@ -30,6 +30,8 @@ const JUDGED = 1, WORSE = 3, LENS = [30, 62] as const;
 const TURNS = .4, SPRING = 3, LEAD = 1 / 3, ROOM = .7;
 /** A search for a place takes so long of one picture at most (ms, and the step it is at): the picture on screen stands meanwhile. */
 const PER_PICTURE = 6;
+/** What a back is worth (a face 2, a cheek 1.3) in a search begun because the picture shows nothing but backs: one face, the rest hidden, is better. */
+const BACK = .3;
 /** Who stands takes less of the picture's height than this: small. */
 const SMALL = .5;
 /** The lines of sight the indoor camera's own search gets of one step: one look at the first of them (`INTERIOR.direct.lead`). */
@@ -256,14 +258,14 @@ export class SceneStay {
   /** What a viewer sees from a place: whose head is whole in the picture and hidden by nothing and nobody, faces before backs, and a
    *  little more where their middle shows too (a desk may cover it);
    *  `rays`: false: as good as it can be, asked of nothing. */
-  private judge(v: CameraPose, ids: readonly string[], aspect: number, rays = true): Judged {
+  private judge(v: CameraPose, ids: readonly string[], aspect: number, rays = true, back = 1): Judged {
     const p = v.position as V3, f = this.frame, to = v.target as V3, flat = Math.max(.01, Math.hypot(to[0] - p[0], to[2] - p[2])), side: V3 = [-(to[2] - p[2]) / flat, 0, (to[0] - p[0]) / flat];
     let seen = 0, worth = 0;
     for (const id of ids) {
       const h = headOf(f[id]), by = (x: number, y: number): V3 => [h[0] + side[0] * x, h[1] + y, h[2] + side[2] * x], d = off(p, h);
       if (d < 1.3 || ![by(0, .25), by(0, -.2), by(.25, 0), by(-.25, 0)].every(q => this.of.inFrame(v, aspect, q))) continue;
       if (this.coveredFrom(p, id) || rays && ![-.1, .1].every(x => this.b.rendered.reach(p, by(x, 0)) >= off(p, by(x, 0)) - .3)) continue;
-      const t = turned(f[id], p); seen++; worth += t > .2 ? 2 : t > -.35 ? 1.3 : 1;
+      const t = turned(f[id], p); seen++; worth += t > .2 ? 2 : t > -.35 ? 1.3 : back;
       if (!rays || this.b.rendered.reach(p, by(0, -.6)) >= off(p, by(0, -.6)) - .3) worth += .2;
     }
     return { seen, worth };
@@ -280,14 +282,14 @@ export class SceneStay {
     return [...found.flatMap(v => v ? [v.shot.anchor as V3] : []), ...round].map(q => ({ position: [...q], target: aim, fov: Math.min(LENS[1], Math.max(LENS[0], holds(q, aim, heads, aspect) + 6, 360 / Math.PI * Math.atan(ROOM / off(q, aim) / aspect))) }) as unknown as CameraPose);
   }
   /** The best place for these people: the likeliest first, and one from which a body takes little of the picture's height (`SMALL`) only where it shows clearly more; once none can be better than the best, nothing more is asked. */
-  private *find(room: number, of: string[], aspect: number): Generator<undefined, Found> {
+  private *find(room: number, of: string[], aspect: number, back = 1): Generator<undefined, Found> {
     const small = (v: CameraPose) => 1.75 / (2 * off(v.position as V3, v.target as V3) * Math.tan(v.fov * Math.PI / 360)) < SMALL ? .25 : 0;
-    const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false).worth - small(pose) })).sort((a, b) => b.most - a.most);
+    const all = (yield* this.places(room, of, aspect)).map(pose => ({ pose, most: this.judge(pose, of, aspect, false, back).worth - small(pose) })).sort((a, b) => b.most - a.most);
     let top: Found = null, rank = 0;
     for (const { pose, most } of all) {
       if (top && most <= rank) break;
       yield; if (!this.b.rendered.clear(pose.position, .25)) continue;
-      const j = this.judge(pose, of, aspect), r = j.worth - small(pose); if (!top || r > rank) { top = { pose, of, ...j }; rank = r; }
+      const j = this.judge(pose, of, aspect, true, back), r = j.worth - small(pose); if (!top || r > rank) { top = { pose, of, ...j }; rank = r; }
     }
     return top;
   }
@@ -319,11 +321,12 @@ export class SceneStay {
     if (on.search && (on.search.room !== (was && within(was.room).length ? was.room : roomOf(here[0])) || on.search.ids.some(id => !frame[id]))) on.search = null;
     if (!on.search && (!was || now - was.judged >= wait)) {
       let room = was?.room ?? roomOf(here[0]), ids = within(room);
-      let is: Judged = { seen: 0, worth: 0 }, search = !was;
+      let is: Judged = { seen: 0, worth: 0 }, search = !was, back = 1;
       if (was) {
         if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect));
         // (nor do all of them turn their backs to it: seen side on at first, that is worth hardly less)
         const backs = ids.length > 0 && ids.every(id => turned(frame[id], was.pose.position as V3) < -.35);
+        if (backs) { back = BACK; is = { ...is, worth: is.worth - (1 - BACK) * is.seen }; }
         if (backs || who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
@@ -332,7 +335,7 @@ export class SceneStay {
       if (search) {
         if (!room || !plans.of(room)) { on.room = null; return null; }
         if (!was) { r.prepare(roots); listed = true; }
-        on.search = { room, ids, is, steps: this.find(room, ids, aspect) };
+        on.search = { room, ids, is, steps: this.find(room, ids, aspect, back) };
       }
     }
     if (on.search) {
