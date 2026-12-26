@@ -132,9 +132,9 @@ function renderJournal(e: PublicJournal): string {
     <a href="#${esc(releaseId(e.version))}">← Back to release ${esc(e.version)}</a></article></details>`;
 }
 
-/** #8288: /changelog shows the newest releases in full, at most RECENT of them and only while their text stays within
- *  RECENT_BYTES (one release, 0.169, is 88 KB alone), so the page stays well under 100 KB; every release is also on its
- *  month's archive page. */
+/** #8288: /changelog shows the newest releases in full, at most RECENT of them. Older ones are only added while the text
+ *  stays within RECENT_BYTES, which keeps the page under 100 KB. The newest is always shown whole and may alone take the
+ *  page past that (0.199 is 109 KB); every release is also on its month's archive page. */
 export const RECENT = 20, RECENT_BYTES = 64_000;
 const MONTH = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'long', timeZone: 'UTC' });
 /** `2026-10` → `October 2026`. */
@@ -180,7 +180,7 @@ export function renderChangelog(log: Changelog, { home, journal = [], month }: {
   const recent = recentCount(log), shown = month === undefined ? log.releases.slice(0, recent) : log.releases.filter((r) => monthOf(r.date) === month);
   if (month === undefined) {
     out.push(`<nav class="cl-nav"><a href="${escapeHtml(home)}">← Worlds</a></nav>`);
-    out.push(`<header class="cl-head"><h1>Changelog</h1><p>What changed in Souls, release by release. Newest first: the latest ${shown.length} releases here, every earlier one in <a href="#archive">the archive</a>.</p></header>`);
+    out.push(`<header class="cl-head"><h1>Changelog</h1><p>What changed in Souls, release by release. Newest first: the latest ${shown.length === 1 ? 'release' : `${shown.length} releases`} here, every earlier one in <a href="#archive">the archive</a>.</p></header>`);
   } else {
     out.push(`<nav class="cl-nav"><a href="${escapeHtml(page)}">← Changelog</a></nav>`);
     out.push(`<header class="cl-head"><h1>Changelog: ${escapeHtml(monthName(month))}</h1><p>Every release of ${escapeHtml(monthName(month))}, newest first. The latest releases are on <a href="${escapeHtml(page)}">the changelog</a>.</p></header>`);
