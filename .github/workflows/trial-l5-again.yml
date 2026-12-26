@@ -1,0 +1,26 @@
+# Trial, never merged (#11019): the time panel's word after a fast jump, before and after its mend, by turns on one hosted Mac.
+name: trial l5 again
+on: { push: { branches: [trial/l5-again] } }
+permissions: { contents: read }
+concurrency: { group: trial-l5-again, cancel-in-progress: true }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  again:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: after }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: before, ref: dc8cc90b527c751d282ad045caf03dfeea4931bf }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm', package_json_file: after/package.json }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: |
+          for a in after before; do (cd $a; pnpm install --frozen-lockfile > /dev/null; cd apps/web; npx vite build --logLevel error); done
+          cd after; pnpm --filter @souls/web exec playwright install chromium | tail -1
+      - run: node after/tools/l5-trial/again.mjs 5 out before=$PWD/before/apps/web/dist after=$PWD/after/apps/web/dist | tee -a log.txt; tail -2 log.txt >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: again, path: out, retention-days: 7, if-no-files-found: warn }
