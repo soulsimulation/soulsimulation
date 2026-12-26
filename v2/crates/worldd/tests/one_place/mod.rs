@@ -90,6 +90,7 @@ fn trip(
         );
         if ride.short() {
             wrong.push(format!("{tag}: {k} is put down short of it"));
+            println!("{k} said {:?}", ride.said);
         }
         if !beside(end.at, to.map(|v| v * 1_000), WITHIN) {
             wrong.push(format!("{tag}: {k} stands too far off, {end:?}"));
@@ -197,6 +198,30 @@ fn two_cars_come_to_one_place_and_leave_again() {
         (OPEN, (1, Then::Parked)),
     ];
     trips("cars-one-place", &things, &all);
+}
+
+/// The place is a hut, as whoever names one means it: they stand by it.
+fn by_the_huts(first: Thing, second: &'static str, by: i64) {
+    let [north, long, far] = HUTS.map(|h| h.1);
+    let all = [
+        (north, (0, Then::After(6))),
+        (long, (1, Then::After(6))),
+        (far, (0, Then::Together)),
+        (north, (1, Then::Parked)),
+        (long, (0, Then::Together)),
+        (far, (1, Then::After(3))),
+    ];
+    trips(second, &[first, beside_it(first, second, by)], &all);
+}
+
+#[test]
+fn two_bicycles_come_to_one_hut_and_leave_again() {
+    by_the_huts(HUT_BICYCLE, "hut-bicycle-2", 800);
+}
+
+#[test]
+fn two_cars_come_to_one_hut_and_leave_again() {
+    by_the_huts(HUT_CAR, "hut-car-2", 3_000);
 }
 
 /// The same at two places on roads: both stand in the lane there.

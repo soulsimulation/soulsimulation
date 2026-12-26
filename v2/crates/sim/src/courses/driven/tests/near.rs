@@ -84,7 +84,10 @@ fn two_come_to_stand_by_a_hut() {
             let then = comes(&ground, &make, at(4, -20, 0), [0, 0], &there);
             println!("driven: {what}: {first:?}, {then:?}");
             let then = end_of(then, &what);
-            assert!(off(first.at, [0, 0]) <= NEAR && off(then.at, [0, 0]) <= NEAR, "{what}");
+            assert!(
+                off(first.at, [0, 0]) <= NEAR && off(then.at, [0, 0]) <= NEAR,
+                "{what}"
+            );
             assert!(there[0].leaves(&make, then, 0), "{what}: {then:?}");
         }
     }
