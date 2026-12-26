@@ -19,6 +19,10 @@ A walk leaves a floor only by a link: the floor's edge is cut away, so nobody wa
 
 ## Where a floor comes from
 
+Every kind of the library may hold a floor, in every world (`v2/tools/import-eden/src/lib.rs`), so a building placed on
+empty land has its storeys, and a floor from another world's file is taken in. A kind that a creator defines may hold one
+when its record declares one. A building placed under a build claim comes without its storeys, and the answer says so.
+
 Each floor is cut for each body size (`v2/crates/sim/src/ground/mod.rs`): what is left is where the middle of that body
 may stand. Every edge is cut back by the body's radius and a 60 mm margin, and so is the ground around each box that
 stands between 220 mm and 1,800 mm above the floor. For a standard body (radius 280 mm) a floor needs about 0.7 m each
@@ -27,7 +31,7 @@ way to leave any place, and about 0.9 m to be comfortable. Heights below 220 mm 
 | Source | How it is declared |
 |---|---|
 | A building's storeys | Its facts: `building.floors`, `rooms`, `openings`, `stairs` and `doors` in the kind's entry (most are under `content/kinds/places/`), written by `v2/tools/import-eden/export/buildings.ts` and given to a building placed live by `v2/tools/import-eden/src/placed.rs` |
-| A floor on any other kind | `geometry.floors` (`v2/crates/replica/src/kinds/ways.rs`): a rectangle at a height, in the thing's own frame |
+| A floor on any other kind | `geometry.floors` (`v2/crates/replica/src/kinds/ways.rs`): a rectangle at a height, in the thing's own frame. A creator's own kind gets a floor only by declaring this |
 | A seated part | The same `geometry.floors`. A plywood sheet lying on the ground is ground cover, seated in a bay it is a floor at that height, and carried it is no floor (`v2/crates/sim/tests/deck_floor.rs`) |
 | Ground cover | A floor with no room that lies within a step of the open ground (a path, a lawn, a pier). It is part of the open ground, and a body stands on its top |
 | A low, wide box | On open ground with terrain, a box whose top is over 10 mm and up to 220 mm high, at least 560 mm wide each way, of a thing that cannot be carried (`v2/crates/sim/tests/walkable_tops.rs`). A narrower one, or a load, is walked round, or stepped over when it is no higher than 110 mm |
