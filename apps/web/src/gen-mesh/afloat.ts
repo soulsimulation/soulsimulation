@@ -33,6 +33,22 @@ export function hullOf(points: readonly THREE.Vector3[]): Hull | null {
   return { bottom, rim, sinks: Math.max(0, (rim - bottom) * UNDER + bottom) };
 }
 
+/** The corners of the hull alone: of the pieces whose faces hang together, the one that reaches the lowest (of equals the
+ *  widest). A rail, an oar, a mast or a bench is a piece of its own and keeps no water out. */
+function hullPiece(meshes: readonly THREE.Mesh[], points: readonly THREE.Vector3[]): THREE.Vector3[] {
+  const parent = points.map((_, i) => i), at = new Map<string, number>(); let from = 0;
+  const root = (i: number) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; }, join = (a: number, b: number) => { parent[root(a)] = root(b); };
+  points.forEach((p, i) => { const k = `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)},${Math.round(p.z * 1000)}`, had = at.get(k); if (had === undefined) at.set(k, i); else join(i, had); });
+  for (const { geometry: g } of meshes) {
+    const n = g.getAttribute('position').count, count = g.index?.count ?? n, corner = (i: number) => from + (g.index ? g.index.getX(i) : i);
+    for (let i = 0; i + 2 < count; i += 3) { join(corner(i), corner(i + 1)); join(corner(i), corner(i + 2)); }
+    from += n;
+  }
+  const pieces = new Map<number, THREE.Vector3[]>(); points.forEach((p, i) => { const k = root(i), l = pieces.get(k); if (l) l.push(p); else pieces.set(k, [p]); });
+  const low = (l: readonly THREE.Vector3[]) => l.reduce((y, p) => Math.min(y, p.y), Infinity), wide = (l: readonly THREE.Vector3[]) => l.reduce((x, p) => Math.max(x, Math.hypot(p.x, p.z)), 0), all = [...pieces.values()], deepest = Math.min(...all.map(low));
+  return all.filter((l) => low(l) < deepest + 0.01).reduce<THREE.Vector3[]>((best, l) => wide(l) > wide(best) ? l : best, []);
+}
+
 /** The outline round `points` seen from above (monotone chain). */
 function outline(points: readonly THREE.Vector3[]): THREE.Vector2[] {
   const p = points.map((q) => new THREE.Vector2(q.x, q.z)).sort((a, b) => a.x - b.x || a.y - b.y), half = (list: THREE.Vector2[]) => {
@@ -45,11 +61,12 @@ function outline(points: readonly THREE.Vector3[]): THREE.Vector2[] {
 
 function lid(points: readonly THREE.Vector3[], hull: Hull): THREE.Mesh | null {
   const rim = outline(points.filter((p) => Math.abs(p.y - hull.rim) < STEP * 2)); if (rim.length < 3) return null;
+  const mid = rim.reduce((a, q) => a.add(q), new THREE.Vector2()).divideScalar(rim.length); for (const q of rim) q.sub(mid).multiplyScalar(0.96).add(mid);
   return lidOf(new THREE.ShapeGeometry(new THREE.Shape(rim)).rotateX(Math.PI / 2), hull.rim - STEP);
 }
 function lidOf(geometry: THREE.BufferGeometry, y: number): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, lidMaterial);
-  mesh.name = LID; mesh.position.y = y; mesh.scale.set(0.96, 1, 0.96);
+  mesh.name = LID; mesh.position.y = y;
   mesh.renderOrder = 1; // after everything solid, before the water (2)
   mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true;
   mesh.onBeforeRender = () => {}; // its own mesh: not one of a pool
@@ -75,7 +92,7 @@ export function floatOf(obj: THREE.Object3D): Hull | null {
   let hull: Hull | null = null;
   if (meshes.length) {
     const first = meshes[0].geometry, key = keyOf(meshes, obj); let had = read.get(first);
-    if (had?.key !== key) { const points = corners(meshes, obj), h = hullOf(points); had = { key, hull: h, lid: h && h.sinks > 0 ? lid(points, h) : null }; read.set(first, had); }
+    if (had?.key !== key) { const points = hullPiece(meshes, corners(meshes, obj)), h = hullOf(points); had = { key, hull: h, lid: h && h.sinks > 0 ? lid(points, h) : null }; read.set(first, had); }
     hull = had.hull;
     if (had.lid) obj.add(lidOf(had.lid.geometry, had.lid.position.y));
   }

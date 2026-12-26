@@ -61,6 +61,19 @@ test('no water is seen inside the hull, from above and from the side, at the top
   assert.ok(inside > 100, `${inside}`); assert.ok(seen <= inside * 0.01, `${seen} of ${inside} looks see water in the hull`);
 });
 
+test('the lid covers the hull and nothing beside it: the lake is drawn between a boat and its oars', () => {
+  for (const def of transportKit as unknown as { name: string; tags: string[]; anchor?: string; make: { gen?: string } }[]) {
+    if (!isBoat(def as never) || def.make.gen !== 'kit/2') continue;
+    const o = shape(def); floatOf(o); o.updateWorldMatrix(true, true); const lid = o.getObjectByName('hull-lid') as THREE.Mesh | undefined; if (!lid) continue; delete (lid as { raycast?: unknown }).raycast;
+    const box = new THREE.Box3().setFromObject(o, true), ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0), up = new THREE.Vector3(0, 1, 0); let on = 0, bare = 0;
+    for (let x = box.min.x; x <= box.max.x; x += 0.03) for (let z = box.min.z; z <= box.max.z; z += 0.03) {
+      ray.set(new THREE.Vector3(x, 9, z), down); const hit = ray.intersectObject(lid)[0]; if (!hit) continue; on++;
+      ray.set(new THREE.Vector3(x, -9, z), up); if (!((ray.intersectObject(o.children[0], true)[0]?.point.y ?? Infinity) < hit.point.y)) bare++; // seen from below
+    }
+    assert.ok(on > 100 && bare <= on * 0.01, `${def.name}: ${bare} of ${on} places of the lid have no hull under them`);
+  }
+});
+
 test('in 0.10 m of water the hull lies still on the bed, from the first picture on', () => {
   const w = world(), e = w.get('boat')!, def = w.resolvedDef(e.def)!, o = shape(def as never); bindMotionModel(w);
   w.terrain.peek = w.terrain.sample = () => LEVEL - 0.1;
