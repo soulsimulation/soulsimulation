@@ -1,0 +1,38 @@
+
+/// TRIAL, never merged (#10926): every byte the log has of a line that goes by itself, tick by tick.
+#[test]
+fn trial_bytes_of_a_line() {
+    let l = seeded("line-bytes", &ALL);
+    let (_server, _) = l.serve(&[]);
+    let mut soul = Hand::new(&l.socket, &l.w, l.w.souls[0]);
+    let body = goes(&l, &mut soul, [EDGES[1] + 6_000, -98_000]);
+    let show = |what: &str| {
+        let mut n = 0;
+        for p in &logged_all(&l.w) {
+            let tick = format!("{:?}", p.rest.get(&answers::TICK));
+            for e in &p.effects {
+                let Body::Changes(cs) = &e.body else { continue };
+                for c in cs {
+                    if let Change::Set { node, field, to, .. } = &c.change
+                        && *node == l.bus
+                    {
+                        n += 1;
+                        let hex = replica::encode::to_hex(&encode(to).unwrap());
+                        println!("BYTES {what} {tick} {field} {hex}");
+                    }
+                }
+            }
+        }
+        println!("BYTES {what} rows {n}");
+    };
+    for _ in 0..500 {
+        pass(&l.w, Duration::from_millis(500));
+    }
+    show("alone");
+    l.at("stop_1");
+    boards(&l, &mut soul, body);
+    for _ in 0..200 {
+        pass(&l.w, Duration::from_millis(500));
+    }
+    show("ridden");
+}
