@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-New look: the page finds how sharp your computer can draw a world in one step, a moment after it opens, and then keeps it instead of going up and down.
+A world with the new look finds in one step how sharp your computer can draw it, a moment after it opens, and keeps it.
