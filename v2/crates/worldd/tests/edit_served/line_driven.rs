@@ -189,7 +189,11 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     gate.says(&l, &absent, false);
     let said = l.until("nobody drives it", |c| c.alone == Some(WHEEL));
     assert!(said.at.is_none(), "it says so on its way: {said:?}");
-    assert_eq!(l.seat(bodies[2]).1, Some(WHEEL), "nobody is put off on the way");
+    assert_eq!(
+        l.seat(bodies[2]).1,
+        Some(WHEEL),
+        "nobody is put off on the way"
+    );
     let said = l.until("it stands", stands);
     let stop = said.calls[said.at.unwrap()].stop;
     // There the world stands them up beside it, and it stays.
@@ -307,7 +311,10 @@ fn i10926_a_train_whose_driver_is_gone_gives_up_their_place_at_its_stop() {
     let mut entry = shipped;
     for (was, is) in [
         (r#""line": {"#, r#""line": {"driver": "driver","#),
-        (r#""stand":"cab_right""#, r#""stand":"cab_right","by_name":true"#),
+        (
+            r#""stand":"cab_right""#,
+            r#""stand":"cab_right","by_name":true"#,
+        ),
         (r#""forms": {"#, wheel),
     ] {
         assert_eq!(entry.matches(was).count(), 1, "SETUP: {was}");
