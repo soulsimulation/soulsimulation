@@ -237,12 +237,12 @@ fn a_crew_carries_its_load_past_a_wall_in_a_fast_world_at_the_engines_own_pace()
     let place = BTreeMap::from([(1, bay.to_value()), (2, Value::Uint(slots["upright_a"]))]);
     let rx = p.w.soul(p.souls[0], "part:put", Some(crew), place);
     p.done(rx, "seated");
-    // Their load down, they walk at the world's pace again.
+    // Their load down, they walk at the world's pace again: the front back to where it took the frame.
     let rx =
         p.w.soul(p.souls[0], "activity:leave", Some(crew), BTreeMap::new());
     println!("left: {:?}", p.w.one(rx));
     let from = p.w.tick;
-    p.walked(0, 65_000_000, -36_000_000);
+    p.walked(0, end(at, 1).x, end(at, 1).z);
     let own = p.fastest(0, from);
     assert!(own > 2_500_000, "unloaded again: {own}");
     p.w.world.stop();
@@ -257,11 +257,12 @@ fn a_follower_catches_a_walker_up_in_a_fast_world() {
     p.walked(1, 36_000_000, -20_000_000);
     p.walked(0, 28_000_000, -20_000_000);
     let leader = p.w.body_of(p.souls[0]);
-    let _order =
+    let order =
         p.w.soul(p.souls[1], "souls:follow", Some(leader), BTreeMap::new());
     let from = p.w.tick;
     p.walked(0, 28_000_000 - FAR, -20_000_000);
     let (led, followed) = (p.way(0, from), p.way(1, from));
+    p.done(order, "follows");
     let gaps: Vec<i64> = (led.iter())
         .filter_map(|(tick, l)| Some(apart(*l, *followed.get(tick)?)))
         .collect();

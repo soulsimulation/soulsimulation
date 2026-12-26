@@ -15613,8 +15613,9 @@ impl Engine {
     }
 
     /// Tells the bodies which of them carry a load with their crew (#8641): their walks keep the engine's own pace
-    /// ([`crate::bodies::Bodies::pace`]), which is what [`CREW_PACE`] and the room a carry asks for are reckoned for. Before every walk
-    /// a tick starts. A world that goes at the engine's own paces is told nothing: there it makes no difference.
+    /// ([`crate::bodies::Bodies::pace`]), which is what [`CREW_PACE`] and the room a carry asks for are reckoned for.
+    /// Before every walk a tick starts. A world that goes at the engine's own paces is told nothing: there it makes no
+    /// difference.
     pub(crate) fn tell_laden(&self, b: &mut crate::bodies::Bodies) {
         if *b.paces() == sim::gaits::Paces::default() {
             return;

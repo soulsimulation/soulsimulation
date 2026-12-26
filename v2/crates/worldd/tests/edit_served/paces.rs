@@ -122,7 +122,7 @@ fn a_worlds_own_paces_are_written_once_kept_by_a_fork_and_cleared() {
     assert_eq!(written(&w.dir), [FAST]);
     let end = Instant::now() + Duration::from_secs(60);
     let kept = || sim::checkpoint::restore(&w.dir.join("checkpoints")).unwrap();
-    while !kept().is_some_and(|r| worldd::paces::held(&r.tree).mm() == FAST) {
+    while kept().is_none_or(|r| worldd::paces::held(&r.tree).mm() != FAST) {
         assert!(Instant::now() < end, "no checkpoint holds the paces");
         std::thread::sleep(Duration::from_millis(100));
     }

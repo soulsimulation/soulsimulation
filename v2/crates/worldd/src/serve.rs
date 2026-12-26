@@ -14371,8 +14371,13 @@ mod s10c_lockstep {
                     sequence: planned,
                 }
                 .to_value(),
-                // Lockstep world time starts at 0: an expiry far ahead, the same in every run.
-                expiry: i64::MAX,
+                // Lockstep world time starts at 0: an expiry far ahead, the same in every run. A standing order has to
+                // end within the hour: ten minutes from now.
+                expiry: if replica::intents::ORDERS.contains(&verb) {
+                    (self.tick + self.ahead) * 50_000 + 600_000_000
+                } else {
+                    i64::MAX
+                },
                 resources: Vec::new(),
                 fallbacks: Vec::new(),
                 replaces: None,
