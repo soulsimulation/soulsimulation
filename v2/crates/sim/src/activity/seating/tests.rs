@@ -1566,6 +1566,7 @@ fn i9142_what_would_undo_an_open_activity_is_refused_until_that_is_over() {
         other.name = n(OTHER);
         let rules = w.acts.rules.kinds[CREW_KIND].clone();
         w.acts.rules.kinds.insert(OTHER.to_owned(), rules);
+        w.acts.header.kinds.push(other.name.clone());
         w.acts.kinds.insert(other.name.clone(), other);
         w.acts.set_worked(kinds.into_iter().collect());
         w
