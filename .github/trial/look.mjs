@@ -28,7 +28,7 @@ function node(args, { timeoutMs = 600_000, onText } = {}) {
     let o = '', e = '';
     const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
     p.stdout.on('data', (d) => { o += d; onText?.(o); });
-    p.stderr.on('data', (d) => { e += d; });
+    p.stderr.on('data', (d) => { e += d; onText?.(e); });
     p.on('close', (code) => { clearTimeout(t); ok({ code, start, end: Date.now(), out: o, err: e, answer: lastJson(o) }); });
   });
 }
@@ -845,4 +845,5 @@ process.on('exit', end); setTimeout(end, ${job.profileMs ?? 150_000}).unref();
   await down(code ? 'failed' : 'done');
   say('all down');
 }
+if (!code && !facts.rows.length && !(facts.sight?.steps ?? []).some((s) => s.name.startsWith('look: ') && s.picture)) { say('FAILED', 'nothing was looked at'); code = 4; }
 process.exit(code);

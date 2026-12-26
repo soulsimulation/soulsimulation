@@ -1,10 +1,10 @@
 # Trial, never merged: a helper's sentences in a local world, looked at on the open page (soul #688 to #691).
 # Publishes nothing. People are made up, minds are fake, the world is started by its job; drawn by software, so no times are read.
 name: n44-look
-on: { push: { branches: ['trial/n44-look'] } }
+on: { push: { branches: ['trial/l1-look'] } }
 permissions: { contents: read }
-concurrency: { group: 'trial/n44-look', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: f9dcf49c845c5c05a4ecf66fb103eacf7259fa02, ENGINE: 84ba79b204b1bec5c9fad29177d7ceb8b2287f18, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
+concurrency: { group: 'trial/l1-look', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: f9dcf49c845c5c05a4ecf66fb103eacf7259fa02, ENGINE: fd82eb49c3b980eb9dc2f8b1d8097f08e51cc83b, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
 jobs:
   look:
     name: ${{ matrix.mode }} ${{ matrix.world }}
@@ -51,6 +51,7 @@ jobs:
           git status --short
       - name: The sentences
         timeout-minutes: 55
+        shell: bash
         env: { SLOW: '3', LIMIT_MIN: '50' }
         run: |
           mkdir -p tools/look-proof "$RUNNER_TEMP/out" "$RUNNER_TEMP/w"; cp .github/trial/look.mjs tools/look-proof/n44-look.mjs; cp .github/trial/take.mjs "$RUNNER_TEMP/take.mjs"
