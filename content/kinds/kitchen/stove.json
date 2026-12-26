@@ -170,6 +170,9 @@
   },
   "text": {
     "card": "A cast-iron stove with two hotplates: switch them on, cook a meal, switch off.",
+    "burner": "burner",
+    "hotplate": "hotplate",
+    "cooking": "cooking",
     "not_lit": "The hotplates are cold: switch the stove on first.",
     "already_cooking": "Something is already cooking on the stove.",
     "cooker": "cooker",
@@ -187,7 +190,10 @@
       "cooker",
       "range",
       "hob",
-      "oven"
+      "oven",
+      "burner",
+      "hotplate",
+      "cooking"
     ],
     "parts": [
       {

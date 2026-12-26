@@ -4707,7 +4707,7 @@ fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
     let said = worldd().arg("schemas").output().expect("worldd").stdout;
     let said = String::from_utf8(said).unwrap();
     let kept = |l: &&str| l.starts_with("kept-");
-    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len() + 1);
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len() + 3);
     let this = schemas_said(&said);
     assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
     assert!(
@@ -4715,7 +4715,10 @@ fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
         "{this:?}"
     );
     let writes: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
-    assert_eq!(writes, ["carry 1", "checkpoint 2", "cut 1", "log 1"]);
+    assert_eq!(
+        writes,
+        ["carry 1", "checkpoint 2", "cut 1", "log 1", "turned 1"]
+    );
     // 0.197's answer: this build's without the lines it did not have.
     let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
     let old = schemas_said(&before.join("\n"));

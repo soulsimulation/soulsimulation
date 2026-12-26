@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {takesPlace} from './rendering/newly-come.ts';
 /** Lane phones (V4): flat stand-ins for far objects, for the phone quality tier.
  *
  * Scattered things (desert scrub, tyres, rocks, bushes, lamps of an instanced village) are drawn as InstancedMeshes:
@@ -74,6 +75,7 @@ export class WorldFarStandIns{
   }
   private add(m:THREE.InstancedMesh){
     const cap=m.instanceMatrix.count,near=new THREE.InstancedMesh(m.geometry,m.material,cap);
+    takesPlace(m); // from now on its cards may have been seen in its place (rendering/look/first-picture.ts)
     near.name=`${m.name} near`;near.userData.farStandIn=true;near.raycast=()=>{};near.visible=false;near.count=0;near.frustumCulled=false;
     if(m.instanceColor)near.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3);
     const cards=new THREE.InstancedMesh(cardGeometry(m.geometry.boundingBox!),new THREE.MeshBasicMaterial({visible:false}),cap);
