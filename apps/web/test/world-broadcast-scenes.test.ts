@@ -127,6 +127,12 @@ test('a speed that wavers round the limit takes the camera one way once, not bac
   const { fast } = await run((t) => 3.5 + .8 * Math.sin(t * 3)); assert.equal(fast.filter((x, i) => i && x !== fast[i - 1]).length, 1); assert.equal(fast.at(-1), true);
   const quick = await run(() => 9); assert.ok(quick.held.slice(40).every((x) => !x)); const slow = await run(() => 1); assert.ok(slow.fast.every((x) => !x)); assert.ok(slow.held.some((x) => x));
 });
+test('staying asks the drawn scene for little in any one picture: no walk of it for a sight line, one place of a way at a time, its list once a second and alone', async () => {
+  const w = await onAda(), f = films(w), r = (w.b as unknown as { rendered: Record<'evaluate' | 'drawn' | 'prepare' | 'clear', (...a: unknown[]) => unknown> }).rendered, n = { evaluate: 0, drawn: 0, prepare: 0, clear: 0 };
+  for (const k of ['evaluate', 'drawn', 'prepare', 'clear'] as const) { const was = r[k].bind(r); r[k] = (...a) => { n[k]++; return was(...a); }; }
+  f.to(0); w.play(6); f.to(120); const each: (typeof n)[] = []; let moved = false; for (let i = 0; i < 600; i++) { Object.assign(n, { evaluate: 0, drawn: 0, prepare: 0, clear: 0 }); w.play(.05); each.push({ ...n }); moved ||= (w.b as unknown as { hold: { mode: string } }).hold.mode === 'move'; }
+  const sum = (k: keyof typeof n) => each.reduce((s, x) => s + x[k], 0); assert.ok(moved, 'a way was looked at'); assert.equal(sum('evaluate'), 0); assert.ok(sum('prepare') <= 31 && sum('prepare') >= 5, `${sum('prepare')}`); assert.ok(each.every((x) => !(x.prepare && x.drawn))); assert.ok(each.every((x) => x.drawn <= 2 && x.clear <= 1)); assert.ok(sum('drawn') < 180, `${sum('drawn')}`); w.close();
+});
 test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
   type Ride = { azimuth: number; near?: number; move?: object | null }; const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
   const inner = w.b as unknown as { ride: Ride | null }; for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1); const same = inner.ride;

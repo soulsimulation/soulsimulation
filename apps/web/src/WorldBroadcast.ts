@@ -105,7 +105,7 @@ const RIDER_DRIFT = .03;
 export const STAGE_WAIT = 3;
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, FAST = 3.5, SLOWER = 2.5;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, FAST = 3.5, SLOWER = 2.5, SIGHTS = .2;
 /** #6577: how long a move round a story may be planned (the view on screen held meanwhile) before it is refused (s). */
 export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
@@ -338,6 +338,8 @@ export class WorldBroadcast {
   private readonly reader = new SceneReader(entityOf);
   /** #10946: the calm hold of its shots (scene-hold.ts); whose framing it last saw, and whether the picture was its own. */
   private readonly hold = new SceneHold(); private holdOn = ['', '']; private holdPrepared = -Infinity; private steadied = false;
+  /** Whether the filmed Soul was seen, asked `SIGHTS` times a second; and a way being looked at, a place a picture. */
+  private sight = { of: '', at: -Infinity, seen: true }; private path: { to: readonly number[]; places: readonly (readonly [number, number, number])[]; next: number } | null = null;
   private scenesAt = -Infinity;
   private staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
@@ -757,18 +759,27 @@ export class WorldBroadcast {
     const went = on.went, v = went?.id === first && dt > 0 ? went.v + (Math.min(40, Math.hypot(e.p[0] - went.p[0], e.p[2] - went.p[2]) / dt) - went.v) * Math.min(1, dt / .5) : 0, fast = v > (went?.fast ? SLOWER : FAST); on.went = { id: first, p: [...e.p], v, fast };
     on.seen.set(first, (on.seen.get(first) ?? 0) + dt);
     const tall = e.activity === 'sit' ? 1.35 : 1.75, head: [number, number, number] = [e.p[0], e.p[1] + tall * .92, e.p[2]];
-    const ready = () => { if (now - this.holdPrepared >= 1 || now < this.holdPrepared) { this.rendered.prepare(roots); this.holdPrepared = now; } };
+    // (dear in a whole town, so never much of it in one picture: the scene is listed once a second, in a picture of its own
+    // and shared with `measure`; sight lines go by the matrices last drawn, with no walk of the scene)
+    const listed = () => { const last = Math.max(this.emptyPrepared, this.holdPrepared); if (now - last < 1 && now >= last) return this.holdPrepared !== now && this.emptyPrepared !== now; this.rendered.prepare(roots); this.holdPrepared = now; return false; };
     const open = (p: readonly [number, number, number]) => this.rendered.reach([...p], head) >= Math.hypot(p[0] - head[0], p[1] - head[1], p[2] - head[2]) - .6;
     const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20),
-      sees: v => { if (!inFrame(v as unknown as CameraPose, aspect, head)) return false; ready(); return this.rendered.evaluate(() => open(v.position)); },
+      sees: v => { if (!inFrame(v as unknown as CameraPose, aspect, head)) return false;
+        const s = this.sight.of === first ? this.sight : this.sight = { of: first, at: -Infinity, seen: true };
+        if ((now - s.at >= SIGHTS || now < s.at) && listed()) { s.at = now; s.seen = this.rendered.drawn(() => open(v.position)); }
+        return s.seen; },
       covered: v => heads(first).some(h => besides(h, v.position, head) < .25),
       faces: v => Math.max(...(there.length ? there : [first]).map(x => { const s = frame[x], dx = v.position[0] - s.p[0], dz = v.position[2] - s.p[2]; return (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / Math.max(.01, Math.hypot(dx, dz)); })),
       // (and nothing between one place and the next, a thin wall say, and nobody's head)
-      way: path => { ready(); const all = heads();
-        return path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6)) && this.rendered.evaluate(() => path.every((p, i) => this.rendered.clear(p, .35) && open(p)
-          && (!i || this.rendered.reach([...path[i - 1]], [...p]) >= Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) - .05))); } });
+      way: path => {
+        const to = path.at(-1)!, all = heads(); if (!path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6))) { this.path = null; return false; }
+        const near = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < .5, on = this.path && near(to, this.path.to) && near(path[0], this.path.places[0]) ? this.path : this.path = { to, places: path, next: 0 }; if (!listed()) return null;
+        const i = on.next++, p = on.places[i], q = on.places[i - 1];
+        const free = this.rendered.drawn(() => this.rendered.clear(p, .35) && open(p) && (!q || this.rendered.reach([...q], [...p]) >= Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - .05));
+        if (free && on.next < on.places.length) return null;
+        this.path = null; return free; } });
     this.holdOn = [on.id, asked.id]; this.steadied = out.own;
     // (the shot on screen goes on in the rundown while it is held; what is moved to is Broadcast's)
     this.framing = out.own && this.hold.still && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: out.cut };
@@ -860,15 +871,18 @@ export class WorldBroadcast {
    * scenery (hills, trees, buildings near a low basket); a blocked side cuts to the next clear one. */
   private riderShot(c: CarrierPose, rider: readonly number[], wallSeconds: number, step: number, renderRoots: readonly THREE.Object3D[]): CameraPose {
     const head = [rider[0], rider[1] + 1.6, rider[2]];
-    let prepared = false;
+    let prepared = false, anew = false;
     const clear = (azimuth: number, near = this.ride?.near ?? 1) => { if (!prepared) { this.rendered.prepare(renderRoots); prepared = true; }
       const eye = riderPose(c, azimuth, near).position, length = Math.hypot(eye[0] - head[0], eye[1] - head[1], eye[2] - head[2]);
-      return this.rendered.evaluate(() => this.rendered.clear(eye, .8) && this.rendered.reach(eye, head) >= length - .6); };
+      const free = () => this.rendered.clear(eye, .8) && this.rendered.reach(eye, head) >= length - .6;
+      // (#10946: looking for another side asks for many places in one picture: no walk of the scene for each)
+      return anew ? this.rendered.drawn(free) : this.rendered.evaluate(free); };
     if (!this.ride) { const e = rideEntry(c.yaw, this.rideSide, clear); this.rideSide = e.next; this.ride = { azimuth: e.azimuth, checked: wallSeconds }; }
     else {
-      if (this.staying) this.rideAnew(wallSeconds, s => clear(s.azimuth, s.near), (a, b) => { const p = riderPose(c, a.azimuth, a.near).position, q = riderPose(c, b.azimuth, b.near).position; return this.rendered.evaluate(() => this.rendered.reach(p, q)) >= Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - .05; });
+      anew = true; if (this.staying) this.rideAnew(wallSeconds, s => clear(s.azimuth, s.near), (a, b) => { const p = riderPose(c, a.azimuth, a.near).position, q = riderPose(c, b.azimuth, b.near).position; return this.rendered.drawn(() => this.rendered.reach(p, q)) >= Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - .05; });
       // (#10946: left in the middle of such a move, or nearer: automatic has its ordinary ride again, from a side that is clear)
       else { const left = !!this.ride.move || (this.ride.near ?? 1) !== 1; this.ride.cut = left; if (left) { this.ride.move = null; this.ride.near = undefined; this.ride.checked = -Infinity; } }
+      anew = false;
       if (!this.ride.move) this.ride.azimuth += RIDER_DRIFT * Math.max(0, Math.min(.1, step));
       if (wallSeconds - this.ride.checked >= 1) { this.ride.checked = wallSeconds;
         if (!clear(this.ride.azimuth)) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) { this.ride.azimuth = to; if (this.staying) Object.assign(this.ride, { move: null, cut: true, since: wallSeconds, n: (this.ride.n ?? 0) + 1 }); } } }

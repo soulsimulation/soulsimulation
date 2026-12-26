@@ -36,7 +36,9 @@ export type HoldFrame = {
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */
   sees(v: HeldView): boolean; /** Whether another Soul stands before them. */ covered?(v: HeldView): boolean;
   /** How far they turn to a view: 1 into it, 0 side on, -1 their back (whoever does most). */
-  faces?(v: HeldView): number; way(path: readonly V3[]): boolean;
+  faces?(v: HeldView): number;
+  /** null: not known yet (it is looked at in pieces); asked again on the next picture. */
+  way(path: readonly V3[]): boolean | null;
 };
 const ease = (k: number) => k * k * (3 - 2 * k), turn = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const polar = (p: readonly number[], c: readonly number[]) => ({ a: Math.atan2(p[2]! - c[2]!, p[0]! - c[0]!), r: Math.hypot(p[0]! - c[0]!, p[2]! - c[2]!), y: p[1]! - c[1]! });
@@ -95,10 +97,12 @@ export class SceneHold {
     const may = f.now - this.turnedAt >= HOLD.turns, back = may && this.awayAt !== null && f.now - this.awayAt >= HOLD.away, front = may && this.coveredAt !== null && f.now - this.coveredAt >= HOLD.covered;
     const lost = this.gone || front || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost, age = f.now - this.since;
     if (lost || (back || age >= least) && f.now - this.asked >= .5) {
-      this.asked = f.now;
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position);
       const size = (p.r * Math.tan(v.fov * Math.PI / 360)) / Math.max(.01, q.r * Math.tan(f.view.fov * Math.PI / 360));
-      if (!this.gone && round <= HOLD.round && way <= HOLD.far && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)))) {
+      const free = !this.gone && round <= HOLD.round && way <= HOLD.far && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)));
+      if (free === null) return { view: v, own: true, cut: false };
+      this.asked = f.now;
+      if (free) {
         this.mode = 'move'; this.from = v; this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null; if (back || front) this.turnedAt = f.now;
       } else if (lost || round >= HOLD.side || size >= HOLD.size || size <= 1 / HOLD.size || age >= HOLD.long) { if (back || front) this.turnedAt = f.now; return this.take(f, true); }
     }
