@@ -335,7 +335,9 @@ at a walk (`slots::step_off_time`, #6823: a boat's seat and the bank it is board
 A seat far below or above the floor it is taken from (a boat's bench below its jetty, #11089) is gone down or up to on
 the way, no faster than a walk climbs (`slots::climb_glide`), so the start-up or the step off lasts as long as the
 longer of the two; each glide ends or begins where the feet are on the seat: at its thing's foot, or
-`slots::LEGS_HANG` below a higher seat. The feet's support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
+`slots::LEGS_HANG` below a higher seat. Where the floor ends on the way down to a seat more than a step below it, the
+way goes level to the floor's rim first and then down, and comes back by the same rim (`slots::rim`), so nobody sinks
+into a deck. The feet's support stays the floor throughout. Each glide's line is a way out, as a climb out's is; where it is not (a chair
 pushed under a table) the body is handed over at contact as before. A body that stood in a standing slot (its point
 is where the feet are, perhaps raised: a lectern 100 mm, a phone box 120 mm, a stage 940 mm) is neither glided nor
 handed over at once (#5669): at the rise's contact it is on the floor's frame at the slot's point, its height kept,

@@ -16,6 +16,36 @@ fn world_at((base, height): (i64, i64)) -> World {
     world_with(Place { height, ..chair() }, point, -5_000, 300_000)
 }
 
+/// Where the deck's floor ends for a body, z, µm: what it stands on reaches a clearance farther.
+const DECK: i64 = 528_000;
+
+/// The boat by a deck that ends between its seat and body 0, who stands half a metre in on it.
+fn world_by_a_deck() -> World {
+    let (base, height) = BOAT;
+    let place = Place {
+        height,
+        stand: [0, 489_000],
+        ..chair()
+    };
+    let point = Vec3::new(0, base + height, 20_000);
+    let mut w = world_with(place, point, 528, 1_028_000);
+    let hull = [
+        [-250_000, -250_000],
+        [250_000, -250_000],
+        [250_000, 228_000],
+        [-250_000, 228_000],
+    ];
+    w.slots.footprint(w.chair, vec![hull]);
+    w
+}
+
+/// Over the deck a body is on it, never in it.
+fn never_in_the_deck(path: &[Vec3]) {
+    for (i, q) in path.iter().enumerate() {
+        assert!(q.z < DECK || q.y == 0, "tick {i}: {q:?}, in the deck");
+    }
+}
+
 /// Where the feet are of who sits there, over the floor.
 fn feet((base, height): (i64, i64)) -> i64 {
     base + (height - LEGS_HANG).max(0)
@@ -62,7 +92,10 @@ fn feet_until(w: &mut World, t: &mut i64, until: i64, sits: i64) -> Vec<Vec3> {
 
 /// Body 0 gets in, sits a while and gets up again: where its feet are after each tick, and the sit's contact.
 fn in_and_out(at: (i64, i64), stance: Stance, sits: i64) -> (Vec<Vec3>, i64) {
-    let mut w = world_at(at);
+    in_and_out_of(world_at(at), stance, sits)
+}
+
+fn in_and_out_of(mut w: World, stance: Stance, sits: i64) -> (Vec<Vec3>, i64) {
     let b = w.bodies[0];
     let mut path = vec![w.c.body(b).expect("a body").pose.position];
     let n = get_in(&mut w, stance);
@@ -105,6 +138,24 @@ fn i11089_a_body_goes_down_into_a_boat_and_up_out_of_it_along_the_way() {
     assert_eq!(contact, climb_glide(2_150_000), "it takes a climb's time");
 }
 
+/// The way to a boat lies over the deck's last piece: level to its rim and then down, and back up to the rim first.
+#[test]
+fn i11089_a_body_goes_over_the_decks_rim_and_never_sinks_into_it() {
+    let (path, contact) = in_and_out_of(world_by_a_deck(), Stance::Sit, feet(BOAT));
+    within_a_walk("a boat by a deck", &path);
+    never_in_the_deck(&path);
+    let over = |q: &&Vec3| q.z < DECK && q.y == 0;
+    assert!(
+        path.iter().filter(over).count() > 2,
+        "past its floor, level"
+    );
+    let straight = climb_glide(2_150_000);
+    assert!(
+        (straight..straight + 2_000_000).contains(&contact),
+        "{contact} µs"
+    );
+}
+
 #[test]
 fn i11089_a_body_goes_up_onto_a_high_seat_and_down_from_it_along_the_way() {
     let sits = feet(HIGH);
@@ -134,8 +185,12 @@ fn i11089_a_seat_on_its_floor_is_got_onto_as_before() {
 /// Cut half way, it comes back the way it went, down or up, and stands where it began.
 #[test]
 fn i11089_a_sit_cut_half_way_comes_back_the_same_way() {
-    for (what, at) in [("a boat", BOAT), ("a high place", HIGH)] {
-        let mut w = world_at(at);
+    for (what, at, mut w) in [
+        ("a boat", BOAT, world_at(BOAT)),
+        ("a boat by a deck", BOAT, world_by_a_deck()),
+        ("a high place", HIGH, world_at(HIGH)),
+    ] {
+        let deck = what.ends_with("deck");
         let b = w.bodies[0];
         let start = w.c.body(b).expect("a body").pose.position;
         let n = get_in(&mut w, Stance::Sit);
@@ -143,7 +198,7 @@ fn i11089_a_sit_cut_half_way_comes_back_the_same_way() {
         let (mut path, mut t) = (vec![start], 0);
         path.extend(feet_until(&mut w, &mut t, half, 0));
         let on = path.last().expect("a tick").y;
-        assert!(on.abs() > feet(at).abs() / 3, "{what}: {on} µm on the way");
+        assert!(on.abs() > feet(at).abs() / 4, "{what}: {on} µm on the way");
         let left = w.slots.cancel(
             &mut w.c,
             &mut w.due,
@@ -157,6 +212,9 @@ fn i11089_a_sit_cut_half_way_comes_back_the_same_way() {
         assert_eq!(left, Some(false), "{what}: its place is given back");
         path.extend(feet_until(&mut w, &mut t, half + 6_000_000, 0));
         within_a_walk(what, &path);
+        if deck {
+            never_in_the_deck(&path);
+        }
         let p = w.c.body(b).expect("a body").pose;
         assert_eq!(p.position, start, "{what}: back where it began");
         assert!(matches!(p.support, Support::Surface { .. }));
