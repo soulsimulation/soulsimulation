@@ -4232,30 +4232,40 @@ mod on_its_own_floor {
     /// outline over it or under it: on the open ground, and on a floor of its building.
     #[test]
     fn i9142_a_thing_is_not_in_its_own_way_and_one_over_it_is() {
-        // The box upstairs right over the one downstairs.
+        // The box upstairs right over the one downstairs, and two alike one over the other out on the ground.
         let apart = r#""pose": [3000, 0, 3000, 0], "world": [3000, 3000, 3000, 0]"#;
         let over = r#""pose": [-3000, 0, -3000, 0], "world": [-3000, 3000, -3000, 0]"#;
-        assert!(TWO_FLOORS.contains(apart));
-        let im = import_eden::load(&TWO_FLOORS.replace(apart, over)).unwrap();
-        // The heights of the boxes with their outline.
-        let there = |f: &Fixed| -> BTreeSet<[i64; 2]> {
+        let out = |id: &str, y: i64, high: i64| {
+            format!(
+                r#"{{"id": "{id}", "def": "core-crate@1", "ref": "core-crate@1", "parent": null,
+                    "pose": [-9000, {y}, -9000, 0], "world": [-9000, {y}, -9000, 0], "scale_ppm": 1000000,
+                    "name": "{id}", "solids": [[0, 0, 150, 150, 0, 0, {high}, 0, 0]]}}, "#
+            )
+        };
+        let first = r#"{"id": "e_hall""#;
+        let both = out("e_out_low", 0, 200) + &out("e_out_high", 3000, 300) + first;
+        assert!(TWO_FLOORS.contains(apart) && TWO_FLOORS.contains(first));
+        let text = TWO_FLOORS.replace(apart, over).replace(first, &both);
+        let im = import_eden::load(&text).unwrap();
+        // The heights of the boxes about (`m`, `m`) m.
+        let there = |f: &Fixed, m: i64| -> BTreeSet<[i64; 2]> {
             let boxes = f.quads.iter().copied().zip(f.heights.iter().copied());
-            let about = |q: &Quad| (0..2).all(|i| q.iter().map(|p| p[i]).sum::<i64>() == -12 * M);
+            let about = |q: &Quad| (0..2).all(|i| q.iter().map(|p| p[i]).sum::<i64>() == 4 * m * M);
             let all = boxes.chain(f.under.iter().copied());
             all.filter(|(q, _)| about(q)).map(|(_, h)| h).collect()
         };
         let (low, high) = ([0, 200_000], [UP, UP + 300_000]);
         let from_high = [low, high].map(|h| h.map(|y| y - UP));
-        for (ground, both, thing, left) in [
-            ("world", [low, high], "e_low", high),
-            ("world", [low, high], "e_high", low),
-            (HIGH, from_high, "e_high", from_high[0]),
+        for (ground, m, both, thing, left) in [
+            ("ground", -9, [low, high], "e_out_low", high),
+            ("ground", -9, [low, high], "e_out_high", low),
+            (HIGH, -3, from_high, "e_high", from_high[0]),
         ] {
             let ground = im.nodes[ground];
             let fixed = Fixed::of(&im.tree, ground).unwrap();
-            assert_eq!(there(&fixed), BTreeSet::from(both));
+            assert_eq!(there(&fixed, m), BTreeSet::from(both), "{thing}");
             let rest = fixed.without(&im.tree, ground, im.nodes[thing]).unwrap();
-            assert_eq!(there(&rest), BTreeSet::from([left]), "{thing}");
+            assert_eq!(there(&rest, m), BTreeSet::from([left]), "{thing}");
         }
     }
 

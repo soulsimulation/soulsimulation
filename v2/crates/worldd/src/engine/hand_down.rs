@@ -76,6 +76,9 @@ fn pose(e: impl std::fmt::Debug) -> Refusal {
     refusal("part-pose", format!("{e:?}"))
 }
 
+/// A part's grips as it lies in a crew's slot.
+type Grips<'a> = dyn Fn((Vec3, Quat)) -> Vec<Point> + 'a;
+
 /// The way out of its place of `part`, a `load` for two who stand at `ends` on `ground`, front and back, beside it, with
 /// `above` the members apart from them and `points` its grips in the crew's slot. `check` is what the take would be from
 /// two places, asked for those the two have when the part is over their hands, moved to its place.
@@ -83,7 +86,7 @@ pub(super) fn handed_out(
     (tree, loads, c): (&Tree, &BTreeMap<String, Load>, &Controller),
     (ground, part, load): (Id, Id, &Load),
     ends: [Vec3; 2],
-    (above, points): (&[Stands], &dyn Fn((Vec3, Quat)) -> Vec<Point>),
+    (above, points): (&[Stands], &Grips),
     check: &TakeFrom,
 ) -> R<FedOut> {
     let unread = || refusal("carry-geometry", show(ground));
