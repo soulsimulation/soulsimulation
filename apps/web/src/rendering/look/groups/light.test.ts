@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { skyColours, skyOnGround, UP } from '../environment/sky-colours.ts';
 import { duskShare, skyShares } from '../environment/sky-light.ts';
-import { divided, divideLight, flat, PAGE_SHARE, skyKeeps } from './light.ts';
+import { divided, divideLight, flat, nightLift, PAGE_SHARE, skyKeeps } from './light.ts';
 import { lookFrames, lookPatches } from '../registry.ts';
 import { resolveLook } from '../record.ts';
+import { WORLD_LOOKS } from '../worlds.ts';
 
 (globalThis as { location?: unknown }).location ??= new URL('https://example.org/w/test/');   // the page's address, which the sun's place asks for
 const { Daylight } = await import('../../../daylight.ts');
@@ -60,4 +61,22 @@ void test('the sky keeps its part at noon, and lets it go smoothly as the sun go
   const at = (degrees: number) => skyKeeps(Math.sin(degrees * Math.PI / 180));
   assert.deepEqual([at(-5), at(14.9), at(35.1), at(90)], [0, 0, 1, 1]); near(at(24.6), 0.5, 0.02);
   for (let d = 15; d < 35; d++) assert.ok(at(d + 1) > at(d));
+});
+
+void test('a night drawn through a dark curve gets more light from the sky, a day never, and a world that is bright enough nothing', () => {
+  const dim = { curve: 'neutral', nightExposure: 1.35 };
+  near(nightLift(dim, 0), 1.5 / 1.35); assert.equal(nightLift(dim, 1), 1); assert.equal(nightLift({ ...dim, curve: 'page' }, 0), 1);
+  for (const id of ['verdelis-eden-1', 'eden-2026-1']) assert.equal(nightLift(WORLD_LOOKS[id]!.tone as typeof dim, 0), 1, id);
+  const lights = new Daylight(new THREE.Scene()), light = lookFrames().find((f) => f.id === 'light')!, end = light.start?.({ light: lights } as never);
+  const of = (nightExposure: number, at: string) => {
+    const record = resolveLook('full', { light: { sunShare: 0.8 }, environment: { on: true, hold: true }, tone: { curve: 'neutral', nightExposure } });
+    lights.setLookScale(1, 1, 1); divided.sun = divided.hemi = 1; lights.update(at);
+    for (let i = 0; i < 3; i++) { light.frame!({ light: lights, daylight: lights.daylight, record } as never); lights.update(at); }
+    return [lights.sun.intensity, lights.hemi.intensity, divided.sky];
+  };
+  const noon = '2026-03-20T12:00:00', night = '2026-03-20T22:30:00';
+  assert.deepEqual(of(1.35, noon), of(1.5, noon));
+  const [, hemi, sky] = of(1.35, night), [, hemiWas, skyWas] = of(1.5, night); near(hemi! / hemiWas!, 1.5 / 1.35, 0.004); near(sky! / skyWas!, 1.5 / 1.35, 0.004);
+  if (typeof end === 'function') end(); lights.update(night); const fresh = new Daylight(new THREE.Scene()); fresh.update(night);
+  near(lights.hemi.intensity, fresh.hemi.intensity); near(lights.fill.intensity, fresh.fill.intensity);
 });
