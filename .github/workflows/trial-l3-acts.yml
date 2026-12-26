@@ -1,0 +1,27 @@
+# Trial, never merged: the engine's act tests and the entries' tests for two changes of one lane.
+name: trial-l3-acts
+on: { push: { branches: [trial/l3-acts-1] } }
+permissions: { contents: read }
+concurrency: { group: trial-l3-acts, cancel-in-progress: true }
+env: { BRAIN_MODE: fake, CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: '0' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  engine:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: players-long, sha: e19b39834a79b3cf7a2b3f9a6efbefa2965f358d, run: 'v2/tools/ci.sh worldd-long' }
+          - { what: players-units, sha: e19b39834a79b3cf7a2b3f9a6efbefa2965f358d, run: 'cd v2 && cargo fmt --all --check && cargo clippy -p worldd --all-targets --locked -- -D warnings && cargo test -p worldd --locked --lib --bins' }
+          - { what: players-rest, sha: e19b39834a79b3cf7a2b3f9a6efbefa2965f358d, run: 'cd v2 && cargo test -p skills -p replica --locked' }
+          - { what: supper-long, sha: fbcde4eab282b84ea354429f9fb4f4aab9e71ebb, run: 'v2/tools/ci.sh worldd-long' }
+          - { what: supper-rest, sha: fbcde4eab282b84ea354429f9fb4f4aab9e71ebb, run: 'cd v2 && cargo test -p skills -p replica --locked && cargo test -p worldd --locked --lib --bins' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: '${{ matrix.sha }}' }
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift; df -h /
+      - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update -c clippy -c rustfmt -t wasm32-unknown-unknown
+      - run: ${{ matrix.run }}
