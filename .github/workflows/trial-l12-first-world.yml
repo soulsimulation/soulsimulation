@@ -1,0 +1,81 @@
+# Trial, never merged: what #10885 to #10888 ask, tried with the published release 0.200 on hosted machines.
+name: trial l12 first world
+on: { push: { branches: [trial/l12-first-world] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  clean-linux:
+    runs-on: ubuntu-24.04
+    container: node:22-bookworm-slim
+    timeout-minutes: 30
+    steps:
+      - run: apt-get update -qq; apt-get install -yqq git ca-certificates procps > /dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash trial-first/first.sh
+  clean-mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: bash trial-first/first.sh
+  one-line-changed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - run: |
+          unset CI; git clone -q --depth 1 --branch v0.200 https://github.com/soulsimulation/soulsimulation && cd soulsimulation
+          printf '\n// one line more\n' >> v2/crates/sim/src/gaits/mod.rs
+          v2/tools/dev/run.sh --copy pond-village --plan | tee plan; grep -E 'builds +the engine|builds +' plan
+          s=$SECONDS; v2/tools/dev/run.sh --copy pond-village > log 2>&1 & p=$!
+          until grep -q '^end ' log; do kill -0 $p || { tail -60 log; exit 1; }; sleep 2; done
+          grep -E '^(run\.sh|ready|copy)' log; echo "RIGHT with one line changed it built and was up in $(( SECONDS - s )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          soul=$(sed -n 's/^soul  \(.*\) look  .*/\1/p' log); "$soul" act life:join --wait > /dev/null; "$soul" act bank-bench --wait > /dev/null; "$soul" look | grep -Eo '"bank-bench \([^,]*, [0-2]\.[0-9]+ m\)"'; kill -TERM $p
+  stays:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: v0.200 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile > /dev/null; pnpm assets:pull --quiet --set web,runtime | tail -2
+      - name: The programs as run.sh fetches them, then the release's own check of a copy that stays
+        run: |
+          unset CI; PATH=$(node -p 'process.env.PATH.split(":").filter((d) => !require("fs").existsSync(d + "/cargo")).join(":")')
+          v2/tools/dev/run.sh --copy pond-village > log 2>&1 & p=$!
+          until grep -q '^end ' log; do kill -0 $p || { cat log; exit 1; }; sleep 1; done; cat log; ps -Ao args | grep -E '(worldd|gatewayd) ' | grep -v grep | cut -c1-200
+          at=$(ps -Ao args | grep -oE '^/[^ ]*/worldd' | head -1); kill -TERM $p; wait $p || true
+          pkg=$(find -L . "$HOME/.cache" "$HOME/Library/Caches" -name 'replica_bg.wasm' -not -path '*/node_modules/*' 2> /dev/null | head -5); echo "$at"; echo "$pkg"
+          V2_BIN=$(dirname "$at") V2_REPLICA_PKG=$(cd "$(dirname "$(head -1 <<< "$pkg")")" && pwd) node v2/tools/dev/copy.smoke.mjs 2>&1 | tee said; echo "RIGHT copy.smoke of v0.200 with the published programs on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"; cat said >> "$GITHUB_STEP_SUMMARY"
+  engines:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          for k in 2.48 2.50 2.51; do mkdir -p "/tmp/kits/$k" && (cd "/tmp/kits/$k"; for f in tar.gz sha256; do curl -fsSLO "https://github.com/$GITHUB_REPOSITORY/releases/download/kit-$k/souls-kit-$k.$f"; done; sha256sum -c "souls-kit-$k.sha256"; tar -xzf "souls-kit-$k.tar.gz"; ls bin/linux-x64); done
+          unset CI; node trial-first/engines.mjs /tmp/kits
+  night:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          unset CI; sudo systemctl stop systemd-timesyncd chrony 2> /dev/null || true
+          node trial-first/night.mjs out 1,10,10
+      - if: always()
+        run: cat out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
