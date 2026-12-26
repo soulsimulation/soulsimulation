@@ -8,8 +8,8 @@ import { setPreviewed } from '../v2-engine/previewed.ts';
 import { isPlace, isThing, type BuildNode } from '../v2-engine/creator-build.ts';
 import { placedOf } from '../v2-engine/world-state.ts';
 
-/** Whether every creator's page shows the boxes: off until they are approved. The address decides for one page (`?boxes=1`, `?boxes=0`). */
-export const PREVIEW_BOXES = false;
+/** Whether every creator's page shows the boxes. The address decides for one page (`?boxes=1`, `?boxes=0`). */
+export const PREVIEW_BOXES = true;
 export const previewBoxes = (search = typeof location === 'undefined' ? '' : location.search): boolean => {
   const said = new URLSearchParams(search).get('boxes');
   return said === null ? PREVIEW_BOXES : said === '1';
