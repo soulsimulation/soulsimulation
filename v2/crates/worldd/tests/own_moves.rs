@@ -178,11 +178,7 @@ async fn opened(tag: &str, souls: u64) -> (Seeded, PathBuf, Served, Scope, God) 
     let d = scratch(tag);
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
-    std::fs::copy(
-        content("body/humanoid.json"),
-        entries.join("humanoid.json"),
-    )
-    .unwrap();
+    std::fs::copy(content("body/humanoid.json"), entries.join("humanoid.json")).unwrap();
     let facts = testworld::generate(1, 0).unwrap().text;
     let w = seed_entries(&d, &facts, souls, (5, 5), Some(&entries));
     let (id, actor) = creator(0xda);
@@ -333,9 +329,8 @@ fn shared(plain: &str, moves: &str, mv: &str, beat: bool) -> String {
     let role = format!(
         r#"{{"need":"required","move":"{mv}",{beat}"places":{{"in":"here","within_mm":6000}}}}"#
     );
-    let link = |n: u8| {
-        format!(r#"{{"n":{n},"from":"body","most":1,"audience":{{"rule":"everyone"}}}}"#)
-    };
+    let link =
+        |n: u8| format!(r#"{{"n":{n},"from":"body","most":1,"audience":{{"rule":"everyone"}}}}"#);
     format!(
         r#"{{"format":"souls-entry/1","kind":"{plain}","owner":"thing",
         "links":{{"one":{},"other":{}}},
@@ -370,7 +365,11 @@ fn live(w: &Seeded, plain: &str) -> Option<(Id, usize, bool)> {
         Some(Value::Array(m)) => m.len(),
         _ => 0,
     };
-    Some((*id, members, n.fields.get(&F_STATE) == Some(&Value::Uint(2))))
+    Some((
+        *id,
+        members,
+        n.fields.get(&F_STATE) == Some(&Value::Uint(2)),
+    ))
 }
 
 fn asks(h: &mut Hand, verb: &str, target: Id, name: Option<&str>) {
@@ -390,7 +389,10 @@ fn together(w: &Seeded, hands: &mut [Hand], plain: &str) {
         rows.find(|a| a.get("kind").and_then(json::Value::str) == Some(plain))
             .cloned()
     });
-    assert!(row.get("near_m").is_none(), "nobody need stand near: {row:?}");
+    assert!(
+        row.get("near_m").is_none(),
+        "nobody need stand near: {row:?}"
+    );
     let name = row.get("name").and_then(json::Value::str).unwrap();
     asks(&mut hands[0], "activity:propose", w.ground, Some(name));
     let (a, ..) = found("the proposed activity", || live(w, plain));
@@ -410,7 +412,9 @@ fn over(w: &Seeded, hands: &mut [Hand], plain: &str, beat: bool) {
         }
     }
     found("nobody is in it", || {
-        live(w, plain).is_none_or(|(_, members, _)| members == 0).then_some(())
+        live(w, plain)
+            .is_none_or(|(_, members, _)| members == 0)
+            .then_some(())
     });
 }
 
@@ -465,7 +469,10 @@ async fn a_roles_own_movement_is_made_where_each_member_stands_and_full_hands_le
         let of = format!("worldd: {}'s move was not aimed: ", show(bodies[1]));
         let why = process.line(&of, 30);
         println!("{plain}: {why}");
-        assert!(why.contains("hands-full") && why.contains("cheer_on"), "{why}");
+        assert!(
+            why.contains("hands-full") && why.contains("cheer_on"),
+            "{why}"
+        );
         let (_, with) = found("the other makes it", || last(bodies[0], &full));
         assert_eq!(with.len(), 2, "{with:?}");
         assert_eq!(last(bodies[1], &full), None, "not with a full hand");
