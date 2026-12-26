@@ -512,9 +512,10 @@ export class WorldBroadcast {
   private direct(frame: Record<string, SampledEntity>, records: Record<string, Entity>, scene: SpatialScene | null,
     tick: number, dt: number, aspect: number, wallSeconds: number, movementDt: number,renderRoots:readonly THREE.Object3D[]=[] ) {
     if (!scene || !Number.isFinite(tick) || !Number.isFinite(dt) || dt <= 0) return null;
+    // (nothing found yet, or a seek that drops it: there is nothing old to offer, and the search goes on in pieces)
+    if (this.found && tick >= this.lastTick && this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
     if (tick < this.lastTick) this.reset(); // seek/epoch, never blend old and new scenes
     const people = Object.keys(frame).filter(id => records[id]?.kind === 'human').sort(); this.people = people;
-    if (this.drawn && wallSeconds - this.drawn.now > 2) this.back = true;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
     if (!people.length) { // nobody here at all: the town tour (Eden), else nothing to direct

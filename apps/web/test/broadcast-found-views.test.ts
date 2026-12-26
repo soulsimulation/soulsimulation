@@ -105,6 +105,16 @@ test('#10665: back after a while without a picture, the world built over meanwhi
   }
 });
 
+test('#10665: a pause before the first views are found does not put the whole search into one frame', async () => {
+  const usual = await world(0, hall), n = through(usual); assert.ok(n > 8);
+  for (const after of [1, 4]) {
+    const w = await world(0, hall); for (let i = 0; i < after; i++) w.step();
+    assert.equal(w.b.found, null); w.wait(3); assert.ok(w.step(), 'the named views meanwhile'); assert.equal(w.b.found, null, 'not in the frame after the pause');
+    // (it begins anew, but what was cut into cells before the pause stays cut)
+    assert.ok(through(w) > n / 2, 'still in pieces'); assert.equal(told(w), told(usual));
+  }
+});
+
 test('#10665: a world always being built still has its views found', async () => {
   const w = await world(undefined); let n = 0;
   while (!w.b.found) { w.build(houses); w.step(); assert.ok(++n < 400, 'found within a few seconds'); }
