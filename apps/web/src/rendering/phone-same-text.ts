@@ -6,8 +6,8 @@ import * as THREE from 'three';
 
 const COLOURED = 'defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR ) || defined( USE_BATCHING_COLOR )';
 /** Only for three's standard surfaces: both parts of those are whole, and it is they that are long. */
-const standard = (then: string, otherwise = '') => `\n#ifdef STANDARD\n${then}\n#else\n${otherwise}\n#endif\n`;
-const flat = (text: string) => `\n#if defined( STANDARD ) && defined( FLAT_SHADED )\n${text}\n#endif\n`;
+const standard = (then: string, otherwise = '') => `\n#if defined( STANDARD ) && ! defined( L14_OWN )\n${then}\n#else\n${otherwise}\n#endif\n`;
+const flat = (text: string) => `\n#if defined( STANDARD ) && ! defined( L14_OWN ) && defined( FLAT_SHADED )\n${text}\n#endif\n`;
 const BEGIN = /#ifdef FLAT_SHADED\s+vec3 fdx[\s\S]+?#else\s+vec3 normal = normalize\( vNormal \);\s+#ifdef DOUBLE_SIDED\s+normal \*= faceDirection;\s+#endif\s+#endif/;
 /** A flat surface's corners have no normal: that is how the card knows it. Of a surface with one side only its front is ever drawn. */
 const NORMAL = `vec3 flatX = dFdx( vViewPosition ), flatY = dFdy( vViewPosition );
@@ -17,8 +17,8 @@ type Parts = Record<string, string>;
 /** Changes three's parts, all or none. Exported for its test. */
 export function sameTextIn(parts: Parts): boolean {
   if (!BEGIN.test(parts.normal_fragment_begin) || !parts.color_fragment.includes('diffuseColor *= vColor;') || !parts.color_pars_fragment.includes('varying vec4 vColor;')) return false;
-  parts.color_pars_vertex += `\n#if defined( STANDARD ) && ! ( ${COLOURED} )\nvarying vec4 vColor;\n#endif\n`;
-  parts.color_vertex = `#if defined( STANDARD ) && ! ( ${COLOURED} )\nvColor = vec4( 1.0 );\n#endif\n${parts.color_vertex}`;
+  parts.color_pars_vertex += `\n#if defined( STANDARD ) && ! defined( L14_OWN ) && ! ( ${COLOURED} )\nvarying vec4 vColor;\n#endif\n`;
+  parts.color_vertex = `#if defined( STANDARD ) && ! defined( L14_OWN ) && ! ( ${COLOURED} )\nvColor = vec4( 1.0 );\n#endif\n${parts.color_vertex}`;
   parts.color_pars_fragment = standard('varying vec4 vColor;', parts.color_pars_fragment);
   parts.color_fragment = standard('diffuseColor *= vColor;', parts.color_fragment);
   parts.normal_pars_vertex += flat('varying vec3 vNormal;');
