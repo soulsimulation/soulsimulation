@@ -61,6 +61,16 @@ test('#11025: the page draws no second car where a ride has its own; a cable car
   const still = entry('big_wheel'); still.looks.table = []; assert.deepEqual([turningParts(still), car(still)], [null, true]);
 });
 
+test('#11025: a hinged door or gate is no turning ring: not on a ride that runs there and back, nor beside one that goes round', () => {
+  const hinged = (e: Entry) => { // a gate at the ring's edge that opens about the same axis, named first
+    (e.looks as unknown as { shape: { shapes: object[] } }).shape.shapes.push({ kind: 'box', at: [4000, 500, 0], size: [600, 1000, 40], role: 'gate_leaf', pivot: [3700, 500, 0], tint: 'oak' });
+    e.looks.table.unshift({ do: 'rotate', part: 'gate_leaf', axis: 'y', when: 'under_way' } as never); return e; };
+  assert.equal(turningParts(hinged(entry('carousel')))?.role, turningParts(entry('carousel'))!.role, 'the platform goes round, not the gate');
+  const [there, once] = [hinged(entry('carousel')), hinged(entry('carousel'))] as unknown as { ride: { returns: boolean; stops: string[] } }[];
+  there.ride.returns = true; once.ride.stops = ['gate', 'gate'];
+  assert.deepEqual([there, once].map((e) => turningParts(e as never)), [null, null], 'its seats go there and back, or stay in it');
+});
+
 test('#11025: a seat that stands is posted by where it stands, not ten times a second, and is where the world has it all the way', () => {
   const T = 1_000_000_000_000, S = 1_000_000; let asked = 0; // stands, goes 3 m in 2.5 s from 41.3 s on, stands again
   const x = (s: number) => Math.min(3, Math.max(0, (s - 41.3) / 2.5 * 3)), at: CourseAt = (_f, t) => { asked++; const s = (Number(t) - T) / S, goes = s > 41.3 && s < 43.8; return [BigInt(Math.round(x(s) * S)), 0n, 0n, goes ? 1_200_000n : 0n, 0n, 0n]; };
