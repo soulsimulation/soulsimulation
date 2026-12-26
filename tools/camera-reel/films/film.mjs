@@ -2,7 +2,7 @@
 // camera-reel/films/film.mjs: a recorded span of a world, filmed by the page's own Broadcast (#10944).
 //
 //   node tools/camera-reel/films/film.mjs --recording <folder> --from <s> --to <s> --out <file.mp4>
-//        [--query director=stories] [--seed 1] [--build <built page>] [--lead 60] [--hour 12:00]
+//        [--query director=stories] [--seed 1] [--build <built page>] [--lead 85] [--hour 12:00]
 //        [--size 1280x720] [--fps 30] [--past] [--gpu gl-egl] [--deadline <s>] [--eye <x,y,z>] [--at <x,y,z>] [--hold <s>]
 //
 // --recording  a folder with the world's folder in `world/` and, if there, `cast.json` (`from_us`: where the seconds
@@ -41,7 +41,12 @@ import { gpuArgs } from '../take.mjs';
 import { generationFor, Live, readStream } from './stream.mjs';
 
 export const TICK_US = 50_000;
-const SITE = 'https://recorded.invalid', WORLD = 'recorded', SETTLE_S = 3, STEADY_S = 15, RUN_IN_S = 5;
+const SITE = 'https://recorded.invalid', WORLD = 'recorded', SETTLE_S = 3, RUN_IN_S = 5;
+/** So long the page is stepped before its Broadcast begins, ms after the first step: ten a second, and at the film's rate
+ *  for the last 5 s. After 15 s its playhead was some millionths of a second off, otherwise each time, and a camera that
+ *  decides every 0.3 s, just 9 pictures, then did so after 9 or after 10. After 40 s it goes on alike to the last digit. */
+export const STEADY_S = 40;
+export const steadySteps = (fps) => [...Array.from({ length: (STEADY_S - 5) * 10 }, (_, i) => (i + 1) * 100), ...Array.from({ length: 5 * fps }, (_, i) => (STEADY_S - 5) * 1000 + Math.round((i + 1) * 1000 / fps))];
 /** What a page asks its site and its world's door for (who is here, which worlds there are): a recording has neither. */
 export const NO_SITE = /^\/(?:__sim\/worlds(?:\.json|\/[^/]+)|w\/[^/]+\/v1\/world\/(?:visitors|context|seq))$/;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -156,15 +161,15 @@ export function momentsOf(ticks, fps = 30) {
 
 /** Films, or fails within the deadline with nothing left where the film should be. */
 export async function film(o) {
-  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? 60) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`, `${out}.track.json`]) rmSync(f, { force: true }); };
+  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? 85) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`, `${out}.track.json`]) rmSync(f, { force: true }); };
   mkdirSync(dirname(out), { recursive: true }); drop();
   const work = take({ ...o, out }, open); work.catch(() => { /* after the deadline nobody waits for it */ });
   try { return await within(work, ms, 'the film'); }
   catch (e) { for (const c of open) c.kill?.(); await within(Promise.all(open.map((c) => c.close?.())), 15_000, 'closing the browser').catch(() => { /* the process ends it */ }); drop(); throw e; }
 }
 
-async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = 60, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, log = () => {} }, open) {
-  if (!past && lead < 30) throw Error('--lead is less than 30 s');
+async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = 85, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, log = () => {} }, open) {
+  if (!past && lead < 55) throw Error('--lead is less than 55 s');
   if (!(to > from)) throw Error('--to is before --from');
   recording = resolve(recording); build = resolve(build);
   const [width, height] = size.split('x').map(Number), worldDir = join(recording, 'world'), gens = readStream(worldDir);
@@ -233,9 +238,9 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     // from the run-in on the clock is stepped, whatever the machine did before it. The run-in is not kept: the page's pace
     // settles in it, and Broadcast is at work when the film begins (a range of the past begins on its first picture)
     // Before it the page is stepped too, its camera still: its playhead goes toward its place by half in 1.4 s, so by then it
-    // is where it would be however the page loaded (live-clock.ts CATCH_S). STEADY_S leaves less than a thousandth.
+    // is where it would be however the page loaded (live-clock.ts CATCH_S), to the last digit.
     const runIn = past ? 0 : RUN_IN_S * fps, stop = past ? Math.round(pageMs()) + 1000 : startMs - RUN_IN_S * 1000, first = stop + runIn * 1000 / fps;
-    const steady = past ? 0 : STEADY_S * fps, mark = stop - 500 - steady * 1000 / fps;
+    const steady = past ? [] : steadySteps(fps), mark = stop - 500 - (past ? 0 : STEADY_S * 1000);
     if (!past) await wait(Math.max(0, mark - pageMs() - 1000));
     if (!past && pageMs() > mark) throw Error('the page was ready too late to be stepped in: a longer --lead');
     stood = past ? stop : mark; await page.clock.pauseAt(stood);
@@ -255,8 +260,8 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     const ff = encoder('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-an', '-map_metadata', '-1', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out]);
     open.push(ff);
     const s0 = Date.now();
-    for (let i = 1; i <= steady; i++) { const next = mark + Math.round(i * 1000 / fps); await page.clock.fastForward(next - stood); stood = next; await tell(); await inHand(); }
-    if (steady) log(`stepped in, ${((Date.now() - s0) / steady).toFixed(0)} ms a step`);
+    for (const ms of steady) { const next = mark + ms; await page.clock.fastForward(next - stood); stood = next; await tell(); await inHand(); }
+    if (steady.length) log(`stepped in, ${((Date.now() - s0) / steady.length).toFixed(0)} ms a step`);
     // (half a second is left for making the film's Broadcast)
     await page.evaluate(() => window.__soulsShot.play());
     // the shot's own Broadcast is made in the next picture. It begins with no shot before it, and with its planner loaded

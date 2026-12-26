@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, workerAnswers, workerClock, nothingChosen, unexplained } from './film.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, workerAnswers, workerClock, STEADY_S, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { flaws, rounds, unlike } from './pair.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
@@ -228,4 +229,16 @@ test('every part is given out as long after its half second, unless it tells of 
   assert.equal(givenOut(part(0, HALF)), ms(HALF) + PART_LAG_MS);
   assert.equal(givenOut(part(0, HALF + 150_000)), ms(HALF) + PART_LAG_MS);
   assert.equal(givenOut(part(0, HALF + 850_000)), ms(HALF + 850_000) + 100, 'never before it could be known');
+});
+
+test('however late the page loaded, its playhead goes on by the same steps from where the film\'s Broadcast begins, to the last digit', () => {
+  const start = 35_965_652_456, runs = [-1, -.4, 0, .01, .7, 3, 5, 12].map((late) => {
+    const c = new LiveClock(), steps = []; c.tick = start - late * 20;
+    let at = 0; const step = (ms) => { const was = c.tick; c.step((ms - at) / 1000, start + ms / 50, 20, null, null); at = ms; return c.tick - was; };
+    steadySteps(30).forEach(step);
+    for (let i = 1; i <= 90 * 30; i++) steps.push(step(STEADY_S * 1000 + Math.round(i * 1000 / 30)));
+    return { off: Math.abs(c.tick - start - (STEADY_S + 90) * 20), steps: steps.join() };
+  });
+  assert.equal(new Set(runs.map((r) => r.steps)).size, 1);
+  assert.ok(Math.max(...runs.map((r) => r.off)) < 2e-5, 'a thousandth of a millisecond');
 });
