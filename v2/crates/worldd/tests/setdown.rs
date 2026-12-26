@@ -3255,7 +3255,10 @@ mod makes {
         if judged[2] < judged[1] {
             assert!(took >= Duration::from_millis(500), "too early: {took:?}");
         } else {
-            assert!(all < Duration::from_secs(3) + build * 2, "no limit: {all:?}");
+            assert!(
+                all < Duration::from_secs(3) + build * 2,
+                "no limit: {all:?}"
+            );
         }
         let r = put.got.err().expect("no place does");
         assert_eq!(r.name, "edit.would-cut-off");
@@ -3350,7 +3353,14 @@ mod makes {
             effects.push(create(n, id(body), BODY, g, *at));
             effects.push(create_with(n + 1, id(body + 1), RACK, g, *at, walls));
             let held = id(body + 2);
-            effects.push(create_in(n + 2, held, VESSEL, hand, Vec3::ZERO, crate_box()));
+            effects.push(create_in(
+                n + 2,
+                held,
+                VESSEL,
+                hand,
+                Vec3::ZERO,
+                crate_box(),
+            ));
             for (who, back) in [(id(body), 0), (id(body + 3), 900_000)] {
                 bodies.push(Who {
                     soul: who,
