@@ -2,7 +2,7 @@
 // upper floors and in basins; and a world may hold a body that is nobody's, a thing in the shape of a person.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WorldBroadcast, inDeepWater, type WaterAt } from '../src/WorldBroadcast.ts';
+import { WorldBroadcast, directed, inDeepWater, type WaterAt } from '../src/WorldBroadcast.ts';
 import { WorldDirector, candidates, type DirectorBody, type DirectorInput, type Landmark } from '../src/WorldDirector.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
@@ -88,6 +88,12 @@ test('in deep water is told by the water over the ground there; where the page c
   assert.equal(inDeepWater([20, 12, 0], 'idle', undefined), false); assert.equal(inDeepWater([20, 12, 0], 'idle', () => null), false);
 });
 
+test('who sits in a boat is no swimmer, whatever it does there; a swimmer stays one', () => {
+  const lake: WaterAt = () => ({ level: 12, ground: 9 }), of = (activity: string, base?: string) => directed('a', { ...at([20, 11.7, 0], activity), state: base ? { baseActivity: base } : {} }, { kind: 'human', human: {} } as unknown as Entity, [], lake);
+  for (const a of ['read', 'eat', 'wave', 'row', 'idle']) { assert.equal(of(a, 'sit').inWater, false, a); assert.equal(of(a).inWater, true, `${a}, with no seat`); }
+  assert.deepEqual(one(of('read', 'sit')), ['busy', 6]); for (const base of [undefined, 'sit']) for (const a of ['swim', 'tread']) assert.equal(of(a, base).inWater, true, `${a} ${base}`);
+});
+
 test('a body that is nobody\'s beside a Soul is no company of it: the planner films neither a scene with it nor it alone, whichever director chooses', async () => {
   // the real stage (camera/broadcast-page.ts), whose finder makes a group of bodies that stand together
   const g = globalThis as unknown as { Worker?: unknown; location?: unknown; window?: unknown }, was = g.location; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.window ??= globalThis;
@@ -157,14 +163,14 @@ async function idleNight(souls: P[], empty: P[], views: typeof PLACES[string]['v
 for (const search of ['', '?director=stories']) test(`a night with everybody idle${search}: views and Souls take turns, and no view follows itself`, async () => {
   for (const [name, w] of Object.entries(PLACES)) for (let seed = 1; seed <= 5; seed++) {
     const seen = await idleNight(w.souls, w.empty, w.views, seed, search), of = seen.flatMap((x) => x.of ?? []), say = `${name}, seed ${seed}: ${seen.map((x) => `${x.of ?? x.key} ${x.s}`).join(' | ')}`;
-    assert.ok(seen.every((x) => x.s <= 30), say); assert.ok(new Set(of).size >= 3, say); assert.ok(of.every((x, i) => x !== of[i - 1]), say); assert.ok(!of.some((x) => x.startsWith('empty')), say);
+    assert.ok(seen.every((x) => x.s <= 24), say); assert.ok(new Set(of).size >= 3, say); assert.ok(of.every((x, i) => x !== of[i - 1]), say); assert.ok(!of.some((x) => x.startsWith('empty')), say);
   }
   // three who stand together, each in the others' shot: each has a turn of its own
   const close = (await idleNight([[0, 0, 0], [2, 0, 0], [1, 0, 2]], [], [], 1, search)).flatMap((x) => x.of ?? []);
   assert.equal(new Set(close).size, 3, close.join()); assert.ok(close.every((x, i) => x !== close[i - 1]), close.join());
   // one alone: it and the views in turn
   const { views, empty } = PLACES['a town'], alone = await idleNight([[-100, 0, 0]], empty, views, 1, search), say = alone.map((x) => `${x.of ?? x.key} ${x.s}`).join(' | ');
-  assert.ok(alone.length > 20 && alone.every((x, i) => x.s <= 30 && (x.of === null || (x.of === 'soul0' && alone[i - 1]?.of !== 'soul0'))), say); assert.ok(alone.some((x) => x.of), say);
+  assert.ok(alone.length > 20 && alone.every((x, i) => x.s <= 24 && (x.of === null || (x.of === 'soul0' && alone[i - 1]?.of !== 'soul0'))), say); assert.ok(alone.some((x) => x.of), say);
 });
 
 test('a night with nobody there: views only, and they change', async () => {
@@ -183,4 +189,24 @@ test('the night turn is for a night with nobody doing anything: not by day, not 
   assert.ok(!turns(idle, .8).includes('b'), 'by day the town, as before'); assert.ok(!turns([...idle, body('c', -20, 0, 'paint')], 0).some((k) => k === 'a' || k === 'b'), 'one paints');
   assert.ok(!turns([...idle, body('c', -20, 0, 'walk')], 0, 1).some((k) => k === 'a' || k === 'b'), 'one walks');
   assert.deepEqual(turns([body('s', 5, 0, 'idle', { inWater: true })], 0), ['view']);
+});
+
+for (const stories of [false, true]) test(`a Soul's turn at night${stories ? ', ?director=stories' : ''}: short while it stands idle, its whole beginning once it begins something, and a line heard at once`, () => {
+  const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [0, 1, 0] }];
+  /** Each shot: when it begins, and whom it is of (a line that is spoken: 'line'). */
+  const film = (act: (t: number) => string[], line: [number, number] | null = null, end = 120) => { const d = new WorldDirector(1, { cast: true, stories }), out: [number, string][] = [];
+    for (let t = 0; t < end; t += .25) {
+      const c = d.choose({ bodies: act(t).map((a, i) => body(`s${i}`, 3 + i * 12, 0, a)), speaking: new Map(line && t >= line[0] && t < line[1] ? [['s1', { thread: 'talk', at: t }]] : []), now: t, landmarks: L, daylight: 0, ...(stories ? { stories: [] } : {}) });
+      const k = !c ? 'nothing' : c.kind !== 'subjects' ? 'view' : c.key.startsWith('conversation:') ? `line ${c.focus}` : c.focus; if (out.at(-1)?.[1] !== k) out.push([t, k]);
+    } return out; };
+  const paints = (from: number, to: number) => (t: number) => [t >= from && t < to ? 'paint' : 'idle', 'idle'];
+  assert.deepEqual(film(() => ['idle', 'idle']).slice(0, 6), [[0, 'view'], [14, 's0'], [28, 'view'], [42, 's1'], [56, 'view'], [70, 's0']]);
+  // the one filmed since 14 s begins to paint, early or late in its turn: it is on screen for at least a full hold from there
+  for (const from of [16, 22, 27]) { const seen = film(paints(from, 60)), [at, k] = seen[2]; assert.deepEqual(seen[1], [14, 's0']); assert.ok(at >= from + 24 && at <= from + 28, `paints at ${from}, left at ${at} for ${k}`); }
+  // it begins just after its turn, during a view: back as soon as a cut may come. During another's turn: that ends early
+  assert.deepEqual(film(paints(29, 60)).slice(2, 4), [[28, 'view'], [34, 's0']]); assert.deepEqual(film(paints(43, 80)).slice(3, 5), [[42, 's1'], [48, 's0']]);
+  // sleepers: never while somebody is awake; alone there, in turn
+  assert.deepEqual([...new Set(film(() => ['sleep', 'idle', 'sleep', 'sleep']).map((x) => x[1]))], ['view', 's1']); assert.deepEqual([...new Set(film(() => ['sleep', 'sleep', 'sleep']).map((x) => x[1]))], ['view', 's0', 's1', 's2']);
+  // a line begins during a view's hold: at once; during another Soul's turn: as soon as a cut may come
+  assert.deepEqual(film(() => ['idle', 'idle'], [35, 45])[3], [35, 'line s1']); assert.deepEqual(film(() => ['idle', 'idle'], [18, 28]).slice(1, 3), [[14, 's0'], [20, 'line s1']]);
 });

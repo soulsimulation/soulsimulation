@@ -365,6 +365,8 @@ export class WorldDirector {
   private screenCut = -Infinity;
   /** #6883: the last fresh framing the programme glided to (`noteFresh`). */
   private freshAt = -Infinity;
+  /** #10939: the Soul on screen did nothing worth leaving the town for when its shot began, and has not begun anything since. */
+  private idles = false;
   /** DIRECTOR2: a paired gesture lasts 2.5-5 s; when it starts inside the cut window of an unrelated cut it would be over
    *  before the camera may move. It stays a candidate for PAIR_LINGER s after it ends (the two are still face to face). */
   private pairs = new Map<string, { c: SubjectChoice; until: number }>();
@@ -391,7 +393,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.idles = false; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -510,7 +512,7 @@ export class WorldDirector {
       if (this.current && now - this.lastCut < MIN_CUT) { this.mark(this.current, input); this.rememberTalk(); return this.current; }
       this.lastCut = now; this.noise.clear();
     }
-    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) this.since = this.shownAt = now; this.current = choice; }
+    if (choice && choice !== this.current) { if (choice.key !== this.current?.key) { this.since = this.shownAt = now; this.idles = choice.kind === 'subjects' && choice.score < LANDMARK_SCORE; } this.current = choice; }
     if (choice?.kind !== 'subjects' || choice.tier !== 1) this.waited = false;
     if (choice) this.mark(choice, input);
     this.rememberTalk();
@@ -842,16 +844,20 @@ export class WorldDirector {
   }
   private decide(input: DirectorInput, all: SubjectChoice[], floor: 'only' | 'away' | null = null, mine: { ids: string[]; share: number; on: boolean } | null = null): DirectorChoice | null {
     const now = input.now;
-    const cur = this.current, held = now - this.since;
+    const cur = this.current;
     const curNow = cur?.kind === 'subjects' ? all.find(c => c.key === cur.key) ?? null : null;
+    // #10939: by night, a Soul filmed while it stood idle begins something: its hold starts anew, once, so its beginning is
+    // not cut off (nor by HOLD_LIMIT); until then its turn is as long as a view's
+    if (this.idles && curNow && curNow.score >= LANDMARK_SCORE && night(input)) { this.idles = false; this.since = this.freshAt = now; this.cooling.delete(curNow.key); }
+    const held = now - this.since, longest = this.idles && night(input) ? LANDMARK_HOLD : MAX_HOLD;
     const effective = (c: SubjectChoice) => this.effective(c, now);
     // Something happening: an event (conversation, game, paired gesture, arrival, ride) or a talk; one Soul busy alone is not.
     const happening = (c: SubjectChoice) => EVENT.test(c.key) || c.key.startsWith('talk:') || c.score >= 9;
-    if (cur?.kind === 'subjects' && curNow && held >= (cur.phase === 'conversing' ? CONVERSATION_MAX_HOLD : MAX_HOLD)) {
+    if (cur?.kind === 'subjects' && curNow && held >= (cur.phase === 'conversing' ? CONVERSATION_MAX_HOLD : longest)) {
       // Variety: a long-held subject gives way to something else that is happening, else to a wide view of the town; while
       // nothing else happens the camera stays with it (never an empty landmark while something happens).
       const other = all.some(c => c.key !== cur.key && happening(c));
-      if (other || !happening(curNow)) { this.cooling.set(cur.key, now + COOLDOWN); if (!other && input.landmarks.length && !this.viewHeld(now)) { const v = this.landmark(input, now, false) ?? (night(input) ? this.spent(input, now, floor) : null); if (v || !this.resting(input)) return v; } } // (#6511: not while views wait; #7964: nor while they rest; #10939: at night one shown already, after a Soul's turn)
+      if (other || !happening(curNow)) { this.cooling.set(cur.key, now + COOLDOWN); if (!other && input.landmarks.length && !this.viewHeld(now)) { const v = this.landmark(input, now, false) ?? (night(input) ? this.spent(input, now, floor) : null); if (v && this.idles && night(input)) this.cooling.delete(cur.key); if (v || !this.resting(input)) return v; } } // (#6511: not while views wait; #7964: nor while they rest; #10939: at night one shown already, after a Soul's turn; and one who stood idle may come back at once when it begins something)
       else this.since = now - (cur.phase === 'conversing' ? CONVERSATION_MIN_HOLD : MIN_HOLD);
     }
     if (this.cast && cur?.kind === 'subjects' && now - Math.max(this.lastCut, this.freshAt) >= HOLD_LIMIT) {
@@ -983,11 +989,13 @@ export class WorldDirector {
   }
   /** #10939: at night, with nobody doing anything or walking, the Soul a shot was of longest ago (never first), then the
    *  one nearest `view`: at night only views with a Soul near are drawn, often a single one, which followed itself for as
-   *  long as everybody stood idle. Not one in the water, which is never a shot of its own. */
+   *  long as everybody stood idle. One asleep only when nobody there is awake; not one in the water, which is never a
+   *  shot of its own. */
   private nightTurn(input: DirectorInput, all: readonly SubjectChoice[], floor: 'only' | 'away' | null, view: Landmark): SubjectChoice | null {
     if (!night(input) || floor === 'only' || all.some(c => c.score >= LANDMARK_SCORE) || input.bodies.some(b => activityScore(b.activity).score >= ACTING || this.walker(input, b.id))) return null;
     const far = (c: SubjectChoice) => { const b = input.bodies.find(x => x.id === c.focus)!; return Math.hypot(b.p[0] - view.target[0], b.p[2] - view.target[2]); };
-    const turn = all.filter(c => c.label !== 'swimming').map(c => ({ c, at: this.shown.focus.get(c.focus) ?? -1e9, far: far(c) })).sort((a, b) => a.at - b.at || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
+    const dry = all.filter(c => c.label !== 'swimming'), awake = dry.filter(c => c.label !== 'sleeping');
+    const turn = (awake.length ? awake : dry).map(c => ({ c, at: this.shown.focus.get(c.focus) ?? -1e9, far: far(c) })).sort((a, b) => a.at - b.at || a.far - b.far || a.c.key.localeCompare(b.c.key))[0]?.c;
     // (its last turn's cooling is over: it would be left at once)
     if (turn) this.cooling.delete(turn.key);
     return turn ?? null;

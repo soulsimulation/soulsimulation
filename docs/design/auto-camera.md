@@ -120,7 +120,9 @@ Rules that hold across both tables:
 
 At night only views with a Soul within `VIEW_NEAR` (30 m) are drawn, when any has one, lit things first. While nobody does
 anything, a view gives way after its hold to a Soul there, the one shown longest ago first, and then a view may come again
-(`nightTurn`, #10939).
+(`nightTurn`, #10939); one asleep has a turn only when nobody there is awake. By night a Soul who stands idle is shown for as
+long as a view (`LANDMARK_HOLD`, 14 s). When it begins something in that time, its hold starts anew, once: it is shown from
+there for up to `MAX_HOLD`.
 
 **When nothing films a choice.**
 - Until the planner's chunk has loaded, or on a frame it answers nothing, Broadcast holds the view already on screen; with none, the opening town view.
