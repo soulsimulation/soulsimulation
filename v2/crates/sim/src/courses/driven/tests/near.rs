@@ -72,6 +72,24 @@ fn two_come_to_one_place_and_either_drives_off() {
     }
 }
 
+/// The point is a hut itself, as whoever names one means it: both come to stand by it.
+#[test]
+fn two_come_to_stand_by_a_hut() {
+    for (hx, hz) in [(M, M), (3 * M / 2, M), (4 * M / 5, 6 * M / 5)] {
+        let ground = cut_square(30 * M, &[solid(0, 0, hx, hz)], None);
+        for make in [bicycle(), car()] {
+            let what = format!("a hut {hx} by {hz}, {:?}", make.half);
+            let first = end_of(comes(&ground, &make, at(-4, -20, 0), [0, 0], &[]), &what);
+            let there = [parked(&make, first)];
+            let then = comes(&ground, &make, at(4, -20, 0), [0, 0], &there);
+            println!("driven: {what}: {first:?}, {then:?}");
+            let then = end_of(then, &what);
+            assert!(off(first.at, [0, 0]) <= NEAR && off(then.at, [0, 0]) <= NEAR, "{what}");
+            assert!(there[0].leaves(&make, then, 0), "{what}: {then:?}");
+        }
+    }
+}
+
 /// Without a place about the point allowed, what is to stand there is no matter of the search: it comes to the point
 /// itself, as ever. And with one allowed and nothing there it finds the same way as without.
 #[test]
