@@ -1,0 +1,58 @@
+# Trial, never merged: the Soul client to be published next (soul 8f6d0bdb6efd79cac5e9bf677e16766330b8fab0); programs from the published kit.
+# Publishes nothing. Souls are made up, minds are fake, every world is started by its job.
+name: r2-renewal-words
+on: { push: { branches: ['trial/r2-word10'] } }
+permissions: { contents: read, actions: read }
+concurrency: { group: 'trial/r2-word10', cancel-in-progress: true }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 8f6d0bdb6efd79cac5e9bf677e16766330b8fab0, ENGINE: 4310e02634730844badae6b0c0ce82b5b117d738, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.39, KIT: '2.49' }
+jobs:
+  client:
+    name: the client, built from soul with its own published kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: |
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && cd "$RUNNER_TEMP/soul" && git checkout -q "$SOUL_SHA"
+          npm install --no-audit --no-fund --silent && node tools/kit.mjs fetch
+          node tools/release.mjs build --version "$NEXT" --commit "$SOUL_SHA" --out "$GITHUB_WORKSPACE/client"; git log -1 --format='client %H %s'; cat "$GITHUB_WORKSPACE/client/release.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: r2-client, path: client, if-no-files-found: error, retention-days: 3 }
+  renew:
+    needs: client
+    name: ${{ matrix.what }} to soul#674 merged, ${{ matrix.arm }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: six renewals from 0.6.35, by: renew5, arm: wordsnext }
+          - { what: six renewals from 0.6.35, by: renew5, arm: wordswait }
+          - { what: plain restarts of 0.6.35 and then, by: gap3, arm: gapnext }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The engine's programs from the published kit 2.49, and the page
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1 || { tail -20 "$RUNNER_TEMP/install"; exit 1; }
+          mkdir "$RUNNER_TEMP/k" && gh release download kit-2.49 --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-2.49.tar.gz' --output - | tar xzf - -C "$RUNNER_TEMP/k"
+          B="$RUNNER_TEMP/k/bin/linux-x64" P="$RUNNER_TEMP/k/lib"; { echo "V2_BIN=$B"; echo "V2_REPLICA_PKG=$P"; } >> "$GITHUB_ENV"; grep -m1 '"commit"' "$RUNNER_TEMP/k/kit.json"
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$P" npx vite build --logLevel warn)
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name r2-client --dir "$RUNNER_TEMP/got"; if [ -d "$RUNNER_TEMP/got/client" ]; then mv "$RUNNER_TEMP/got/client" "$RUNNER_TEMP/client"; else mv "$RUNNER_TEMP/got" "$RUNNER_TEMP/client"; fi; ls "$RUNNER_TEMP/client"
+      - name: Someone talks while the client starts again
+        timeout-minutes: 30
+        run: |
+          cat "$RUNNER_TEMP/client/release.json"
+          git clone -q https://github.com/soulsimulation/soul "$RUNNER_TEMP/soul" && git -C "$RUNNER_TEMP/soul" checkout -q "$SOUL_SHA" && (cd "$RUNNER_TEMP/soul" && npm install --no-audit --no-fund --silent)
+          SOUL_SRC="$RUNNER_TEMP/soul" node .github/trial/${{ matrix.by }}.mjs 0.6.35 "$RUNNER_TEMP/client/release.json" .github/trial/pin-main.json ${{ matrix.arm }}
+      - if: always()
+        run: tail -n 15 .local/r2-renew/*/world/logs/*.log | cut -c1-240 | tail -60
