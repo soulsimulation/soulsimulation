@@ -413,18 +413,21 @@ export function kindBounds(): Plugin {
         // #8371: what the kind is as ground cover (a thing or a place), as the world publishes it with the kind
         const g = (e as { ground?: { cover?: unknown; palettes?: unknown } }).ground;
         if (typeof e.kind === 'string' && (g?.cover === 'plants' || g?.cover === 'ground')) cover[e.kind] = { cover: g.cover, ...(Array.isArray(g.palettes) ? { palettes: g.palettes.map(String) } : {}) };
-        if (typeof e.kind !== 'string' || e.owner !== 'thing') continue;
-        const line = kindCard(e);
+        // #11008: a place with a shape of its own (a bridge, a reed bed) is drawn as it where a creator puts it at a point: of
+        // a place the page gets its size and its look, by the same lines as a thing's, and nothing else
+        const place = e.owner === 'place' && Array.isArray(e.geometry?.bounds_mm) && Array.isArray(e.looks?.shape?.shapes);
+        if (typeof e.kind !== 'string' || (e.owner !== 'thing' && !place)) continue;
+        const line = place ? null : kindCard(e);
         if (line) cards[e.kind] = line;
         // #7967: how many bodies may join the thing at once, by its links from bodies (a party's host and 12 guests)
         const together = Object.values(e.links ?? {}).reduce((n, l) => n + (l?.from === 'body' && typeof l.most === 'number' ? l.most : 0), 0);
-        if (together > 1) joins[e.kind] = together;
-        const places = bodySlotsOf(e);
+        if (together > 1 && !place) joins[e.kind] = together;
+        const places = place ? [] : bodySlotsOf(e);
         if (places.length) slots[e.kind] = places;
         // Roles also belong to physical things (a lectern); only geometry distinguishes them from activities here.
         if (!Array.isArray(e.geometry?.bounds_mm)) continue;
         out[e.kind] = e.geometry.bounds_mm as number[];
-        const plan = planPlaces(e);
+        const plan = place ? null : planPlaces(e);
         if (plan) plans[e.kind] = plan;
         // #5766: a text field only where a face of its look shows it (a slide), for world-state.ts to hand its words on
         // #9129: a face that shows one slide of a deck (`shows: {"field", "slide"}`) names the deck's text field, and the
@@ -432,7 +435,7 @@ export function kindBounds(): Plugin {
         const decks = new Map<string, string>();
         for (const x of ((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? [])) { const s = x?.shows as { link?: unknown; field?: unknown; slide?: unknown } | null; if (s && typeof s === 'object' && !('link' in s) && typeof s.field === 'string' && typeof s.slide === 'string') decks.set(s.field, s.slide); }
         const shown = new Set<unknown>([...((e.looks?.shape as { faces?: { shows?: unknown }[] } | undefined)?.faces ?? []).map((x) => x?.shows), ...decks.keys()]);
-        for (const [k, f] of Object.entries((e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
+        for (const [k, f] of Object.entries((place ? {} : e.state ?? {}) as Record<string, { n?: unknown; type?: unknown; default?: unknown; values?: unknown }>)) {
           if (typeof f?.n !== 'number' || (f.type !== 'bool' && f.type !== 'int' && f.type !== 'enum' && !(f.type === 'text' && shown.has(k)))) continue;
           const d = typeof f.default === 'boolean' ? Number(f.default) : typeof f.default === 'number' || typeof f.default === 'string' ? f.default : null;
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
