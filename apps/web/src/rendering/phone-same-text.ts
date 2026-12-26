@@ -28,4 +28,9 @@ export function sameTextIn(parts: Parts): boolean {
   return true;
 }
 let done = false;
-export function sameTextOnPhones(): void { if (!done) { done = true; sameTextIn(THREE.ShaderChunk as unknown as Parts); } }
+export function sameTextOnPhones(): void { if (!done) { done = true; sameTextIn(THREE.ShaderChunk as unknown as Parts); onePass(); } }
+/** TRIAL: a switch in the page, for pictures and times by turns. */
+function onePass(): void {
+  const asked = new WeakMap<THREE.Material, boolean>(), w = globalThis as unknown as { __l14panes?: boolean };
+  Object.defineProperty(THREE.Material.prototype, 'forceSinglePass', { configurable: true, get(this: THREE.Material) { return asked.get(this) || !!w.__l14panes; }, set(this: THREE.Material, v: boolean) { asked.set(this, v); } });
+}
