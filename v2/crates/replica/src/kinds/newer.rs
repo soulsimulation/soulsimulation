@@ -249,7 +249,7 @@ mod tests {
             r#"{{"format": "souls-entry/1", "kind": "yard:table", "owner": "thing",{section}
                 "state": {{"lit": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}}}},
                 "links": {{"host": {{"n": 1, "from": "body", "most": 1}}, "guest": {{"n": 2, "from": "body", "most": 2}}}},
-                "slots": {{"seat": {{"admits": "body", "most": 1, "at_mm": [0, 450, 0]}}}},
+                "slots": {{"top": {{"admits": "body", "most": 1, "at_mm": [0, 450, 0]}}}},
                 "geometry": {{"bounds_mm": [900, 900, 900]}},
                 "roles": {{"host": {{"need": "required", "places": {{"in": "here", "within_mm": 3000}}{host}}},
                           "guest": {{"need": "optional", "places": {{"in": "here", "within_mm": 3000}}}}, "lasts_s": 90}},
@@ -293,7 +293,7 @@ mod tests {
                 "crew.lift_mm",
             ),
             (
-                table("", r#", "handed": {"slot": "seat"}"#, ""),
+                table("", r#", "handed": {"slot": "top"}"#, ""),
                 "roles.host.handed",
             ),
         ] {
