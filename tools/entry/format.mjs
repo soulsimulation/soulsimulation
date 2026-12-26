@@ -452,10 +452,17 @@ export function validateEntry(entry) {
     const p = `slots.${name}`;
     if (name in points) err(p, `"${name}" is already a point; a part's name is used once`);
     if (!isObj(s)) { err(p, 'a slot is an object'); continue; }
-    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at'], p, err);
+    only(s, ['admits', 'posture', 'most', 'at_mm', 'yaw_mdeg', 'turn_mdeg', 'approach_mdeg', 'stand', 'board_mm', 'fits_mm', 'apart_mm', 'arrange', 'kinds', 'row', 'place', 'end', 'joins', 'holds_mm', 'grips_mm', 'places_mm', 'hang', 'hands_at', 'by_name'], p, err);
     if (s.joins !== undefined) placeJoins(name, s.joins, slots, p, err);
     // #8301: the point a body in a sitting place works at with its hands (a diner's bowl), a contact of this kind
     if (s.hands_at !== undefined && !(s.admits === 'body' && s.posture === 'sit' && typeof s.hands_at === 'string' && points[s.hands_at]?.role === 'contact')) err(`${p}.hands_at`, "a sitting place's only: names a point whose role is contact, the one a body in it works at with its hands");
+    // #10926: a place the world chooses for nobody: no argument that picks a free place may name it, and one act takes it
+    if (s.by_name !== undefined) {
+      if (!(s.by_name === true && s.admits === 'body')) err(`${p}.by_name`, "true, on a body's slot only: the world gives it to nobody who did not ask for it");
+      for (const [fn, f] of Object.entries(isObj(entry.forms) ? entry.forms : {})) for (const [key, t] of Object.entries(isObj(f?.takes) ? f.takes : {})) {
+        if (t?.type === 'slot' && t.select?.of === 'free_slots' && !(Array.isArray(t.of) && !t.of.includes(name))) err(`forms.${fn}.takes.${key}.of`, `lists the places it picks from, without "${name}", which the world gives to nobody unasked`);
+      }
+    }
     // the way what is in it faces (+z turned by it), as a thing placed live is given its slots (defined::slots_of)
     if (s.yaw_mdeg !== undefined && !isInt(s.yaw_mdeg)) err(`${p}.yaw_mdeg`, 'whole millidegrees');
     if (s.approach_mdeg !== undefined && ![0, 180000].includes(s.approach_mdeg)) err(`${p}.approach_mdeg`, '0 or 180000 millidegrees');
@@ -1050,7 +1057,9 @@ const LINE_STANDS_MS = 5000;
 /** A ride's line (#10182): its stops lie apart in the world, so the whole thing goes from one to the next with its riders. */
 function line(entry, r, slots, points, err) {
   if (!isObj(r.line)) { err('ride.line', 'an object: {"along", "calls_at", "stands_ms", "waits_ms"}'); return; }
-  only(r.line, ['along', 'calls_at', 'hauls', 'stands_ms', 'waits_ms'], 'ride.line', err);
+  only(r.line, ['along', 'calls_at', 'hauls', 'driver', 'stands_ms', 'waits_ms'], 'ride.line', err);
+  const d = slots[r.line.driver];
+  if (r.line.driver !== undefined && !(typeof r.line.driver === 'string' && isObj(d) && d.admits === 'body' && d.posture === 'sit' && d.most === 1 && d.by_name === true)) err('ride.line.driver', 'names a slot of this kind that admits one body, sitting, and that the world gives to nobody unasked (by_name): it goes only while somebody sits there');
   const kinds = (k, what) => {
     const v = r.line[k];
     if (!Array.isArray(v) || !v.length || v.some(n => typeof n !== 'string' || !/^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*$/.test(n)) || new Set(v).size !== v.length) err(`ride.line.${k}`, `one or more kinds of ${what}, each once, as "eden:<name>"`);
