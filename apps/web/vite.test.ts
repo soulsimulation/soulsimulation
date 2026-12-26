@@ -6,14 +6,14 @@ import { LOOKS } from './src/creatures/looks.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
-test('#8653: a kind\'s grip goes with its looks, with where a body stands, and no other point does', async () => {
+test('#8653, #10973: a kind\'s grip and its contacts go with its looks, with where a body stands, and no other point does', async () => {
   const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
   const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
   (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
   (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
   type Points = Record<string, { role?: string }>;
   const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { points?: Points }>;
-  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand'));
+  const kept = (p: Points | undefined) => Object.fromEntries(Object.entries(p ?? {}).filter(([, x]) => x.role === 'grip' || x.role === 'stand' || x.role === 'contact'));
   let grips = 0;
   for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as { kind: string; points?: Points }; if (!looks[e.kind]) continue;
     assert.deepEqual(looks[e.kind].points ?? {}, kept(e.points), e.kind); grips += Object.values(e.points ?? {}).filter((x) => x.role === 'grip').length; }
