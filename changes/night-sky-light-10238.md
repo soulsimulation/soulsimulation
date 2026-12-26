@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-New look: at night the unlit ground of Mars College is about as bright again as it was before the new look.
+New look: at night the unlit ground of Mars College gets 10 to 14 % more light from the sky.
