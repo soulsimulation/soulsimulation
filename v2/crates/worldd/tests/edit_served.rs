@@ -6345,7 +6345,8 @@ fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
         Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
     };
     for (name, by) in [("back-old", older.as_path()), ("back-new", this_build())] {
-        let made_before = by == older;
+        // OLDER_READS: the older build reads this one's checkpoints, so a world made here goes back to it as well.
+        let made_before = by == older || std::env::var_os("OLDER_READS").is_some();
         let d = scratch(name);
         let text = testworld::generate(1, 0).unwrap().text;
         let w = seed_by(by, &d, &text, 1, (-40, 30), None);

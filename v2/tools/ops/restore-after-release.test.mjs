@@ -904,11 +904,21 @@ test('a world whose entries a release mended comes back whole, or with the ones 
     const roll = sh(join(BIN, 'deploy'), ['rollback', m.instance, build(older), '--from', build(here), '--leave-asleep', '--kinds', before], { env: asleep(m) });
     console.log(`the rollback: exit ${roll.status}\n${roll.stdout}${roll.stderr}`);
     assert.equal(roll.status, 0);
-    assert.match(roll.stdout, /put back eden:swap_shelf .*\(from what the world was made with\)/);
     assert.ok(Date.now() - began < 240_000, `the rollback took ${Date.now() - began} ms`);
-    assert.deepEqual(entries(support(m.dir)), made);
+    // MADE_KEEPS: the older build starts with the entries a release put there. They stay, but for those it may not read.
+    let after = made;
+    if (process.env.MADE_KEEPS) {
+      assert.match(roll.stdout, /the old build starts with the entries a release put there: they stay/);
+      after = entries(support(m.dir));
+      const theirs = entries(own), back = Object.keys(after).filter((f) => after[f] !== theirs[f]);
+      console.log(`after the rollback: ${back.length} as before the release, ${Object.keys(after).length - back.length} as the release has them`);
+      assert.deepEqual(Object.keys(after).sort(), Object.keys(theirs).sort());
+      for (const f of back) assert.equal(after[f], first[f], `${f} is one of the two`);
+      assert.equal(after[`entries/${at}`], theirs[`entries/${at}`], 'the shelf stays');
+    } else assert.match(roll.stdout, /put back eden:swap_shelf .*\(from what the world was made with\)/);
+    assert.deepEqual(entries(support(m.dir)), after);
     await serving(older, m.dir, m, async () => {});
-    assert.deepEqual(entries(support(m.dir)), made, 'and it served them');
+    assert.deepEqual(entries(support(m.dir)), after, 'and it served them');
 
     // The release again: the same entries, and the world's own list of what a release put there still says so. What the
     // rollback took out is kept beside it, and comes back from the backup as the rest does.

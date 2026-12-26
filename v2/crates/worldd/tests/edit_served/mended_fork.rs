@@ -804,15 +804,37 @@ fn an_older_build_opens_a_world_played_on_the_releases_entries() {
     };
     let (opened, counted) = (state(chest), state(piste));
     println!("as it was left: the chest {opened:?}, the piste {counted:?}");
+    // OLDER_KEEPS: the older build starts with the entries a release put there.
+    let keeps = std::env::var_os("OLDER_KEEPS").is_some();
+    let released = files(&w.dir.join("entries"));
 
     // Back: the entries it was made with, and the older build goes on from there.
     let (code, said) = entries_back::done(entries_back::back(&w.dir, &older, &d.join("room")));
     assert_eq!(code, 0, "{said}");
-    for kind in mended {
-        assert!(said.contains(&format!(": put back {kind} ")), "{said}");
+    if keeps {
+        assert!(
+            said.contains(
+                "the old build starts with the entries a release put there: they stay"
+            ),
+            "{said}"
+        );
+        if w.dir.join("entries.back").is_dir() {
+            goes_back(&w.dir);
+        }
+        let now = files(&w.dir.join("entries"));
+        assert_eq!(now.len(), released.len());
+        for (f, text) in &now {
+            let back = *text != released[f];
+            println!("{f}: {}", if back { "put back" } else { "stays" });
+            assert!(!back || *text == first[f], "{f} is one of the two");
+        }
+    } else {
+        for kind in &mended {
+            assert!(said.contains(&format!(": put back {kind} ")), "{said}");
+        }
+        goes_back(&w.dir);
+        assert_eq!(files(&w.dir.join("entries")), first);
     }
-    goes_back(&w.dir);
-    assert_eq!(files(&w.dir.join("entries")), first);
     let s = serves(&older, "s2");
     assert_eq!((state(chest), state(piste)), (opened, counted), "as left");
     assert_eq!(state(piste).get(&SIDE_A_SCORE), Some(&Value::Uint(13)));
@@ -836,7 +858,10 @@ fn an_older_build_opens_a_world_played_on_the_releases_entries() {
     let (code, said) = entries_cmd("stage", &w.dir, &d.join("release"));
     println!("the release again:\n{said}");
     assert_eq!(code, 0, "{said}");
-    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    if !keeps || w.dir.join("entries.next").is_dir() {
+        supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    }
+    assert_eq!(files(&w.dir.join("entries")), released);
     let s = serves(this_build(), "s3");
     let [mut one, _] = hands("s3", 140);
     ok(&mut one, "eden:close", chest);
