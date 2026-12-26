@@ -10276,42 +10276,7 @@ impl Clock {
         let gone: BTreeSet<Id> = ends.iter().map(|(_, l)| *l).collect();
         let left: Vec<Effect> = leaves
             .into_iter()
-            .filter(|q| {
-                !tree.links_at(q.node).iter().any(|e| {
-                    !gone.contains(&e.link) && q.links.iter().any(|t| t == tree.ty(e).as_str())
-                })
-            })
-            .filter_map(|q| {
-                // In the thing's own audience, as its own leave writes it (a set in another is refused).
-                let audience = tree.handle(q.node).and_then(|h| tree.node(h))?.audience();
-                Some((q, audience))
-            })
-            .map(|(q, audience)| Effect {
-                envelope: Envelope {
-                    sequence: 0,
-                    at: now,
-                    cause: Cause::World,
-                    actor: Actor::World,
-                    audience,
-                    node: q.node,
-                },
-                body: Body::Changes(
-                    q.sets
-                        .into_iter()
-                        .map(|(field, to)| ChangeRec {
-                            change: Change::Set {
-                                node: q.node,
-                                field,
-                                to,
-                                by: None,
-                            },
-                            rest: Rest::new(),
-                        })
-                        .collect(),
-                ),
-                events: None,
-                rest: Rest::new(),
-            })
+            .filter_map(|q| q.written(tree, &gone, now))
             .collect();
         // #7943: a near role's member gone beyond its reach is told why, at the thing
         // (#9221: or why a link held only about the thing ended)
