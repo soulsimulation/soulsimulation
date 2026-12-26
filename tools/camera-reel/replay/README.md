@@ -12,6 +12,7 @@ It writes a shot list for each seed and scores it against what truly happened.
 | `score.mjs` | the questions below, their weights, the reference path, the random directors |
 | `worths.mjs` | prints the table of worths below; a test holds this page to it |
 | `contest.mjs` | directors × seeds, a few processes at a time, and the table; `--again` scores a contest's lists anew without holding it again |
+| `code.mjs` | which code a director ran with: commit, query, and the sum of the files the box loads |
 | `page.mjs` | a real page writes down its seed, frames, facts and choices; the box runs on exactly those: the same facts, the same decisions? |
 | `live.mjs` | the same for a world played for it: world, page, recording and comparison in one command |
 
@@ -52,6 +53,18 @@ So frame times are taken from the page exactly, not from its rounded camera log.
 an error on the same film with another seed, frames off by 1 ms, a tenth of the facts missing, all missing, or all 2 s late. No real page has been held against the box with this check yet.
 
 One process may show one recording many times, but only that one: the page's modules keep things of the world they saw first.
+
+## A director from another checkout
+`--code <name>=<checkout>[:<its recording>][?<query>]`, as `--code "rota=../other:other.rec?director=rota"`. An unpacked archive names its commit in a file `COMMIT`.
+Beside every result stand each director's commit, query and code: the sum of the files the box loads from its checkout.
+
+- A name nobody knows, one that is there twice, or a second `today` is an error.
+- So is a director that films exactly as today's, or as its own checkout does without the query (a few viewings of that are held too), the openings with one's own
+  Souls included: a misspelt query runs today's, and every difference would be 0. `--like-today` lets it through, and the table says so.
+- Not found out: a second switch that is misspelt beside a right one. `director=stories&empty=of` runs plain stories.
+- `--again` takes a stored list only for the same code, query and recording. Lists from before this was written down are held again.
+  The code is summed again when the last viewing is over: if a file was changed meanwhile, that is an error and no list is kept.
+- `--verdict` says so if a director's code or query is not the same in all its contests.
 
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
@@ -196,6 +209,9 @@ director can see: the body drawn, first, and the nearest others within 8 m as th
 today's too). The true scenes are not told to it.
 **`random, all bodies`** draws among all bodies in the world, also those nobody plays: the fair opponent of a director that does not know them apart.
 **`random, Souls`** draws among played Souls only: the fair opponent of one that does. The second is the one used for reach.
+
+**`random, held 60 s`** is another kind, the plain opponent: a Soul that does something at that moment, by chance, held for 60 s whatever happens, then another. It knows who is
+busy then and nothing else, and it may break a hard rule. Who does not beat it loses more by leaving than it wins by choosing.
 
 ### About many viewings
 A single path cannot answer these; their aims are the plan's own.

@@ -259,6 +259,13 @@ export function reference(truth, { from = 0, to = truth.seconds, weights = WEIGH
   return best && { ...best, whole: whole(best.s, weights, out), shots: listOf(truth, best.path) };
 }
 
+/** The plain opponent: a Soul that does something at that moment, by chance, held for 60 s; then another. It knows who is busy then, and nothing else. */
+export function plainDirector(truth, seed, { seconds = truth.seconds } = {}) {
+  let s = seed * 7919 + 13; const next = () => { s = (s * 48271) % 2147483647; return s / 2147483647; }, n = Math.floor(seconds / GRID), step = RULES.most / GRID, path = []; next(); next();
+  for (let a = 0; a < n; a += step) { const all = truth.ids.map((_, k) => k).filter((k) => k !== path.at(-1)?.k || truth.ids.length === 1), busy = all.filter((k) => truth.raw[k][a] >= DOES), from = busy.length ? busy : all; path.push({ a, b: Math.min(n, a + step), k: from[Math.floor(next() * from.length)] }); }
+  return listOf(truth, path);
+}
+
 /** A director by chance that keeps the hard rules: `lengths` (s) and `sizes` (Souls in a framing) are drawn from (a director's own); `bodies`:
  *  whom it may film, by id. It knows where the bodies are, and no scene. */
 export function randomDirector(truth, seed, { lengths, sizes = [1], bodies = truth.ids, seconds = truth.seconds }) {
