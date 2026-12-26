@@ -13,7 +13,7 @@ import { fixTerrain } from './v2-engine/source/scene-offer.ts';
 import { SheetGround } from './v2-engine/source/sheet-ground.ts';
 
 type Inner = { model: WorldModel; seq: number; far: FarGround | null; sectors: Map<string, THREE.Mesh>; drawn: Map<string, { obj: THREE.Object3D }>; ahead: Map<string, unknown>; streamParts: unknown; streamQueue: string[]; streamQueued: Set<string>; ring: unknown;
-  rebuildTerrain(only?: Set<string>): void; dropFar(): void; landFrom(l: SheetGround | null): void; groundOver(l: SheetGround, extent: number[]): void; groundMade?: Map<string, unknown>; draw(e: Entity, ease: boolean, force?: boolean): void; streamStep(): void; filling: boolean };
+  rebuildTerrain(only?: Set<string>): void; dropFar(): void; landFrom(l: SheetGround | null): void; groundOver(l: SheetGround, extent: number[]): void; groundMade?: Map<string, unknown>; draw(e: Entity, ease: boolean, force?: boolean): void; streamStep(): void; following: unknown; filling: boolean };
 const M = 1000, ROUGH = ['1,0', '2,0'], FIVE = ['0,0', '1,0', '2,0', '3,0', '4,0'];
 
 /** 3 km of flat sheets, seen from 200 m beside the field (`at`); two squares east of the middle are rough: their full tiles lie 2 m higher than the sheets say. */
@@ -162,4 +162,10 @@ test('under the camera no frame is long either: the ground is shown at once, a s
   } });
   assert.ok(shown > 0 && shown <= laid, `${shown} ms, ${laid} ms`); assert.ok(laid - shown < 3000, `it followed after ${laid - shown} ms`); assert.ok(longest < 80, `a frame of ${longest} ms`);
   for (let i = 0; i < 50; i++) frame(); let low = Infinity; self.drawn.get(first.id)!.obj.traverse((o) => { const p = (o as THREE.Mesh).geometry?.attributes?.position; if (p) for (let i = 0; i < p.count; i++) low = Math.min(low, p.getY(i)); }); assert.ok(low > 1.5); assert.equal(self.ahead.size, 0); layer.dispose();
+});
+test('while wide fields follow the first square near the camera, the second one is made and shown too', async () => {
+  const more = Array.from({ length: 12 }, (_, k) => [[300 + k, 20], [740, 20], [740, 235], [300 + k, 235]]), { self, layer, give, asked, frame } = await world('core/lawn@1', ROUGH, undefined, more, 120);
+  frame(); for (const [x, z] of asked()) give(x, z, ROUGH.includes(`${x},${z}`) ? 2 * M : 0); let one = false, idle = 0;
+  await slowly(0.5, () => { for (let n = 0; n < 3000 && !both(self); n++) { frame(); if (ROUGH.some((k) => self.sectors.has(k))) { one = true; if (!self.following && !both(self)) idle++; } } });
+  assert.ok(one && both(self)); assert.equal(idle, 0, 'the second square waited till every field was laid'); layer.dispose();
 });
