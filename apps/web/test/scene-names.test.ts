@@ -14,12 +14,26 @@ test('the rule, line by line', () => {
   assert.deepEqual(name({ people: who('Bo', 'Cass', 'Mira'), thing: 'Supper table', talk: true }), ['Supper table', 'Talking · Bo, Cass and Mira']);
   assert.deepEqual(name({ people: who('Juno', 'Otis'), talk: true, place: 'the oak', near: true }), ['Juno and Otis talking', 'Near the oak']);
   assert.deepEqual(name({ people: who('Marguerite'), doing: 'painting', place: 'Greenhouse' }), ['Marguerite painting', 'Greenhouse']);
-  assert.deepEqual(name({ people: who('Ada'), thing: 'Long table', doing: 'sitting', idle: true }), ['Ada at Long table', 'Sitting']);
+  assert.deepEqual(name({ people: who('Ada'), thing: 'Long table', doing: 'sitting', idle: true, place: 'Kitchen' }), ['Ada at Long table', 'Kitchen']);
   assert.deepEqual(name({ people: who('Wren'), doing: 'standing', idle: true, place: 'South lawn' }), ['Wren, standing', 'South lawn']);
   assert.deepEqual(name({ people: who('Kit', 'Oona') }), ['Kit and Oona', '']);
 });
+test('one alone: what is done, else the thing it is done at, else only how somebody stands there', () => {
+  assert.deepEqual(name({ people: who('Ada'), thing: 'Easel', bare: true, doing: 'painting', idle: false, place: 'East end' }), ['Ada painting', 'At the easel']);
+  assert.deepEqual(name({ people: who('Ada'), thing: 'Easel', bare: true, doing: 'standing', idle: true, place: 'East end' }), ['Ada at the easel', 'East end']);
+  assert.deepEqual(name({ people: who('Ada'), thing: 'Easel', bare: true, doing: 'standing', idle: true, talk: true }), ['Ada at the easel', '']);
+  assert.deepEqual(name({ people: who('Ada'), thing: 'Bed', bare: true, doing: 'sleeping', idle: true }), ['Ada sleeping', 'At the bed']);
+  assert.deepEqual(name({ people: who('Ada'), doing: 'standing', idle: true, talk: true, place: 'Bar' }), ['Ada speaking', 'Bar']);
+  assert.deepEqual(doingWords('operate'), { doing: 'standing', idle: true }, 'a hand on a thing is no deed');
+});
+test('a talk names everybody up to three, from four on two; the second line never says it again', () => {
+  const talk = (...n: string[]) => name({ people: who(...n), talk: true, place: 'Bar' });
+  assert.deepEqual(talk('Nell', 'Tobin'), ['Nell and Tobin talking', 'Bar']); assert.deepEqual(talk('Nell', 'Tobin', 'Ada'), ['Nell, Tobin and Ada talking', 'Bar']);
+  assert.deepEqual(talk('Nell', 'Tobin', 'Ada', 'Bo'), ['Nell, Tobin and 2 others talking', 'Bar']); assert.deepEqual(talk('Nell', 'Tobin', 'Ada', 'Bo', 'Cass'), ['Nell, Tobin and 3 others talking', 'Bar']);
+  assert.deepEqual(name({ people: who('Bo', 'Cass'), thing: 'Camp fire', place: 'Camp fire' }), ['Camp fire', 'Bo and Cass']); assert.deepEqual(name({ people: who('Bo'), thing: 'Camp fire', place: 'Camp fire' }), ['Bo at Camp fire', '']);
+});
 test('a thing without a name is told by its kind, and one still being walked to is not "at"', () => {
-  assert.deepEqual(name({ people: who('Bo'), thing: 'Bench', bare: true, doing: 'sitting', idle: true, place: 'Campfire clearing' }), ['Bo, sitting', 'At the bench · Campfire clearing']);
+  assert.deepEqual(name({ people: who('Bo'), thing: 'Bench', bare: true, doing: 'sitting', idle: true, place: 'Campfire clearing' }), ['Bo at the bench', 'Campfire clearing']);
   assert.deepEqual(name({ people: who('Ada'), thing: 'Easel', bare: true, going: true, doing: 'walking', idle: false }), ['Ada walking', 'Going to the easel']);
 });
 test('nothing known: how many, never a number of a scene; names still unknown do not hide the rest', () => {
@@ -32,9 +46,10 @@ test('a private conversation is called by its people and nothing more', () => {
   const facts = reader.facts(['a', 'b'], { nodes, at: () => ({ p: [0, 0, 0], activity: 'sit' }), mine: () => false, talk: true, private: true, past: false, now: 1e6 });
   assert.deepEqual(Object.keys(facts).sort(), ['people', 'private'], 'nothing else of it is even read');
 });
-test('a name stays when somebody joins; the second line tells of them', () => {
+test('a name of people is made again when somebody joins; one of a thing or a deed stays', () => {
   const two = sceneName({ people: who('Bo', 'Cass'), talk: true }), three = sceneName({ people: who('Bo', 'Cass', 'Mira'), talk: true });
-  assert.equal(two.name, three.name); assert.equal(two.sig, three.sig); assert.match(three.detail, /Mira/);
+  assert.match(three.name, /Mira/); assert.notEqual(two.sig, three.sig);
+  const at = (...n: string[]) => sceneName({ people: who(...n), thing: 'Supper table' }); assert.equal(at('Bo', 'Cass').name, at('Bo', 'Cass', 'Mira').name); assert.equal(at('Bo', 'Cass').sig, at('Bo', 'Cass', 'Mira').sig); assert.match(at('Bo', 'Cass', 'Mira').detail, /Mira/);
 });
 test('people: the viewer\'s own first, four at most by name, fewer beside a long name', () => {
   assert.equal(peopleWords([{ id: 'a', name: 'Ada' }, { id: 'b', name: 'Bo', mine: true }]), 'Bo and Ada');
@@ -76,5 +91,13 @@ test('read from the stream: a bench walked to, then sat on', () => {
   const go = read([...WORLD, body('a', 'Ada', { links: [['souls:reserves', 'bench']] })], ['a'], { a: { p: [30, 0, 0], activity: 'walk' } });
   assert.deepEqual(name(go), ['Ada walking', 'Going to the bench']);
   const sat = read([...WORLD, body('a', 'Ada', { parent: 'bench' })], ['a'], { a: { p: [30, 0, 0], activity: 'sit' } });
-  assert.deepEqual(name(sat), ['Ada, sitting', 'At the bench · Garden']);
+  assert.deepEqual(name(sat), ['Ada at the bench', 'Garden']);
+});
+test('read from the stream: near a place outside, never near a room; a region only where nothing smaller is near', () => {
+  const ground = { id: 'ground', kind: 'x:a', parent: 'top' }, rows = [{ id: 'top', kind: 'x:t' }, ground, { id: 'house', kind: 'x:h', parent: 'ground' }, { id: 'floor', kind: 'x:f', parent: 'house' },
+    { id: 'wash', kind: 'x:r', parent: 'floor', placeName: 'Washroom', creatorNamed: true, outline: box(0, 0, 2) }, { id: 'fire', kind: 'x:p', parent: 'ground', placeName: 'Campfire clearing', creatorNamed: true, outline: box(30, 0, 4) },
+    { id: 'east', kind: 'x:p', parent: 'ground', placeName: 'East end', creatorNamed: true, outline: box(100, 0, 95) }, body('a', 'Ada')];
+  const where = (x: number) => { const f = read(rows, ['a'], { a: { p: [x, 0, 0] } }); return f.place ? `${f.near ? 'near ' : ''}${f.place}` : null; };
+  assert.equal(where(1), 'Washroom', 'in it'); assert.equal(where(-5), null, 'outside, near the room only: nothing is said');
+  assert.equal(where(31), 'Campfire clearing'); assert.equal(where(40), 'near Campfire clearing', 'before the region it stands in'); assert.equal(where(120), 'East end');
 });
