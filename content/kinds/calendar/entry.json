@@ -41,6 +41,28 @@
       "steps": [],
       "effects": [{ "change": "unlink", "link": "interested", "from": "actor", "event": "interest_dropped" }]
     },
+    "change_words": {
+      "who": { "link": "poster" },
+      "starts": "act",
+      "takes": { "words": { "type": "text" } },
+      "needs": [{ "need": "linked", "link": "poster", "end": "actor", "says": "not_yours_to_change" }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "words", "to": { "arg": "words" }, "event": "words_changed" }]
+    },
+    "change_time": {
+      "who": { "link": "poster" },
+      "starts": "act",
+      "takes": { "start": { "type": "duration" }, "end": { "type": "duration" } },
+      "needs": [
+        { "need": "linked", "link": "poster", "end": "actor", "says": "not_yours_to_change" },
+        { "need": "unlinked", "link": "place", "says": "tied_notice" }
+      ],
+      "steps": [],
+      "effects": [
+        { "change": "set", "field": "start", "to": { "arg": "start" }, "event": "time_changed" },
+        { "change": "set", "field": "end", "to": { "arg": "end" }, "event": "time_changed" }
+      ]
+    },
     "take_down": {
       "who": { "link": "poster" },
       "starts": "act",
@@ -99,6 +121,7 @@
     "event": "event",
     "notice": "notice",
     "not_your_notice": "Only whoever posted this notice takes it down.",
+    "not_yours_to_change": "Only whoever posted this notice changes its words or its time.",
     "written_on": "It has words on it. Whoever posted it takes it down first; blank, it goes back on a board.",
     "stays_here": "The creator of the world has tied this notice to something: it is not put back.",
     "tied_notice": "This notice is tied to a thing by its creator: its time is theirs to set."

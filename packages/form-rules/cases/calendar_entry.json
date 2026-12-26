@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:calendar_entry (#3703, revised for #6483): a notice of something that happens. Its poster writes its words, start and end (post), once; any Soul says it will come or not (show_interest, drop_interest), each its own link; its poster takes it down. The revision adds part_of, the one programme item it is a part of: a link a creator's programme edit makes (souls-god event --programme), which no form writes, since a form links only its actor. #7911: a notice a creator tied to a thing (its place link) is not posted again by a Soul: its end ends what is held at that thing. Blank and in the hand, it goes back on the nearest board (put_back); with words on it, or tied by the creator, it stays.",
+ "about": "eden:calendar_entry (#3703, revised for #6483): a notice of something that happens. Its poster writes its words, start and end (post), once; any Soul says it will come or not (show_interest, drop_interest), each its own link; #10999: its poster changes its words (change_words) or its time (change_time), and whoever is coming stays; its poster takes it down. The revision adds part_of, the one programme item it is a part of: a link a creator's programme edit makes (souls-god event --programme), which no form writes, since a form links only its actor. #7911: a notice a creator tied to a thing (its place link) is not posted again by a Soul: its end ends what is held at that thing. Blank and in the hand, it goes back on the nearest board (put_back); with words on it, or tied by the creator, it stays.",
  "cases": [
   {
    "name": "post_every_need_met",
@@ -415,6 +415,311 @@
     "verdict": "no",
     "need": 0,
     "reason": "not_linked"
+   }
+  },
+  {
+   "name": "change_words_with_a_guest_coming",
+   "act": {
+    "this": "t1",
+    "form": "change_words",
+    "args": {
+     "words": "w_bakery"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [
+        "b2"
+       ],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "change_words_someone_elses",
+   "act": {
+    "this": "t1",
+    "form": "change_words",
+    "args": {
+     "words": "w_bakery"
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_linked",
+    "says": "not_yours_to_change"
+   }
+  },
+  {
+   "name": "change_time_with_a_guest_coming",
+   "act": {
+    "this": "t1",
+    "form": "change_time",
+    "args": {
+     "start": 3000,
+     "end": 4000
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [
+        "b2"
+       ],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "change_time_someone_elses",
+   "act": {
+    "this": "t1",
+    "form": "change_time",
+    "args": {
+     "start": 3000,
+     "end": 4000
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b2"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0,
+    "reason": "not_linked",
+    "says": "not_yours_to_change"
+   }
+  },
+  {
+   "name": "change_time_tied_to_a_thing",
+   "act": {
+    "this": "t1",
+    "form": "change_time",
+    "args": {
+     "start": 3000,
+     "end": 4000
+    }
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [
+        "b2"
+       ],
+       "part_of": [],
+       "place": [
+        "b2"
+       ]
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     },
+     "b2": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       120,
+       206
+      ]
+     }
+    },
+    "moves": {}
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 1,
+    "reason": "already_linked",
+    "says": "tied_notice"
    }
   },
   {
