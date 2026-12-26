@@ -10,14 +10,13 @@ const STEP = 0.02, v = new THREE.Vector3(), m = new THREE.Matrix4(), inverse = n
 const LID = 'hull-lid';
 const lidMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, transparent: true, side: THREE.DoubleSide });
 
-function corners(obj: THREE.Object3D): THREE.Vector3[] {
+function corners(meshes: readonly THREE.Mesh[], obj: THREE.Object3D): THREE.Vector3[] {
   const out: THREE.Vector3[] = [];
   obj.updateWorldMatrix(true, true); inverse.copy(obj.matrixWorld).invert();
-  obj.traverse((o) => {
-    const mesh = o as THREE.Mesh, at = mesh.isMesh && o.name !== LID ? mesh.geometry.getAttribute('position') : null; if (!at) return;
-    m.multiplyMatrices(inverse, o.matrixWorld);
-    for (let i = 0; i < at.count; i++) out.push(v.fromBufferAttribute(at as THREE.BufferAttribute, i).applyMatrix4(m).clone());
-  });
+  for (const o of meshes) {
+    const at = o.geometry.getAttribute('position') as THREE.BufferAttribute; m.multiplyMatrices(inverse, o.matrixWorld);
+    for (let i = 0; i < at.count; i++) out.push(v.fromBufferAttribute(at, i).applyMatrix4(m).clone());
+  }
   return out;
 }
 
@@ -46,21 +45,40 @@ function outline(points: readonly THREE.Vector3[]): THREE.Vector2[] {
 
 function lid(points: readonly THREE.Vector3[], hull: Hull): THREE.Mesh | null {
   const rim = outline(points.filter((p) => Math.abs(p.y - hull.rim) < STEP * 2)); if (rim.length < 3) return null;
-  const mesh = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(rim)).rotateX(Math.PI / 2), lidMaterial);
-  mesh.name = LID; mesh.position.y = hull.rim - STEP; mesh.scale.set(0.96, 1, 0.96);
+  return lidOf(new THREE.ShapeGeometry(new THREE.Shape(rim)).rotateX(Math.PI / 2), hull.rim - STEP);
+}
+function lidOf(geometry: THREE.BufferGeometry, y: number): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometry, lidMaterial);
+  mesh.name = LID; mesh.position.y = y; mesh.scale.set(0.96, 1, 0.96);
   mesh.renderOrder = 1; // after everything solid, before the water (2)
   mesh.castShadow = mesh.receiveShadow = false; mesh.raycast = () => {}; mesh.userData.cameraTransparent = true;
   mesh.onBeforeRender = () => {}; // its own mesh: not one of a pool
   return mesh;
 }
 
+type Read = { key: string; hull: Hull | null; lid: THREE.Mesh | null };
+/** What was read, by the first geometry of the shape: equal things that share their geometry are read once and share the lid's. */
+const read = new WeakMap<THREE.BufferGeometry, Read>();
+
+/** The same parts in the same places. */
+function keyOf(meshes: readonly THREE.Mesh[], obj: THREE.Object3D): string {
+  obj.updateWorldMatrix(true, true); inverse.copy(obj.matrixWorld).invert();
+  return meshes.map((o) => `${o.geometry.uuid}:${m.multiplyMatrices(inverse, o.matrixWorld).elements.map((n) => Math.round(n * 1000)).join()}`).join('|');
+}
+
 /** A drawn thing's hull, read once from its shape (again when its parts change), with its lid put on; null while it has no shape. */
 export function floatOf(obj: THREE.Object3D): Hull | null {
-  const ud = obj.userData as { hull?: { of: number; hull: Hull | null } }, of = obj.children.reduce((n, c) => n + (c.name === LID ? 0 : c.id), 0);
+  const ud = obj.userData as { hull?: { of: number; hull: Hull | null } }; let of = 0; for (const c of obj.children) if (c.name !== LID) of += c.id;
   if (ud.hull?.of === of) return ud.hull.hull;
-  const points = corners(obj), hull = hullOf(points), old = obj.getObjectByName(LID) as THREE.Mesh | undefined;
-  if (old) { old.removeFromParent(); old.geometry.dispose(); }
-  if (hull && hull.sinks > 0) { const l = lid(points, hull); if (l) obj.add(l); }
+  const meshes: THREE.Mesh[] = []; obj.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.name !== LID && (o as THREE.Mesh).geometry.getAttribute('position')) meshes.push(o as THREE.Mesh); });
+  obj.getObjectByName(LID)?.removeFromParent();
+  let hull: Hull | null = null;
+  if (meshes.length) {
+    const first = meshes[0].geometry, key = keyOf(meshes, obj); let had = read.get(first);
+    if (had?.key !== key) { const points = corners(meshes, obj), h = hullOf(points); had = { key, hull: h, lid: h && h.sinks > 0 ? lid(points, h) : null }; read.set(first, had); }
+    hull = had.hull;
+    if (had.lid) obj.add(lidOf(had.lid.geometry, had.lid.position.y));
+  }
   ud.hull = { of, hull };
   return hull;
 }

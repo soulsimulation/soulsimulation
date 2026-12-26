@@ -623,11 +623,15 @@ export const AFLOAT = new Set<THREE.Object3D>();
 let surveyFrame = -1;
 const onPhone = () => (globalThis as { __soulsQuality?: { tier?: string } }).__soulsQuality?.tier === 'phone';
 /** How far a boat that rests at height `y` lies in the water there: by its own hull (afloat.ts), never into the bed, and
- *  not at all where the world has no water under it. */
-function draught(obj: THREE.Object3D, model: WorldModel | null, x: number, z: number, y: number): number {
-  const level = model && waterAt(model, x, z); if (!model || level === null) return 0;
-  const deep = level - model.terrain.peek(x, z); if (deep <= 0 || Math.abs(y - level) > 0.2) return 0;
-  return Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, deep);
+ *  not at all where the world has no water under it. The depth is looked up when it has moved, and once a second for an
+ *  edit of the ground or the water under it. */
+function draught(obj: THREE.Object3D, model: WorldModel | null, x: number, z: number, y: number, t: number): number {
+  const ud = obj.userData as { depth?: { x: number; z: number; y: number; at: number; deep: number } }; let d = ud.depth;
+  if (!d || Math.abs(d.x - x) > 0.05 || Math.abs(d.z - z) > 0.05 || Math.abs(d.y - y) > 0.01 || Math.abs(t - d.at) >= 1) {
+    const level = model && waterAt(model, x, z), over = level !== null && Math.abs(y - level) <= 0.2;
+    d = ud.depth = { x, z, y, at: t, deep: over ? Math.max(0, level - model!.terrain.peek(x, z)) : 0 };
+  }
+  return d.deep && Math.min((floatOf(obj)?.sinks ?? 0) * obj.scale.y, d.deep);
 }
 
 /** Bob on the swell, roll and pitch; moored boats swing a little on their lines; free boats drift on a slow loop and
@@ -638,12 +642,13 @@ function boatStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldMo
   // a boat under way (rowed, towed, moved by a god) holds still on its lines; its water is surveyed once it has rested 1 s
   if (!ud.boat || Math.abs(ud.boat.x - x0) > 0.05 || Math.abs(ud.boat.z - z0) > 0.05) ud.boat = { x: x0, z: z0, drift: 0, moored: true, size: ud.boat?.size ?? 3, at: t };
   else if (ud.boat.at !== undefined && t - ud.boat.at > 1 && surveyFrame !== Math.floor(t * 60) && !onPhone()) { surveyFrame = Math.floor(t * 60); const a = performance.now(); ud.boat = { ...boatRest(model, e, def, x0, z0, obj.scale.x), born: t, ms: performance.now() - a }; }
-  const b = ud.boat; if (b.beached) { AFLOAT.delete(obj); obj.rotation.set(0, base.yaw, 0); return; }
+  const b = ud.boat, rest = routed ? obj.position.y : base.y, down = draught(obj, model, x0, z0, rest, t);
+  if (b.beached) { AFLOAT.delete(obj); obj.position.y = rest - down; obj.rotation.set(0, base.yaw, 0); return; }
   if (!AFLOAT.has(obj)) { AFLOAT.add(obj); const off = () => { AFLOAT.delete(obj); obj.removeEventListener('removed', off); }; obj.addEventListener('removed', off); }
   const c = def.components, k = Math.max(0.5, Math.min(2, 3 / Math.max(1, b.size)));   // small boats move more
   const T = Math.PI * 2, bob = c.hover?.bob ?? 0.05, period = c.hover?.period ?? 3.4;
   const swell = Math.sin((t * T) / period + phase) + 0.35 * Math.sin((t * T) / (period * 2.3) + phase * 1.7);
-  obj.position.y = (routed ? obj.position.y : base.y + (c.hover?.height ?? 0)) + bob * swell - draught(obj, model, x0, z0, routed ? obj.position.y : base.y);
+  obj.position.y = rest + (routed ? 0 : c.hover?.height ?? 0) + bob * swell - down;
   obj.rotation.order = 'YXZ';
   const roll = (b.moored ? 0.05 : 0.035) * k, pitch = 0.018 * k;
   obj.rotation.z = roll * Math.sin((t * T) / (period * 1.27) + phase * 2.3) + (c.sway ? c.sway.amount * 0.3 * Math.sin((t * T) / c.sway.period + phase) : 0);

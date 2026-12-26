@@ -60,3 +60,29 @@ test('no water is seen inside the hull, from above and from the side, at the top
   }
   assert.ok(inside > 100, `${inside}`); assert.ok(seen <= inside * 0.01, `${seen} of ${inside} looks see water in the hull`);
 });
+
+test('in 0.10 m of water the hull lies on the bed, and stays there when its water has been surveyed', () => {
+  const w = world(), e = w.get('boat')!, def = w.resolvedDef(e.def)!, o = shape(def as never); bindMotionModel(w);
+  w.terrain.peek = w.terrain.sample = () => LEVEL - 0.1;
+  const heights: number[] = []; let surveyed = false;
+  for (let t = 0; t < 3; t += 1 / 30) { o.position.set(10, LEVEL, 10); animate(o, e, def, 2e9 + t, { y: LEVEL, yaw: 0 }); const b = (o.userData as { boat?: { beached?: boolean } }).boat?.beached; if (b && !surveyed) surveyed = true; heights.push(o.position.y - (LEVEL - 0.1)); if (surveyed) assert.ok(Math.abs(heights.at(-1)!) < 1e-6, `its foot ${heights.at(-1)} m over the bed`); }
+  assert.ok(surveyed); const most = Math.max(...heights.slice(1).map((h, i) => Math.abs(h - heights[i])));
+  assert.ok(Math.max(...heights.map(Math.abs)) < 0.07 && most < 0.07, `no more than the swell: ${most.toFixed(3)}`);
+});
+
+test('the water under a resting boat is looked up once a second, and an edit under it is seen', () => {
+  const w = world(), e = w.get('boat')!, def = w.resolvedDef(e.def)!, o = shape(def as never); bindMotionModel(w);
+  let asked = 0, bed = LEVEL - 2; w.terrain.peek = w.terrain.sample = () => { asked++; return bed; };
+  const at = (t: number, x = 10) => { o.position.set(x, LEVEL, 10); animate(o, e, def, 3e9 + t, { y: LEVEL, yaw: 0 }); return o.position.y; };
+  o.userData.boat = { x: 10, z: 10, drift: 0, moored: true, size: 3 };
+  for (let t = 0; t < 0.95; t += 1 / 60) at(t); assert.equal(asked, 1);
+  at(0.96, 10.2); assert.equal(asked, 2);
+  o.userData.boat = { x: 10, z: 10, drift: 0, moored: true, size: 3 }; const deep = at(1.5); bed = LEVEL - 0.1; const shallow = at(2.6);
+  assert.ok(shallow - deep > -0.08, `${deep} ${shallow}`); assert.equal((o.userData as { depth: { deep: number } }).depth.deep.toFixed(2), '0.10');
+});
+
+test('equal boats are read once and share the lid\'s shape', () => {
+  const def = (transportKit as unknown as { name: string; make: unknown }[]).find((d) => d.name === 'core-rowing-boat')!, a = shape(def), b = a.clone(true);
+  floatOf(a); const g = (a.getObjectByName('hull-lid') as THREE.Mesh).geometry; floatOf(b);
+  assert.equal((b.getObjectByName('hull-lid') as THREE.Mesh).geometry, g); assert.deepEqual(floatOf(a), floatOf(b));
+});
