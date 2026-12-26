@@ -12,7 +12,7 @@ import {SHEEN} from './atmosphere/chunks.ts';
  *    colour from the atmosphere, so it follows day and night); rings and a wake around boats afloat, not only
  *    Souls; offscreen sources culled and the shader loop stops at the last used slot; a camera below a drawn water
  *    surface sees the scene fade gradually into the water colour (fog and a tint that deepen with depth);
- *    phones draw no glitter or sheen and at most PHONE_SOURCES sources.
+ *    phones draw no glitter and no fine ripples, and at most PHONE_SOURCES sources; the sky lies on their water too (#11131).
  * Render-time only: positions, poses, water datum and contact inputs are read, never changed. Time is the
  * displayed world time, so pause, seek and reset show the same water. */
 export const SWIMMERS=8,REGIONS=6,PHONE_SOURCES=3;
@@ -28,7 +28,7 @@ export const WATER_DETAIL={
  uSwimTime:{value:0},
  /** Slots in use (the shader loop stops here). */
  uSwimN:{value:0},
- /** 1 desktop: glitter and sky sheen; 0 phones: neither. */
+ /** 1 desktop: glitter and fine moving ripples; 0 phones: neither. The sky sheen is on both. */
  uWaterShimmer:{value:1},
  /** min x, min z, max x, max z of a flat water surface. */
  uWaterRect:{value:v4(REGIONS)},
@@ -139,7 +139,7 @@ vWaterBodyW=(modelMatrix*edenWp).xyz;}`);
 const SURFACE_KEY='w11-surface-v2';
 /** Sky sheen (standard water): the lit normal (waves, shimmer, ripples) reflects the atmosphere's sky colour at
  * grazing angles, so the surface glints and darkens as it moves; day and night come with the sky colour. */
-const SHEEN_GLSL=`if(uWaterShimmer>.5){vec3 edenV=normalize(vViewPosition);float edenFr=pow(1.-clamp(dot(normal,edenV),0.,1.),4.);
+const SHEEN_GLSL=`{vec3 edenV=normalize(vViewPosition);float edenFr=pow(1.-clamp(dot(normal,edenV),0.,1.),4.);
 gl_FragColor.rgb=mix(gl_FragColor.rgb,uEdenWaterSky.xyz*(.55+.45*uWaterDay),clamp(edenFr,0.,1.)*.35);}
 `;
 const surfaces=new WeakSet<THREE.Material>();
