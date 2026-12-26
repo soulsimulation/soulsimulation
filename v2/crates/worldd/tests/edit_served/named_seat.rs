@@ -100,7 +100,7 @@ fn i11233_a_named_seat_is_taken_in_a_kind_the_world_defined_as_in_the_librarys()
     let no = |reason: &str| (2, reason.to_owned(), None);
     let wanted = [
         no("slot-unknown"),
-        no("bad_input"),
+        no("point-unknown"),
         (1, String::new(), Some(Some(2))),
     ];
     for (what, all) in seen {
