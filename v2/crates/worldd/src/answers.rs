@@ -54,7 +54,8 @@
 //! 2, kept as a describe's) and the node is created with their references ([`words::NAME`], [`words::DESCRIPTION`]);
 //! the join is answered with the birth's entry. Any other first intent is taken once the body is born. [`LEAVE`]
 //! retires the body by K10's path: its seat freed, its timers and run ended, its link ended and its node removed.
-//! After a restart a Soul's body is found again by its `souls:body-of` link.
+//! After a restart a Soul's body is found again by its `souls:body-of` link. What the body wore is kept at the leave,
+//! and the Soul's next body is born wearing it ([`crate::worn`], #11034).
 //!
 //! **The directory's word** (W11b, #3511; [`crate::directory`]): [`Event::Directory`] hands the world the directory's
 //! Souls file. At the next tick, after its births, each Soul it names that has a body here is brought in line with it
@@ -154,6 +155,7 @@ use crate::measures::{self, AUDIT, Measures, Stamps};
 use crate::syncs::{self, ToSync};
 use crate::views::Tier;
 use crate::words;
+use crate::worn;
 use replica::apply::Replica;
 use replica::bodies::Family;
 use replica::edit::{self, Edit, Refused};
@@ -1438,6 +1440,11 @@ pub const JOIN: &str = "life:join";
 /// the same body; a replayed world has no directory to tell a recorded look from one sent. One a Soul sends itself is
 /// its own look at its join, as `life:look` would give it once born, and a paired look takes its place.
 pub const JOIN_LOOK: u64 = 3;
+/// A join's body (#11034): the content hash of the preset its body is born wearing (field 32); one that is not among
+/// the world's bodies is refused `body-unknown`. The world puts it here as it does a look, for a Soul that comes back
+/// in the body it left in ([`crate::worn`]). With both, the body is worn. One of no bytes: none, not even the one the
+/// world has for this Soul (births.json's).
+pub const JOIN_BODY: u64 = 4;
 /// A Soul's leave (C3): its body retired.
 pub const LEAVE: &str = "life:leave";
 /// A Soul's saved words given to its body (W11b): a describe (V1b), its name parameter 1, its description 2.
@@ -2483,7 +2490,8 @@ struct Clock {
     /// Joins and leaves (C3), when the world births its Souls' bodies.
     life: Option<Lives>,
     wear: Option<Wearing>,
-    birth_builds: BTreeMap<Id, replica::kinds::sizes::Build>,
+    /// What each Soul that left wore, to come back in (#11034).
+    wardrobe: worn::Wardrobe,
     worn: Vec<(WearRequest, R<sim::mover::Body>)>,
     /// The directory's word (W11b): its file as last read and where its answers go, and the Souls to bring in line
     /// with it at the next tick.
@@ -3841,7 +3849,7 @@ pub fn progress_of(frame: &[u8]) -> Option<(Vec<u8>, u64)> {
 const TEXT_NOT_A_NAME: &str = "intent.text-not-a-name";
 
 /// A join's look ([`JOIN_LOOK`]), when it carries one that is a look.
-fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
+pub(crate) fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
     let look = parameters.get(&JOIN_LOOK)?;
     skills::wear::look_params(&BTreeMap::from([(1, look.clone())]))
         .ok()
@@ -4743,6 +4751,21 @@ impl Clock {
                 && join_look(&intent.parameters).is_none()
             {
                 let a = self.refusal(actor, sequence, "look.malformed");
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
+            }
+            // And a join's body that is not one of this world's (#11034).
+            if intent.verb.as_str() == JOIN
+                && let Err(why) = self.asked_body(&intent.parameters)
+            {
+                let a = self.refusal(actor, sequence, why);
                 return self.answered_as(
                     check,
                     key,
@@ -8116,6 +8139,18 @@ impl Clock {
         }
     }
 
+    /// Refuses a join whose parameters name a body this world cannot give it ([`JOIN_BODY`]).
+    fn asked_body(&self, join: &BTreeMap<u64, Value>) -> Result<(), &'static str> {
+        let town = self.bodies.as_ref().map(|b| &b.town);
+        worn::asked_body(&worn::Known {
+            join: Some(join),
+            paired: None,
+            wearing: self.wear.as_ref(),
+            fits: &|build| town.is_some_and(|t| t.surfaces_for(build.size).is_some()),
+        })
+        .map(|_| ())
+    }
+
     /// The body an intent drives: with joins (C3), a Soul's born body, else as [`body_of`] says.
     /// Whether the intent's target, or a lift's thing, is private to someone other than its Soul (#3700): a Soul
     /// actor is its own Soul; a body driven by the creator counts as the Soul it is linked to by `souls:body-of`.
@@ -8649,11 +8684,25 @@ impl Clock {
                 .chain(&main)
                 .collect(),
         );
+        // What each waiting Soul's body is born wearing (#11034, `crate::worn`): read here, before the births, for its
+        // build says where the body has room.
+        let mut dressed: BTreeMap<Id, worn::Dress> = BTreeMap::new();
+        for soul in l.unborn.iter().map(|h| h.0).collect::<BTreeSet<_>>() {
+            let join = (l.unborn.iter().filter(|h| h.0 == soul))
+                .filter_map(|h| Intent::read(&h.1).ok())
+                .find(|i| i.verb.as_str() == JOIN);
+            let known = worn::Known {
+                join: join.as_ref().map(|i| &i.parameters),
+                paired: self.paired_looks.get(&soul),
+                wearing: self.wear.as_ref(),
+                fits: &|build| b.town.surfaces_for(build.size).is_some(),
+            };
+            dressed.insert(soul, self.wardrobe.dress(soul, &known));
+        }
         let build_of = |soul: Id| {
-            self.birth_builds
+            dressed
                 .get(&soul)
-                .copied()
-                .unwrap_or(skills::wear::DEFAULT)
+                .map_or(skills::wear::DEFAULT, |d| d.build)
         };
         let mut born = b.births_built(&mut l.life, now, &standing, &l.family, &build_of);
         let mut taken = Vec::new();
@@ -8666,13 +8715,9 @@ impl Clock {
                 {
                     *kind = l.kind.clone();
                     if *node == x.body
-                        && let Some(hash) = self.wear.as_ref().and_then(|w| w.born.get(&x.soul))
+                        && let Some(wears) = dressed.get(&x.soul).and_then(|d| d.wears.as_ref())
                     {
-                        fields.insert(skills::wear::BODY, Value::Bytes(hash.to_vec()));
-                    } else if *node == x.body
-                        && let Some(look) = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul))
-                    {
-                        fields.insert(skills::wear::LOOK, Value::Bytes(look.clone()));
+                        fields.extend([wears.field()]);
                     }
                 }
             }
@@ -8738,7 +8783,8 @@ impl Clock {
                 }
             }
             self.told.insert(x.soul);
-            self.born(x, join, now);
+            let dress = dressed.remove(&x.soul);
+            self.born(x, join, dress, now);
             for (bytes, reply, stamps) in later {
                 self.arrival(&bytes, reply, stamps, now);
             }
@@ -8747,7 +8793,13 @@ impl Clock {
 
     /// Writes one birth: the body's node (named by `join`'s words when it is one) and its link to its Soul. A join is
     /// answered with that entry; one sent again, or stale, is answered as any repeat.
-    fn born(&mut self, x: sim::life::Born, join: Option<(Vec<u8>, Reply, Stamps)>, now: Micros) {
+    fn born(
+        &mut self,
+        x: sim::life::Born,
+        join: Option<(Vec<u8>, Reply, Stamps)>,
+        dress: Option<worn::Dress>,
+        now: Micros,
+    ) {
         let mut changes = x.changes;
         let mut cause = (Cause::World, Actor::World);
         let mut answer = None;
@@ -8758,16 +8810,10 @@ impl Clock {
                 (i, k, fresh)
             }) {
                 Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
-                    // #7565: a Soul paired with a look is born wearing it, carried in the join the world records; and so is
-                    // births.json's look for it.
-                    let paired = self.paired_looks.get(&x.soul);
-                    let births = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul));
-                    if let Some(look) =
-                        paired.or(births.filter(|_| !intent.parameters.contains_key(&JOIN_LOOK)))
-                    {
-                        intent
-                            .parameters
-                            .insert(JOIN_LOOK, Value::Bytes(look.clone()));
+                    // #7565, #11034: what the body is born wearing is carried in the join the world records.
+                    if let Some(wears) = dress.as_ref().and_then(|d| d.wears.as_ref()) {
+                        let wearing = self.wear.as_ref();
+                        (intent.parameters).extend(worn::recorded(x.soul, wears, wearing));
                     }
                     let mut kept = Vec::new();
                     let value = words::keep(
@@ -8780,15 +8826,8 @@ impl Clock {
                     if let (Ok(value), Some(id)) = (value, Id::new(self.lineage, self.next_intent))
                     {
                         self.next_intent += 1;
-                        if let Some(Change::Create { node, fields, .. }) = changes.first_mut() {
+                        if let Some(Change::Create { fields, .. }) = changes.first_mut() {
                             fields.extend(words::naming(&value));
-                            // A body that wears a preset by hash wears no look (`skills::wear::look`).
-                            if *node == x.body
-                                && !fields.contains_key(&skills::wear::BODY)
-                                && let Some(look) = join_look(&intent.parameters)
-                            {
-                                fields.insert(skills::wear::LOOK, Value::Bytes(look));
-                            }
                         }
                         cause = (Cause::Intent(id), intent.actor);
                         self.inputs.push(Input::Intent {
@@ -8837,13 +8876,15 @@ impl Clock {
         }
         if let Some((id, intent, key, value, reply, stamps)) = answer {
             let a = match written {
-                Ok(()) => Answer::Receipt {
-                    actor: intent.actor,
-                    sequence: intent.sequence,
-                    intent: id,
-                    entries: self.receipts.entries(id).to_vec(),
-                    names: BTreeMap::new(),
-                },
+                Ok(()) => edit_receipt(
+                    (intent.actor, intent.sequence, id),
+                    self.receipts.entries(id).to_vec(),
+                    BTreeMap::new(),
+                    crate::undo::said::and(
+                        None,
+                        dress.and_then(|d| d.gone).map(|words| (worn::GONE, words)),
+                    ),
+                ),
                 Err(r) => self.refused(intent.actor, intent.sequence, &r),
             };
             self.answered(
@@ -8911,8 +8952,14 @@ impl Clock {
         let mut node = self.replica.header().zone;
         let mut held = Vec::new();
         let mut leaving = Vec::new();
+        let mut wore = None;
         if let Some(body) = self.life.as_ref().and_then(|l| l.life.body_of(soul)) {
             node = body;
+            // #11034: what it comes back in.
+            let tree = self.replica.tree();
+            wore = tree.handle(body).and_then(|h| tree.node(h)).and_then(|n| {
+                worn::Wears::of(n.fields(), self.wear.as_ref().map(|w| &w.catalogue))
+            });
             // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
             let clock = self.opened(now);
             held = self.held(body, clock);
@@ -8981,6 +9028,12 @@ impl Clock {
                 return self.answered(key, sequence, id, Some(value), &a, (waiters, stamps));
             }
         };
+        // One retired for good never comes back: nothing is kept of it.
+        let ends = (self.directory.as_ref()).is_some_and(|(d, _)| d.retired.contains(&soul));
+        if !ends {
+            let paired = self.paired_looks.get(&soul);
+            self.wardrobe.keep(&self.text, soul, wore, paired);
+        }
         // An accepted one was numbered and recorded when it was accepted.
         if fresh {
             self.next_intent += 1;
@@ -15514,32 +15567,15 @@ pub fn start<S: Storage + 'static>(
             unborn: Vec::new(),
         }
     });
-    let birth_builds = cfg
-        .wear
-        .as_ref()
-        .map(|w| {
-            w.born
-                .iter()
-                .map(|(&soul, hash)| {
-                    w.catalogue
-                        .get(hash)
-                        .map(|p| (soul, p.build))
-                        .ok_or_else(|| Refusal {
-                            name: "body-unknown",
-                            detail: "unknown recorded birth body".into(),
-                        })
-                })
-                // A Soul born in a look on the default body is born at its look's height (#7427).
-                .chain(
-                    w.looks
-                        .iter()
-                        .filter(|(soul, _)| !w.born.contains_key(soul))
-                        .map(|(&soul, look)| Ok((soul, skills::wear::look_build(look)))),
-                )
-                .collect::<R<BTreeMap<_, _>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
+    // A birth in a body this world does not have is no birth: said at the start, not when its Soul comes.
+    if let Some(w) = &cfg.wear
+        && w.born.values().any(|hash| w.catalogue.get(hash).is_none())
+    {
+        return Err(Refusal {
+            name: "body-unknown",
+            detail: "unknown recorded birth body".into(),
+        });
+    }
     let engine_parts = cfg.engine.take();
     // The initial Town was cut from this same pure geometry projection. Resolve and validate its canonical
     // facts before starting the clock; it records them before admitting any restored body or first intent.
@@ -15677,6 +15713,7 @@ pub fn start<S: Storage + 'static>(
         Some(t) => t,
         None => Arc::new(crate::words::in_memory(cfg.lineage)?),
     };
+    let wardrobe = worn::Wardrobe::open(&text, cfg.lineage);
     let follow = cfg.follow.take().map(|f| f(log.durable_mark()));
     let durable = log.durable_mark();
     let world_durable = log.durable_mark();
@@ -15932,7 +15969,7 @@ pub fn start<S: Storage + 'static>(
         clock: publish,
         life,
         wear: cfg.wear.take(),
-        birth_builds,
+        wardrobe,
         worn: Vec::new(),
         directory: None,
         told: BTreeSet::new(),
@@ -16226,6 +16263,9 @@ pub fn start<S: Storage + 'static>(
                         c.told.extend(d.souls());
                         // #7561: the look a newly paired Soul's body is born wearing, when it is not born yet
                         c.paired_looks = d.looks.clone();
+                        // #11034: nothing is kept of one retired for good.
+                        let at = u64::try_from(self::now()).unwrap_or(0);
+                        c.wardrobe.forget(&c.text, &d.retired, at);
                         c.directory = Some((d, reply));
                     }
                     Event::States(r) => {
