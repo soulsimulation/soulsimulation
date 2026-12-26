@@ -5,9 +5,9 @@
 // - `Channels`: the order the arrows walk (`SceneRing` keeps it), the scene stayed on, its end and the count back.
 // WorldBroadcast.ts tells `channels` what goes on, only while the page shows the line (SceneLine.tsx). No page, no three.js,
 // no clock of its own.
-import { activityScore, type DirectorBody, type SubjectChoice } from './WorldDirector.ts';
+import type { activityScore, DirectorBody, SubjectChoice } from './WorldDirector.ts';
 import type { SceneFacts, SceneName } from './scene-names.ts';
-import { RING_FRESH_MS } from './touch/soul-swipe.ts';
+import { RING_FRESH_MS } from './presses.ts';
 
 /** `rank`: 0 several Souls, 1 one doing something, 2 one idle. `core`: the first so many members make the scene (they talk, they
  *  dance); the others only stand or sit with them. */
@@ -20,10 +20,10 @@ const middle = (v: number[]) => { v.sort((a, b) => a - b); const h = v.length >>
  *  the published ones that have begun; a talk, a game, a paired gesture, a ride), then Souls near one another who do something.
  *  Whoever sits or stands with several belongs to them; a scene of their own is for those who stand with nobody.
  *  `stayed`: the scene the viewer stays on. Those of it who are still near one another remain one scene, whatever they do now. */
-export function groupScenes(candidates: readonly SubjectChoice[], bodies: readonly DirectorBody[], activities: readonly { id: string; members: readonly string[] }[] = [], stayed: readonly string[] = []): SceneGroup[] {
+export function groupScenes(score: typeof activityScore, candidates: readonly SubjectChoice[], bodies: readonly DirectorBody[], activities: readonly { id: string; members: readonly string[] }[] = [], stayed: readonly string[] = []): SceneGroup[] {
   const byId = new Map(bodies.map((b) => [b.id, b])), left = new Set(byId.keys()), out: SceneGroup[] = [], alone = new Map<string, SubjectChoice>(), speaks = new Set<string>();
   const scores = new Map<string | undefined, ReturnType<typeof activityScore>>();
-  const scored = (id: string) => { const a = byId.get(id)?.activity; let r = scores.get(a); if (!r) scores.set(a, r = activityScore(a)); return r; };
+  const scored = (id: string) => { const a = byId.get(id)?.activity; let r = scores.get(a); if (!r) scores.set(a, r = score(a)); return r; };
   const does = (id: string) => scored(id).score >= 2.5 || speaks.has(id), rests = (id: string) => scored(id).label === 'resting', still = (id: string) => rests(id) || scored(id).label === 'idle';
   const apart = (a: string, b: string) => { const p = byId.get(a)!.p, q = byId.get(b)!.p; return Math.hypot(p[0]! - q[0]!, p[2]! - q[2]!); };
   /** Those left who are near one of `from`, then near one of those (`on`: only through such). */

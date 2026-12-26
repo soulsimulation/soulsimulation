@@ -1,6 +1,5 @@
 // #10946: the presses that go to another scene while Broadcast runs: left and right, and a sideways flick over the picture.
-import { editableEvent } from './WorldNavigation.ts';
-import { SWIPE_MAX_MS, SWIPE_RATIO, swipeStep } from './touch/soul-swipe.ts';
+import { editableEvent, SWIPE_MAX_MS, SWIPE_RATIO, swipeStep } from './presses.ts';
 
 /** #10946: while Broadcast runs, left and right go to the scene before (-1) or after (1), in place of taking the camera; 0: the
  *  key is not Broadcast's. Not while something is typed, a dialog is open, a menu, a slider or a list has the focus (each has

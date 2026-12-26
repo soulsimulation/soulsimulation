@@ -7,8 +7,8 @@ import type { SampledEntity } from '../../../mars/viewer/engine/take/replay.ts';
 import type { Entity } from '../../../mars/viewer/engine/world/types.ts';
 import { speakingNow } from './dialogue-speaking.ts';
 import { liftHorizon } from './broadcast-horizon.ts';
-import { inFrame, PLANNER_FOV, type WorldBroadcast } from './WorldBroadcast.ts';
-import { MAX_HOLD, candidates, type DirectorInput, type SubjectChoice } from './WorldDirector.ts';
+import type { inFrame, WorldBroadcast } from './WorldBroadcast.ts';
+import type { activityScore, candidates, DirectorInput, SubjectChoice } from './WorldDirector.ts';
 import { besides, goingRound, HOLD, otherSide, RIDE_ANEW, SceneHold, type HeldView, type RideSide } from './scene-hold.ts';
 import { channels, groupScenes, SceneBook, type Scene } from './scene-channels.ts';
 import { distinctNames, sceneName, SceneReader } from './scene-names.ts';
@@ -22,9 +22,13 @@ const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.qu
 /** A scene's row while only the number of scenes is shown. */
 const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle: s.rank === 2, ended: false });
 
+/** What Broadcast hands over of itself and its director: imported here, both would leave the page's first file for one that
+ *  every piece shares. */
+export type Handed = { activityScore: typeof activityScore; candidates: typeof candidates; inFrame: typeof inFrame; maxHold: number; fov: number };
+
 export class SceneStay {
-  private readonly b: WorldBroadcast;
-  constructor(b: WorldBroadcast) { this.b = b; }
+  private readonly b: WorldBroadcast; private readonly of: Handed;
+  constructor(b: WorldBroadcast, of: Handed) { this.b = b; this.of = of; }
   /** #10946: the scenes going on (scene-channels.ts) and how they are named; the one the viewer stays on: whom the camera is
    *  on and since when, until when it is shown plainly (`plain`: nothing the planner offered could be filmed), and from where. */
   readonly book = new SceneBook();
@@ -66,7 +70,7 @@ export class SceneStay {
       const started = performance.now(), at = (id: string) => frame[id]?.p, nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null;
       // (the director's own candidates of a moment ago; what Souls do together from the world's published activities)
       const together = nodes && !past ? this.reader.activities(input.bodies.map(b => b.id), nodes, started) : [];
-      const groups = groupScenes(this.b.picker.offered ?? candidates(input), input.bodies, together, this.book.get(asked)?.members);
+      const groups = groupScenes(this.of.activityScore, this.b.picker.offered ?? this.of.candidates(input), input.bodies, together, this.book.get(asked)?.members);
       let said: ReturnType<SceneStay['said']> | null = null;
       const read = (members: readonly string[], g: { core: number }) => {
         const lines = members.flatMap(id => (said ??= this.said()).get(id) ?? []);
@@ -93,7 +97,7 @@ export class SceneStay {
     if (!here.length) return this.b.choice?.kind === 'subjects' && this.b.choice.key === on.id ? this.b.choice : null;
     if (!here.includes(on.focus)) { on.focus = here[0]; on.since = now; }
     // (Souls the planner films one at a time take turns, as long as the director holds one)
-    else if (here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= MAX_HOLD) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
+    else if (here.length > 1 && this.b.lastBeat?.kind === 'soul' && now - on.since >= this.of.maxHold) { on.focus = here[(here.indexOf(on.focus) + 1) % here.length]; on.since = now; }
     const c = scene.choice, members = [on.focus, ...here.filter(m => m !== on.focus)].slice(0, 6);
     return { kind: 'subjects', key: on.id, label: c.label, score: c.score, focus: on.focus, members, phase: c.phase, twoShot: c.twoShot && members.length === 2, tier: 1, why: 'stay' };
   }
@@ -119,7 +123,7 @@ export class SceneStay {
     const line = (x: string) => this.b.speaking.get(x) ?? -Infinity, speaker = there.filter(x => line(x) > -Infinity).sort((a, b) => line(b) - line(a))[0];
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
       at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.b.speaking.get(x) ?? -Infinity) < 20),
-      sees: v => { if (!inFrame(v as unknown as CameraPose, aspect, head)) return false;
+      sees: v => { if (!this.of.inFrame(v as unknown as CameraPose, aspect, head)) return false;
         const s = this.sight.of === first ? this.sight : this.sight = { of: first, at: -Infinity, seen: true };
         if ((now - s.at >= SIGHTS || now < s.at) && listed()) { s.at = now; s.seen = this.b.rendered.drawn(() => open(v.position)); }
         return s.seen; },
@@ -179,7 +183,7 @@ export class SceneStay {
       }).sort((x, y) => Math.floor(y.room * 4) - Math.floor(x.room * 4) || x.i - y.i)[0]);
       if (best.room * far < 1.4) return null;
       const k = Math.min(1, best.room); cut = true;
-      on.view = { position: [0, 1, 2].map(i => aim[i] + (best.out[i] - aim[i]) * k) as [number, number, number], target: aim, fov: PLANNER_FOV };
+      on.view = { position: [0, 1, 2].map(i => aim[i] + (best.out[i] - aim[i]) * k) as [number, number, number], target: aim, fov: this.of.fov };
     }
     this.b.opening = null; this.b.blank = null; this.b.staged = choice.focus;
     this.b.framing = { path: 'view', id: `${choice.key}|plain|${on.plain}`, cut, key: choice.key, why: 'stay', tier: 1, souls: choice.members, move: 'still' };

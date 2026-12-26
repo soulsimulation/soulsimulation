@@ -8,7 +8,7 @@ import type { CameraPose } from '../../../mars/viewer/engine/camera/shots.ts';
 import type { RideSide } from './scene-hold.ts';
 import type { SceneStay } from './scene-stay.ts';
 import { scenesPiece } from './scenes-load.ts';
-import { WorldDirector, MIN_CUT, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
+import { WorldDirector, MIN_CUT, MAX_HOLD, activityScore, candidates, placeOf, landmarkPose, type DirectorBody, type DirectorChoice, type Landmark } from './WorldDirector.ts';
 import { WORLD_PLACE_VIEWS, REGION_PLACE_VIEWS } from './WorldPlaces.ts';
 import { WorldTour, openingMove, type TourView } from './WorldTour.ts';
 import { speakingNow, speaksNow } from './dialogue-speaking.ts';
@@ -35,7 +35,7 @@ const LOOK_MS = 3;
  *  other path for them); rides and town views stay on their own shots (the owner likes them). */
 const ROUTE = { soul: 'new', scene: 'new', ride: 'old', view: 'old' } as const;
 /** The lens the planner composes Broadcast's shots for (the page's own, LiveWorld's logicalFov). */
-export const PLANNER_FOV = 45;
+const PLANNER_FOV = 45;
 /** #6511: how far (m) a found view (an aerial over Souls who walk on) moves before its kept tour is remade. */
 const VIEW_MOVED = 15;
 /** What the camera log is told of a planner shot (camera/log.ts `mark`). */
@@ -564,7 +564,7 @@ export class WorldBroadcast {
     const people = Object.keys(frame).filter(id => isSoul(records[id])).sort(); this.people = people;
     this.drawn = { bodies: people.map(id => ({ p: frame[id].p })), scene, roots: renderRoots, now: wallSeconds };
     if (this.search) { const hints = this.hints?.(); if (hints) this.look(hints, this.namedOf(hints)); }
-    const scenes = this.stay ??= scenesPiece() ? new (scenesPiece()!.SceneStay)(this) : null; if (!people.length) scenes?.nobody(wallSeconds);
+    const scenes = this.stay ??= scenesPiece() ? new (scenesPiece()!.SceneStay)(this, { activityScore, candidates, inFrame, maxHold: MAX_HOLD, fov: PLANNER_FOV }) : null; if (!people.length) scenes?.nobody(wallSeconds);
     if (!people.length) { // nobody here at all: the town tour (Eden), else nothing to direct
       const hints = this.hints?.(), v = this.viewsOf(hints);this.lastTick = tick;
       return v ? this.tourShot(wallSeconds, hints?.daylight ?? null, v.views.find(x => x.id === this.opening) ?? null, renderRoots, v.tour) : null;
