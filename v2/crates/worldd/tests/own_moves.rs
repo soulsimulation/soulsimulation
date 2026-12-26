@@ -1,7 +1,7 @@
 //! #10933: a movement of a creator's own, as data, on a served world. A god defines a board whose form is done with the
 //! board's own salute, made of keys, and then with a common wave; a Soul does it, and the record that viewers draw from
 //! names the salute in full. A second kind makes the board's salute by that full name. A record past a limit is refused
-//! by the world itself, at whatever path the fault is, and so is a movement made at a point of a thing. A Soul with a
+//! by the world itself, at whatever path the fault is, and so is one made at a point it does not go to. A Soul with a
 //! loaf in one hand salutes with the other, and is refused a movement of both. The same is true after the world is
 //! started again. Two in an activity whose roles name a movement of its own each make it where they stand, metres apart.
 #![allow(clippy::disallowed_methods, dead_code)]
@@ -64,8 +64,8 @@ fn define(w: &Seeded, record: &str) -> Op {
     }
 }
 
-/// The movements of `body` that viewers were told of, in order: each record's name and the hands it holds.
-fn made(w: &Seeded, body: Id) -> Vec<(String, Vec<String>)> {
+/// The movements of `body` that viewers were told of, in order: each record as the log holds it.
+fn told(w: &Seeded, body: Id) -> Vec<Value> {
     all_parts(w)
         .into_iter()
         .flat_map(|p| p.effects)
@@ -73,14 +73,25 @@ fn made(w: &Seeded, body: Id) -> Vec<(String, Vec<String>)> {
         .filter(|v| {
             v.name.as_str() == "souls:form-move" && v.fields.get(&2) == Some(&body.to_value())
         })
+        .filter_map(|v| v.fields.get(&3).cloned())
+        .collect()
+}
+
+fn text(v: &Value) -> String {
+    match v {
+        Value::Text(n) => n.as_str().to_owned(),
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        v => panic!("not text: {v:?}"),
+    }
+}
+
+/// Of the same records, each one's name and the hands it holds.
+fn made(w: &Seeded, body: Id) -> Vec<(String, Vec<String>)> {
+    told(w, body)
+        .into_iter()
         .filter_map(|v| {
-            let Some(Value::Map(r)) = v.fields.get(&3) else {
+            let Value::Map(r) = v else {
                 return None;
-            };
-            let text = |v: &Value| match v {
-                Value::Text(n) => n.as_str().to_owned(),
-                Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
-                v => panic!("not text: {v:?}"),
             };
             let limbs: Vec<String> = match r.get(&4) {
                 Some(Value::Array(l)) => l.iter().map(text).collect(),
@@ -129,17 +140,26 @@ impl God {
 
     /// One of `kind` on the open ground, `x` µm along.
     async fn places(&mut self, w: &Seeded, kind: &str, x: i64) -> Id {
+        self.places_at(w, kind, x, 0).await
+    }
+
+    /// The same `up` over the ground, um, hanging there when that is not 0.
+    async fn places_at(&mut self, w: &Seeded, kind: &str, x: i64, up: i64) -> Id {
         let op = Op::Place {
             name: 1,
             kind: Name::new(kind).unwrap(),
             parent: Ref::Node(w.ground),
             at: Spot {
                 slot: None,
-                position: v3(x, 0, 6 * M),
+                position: v3(x, up, 6 * M),
                 orientation: Quat::IDENTITY,
-                support: Support::Surface {
-                    surface: w.ground,
-                    height: 0,
+                support: if up == 0 {
+                    Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    }
+                } else {
+                    Support::None
                 },
             },
             audience: Audience::Everyone,
@@ -319,6 +339,135 @@ async fn a_souls_act_is_made_with_a_movement_its_world_defined_and_again_after_a
     let got = does(&mut h, "mine:greet", at);
     assert_eq!(got.kind, 1, "the greeting after a restart: {got:?}");
     assert_eq!(names(&made(&w, body)[before..]), [&*named, "souls:wave"]);
+    drop(process);
+}
+
+/// A movement of the right hand to a point of the thing: out to the side, there from `there` to 650 thousandths of its two
+/// seconds, and down. The world has its contact 0.8 s after it begins.
+fn to_the_point(there: u32) -> String {
+    let down = "[60,20,-600]";
+    format!(
+        r#"{{"claims":["manipulator"],"blocks":["manipulator"],"cancels_on":["claim_taken"],"effector":"hand",
+        "reach_mm":700,"phases":{{"start_up_us":800000,"slide_us":500000,"recovery_us":700000}},
+        "draw":{{"keys":[{{"at_permille":0,"hands":[null,{down}]}},{{"at_permille":200,"hands":[null,[100,450,100]]}},
+        {{"at_permille":{there},"hands":[null,"point"]}},{{"at_permille":650,"hands":[null,"point"]}},
+        {{"at_permille":1000,"hands":[null,{down}]}}]}}}}"#
+    )
+}
+
+/// #11060: a creator's movement whose hand goes to a point of the thing, of two kinds that have nothing in common but the
+/// key: a bell with its rim before the chest and a stone with a mark above the shoulder. The Soul walks up to each, as for a
+/// common move. At a lamp that hangs beyond an arm's reach it is refused, and nobody moves a hand.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_movement_to_a_point_is_made_at_the_point_its_step_names_and_beyond_reach_not_at_all() {
+    let (w, socket, process, scope, mut god) = opened("ownpt", 1).await;
+    let table = |there: u32| format!(r#"{{"ring_wide":{}}}"#, to_the_point(there));
+    let at = |p: &str| format!(r#"{{"step":"move","move":"ring_wide","at":"{p}"}}"#);
+    let tall = |kind: &str, point: &str, up: u32, there: u32, step: &str| {
+        board(kind, &table(there), step)
+            .replacen("knob", point, 1)
+            .replacen("[0,900,0]", &format!("[0,{up},0]"), 1)
+            .replacen("[300,900,300]", &format!("[300,{},300]", up + 250), 1)
+    };
+    god.refused(
+        &w,
+        &tall("mine:bell", "rim", 1000, 400, &step("ring_wide")),
+        ["forms.greet.steps.0.at", "goes to a point of the thing"],
+    )
+    .await;
+    god.refused(
+        &w,
+        &tall("mine:bell", "rim", 1000, 500, &at("rim")),
+        [
+            "moves.ring_wide.draw.keys.2.at_permille",
+            "at 400, not at 500",
+        ],
+    )
+    .await;
+
+    let mut h = Hand::new(&socket, &w, Id::new(scope, 1).unwrap());
+    walked(&mut h, &w, 3 * M);
+    let body = body_of(&w, h.soul);
+    for (kind, point, up, x) in [
+        ("mine:bell", "rim", 1000, 6 * M),
+        ("mine:stone", "mark", 1550, 9 * M),
+    ] {
+        let full = god
+            .defines(&w, &tall(kind, point, up, 400, &at(point)))
+            .await;
+        let thing = god.places(&w, &full, x).await;
+        walked(&mut h, &w, x - 2 * M);
+        let before = told(&w, body).len();
+        let got = does(&mut h, "mine:greet", thing);
+        println!("{kind} from two metres: {got:?}");
+        assert_eq!(got.kind, 1, "{kind}: {got:?}");
+        let gone = body_at(&w, body).x - (x - 2 * M);
+        assert!(gone > 500_000, "{kind}: it walked up to it, {gone} um");
+        let now = told(&w, body);
+        println!("{kind}: {:?}", &now[before..]);
+        let [Value::Map(r)] = &now[before..] else {
+            panic!("{kind}: one movement: {:?}", &now[before..]);
+        };
+        assert_eq!(text(&r[&2]), format!("{full}/ring_wide"));
+        assert_eq!(text(&r[&6]), point, "the point its step names");
+    }
+    let lamp = tall("mine:lamp", "bulb", 100, 400, &at("bulb"));
+    let full = god.defines(&w, &lamp).await;
+    let thing = god.places_at(&w, &full, 12 * M, 4 * M).await;
+    let before = told(&w, body).len();
+    let got = does(&mut h, "mine:greet", thing);
+    println!("a lamp 4 m up: {got:?}");
+    refused_as(&got, "out-of-reach", "mine:lamp");
+    assert_eq!(told(&w, body).len(), before, "no hand moves");
+    drop(process);
+}
+
+/// #11060: a board used from one standing point serves whoever comes next, with a movement of the creator's as with a
+/// common one (#10293): the first Soul stays on the point, and the second one's walk ends beside it, within the movement's
+/// own reach.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_soul_reaches_the_point_while_the_first_rests_where_one_stands_for_it() {
+    let (w, socket, process, scope, mut god) = opened("ownnext", 2).await;
+    let steps =
+        r#"{"step":"walk_to","point":"front"},{"step":"move","move":"ring_wide","at":"knob"}"#;
+    let record = board(
+        "mine:board",
+        &format!(r#"{{"ring_wide":{}}}"#, to_the_point(400)),
+        steps,
+    )
+    // Not far enough to be made from behind the one who stands on the point.
+    .replacen("\"reach_mm\":700", "\"reach_mm\":500", 1)
+    .replacen(
+        r#""points":{"#,
+        r#""points":{"front":{"role":"stand","at_mm":[0,0,800],"yaw_mdeg":180000},"#,
+        1,
+    )
+    .replacen("[0,900,0]", "[0,1320,65]", 1)
+    .replacen("[300,900,300]", "[1600,1960,400]", 1);
+    let full = god.defines(&w, &record).await;
+    let at = god.places(&w, &full, 6 * M).await;
+    let front = v3(6 * M, 0, 6_800_000);
+    let mut stood = Vec::new();
+    for n in [1, 2] {
+        let mut h = Hand::new(&socket, &w, Id::new(scope, n).unwrap());
+        h.walk_to(w.ground, v3(6 * M, 0, 10 * M));
+        let got = socket_end(&mut h.s);
+        assert_eq!(got.kind, 1, "Soul {n} walks: {got:?}");
+        let body = body_of(&w, h.soul);
+        let got = does(&mut h, "mine:greet", at);
+        println!("Soul {n}: {got:?}, at {:?}", body_at(&w, body));
+        assert_eq!(got.kind, 1, "Soul {n}: {got:?}");
+        assert_eq!(names(&made(&w, body)), [&*format!("{full}/ring_wide")]);
+        stood.push((body, h));
+    }
+    let off = |b: Id| {
+        let p = body_at(&w, b);
+        (p.x - front.x).abs().max((p.z - front.z).abs())
+    };
+    let (first, second) = (off(stood[0].0), off(stood[1].0));
+    println!("from the standing point: the first {first} um, the second {second} um");
+    assert!(first < 100_000, "the first stays on the point: {first} um");
+    assert!(second > 300_000, "the second stands beside it: {second} um");
     drop(process);
 }
 
