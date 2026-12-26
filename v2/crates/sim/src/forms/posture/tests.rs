@@ -1,6 +1,7 @@
 //! #11000: which of the bodies that took a step are written as standing, and what asking costs with 200 of them.
 
 use super::*;
+use std::collections::BTreeMap;
 use replica::world_model::{Draft, Node, parse_kinds, plain};
 
 const KINDS: &str = include_str!("../../../../replica/fixtures/world-model/kinds.diag");
@@ -11,7 +12,13 @@ const POSTURE: u64 = 28;
 /// body kind's posture field.
 fn bodies(is: &[Option<&str>]) -> (Forms, Tree, Vec<Id>) {
     let kinds = parse_kinds(KINDS).expect("kinds");
-    let full = |p: &str| kinds.keys().find(|k| plain(k) == p).expect("a kind").clone();
+    let full = |p: &str| {
+        kinds
+            .keys()
+            .find(|k| plain(k) == p)
+            .expect("a kind")
+            .clone()
+    };
     let id = |n: u64| Id::new(replica::ids::Scope([7; 16]), n).expect("an id");
     let root = id(1);
     let who: Vec<Id> = (0..is.len()).map(|k| id(10 + k as u64)).collect();
@@ -19,7 +26,8 @@ fn bodies(is: &[Option<&str>]) -> (Forms, Tree, Vec<Id>) {
     for (body, posture) in who.iter().zip(is) {
         let mut n = node(*body, full("souls:body"), Some(root));
         if let Some(p) = posture {
-            n.fields.insert(POSTURE, Value::Text(Name::new(p).expect("a name")));
+            n.fields
+                .insert(POSTURE, Value::Text(Name::new(p).expect("a name")));
         }
         nodes.push(n);
     }
@@ -51,13 +59,21 @@ fn node(id: Id, kind: String, parent: Option<Id>) -> Node {
 fn written(out: &[Effect]) -> Vec<(Id, String)> {
     out.iter()
         .map(|e| {
-            assert_eq!((e.envelope.cause, e.envelope.actor), (Cause::World, Actor::World));
+            assert_eq!(
+                (e.envelope.cause, e.envelope.actor),
+                (Cause::World, Actor::World)
+            );
             assert!(e.events.is_none(), "nothing for viewers but the field");
             let [c] = e.changes() else {
                 panic!("one change")
             };
             match &c.change {
-                Change::Set { node, field: POSTURE, to: Value::Text(t), .. } => (*node, t.as_str().to_owned()),
+                Change::Set {
+                    node,
+                    field: POSTURE,
+                    to: Value::Text(t),
+                    ..
+                } => (*node, t.as_str().to_owned()),
                 other => panic!("{other:?}"),
             }
         })
@@ -80,9 +96,19 @@ fn a_step_ends_every_posture_but_standing_and_writes_nothing_else() {
     let out = written(&forms.stood_by_step(&tree, &all, 5));
     let word = |k: usize, w: &str| (who[k], w.to_owned());
     // in the words the kind's acts write it in, or a seat did
-    let want = [word(0, "stand"), word(1, "eden:stand"), word(2, "eden:stand"), word(3, "stand")];
+    let want = [
+        word(0, "stand"),
+        word(1, "eden:stand"),
+        word(2, "eden:stand"),
+        word(3, "stand"),
+    ];
     assert_eq!(out, want);
-    assert!(forms.stood_by_step(&tree, &Default::default(), 5).is_empty(), "nobody stepped");
+    assert!(
+        forms
+            .stood_by_step(&tree, &Default::default(), 5)
+            .is_empty(),
+        "nobody stepped"
+    );
     // a kind with no posture has none to end
     assert!(Forms::new().stood_by_step(&tree, &all, 5).is_empty());
 }
@@ -97,5 +123,8 @@ fn what_200_walkers_cost_a_tick() {
     for k in 0..1_000 {
         assert!(forms.stood_by_step(&tree, &all, k).is_empty());
     }
-    println!("200 walkers: {:.1} µs a tick", t.elapsed().as_secs_f64() * 1e3);
+    println!(
+        "200 walkers: {:.1} µs a tick",
+        t.elapsed().as_secs_f64() * 1e3
+    );
 }

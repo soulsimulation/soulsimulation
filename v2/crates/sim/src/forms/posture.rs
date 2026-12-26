@@ -10,7 +10,7 @@
 //!
 //! No code here names a kind: a kind with no `posture` field has nothing to write.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
 use replica::encode::{Name, Value};
@@ -31,17 +31,18 @@ mod tests;
 impl Forms {
     /// The entries that stand up each of `stepped` which its kind's `posture` field says is not standing, at `at`.
     pub fn stood_by_step(&self, tree: &Tree, stepped: &BTreeSet<Id>, at: Micros) -> Vec<Effect> {
-        // Each kind is looked up once: the bodies of a world are of one kind or a few.
-        let mut fields: BTreeMap<&str, Option<u64>> = BTreeMap::new();
+        // The bodies of a world are of one kind or a few: a kind is looked up when it isn't the one before.
+        let mut known: Option<(Name, Option<u64>)> = None;
         stepped
             .iter()
             .filter_map(|&body| {
                 let node = tree.node(tree.handle(body)?)?;
-                let kind = node.kind().as_str();
-                let field = *fields
-                    .entry(kind)
-                    .or_insert_with(|| of_kind(&self.postures, kind).copied());
-                let field = field?;
+                let kind = node.kind();
+                if known.as_ref().is_none_or(|(k, _)| k != kind) {
+                    let field = of_kind(&self.postures, kind.as_str()).copied();
+                    known = Some((kind.clone(), field));
+                }
+                let field = known.as_ref()?.1?;
                 // a field with no value written is its kind's default: it stands
                 let now = node.fields().get(&field)?;
                 let Value::Text(word) = now else {
