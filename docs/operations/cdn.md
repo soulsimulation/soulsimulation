@@ -225,8 +225,9 @@ pointer read and two parts a second however many viewers it serves (with Tiered 
 page reads there when the binding file says so (read again within a second, no restart): the site-wide
 `streamOriginDefault` reaches every routed world, bound or created (#6530), and a world's own `v2StreamOrigin` wins over
 it (`false`: its own origin; a created world's is kept in the file's `routeOnlyWorlds`). A visitor can add
-`?streamcdn=0` to read from `soul.game` itself. The history (`v2History`) stays on
-`soul.game`.
+`?streamcdn=0` to read from `soul.game` itself. A look into the past reads the history's hash-named bundles there first
+(`history-worker.ts`), and from `soul.game` when that fails or has not begun to answer in 2 s; the history's indexes, and
+the older bundles without a hash in their name, stay on `soul.game`.
 
 | Part | Where |
 |---|---|
