@@ -48,6 +48,8 @@ export const RULES = {
   mid: 4, big: 2,
   /** The same Souls come back after this long, or when something new began among them (s). */
   back: 120,
+  /** ... but where nobody else does anything, Souls who are talking again may be gone back to after this long (s). */
+  again: 40,
   /** Drawn by the seed among scenes worth this share of the best; at the opening among more. As good as each other: within `tie`. */
   band: .8, opening: .55, tie: .9,
   /** One that is over for certain within this long is not gone to (s). */
@@ -69,7 +71,7 @@ export const RULES = {
 /** What was on screen and left: its Souls, when, and what each was at then. */
 type Left = { core: readonly string[]; members: readonly string[]; at: number; targets: ReadonlySet<string> };
 /** `who`: the most of its Souls who did something at once while it was on. */
-type On = { key: string; since: number; scene: Scene | null; who: readonly string[]; focus: string; level: number; worth: number; overAt: number | null; view: Landmark | null; length: number; returning: boolean; side: boolean; why: string; refused?: true };
+type On = { key: string; since: number; scene: Scene | null; who: readonly string[]; targets: Set<string>; focus: string; level: number; worth: number; overAt: number | null; view: Landmark | null; length: number; returning: boolean; side: boolean; why: string; refused?: true };
 
 /** A number in [0, 1) from the seed and some text: the same at every frame rate. */
 function unit(seed: number, text: string): number {
@@ -133,7 +135,7 @@ export class Newsroom implements Director {
       let l = this.looks.get(node);
       if (!l || t - l.at >= RULES.look) { const f = w.facts.of(node); this.looks.set(node, l = { at: t - (l ? 0 : unit(this.seed, node)), ride: f?.ride?.moving ? f.ride.id : null, plays: f?.ride && instrumentOf(f.ride.kind) ? f.ride.id : null, soul: !!f?.soul, does: undefined, asleep: false }); }
       if (l.does !== b.activity) { l.does = b.activity; l.asleep = activityScore(b.activity).label === 'sleeping'; }
-      if (l.soul) out.push({ id: b.id, node, p: b.p, ride: l.ride, plays: l.plays, asleep: l.asleep });
+      if (l.soul) out.push({ id: b.id, node, p: b.p, ride: l.ride ?? (b.riding ? 'under ' + b.id : null), plays: l.plays, asleep: l.asleep });
     }
     return out;
   }
@@ -141,12 +143,14 @@ export class Newsroom implements Director {
   private decide(t: number, input: DirectorInput, w: World): void {
     const scenes = this.scenes.at(w.facts.happenings, t, this.bodies(input, w, t), (id) => rests(w.facts, id) ? null : w.facts.at(id)), on = this.on;
     const here = on?.scene ? this.same(on.scene, scenes) : null;
-    if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(on.worth, here.worth); if (here.core.length > on.who.length) on.who = here.core; } }
+    if (on?.scene) { if (here) { on.scene = here; on.level = Math.max(on.level, here.level); on.worth = Math.max(on.worth, here.worth); if (here.core.length > on.who.length) on.who = here.core; for (const b of here.begun) if (b.target) on.targets.add(b.target); } }
     this.wait(scenes, here, t);
     // (some of the Souls on screen by themselves are no other scene, but for what began among them after it was over)
     const mine = on?.scene ? this.seen(on, on.overAt ?? t) : null, rest = scenes.filter((s) => s !== here && !this.bans(s) && !this.returns(s, t, mine));
     const live = rest.filter((s) => s.level >= DOING.way && (s.ends === null || s.ends - t > RULES.over));
-    const does = live.filter((s) => s.level >= DOING.pause), next = (l: Scene[]) => this.name === 'rota' ? this.next(l, input, t) : this.pick(l, RULES.band, input, t);
+    let does = live.filter((s) => s.level >= DOING.pause);
+    if (!does.length && !(here && here.level >= DOING.pause)) does = scenes.filter((s) => s !== here && s.core.length > 1 && s.quiet === null && s.begun.some((b) => b.talk) && !this.bans(s) && !this.left.some((l) => t - l.at < RULES.again && shared(l.core, s.core) > 0));
+    const next = (l: Scene[]) => this.name === 'rota' ? this.next(l, input, t) : this.pick(l, RULES.band, input, t);
     if (!on) return void (this.go(this.pick(does, RULES.opening, input, t), t, input, 'opening') || this.go(this.pick(rest, RULES.opening, input, t), t, input, 'opening') || this.look(input, t) || this.go(this.pick(scenes, 0, input, t), t, input, 'opening'));
     const held = t - on.since, rejected = !!on.refused;
     if (!rejected && (held < RULES.least || input.now - this.cutAt < RULES.least + .01)) return;
@@ -216,7 +220,7 @@ export class Newsroom implements Director {
     const v = drawLandmark(input, this.viewed, () => unit(this.seed, `view${this.n}`), new Set(this.viewed));
     if (!v) return false;
     this.leave(t); this.viewed = [...this.viewed, v.id].slice(-6); this.idles = 0;
-    this.on = { key: 'landmark:' + v.id, since: t, scene: null, who: [], focus: '', level: 0, worth: 0, overAt: null, view: v, length: between(RULES.view, unit(this.seed, `long${this.n++}`)), returning: false, side: false, why: 'view' };
+    this.on = { key: 'landmark:' + v.id, since: t, scene: null, who: [], targets: new Set(), focus: '', level: 0, worth: 0, overAt: null, view: v, length: between(RULES.view, unit(this.seed, `long${this.n++}`)), returning: false, side: false, why: 'view' };
     return true;
   }
 
@@ -264,7 +268,7 @@ export class Newsroom implements Director {
   }
   private seen(on: On, t: number): Left {
     const s = on.scene!;
-    return { core: on.who, members: [...new Set([...on.who, ...s.members])], at: t, targets: new Set(s.begun.flatMap((b) => b.target ?? [])) };
+    return { core: on.who, members: [...new Set([...on.who, ...s.members])], at: t, targets: on.targets };
   }
   private go(s: Scene | null, t: number, _input: DirectorInput, why: string): boolean {
     if (!s) return false;
@@ -273,7 +277,7 @@ export class Newsroom implements Director {
     return true;
   }
   private set(x: Pick<On, 'scene' | 'focus' | 'side' | 'returning' | 'why'>, t: number): void {
-    this.on = { ...x, key: `scene:${++this.n}`, since: t, who: x.scene!.core, level: x.scene!.level, worth: x.scene!.worth, overAt: null, view: null, length: between(RULES.idle, unit(this.seed, `idle${this.n}`)) };
+    this.on = { ...x, key: `scene:${++this.n}`, since: t, who: x.scene!.core, targets: new Set(x.scene!.begun.flatMap((b) => b.target ?? [])), level: x.scene!.level, worth: x.scene!.worth, overAt: null, view: null, length: between(RULES.idle, unit(this.seed, `idle${this.n}`)) };
   }
 
   /** What is on, as Broadcast takes it. */

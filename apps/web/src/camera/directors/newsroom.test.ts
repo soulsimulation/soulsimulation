@@ -172,6 +172,15 @@ test('silent after a talk: waited with, until somebody elsewhere begins somethin
   }
 });
 
+test('people who talk again are gone back to rather than idle ones, but not within 40 s, and no new act at the same easel within two minutes', () => {
+  const souls: Town['souls'] = { ann: [0, 0], bob: [1, 0], cid: [80, 0], dee: [160, 0], eve: [240, 0] };
+  for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) {
+    const said = talk(['ann', 'bob'], [0, 4, 8, 60, 64, 68, 72, 76, 80, 84, 88]), on = watch({ souls, facts: [...said, works('cid', 14, 30, 'easel'), works('cid', 60, 76, 'easel')] }, name, seed, 100);
+    const back = on.findIndex((s, i) => i > 0 && s.who === 'ann+bob');
+    assert.ok(back > 0 && on[back].at <= 75 && on[back].at - on[1].at >= 40, `${name} ${seed}: ${list(on)}`); assert.equal(on.filter((s) => s.who === 'cid').length, 1, list(on));
+  }
+});
+
 test('one Soul alone in the same doing is left after 30 s for whatever else goes on, after 60 s for anything', () => {
   const souls: Town['souls'] = { ann: [0, 0], bob: [80, 0], cid: [160, 0] }, drums = works('ann', 0, 400, 'drum');
   for (const name of NAMES) for (let seed = 1; seed <= 10; seed++) {
