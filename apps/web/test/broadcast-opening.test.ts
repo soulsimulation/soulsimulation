@@ -82,5 +82,5 @@ test('who joins later is an arrival, however long the figure takes; who was ther
 test('a figure that loads anew does not take the camera from its Soul', async () => {
   let undrawn = new Set<string>(); const p = await page(['a'], () => ({ undrawn: () => undrawn, views: hall })); let t = 0;
   while (t < 60 && p.inner.choice?.focus !== 'a') { p.at(t); t += .1; } assert.equal(p.inner.choice?.focus, 'a');
-  for (let k = 0; k < 10; k++) { p.at(t); t += .1; } undrawn = new Set(['a']); const until = t + 2; assert.deepEqual(filmed(p, t, until), ['a']);
+  for (let k = 0; k < 10; k++) { p.at(t); t += .1; } undrawn = new Set(['a']); const until = t + 5; assert.deepEqual(filmed(p, t, until), ['a']);
 });
