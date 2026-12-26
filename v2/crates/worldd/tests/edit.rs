@@ -9,7 +9,8 @@
 
 use replica::apply::Replica;
 use replica::edit::{
-    Edit, NODES_MOST, OPS_MOST, OPS_WITH_PARTS_MOST, Op, Ref, Refused, Spot, WRITTEN_MOST, World, check,
+    Edit, NODES_MOST, OPS_MOST, OPS_WITH_PARTS_MOST, Op, Ref, Refused, Spot, WRITTEN_MOST, World,
+    check,
 };
 use replica::effects::{
     Actor, Body, Cause, Effect, FIXTURE_HEADER, Header, Part, State, fixture_bytes,

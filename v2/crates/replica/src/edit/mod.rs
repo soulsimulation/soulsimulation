@@ -829,7 +829,10 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         return refuse(
             None,
             "edit.too-many-operations",
-            format!("{} operations with their parts, over {OPS_WITH_PARTS_MOST}", edit.ops.len()),
+            format!(
+                "{} operations with their parts, over {OPS_WITH_PARTS_MOST}",
+                edit.ops.len()
+            ),
         );
     }
     let tree = copy.tree();

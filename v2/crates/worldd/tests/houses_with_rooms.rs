@@ -101,7 +101,10 @@ fn a_house_placed_in_an_empty_world_has_its_floors_rooms_and_doors() {
                 .filter(|op| matches!(op, Op::Place { kind: k, .. } if plain(k.as_str()) == kind))
                 .count()
         };
-        let ways = e.ops.iter().filter(|op| matches!(op, Op::Doorway { .. }));
+        let ways = e
+            .ops
+            .iter()
+            .filter(|op| matches!(op, Op::Doorway { .. } | Op::Link { .. }));
         (count("eden:floor"), count("eden:room"), ways.count())
     };
     let houses: Vec<&str> = library
@@ -137,7 +140,8 @@ fn a_house_placed_in_an_empty_world_has_its_floors_rooms_and_doors() {
     assert_eq!(r.name, "edit.too-many-operations");
     let fit = r.op.expect("the first that is too many") as u64;
     assert!(
-        r.detail.ends_with(&format!("its first {fit} operations fit in one")),
+        r.detail
+            .ends_with(&format!("its first {fit} operations fit in one")),
         "{}",
         r.detail
     );

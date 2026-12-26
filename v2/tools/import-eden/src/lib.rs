@@ -1519,9 +1519,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             s(k, "hash")?
         );
         let (fname, mut kind) = name_kind(&line)?;
-        // A line says a floor only when one of the world's first things of the kind has one, and it is in the kind's hash. So
-        // that a house placed later has its rooms in every world, not only where one stood at the start, every kind of
-        // things may hold a floor, beside its line (`world_model::THINGS_HOLD`).
+        // A line says a floor only when one of the world's first things of the kind has one, and it is in the kind's
+        // hash. So that a house placed later has its rooms in every world, not only where one stood at the start, every
+        // kind of things may hold a floor, beside its line (`world_model::THINGS_HOLD`).
         kind.children.insert(FLOOR.to_owned());
         kind_lines.push(line);
         rules.kinds.insert(fname.clone(), kind);
