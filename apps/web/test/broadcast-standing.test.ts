@@ -10,7 +10,7 @@ import { fakeStage, loaded } from './broadcast-stage-fake.ts';
 import { inFront } from '../src/camera/planner/shots.ts';
 
 type P = [number, number, number];
-/** Two worlds as they stood one day: their named views (the first few), where their Souls were, and the bodies that are nobody's. */
+/** Three worlds as they stood one day: their named views (the first few), where their Souls were, and the bodies that are nobody's. */
 const PLACES: Record<string, { views: { id: string; label: string; p: P; target: P }[]; souls: P[]; empty: P[] }> = {
   // six Souls in one hall; a body 575 m away on a hillside, 4.8 m up
   'a hall and a hill': {
@@ -24,6 +24,12 @@ const PLACES: Record<string, { views: { id: string; label: string; p: P; target:
     souls: [[1.6, 0, -64.7], [46.3, .2, -92], [-48.2, 0, -51.1], [-21.2, 0, -32], [-20.6, 0, 53.7]],
     empty: [[105.5, 0, -55], [99.7, 0, -67.3], [65.2, 0, -67.8], [97.5, 3.3, -6.4], [-228.2, 0, -61.1], [71.8, 0, 43.4], [94, 3.3, -6.4], [-16.5, 3.8, -125.9], [102.3, 0, -7.4], [144.3, 0, -21], [91.5, 0, -76.3],
       [168.5, 9.3, 124.1], [117.2, 0, -37.4], [141.3, 0, 13], [-168, 0, -76.6], [103.3, 0, -47.4], [143, 0, 147.6], [108.2, 0, -45], [30.4, 3.3, -141.8], [21, 0, -101.6], [85.5, 0, -49.1], [98.9, 0, -76.9]],
+  },
+  // twelve Souls far apart, no named view; five bodies among them
+  'a wide plain': {
+    views: [],
+    souls: [[288.4, 0, -38.9], [-50.4, 0, -83.5], [22.3, 0, 86.1], [-142, 0, 49.2], [11.9, 0, -110.6], [-129, 0, -121.6], [-82.3, 0, 17.5], [-22.4, 0, -171.1], [-80.4, 0, -31.2], [-30.7, 0, 92.1], [-100.6, 0, 140.8], [-72.7, 0, 133.8]],
+    empty: [[-237.2, 0, -184.8], [-81.3, 0, 5.2], [32.6, 0, -72.2], [75.9, 0, 38.9], [64.6, 0, 58.1]],
   },
 };
 const scene = { bounds: [-500, -500, 500, 500] as [number, number, number, number], levels: [], surfaces: [], obstacles: [], links: [] };
@@ -133,4 +139,48 @@ test('a body that is nobody\'s is kept from in front of a Soul, and is never nam
     }
     assert.ok(share.told < .03 && share['not told'] > .05, JSON.stringify(share));
   } finally { g.location = was; }
+});
+
+/** Ten minutes of a night in which nobody does anything: each choice, whom it is of (null: a view), and its seconds on screen. */
+async function idleNight(souls: P[], empty: P[], views: typeof PLACES[string]['views'], seed: number, search = '') {
+  const g = globalThis as unknown as { location?: unknown }, was = g.location; g.location = { search, pathname: '/w/test/', href: `http://127.0.0.1/w/test/${search}` };
+  try {
+    const c = new WorldBroadcast(fakeStage(), seed), { frame, records } = cast(souls, empty), out: { key: string; of: string | null; s: number }[] = [];
+    c.hints = () => ({ soulEntity: () => null, eden: false, daylight: 0, views }); await loaded(); (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
+    for (let t = 0; t < 600; t += .25) {
+      const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .25), k = (c as unknown as { choice: { kind: string; key: string; focus?: string } | null }).choice;
+      const key = k?.key ?? shot?.shot ?? 'nothing'; if (out.at(-1)?.key !== key) out.push({ key, of: k?.kind === 'subjects' ? k.focus! : null, s: 0 }); out.at(-1)!.s += .25;
+    }
+    return out;
+  } finally { g.location = was; }
+}
+for (const search of ['', '?director=stories']) test(`a night with everybody idle${search}: views and Souls take turns, and no view follows itself`, async () => {
+  for (const [name, w] of Object.entries(PLACES)) for (let seed = 1; seed <= 5; seed++) {
+    const seen = await idleNight(w.souls, w.empty, w.views, seed, search), of = seen.flatMap((x) => x.of ?? []), say = `${name}, seed ${seed}: ${seen.map((x) => `${x.of ?? x.key} ${x.s}`).join(' | ')}`;
+    assert.ok(seen.every((x) => x.s <= 30), say); assert.ok(new Set(of).size >= 3, say); assert.ok(of.every((x, i) => x !== of[i - 1]), say); assert.ok(!of.some((x) => x.startsWith('empty')), say);
+  }
+  // three who stand together, each in the others' shot: each has a turn of its own
+  const close = (await idleNight([[0, 0, 0], [2, 0, 0], [1, 0, 2]], [], [], 1, search)).flatMap((x) => x.of ?? []);
+  assert.equal(new Set(close).size, 3, close.join()); assert.ok(close.every((x, i) => x !== close[i - 1]), close.join());
+  // one alone: it and the views in turn
+  const { views, empty } = PLACES['a town'], alone = await idleNight([[-100, 0, 0]], empty, views, 1, search), say = alone.map((x) => `${x.of ?? x.key} ${x.s}`).join(' | ');
+  assert.ok(alone.length > 20 && alone.every((x, i) => x.s <= 30 && (x.of === null || (x.of === 'soul0' && alone[i - 1]?.of !== 'soul0'))), say); assert.ok(alone.some((x) => x.of), say);
+});
+
+test('a night with nobody there: views only, and they change', async () => {
+  const { views, empty } = PLACES['a town'], c = new WorldBroadcast(fakeStage(), 1), { frame, records } = cast([], empty), targets = new Set<string>();
+  c.hints = () => ({ soulEntity: () => null, eden: false, daylight: 0, views }); await loaded();
+  for (let t = 0; t < 600; t += .25) { const shot = c.sample(frame, records, scene, 100 + t * 20, .05, 16 / 9, t, .25); assert.equal((c as unknown as { choice: unknown }).choice, null); if (shot?.pose) targets.add(shot.pose.target.map((v) => Math.round(v / 20)).join()); }
+  assert.ok(targets.size > 1, [...targets].join(' | '));
+});
+
+test('the night turn is for a night with nobody doing anything: not by day, not beside one who acts or walks, and never a swimmer', () => {
+  const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [0, 1, 0] }];
+  const turns = (bodies: DirectorBody[], daylight: number, walk = 0) => { const d = new WorldDirector(1, { cast: true }), of: string[] = [];
+    for (let t = 0; t < 180; t += .25) { const c = d.choose({ bodies: bodies.map((b) => b.activity === 'walk' ? { ...b, p: [b.p[0] + t * walk, 0, 0] } : b), speaking: new Map(), now: t, landmarks: L, daylight }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (of.at(-1) !== k) of.push(k); } return of; };
+  const idle = [body('a', 5, 0), body('b', 15, 0)];
+  assert.deepEqual(turns(idle, 0).slice(0, 5), ['view', 'a', 'view', 'b', 'view']);
+  assert.ok(!turns(idle, .8).includes('b'), 'by day the town, as before'); assert.ok(!turns([...idle, body('c', -20, 0, 'paint')], 0).some((k) => k === 'a' || k === 'b'), 'one paints');
+  assert.ok(!turns([...idle, body('c', -20, 0, 'walk')], 0, 1).some((k) => k === 'a' || k === 'b'), 'one walks');
+  assert.deepEqual(turns([body('s', 5, 0, 'idle', { inWater: true })], 0), ['view']);
 });
