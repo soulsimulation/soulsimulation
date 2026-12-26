@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { WorldViewerHandle, WorldViewerState } from './WorldViewer.ts';
 import { momentAgo, momentClock, momentDay, zoneName } from './moment-clock.ts';
-import { barsOf, marksOf, pressed, rangesFor, spanAt, stepped, upToNow, type Range, type Span } from './time-line.ts';
+import { barsOf, comeTo, marksOf, pressed, rangesFor, spanAt, stepped, upToNow, type Range, type Span } from './time-line.ts';
 import { HistoryActivity, SLOT_US, type Busy } from './v2-engine/history-activity.ts';
 import { DAY_US } from './v2-engine/history-keys.ts';
 import { playSpeed, setPlaySpeed, v2History, v2HistoryBase } from './v2-engine/history.ts';
@@ -54,10 +54,10 @@ export function TimePanel({ handle, state, zone, dt, worldClock, was, nowUs, sty
       const before = latest.current.state?.shownTick ?? null, t0 = performance.now(), slack = () => 5 / 0.05 + (performance.now() - t0) / 50 * playSpeed(), tick = Math.round(at / TICK_US);
       await handle?.seek(tick);
       // the page's own state follows the seek by a frame or two
-      for (let i = 0; i < 20 && mine === asked.current && (latest.current.state?.loading || latest.current.state?.shownTick === before); i++) await new Promise((ok) => setTimeout(ok, 50));
+      const come = () => comeTo(tick, latest.current.state?.shownTick ?? null, before, !!latest.current.state?.loading, slack());
+      for (let i = 0; i < 20 && mine === asked.current && !come(); i++) await new Promise((ok) => setTimeout(ok, 50));
       if (mine !== asked.current) return;
-      const got = latest.current.state?.shownTick ?? null;
-      if (got === null || (before !== null && Math.abs(got - tick) > slack() && Math.abs(got - before) <= slack())) setNote('That moment could not be loaded. Try another one.');
+      if (!come()) setNote('That moment could not be loaded. Try another one.');
       setWanted(null);
     };
     if (wait) timer.current = setTimeout(() => void go(), wait); else void go();
