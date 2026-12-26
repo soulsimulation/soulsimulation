@@ -512,6 +512,7 @@ impl Tree {
     /// applied (none between parts) and the read counters, which a copy does not keep. The nodes' fields are shared
     /// with it, not copied (#5513): a node's are copied when one side writes them while the other still holds them.
     pub fn frozen(&self) -> Tree {
+        rowed::forget();
         Tree {
             root: self.root,
             nodes: self.nodes.clone(),
@@ -911,8 +912,8 @@ impl Tree {
     ) {
         // Fields a copy of the tree holds too are written to a copy, without the value this one replaces.
         let fields = &self.nodes[slot as usize].fields;
-        if Arc::strong_count(fields) > 1 {
-            let to = Arc::new(rowed::but(fields, field, to));
+        if !rowed::alone(fields) {
+            let to = rowed::fields_but(fields, field, to);
             return self.set_fields(slot, field, to, squares);
         }
         self.touch(slot);
@@ -1525,9 +1526,17 @@ impl Tree {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let fields = &self.nodes[slot as usize].fields;
-                match rowed::fields_with(fields, *field, rows, *len)? {
-                    Some(to) => self.set_fields(slot, *field, to, blocks::touched(rows)),
+                let rec = &self.nodes[slot as usize];
+                let of = self.cut.then(|| seal::of(rec, *field));
+                let fields = &rec.fields;
+                match rowed::fields_with(fields, *field, rows, *len, of)? {
+                    Some(to) => {
+                        self.set_fields(slot, *field, to.fields(), blocks::touched(rows));
+                        let kept = self.cuts.get_mut(&slot).and_then(|c| c.get_mut(field));
+                        if let (Some(kept), Some(cut)) = (kept, to.cut()) {
+                            kept.take(cut);
+                        }
+                    }
                     None => {
                         let to = crate::effects::rows_into(fields.get(field), rows, *len)?;
                         self.set_rows(slot, *field, to, blocks::touched(rows));
