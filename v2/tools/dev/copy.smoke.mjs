@@ -78,7 +78,7 @@ const made = (w) => w.nodes.filter((n) => n.kind.startsWith('souls:kind@') && n.
 /** A model file of boxes, `[x0, y0, z0, x1, y1, z1]` each, in metres: there is none in the repository to upload. */
 function boxes(...all) {
   const faces = [[2, 6, 7, 3], [0, 1, 5, 4], [1, 3, 7, 5], [0, 4, 6, 2], [4, 5, 7, 6], [0, 2, 3, 1]];   // each outward, by its corners' bits: x 4, y 2, z 1
-  const points = all.flatMap((b) => faces.flatMap(([p, q, r, s]) => [p, q, r, p, r, s]).map((c) => [b[c & 4 ? 3 : 0], b[c & 2 ? 4 : 1], b[c & 1 ? 5 : 2]]));
+  const points = all.flatMap((b) => faces.flatMap(([p, q, r, s]) => [p, r, q, p, s, r]).map((c) => [b[c & 4 ? 3 : 0], b[c & 2 ? 4 : 1], b[c & 1 ? 5 : 2]]));
   const bin = Buffer.from(new Float32Array(points.flat()).buffer), side = (of) => [0, 1, 2].map((k) => of(...points.map((p) => Math.fround(p[k]))));
   let text = JSON.stringify({ asset: { version: '2.0' }, buffers: [{ byteLength: bin.length }], bufferViews: [{ buffer: 0, byteLength: bin.length }],
     accessors: [{ bufferView: 0, componentType: 5126, count: points.length, type: 'VEC3', min: side(Math.min), max: side(Math.max) }],
