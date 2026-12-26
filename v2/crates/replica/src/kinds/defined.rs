@@ -813,6 +813,10 @@ fn read_as(sent: &[u8], boot: &dyn Fn(&str) -> bool, new: bool) -> Result<Define
         floors_within(&entry, &ways)?;
         kind.children.insert(super::ways::FLOOR.to_owned());
     }
+    // One walked along its line gets its floor from the world (#11070).
+    if super::ways::Deck::read(&entry).or_else(invalid)?.is_some() {
+        kind.children.insert(super::ways::FLOOR.to_owned());
+    }
     let cover = cover_in(&entry, name)?;
     // #10933: from here on a movement of its own is known by its full name, wherever the record names it.
     let moves = super::own_moves::moves(&entry, &full);

@@ -17636,6 +17636,13 @@ fn edit_checker(
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
                                     )?;
+                                    // A thing laid along a line that is walked has its floor in the same edit (#11070).
+                                    crate::decks::with_decks(
+                                        &mut e,
+                                        &copy,
+                                        world,
+                                        (&entries, ground),
+                                    )?;
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;
                                     check_reservation(&checked.edit, &reserved, reserved_end)?;
