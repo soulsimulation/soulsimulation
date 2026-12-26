@@ -21,7 +21,7 @@ import { TouchHints } from './touch/hints.tsx';
 import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
-import { TimePanel } from './TimePanel.tsx';
+import { TimePanel, fetchTimePanel } from './time-panel-part.tsx';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
@@ -150,6 +150,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   const drawnOnce = useRef(false);
   if (state?.shownTick != null && !state.loading) drawnOnce.current = true;
   const arriving = !blocked && (landing || !state || state.shownTick == null || (state.loading && !drawnOnce.current));
+  useEffect(() => arriving ? undefined : fetchTimePanel(), [arriving]);   // the panel's own part, before anybody asks for it
   // REC3: `?place=<id>` frames that place once the world is drawn: an id or a name from Explore's list (a world with
   // its own list is searched for it). A place the world does not have, or a link's place it cannot read, opens the
   // world as usual and says so (`?at=` is framed by LiveWorld with the arrival camera).
