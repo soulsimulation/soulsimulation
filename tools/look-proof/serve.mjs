@@ -31,23 +31,25 @@ export function buildFile(dist, pathname) {
   return file;
 }
 
-/** Serves `dist` for the world page at `world` in this browser context. The answer counts what came from where. */
-export async function serveBuild(context, { world, dist }) {
+const fromSite = async (route) => { const r = await route.fetch(); return { status: r.status(), headers: r.headers(), body: await r.body() }; };
+/** Serves `dist` for the world page at `world` in this browser context. The answer counts what came from where. `ask` gets the page the site
+ *  sends and `clock` goes before each worker's script: both for a kept world (kept.mjs). */
+export async function serveBuild(context, { world, dist, ask = fromSite, clock = '' }) {
   const page = new URL(world), html = readFileSync(join(dist, 'index.html'), 'utf8'), stats = { fromBuild: 0, fromSite: [] };
   await context.route((u) => u.origin === page.origin, async (route) => {
     const req = route.request(), url = new URL(req.url());
-    if (req.method() !== 'GET') return route.continue();
+    if (req.method() !== 'GET') return route.fallback();
     if (req.resourceType() === 'document' && url.pathname === page.pathname) {
-      const live = await route.fetch(), headers = { ...live.headers() };
-      if (!live.ok()) return route.fulfill({ response: live });
+      const live = await ask(route), headers = { ...live.headers };
+      if (live.status !== 200) return route.fulfill(live);
       for (const k of ['content-length', 'content-encoding', 'etag', 'last-modified']) delete headers[k];
       stats.fromBuild++;
-      return route.fulfill({ status: 200, headers, body: splicePage(html, await live.text()) });
+      return route.fulfill({ status: 200, headers, body: splicePage(html, live.body.toString('utf8')) });
     }
     const file = buildFile(dist, url.pathname);
-    if (file) { stats.fromBuild++; return route.fulfill({ status: 200, contentType: typeOf(file), headers: { 'cache-control': 'no-store' }, body: readFileSync(file) }); }
+    if (file) { stats.fromBuild++; return route.fulfill({ status: 200, contentType: typeOf(file), headers: { 'cache-control': 'no-store' }, body: clock && /worker[^/]*\.js$/i.test(file) ? clock + readFileSync(file, 'utf8') : readFileSync(file) }); }
     if (url.pathname.startsWith('/assets/')) stats.fromSite.push(url.pathname);   // a file the build should hold: named in the run's report
-    return route.continue();
+    return route.fallback();   // on to a kept world, else to the site
   });
   return stats;
 }

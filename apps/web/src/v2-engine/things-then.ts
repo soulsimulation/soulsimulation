@@ -164,7 +164,7 @@ function watersThen(then: Nodes): Water[] {
 
 /** A picture made, or null where none could be. */
 type Kept = { made: Made | null; e?: Entity };
-type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; pictures: Map<string, Picture>; made: Map<string, Kept> };
+type Shown = { waters: Water[] | null; things: Map<string, Differs>; then: Map<string, NodeRec>; from: PastWindow; asOf: number; pictures: Map<string, Picture>; made: Map<string, Kept> };
 /** A past window (history.ts): its records, and the times (world µs) at which a thing in it changes. */
 export type PastWindow = { parts: { recorded: RecordedCarry }; changes: readonly number[] };
 /** The times in one bundle at which anything but a body changes. */
@@ -224,15 +224,16 @@ export class ThingsPast {
     const change = from.changes.reduce((k, at) => k + (at <= us ? 1 : 0), 0), was = this.seen;
     if (was && was.from === from && ((was.change === change && was.size === now.size && ms - was.at < AGAIN_MS) || this.work || this.next)) return;
     this.seen = { from, change, size: now.size, at: ms };
+    const asOf = Date.now();
     this.next = null;
     const drawn = (id: string) => host.worldNow()?.entities.get(id), stateOf = this.stateOf(host);
     this.work = { steps: (function* () {
       const then = new Map<string, NodeRec>();
       let k = 0;
       for (const n of from.parts.recorded.nodesAt(us)) { then.set(n.id, n); if (++k % (STEP * 5) === 0) yield; }
-      if (!then.size) return { waters: null, things: new Map(), then, from, pictures: new Map(), made: new Map() };
+      if (!then.size) return { waters: null, things: new Map(), then, from, asOf, pictures: new Map(), made: new Map() };
       yield;
-      return { waters: watersThen(then), things: yield* thingsThen(then, now, drawn, stateOf), then, from, pictures: new Map(), made: new Map() };
+      return { waters: watersThen(then), things: yield* thingsThen(then, now, drawn, stateOf), then, from, asOf, pictures: new Map(), made: new Map() };
     })() };
   }
 
@@ -275,6 +276,10 @@ export class ThingsPast {
     const used = new Set([...(this.shown?.made.values() ?? []), ...(this.next?.made.values() ?? [])]);
     for (const [key, k] of this.kept) { if (this.kept.size <= KEPT) break; if (!used.has(k)) { k.made?.dispose(); this.kept.delete(key); } }
   }
+
+  /** Today's changes that what is drawn was worked out with: those made before this (Date.now). All of them in the present, and
+   *  while nothing of the past is drawn; none while the first of it is worked out. */
+  get upTo(): number { return this.shown?.asOf ?? (this.work || this.next ? -Infinity : Infinity); }
 
   private clear() {
     for (const k of this.kept.values()) k.made?.dispose();

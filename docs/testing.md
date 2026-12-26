@@ -153,7 +153,7 @@ PR that causes it; and V3-bundle in the release gate. A PR that changes only the
 `tools/test-harness/e2e-controls/controls.mjs` opens every moved world's page (`/w/<slug>/` whose config carries
 `v2Stream`) in headless Chromium and clicks each main header control. Time: the header's one time control is the pill
 (it must read "Live", with no other time control beside it); every time control is pressed in the panel it opens: Pause
-(the pill reads "Recorded · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
+(the pill reads "Earlier · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
 on the same page, never "could not be loaded"), Back again, From the start, Link to this moment (the button says
 "Copied"; the link opened in a new tab must show that moment) and Return to live (the pill reads "Live"). Then the
 Broadcast menu, the sound switch, Explore, its places, following a Soul from
@@ -597,6 +597,12 @@ the document and every file the build holds come from the local build, through t
 world's config and clock are taken from the page the site sent; the stream, the replica and the models come from the
 real servers, as for any visitor. There is no local world, server or port. Each page is a fresh browser context with no
 stored state, so nobody is signed in. `--dist-before` compares two builds.
+
+**One moment, many runs.** `--keep <dir>` saves what the page loads (its document, the world's state, kinds, models) into a
+folder while a run goes on as usual; `--kept <dir>` answers later runs from there. Every clock of the page and its workers
+then stands at the moment that was kept, so each run shows the same world, on any machine, and the live world is visited
+once. Model files that the folder lacks still come from their real address; anything else it lacks is answered "not
+there" and named. Nothing is sent and no socket is opened. It works with `--dist` as well as with the page as released.
 
 **One page, both sides.** Where the page can flip the look (`window.__soulsLookNext`), both frames and all timings come
 from one page load, off and on in turn. `--reload` loads a page for each side: slower, and the only way to see what the

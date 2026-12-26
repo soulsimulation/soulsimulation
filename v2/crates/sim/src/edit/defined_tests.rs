@@ -617,7 +617,7 @@ fn an_undo_or_redo_leaves_a_kind_a_thing_still_has() {
         w.history = history;
         let preview = w
             .history
-            .preview(true, &w.live, &w.world, creator, w.at + 1_000)
+            .preview(true, None, &w.live, &w.world, creator, w.at + 1_000)
             .expect("told");
         assert_eq!(preview.effects.is_empty(), !gone);
         let left = |r: &undo::Reversed| -> Vec<_> {

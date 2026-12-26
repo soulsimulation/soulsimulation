@@ -3,7 +3,7 @@
 // edit redraws only the tiles the owner's old and new items touch.
 
 import { eachCell, ownRect, type Rect } from '@souls/ground/cells';
-import { CELL, DOOR, N, ROOFED, SOFT_COVER, TB, TILE, WATER, cm, emptyRooms, inRing, terrainAt, tileKey, tileOf, type Rooms, type Terrain, type Tile, type TileUpdate } from './space-map.ts';
+import { CELL, DOOR, N, ROOFED, SOFT_COVER, TB, TILE, WATER, cm, emptyRooms, inRing, terrainAt, tileKey, tileOf, told, type Rooms, type Terrain, type Tile, type ToldTile, type TileUpdate } from './space-map.ts';
 
 /** An oriented box: centre, half sizes, yaw (about +y, three's sense), height span; `rel`: heights above the terrain at
  *  its centre (a path's or an area's own boxes); `soft`: soft cover (a canopy), which sight sees through as SOFT. */
@@ -271,14 +271,14 @@ export class SpaceBuilder {
 
   /** Redraws the dirty tiles: the update to send (whole tiles; tiles nothing stands on any more are gone). */
   draw(dirty: Iterable<number>): TileUpdate {
-    const tiles: Tile[] = [], gone: number[] = [], water = new Map<number, number[]>();
+    const tiles: ToldTile[] = [], gone: number[] = [], water = new Map<number, number[]>();
     for (const k of dirty) {
       const owners = this.byTile.get(k), items: Item[] = [];
       if (owners) for (const o of owners) for (const it of this.owners.get(o)!.items) items.push(it);
       const [tx, tz] = tileOf(k), level = openLevel(tx, tz, items, this.terrain);
       if (level !== null) { const l = water.get(level); if (l) l.push(k); else water.set(level, [k]); continue; }
       const t = drawTile(tx, tz, items, this.terrain, (id) => this.roomIx.get(id) ?? 0, this.rooms);
-      if (t) tiles.push(t); else { gone.push(k); this.byTile.delete(k); }
+      if (t) tiles.push(told(t)); else { gone.push(k); this.byTile.delete(k); }
     }
     const u: TileUpdate = { tiles, gone };
     if (water.size) u.water = [...water].map(([level, keys]) => ({ level, keys }));

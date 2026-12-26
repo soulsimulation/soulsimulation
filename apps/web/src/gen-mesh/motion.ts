@@ -655,11 +655,11 @@ function boatStep(obj: THREE.Object3D, e: Entity, def: StoredDef, model: WorldMo
 /** Lamps glow at dusk and night; `state.on: false` (a fire's or candle's `lit: false`) darkens this one. Lane PERF-MATERIALS: a glow level is a shared
  *  variant of the part's library material (material-variants.ts), one per (material, level in ~1% steps), not a clone
  *  per lamp: Eden 2026 had 813 lamp materials for 16 distinct looks. A flame part's variant is also its dimmed albedo. */
-type GlowPart = { mesh: THREE.Mesh; base: THREE.MeshStandardMaterial; flame: boolean; gain: number; steady?: boolean };
+type GlowPart = { mesh: THREE.Mesh; base: THREE.MeshStandardMaterial; flame: boolean; gain: number; steady?: boolean; dark?: boolean };
 // PERF-BATCH round 2: a steady lamp's glow (on, no pattern, not a flame) is the same quantized level on every lamp that
 // shares its base material (the level × the material's own gain), so its glow meshes merge into the cell batches by base
-// material and the merged material follows the level (Eden 2026: 813 lamps, ~40 glow draws in a town view). A patterned,
-// flame or switched-off glow stays dynamic; a change of state thaws the lamp so the batches re-prepare without or with it.
+// material and the merged material follows the level (Eden 2026: 813 lamps, ~40 glow draws in a town view). A patterned
+// or flame glow stays dynamic; a change of state thaws the lamp so the batches re-prepare without or with it.
 type SteadyGlow = { level: number; merged: THREE.MeshStandardMaterial | null };
 const steadyGlows = new Map<THREE.MeshStandardMaterial, SteadyGlow>();
 function steadyLevel(base: THREE.MeshStandardMaterial, q: number) {
@@ -667,10 +667,13 @@ function steadyLevel(base: THREE.MeshStandardMaterial, q: number) {
   if (!s) steadyGlows.set(base, { level: q, merged: null });
   else if (s.level !== q) { s.level = q; if (s.merged) s.merged.emissiveIntensity = q; }
 }
-function steadyPart(p: GlowPart, steady: boolean) {
-  if (p.steady === steady) return; p.steady = steady;
+// A lamp that is switched off is as still as a chair: its glow meshes merge too, by the dark variant they all draw with
+// (`dark`). Switching it on draws the lamp anew, which takes it out of its batch in the same picture.
+function steadyPart(p: GlowPart, steady: boolean, dark = false) {
+  if (p.steady === steady && p.dark === dark) return; p.steady = steady; p.dark = dark;
   const ud = p.mesh.userData;
-  if (steady) { delete ud.renderDynamic; ud.glowBase = p.base; } else { ud.renderDynamic = true; delete ud.glowBase; }
+  if (steady || dark) delete ud.renderDynamic; else ud.renderDynamic = true;
+  if (steady) ud.glowBase = p.base; else delete ud.glowBase;
   for (let o: THREE.Object3D | null = p.mesh; o; o = o.parent) { const d = o.userData.frozenDrawn as { thaw?: boolean } | undefined; if (d) { d.thaw = true; break; } }
 }
 /** The material a steady glow mesh merges by (its base; its own material is the current level's variant), else null. */
@@ -711,7 +714,7 @@ export function syncLightGlow(obj: THREE.Object3D, e: Entity, def: StoredDef, mo
     ud.glow = parts;
   }
   const lights=defLights(def.components),off = e.state?.on === false || e.state?.lit === false || lights.every(l=>l.on===false);
-  if (off) { for (const p of ud.glow) { steadyPart(p, false); setGlow(p, 0); } return; }
+  if (off) { for (const p of ud.glow) { steadyPart(p, false, !p.flame); setGlow(p, 0); } return; }
   const reduced=!!reducedLightMotion?.matches;
   const patterned=lights.some(l=>l.pattern&&l.pattern!=='steady'),flame=!patterned&&flickers(e.def); // W2: a flame's own glow flickers with its pool
   const pattern=flame?lightPatternLevel('flicker',t,lightPhase(e.id,0,1,'flicker'),reduced):patterned?lights.reduce((v,l,i)=>v+(l.on===false?0:lightPatternLevel(l.pattern,t,lightPhase(e.id,i,lights.length,l.pattern),reduced)),0)/lights.length:1;

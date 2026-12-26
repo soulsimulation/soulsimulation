@@ -145,7 +145,8 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
 
 The job `feed` runs after publish, and alone for `feed_only` (the retry). **Built by the release run:** the engine in `release-v2.yml`'s job
 `release`, the page in `release.yml`'s job `ship` (`tools/world-launcher/deploy/release.sh`, inside ship.sh's stage).
-A re-run of either builds again.
+A re-run of either builds again; the page's second build of one commit, version and date is the same bytes, so stage
+reuses the folder the first one left on the host and refuses one that differs.
 
 **A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages the page with `--no-switch`
 and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the

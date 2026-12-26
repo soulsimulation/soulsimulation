@@ -4307,6 +4307,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/added_kind_made.rs"]
+mod added_kind_made;
 #[path = "edit_served/added_place.rs"]
 mod added_place;
 #[path = "edit_served/arrival_point.rs"]
@@ -4464,8 +4466,12 @@ mod two_bays;
 mod undo_after;
 #[path = "edit_served/undo_first.rs"]
 mod undo_first;
+#[path = "edit_served/undo_named.rs"]
+mod undo_named;
 #[path = "edit_served/undo_places.rs"]
 mod undo_places;
+#[path = "edit_served/undo_shaped.rs"]
+mod undo_shaped;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -5046,23 +5052,6 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         for _ in 0..4 {
             bytes.extend((raise_mm as i32).to_le_bytes());
         }
-        let b64 = |b: &[u8]| -> String {
-            const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            let mut out = String::new();
-            for c in b.chunks(3) {
-                let n = (u32::from(c[0]) << 16)
-                    | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-                    | u32::from(*c.get(2).unwrap_or(&0));
-                for k in 0..4 {
-                    if k <= c.len() {
-                        out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
-                    } else {
-                        out.push('=');
-                    }
-                }
-            }
-            out
-        };
         let mut tiles = Vec::new();
         for tx in -6..=6 {
             for tz in -6..=6 {
@@ -5083,6 +5072,25 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         ));
     }
     (f.to_json(), numbers)
+}
+
+/// Standard base64, as the facts carry terrain.
+fn b64(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// An upright, as a creator places it: into the bay's slot `slot`, or on the open ground at (x, z) µm.

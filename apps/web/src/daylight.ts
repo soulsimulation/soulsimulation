@@ -4,12 +4,23 @@ import * as THREE from 'three';
 import { solarPosition } from '../../../mars/viewer/engine/env/sun.ts';
 import { siteNorthOffset } from './site-north.ts';
 import { sunSite } from './sun-site.ts';
+import { glintUnder } from './glint-hue.ts';
 import {createEdenDaylight} from './atmosphere/visual-transitions.ts';
 import {shadowFollowBox,installStableShadowFilter,installBakedSunShadow} from './rendering/WorldLook.ts';
 import { daylightFactors } from '../../../mars/viewer/engine/env/daylight.ts';
 import { fitNearPlane } from '../../../mars/viewer/lib/depth-fit.ts';
 const DAY_SKY = new THREE.Color('#a6bed0'), NIGHT_SKY = new THREE.Color('#121a2b'), DUSK_SKY = new THREE.Color('#d99a6c');
 const SUN_WHITE = new THREE.Color('#fff2dc'), SUN_WARM = new THREE.Color('#ffb36b');
+
+/** three gives a sun's shadow map a colour picture of four bytes a point beside its depth, and nothing reads it: the lit
+ *  materials compare with the depth. WebGLRenderer has no target without colour, so this one has a single byte a point
+ *  (#10596). Otherwise as three makes it (WebGLShadowMap.js); it is sized there to `mapSize` before each draw, and made
+ *  anew, with four, only if the kind of shadow map changes. */
+function oneChannel(light: THREE.DirectionalLight) {
+  const { x, y } = light.shadow.mapSize, map = light.shadow.map = new THREE.WebGLRenderTarget(x, y, { format: THREE.RedFormat });
+  const depth = map.depthTexture = new THREE.DepthTexture(x, y, THREE.UnsignedIntType);
+  depth.name = `${light.name}.shadowMap`; depth.compareFunction = THREE.LessEqualCompare; depth.minFilter = depth.magFilter = THREE.LinearFilter;
+}
 
 /** Sky colour, sun and fill light for the world clock (Bombay Beach sun, the engine's own solar model). */
 export class Daylight {
@@ -74,14 +85,14 @@ export class Daylight {
     installStableShadowFilter();
     this.scene = scene;
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(2048, 2048); oneChannel(this.sun);
     this.sun.shadow.bias = -0.0002;
     this.sun.shadow.normalBias = 0.05;
     this.fill.position.set(-12, 18, 12);
     scene.add(this.hemi, this.sun, this.sun.target);
     if (bakedShadow && installBakedSunShadow()) {
       const baked = this.baked = new THREE.DirectionalLight(0x000000, 0);
-      baked.name = 'sun (cached shadow)'; baked.castShadow = true;
+      baked.name = 'sun (cached shadow)'; baked.castShadow = true; oneChannel(baked);
       // drawn once by whichever shadow pass comes first (so it is never unwritten), then only by SunShadowCache
       baked.shadow.autoUpdate = false; baked.shadow.needsUpdate = true;
       scene.add(baked, baked.target);
@@ -146,14 +157,15 @@ export class Daylight {
   update(datetime: string | null) {
     const key = datetime ? `${datetime}|${siteNorthOffset()}` : 'none';
     if (key === this.key) return;
-    this.key = key;this.datetime=datetime;
+    this.key = key;this.datetime=datetime;this.hemi.userData.skyShare=this.skyShare; // for what has no sky map (gen-mesh/scenery.mesh.ts)
+    this.sun.userData.shadeM = -600;
     if (!datetime) { // no clock yet: a soft midday so the camp reads
       this.daylightFactor=null;
       this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(20, 35, 15));
       this.sun.intensity = 2 * this.lookScale.sun; this.hemi.intensity = 1.6 * this.hemiScale; this.hemi.color.set(0xffffff); this.sun.color.copy(SUN_WHITE);
       this.fill.intensity = 0.2 * this.lookScale.fill;
       (this.scene.background as THREE.Color).copy(DAY_SKY);
-      this.elevation = null;
+      this.elevation = null; glintUnder(90);
       return;
     }
     let pos;
@@ -164,6 +176,8 @@ export class Daylight {
     const dir = new THREE.Vector3(...pos.direction);
     if (dir.y < 0.05) dir.y = 0.05; // below the horizon: keep the shadow camera sane; intensity goes to ~0 anyway
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir.normalize(), 80);
+    // how high the earth's own shadow reaches, in metres (below 0: not yet up from the plain): mountains stand in the sun a few minutes longer, then no more, though the lamp stays up
+    this.sun.userData.shadeM = pos.elevationDeg < 0 ? 970 * pos.elevationDeg ** 2 : -600 * Math.min(1, pos.elevationDeg);
     this.sun.intensity = 2.6 * f.daylight * this.lookScale.sun;
     this.sun.color.copy(SUN_WHITE).lerp(SUN_WARM, f.warmth * 0.7);
     // night stays readable: a moonlit fill rather than black
@@ -171,7 +185,7 @@ export class Daylight {
     this.hemi.color.set(0x9fb3d9).lerp(SUN_WHITE,f.daylight);
 
     (this.scene.background as THREE.Color).copy(NIGHT_SKY).lerp(DUSK_SKY, Math.max(f.warmth * f.daylight, f.blueHour * 0.4)).lerp(DAY_SKY, f.daylight * (1 - f.warmth * 0.6));
-    this.elevation = pos.elevationDeg;
+    this.elevation = pos.elevationDeg; glintUnder(pos.elevationDeg);
   }
 
   dispose() {

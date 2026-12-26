@@ -72,6 +72,24 @@ test('first-frame instance uploads contain the cover actually drawn, including o
   } finally { cover.dispose(); objects.dispose(); }
 });
 
+test('#10596: a kind with nothing to show is not sent to the card: WebGL would take its empty range for the whole array', () => {
+  const model = fixture(), cover = new GroundCover(() => model, { enabled: true, reason: 'test' }), scene = new THREE.Scene(); cover.bindScene(scene);
+  try {
+    for (const [height, tufts] of [[40, false], [5.7, true], [40, false]] as const) {
+      const camera = new THREE.PerspectiveCamera(); camera.position.set(-12, height, 0); camera.updateMatrixWorld();
+      const parts = () => (cover.group.children as THREE.InstancedMesh[]).map((m) => [m.instanceMatrix, m.instanceColor!, m.geometry.getAttribute('coverRank') as THREE.BufferAttribute]);
+      const before = parts().map((list) => list.map((a) => a.version));
+      scene.onBeforeRender({} as never, scene, camera, null as never, null as never, null as never);
+      const [tall, tuft] = cover.group.children as THREE.InstancedMesh[];
+      assert.ok(tall.count > 0); assert.equal(tuft.count > 0, tufts, 'tufts end at 28 m');
+      for (const [i, list] of parts().entries()) for (const [k, a] of list.entries()) {
+        assert.equal(a.version > before[i][k], (cover.group.children[i] as THREE.InstancedMesh).count > 0, 'sent only when there is something to show');
+        assert.ok(a.updateRanges.every((r) => r.count > 0));
+      }
+    }
+  } finally { cover.dispose(); }
+});
+
 test('scene binding chains the prior callback, is idempotent, and restores on rebind and disposal', () => {
   const cover = new GroundCover(() => null, { enabled: true, reason: 'test' });
   const first = new THREE.Scene(), second = new THREE.Scene(), camera = new THREE.PerspectiveCamera();

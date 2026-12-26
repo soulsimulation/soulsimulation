@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { terrainColorFor } from './ground-palette.ts';
 import { registerMesh, type MeshCtx } from './registry.ts';
 import { at, bridgeDeck, dirAt, line, type Line } from './l3-path.ts';
-import { Soup, h01, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
+import { Soup, h01, mix, overLand, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const BASE: Record<string, string> = { asphalt: '#4d5054', cobble: '#a49b8c', gravel: '#b5ad9c', dirt: '#8e6d4b', sand: '#d6c08c', stone: '#bdb5a5', wood: '#a07a4f' };
 const GROUT: Record<string, string> = { cobble: '#6f685d', stone: '#8a8273' };
@@ -202,7 +202,7 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const giveWay = (x: number, z: number) => under.some((o) => inBB(o, x, z) && paves(o, x, z)) || meets.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
   const base = rgb(typeof p.color === 'string' && /^#/.test(p.color) ? p.color : BASE[mat] ?? BASE.cobble);
   const soup = new Soup();
-  const G = (x: number, z: number, lift: number): V3 => [x, ground(x, z) + lift, z];
+  const paved = overLand(ground), G = (x: number, z: number, lift: number): V3 => [x, paved(x, z) + lift, z];
   const tone = (a: number, b: number, k = 0) => 0.86 + h01(a, b, k) * 0.24;
   const stations = (step: number) => { const out: number[] = []; for (let q = 0; q < L.total; q += step) out.push(q); out.push(L.total); return out; };
 

@@ -16,6 +16,60 @@ export function zoomStep(d, h, zin) {
   if (zin < MAX_IN && open(d * NOTCH_FACTOR, h == null ? null : h * NOTCH_FACTOR)) return 'in';
   return open(d, h) ? null : 'out';
 }
+/** A file of the world's own: its name, when `url` is this world's own upload address (`<world page>/v2/uploads/1220…`); else null. */
+export function uploadOf(url, page) {
+  let u, w; try { u = new URL(url); w = new URL(page); } catch { return null; }
+  const at = `${w.pathname.replace(/\/+$/, '')}/v2/uploads/`;
+  return u.origin === w.origin && !u.search && u.pathname.startsWith(at) && /^1220[0-9a-f]{64}$/.test(u.pathname.slice(at.length)) ? u.pathname.slice(at.length) : null;
+}
+/** In the page, before its own scripts: keeps what the world's reader last said of each node, for `namesOf`. */
+export function keepNodes(host = globalThis) {
+  const W = host.Worker, kept = host.__walkNodes = { snapshots: 0, nodes: new Map() }; if (!W) return;
+  const hear = (e) => {
+    const m = e.data, c = m?.t === 'snapshot' ? m.s : m?.t === 'part' ? m.p : null; if (!Array.isArray(c?.nodes)) return;
+    if (m.t === 'snapshot') kept.snapshots++;
+    for (const id of c.removed ?? []) kept.nodes.delete(id);
+    for (const n of c.nodes) kept.nodes.set(n.id, n);
+  };
+  host.Worker = new Proxy(W, { construct(t, a, n) { const w = Reflect.construct(t, a, n === host.Worker ? t : n); w.addEventListener('message', hear); return w; } });
+}
+/** In the finished page: who still names each of these files, by the bare hash: the world's kinds and things as its reader
+ *  has them, the things the page draws with their definitions, the world's own looks. Null when any of these cannot be asked. */
+export async function namesOf(files, host = globalThis) {
+  const kept = host.__walkNodes, m = host.__soulsEntity?.layer?.model, looks = host.__simConfig?.v2Appearance?.url;
+  if (!kept?.snapshots || !kept.nodes.size || !m?.entities?.size || typeof m.resolvedDef !== 'function') return null;
+  if (![...kept.nodes.values()].some((n) => n.entry instanceof Uint8Array)) return null;   // no kind at all: not a world as it is told today
+  const out = Object.fromEntries(files.map((f) => [f, []])), text = new TextDecoder();
+  const look = (who, top) => {
+    const todo = [top], seen = new Set();
+    while (todo.length) {
+      let v = todo.pop();
+      if (v instanceof Uint8Array) v = text.decode(v);
+      if (typeof v === 'string') { for (const f of files) if (v.includes(f.slice(4)) && !out[f].includes(who)) out[f].push(who); continue; }
+      if (!v || typeof v !== 'object' || ArrayBuffer.isView(v) || seen.has(v)) continue;
+      seen.add(v);
+      if (v instanceof Map) todo.push(...v.keys(), ...v.values()); else todo.push(...(v instanceof Set ? v : Object.values(v)));
+    }
+  };
+  for (const n of kept.nodes.values()) look(String(n.defines ?? n.kind).slice(0, 60), n);
+  for (const e of m.entities.values()) look(`a thing drawn, ${String(e.def).slice(0, 60)}`, [e, m.resolvedDef(e.def)]);
+  if (looks) { const r = await host.fetch(looks); if (!r.ok) return null; look("the world's looks", await r.json()); }
+  return out;
+}
+/** What a visit met, as `errors` (its words) and `retired`: files of the world's own that were not there (404) and that
+ *  nothing on the finished page names any more. A page opens from the world's last base state and is then told what
+ *  changed since, so it can ask for a file of a kind that is gone by now. With such a file goes the browser's own line
+ *  about it. `names`: `namesOf`'s answer, null when the page could not be asked: then every error stays one.
+ *  `met`: `{ say, status?, console?, file? }`, in order. */
+export function sortErrors(met, names) {
+  const gone = new Set(met.filter((x) => x.status === 404 && x.file && Array.isArray(names?.[x.file]) && !names[x.file].length).map((x) => x.file));
+  const line = (x) => x.console && /^Failed to load resource: the server responded with a status of 404\b/.test(x.console);
+  const errors = met.filter((x) => !(x.file && gone.has(x.file) && (x.status === 404 || line(x)))).map((x) => {
+    const by = x.status === 404 && x.file ? names?.[x.file] : undefined;
+    return x.say + (x.status !== 404 || !x.file ? '' : by?.length ? ` (still named by ${by.slice(0, 2).join(', ')})` : ' (the finished page could not be asked who names it)');
+  });
+  return { errors: [...new Set(errors)].slice(0, 15), retired: [...gone] };
+}
 import { isMain } from '../../../lib/is-main.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; import { loadavg } from 'node:os';
 import { chromium as playwrightChromium, launchOptions, lease } from './browser.mjs';
@@ -42,10 +96,10 @@ try {
   for (const spec of specs) {
     const [url, picks = ''] = spec.split('='); const slug = slugOf(url);
     for (const dpr of (process.env.DPRS ?? '1,2').split(',').map(Number)) {
-      const ctx = await b.newContext(process.env.PHONE ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: dpr, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 }, deviceScaleFactor: dpr }); const p = await ctx.newPage();
-      const errs = []; p.on('pageerror', (e) => errs.push('pageerror ' + String(e).slice(0, 200)));
-      p.on('console', (m) => { if (m.type() === 'error') errs.push('console ' + m.text().slice(0, 160)); });
-      p.on('response', (r) => { if (r.status() >= 400) errs.push(r.status() + ' ' + r.url().slice(0, 140)); });
+      const ctx = await b.newContext(process.env.PHONE ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: dpr, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 800 }, deviceScaleFactor: dpr }); const p = await ctx.newPage(); await p.addInitScript(keepNodes);
+      const met = [], own = (u) => uploadOf(u, url); p.on('pageerror', (e) => met.push({ say: 'pageerror ' + String(e).slice(0, 200) }));
+      p.on('console', (m) => { if (m.type() === 'error') met.push({ say: 'console ' + m.text().slice(0, 160), console: m.text(), file: own(m.location().url) }); });
+      p.on('response', (r) => { if (r.status() >= 400) met.push({ say: r.status() + ' ' + r.url().slice(0, 200), status: r.status(), file: own(r.url()) }); });
       const entry = { slug, dpr, picks: [], sockets: [], resync: 0, snap: [] }; log.push(entry);
       p.on('websocket', (ws) => { entry.sockets.push(ws.url().slice(0, 120)); ws.on('framereceived', (f) => { if (typeof f.payload === 'string' && /resync/.test(f.payload.slice(0, 400))) entry.resync++; }); });
       p.on('response', async (r) => { if (/mesh\.glb|clips-[a-z-]*\.glb|animated-[0-9]+\.glb/.test(r.url())) entry.snap.push(r.status() + ' ' + r.url().split('/').pop().slice(0, 40)); if (r.url().includes('/v1/world/snapshot')) entry.snap.push(r.status() + ' ' + r.url().split('/v1/world/')[1].slice(0, 40) + ' ' + (r.headers()['cache-control'] ?? '') + ' ' + (r.headers()['content-encoding'] ?? '')); });
@@ -88,9 +142,11 @@ try {
         const big = [...frames].sort((x, y) => y.n - x.n)[0]; const bigW = [...win].sort((x, y) => y.n - x.n)[0];
         entry.ws = { framesTotal: frames.length, bytesTotal: frames.reduce((s, f) => s + f.n, 0), maxFrame: big?.n, maxFrameHead: big?.h,
           win10s: { frames: win.length, bytes: win.reduce((s, f) => s + f.n, 0), maxFrame: bigW?.n, maxFrameHead: bigW?.h } }; }
-      entry.errors = [...new Set(errs)].slice(0, 15);
+      const files = [...new Set(met.filter((x) => x.status === 404 && x.file).map((x) => x.file))];
+      const names = files.length ? await Promise.race([p.evaluate(namesOf, files).catch(() => null), new Promise((yes) => setTimeout(yes, 20_000, null))]) : {};
+      Object.assign(entry, sortErrors(met, names));
       await ctx.close();
-      console.log(JSON.stringify({ slug, dpr, worldmeta: entry.worldmeta.length, chunks: /take-chunk-ref/.test(entry.welcome ?? ''), types: entry.types, arrivalMs: entry.arrivalMs, arrivalErr: entry.arrivalErr, picks: entry.picks.map((x) => `${x.pick}:${x.ok ? 'ok' : 'FAIL'}`), errors: entry.errors.length, errList: entry.errors.slice(0, 4), sockets: entry.sockets.length, resync: entry.resync, orbit: entry.orbit && `${entry.orbit.blind ? 'blind ' : ''}${entry.orbit.in} in/${entry.orbit.out} out, eye ${entry.orbit.end?.d ?? '?'} m from pivot, ${entry.orbit.end?.h ?? '?'} m up`, snap: entry.snap, ws: { total: entry.ws?.framesTotal, max: entry.ws?.maxFrame, maxHead: entry.ws?.maxFrameHead } }));
+      console.log(JSON.stringify({ slug, dpr, worldmeta: entry.worldmeta.length, chunks: /take-chunk-ref/.test(entry.welcome ?? ''), types: entry.types, arrivalMs: entry.arrivalMs, arrivalErr: entry.arrivalErr, picks: entry.picks.map((x) => `${x.pick}:${x.ok ? 'ok' : 'FAIL'}`), errors: entry.errors.length, retired: entry.retired.length, errList: entry.errors.slice(0, 4), sockets: entry.sockets.length, resync: entry.resync, orbit: entry.orbit && `${entry.orbit.blind ? 'blind ' : ''}${entry.orbit.in} in/${entry.orbit.out} out, eye ${entry.orbit.end?.d ?? '?'} m from pivot, ${entry.orbit.end?.h ?? '?'} m up`, snap: entry.snap, ws: { total: entry.ws?.framesTotal, max: entry.ws?.maxFrame, maxHead: entry.ws?.maxFrameHead } }));
     }
   }
 } finally { await b?.close(); release(); writeFileSync(`${out}/walk.json`, JSON.stringify(log, null, 1)); }

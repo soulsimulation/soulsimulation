@@ -132,3 +132,14 @@ test('one with a look of its own stands on the page where it was placed, whateve
     }
   } finally { delete KIND_MODELS['yard:bug']; setKindEntries(new Map()); }
 });
+
+test('one with a look of its own and no walk, or none yet, stands on the page where it was placed (#10178)', async () => {
+  KIND_MODELS['yard:bug'] = 'look:bug';
+  setKindEntries(new Map([['yard:bug', new TextEncoder().encode(JSON.stringify({ geometry: { bounds_mm: [370, 430, 370] }, looks: { model: 'look:bug' } }))]]));
+  try {
+    const now = await posts('with', [new Map<number, unknown>([[30, 1], [112, new Map()], [113, new Map([[8, 'souls:no-open-ground']])]]), new Map<number, unknown>([[30, 1]])], ['yard:bug@1220ab', 'yard:bug@1220ab'], 9);
+    const b = new V2Bridge({ rulesVersion: 'test/1' }); for (const m of now) b.receive(m as never);
+    const t = 3 * PERIOD_US / 1000, there = b.movers.at(t).map((x) => { const s = x.at(t); return [x.look, s.x, s.z, s.speed, s.doing, x.placed]; });
+    assert.deepEqual(there, [['look:bug', 3000, 1000, 0, 'stands', true], ['look:bug', 3000.001, 1000, 0, 'stands', true]]);
+  } finally { delete KIND_MODELS['yard:bug']; setKindEntries(new Map()); }
+});

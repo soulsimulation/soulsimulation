@@ -130,7 +130,7 @@ async function soul(dir, base, world) {
 exec ${q(command)} god "$@"
 `);
   chmodSync(god, 0o700);
-  await pair(dir, base, 'pair', world);
+  await pair(dir, base, 'pair', world, '--name', 'Wren');
   const started = cli(dir, 'start');
   if (!started.started) throw new Error(`the Soul did not start: ${JSON.stringify(started).slice(0, 300)}`);
 }

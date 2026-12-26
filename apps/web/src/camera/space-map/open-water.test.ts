@@ -76,7 +76,7 @@ test('open water under level 0 is shared too where the map has no ground: a larg
   const land = ground(2, () => -4000), small = lake('sea', -300, [[-330, -330], [330, -330], [330, 330], [-330, 330]]), at = new SpaceWorkerState(), near = new SpaceMap();
   near.apply(at.receive({ t: 'snapshot', s: { nodes: [land, small], removed: [] } })!);
   sameAsDrawn(near, itemsOf(new Map([[small.id, small]]), small), terrainOf(land));
-  assert.equal(new Set([...near.tiles.values()].map((t) => t.top)).size, 2 + near.tiles.size - 20 * 20, 'one set on the ground, one past it, and the shore\'s own');
+  assert.equal(new Set([...near.tiles.values()].map((t) => t.c2)).size, 2 + near.tiles.size - 20 * 20, 'one set on the ground, one past it, and the shore\'s own');
 });
 
 test('a lake 4 km across is quick, small and sent with no array of its own for the open water; its level can change, and it can go', () => {
@@ -84,7 +84,8 @@ test('a lake 4 km across is quick, small and sent with no array of its own for t
   const st = new SpaceWorkerState(), map = new SpaceMap(), u = st.receive({ t: 'part', p: { nodes: [node('ground', 'eden:ground', { farBox: [-half, -half, half, half] }), sea(500)], removed: [] } })!;
   const open = u.water!.reduce((n, w) => n + w.keys.length, 0);
   assert.equal(open, 124 * 124); // all but the shore's
-  assert.equal(transferables(u).length, 8 * u.tiles.length);
+  const arrays = u.tiles.reduce((n, t) => n + [t.ground, t.bottom, t.top, t.flags, t.room, t.c2, t.c8, t.rooms].filter((a) => typeof a !== 'number').length, 0);
+  assert.equal(transferables(u).length, arrays); assert.ok(arrays <= 6 * u.tiles.length, 'nothing stands on the shore and no room is there');
   map.apply(u);
   assert.equal(map.tiles.size, 126 * 126);
   assert.ok(map.bytes() < 25e6, `${map.bytes()} bytes`);
@@ -110,4 +111,23 @@ test('a boat put on one tile of open water gives that tile arrays of its own: it
   // @ts-expect-error a tile's arrays are only read: writing into one does not compile
   const write = () => { next.top[0] = 0; };
   assert.equal(typeof write, 'function'); // never called
+});
+
+// A road, a deck and a hut in open country: most tiles hold no room, many nothing that stands.
+test('tiles share what says the same in every cell (no room, nothing standing, level ground), and answer as ones drawn cell by cell', () => {
+  const land = ground(6, (x, z) => (x < 0 ? 0 : 900 * Math.sin(x / 11) * Math.cos(z / 9)));
+  const things = [node('road', 'eden:path', { solids: [[0, 0, 300000, 4000, 0, 0, 60, 1, 0]], line: [[-300000, 0], [300000, 0]] as never }), node('floor', 'eden:deck', { surfaces: [[400, [[-300000, 40000], [0, 40000], [0, 200000], [-300000, 200000]]]] as never }),
+    node('hut', 'eden:room', { pos: [-100e6, 0, 100e6], outline: [[-9000, -9000], [9000, -9000], [9000, 9000], [-9000, 9000]], fields: { 9: 2500 } })];
+  const st = new SpaceWorkerState(), map = new SpaceMap(), u = st.receive({ t: 'snapshot', s: { nodes: [land, ...things], removed: [] } })!, sent = transferables(u);
+  assert.equal(new Set(sent).size, sent.length, 'no array is handed over twice');
+  map.apply(structuredClone(u, { transfer: sent }));
+  const nodes = new Map([land, ...things].map((n) => [n.id, n])), items: Item[] = things.flatMap((n) => itemsOf(nodes, n)), tiles = [...map.tiles.values()];
+  for (const t of tiles) for (const f of ['ground', 'bottom', 'top', 'flags', 'room'] as const) assert.equal(t[f].length, 4096, `${f} is a whole array`);
+  const alone = (f: 'ground' | 'bottom' | 'room') => new Set(tiles.map((t) => t[f])).size;
+  assert.ok(alone('room') < 6 && alone('bottom') < tiles.length / 2 && alone('ground') < tiles.length, `${tiles.length} tiles: ${alone('room')} ${alone('bottom')} ${alone('ground')}`);
+  const terrain = terrainOf(land), rooms = map.rooms, at = (id: string) => rooms.ids.indexOf(id);
+  for (const t of tiles) {
+    const w = drawTile(t.tx, t.tz, items, terrain, at, rooms)!;
+    for (const f of ['ground', 'bottom', 'top', 'flags', 'room', 'c2', 'c8', 'rooms'] as const) assert.deepEqual([...t[f] as Iterable<number>], [...w[f] as Iterable<number>], `${f} of ${t.tx},${t.tz}`);
+  }
 });

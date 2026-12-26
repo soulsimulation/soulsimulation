@@ -47,6 +47,24 @@ test('one whose kind has a look of its own stands where it was placed while the 
   assert.deepEqual(ifRead(one(), roamAt, looks), one(), 'and as it walks where the replica can say it');
 });
 
+test('one whose kind has a look of its own and that has no walk, or none yet, stands where it was placed too (#10178)', () => {
+  const looks = { 'yard:small': 'look:small' }, walks = new Map([[WALK, new Map([[2, 1]])]]), here = (row: ArrayLike<number>) => [row[0], row[1], row[2], row[5], row[7]];
+  const one = (f: Map<number, unknown>, more: object = {}) => ifRead({ id: 'a', kind: 'yard:small@1220ab', slot: null, pos: [5_000_000, 40_000, -2_000_000], rot: [1, 0, 0, 0], ...roamOf(f, bytes), ...more } as { id: string; kind: string; slot: number | null; roam?: { walk: Uint8Array } }, roamAt, looks);
+  const none = new Map<number, unknown>([[WALK, new Map()], [CHANGE, new Map([[8, 'souls:no-open-ground']])]]);
+  for (const f of [none, new Map<number, unknown>()]) {
+    const m = new Moving(); m.know([one(f)], [], 10_000_000);
+    assert.deepEqual(here(m.rows(roamAt, all, 11_000_000)!.a.rows), [5_000_000, 40_000, -2_000_000, 0, 2]);
+    // it is given a walk: from then on it goes, and what was read before stays
+    m.know([one(walks)], [], 12_000_000); const { from, rows } = m.rows(roamAt, all, 13_000_000)!.a;
+    assert.ok(from >= 12_000_000 && from <= 12_000_000 + STEP_US, `${from}`); assert.deepEqual([...rows.subarray(0, ROW)], Array.from(roamAt(bytes(walks.get(WALK)), new Uint8Array(), BigInt(from), BigInt(STEP_US), 1), Number));
+    // and it is taken from it again
+    m.know([one(f)], [], 20_000_000); assert.deepEqual(here(m.rows(roamAt, all, 20_000_000)!.a.rows), [5_000_000, 40_000, -2_000_000, 0, 2]);
+    assert.equal(one(f, { slot: 0 }).roam, undefined, 'in a slot: as any other thing there');
+    assert.equal(one(f, { kind: 'yard:plain@1' }).roam, undefined, 'without a look: as any other thing');
+  }
+  assert.ok(one(walks).roam && !('stands' in one(walks).roam!), 'with a walk it goes by that');
+});
+
 test('rows go on from where they were read, a little ahead of the world; a new thing has none from before it was there', () => {
   const m = new Moving();
   m.know([node('a', walk(1))], [], 10_000_000);

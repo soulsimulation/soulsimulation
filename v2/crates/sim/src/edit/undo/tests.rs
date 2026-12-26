@@ -182,7 +182,7 @@ impl W {
     /// The same that leaves what `held` names. What it writes is what its preview says without them.
     pub(super) fn leaves(&mut self, redo: bool, held: &Held) -> Result<Reversed, Refused> {
         let (actor, at) = (self.creator(), self.at + 1_000);
-        let would = (self.history).preview(redo, &self.live, &self.world, actor, at)?;
+        let would = (self.history).preview(redo, None, &self.live, &self.world, actor, at)?;
         let (effects, _) = would.without(held, &self.live)?;
         let found = Found {
             held: held.clone(),
@@ -194,11 +194,39 @@ impl W {
     }
 
     fn finds(&mut self, redo: bool, found: &Found) -> Result<Reversed, Refused> {
+        self.turns((redo, None), found)
+    }
+
+    /// The undo, or the redo, of the edit of this `first`, which writes what its preview says.
+    fn undo_of(&mut self, first: u64) -> Result<Reversed, Refused> {
+        self.previewed((false, Some(first)))
+    }
+
+    fn redo_of(&mut self, first: u64) -> Result<Reversed, Refused> {
+        self.previewed((true, Some(first)))
+    }
+
+    fn previewed(&mut self, (redo, of): (bool, Option<u64>)) -> Result<Reversed, Refused> {
+        let (actor, at) = (self.creator(), self.at + 1_000);
+        let would = (self.history).preview(redo, of, &self.live, &self.world, actor, at);
+        let r = self.turns((redo, of), &Found::default());
+        match would {
+            Ok(would) => {
+                assert_eq!(would.of(), of);
+                let again = r.as_ref().map(|r| r.part.effects.clone());
+                assert_eq!(again.as_ref(), Ok(&would.effects));
+            }
+            Err(e) => assert_eq!(Some(&e), r.as_ref().err()),
+        }
+        r
+    }
+
+    fn turns(&mut self, turn: (bool, Option<u64>), found: &Found) -> Result<Reversed, Refused> {
         self.at += 1_000;
         let (actor, live) = (self.creator(), &mut self.live);
         let r = self
             .history
-            .turn(redo, live, &self.world, actor, self.at, found, &mut ok())?;
+            .turn(turn, live, &self.world, actor, self.at, found, &mut ok())?;
         self.append(&r.part);
         Ok(r)
     }
@@ -1774,6 +1802,173 @@ fn i10099_a_creator_who_edited_before_the_start_is_told_so() {
     assert!(BEFORE_START_SAYS.len() <= replica::intents::DETAIL_MOST);
 }
 
+/// The names of the edits that can be undone, the newest first.
+fn standing(w: &W) -> Vec<u64> {
+    w.history.done.iter().rev().map(|b| b.first).collect()
+}
+
+/// #10541: the edit an undo or a redo names is turned wherever it is among those kept, and no other; what newer edits
+/// wrote stands. Sent again it turns nothing.
+#[test]
+fn i10541_an_undo_takes_back_the_edit_it_names_and_no_other() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, _, _) = w.furnish(None);
+    let crate_ = kind(&w.header, "souls:crate");
+    let put = |w: &mut W, x: i64| {
+        let ops = vec![place(7, &crate_, Ref::Node(room), spot(x, None))];
+        w.edit(ops, None).names[&7]
+    };
+    let town = put(&mut w, 4);
+    w.set(cr, 2, None);
+    let bench = put(&mut w, 6);
+    let [third, second, first, _] = standing(&w)[..] else {
+        panic!("four edits")
+    };
+    let was = (w.hashes(&[cr, bench]), w.live.version());
+    let r = w.undo_of(first).expect("undone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    let there = |w: &W, id: Id| w.live.tree().handle(id).is_some();
+    assert!(!there(&w, town));
+    assert_eq!(w.hashes(&[cr, bench]), was.0, "the newer edits' things");
+    assert_eq!(standing(&w)[..2], [third, second], "which stand");
+    // Again, as after an answer that never came; and of a number that no edit has.
+    let now = w.live.version();
+    for gone in [first, 9_999] {
+        assert_eq!(w.undo_of(gone).unwrap_err().name, NOT_KEPT);
+    }
+    assert_eq!(w.live.version(), now, "and nothing is written");
+    // A redo names one of those undone: here the older of two, with the same thing back.
+    w.undo_of(third).expect("undone");
+    let [town_undone, bench_undone] = [0, 1].map(|i| w.history.undone[i].first);
+    assert_eq!(
+        w.redo_of(third).unwrap_err().name,
+        NOT_KEPT,
+        "by its new number"
+    );
+    w.redo_of(town_undone).expect("redone");
+    assert!(there(&w, town) && !there(&w, bench));
+    w.redo_of(bench_undone).expect("redone");
+    assert_eq!(w.hashes(&[cr, bench]), was.0);
+    // With no name it is the newest, as ever.
+    w.undo(&mut ok()).expect("undone");
+    assert!(there(&w, town) && !there(&w, bench));
+}
+
+/// #10541: what a newer edit changed of an older one's things is the newer one's, also where it wrote again what the
+/// older one had: it stays, with what it is in, and is named.
+#[test]
+fn i10541_what_a_newer_edit_changed_stays_when_an_older_one_is_undone() {
+    let mut w = W::new(KEPT_MOST);
+    let (room, cr, _, _) = w.furnish(None);
+    let crate_ = kind(&w.header, "souls:crate");
+    let two = vec![
+        place(1, &crate_, Ref::Node(room), spot(4, None)),
+        place(2, &crate_, Ref::Node(room), spot(6, None)),
+    ];
+    let names = w.edit(two, None).names;
+    let (painted, plain) = (names[&1], names[&2]);
+    let town = standing(&w)[0];
+    w.set(painted, 5, None);
+    let r = w.undo_of(town).expect("undone");
+    assert_eq!(facts(&r), [(painted, Fact::There)]);
+    let there = |w: &W, id: Id| w.live.tree().handle(id).is_some();
+    assert!(there(&w, painted) && !there(&w, plain));
+    assert_eq!(field(&w, painted, FIELD), Some(Value::Uint(5)));
+    // 1 to 2, 2 to 3 and 3 to 2 again: the value is what the first left, and yet it is the last's.
+    w.set(cr, 2, None);
+    let first = standing(&w)[0];
+    w.set(cr, 3, None);
+    w.set(cr, 2, None);
+    let r = w.undo_of(first).expect("undone");
+    assert_eq!(facts(&r), [(cr, Fact::Field(FIELD))]);
+    assert_eq!(field(&w, cr, FIELD), Some(Value::Uint(2)));
+}
+
+/// #10541: a newer edit is undone after the older one whose things it was about: what it took away in a place that is
+/// gone by now is not brought back, and is named, what it moved there is gone with it, and neither shuts the line.
+#[test]
+fn i10541_a_newer_edit_is_undone_after_the_one_it_was_about() {
+    let mut w = W::new(KEPT_MOST);
+    w.furnish(None);
+    let [room_, crate_] = ["souls:room", "souls:crate"].map(|k| kind(&w.header, k));
+    let house = vec![
+        place(1, &room_, Ref::Node(w.root), spot(20, None)),
+        place(2, &crate_, Ref::New(1), spot(2, None)),
+    ];
+    let names = w.edit(house, None).names;
+    let (house, thrown) = (names[&1], names[&2]);
+    let town = standing(&w)[0];
+    let there = |w: &W, id: Id| w.live.tree().handle(id).is_some();
+    // Moved by a newer edit it stands, and what it is part of with it, until that edit is undone.
+    let (node, at) = (Ref::Node(house), spot(30, None));
+    w.edit(vec![Op::Move { node, at }], None);
+    let moved = standing(&w)[0];
+    let r = w.undo_of(town).expect("undone");
+    assert_eq!(facts(&r), [(house, Fact::There)]);
+    assert!(standing(&w).contains(&town), "all of it stayed");
+    w.undo_of(moved).expect("undone");
+    let node = Ref::Node(thrown);
+    w.edit(vec![Op::Remove { node }], None);
+    let r = w.undo_of(town).expect("undone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert!(!there(&w, house));
+    let r = w.undo(&mut ok()).expect("the removal, undone");
+    assert_eq!(facts(&r), [(thrown, Fact::There)]);
+    assert_eq!(r.stays[0].why, Why::Nowhere);
+    assert!(!there(&w, thrown));
+    w.undo(&mut ok()).expect("and the ones before them");
+}
+
+/// #10541: land laid on goes again though land that was there before it was shaped since, whose shape stands; land that
+/// was itself shaped since stays, and is named.
+#[test]
+fn i10541_land_laid_on_goes_though_other_land_was_shaped_since() {
+    const ROWS: u64 = 90;
+    let (mut w, cr) = world_of(true);
+    let row = |k: u64, b: u8| tile(k, b, 4096);
+    w.edit(
+        first_set(cr, ROWS, Value::Array((0..64).map(|k| row(k, 1)).collect())),
+        None,
+    );
+    let rows = |w: &mut W, rows: Vec<Value>| {
+        let (node, field) = (Ref::Node(cr), ROWS);
+        w.edit(vec![Op::Rows { node, field, rows }], None);
+        standing(w)[0]
+    };
+    // Nobody shaped it: the old ground is back to the bit.
+    let old = w.hashes(&[cr]);
+    let only = rows(&mut w, vec![row(64, 9), row(65, 9)]);
+    assert_ne!(w.hashes(&[cr]), old);
+    let r = w.undo_of(only).expect("undone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert_eq!(w.hashes(&[cr]), old);
+    let near = rows(&mut w, vec![row(64, 9), row(65, 9)]);
+    let far = rows(&mut w, vec![row(66, 9)]);
+    rows(&mut w, vec![row(5, 7)]);
+    let made = |shaped: Option<(u64, u8)>, n: u64| {
+        let of = |k: u64| match (k, shaped) {
+            (5, _) => 7,
+            (k, Some((at, b))) if k == at => b,
+            _ => 1 + 8 * u8::from(k >= 64),
+        };
+        Some(Value::Array((0..n).map(|k| row(k, of(k))).collect()))
+    };
+    let r = w.undo_of(far).expect("undone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert_eq!(field(&w, cr, ROWS), made(None, 66));
+    // The rows an undo cuts off are the last: one that was shaped since keeps its land.
+    let hill = rows(&mut w, vec![row(64, 3)]);
+    let r = w.undo_of(near).expect("undone");
+    assert_eq!(facts(&r), [(cr, Fact::Field(ROWS))]);
+    assert_eq!(field(&w, cr, ROWS), made(Some((64, 3)), 66));
+    // All of it stayed, so it was not turned: the hill taken back, it is named once more and goes.
+    assert!(standing(&w).contains(&near));
+    w.undo_of(hill).expect("undone");
+    let r = w.undo_of(near).expect("undone");
+    assert!(r.stays.is_empty(), "{:?}", r.stays);
+    assert_eq!(field(&w, cr, ROWS), made(None, 64));
+}
+
 #[test]
 fn a5_the_kept_before_values_are_bounded() {
     assert_eq!(KEPT_MOST, 64 * 1024 * 1024);
@@ -2337,7 +2532,9 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
 
 /// #10197: whether a world keeps a field of tiles in blocks changes no answer of its history. The same edits, undos,
 /// redos, other writers' changes and saves, drawn at random, on a world made now and on one from before blocks: each
-/// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. An
+/// step is taken by both or refused by both by the same name, and leaves the same field and says the same of it. But
+/// for one (#10541): rows laid on, or taken off, are undone beside rows that others wrote since, and only in blocks, for
+/// in one record the field is set whole, so there it stays; both worlds then begin again. An
 /// edit writes rows the field holds, adds some, takes the last ones off, or sets the field and writes rows of it or
 /// another field at once; so the field is now in blocks and now one record, on either side of 64 KiB. The last world's
 /// is always one record.
@@ -2345,7 +2542,7 @@ fn an_undo_reads_a_field_in_blocks_as_it_is_now_and_not_as_it_was_saved() {
 fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
     const ROWS: u64 = 90;
     let (mut taken, mut crossed) = (0, 0);
-    let mut left = 0;
+    let (mut left, mut apart) = (0, 0);
     for (seed, bytes) in [(1_u64, 4096), (2, 4096), (3, 4096), (4, 4096), (5, 64)] {
         let mut at = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut draw = |n: u64| {
@@ -2354,11 +2551,15 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
             at ^= at << 17;
             at % n
         };
-        let mut worlds = [world_of(true), world_of(false)];
         // The crate itself was placed before the history began: no undo takes it away.
-        for (w, _) in &mut worlds {
-            w.history = History::with_limit(KEPT_MOST);
-        }
+        let begun = || {
+            [true, false].map(|in_blocks| {
+                let (mut w, cr) = world_of(in_blocks);
+                w.history = History::with_limit(KEPT_MOST);
+                (w, cr)
+            })
+        };
+        let (mut worlds, mut new) = (begun(), true);
         let held = |w: &W, cr: Id| {
             let tree = w.live.tree();
             let n = tree.node(tree.handle(cr).expect("the crate"));
@@ -2368,7 +2569,11 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
         };
         let whole = |n: u64, b: u8| Value::Array((0..n).map(|k| tile(k, b, bytes)).collect());
         for step in 0..400 {
-            let what = if step == 0 { 11 } else { draw(17) };
+            let what = if std::mem::take(&mut new) {
+                11
+            } else {
+                draw(17)
+            };
             let (now, cut) = held(&worlds[0].0, worlds[0].1);
             let len = match &now {
                 Some(Value::Array(rows)) => rows.len() as u64,
@@ -2435,6 +2640,18 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
                 };
                 said.push((got.map_err(|e| e.name), w.history.depth(), held(w, *cr).0));
             }
+            let stays_in_one = matches!(
+                (&said[0].0, &said[1].0),
+                (Ok(none), Ok(one)) if none.is_empty() && matches!(
+                    one[..],
+                    [Stays { fact: Fact::Field(ROWS), why: Why::Changed(Some(_)), .. }]
+                )
+            );
+            if (4..=7).contains(&what) && stays_in_one {
+                apart += 1;
+                (worlds, new) = (begun(), true);
+                continue;
+            }
             assert_eq!(said[0].0, said[1].0, "seed {seed}, step {step}");
             assert!(said[0] == said[1], "seed {seed}, step {step}: the field");
             crossed += u32::from(cut != held(&worlds[0].0, worlds[0].1).1);
@@ -2447,7 +2664,7 @@ fn a_history_answers_alike_with_a_field_in_blocks_and_in_one() {
         }
     }
     println!(
-        "{taken} undos and redos taken whole, {left} left a field, {crossed} times across 64 KiB"
+        "{taken} undos and redos taken whole, {left} left a field, {crossed} times across 64 KiB, {apart} times apart"
     );
     assert!(
         taken > 100 && left > 20 && crossed > 100,

@@ -14,17 +14,22 @@ fn left(got: &Got) -> Vec<(&str, Option<u64>, &str)> {
 }
 
 /// A served world with a few of the library's things, one Soul beside where they are placed.
-struct Yard {
-    w: Seeded,
-    socket: PathBuf,
+pub(super) struct Yard {
+    pub(super) w: Seeded,
+    pub(super) socket: PathBuf,
     author: (Id, Actor),
-    served: Option<Served>,
+    pub(super) served: Option<Served>,
     /// The creator's next intent.
     next: std::cell::Cell<u64>,
 }
 
 impl Yard {
     fn new(tag: &str) -> Yard {
+        Yard::on(tag, &testworld::generate(1, 0).unwrap().text, (-40, 30))
+    }
+
+    /// The same in the world of these facts, its Soul at `at`, m.
+    pub(super) fn on(tag: &str, text: &str, at: (i64, i64)) -> Yard {
         let d = scratch(tag);
         let entries = d.join("entries");
         std::fs::create_dir_all(&entries).unwrap();
@@ -41,8 +46,7 @@ impl Yard {
             let name = file.rsplit('/').next().unwrap();
             std::fs::copy(kinds.join(file), entries.join(name)).unwrap();
         }
-        let text = testworld::generate(1, 0).unwrap().text;
-        let w = seed_entries(&d, &text, 1, (-40, 30), Some(&entries));
+        let w = seed_entries(&d, text, 1, at, Some(&entries));
         let author = creator(0xc9);
         static_creator(&w, author.0);
         let socket = d.join("s");
@@ -84,7 +88,7 @@ impl Yard {
         member_bay::edit_from(&self.w, &self.socket, self.author, self.seq(), &[op], true)
     }
 
-    fn place(&self, plain: &str, at: [i64; 2]) -> Id {
+    pub(super) fn place(&self, plain: &str, at: [i64; 2]) -> Id {
         let op = Op::Place {
             name: 1,
             kind: self.kind(plain),
@@ -97,7 +101,11 @@ impl Yard {
     }
 
     fn undo(&self) -> Got {
-        member_bay::undo_from(&self.w, &self.socket, self.author, self.seq())
+        self.ask(&Asked::Undo)
+    }
+
+    pub(super) fn ask(&self, asked: &Asked) -> Got {
+        member_bay::asks_from(&self.w, &self.socket, self.author, self.seq(), asked)
     }
 
     fn stands(&self, node: Id) -> bool {
@@ -166,13 +174,13 @@ fn used_since(tag: &str, plain: &str, edit: Edit, does: impl Fn(&Yard, &mut Hand
     said
 }
 
-fn walks(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
+pub(super) fn walks(y: &Yard, soul: &mut Hand, [x, z]: [i64; 2]) {
     soul.walk_to(y.w.ground, v3(x * 1000, 0, z * 1000));
     let got = socket_end(&mut soul.s);
     assert_eq!(got.kind, 1, "the walk to ({x}, {z}): {got:?}");
 }
 
-fn does(soul: &mut Hand, verb: &str, on: Id) {
+pub(super) fn does(soul: &mut Hand, verb: &str, on: Id) {
     let got = soul.act(verb, on, BTreeMap::new());
     assert_eq!(got.kind, 1, "{verb}: {got:?}");
 }

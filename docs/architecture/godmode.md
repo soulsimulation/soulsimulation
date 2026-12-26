@@ -89,7 +89,7 @@ description, uses or tint), is not an edit of a thing in use (#6905, #7607). It 
 never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
 the edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
-`edit.terrain-under-soul`.
+`edit.terrain-under-soul`, and so is the undo of one.
 
 A thing placed, moved or reshaped so that its solid stands through another thing's solid (a notice through a table,
 or between a table's legs through its top) is refused `edit.overlaps-thing`, naming both, where they meet and a free

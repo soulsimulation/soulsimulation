@@ -1,6 +1,6 @@
 // Gene (24 Nov): the world page has one clock, the moment you are watching. On a moved world a take tick is world time,
 // TICK_US µs a tick since the Unix epoch, so the moment's clock is the real time it happened: Back 1 min moves it back
-// exactly one minute. The time panel and the "● Recorded · <clock>" pill both read it from here.
+// exactly one minute. The time panel and the "● Earlier · <clock>" pill both read it from here.
 
 /** The moment's time of day, to the second ("4:31:07 PM") or, without `seconds`, the minute, in `zone` (a real-time
  *  world's own time zone) or the viewer's. */
@@ -16,6 +16,14 @@ export function momentDay(ms: number, zone?: string | null, locale?: string): st
   if (!Number.isFinite(ms)) return '';
   try { return new Date(ms).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric', ...(zone ? { timeZone: zone } : {}) }); }
   catch { return new Date(ms).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' }); }
+}
+
+/** The short name of the zone a clock is shown in at a moment ("PST", "PDT", or "GMT+1" where English has no short one):
+ *  `zone`'s, or the viewer's. English in every locale: elsewhere the same zone is only "GMT-8". */
+export function zoneName(ms: number, zone?: string | null): string {
+  const name = (z?: string) => new Intl.DateTimeFormat('en-US', { timeZoneName: 'short', timeZone: z }).formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName')?.value ?? '';
+  if (!Number.isFinite(ms)) return '';
+  try { return name(zone ?? undefined); } catch { return name(); }
 }
 
 /** #10378: the words for a moment shown as the world was at an earlier minute, `was` (the world no longer keeps what
