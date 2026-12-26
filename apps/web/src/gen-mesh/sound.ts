@@ -683,10 +683,6 @@ function step(host: Host) {
     // Soul Actions: a switched sound (a fountain, a tap) follows the hand, not the 2 s emitter scan. Within earshot, its
     // state is read live (one map lookup; the entity's specs share this state object).
     if (e.source === 'object' && e.spec.when && d < e.spec.radius) { const live = model.entities.get(e.id.split('#')[0])?.state; if (live) Object.assign(e.state, live); }
-    // Looking back, one within earshot is as it was then (#11079); its own state stays today's, for when the page is live again
-    const st = host.past && e.source === 'object' && !e.cloud && d < e.spec.radius ? shown(host, e.id.split('#')[0], e.state) : e.state; if (!st) continue;
-    // Entry 43: a kettle's sound follows its heat, a pure function of the switch tick and the depicted tick
-    if (e.spec.kind === 'kettle' && d < e.spec.radius) { const k = kettleHeat(st, (window as unknown as { __soulsEntity?: { depictedTick?: number } }).__soulsEntity?.depictedTick ?? NaN); st.heating = e.state.heating = k.on; e.state.kettleTemp = k.temp; e.state.kettlePhase = k.phase; e.state.kettleSwitch = k.on ? 1 : typeof st.heatTick === 'number' && st.heatTick >= 0 && k.phase !== 'cold' ? 2 : 0; }
     if (e.spec.mode === 'change') {
       // Native diffs advance the layer's depicted state without model.editSeq.
       // Read only already cached change emitters; do not rescan the world.
@@ -696,6 +692,10 @@ function step(host: Host) {
       if (prev !== undefined && prev !== v && condition(e.spec.when, e.state, night) && ctx && !(host.past && v2History()) /* then, a change is heard by its stroke alone: this one is today's */ && !toldBy(told, e.spec.kind, e.pts[0])) { const g = falloff(d, e.spec.radius, e.spec.volume); if (g > 0.001) oneShot(ctx, e.spec.kind, g); }
       continue;
     }
+    // Looking back, one within earshot is as it was then (#11079); its own state stays today's, for when the page is live again
+    const st = host.past && e.source === 'object' && !e.cloud && d < e.spec.radius ? shown(host, e.id.split('#')[0], e.state) : e.state; if (!st) continue;
+    // Entry 43: a kettle's sound follows its heat, a pure function of the switch tick and the depicted tick
+    if (e.spec.kind === 'kettle' && d < e.spec.radius) { const k = kettleHeat(st, (window as unknown as { __soulsEntity?: { depictedTick?: number } }).__soulsEntity?.depictedTick ?? NaN); st.heating = e.state.heating = k.on; e.state.kettleTemp = k.temp; e.state.kettlePhase = k.phase; e.state.kettleSwitch = k.on ? 1 : typeof st.heatTick === 'number' && st.heatTick >= 0 && k.phase !== 'cold' ? 2 : 0; }
     if (!condition(e.spec.when, st, night)) continue;
     // indoors, the outside world is muffled; things in the room are not
     const g = falloff(d, e.spec.radius, e.spec.volume) * (covered && e.source === 'object' && d > 8 ? 0.4 : 1);

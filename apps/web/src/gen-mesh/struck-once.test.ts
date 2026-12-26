@@ -67,12 +67,12 @@ test('live again after looking back, a ring is heard at its moment, though a win
 
 test('looking back, a ring is heard once too, by the strokes of the time shown', () => {
   const past = { stop() {}, struck: () => [{ at: 3_300_000, place: [4, 0, 2], sounds: [{ sound: 'chime', reach_mm: 12_000, volume_permille: 500 }] }] };
-  const back = (strokes: boolean) => {
+  const back = (strokes: boolean, was?: null) => {
     const id = `c${++scene}`, state = { rings: 0 }, chimed = { id, def: def.ref, in: { parent: 'world' }, p: [4, 0, 2], state };
     setLinkEnds({ struck: () => [], ends: () => [], holders: () => [], at: () => null } as never);   // the live world told none of it
-    setV2History((strokes ? { ...past, was: () => undefined } : { stop() {}, struck: () => null, was: () => undefined }) as never);
+    setV2History((strokes ? { ...past, was: () => undefined } : { stop() {}, struck: () => null, was: () => was }) as never);
     const model = { editSeq: scene, entities: new Map([[id, chimed]]), resolvedDef: () => def, worldPose: () => ({ x: 4, y: 0, z: 2, s: 1, yaw: 0 }), terrain: { peek: () => 0, sample: () => 0 }, ground: () => ({ extent: [-50, -50, 50, 50] }), state: { sky: {}, water: null } };
-    (globalThis as { __soulsEntity?: unknown }).__soulsEntity = { layer: { model, groundAt: () => 0 }, camera: { position: { x: 4, y: 1.6, z: 4 } }, residents: () => [], past: true, get worldSeconds() { return world.seconds; } };
+    (globalThis as { __soulsEntity?: unknown }).__soulsEntity = { layer: { model, groundAt: () => 0 }, camera: { position: { x: 4, y: 1.6, z: 4 } }, residents: () => [], get past() { return world.seconds >= 2 && world.seconds < 5; }, get worldSeconds() { return world.seconds; } };   // live, back from 2 to 5 s, live
     tones.length = 0;
     for (let n = 10; n <= 60; n++) { world.seconds = n / 10; if (n === 33) state.rings = 1; mock.timers.tick(100); }
     setV2History(null);
@@ -80,6 +80,7 @@ test('looking back, a ring is heard once too, by the strokes of the time shown',
   };
   assert.deepEqual(back(true), [3.3]);
   assert.deepEqual(back(false), [], 'a ring of today is not heard in a past whose strokes are not read yet');
+  assert.deepEqual(back(false, null), [], 'nor on the way back to the present, where the bell was not there then');
 });
 
 test('looking back, a thing sounds by its state of then: a tap that ran is heard, one that was off or not there is silent, and today is as it was', () => {
