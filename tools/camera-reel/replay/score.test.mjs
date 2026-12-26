@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
 import { MANY, OTHER_WEIGHTS, OWNER, QUESTIONS, SHARE, WEIGHTS, changeAt, commonest, meets, mostInterest, plainDirector, randomDirector, reference, sameChoices, score, tookMine, viewsOf, whole } from './score.mjs';
-import { against, countedApart, different, everyRecording, duel, listNumbers, ranIn, verdict } from './contest.mjs';
+import { against, countedApart, different, everyRecording, duel, listNumbers, notTaken, ranIn, verdict } from './contest.mjs';
 import { changedSince, codeOf, commitOf, directorsOf, notSwitchedOn, ranWith, sameKey } from './code.mjs';
 import { worthTable, worths } from './worths.mjs';
 import { Lens } from './box.mjs';
@@ -370,6 +370,8 @@ test('the switch: lists are taken again only for the same code, query and record
   const o = { what: 'whole', seed: 1, fps: 20, seconds: 60 }, ran = { commit: 'c1', code: 'k', query: 'director=rota', rec: 'r' }, k = sameKey(o, ran);
   assert.equal(sameKey({ ...o, search: 'director=rota' }, { ...ran, commit: 'c2' }), k, 'another commit with the same files'); for (const x of [{ code: 'l' }, { query: 'director=ahead' }, { rec: 's' }]) assert.notEqual(sameKey(o, { ...ran, ...x }), k);
   assert.notEqual(sameKey({ ...o, seed: 2 }, ran), k); assert.equal(sameKey(o, undefined), null, 'who does not say what he ran with');
+  assert.deepEqual(notTaken({ rota: ran, gone: ran }, { rota: { ...ran, commit: 'c2' }, new: ran }), []); assert.deepEqual(notTaken(undefined, { rota: ran }), []);
+  assert.deepEqual(notTaken({ rota: ran }, { rota: { ...ran, code: 'l' }, new: ran }), ['NOTHING OF rota IS TAKEN FROM BEFORE: its code was "k" and is "l"']);
 });
 test('the switch: the code is the files the box loads, and the commit is known', () => {
   const make = (a, more = {}) => { const d = mkdtempSync(join(tmpdir(), 'code-')); for (const [f, text] of Object.entries({ 'tools/camera-reel/replay/box.mjs': "const { x } = await import('../../../apps/web/src/a.ts');", 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/src/a.ts': "import { b } from './b.ts';", 'apps/web/src/b.ts': a, ...more })) { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), text); } return d; };

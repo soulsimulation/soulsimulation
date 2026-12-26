@@ -63,6 +63,7 @@ Beside every result stand each director's commit, query and code: the sum of the
   Souls included: a misspelt query runs today's, and every difference would be 0. `--like-today` lets it through, and the table says so.
 - Not found out: a second switch that is misspelt beside a right one. `director=stories&empty=of` runs plain stories.
 - `--again` takes a stored list only for the same code, query and recording. Lists from before this was written down are held again.
+  Where a director's code, query or recording is another one now, it says so before it begins to hold them.
   The code is summed again when the last viewing is over: if a file was changed meanwhile, that is an error and no list is kept.
 - `--verdict` says so if a director's code or query is not the same in all its contests. It refuses contests that were not all counted by this checkout's rules
   (`score.mjs`, `truth.mjs`, `contest.mjs` and what they load): count their lists anew with `--again` first.

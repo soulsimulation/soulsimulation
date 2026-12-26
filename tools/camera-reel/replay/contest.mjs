@@ -119,6 +119,8 @@ const ranLine = (r) => r ? `${r.commit}${r.query ? ` ?${r.query}` : ', no query'
 /** What a director ran with over several contests, and whether that is one director: the same code and query everywhere, switched on. */
 export const ranIn = (contests, d) => ({ line: [...new Set(contests.map((c) => ranLine(c.ran?.[d])))].join(' / '), one: new Set(contests.map((c) => c.ran?.[d] ? `${c.ran[d].code} ${c.ran[d].query}` : 'unknown')).size === 1 && !!contests[0].ran?.[d] && !contests.some((c) => c.like?.includes(d)) });
 
+/** What `--again` can't use: the directors of a stored contest whose code, query or recording is another one now, so that all their viewings are held anew. */
+export const notTaken = (old, ran) => Object.keys(ran).flatMap((d) => { const apart = old?.[d] ? ['code', 'query', 'rec'].filter((q) => old[d][q] !== ran[d][q]) : []; return apart.length ? [`NOTHING OF ${d} IS TAKEN FROM BEFORE: ${apart.map((q) => `its ${q} was "${old[d][q]}" and is "${ran[d][q]}"`).join(', ')}`] : []; });
 /** Why these contests can't be compared, or null: counted by other sums, or by an unknown one. `now`: this checkout's. */
 export const countedApart = (contests, now) => contests.every((c) => c.counted === now) ? null : `not all of these were counted by this checkout's rules (${now}): ${contests.map((c) => `${c.name} by ${c.counted ?? 'nobody knows which'}`).join(', ')}. Count their lists anew with --again, then ask for the verdict`;
 
@@ -157,6 +159,7 @@ async function main() {
   const old = opt('again') ? JSON.parse(readFileSync(opt('again'), 'utf8')) : null, before = new Map((old?.lists ?? []).map((l) => [sameKey(l, old.ran?.[l.director]), l])); before.delete(null);
   for (const j of jobs) { const l = before.get(sameKey({ what: j.what, ...j.options }, ran[j.d])); if (l) { j.shots = l.shots; j.views = l.views; } }
   const todo = jobs.filter((j) => !j.shots); if (old) console.error(`${jobs.length - todo.length} viewings taken from before, ${todo.length} held now${old.ran ? '' : ': the lists of before do not say what code they ran with'}`);
+  for (const line of notTaken(old?.ran, ran)) console.error(line);
   if (todo.length) { const done = await runAll(todo, n, (s) => console.error(s)); todo.forEach((j, i) => { j.shots = done[i].shots; j.views = done[i].views; }); }
   const changed = changedSince(ran, directors); if (changed.length) throw new Error(`the code or the recording of ${changed.join(' and ')} was changed while the contest ran: its lists are not kept`);
   const keep = (ref) => { mkdirSync(out_, { recursive: true }); writeFileSync(join(out_, 'shots.json'), JSON.stringify({ name, ran, reference: ref, lists: jobs.map((j) => ({ director: j.d, what: j.what, ...j.options, shots: j.shots, ...(j.what === 'camera' ? { views: j.views } : {}) })) })); };
