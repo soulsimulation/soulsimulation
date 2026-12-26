@@ -98,8 +98,10 @@ test('a changed file is built, said without asking for kits; a committed change 
   assert.deepEqual([edited.stops, requests().length], [[], before]);
   git(co, 'commit', '-qam', 'two');
   const committed = await look({ checkout: co, env: env('changed'), from });
-  assert.match(committed.engine.build, new RegExp(`^no published kit was built from these sources \\(the newest is ${VERSION}\\); a clone of the newest release's tag has one$`));
-  assert.ok(!requests().slice(before).some((r) => r.endsWith('.tar.gz')));
+  assert.match(committed.engine.build, new RegExp(`^no published kit was built from these sources \\(the newest, ${VERSION}, is of others\\); a clone of the newest release's tag has one$`));
+  assert.ok(!requests().slice(before).some((r) => r.startsWith('GET') && r.endsWith('.tar.gz')));
+  const elsewhere = await look({ checkout: co, env: env('changed'), from, host: OTHER });
+  assert.equal(elsewhere.engine.build, `no published kit was built from these sources (the newest, ${VERSION}, has programs for ${hostPlatform()}, none for this machine (${OTHER}))`, 'no advice that would not help there');
 });
 
 test('a clone that does not hold the kit\'s commit goes by the sources its kit.json names', async () => {

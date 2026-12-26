@@ -130,8 +130,8 @@ drawn (`--page`, below). What else is missing `run.sh` says, then fetches ([belo
 Soul client (15 MB, once, checked by its hash) comes with `gh` when that is signed in, else without any sign-in. A sign-in
 is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
-It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It serves a throwaway copy of the template's
-world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
+It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It
+serves a throwaway copy of the template's world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
 that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. In a second terminal, with
 the folder the `soul` line names:
@@ -171,9 +171,11 @@ what this run needs on this machine (linux-x64):
   machine (today they are for Linux x64), GitHub is not reached, or a download is not whole. One sentence says which.
 - **Where it goes.** Into the checkout's ignored folders (`.local/`, `v2/target`, `v2/web/node_modules`); npm and cargo keep
   their own caches in your home. An older `caddy` of yours stays as it is.
-- **What is checked.** The kit against the sha256 published beside it, each file against the kit's own list, `caddy` against the
-  sha512 in `v2/tools/dev/ready.mjs`. The kit's hash comes from the same place as the kit and these sources: it finds a
-  broken download, and vouches for nobody.
+- **What is checked.** The kit against the sha256 published beside it, then each file against the kit's own list; `caddy`
+  against the sha512 written in `v2/tools/dev/ready.mjs`. The kit's sum finds a download that broke or was cut short. It does
+  not guard against somebody who can change this repository's releases: they could change the kit and its sum together, as
+  they could the sources you cloned. Nothing here is signed. The sum of `caddy` is in the sources, so a file changed at its
+  publisher later is refused too.
 - **A fork** that publishes kits of its own names its address in `SOULS_KITS`.
 
 ### What a creator does

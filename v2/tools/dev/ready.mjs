@@ -12,7 +12,7 @@
 //   clone of one tag holds one) is judged by `sources` in the kit's kit.json, where it has that.
 //   What is checked: the download against the sha256 published beside it, each file against the kit's own list, and that
 //   `worldd` starts on this machine. The hash comes from the same place as the kit and as these sources: it finds a
-//   broken download, and vouches for nobody.
+//   broken download, not a kit changed together with its hash by somebody who can change the releases.
 // - **caddy.** One on PATH (or the one CADDY names) when it is new enough; else the version the checks here use, checked
 //   against its published sha512 (below), kept beside the shared builds. The one on PATH is left as it is.
 //
@@ -106,11 +106,13 @@ export async function kitFor({ checkout, trees, host = hostPlatform(), from = KI
   const at = (k, name) => `${from}/releases/download/kit-${k.version}/${name}`, about = async (k) => JSON.parse(await get(at(k, 'kit.json')));
   let kit = kits.find((k) => same(here.get(k.version)));
   for (const k of kit ? [] : kits.filter((x) => !here.has(x.version)).slice(0, 3)) if (same((await about(k).catch(() => null))?.sources)) { kit = k; break; }
-  if (!kit) return { why: `no published kit was built from these sources${kits.length ? ` (the newest is ${kits[0].version})` : ''}; a clone of the newest release's tag has one` };
-  const list = await about(kit), whole = `souls-kit-${kit.version}`, own = `${whole}-${host}`, files = [{ name: whole }];
-  if (!list.platforms.includes(host)) files.push({ name: own });   // programs for one more machine, in a file beside the kit
-  for (const f of files) { f.url = at(kit, `${f.name}.tar.gz`); f.hash = at(kit, `${f.name}.sha256`); f.bytes = await get(f.url, { head: true }); }
-  if (files.some((f) => f.bytes === null)) return { why: `kit ${kit.version} is built from these sources and has programs for ${list.platforms.join(', ')}, none for this machine (${host})` };
+  if (!kit && !kits.length) return { why: 'no kit is published' };
+  const near = kit ?? kits[0], list = await about(near), whole = `souls-kit-${near.version}`, files = [{ name: whole }];
+  if (!list.platforms.includes(host)) files.push({ name: `${whole}-${host}` });   // programs for one more machine, in a file beside the kit
+  for (const f of files) { f.url = at(near, `${f.name}.tar.gz`); f.hash = at(near, `${f.name}.sha256`); f.bytes = await get(f.url, { head: true }); }
+  const none = files.some((f) => f.bytes === null) && `${list.platforms.join(', ')}, none for this machine (${host})`;
+  if (!kit) return { why: `no published kit was built from these sources (the newest, ${near.version}, ${none ? `has programs for ${none}` : 'is of others'})${none ? '' : "; a clone of the newest release's tag has one"}` };
+  if (none) return { why: `kit ${kit.version} is built from these sources and has programs for ${none}` };
   const kept = list.files.filter((f) => f.name.startsWith('lib/') || f.name.startsWith(`bin/${host}/`));
   return { ...kit, files, bytes: files.reduce((n, f) => n + f.bytes, 0), unpacked: kept.reduce((n, f) => n + f.bytes, 0) };
 }
