@@ -146,7 +146,7 @@ const shasOf = (d: StoredDef | undefined, distance = 0, scale = 1) => { const a 
 /** Choose the eager GLBs for a snapshot: nearest-first to `centre` until EAGER_BYTES. Returns the loading bar's sizes. */
 export function planEager(snap: { entities: Entity[]; assetBytes?: Record<string, number> }, defOf: (ref: string) => StoredDef | undefined, posOf: (e: Entity) => [number, number] | null, centre: [number, number] = [0, 0], eye?: [number, number], seen?: (e: Entity) => boolean): Record<string, number> {
   // Called once by a new entity layer, before its holders are built. Old loader/worker promises do not own its slots.
-  loadQueue.reset(snap.assetBytes); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); lateUntil = Infinity; plannedBytes = 0;
+  loadQueue.reset(snap.assetBytes); waiting.clear(); inFlight.clear(); started.clear(); stands.clear(); backgroundReady = false; lateLeft.clear(); latePlaces.clear(); lateUntil = Infinity; plannedBytes = 0;
   if (background) { clearTimeout(background); background = null; }
   // lane PERF: with the arrival eye known, rank by how big a thing looks from it: distance from the eye over the thing's
   // size, for things in front (a 60° half-cone towards the centre); things behind the camera come last. Measured on
@@ -194,7 +194,7 @@ const eagerLeft = new Set<string>(); let gateUntil = 0;
 /** #10759: the same for what was placed since the world began, at most LATE_MS after everything else is ready (`ready`; under 2 s with
  *  the frame that takes the card away). How large their files are nobody has said: each counts as UNKNOWN_BYTES of the plan. */
 const LATE_MS = 1_900, UNKNOWN_BYTES = 1e6, LATE_PX = 50 / 1080;
-const lateLeft = new Set<string>(); let lateUntil = Infinity, plannedBytes = 0, cardGone = false;
+const lateLeft = new Set<string>(), latePlaces = new Set<string>(); let lateUntil = Infinity, plannedBytes = 0, cardGone = false;
 void whenMarked('card-done').then(() => { cardGone = true; loadQueue.lookAhead(); });
 const gateListeners = new Set<() => void>();
 function notifyGate() { for (const f of gateListeners) f(); }
@@ -208,8 +208,8 @@ export const arrivalGate = {
   left: () => [...eagerLeft, ...lateLeft],
 };
 if (typeof window !== 'undefined') (window as unknown as { __arrivalGate?: unknown }).__arrivalGate = arrivalGate;   // probes
-/** A model is in the scene (or its placeholder, when it failed): it no longer holds the arrival card. */
-export function assetShown(sha: string) { stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
+/** A model is in the scene (or its placeholder, when it failed), or its thing went before it came (`there` false): it no longer holds the arrival card. */
+export function assetShown(sha: string, there = true) { if (there) stands.add(sha); const planned = eagerLeft.delete(sha), late = lateLeft.delete(sha); if (planned && !eagerLeft.size || late && !lateLeft.size) notifyGate(); }   // each for itself: the time of the later ones may be up
 /** Whether the card still covers the world (never longer than it may wait at all, for a page that has none). */
 export const covered = () => LAZY && !cardGone && performance.now() < gateUntil;
 /** Whether it may wait for more (planLate). */
@@ -233,10 +233,18 @@ export function planLate(things: readonly { def: StoredDef; at: readonly [number
     if (plannedBytes + UNKNOWN_BYTES > EAGER_BYTES) break;
     const held = [...waiting.get(sha) ?? []];
     if (plan.has(sha) || stands.has(sha) && !held.length) continue;
-    plan.add(sha); lateLeft.add(sha); plannedBytes += UNKNOWN_BYTES;
+    plan.add(sha); lateLeft.add(sha); latePlaces.add(sha); plannedBytes += UNKNOWN_BYTES;
     // a thing drawn before this has put its load off until the card is gone, and the card would wait for it: now, then
     for (const w of held) void w.start();
   }
+  notifyGate();
+}
+/** Things were taken away behind the card (a page that opens begins with an older state of the world, then takes in what has changed since).
+ *  Of planLate's models, those that nothing in the world needs any more give their places back, and the card does not wait for them. */
+export function dropLate(defs: () => Iterable<StoredDef | undefined>) {
+  if (!latePlaces.size || !covered()) return;
+  const needed = new Set<string | undefined>(); for (const d of defs()) if (d?.make.kind === 'mesh') { needed.add(d.make.asset); needed.add((d.make as LodMake).lod1); }
+  for (const sha of [...latePlaces]) if (!needed.has(sha)) { latePlaces.delete(sha); lateLeft.delete(sha); eager?.delete(sha); stands.delete(sha); plannedBytes -= UNKNOWN_BYTES; }
   notifyGate();
 }
 export const isEager = (sha: string) => !LAZY || !eager || eager.has(sha) || started.has(sha);

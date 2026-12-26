@@ -132,6 +132,31 @@ its speed, from about 2.3 on: with the walk of 2.8 above every walk looks like a
 walk. The page and the client do not tell a visitor yet that a world has paces of its own: keep them to a world you run
 for yourself.
 
+### A weather rule of its own
+
+A world you run yourself may have its weather from a small program of yours, a rule. `v2/addons/evening-rain` is one:
+rain every evening from 18:00 to 20:00, clear otherwise.
+
+```sh
+worldd addon --dir <run>/world --weather v2/addons/evening-rain/evening_rain.wasm
+worldd addon --dir <run>/world --state                         # used, or skipped since when and why
+worldd addon --dir <run>/world --clear                         # the engine's own weather again
+```
+
+It counts from the world's next start (`kill -USR1 <run.sh's process>`), and there from the moment the world had stopped:
+a start runs through the time a world missed. To make your own, copy the folder beside it in `v2/addons`, change `weather`
+in `rule.rs` and run its `build.sh`; the head of `rule.rs` says what a rule is asked and what it answers. A rule is called
+as its file is: rename the `.wasm`. It is a WebAssembly module of at most 1 MiB that imports nothing and uses no
+floating-point numbers. The command tries it for every day of a year and says why it does not take one.
+
+- The rule is asked for a day at a time and must answer a day the same way every time. It gets the date and the world's
+  seed, and sees nothing else of the world, the network or your machine.
+- It cannot stop the world. A day it fails on, by a crash or by taking too long, has the engine's own weather, and the
+  world's log and `--state` say since when and why. A creator's weather still goes before it.
+- The world writes on its root which rule it goes by and since when, so its history says so. The rule's file stays in the
+  world's folder: a fork does not take it along and goes by the engine's own weather until it is given the rule itself.
+- Only a server started with `worldd serve --addons`, as `run.sh` starts one, runs rules. The worlds on soul.game never do.
+
 ## Try an engine change
 
 To walk a Soul about in a world that runs your change, to the engine or to a kind of thing (its entry in
@@ -273,11 +298,17 @@ To see your change in a world of your own, made at whatever release, give `--cop
 v2/tools/dev/run.sh --copy mine.souls.json
 ```
 
-Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
-shape the file gives. Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
+Its things stand where the file has them, each by this checkout's entry for its kind. The kinds and activities its
+creator made come with it, under the names they have there and with the models uploaded for them: a Soul uses them, and
+`<folder>/god` can change them and make more. A file an older client wrote has no models; its
+kinds are then drawn as plain shapes, and the line `from` names them. A picture in a frame is an address and stays one.
+Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
 
 To keep what you built in a throwaway copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short
 name is written into the copy's own folder, and goes away with it. The file holds the things, not the Soul or the past.
+`node ~/.souls/soul.mjs god import mine.souls.json` then builds it in the served world your client is paired with. Take
+an empty world for that: into the one a copy came from, everything would be built once more beside what stands there.
+It stops at a thing whose kind that world does not have, says which, and how far it got.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
@@ -291,7 +322,7 @@ for (the file is from a newer release, say) nobody can tell. What is in such a t
 the kind. Look at that line before you show the copy, or anything from it, to somebody else.
 
 A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
-or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
+or the field, never a value, an id or a path. A copy takes a file of 400 MB and 200,000 things at most.
 `v2/tools/dev/export-file.mjs` holds the whole rule.
 
 - **What a build costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain

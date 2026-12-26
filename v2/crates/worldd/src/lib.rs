@@ -14,6 +14,7 @@ macro_rules! println {
 
 pub mod activity_kinds;
 pub mod acts;
+pub mod addons;
 pub mod answers;
 pub mod assembly;
 pub mod away;
@@ -68,3 +69,4 @@ pub mod unstick;
 pub mod view_out;
 pub mod views;
 pub mod words;
+pub mod worn;

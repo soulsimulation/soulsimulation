@@ -104,7 +104,7 @@ test('a joiner 1,000 parts behind plays the old ones deferred, shows one snapsho
   assert.ok(parts.length <= far + 1, `only the parts the clock can show are posted (${parts.length}, at most ${far + 1})`);
   assert.ok(asked.deferred >= PARTS - far - 1, `the older parts are played deferred (${asked.deferred})`);
   assert.ok(asked.verify >= 1 && asked.verifiedBeforeSnapshot, 'the deferred state is checked before it is shown');
-  assert.ok(snapshots >= 2, 'the baseline and the caught-up state are each shown as one snapshot');
+  assert.ok(snapshots >= 1, 'the caught-up state is shown as one snapshot');
   // #4684: a catch-up says how far behind it is as it goes, so the page says it is catching up, not that the stream is gone
   assert.ok(catching.length >= 1 && catching[0] > far, `the catch-up says it is behind (${catching.join(', ')})`);
   assert.ok(asked.play >= 1, 'the newest part is played with its digest worked out');

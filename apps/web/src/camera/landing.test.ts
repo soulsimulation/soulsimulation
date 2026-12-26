@@ -7,6 +7,7 @@ import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls, WorldNavigation } from '../WorldNavigation.ts';
 import { WorldRtsCamera } from '../WorldRtsCamera.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
+import { freeLens } from './free-lens.ts';
 import { choosing, flightSeconds, landing, LANDING, type Body, type Click, type LandingWorld } from './landing.ts';
 
 type Ground = (x: number, z: number) => number | null;
@@ -78,6 +79,17 @@ for (const [shape, size] of [['a desktop', DESK], ['a phone held upright', PHONE
       } finally { f.done(); }
     }
     assert.ok(landings > 70, `${landings} landings`);
+  });
+
+for (const [shape, size] of [['a desktop', DESK], ['a phone held upright', PHONE]] as const)
+  test(`#11104: out of Broadcast's 58 degrees on ${shape}: the place is in the picture one lands with, which has 45`, () => {
+    for (const eye of [[0, 1.7, 8], [0, 2.2, 9], [0, 6, 14], [0, 20, 30]]) for (const kx of [0.1, 0.5, 0.9]) for (const ky of [0.55, 0.75, 0.95]) {
+      const f = page({ size, eye, at: [0, 1, 0] }), back = freeLens(), lens = (v: number) => { f.camera.fov = v; f.camera.updateProjectionMatrix(); }; try {
+        lens(58); const place = f.under(size[0] * kx, size[1] * ky)!; f.twice(size[0] * kx, size[1] * ky);
+        for (let i = 0; i < 200; i++) { lens(back(f.camera.fov, 'manual', FRAME)); f.frame(); }
+        assert.equal(f.camera.fov, 45); assert.ok(f.inPicture(place), `from ${eye}, clicked at ${kx}, ${ky}`);
+      } finally { f.done(); }
+    }
   });
 
 test('standing already: a double click walks nearer, never past half the way, never back', () => {
@@ -250,6 +262,6 @@ test('a choice that takes too long ends with the best stand so far', () => {
     const world: LandingWorld = { bodies: [], ground: () => 0, solid: (o, d, far) => { t += 10; const wall = d[1] === 0 || Math.abs(d[1]) < 0.3 ? 3.1 : Infinity, down = d[1] < 0 ? o[1] / -d[1] : Infinity, v = Math.min(wall, down); return v <= far ? v : null; } };
     const click: Click = { eye: [0, 40, 40], yaw: 0, point: [0, 0, 0], normal: null, half: 0.4142, aspect: 16 / 9 }; performance.now = () => t;
     const run = (limit: number) => { t = 0; const next = choosing(world, (w) => landing(click, w), 8, () => true, limit); let found = null, slices = 0; for (; !found && slices < 5000; slices++) { t += 16; found = next(); } return { found: found!.chosen!, t }; }, whole = run(Infinity), short = run(1500);
-    assert.ok(whole.t > 6000, `${whole.t} ms without a limit`); assert.ok(short.t < 1500 + 5000 && short.t < whole.t, `${short.t} ms`); assert.ok(Math.abs(short.found.eye[1] - LANDING.eye) < 0.01);
+    assert.ok(whole.t > 6000, `${whole.t} ms without a limit`); assert.ok(short.t < 2500 && short.t < whole.t, `${short.t} ms`); assert.ok(Math.abs(short.found.eye[1] - LANDING.eye) < 0.01);
   } finally { performance.now = now; }
 });

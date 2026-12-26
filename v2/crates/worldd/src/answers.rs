@@ -54,7 +54,8 @@
 //! 2, kept as a describe's) and the node is created with their references ([`words::NAME`], [`words::DESCRIPTION`]);
 //! the join is answered with the birth's entry. Any other first intent is taken once the body is born. [`LEAVE`]
 //! retires the body by K10's path: its seat freed, its timers and run ended, its link ended and its node removed.
-//! After a restart a Soul's body is found again by its `souls:body-of` link.
+//! After a restart a Soul's body is found again by its `souls:body-of` link. What the body wore is kept at the leave,
+//! and the Soul's next body is born wearing it ([`crate::worn`], #11034).
 //!
 //! **The directory's word** (W11b, #3511; [`crate::directory`]): [`Event::Directory`] hands the world the directory's
 //! Souls file. At the next tick, after its births, each Soul it names that has a body here is brought in line with it
@@ -154,6 +155,7 @@ use crate::measures::{self, AUDIT, Measures, Stamps};
 use crate::syncs::{self, ToSync};
 use crate::views::Tier;
 use crate::words;
+use crate::worn;
 use replica::apply::Replica;
 use replica::bodies::Family;
 use replica::edit::{self, Edit, Refused};
@@ -1377,6 +1379,8 @@ pub struct Config {
     /// How fast a walk, a jog and a run go from this start on, as the world's host asks (#8641); none, as the world's
     /// root says.
     pub paces: Option<sim::gaits::Paces>,
+    /// The world's folder and the rule of its own its host asks for (#10895); none, a server that runs no such rule.
+    pub addons: Option<crate::addons::Start>,
     /// The world's entry as its town took it, on dry ground (`Town::entry`): the main ground is the part that holds it.
     /// A creator's arrival place is judged from it when the set is made (#5006); none, never judged cut off.
     pub main_entry: Option<(Id, Vec3)>,
@@ -1436,6 +1440,11 @@ pub const JOIN: &str = "life:join";
 /// the same body; a replayed world has no directory to tell a recorded look from one sent. One a Soul sends itself is
 /// its own look at its join, as `life:look` would give it once born, and a paired look takes its place.
 pub const JOIN_LOOK: u64 = 3;
+/// A join's body (#11034): the content hash of the preset its body is born wearing (field 32); one that is not among
+/// the world's bodies is refused `body-unknown`. The world puts it here as it does a look, for a Soul that comes back
+/// in the body it left in ([`crate::worn`]). With both, the body is worn. One of no bytes: none, not even the one the
+/// world has for this Soul (births.json's).
+pub const JOIN_BODY: u64 = 4;
 /// A Soul's leave (C3): its body retired.
 pub const LEAVE: &str = "life:leave";
 /// A Soul's saved words given to its body (W11b): a describe (V1b), its name parameter 1, its description 2.
@@ -1730,6 +1739,7 @@ impl Config {
             laid: Arc::default(),
             join: None,
             paces: None,
+            addons: None,
             main_entry: None,
             wear: None,
             hatches: Vec::new(),
@@ -2469,6 +2479,10 @@ struct Clock {
     point_put: bool,
     /// The paces this start was asked to go at, until the root has them ([`Clock::put_paces`]).
     paces_asked: Option<sim::gaits::Paces>,
+    /// The rule of its own the weather goes by, and what its host was told of it ([`crate::addons`], #10895).
+    addon: Option<crate::addons::On>,
+    /// The rule this start sets in its place, until the root has it ([`Clock::put_addon`]).
+    addon_next: Option<Option<(replica::addons::Named, daylight::Rule)>>,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -2476,7 +2490,8 @@ struct Clock {
     /// Joins and leaves (C3), when the world births its Souls' bodies.
     life: Option<Lives>,
     wear: Option<Wearing>,
-    birth_builds: BTreeMap<Id, replica::kinds::sizes::Build>,
+    /// What each Soul that left wore, to come back in (#11034).
+    wardrobe: worn::Wardrobe,
     worn: Vec<(WearRequest, R<sim::mover::Body>)>,
     /// The directory's word (W11b): its file as last read and where its answers go, and the Souls to bring in line
     /// with it at the next tick.
@@ -3834,7 +3849,7 @@ pub fn progress_of(frame: &[u8]) -> Option<(Vec<u8>, u64)> {
 const TEXT_NOT_A_NAME: &str = "intent.text-not-a-name";
 
 /// A join's look ([`JOIN_LOOK`]), when it carries one that is a look.
-fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
+pub(crate) fn join_look(parameters: &BTreeMap<u64, Value>) -> Option<Vec<u8>> {
     let look = parameters.get(&JOIN_LOOK)?;
     skills::wear::look_params(&BTreeMap::from([(1, look.clone())]))
         .ok()
@@ -4736,6 +4751,21 @@ impl Clock {
                 && join_look(&intent.parameters).is_none()
             {
                 let a = self.refusal(actor, sequence, "look.malformed");
+                return self.answered_as(
+                    check,
+                    key,
+                    sequence,
+                    None,
+                    None,
+                    &a,
+                    (vec![reply], stamps),
+                );
+            }
+            // And a join's body that is not one of this world's (#11034).
+            if intent.verb.as_str() == JOIN
+                && let Err(why) = self.asked_body(&intent.parameters)
+            {
+                let a = self.refusal(actor, sequence, why);
                 return self.answered_as(
                     check,
                     key,
@@ -7173,6 +7203,12 @@ impl Clock {
             crate::edit_places::withhold_carried(&mut b.slots, self.replica.tree(), b.town.ground);
         }
         let edited = std::mem::take(&mut self.places_edited);
+        // #10926: which of them the world gives nobody unasked, as the world opens and wherever an edit laid places anew.
+        let every: BTreeSet<Id> = match first {
+            true => b.slots.every_place().map(|p| p.thing).collect(),
+            false => edited.clone(),
+        };
+        crate::edit_places::set_by_name(&mut b.slots, self.replica.tree(), &self.boot, every);
         let mut moved = BTreeSet::new();
         for part in self.parts.iter().skip(from) {
             for e in &part.effects {
@@ -8109,6 +8145,18 @@ impl Clock {
         }
     }
 
+    /// Refuses a join whose parameters name a body this world cannot give it ([`JOIN_BODY`]).
+    fn asked_body(&self, join: &BTreeMap<u64, Value>) -> Result<(), &'static str> {
+        let town = self.bodies.as_ref().map(|b| &b.town);
+        worn::asked_body(&worn::Known {
+            join: Some(join),
+            paired: None,
+            wearing: self.wear.as_ref(),
+            fits: &|build| town.is_some_and(|t| t.surfaces_for(build.size).is_some()),
+        })
+        .map(|_| ())
+    }
+
     /// The body an intent drives: with joins (C3), a Soul's born body, else as [`body_of`] says.
     /// Whether the intent's target, or a lift's thing, is private to someone other than its Soul (#3700): a Soul
     /// actor is its own Soul; a body driven by the creator counts as the Soul it is linked to by `souls:body-of`.
@@ -8642,11 +8690,25 @@ impl Clock {
                 .chain(&main)
                 .collect(),
         );
+        // What each waiting Soul's body is born wearing (#11034, `crate::worn`): read here, before the births, for its
+        // build says where the body has room.
+        let mut dressed: BTreeMap<Id, worn::Dress> = BTreeMap::new();
+        for soul in l.unborn.iter().map(|h| h.0).collect::<BTreeSet<_>>() {
+            let join = (l.unborn.iter().filter(|h| h.0 == soul))
+                .filter_map(|h| Intent::read(&h.1).ok())
+                .find(|i| i.verb.as_str() == JOIN);
+            let known = worn::Known {
+                join: join.as_ref().map(|i| &i.parameters),
+                paired: self.paired_looks.get(&soul),
+                wearing: self.wear.as_ref(),
+                fits: &|build| b.town.surfaces_for(build.size).is_some(),
+            };
+            dressed.insert(soul, self.wardrobe.dress(soul, &known));
+        }
         let build_of = |soul: Id| {
-            self.birth_builds
+            dressed
                 .get(&soul)
-                .copied()
-                .unwrap_or(skills::wear::DEFAULT)
+                .map_or(skills::wear::DEFAULT, |d| d.build)
         };
         let mut born = b.births_built(&mut l.life, now, &standing, &l.family, &build_of);
         let mut taken = Vec::new();
@@ -8659,13 +8721,9 @@ impl Clock {
                 {
                     *kind = l.kind.clone();
                     if *node == x.body
-                        && let Some(hash) = self.wear.as_ref().and_then(|w| w.born.get(&x.soul))
+                        && let Some(wears) = dressed.get(&x.soul).and_then(|d| d.wears.as_ref())
                     {
-                        fields.insert(skills::wear::BODY, Value::Bytes(hash.to_vec()));
-                    } else if *node == x.body
-                        && let Some(look) = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul))
-                    {
-                        fields.insert(skills::wear::LOOK, Value::Bytes(look.clone()));
+                        fields.extend([wears.field()]);
                     }
                 }
             }
@@ -8673,6 +8731,7 @@ impl Clock {
                 .into_iter()
                 .partition(|h| h.0 == x.soul);
             l.unborn = rest;
+            self.wardrobe.answered(x.soul);
             taken.push((x.clone(), mine));
         }
         // A birth that found no place after the whole search is withdrawn, and its Soul's waiting intents are refused
@@ -8687,6 +8746,12 @@ impl Clock {
             .filter_map(|s| Some((s, l.life.held_back(s)?)))
             .collect();
         for (soul, why) in held {
+            // What it wears never keeps a Soul out: it is tried once more in the usual size, at the next tick (#11034).
+            if (dressed.get(&soul)).is_some_and(|d| self.wardrobe.no_room(soul, d)) {
+                l.life.try_again(soul);
+                continue;
+            }
+            self.wardrobe.answered(soul);
             l.life.withdraw(soul);
             let (mine, rest) = std::mem::take(&mut l.unborn)
                 .into_iter()
@@ -8731,7 +8796,8 @@ impl Clock {
                 }
             }
             self.told.insert(x.soul);
-            self.born(x, join, now);
+            let dress = dressed.remove(&x.soul);
+            self.born(x, join, dress, now);
             for (bytes, reply, stamps) in later {
                 self.arrival(&bytes, reply, stamps, now);
             }
@@ -8740,7 +8806,13 @@ impl Clock {
 
     /// Writes one birth: the body's node (named by `join`'s words when it is one) and its link to its Soul. A join is
     /// answered with that entry; one sent again, or stale, is answered as any repeat.
-    fn born(&mut self, x: sim::life::Born, join: Option<(Vec<u8>, Reply, Stamps)>, now: Micros) {
+    fn born(
+        &mut self,
+        x: sim::life::Born,
+        join: Option<(Vec<u8>, Reply, Stamps)>,
+        dress: Option<worn::Dress>,
+        now: Micros,
+    ) {
         let mut changes = x.changes;
         let mut cause = (Cause::World, Actor::World);
         let mut answer = None;
@@ -8751,16 +8823,10 @@ impl Clock {
                 (i, k, fresh)
             }) {
                 Some((mut intent, key, true)) if !expired(intent.expiry, now) => {
-                    // #7565: a Soul paired with a look is born wearing it, carried in the join the world records; and so is
-                    // births.json's look for it.
-                    let paired = self.paired_looks.get(&x.soul);
-                    let births = self.wear.as_ref().and_then(|w| w.looks.get(&x.soul));
-                    if let Some(look) =
-                        paired.or(births.filter(|_| !intent.parameters.contains_key(&JOIN_LOOK)))
-                    {
-                        intent
-                            .parameters
-                            .insert(JOIN_LOOK, Value::Bytes(look.clone()));
+                    // #7565, #11034: what the body is born wearing is carried in the join the world records.
+                    if let Some(dress) = &dress {
+                        let wearing = self.wear.as_ref();
+                        (intent.parameters).extend(worn::recorded(x.soul, dress, wearing));
                     }
                     let mut kept = Vec::new();
                     let value = words::keep(
@@ -8773,15 +8839,8 @@ impl Clock {
                     if let (Ok(value), Some(id)) = (value, Id::new(self.lineage, self.next_intent))
                     {
                         self.next_intent += 1;
-                        if let Some(Change::Create { node, fields, .. }) = changes.first_mut() {
+                        if let Some(Change::Create { fields, .. }) = changes.first_mut() {
                             fields.extend(words::naming(&value));
-                            // A body that wears a preset by hash wears no look (`skills::wear::look`).
-                            if *node == x.body
-                                && !fields.contains_key(&skills::wear::BODY)
-                                && let Some(look) = join_look(&intent.parameters)
-                            {
-                                fields.insert(skills::wear::LOOK, Value::Bytes(look));
-                            }
                         }
                         cause = (Cause::Intent(id), intent.actor);
                         self.inputs.push(Input::Intent {
@@ -8830,13 +8889,15 @@ impl Clock {
         }
         if let Some((id, intent, key, value, reply, stamps)) = answer {
             let a = match written {
-                Ok(()) => Answer::Receipt {
-                    actor: intent.actor,
-                    sequence: intent.sequence,
-                    intent: id,
-                    entries: self.receipts.entries(id).to_vec(),
-                    names: BTreeMap::new(),
-                },
+                Ok(()) => edit_receipt(
+                    (intent.actor, intent.sequence, id),
+                    self.receipts.entries(id).to_vec(),
+                    BTreeMap::new(),
+                    crate::undo::said::and(
+                        None,
+                        dress.and_then(|d| d.gone).map(|words| (worn::GONE, words)),
+                    ),
+                ),
                 Err(r) => self.refused(intent.actor, intent.sequence, &r),
             };
             self.answered(
@@ -8904,8 +8965,14 @@ impl Clock {
         let mut node = self.replica.header().zone;
         let mut held = Vec::new();
         let mut leaving = Vec::new();
+        let mut wore = None;
         if let Some(body) = self.life.as_ref().and_then(|l| l.life.body_of(soul)) {
             node = body;
+            // #11034: what it comes back in.
+            let tree = self.replica.tree();
+            wore = tree.handle(body).and_then(|h| tree.node(h)).and_then(|n| {
+                worn::Wears::of(n.fields(), self.wear.as_ref().map(|w| &w.catalogue))
+            });
             // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
             let clock = self.opened(now);
             held = self.held(body, clock);
@@ -8974,6 +9041,12 @@ impl Clock {
                 return self.answered(key, sequence, id, Some(value), &a, (waiters, stamps));
             }
         };
+        // One retired for good never comes back: nothing is kept of it.
+        let ends = (self.directory.as_ref()).is_some_and(|(d, _)| d.retired.contains(&soul));
+        if !ends {
+            let paired = self.paired_looks.get(&soul);
+            self.wardrobe.keep(&self.text, soul, wore, paired);
+        }
         // An accepted one was numbered and recorded when it was accepted.
         if fresh {
             self.next_intent += 1;
@@ -9757,6 +9830,12 @@ impl Clock {
             return;
         };
         h.daylight.cfg.until = f.get(&sky::F_WEATHER_UNTIL).and_then(sky::as_int);
+        self.weather_at(next.max(now), now);
+    }
+
+    /// The sky's weather timer, set for `due` in place of the one it has, written at `now`.
+    fn weather_at(&mut self, due: Micros, now: Micros) {
+        let Some(h) = self.sky.as_mut() else { return };
         let Ok(id) = h.mint.mint() else {
             eprintln!("worldd: the sky's timer ids are spent");
             return;
@@ -9765,7 +9844,6 @@ impl Clock {
             h.daylight.world,
             Name::new(sky::T_WEATHER).expect("a constant name"),
         );
-        let due = next.max(now);
         let mut recs = Vec::new();
         if let Some(old) = h.timers.insert(name.clone(), id) {
             let _ = h.due.clear(world, old);
@@ -10066,6 +10144,51 @@ impl Clock {
         self.write_own(vec![set], "the world's paces");
     }
 
+    /// Step 1 at a start's first tick, after the sky has caught up: the rule of its own the weather goes by from now on, on
+    /// the world's root ([`replica::addons::F_ADDONS`], #10895), when it is not the one the root names; the weather is
+    /// then asked again at once. A world never given a rule writes none.
+    fn put_addon(&mut self, now: Micros) {
+        let Some(next) = self.addon_next.take() else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let Some(world) = tree.node(tree.root()).map(|root| root.id()) else {
+            return;
+        };
+        let (named, rule) = next.unzip();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field: replica::addons::F_ADDONS,
+                to: replica::addons::value(named.as_ref(), now),
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        // The root is what holds: a rule it does not name does not run.
+        if let Err(r) = self.try_own(vec![set]) {
+            eprintln!("worldd: add-on: the world keeps the rule it had: {r}");
+            return;
+        }
+        let Some(h) = self.sky.as_mut() else { return };
+        h.daylight.set_rule(rule);
+        let cal = &h.daylight.cfg.cal;
+        self.addon = named.map(|named| crate::addons::On::new(named, now, Some(cal)));
+        self.weather_at(now, now);
+        self.fire_sky(now);
+    }
+
+    /// After the sky's timers: how the world's own rule did for the day it was last asked for, when that has changed.
+    fn tell_addon(&mut self) {
+        if let (Some(on), Some(h)) = (&mut self.addon, &self.sky)
+            && let Some((day, failed)) = h.daylight.ruled()
+        {
+            on.tell(Some(day), failed);
+        }
+    }
+
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
     /// ([`replica::bodies::F_DEFAULT_FAMILY`]): the kind and the family this start gives a joining Soul's body
     /// ([`Join`]), so a view reads which slot is which hand from the world. Written only when the root does not hold
@@ -10244,7 +10367,10 @@ impl Clock {
             match h.daylight.fire(&t.name, t.due, &announced) {
                 // One due between this tick and the next is written now, at this tick's time: what the tick writes after
                 // it is never earlier (#10251).
-                Ok(w) => self.put_sky(t.due.min(now), w),
+                Ok(w) => {
+                    self.put_sky(t.due.min(now), w);
+                    self.tell_addon();
+                }
                 Err(r) => eprintln!("worldd: the sky's {} did not fire: {r}", t.name.as_str()),
             }
         }
@@ -10481,7 +10607,7 @@ impl Clock {
         };
         self.follow_walks.ended(&ended);
         let orders = std::mem::take(&mut b.orders.log);
-        let wind = std::mem::take(&mut b.wind_log);
+        let mut wind = std::mem::take(&mut b.wind_log);
         let sit_waits = std::mem::take(&mut b.sit_waits);
         let mut deadlines = Vec::new();
         let mut made_way = Vec::new();
@@ -10517,6 +10643,7 @@ impl Clock {
             self.write_orders(orders, "standing orders");
         }
         if !wind.is_empty() {
+            skills::wind_down::say(&mut wind, self.replica.tree());
             self.write_own(wind, "the wind-down");
         }
         // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
@@ -10574,7 +10701,9 @@ impl Clock {
                 &b.town,
                 (now, self.tick_us),
                 &|thing| forms.coming(thing),
-                &|who| self.closed.tells_of(live, who, None),
+                (&|who| self.closed.tells_of(live, who, None), &|body| {
+                    self.away.is_gone(acts::soul_of(live, body), now)
+                }),
             );
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
@@ -10910,6 +11039,11 @@ impl Clock {
                 .slots
                 .free_unless(c, body, t, &|s| {
                     self.forms.seat_reserved(b, t, s, body, now)
+                })
+                // #10926: or the place the form names itself is free, one the world gives nobody unasked.
+                .or_else(|| {
+                    crate::edit_places::named_by(tree, &self.boot, t, form)
+                        .filter(|s| !self.forms.seat_reserved(b, t, *s, body, now))
                 })
                 .and_then(|s| b.slots.place_in(t, s))
                 .is_some_and(|p| p.floor == floor),
@@ -11907,6 +12041,26 @@ impl Clock {
         self.note_with(id, ACT_DEADLINE, None, Some(due), now);
     }
 
+    /// That nobody drives what `body` sits in, one that goes from stop to stop only while somebody does (#10926), in words
+    /// for the entry that ends the act that put it there: how the place it is driven from is taken, or who sits there and
+    /// is away.
+    fn nobody_drives(&self, body: Id) -> Option<String> {
+        let slots = &self.bodies.as_ref()?.slots;
+        let on = slots.held_by(body)?;
+        let place = self.engine.as_ref()?.alone(on)?;
+        let ask = match slots.holder_in(on, place) {
+            Some(away) => format!(
+                "{}, who sits where it is driven from, is away",
+                replica::world_model::show(away)
+            ),
+            None => crate::edit_places::asked_by(self.replica.tree(), &self.boot, on, place)?,
+        };
+        Some(format!(
+            "nobody drives {} now, and it stands at its stop until somebody does: {ask}",
+            replica::world_model::show(on)
+        ))
+    }
+
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
     /// answer, a receipt when `done`, else a refusal with `why` as its words (what blocked the walk; a move out of
     /// reach: how far and the reach, #5019 follow-up), which only a blocked walk's entry carries too.
@@ -11938,7 +12092,13 @@ impl Clock {
         self.words_next = why.clone().filter(|_| how == "done");
         if how == "done" && self.words_next.is_none() {
             // #9767: the seat it was given of several equally near, when the act's own thing was named.
-            self.words_next = self.chosen.remove(&id).or(given);
+            let given = self.chosen.remove(&id).or(given);
+            // #10926: and that nobody drives what it has got into, which stands until somebody does.
+            let alone = self.nobody_drives(body);
+            self.words_next = match (given, alone) {
+                (Some(given), Some(alone)) => Some(format!("{given}; {alone}")),
+                (given, alone) => given.or(alone),
+            };
         }
         self.act_next = told;
         self.note(id, FORM_ENDED, Some(&noted), now);
@@ -13559,6 +13719,8 @@ impl Clock {
         self.put_kinds(now);
         // 1. The world's own paces, on its root, when this start's differ (#8641).
         self.put_paces(now);
+        // 1. The world's own rule for its weather, on its root, when this start's differs (#10895).
+        self.put_addon(now);
         // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
         self.put_family(now);
         // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
@@ -14023,10 +14185,12 @@ impl Clock {
             && self.bodies.as_ref().is_none_or(|b| !b.slots.any_put_down())
             // #10182: nor while what goes from stop to stop could come to a body that stands on its way.
             && self.engine.as_ref().zip(self.bodies.as_ref()).is_none_or(|(e, b)| {
+                let live = self.replica.tree();
                 !e.lines_awake(
-                    self.replica.tree(),
-                    &b.runner.controller,
+                    live,
+                    (&b.runner.controller, &b.slots),
                     b.town.ground,
+                    &|body, now| self.away.is_gone(acts::soul_of(live, body), now),
                 )
             })
             // #7408: a landing judged off the clock is answered, and the load goes down, before the world sleeps.
@@ -15452,32 +15616,15 @@ pub fn start<S: Storage + 'static>(
             unborn: Vec::new(),
         }
     });
-    let birth_builds = cfg
-        .wear
-        .as_ref()
-        .map(|w| {
-            w.born
-                .iter()
-                .map(|(&soul, hash)| {
-                    w.catalogue
-                        .get(hash)
-                        .map(|p| (soul, p.build))
-                        .ok_or_else(|| Refusal {
-                            name: "body-unknown",
-                            detail: "unknown recorded birth body".into(),
-                        })
-                })
-                // A Soul born in a look on the default body is born at its look's height (#7427).
-                .chain(
-                    w.looks
-                        .iter()
-                        .filter(|(soul, _)| !w.born.contains_key(soul))
-                        .map(|(&soul, look)| Ok((soul, skills::wear::look_build(look)))),
-                )
-                .collect::<R<BTreeMap<_, _>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
+    // A birth in a body this world does not have is no birth: said at the start, not when its Soul comes.
+    if let Some(w) = &cfg.wear
+        && w.born.values().any(|hash| w.catalogue.get(hash).is_none())
+    {
+        return Err(Refusal {
+            name: "body-unknown",
+            detail: "unknown recorded birth body".into(),
+        });
+    }
     let engine_parts = cfg.engine.take();
     // The initial Town was cut from this same pure geometry projection. Resolve and validate its canonical
     // facts before starting the clock; it records them before admitting any restored body or first intent.
@@ -15615,6 +15762,7 @@ pub fn start<S: Storage + 'static>(
         Some(t) => t,
         None => Arc::new(crate::words::in_memory(cfg.lineage)?),
     };
+    let wardrobe = worn::Wardrobe::open(&text, cfg.lineage);
     let follow = cfg.follow.take().map(|f| f(log.durable_mark()));
     let durable = log.durable_mark();
     let world_durable = log.durable_mark();
@@ -15672,7 +15820,13 @@ pub fn start<S: Storage + 'static>(
             )
         })
         .map_err(io)?;
-    let sky = Heavens::of(&world, cfg.sky.take(), !cfg.sky_stand_in);
+    let mut sky = Heavens::of(&world, cfg.sky.take(), !cfg.sky_stand_in);
+    // The rule of its own its root names stands until this start's first tick, for the weather of the time in between.
+    let cal = sky.as_ref().map(|h| &h.daylight.cfg.cal);
+    let own = crate::addons::open(cfg.addons.take(), world.tree(), cal);
+    if let Some(h) = &mut sky {
+        h.daylight.set_rule(own.held);
+    }
     let define = Some((std::mem::take(&mut cfg.define), Minter::new(kinds_scope)));
     let served_activities = cfg.served_activities.take().map(served_writer);
     let clock_measures = measures.clone();
@@ -15856,13 +16010,15 @@ pub fn start<S: Storage + 'static>(
         turned: None,
         point_put: false,
         paces_asked: cfg.paces,
+        addon: own.on,
+        addon_next: own.next,
         tick_us,
         text,
         put_off: BTreeMap::new(),
         clock: publish,
         life,
         wear: cfg.wear.take(),
-        birth_builds,
+        wardrobe,
         worn: Vec::new(),
         directory: None,
         told: BTreeSet::new(),
@@ -15985,6 +16141,9 @@ pub fn start<S: Storage + 'static>(
                             wind_since,
                             &births,
                         );
+                        // #10989: written with the first tick's records.
+                        let missing = b.wind.missing(c.replica.tree(), at);
+                        b.wind_log.extend(missing);
                         if let Some(w) = &c.walkers {
                             w.offer_map(&b, c.replica.version(), 0);
                         }
@@ -16156,6 +16315,9 @@ pub fn start<S: Storage + 'static>(
                         c.told.extend(d.souls());
                         // #7561: the look a newly paired Soul's body is born wearing, when it is not born yet
                         c.paired_looks = d.looks.clone();
+                        // #11034: nothing is kept of one retired for good.
+                        let at = u64::try_from(self::now()).unwrap_or(0);
+                        c.wardrobe.forget(&c.text, &d.retired, at);
                         c.directory = Some((d, reply));
                     }
                     Event::States(r) => {
