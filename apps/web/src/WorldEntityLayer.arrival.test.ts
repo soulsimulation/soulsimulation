@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { registerHooks } from 'node:module';
 import { WorldModel, coreLibrary, applyBatch, type Entity } from '@souls/world-compiler';
 import { setHandStep } from './v2-engine/hand-step.ts';
+import { unseen } from './rendering/newly-come.ts';
 
 type Drawn = { inst?: string; shown?: boolean; removing?: boolean; t0: number; dur: number; obj: THREE.Object3D; from: { p: THREE.Vector3; s: number }; to: { p: THREE.Vector3; s: number } };
 type Inner = { model: WorldModel; drawn: Map<string, Drawn>; now: number; seq: number; signal: AbortSignal };
@@ -199,4 +200,11 @@ test('while somebody looks back, what is changed today waits, and is as it is to
   for (let i = 0; i < 2; i++) f.frame(); assert.equal(f.d(c.id), undefined, 'the hand has it');
   const next = { ...structuredClone(fresh), id: 'e_other2', name: 'next', p: [-8, 0, 8] } as Entity;
   f.change([next], { at: 2000 }); f.frame(); assert.ok(f.d(next.id)!.obj.position.y > 2, 'what is placed after that drops in again');
+});
+
+test('for the new look a thing set down from a hand is not new, nor is the pool it goes into; one that is placed is', async (t) => {
+  for (const handed of [false, true]) {
+    const f = await fixture(), pools = () => f.layer.instancer.group.children; t.after(() => f.layer.dispose()); const [e] = f.place(1, 'engine', 'core/chair@2', handed); f.frame(); const x = f.d(e.id)!;
+    assert.deepEqual(x.inst ? pools().map(unseen) : [unseen(x.obj)], (x.inst ? pools() : [0]).map(() => !handed)); assert.ok(!x.inst || pools().length);
+  }
 });
