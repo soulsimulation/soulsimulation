@@ -21,12 +21,12 @@ async function lake() {
   const e = w.get('boat')!, def = w.resolvedDef(e.def)!, obj = new THREE.Group(); obj.add(buildKit({ v: 2, ...(def.make as unknown as { args: object }).args }, { materials: new MaterialLib(), tint: (_k: string, f: string) => f, params: {} } as never) as THREE.Object3D);
   const layer = new WorldEntityLayer((p) => p); layer.active = true; const a = layer as any; a.thingsGroup.add(obj);
   a.model = { entities: new Map([[e.id, e]]), resolvedDef: () => def, ground: () => ({ extent: [0, 0, 0, 0] }) };
-  const at = new THREE.Vector3(10, LEVEL, 10); a.drawn.set(e.id, { obj, from: { p: at, s: 1 }, to: { p: at.clone(), s: 1 }, t0: 0, dur: 0.001, defHash: 'boat', world: true, settled: false, motion: { entity: e, def, yaw: 0, glowOnly: false } });
+  const at = new THREE.Vector3(10, LEVEL, 10); a.drawn.set(e.id, { obj, from: { p: at, s: 1 }, to: { p: at.clone(), s: 1 }, t0: 0, dur: 0.001, defHash: 'boat', world: true, settled: false, motion: { entity: e, def, yaw: 0.6, glowOnly: false } });
   let now = 1e6; const seat = new THREE.Vector3(10, LEVEL + 0.4, 10), dt = 1 / 60;
   /** One picture with the boat given at height `y`, tilted by `tilt`; → how far the hull's middle, its rim and a rider are from the picture before, over the way it was given. */
   let was: THREE.Vector3[] | null = null, wasX = 10;
-  const picture = (y: number, tilt = 0, x = 10) => {
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.6, tilt, 'YXZ')); layer.carrying(new Set([e.id])); layer.nativeTransportPoses({ [e.id]: { p: [x, y, 10], q: [q.w, q.x, q.y, q.z] } }); layer.update(dt, now += 1000 * dt); obj.updateMatrixWorld(true);
+  const picture = (y: number, tilt = 0, x = 10, given = true) => {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.6, tilt, 'YXZ')); layer.carrying(new Set([e.id])); layer.nativeTransportPoses(given ? { [e.id]: { p: [x, y, 10], q: [q.w, q.x, q.y, q.z] } } : {}); layer.update(dt, now += 1000 * dt); obj.updateMatrixWorld(true);
     const m = layer.drawnMoveOf(e.id), rider = seat.clone().setX(x).setY(y + 0.4), went = new THREE.Vector3(x - wasX, 0, 0); wasX = x; if (m) rider.applyMatrix4(m); const points = [new THREE.Vector3(), new THREE.Vector3(0.65, 0.5, 0)].map((p) => p.applyMatrix4(obj.matrixWorld)); points.push(rider);
     const step = was ? points.map((p, i) => p.clone().sub(went).distanceTo(was![i])) : [0, 0, 0]; was = points; return { step, y: obj.position.y, rider: rider.y };
   };
@@ -56,4 +56,10 @@ test('one that sets off, goes 15 m and stops keeps to its way on the water: noth
   const { layer, picture } = await lake(); let most = 0, rider = 0;
   for (let i = 0; i < 1500; i++) { const u = Math.max(0, Math.min(1, (i - 300) / 900)), { step } = picture(LEVEL, 0, 10 + 15 * u); most = Math.max(most, step[0], step[1]); rider = Math.max(rider, step[2]); }
   console.log('under way, the most from one picture to the next over its way, m:', most, rider); assert.ok(most < 0.01 && rider < 0.01, `${most} ${rider}`); layer.dispose();
+});
+
+test('nothing jumps when its place begins to be given, and when it is given no more', async () => {
+  const { layer, picture } = await lake(); let most = 0;
+  for (let i = 0; i < 1200; i++) { const { step } = picture(LEVEL, 0, 10, i % 300 >= 120); most = Math.max(most, ...step); }
+  console.log('its place given or not, the most from one picture to the next, m:', most); assert.ok(most < 0.01, `${most}`); layer.dispose();
 });
