@@ -265,22 +265,21 @@ async function crowd() {
       ws.onclose = () => { clearTimeout(timer); if (on) timer = setTimeout(begin, 1000 + Math.random() * 3000); }; };
     begin(); stops.push(() => { on = false; clearTimeout(timer); ws.close(); });
   }
-  // the Souls are seeded in a row, 2 m apart: everybody walks to the middle of it, and from thing to thing there
-  await viewer.until((v) => v.bodies().filter((b) => b.pos).length >= 0.95 * tokens.length, 90_000);
-  const all = viewer.bodies().filter((b) => b.pos), most = (list) => { const c = new Map(); for (const x of list) c.set(x, (c.get(x) ?? 0) + 1); return [...c].sort((x, y) => y[1] - x[1])[0]?.[0]; };
-  say('signed in', { ...count, bodies: all.length, parents: [...new Set(all.map((b) => String(b.parent)))].slice(0, 4), first: all.slice(0, 3).map((b) => b.pos), errors: viewer.errors.slice(0, 2) }); if (!all.length) throw new Error('no bodies');
-  const mid = (k) => all.map((b) => b.pos[k] / 1e6).sort((x, y) => x - y)[all.length >> 1], C = [mid(0), mid(1), mid(2)], far = (q) => Math.hypot(q[0] / 1e6 - C[0], q[2] / 1e6 - C[2]), ground = most(all.map((b) => String(b.parent)));
-  const things = [...viewer.nodes.values()].filter((n) => /^eden:/.test(n.kind) && n.pos && [String(n.parent), clientKey(n.parent)].includes(ground) && !/ground|path|hill|water|road/.test(n.kind)); let R = 9, list = [];
-  for (; R < 60; R += 2) { list = things.filter((n) => far(n.pos) < R); if (list.length >= 12) break; }
-  targets = list.map((n) => clientKey(n.id)); say('they gather', { C: C.map((x) => +x.toFixed(1)), within: R, things: things.length, targets: targets.length, kinds: [...new Set(list.map((n) => n.kind))].slice(0, 12) }); if (targets.length < 2) throw new Error('nothing to walk to');
-  const near = () => viewer.bodies().filter((b) => b.pos && far(b.pos) < R + 8).length; for (const t = Date.now(); near() < 0.85 * tokens.length && Date.now() - t < 300_000;) await sleep(3000);
-  await sleep(12_000); say('the crowd walks', { souls: tokens.length, ...count, near: near() });
+  // the Souls are seeded in a row along x round 0,0, 2 m apart: everybody walks to the things round it, and from one to the next (as tools/bench/capacity/page does)
+  const where = new Map(JSON.parse(readFileSync(join(W.dir, 'genesis.facts.json'), 'utf8')).things.filter((t) => t.parent === null).map((t) => [t.id, t.world]));
+  const things = [...viewer.nodes.values()].flatMap((n) => { const w = where.get(n.origin); return w ? [{ id: clientKey(n.id), kind: n.kind, x: w[0] / 1000, y: w[1] / 1000, z: w[2] / 1000 }] : []; }), C = [0, 0, 0]; let R = 9, list = [];
+  for (; R < 32; R += 2) { list = things.filter((t) => Math.hypot(t.x, t.z) < R); if (list.length >= 14) break; }
+  targets = list.map((t) => t.id); say('they gather', { nodes: viewer.nodes.size, placed: things.length, within: R, targets: targets.length, what: list.slice(0, 14).map((t) => [t.kind, +t.x.toFixed(1), +t.y.toFixed(1), +t.z.toFixed(1)]) }); if (targets.length < 2) throw new Error('nothing to walk to');
+  for (const t = Date.now(); count.ended < 0.95 * tokens.length && Date.now() - t < 300_000;) await sleep(2000);
+  const kinds = {}; for (const n of viewer.nodes.values()) if (n.soul || /^souls:|walker|body/.test(n.kind)) kinds[n.kind] = (kinds[n.kind] ?? 0) + 1;
+  await sleep(10_000); say('the crowd walks', { souls: tokens.length, ...count, kinds });
   // away from the crowd, round to it in half a second, along it, away and back again
   const at = (x, y, z) => [C[0] + x, C[1] + y, C[2] + z], P = (t, position, target) => ({ at: t, position: at(...position), target: at(...target), fov: 55 });
   const path = [P(0, [0, 3, 17], [0, 2, 60]), P(0.8, [0, 3, 17], [0, 2, 60]), P(1.3, [0, 3, 17], [0, 1, 0]), P(3, [-9, 2.6, 11], [2, 1, 0]), P(5, [-13, 2.4, 0], [0, 1, 0]), P(5.4, [-13, 2.4, 0], [-60, 2, 0]), P(6, [-13, 2.4, 0], [-60, 2, 0]), P(6.4, [-13, 2.4, 0], [0, 1, 0]), P(8.2, [-6, 2.4, -9], [3, 1, 2]), P(10, [4, 2.4, -10], [0, 1, 4])];
-  await place(); await start(); const v = { eye: at(0, 3, 17), at: at(0, 2, 60) }, a = await open(v), towards = { eye: at(0, 3, 17), at: at(0, 1, 0) };
+  await place(); await start(); const v = { eye: at(0, 3, 17), at: at(0, 2, 60) }, a = await open(v), towards = { eye: at(0, 3, 17), at: at(0, 1, 0) }; { const l = await people(a.p); say('on the page', { people: l.length, within15m: l.filter((x) => x.p && Math.hypot(x.p[0], x.p[2]) < 15).length, some: l.slice(0, 5) }); }
   for (let k = 0; k < 4; k++) { await go(a.p, v); await sleep(3500); await go(a.p, towards); await sleep(60); await still(a.p, `crowd-cut-${k}`); await sleep(1200); await still(a.p, `crowd-late-${k}`); }
   // every picture under the moving camera: how far each Soul in view is drawn (its hips) from where the page's own record has it then
+  try {
   const seen = await a.p.evaluate((path) => new Promise((done) => {
     const s = window.__soulsEntity, c = s.camera, rows = []; let root = s.layer.group, drew = s.renderer.info.render.frame, pic = 0; while (root.parent) root = root.parent; const t0 = performance.now(), lerp = (a, b, u) => a.map((x, i) => x + (b[i] - x) * u);
     const hips = new Map(), bone = (e) => { let b = hips.get(e); const o = root.getObjectByName(e); if (!o) return null; if (!b || !b.parent) { b = null; o.traverse((x) => { if (!b && x.isSkinnedMesh) b = x.skeleton.bones[0]; }); if (b) hips.set(e, b); } return b; };
@@ -297,6 +296,7 @@ async function crowd() {
   }), path);
   writeFileSync(join(OUT, 'crowd-rows.json'), JSON.stringify(seen)); const inV = seen.filter((r) => r[1]);
   say('under a moving camera', { pictures: seen.length, withPeople: inV.length, mostInView: Math.max(0, ...seen.map((r) => r[1])), notDrawn: Math.max(0, ...inV.map((r) => r[2])), farthestOff: Math.max(0, ...inV.map((r) => r[3])), over60cm: inV.filter((r) => r[3] > 0.6).length, errors: a.con.errors.slice(0, 3).map((x) => String(x).slice(0, 60)) });
+  } catch (e) { say('not measured', { why: String(e).slice(0, 300) }); }
   const to = Date.now() - 2000; await a.close(); await end(); stops.forEach((f) => f());
   await film('crowd-moving', to - 10_000, to, { path }, 60, '12:00');
 }
