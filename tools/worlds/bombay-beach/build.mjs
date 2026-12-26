@@ -120,9 +120,12 @@ const panorama = was('core/panorama@1'); panorama.params.water = { ...panorama.p
 // --- roads, rails, poles ------------------------------------------------------------------------------------------------
 /** Bare earth driven pale. */
 const DIRT = '#b8b0a6';
+/** Cars drive on it both ways: what is driven keeps to it and to its right side. On the paved roads only: on dirt nobody has to keep to
+ *  a side, and Camp Road, the straight way to the town, would keep every car off the highway. */
+const DRIVEN = { drive: 'both' };
 /** Old asphalt: grey, cracked and patched, its edge still clear, sand only over the edges. */
 const PAVED = { material: 'asphalt', color: '#6b7078', wear: 0.4, kerb: false, shoulder: 0, lines: false };
-const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
+const street = (name, line, title, aliases) => path('core/road@1', name, line, { width: L.WIDTH.street, ...PAVED, ...DRIVEN }, { title, what: 'A street of Bombay Beach.', aliases, kind: 'street', role: 'minor', salience: 1 });
 const [[west, north], [east, south]] = L.TOWN_BOX;
 /** The lanes are bare light sand, a little paler than the ground, worn into it: a way more than a road. */
 const SAND_WAY = { material: 'sand', color: '#b5aca2', wear: 0.5, shoulder: 0, maxGrade: 0 };
@@ -132,7 +135,7 @@ const lanes = T.LANES.flatMap(([[, z]], i) => L.AVENUES.slice(1).flatMap(([to], 
   from === 'd' ? { title: ['First Lane', 'Second Lane'][i], what: `The small sandy lane behind the lots, between ${['1st and 2nd', '2nd and 3rd'][i]} Street. It runs from Avenue A to the Aisle of Palms.`, aliases: [`lane ${i + 1}`, 'back lane'], kind: 'street', role: 'minor', salience: 1 } : undefined); }));
 const poles = T.POLES.flatMap(({ line, spacing }, i) => path('core/power-line@1', `town-poles-${i + 1}`, line, { spacing, height: 9, wires: 2 }));
 const roads = [
-  ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY },
+  ...path('core/street@1', 'highway-111', L.dense(L.HIGHWAY, 40), { width: L.WIDTH.highway, material: 'asphalt', kerb: false, shoulder: 0, lines: true, ...HIGHWAY, ...DRIVEN },
     { title: 'Highway 111', what: 'The two-lane highway north of the town and the camp, from the south-west to the north-east.', aliases: ['the highway', '111', 'main road'], kind: 'road', role: 'landmark', salience: 2 }, TILES),
   ...path('core/road@1', 'camp-road', L.CAMP_ROAD, { width: 9, material: 'gravel', color: DIRT, kerb: false, shoulder: 0, lines: false },
     { title: 'Camp Road', what: 'The dirt road from the camp, past the tyre ring, to 1st Street in Bombay Beach.', aliases: ['road to town', 'road to camp', 'dirt road'], kind: 'road', role: 'landmark', salience: 2 }),
