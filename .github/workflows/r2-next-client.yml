@@ -4,7 +4,7 @@ name: r2-pin-ahead-2
 on: { push: { branches: ['trial/r2-pin-ahead-2'] } }
 permissions: { contents: read, actions: read }
 concurrency: { group: 'trial/r2-pin-ahead-2', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 82f27e990a6c98548a679c8b40f011fb59f5e014, ENGINE: ffc2a6d08baa5c154faf95c932ffd3aaf2b6afe7, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.39, KIT: '2.50' }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 82f27e990a6c98548a679c8b40f011fb59f5e014, ENGINE: e07c2fdaa8eb93e0d4ba0549b2c154e2269df4d2, V197: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a, NEXT: 0.6.39, KIT: '2.50' }
 jobs:
   client:
     name: the client, built from soul with its own published kit

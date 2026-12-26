@@ -281,6 +281,7 @@ for (const r of [pin, ...pin.supported].filter((_, i) => i % parts === part)) {
     const item = await waitFor("the kept word in Alder's pending", () => given(A, words));
     if (item.heard) {
       assert.equal(item.heard.whisper, true, JSON.stringify(item));
+      assert.ok(item.heard.from && Number.isFinite(item.heard.at), `by whom and when: ${JSON.stringify(item)}`);
       assert.ok(item.note, `the answer says that others' words are quoted: ${JSON.stringify(item)}`);
     } else {
       assert.equal(item.kind, 'whisper', JSON.stringify(item));
