@@ -112,8 +112,17 @@ free_port() {
   ! grep -lE -- "--listen [^ ]*:$PORT( |$)" "$E"/gateway-*.env 2> /dev/null | grep -q . || no "a gateway's settings name port $PORT"
 }
 
+# The most the world's unit ever held, from the kernel (systemctl's MemoryPeak is missing on older ones); 0 = not known.
+peak() { local g; g=/sys/fs/cgroup$(systemctl show "worldd@$W" -p ControlGroup --value)/memory.peak; echo $(($(cat "$g" 2> /dev/null || echo 0) / 1048576)); }
 check() {
   local rel n a max LIMIT=${MEMORY:-2G}
+  # everything the later steps call, before the first of them
+  for a in node curl flock ss runuser systemd-run sha256sum; do command -v "$a" > /dev/null || no "no program $a"; done
+  for a in "$L/worldd" "$L/supervisor" "$L/deploy" "$L/register-world"; do [ -x "$a" ] || no "no $a"; done
+  for a in place-world.sh place-created-world.mjs archive-world.mjs proxy/route-config.mjs; do [ -f "$OPS/$a" ] || no "no $OPS/$a"; done
+  [ "$(systemctl show souls-routes.service -p LoadState --value)" = loaded ] || no "no souls-routes.service"
+  id souls > /dev/null 2>&1 || no "no account souls"
+  node --input-type=module -e 'const [,,a,b]=process.argv,x=await import(a),y=await import(b);process.exit([x.ready,x.atomic,y.updateWorldRoute].every((f)=>typeof f==="function")?0:1)' _ "$OPS/place-created-world.mjs" "$OPS/proxy/route-config.mjs" || no "the installed programs lack a function a later step calls"
   say "owner: $OWNER_OF and $SAME_AS have the same one"
   [ "1220$(sha256sum "$L/worldd" | cut -c1-64)" = "$BUILD" ] || no "the installed worldd is not the build new worlds get"
   [ -x "$D/worlds/builds/$BUILD/worldd" ] || no "no builds/${BUILD:0:12}…/worldd"
@@ -187,7 +196,7 @@ step() {
         await ready(c,world,Number(port)); console.log(`bring-in: it serves (${((Date.now()-t)/1000).toFixed(1)} s waited)`);' _ "$OPS/place-created-world.mjs" "$E/placement.json" "$D/worlds/worlds/$W" "$PORT" || no "it does not serve within 60 s"
       [ -z "$MEMORY" ] || [ "$(systemctl show "worldd@$W" -p MemoryMax --value)" = $((${MEMORY%G} * 1073741824)) ] || no "its limit is not $MEMORY: $(limit)"
       say "its limit: $(limit)"
-      say "its first start took $((($(systemctl show "worldd@$W" -p ActiveEnterTimestampMonotonic --value) - $(systemctl show "worldd@$W" -p ExecMainStartTimestampMonotonic --value)) / 1000000)) s (its unit allows $(systemctl show "worldd@$W" -p TimeoutStartUSec --value)), starts again $(systemctl show "worldd@$W" -p NRestarts --value), memory at most $(($(systemctl show "worldd@$W" -p MemoryPeak --value) / 1048576)) MB"
+      say "its first start took $((($(systemctl show "worldd@$W" -p ActiveEnterTimestampMonotonic --value) - $(systemctl show "worldd@$W" -p ExecMainStartTimestampMonotonic --value)) / 1000000)) s (its unit allows $(systemctl show "worldd@$W" -p TimeoutStartUSec --value)), starts again $(systemctl show "worldd@$W" -p NRestarts --value), memory at most $(peak) MB"
       # Its units' settings beside those of the owner's other world: the same option names, or it says which differ.
       o=$(instance_of "$OWNER_OF"); opts() { { grep -oE -- '--[a-z-]+' "$E/gateway-$1.env"; ls "/etc/systemd/system/worldd@$1.service.d" 2> /dev/null; } | sort -u; }
       if k=$(diff <(opts "$o") <(opts "$W")); then say "its settings have the same options as $OWNER_OF's"; else say "options that differ from $OWNER_OF's (< only there, > only here): $(echo "$k" | grep '^[<>]' | tr '\n' ' ')"; fi
