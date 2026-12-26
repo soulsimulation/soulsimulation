@@ -36,6 +36,7 @@ import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/
 import { boardOf, boardWords } from './board-words.ts';
 import { nameOf } from './doing.ts';
 import { isLaid, planksOf } from './laid-planks.ts';
+import { borderOf, borderParams, type Border } from './laid-borders.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
 const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
@@ -217,7 +218,7 @@ export function kindDef(full: string, bytes: Uint8Array, ours = false): KindDef 
   try { return readKind(full, bytes, ours); }
   catch (e) { tellBox(full, e); try { return readKind(full, boxOnly(bytes)); } catch { return null; } }
 }
-type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact };
+type KindDef = { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; border?: Border; points?: Record<string, { role: string; at: [number, number, number] }> ; cover?: CoverFact };
 function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
@@ -251,9 +252,9 @@ function readKind(full: string, bytes: Uint8Array, ours = false): KindDef | null
   const followed = followKind(entry), following = new Set((followed.follows ?? []).map((f) => f.key));
   const texts = own ? Object.fromEntries(textFaces(entry).filter((f) => !following.has(f.shows) && f.shows !== 'board').map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
-  const cover = coverFact(entry.ground);
+  const cover = coverFact(entry.ground), border = borderOf(g); // #11141: how a thing of it stands along its line
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
-    ...(cover ? { cover } : {}),
+    ...(cover ? { cover } : {}), ...(border ? { border } : {}),
     ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board || followed.laid ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
@@ -775,10 +776,11 @@ export class CreatorKinds {
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
       // imported one is (stream-scene.ts), with no pose of its own; by the world's own roads' def, else the library's
       // #11070: one that is walked along its line is drawn as the planks the world laid; a creator's own kind by the library's bridge
-      const planks = isBody(n) ? undefined : this.planksOf(id), bare = isBody(n) || (own && !planks), way = own || bare ? n : wayOver(n);
-      const shaped = bare ? undefined : placedDef(own ? 'way:bridge' : n.kind, way), shape = shaped ? shapeOf(shaped, way) : null;
+      // #11141: and an own kind that stands in the way along its line by the library's wall; each with its openings
+      const planks = isBody(n) ? undefined : this.planksOf(id), bare = isBody(n) || (own && !planks && !own.border), way = own || bare ? n : wayOver(n);
+      const shaped = bare ? undefined : placedDef(!own ? n.kind : planks ? 'way:bridge' : 'way:garden_wall', way), shape = shaped ? shapeOf(shaped, way) : null;
       if (shaped && shape) {
-        const ref = old ?? shaped.ref, params = planks ? { planks } : way === n ? undefined : wayWidth(shaped, way.lineWidth), key = JSON.stringify([ref, shape, tint ?? null, params ?? null]), send = !old && need(shaped);
+        const ref = old ?? shaped.ref, params = planks ? { planks } : way === n ? borderParams(n, own?.border) : wayWidth(shaped, way.lineWidth), key = JSON.stringify([ref, shape, tint ?? null, params ?? null]), send = !old && need(shaped);
         live.add(eid);
         const e = m.entities.get(eid);
         if (this.sent.get(eid) === key && e?.def === ref && holds((e as Json).shape, shape) && holds((e as Json).params, params) && holds(e.state?.tint, tint) && !send) return;
