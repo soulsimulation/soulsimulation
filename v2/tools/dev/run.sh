@@ -8,11 +8,13 @@
 #   v2/tools/dev/run.sh --copy <template or export file> [--page] [--at <x,z>] [--port <n>] [--client <folder>]
 #   v2/tools/dev/run.sh --copy <template or export file> --dir <folder> [...]   a copy that stays; from then on:
 #   v2/tools/dev/run.sh --dir <folder> [--page]
+#   v2/tools/dev/run.sh --dir <folder> --back [<number>]   the world as it was before another engine ran it
 #   each with --plan: says what it would download and build, with sizes, and does nothing
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
-# survey's page stays open): it prints `restarted worldd`, or `restart-failed <why>` and ends as a program that ends.
+# survey's page stays open): it prints `restarted worldd`, or `restart-failed <why>` and ends as a program that ends. A copy
+# whose programs were replaced while it runs is left running as it is: `restart-refused <why>`.
 #
 #   --port  the page's port (default 7400); the directory, the gateway and the origin take the next three.
 #   --dir   everything the run writes (default <repo>/.local/v2-dev): the world's folder, the accounts, the logs
@@ -43,6 +45,12 @@
 #           2 GB unless WORLDD_HISTORY_MOST_BYTES says another number: over it the oldest hours keep their first minute.
 #           The folder grows all the same; the way out is to delete `<folder>/store` and `<folder>/world/history` while
 #           the world is stopped: the past is gone then, for good, and the world goes on (stays.mjs).
+#           World time never stops: what the world was stopped for, or the computer slept, it goes through afterwards, and
+#           says so (slept.mjs).
+#   --back  with --dir <folder>: before another engine than the last runs a copy that stays, a copy of its folder is set
+#           aside in `<folder>.before/`. An engine that cannot open the world leaves the folder as it was; one that opened
+#           it and is no good is left behind with --back <number>, which puts the world from before in its place, says how to
+#           go on with the engine it had, and starts nothing. Without a number it says which there are (before.mjs, #10888).
 #           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
 #           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
 #           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. What a public
@@ -80,7 +88,7 @@
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
 PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= PAGE= PLAN= EXPORT= AT= GIVEN= WORLD=dev
-FOLDER= PORTED= STAYS= BORN=   # --dir as given, --port as given; whether the copy stays, and since when its world is there
+FOLDER= PORTED= STAYS= BORN= BACK= NTH=   # --dir as given, --port as given; whether the copy stays, and since when its world is there
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -90,21 +98,30 @@ while [ $# -gt 0 ]; do
     --plan) PLAN=1; shift ;;
     --at) [[ "${2:-}" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "run.sh: --at needs <x>,<z> in metres" >&2; exit 2; }; AT=$2; shift 2 ;;
     --dir) DIR=$2 FOLDER=$2; shift 2 ;;
+    --back) BACK=1; shift; if [[ "${1:-}" =~ ^[0-9]+$ ]]; then NTH=$1; shift; fi ;;
     --host) GIVEN+=" $1" HOST=$2; shift 2 ;;
     --client) [ "$#" -gt 1 ] && [ -d "$2" ] || { echo "run.sh: --client needs a built client folder" >&2; exit 2; }; CLIENT=$(cd "$2" && pwd); shift 2 ;;
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,58p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,66p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65532 ] || die "--port is a number from 1024 to 65532"
+command -v node > /dev/null || die "node is not on PATH: 22.18 or newer is needed (https://nodejs.org)"
+node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' || die "node $(node --version) is too old: 22.18 or newer is needed"
+# A folder whose last start was broken off while another engine was let at it is put right before anything else is asked
+# of it: there may be no folder at this moment, only what it is made of beside it (before.mjs).
+if [ -n "$FOLDER" ] && [ -z "$PLAN" ]; then node "$V2/tools/dev/before.mjs" settle "$DIR" || exit 1; fi
+[ -z "$PLAN" ] || [ ! -e "${DIR%/}.before/note" ] || { echo "run.sh: the last start of $DIR was broken off; the next one puts that right first"; exit; }
+if [ -n "$BACK" ]; then
+  [ -n "$FOLDER" ] && [ -z "$COPY$PAGE$PLAN$AT$GIVEN$PORTED" ] || die "--back goes with --dir <folder>, and with nothing else"
+  exec node "$V2/tools/dev/before.mjs" back "$DIR" $NTH
+fi
 [ -z "$FOLDER" ] || { [ -z "$COPY" ] && [ ! -e "$DIR/stays" ]; } || STAYS=1
 [ -z "$PAGE" ] || [ -n "$COPY$STAYS" ] || die "--page goes with --copy, or with the --dir of a copy that stays"
 [ -z "$PAGE" ] || [ "$PORT" -le 65500 ] || die "--port is at most 65500 with --page"
-command -v node > /dev/null || die "node is not on PATH: 22.18 or newer is needed (https://nodejs.org)"
-node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 18) ? 0 : 1)' || die "node $(node --version) is too old: 22.18 or newer is needed"
 # What this run lacks, said and then fetched (ready.mjs). An outside front door serves a client of its own.
 ready() {
   [ -z "$PAGE" ] || set -- "$@" --page
@@ -145,8 +162,13 @@ if [ -n "$COPY$STAYS" ]; then
   [ -z "$PLAN" ] || { ready --plan; exit; }
   MOST=${WORLDD_HISTORY_MOST_BYTES:-2000000000}
   [[ "$MOST" =~ ^[1-9][0-9]*$ ]] || die "WORLDD_HISTORY_MOST_BYTES is a number of bytes above 0"
-  # What ends the copy, however this command ends: its programs, and the folder too unless it stays.
-  over() { if [ -n "$STAYS" ]; then node "$V2/tools/dev/copy.mjs" end "$DIR" $$; else node "$V2/tools/dev/copy.mjs" clean "$DIR"; fi; }
+  # What ends the copy, however this command ends: its programs, and the folder too unless it stays. One that another
+  # engine was let at and did not open is put back as it was; REFUSED is what that engine said (before.mjs).
+  over() {
+    [ -n "$STAYS" ] || { node "$V2/tools/dev/copy.mjs" clean "$DIR"; return; }
+    node "$V2/tools/dev/copy.mjs" end "$DIR" $$
+    [ ! -e "$DIR.before/note" ] || node "$V2/tools/dev/before.mjs" settle "$DIR" "${REFUSED:-}"
+  }
   if [ -n "$STAYS" ]; then
     node "$V2/tools/dev/stays.mjs" hold "$DIR" $$ "$COPY" "$PORT" $((PAGE ? 7 : 4)) || exit 1
     trap over EXIT
@@ -249,12 +271,47 @@ stop() {
 }
 trap stop EXIT
 trap 'exit 0' INT TERM
+# What a copy does with the time its computer slept or it was stopped (slept.mjs, #10888): said, and after a sleep made
+# good by a restart of the world alone.
+CLOCK= BEHIND=   # BEHIND: it stands behind for as long as it runs, and that is said once
+clock() {
+  local line say= again=
+  while IFS= read -r line; do
+    case $line in SAY=*) say=${line#SAY=} ;; RESTART=1) again=1 ;; STATE=*) CLOCK=${line#STATE=} ;; esac
+  done < <(node "$V2/tools/dev/slept.mjs" "$1" "$DIR" "$CLOCK")
+  if [ -n "$again" ] && others; then
+    BEHIND=1
+    echo "time  The computer slept, and this world stands behind since${STAYS:+. It goes through that time at its next start}"
+    restart_world
+    return 0
+  fi
+  [ -z "$say" ] || echo "time  $say"
+  [ -n "$again" ] || return 0
+  restart_world
+  CLOCK="$(date +%s)000 ${CLOCK#* }"   # from here on only what the new program writes counts
+}
+slept() {
+  local health=
+  read -r -d '' health 2> /dev/null < world/health.json || true
+  [ -z "$BEHIND" ] || return 0
+  [ -n "$CLOCK" ] || [[ $health =~ \"ahead_ms\":-[0-9]{5} ]] || return 0
+  clock look
+}
 # start <name> <command...>: in the background, its output in logs/<name>.log.
 start() {
   local name=$1
   shift
   "${RUN[@]}" "$@" > "logs/$name.log" 2>&1 &
   PIDS+=($!) NAMES+=("$name")
+}
+# An engine's program that ended by itself before the world had opened has refused it, unless the machine was at fault.
+REFUSED=
+refused() {
+  local code=0
+  wait "$2" 2> /dev/null || code=$?
+  [ "$code" -le 128 ] || return 0   # something ended it
+  case $1 in directoryd | worldd | gatewayd) REFUSED=$(tail -n 1 "logs/$1.log") ;; esac
+  ! grep -qiE 'no space left|disk\.full|address (already )?in use|cannot allocate' <<< "$REFUSED" || REFUSED=
 }
 # until_up <name> <test command...>: waits for a program's own ready signal for as long as it runs (#8388: a world
 # still loading on a busy machine is not a failed one); one that ended is reported with its last lines, and every
@@ -263,7 +320,7 @@ until_up() {
   local name=$1 pid=${PIDS[${#PIDS[@]} - 1]} t0=$SECONDS next=30
   shift
   until "$@" > /dev/null 2>&1; do
-    kill -0 "$pid" 2> /dev/null || die "$name ended before it was ready: $(tail -n 3 "logs/$name.log")"
+    kill -0 "$pid" 2> /dev/null || { refused "$name" "$pid"; die "$name ended before it was ready: $(tail -n 3 "logs/$name.log")"; }
     # by the clock (SECONDS), not by turns of this loop: on a busy machine a turn takes far longer than its sleep
     if [ $((SECONDS - t0)) -ge "$next" ]; then
       echo "run.sh: still waiting for $name ($((SECONDS - t0)) s): $(tail -n 1 "logs/$name.log")" >&2
@@ -286,7 +343,7 @@ until_ready() {
   shift
   for _ in $(seq 600); do
     "$@" > /dev/null 2>&1 && return 0
-    kill -0 "$pid" 2> /dev/null || die "$name did not start: $(tail -n 3 "logs/$name.log")"
+    kill -0 "$pid" 2> /dev/null || { refused "$name" "$pid"; die "$name did not start: $(tail -n 3 "logs/$name.log")"; }
     sleep 0.1
   done
   die "$name was not ready in 60 s: $(tail -n 3 "logs/$name.log")"
@@ -295,8 +352,11 @@ until_ready() {
 # The build the gateway names: none for a plain run; for a copy the hash of its worldd, as a hosted world's is. A
 # throwaway copy has it in its name too; one that stays is on another build some day, and its Soul knows it by its name.
 BUILD=1220$(printf '%064d' 0)
+build_of() { echo "1220$( (command -v sha256sum > /dev/null && sha256sum "$1" || shasum -a 256 "$1") | cut -c1-64)"; }
 if [ -n "$COPY" ]; then
-  BUILD=1220$( (command -v sha256sum > /dev/null && sha256sum "$BIN/worldd" || shasum -a 256 "$BIN/worldd") | cut -c1-64)
+  KEPT=$(node "$V2/tools/dev/before.mjs" kept "$BIN" "$PKG")
+  BIN=$(sed -n 's/^V2_BIN=//p' <<< "$KEPT") PKG=$(sed -n 's/^V2_REPLICA_PKG=//p' <<< "$KEPT")
+  BUILD=$(build_of "$BIN/worldd")
   [ -n "$STAYS" ] && WORLD=$COPY || WORLD=$COPY-copy-${BUILD:4:8}
 fi
 
@@ -353,6 +413,8 @@ fi
 # The owner's messages (R13): the directory keeps them, the gateway gives them to the Souls' sockets, sharing a key.
 [ -f mailbox.key ] || od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > mailbox.key
 
+# Another engine than the last: a copy of the world is set aside before any of its programs is let at the folder.
+[ -z "$BORN" ] || node "$V2/tools/dev/before.mjs" aside "$DIR" "$BIN" "$PKG" || exit 1
 # The directory first: with the dev sign-in it refuses a page address that is not loopback, and nothing else starts.
 start directoryd "$BIN/directoryd" --listen "$DIRECTORY" --public-url "$PUBLIC" --store "$DIR/accounts.sqlite" \
   --pairing "$DIR/pairing.sqlite" --gateway-tokens "$DIR/world/tokens" --view-key "$DIR/view.key" \
@@ -362,6 +424,7 @@ until_ready directoryd said logs/directoryd.log "listening on $DIRECTORY"
 # The world's folder and socket by their full paths: a `pkill -f` aimed at another run's world then cannot match this
 # one (the same relative words in every run's command line let one run's cleanup stop every local world).
 rm -f w.sock
+[ -z "$BORN" ] || clock since   # how long it was stopped: read before the world writes again
 start worldd "${SERVE[@]}"
 WORLDD=$((${#PIDS[@]} - 1))
 # its ready signal: the "listening <socket>" line it prints once it serves (views/world.json can come after it, below)
@@ -415,6 +478,9 @@ fi
 # A copy says so in every answer: one header more in the front door's site block.
 SAYS=
 [ -z "$COPY" ] || SAYS="s|^	header {\$|	header X-Souls-Copy \"$COPY; build=$BUILD\"\\"$'\n'"&|"
+# What a stream has at an address never changes, unless a world from before is put back: then the same address has other
+# bytes. So a browser keeps nothing of the stream of a copy that stays without asking again.
+[ -z "$STAYS" ] || SAYS="s|^	header {\$|	header X-Souls-Copy \"$COPY; build=$BUILD\"\\"$'\n'"	header /s/* >Cache-Control \"max-age=[0-9]+(, immutable)?\" \"no-cache\"\\"$'\n'"&|"
 # The page: the front door's own routes, with this run's addresses and folders in place of the install's.
 {
   printf '{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n\tdefault_bind 127.0.0.1\n\tstorage file_system "%s"\n}\n' "$DIR/caddy"
@@ -426,9 +492,20 @@ SAYS=
 start caddy env XDG_CONFIG_HOME="$DIR/caddy" XDG_DATA_HOME="$DIR/caddy" "$CADDY" run --adapter caddyfile --config "$DIR/Caddyfile"
 until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit(r.ok && (await r.json()).world === process.argv[2] ? 0 : 1), () => process.exit(1))' \
   "$BASE/w/$WORLD/v1/bootstrap" "$WORLD"
+# It has opened, and nobody has been in it yet: from here on the folder is this engine's.
+[ -z "$STAYS" ] || node "$V2/tools/dev/before.mjs" well "$DIR" "$BIN" "$PKG" || die "the folder could not note which engine runs it"
 
+# Whether other programs lie now where a copy's were started from: another engine, which gets at a folder that stays only
+# at a start, after a copy of it is set aside (before.mjs). Stopping a throwaway copy deletes it, so nobody is told to.
+others() { [ -n "$COPY" ] && [ "$(build_of "$BIN/worldd" 2> /dev/null)" != "$BUILD" ]; }
 # SIGUSR1: worldd stopped, then started again on its folder and socket, its log kept (the header's restart).
 restart_world() {
+  if others; then
+    local then="Stop it and start it to run it with these"
+    [ -n "$STAYS" ] || then="Its end deletes it; $DIR/god export <full path of a file> keeps what is built in it"
+    echo "restart-refused worldd: the programs in $BIN are not those this world was started with. It runs on as it is. $then"
+    return 0
+  fi
   kill "${PIDS[$WORLDD]}" 2> /dev/null || true
   wait "${PIDS[$WORLDD]}" 2> /dev/null || true
   echo "run.sh: worldd stopped for a restart at $(date -u +%FT%TZ)" >> logs/worldd.log
@@ -462,6 +539,7 @@ if [ -n "$COPY" ]; then
   [ -z "$EXPORT" ] || echo "from  your file, its kinds as this checkout has them: $(cat left)"
   if [ -n "$STAYS" ]; then
     echo "folder  $DIR: $(node "$V2/tools/dev/stays.mjs" weighs "$DIR")"
+    [ -z "$BORN" ] || node "$V2/tools/dev/stays.mjs" kinds "$DIR" "$BIN/worldd" "$(cd "$V2/../content/kinds" && pwd)"
     echo "end   Ctrl-C stops it: its programs and its Soul end, the folder stays. To go on: v2/tools/dev/run.sh --dir $DIR${PAGE:+ --page}"
   else
     echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
@@ -469,7 +547,10 @@ if [ -n "$COPY" ]; then
 fi
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a
 # SIGTERM from outside this run, which a world server answers with no line of its own).
+SECOND=0
 while sleep 1; do
+  SECOND=$((SECOND + 1))
+  [ -z "$COPY" ] || [ $((SECOND % 10)) != 0 ] || slept
   for k in "${!PIDS[@]}"; do
     kill -0 "${PIDS[$k]}" 2> /dev/null && continue
     status=0
