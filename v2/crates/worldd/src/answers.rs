@@ -16504,7 +16504,8 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
         let Some(replica::encode::Value::Bytes(b)) = fields.get(&defined::ENTRY) else {
             continue;
         };
-        if !defined::is_definition(kind.as_str()) {
+        // One defined by its pin alone has no record: its rules are the release's (#11113).
+        if !defined::is_definition(kind.as_str()) || b.is_empty() {
             continue;
         }
         let no = |detail: String| Refused {
