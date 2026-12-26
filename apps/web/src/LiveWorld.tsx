@@ -141,6 +141,7 @@ import {drawnSolidProbe} from './camera/place-probe.ts';
 import {kindEntry} from './v2-engine/kind-entries.ts';
 import {placedOf} from './v2-engine/world-state.ts';
 import {entityId} from './v2-engine/entity-id.ts';
+import { freeLens } from './camera/free-lens.ts';
 import { composeVisibleViewport, viewportNote, visibleViewport, type ViewportInsets } from './WorldViewport.ts';
 import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, type LabelBox, type LabelOffset } from './WorldLabels.ts';
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
@@ -658,6 +659,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let followTick:number|null=null,followEpoch:string|null=null;
     let previousCameraMode: WorldCameraMode = 'broadcast';
     let logicalFov = 45;
+    const ownLens = freeLens();
     let expansion:ReturnType<typeof createWorldEdenExpansion>|null=null,expansionFailed=false,expansionWantedNow:boolean|null=null;
     /** #7034: the old town being built a part per task; the frame after it is whole adopts it where the one-task build did. */
     type ExpansionBuild={cancelled:boolean;made:ReturnType<typeof createWorldEdenExpansion>|null};let expansionBuild:ExpansionBuild|null=null;
@@ -1397,6 +1399,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       cameraLog?.begin();
       if(controls.enabled)controls.update();
       rts.afterControls();  // B2: the head offset over the pivot (controls.update aims at the pivot)
+      if(!shotNamed&&!shotTrack)logicalFov=ownLens(logicalFov,context.current.cameraMode,real,rts.inHand,!!reducedMotionQuery?.matches);  // #11104: your camera goes back from Broadcast's lens to the page's own, not under a hand that drags or zooms; before Follow frames its first picture
       let newFollowed=false;
       if(newFollowOwns&&newFollow&&soulId){const id=s.conn.replica.souls.get(soulId)?.entityId??'';newFollow.planner.viewer={at:tick*dt,own:(mineStandIn??context.current.mySoulIds??[]).includes(soulId)};/* #5837: how it opens */newFollowed=newFollow.frame({id,entities:at.entities,chunks,tick,dt,step:Math.min(.5,real),camera,target:controls.target,fov:logicalFov,aspect:camera.aspect,box:{width:host.clientWidth,height:host.clientHeight,insets:entityLayer.active?context.current.viewportInsets:undefined},roots:visualObstructionRoots(),past:!!past.current});
         if(newFollowed){renderer.domElement.dataset.cameraShot='follow:'+id;const p=newFollow.pose;if(p)cameraLog?.mark({shot:p.shot,reason:p.reason,high:p.high,cut:p.cut,past:!!past.current});}}
