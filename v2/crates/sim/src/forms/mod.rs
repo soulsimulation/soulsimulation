@@ -127,6 +127,7 @@ use replica::encode::{Name, Value};
 use replica::host::{F_SHORT, Progress, Skill};
 use replica::ids::{Id, Minter};
 use replica::intents::{NextStep, Said};
+use replica::kinds::own_moves;
 use replica::moves::Move;
 use replica::pose::Vec3;
 use replica::time::Micros;
@@ -137,7 +138,7 @@ use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
 use crate::controller::{Controller, Driver, Part};
 use crate::host::{Emit, Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
-use crate::moves::{Fired, Instance, Moves, Reach};
+use crate::moves::{Fired, Instance, Moves, Reach, named};
 use crate::slots::{PlaceAt, Request, Slots, hands};
 use crate::timers::{DueList, Timer};
 
@@ -2412,6 +2413,7 @@ impl Forms {
         if let Some(theirs) = anothers(w.tree, &effects, (node, body), &[], noted.leave) {
             return Err(self.theirs(w, body, theirs));
         }
+        let limits = for_own_moves(w, &steps, limits);
         self.open(
             w, body, node, intent, steps, effects, None, limits, now, None, noted,
         )
@@ -2470,6 +2472,7 @@ impl Forms {
             .filter(|d| *d < stages.list.len())
             .unwrap_or(0);
         let steps = stages.list[done].steps.clone();
+        let limits = for_own_moves(w, stages.list.iter().flat_map(|s| &s.steps), limits);
         let long = Long {
             stages,
             at: done,
@@ -2640,7 +2643,7 @@ impl Forms {
                         on: None,
                         ..
                     },
-                ] => w.library.iter().find(|m| m.name == *mv).is_some_and(|m| {
+                ] => named(w.library, w.tree, mv).is_some_and(|m| {
                     w.reach
                         .distance(body, &m.effector, None, node, p)
                         .is_some_and(|d| d > m.reach)
@@ -2710,7 +2713,7 @@ impl Forms {
                 on: None,
                 ..
             }) = steps.get(k + 1)
-            && let Some(m) = w.library.iter().find(|m| m.name == *mv)
+            && let Some(m) = named(w.library, w.tree, mv)
             && w.reach
                 .distance(body, &m.effector, None, node, p)
                 .is_some_and(|d| d <= m.reach)
@@ -4799,10 +4802,10 @@ impl Forms {
                 }
             }
             Next::Move { name: mv, node, at } => {
-                let Some(found) = w.library.iter().find(|m| m.name == mv) else {
+                let Some(found) = named(w.library, w.tree, &mv) else {
                     return self.wake(w, run, Woke::Moved(name("move-unknown")), now);
                 };
-                let mut found = found.clone();
+                let mut found = found.into_owned();
                 if let Some(at) = at {
                     found.contact = at;
                 }
@@ -4862,7 +4865,9 @@ impl Forms {
                 // #10386: it is made with the hand that holds what the form needs, not the first that is free: the run's
                 // own thing when the body holds it, else the thing the move is at, else the thing an argument of its
                 // form names (a sink's `wash`), else a thing of a kind it needs.
-                let holding = w.controller.claims(body).and_then(|b| {
+                // #10933: a movement of a creator's kind that does not say it uses what is held is made with an empty hand.
+                let bare = hands::needs_empty(&found);
+                let holding = w.controller.claims(body).filter(|_| !bare).and_then(|b| {
                     let all = hands::hands(b.family());
                     let holder = |t: Id| {
                         all.iter()
@@ -4897,7 +4902,7 @@ impl Forms {
                             })
                         };
                         let at = w.reach.aimed(body, &found.contact).unwrap_or(node);
-                        if fr.noted.uses_held || in_hand(node) || in_hand(at) {
+                        if !bare && (fr.noted.uses_held || in_hand(node) || in_hand(at)) {
                             Vec::new()
                         } else {
                             hands::free_hands(w.tree, &self.hand_rules, body, &all)
@@ -4907,6 +4912,14 @@ impl Forms {
                     .into_iter()
                     .map(|h| h.resource)
                     .collect();
+                let kept = hands::empty_for(w.tree, &self.hand_rules, w.controller, body, &found);
+                let kept = match kept {
+                    Ok(kept) => kept,
+                    Err(r) => return self.refused(w, run, r, now),
+                };
+                let with = holding
+                    .and_then(|h| hands::one_hand(&found, h))
+                    .or_else(|| hands::as_written(w.tree, w.controller, body, &found, &kept));
                 let mut start = |mv: &Move| {
                     w.moves.start_with_empty(
                         w.controller,
@@ -4921,7 +4934,7 @@ impl Forms {
                     )
                 };
                 // Refused so (that hand is in another move, or out of reach), it is made as before.
-                let begun = match holding.and_then(|h| hands::one_hand(&found, h)) {
+                let begun = match with {
                     Some(with) => start(&with).or_else(|_| start(&found)),
                     None => start(&found),
                 };
@@ -5753,15 +5766,40 @@ impl Forms {
             Some(Step::WalkTo { .. }) => ("its walk was not over", limits.walk),
             Some(Step::Sit { .. }) => ("it was not in its place", limits.step_move),
             Some(Step::Rise) => ("it could not get up", limits.step_move),
-            Some(_) => ("its move was not over", limits.step_move),
+            Some(_) => ("its move was not over", limits.of_move()),
         };
         let words = format!("{what} within {} s; next: ask again", time / 1_000_000);
         Some((run, name("deadline-passed"), words, Stated::default()))
     }
 }
 
+/// What a step is given past the length of the movement of a creator's kind it makes.
+const OWN_MARGIN: Micros = 1_000_000;
+
+/// `limits` for a run of `steps`: a step that makes a movement of a creator's kind is given that movement's whole length
+/// and [`OWN_MARGIN`], when that is more than any move is given (#10933).
+fn for_own_moves<'a, G: Geometry, R: Reach>(
+    w: &World<'_, G, R>,
+    steps: impl IntoIterator<Item = &'a Step>,
+    limits: Limits,
+) -> Limits {
+    let longest = (steps.into_iter())
+        .filter_map(|s| match s {
+            Step::Move { name: mv, .. } if own_moves::parts(mv.as_str()).is_some() => {
+                named(w.library, w.tree, mv)
+            }
+            _ => None,
+        })
+        .map(|m| m.phases.iter().map(|p| p.length).sum::<Micros>())
+        .max();
+    Limits {
+        own_move: longest.map_or(0, |l| l.saturating_add(OWN_MARGIN)),
+        ..limits
+    }
+}
+
 /// The longest a run of `steps` takes under `limits`, µs (C20, #3469): each step's own deadline as the runner sets it
-/// (a walk's [`Limits::walk`], a move's or a sit's [`Limits::step_move`]), each pause's length, and two ticks for each
+/// (a walk's [`Limits::walk`], a move's [`Limits::of_move`], a sit's [`Limits::step_move`]), each pause's length, and two ticks for each
 /// step and the run's end, for the wakes that end them. A run the runner leaves running ends by its own name before
 /// then (`deadline-passed`, or its walk's or move's ending).
 pub fn span(steps: &[Step], limits: &Limits) -> Micros {
@@ -5776,10 +5814,9 @@ pub fn span(steps: &[Step], limits: &Limits) -> Micros {
             // A repeated move (a dance for a minute) runs its length and its last move past it.
             Step::Move {
                 repeat: Some(r), ..
-            } => r.saturating_add(limits.step_move),
-            Step::Move { .. } | Step::Sit { .. } | Step::Rise | Step::Settle { .. } => {
-                limits.step_move
-            }
+            } => r.saturating_add(limits.of_move()),
+            Step::Move { .. } => limits.of_move(),
+            Step::Sit { .. } | Step::Rise | Step::Settle { .. } => limits.step_move,
             Step::Wait(us) => *us,
             Step::Hand | Step::UseHeld => 0,
         })

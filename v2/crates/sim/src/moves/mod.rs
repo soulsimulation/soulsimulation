@@ -24,6 +24,7 @@
 //!
 //! Not here: contact with a body (B6), seats (B3), holding (B4, `crate::slots`), the beat (B8), a move waiting for its resource.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -31,8 +32,10 @@ use replica::bodies::{Class, Want};
 use replica::effects::{Refusal, Told, fixture_bytes};
 use replica::encode::{Name, decode};
 use replica::ids::{Id, Minter};
+use replica::kinds::own_moves;
 use replica::moves::{Effector, Ended, Library, Move, MoveRecord};
 use replica::time::Micros;
+use replica::tree::Tree;
 
 use crate::controller::{Controller, Driver, Part};
 use crate::timers::{DueList, Key, Timer};
@@ -462,6 +465,24 @@ pub fn library(dir: &Path) -> Result<(Library, Vec<String>), String> {
         .map(|(l, r)| format!("{l}: {r}"))
         .collect();
     Ok((lib, refused))
+}
+
+/// The move a step or a role names: one of `library`, or a movement of a creator's kind by its full name, read from the
+/// definition `tree` holds (#10933). None when the world has no such move.
+pub fn named<'a>(library: &'a [Move], tree: &Tree, mv: &Name) -> Option<Cow<'a, Move>> {
+    let there = library.iter().find(|m| m.name == *mv).map(Cow::Borrowed);
+    there.or_else(|| own_moves::find(tree, mv).map(Cow::Owned))
+}
+
+/// The body a role's move is made at, `other` being the member it is aimed at: a movement of a creator's kind that reaches
+/// with the hand touches nobody, so it is made at `body` itself (#10933). Every other move is made at `other`.
+pub fn made_at(mv: &Move, body: Id, other: Id) -> Id {
+    let own = own_moves::parts(mv.name.as_str()).is_some();
+    if own && mv.effector != Effector::Aim {
+        body
+    } else {
+        other
+    }
 }
 
 fn timer_name() -> Name {

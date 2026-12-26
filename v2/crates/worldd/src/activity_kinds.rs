@@ -62,7 +62,12 @@ pub fn activity_kinds(entries: &[(String, Json)]) -> Result<Vec<ActivityKind>, S
                 None => None,
                 Some(m) => {
                     let m = m.str().ok_or("a role's move is a name")?;
-                    Some(Name::new(&format!("souls:{m}")).ok_or("a role's move")?)
+                    // A bare name is the world's own; one of a creator's kind is named in full (#10933).
+                    let full = match m.contains(':') {
+                        true => m.to_owned(),
+                        false => format!("souls:{m}"),
+                    };
+                    Some(Name::new(&full).ok_or("a role's move")?)
                 }
             };
             // 0.135 G3: where its members stand, from its slots in the activity's own frame (a slot's stand point,
@@ -399,14 +404,29 @@ pub fn served_activities(
             .and_then(|t| entry.get("text")?.get(t)?.str())
             .or_else(|| entry.get("text")?.get("card")?.str())
             .unwrap_or("");
+        // #10933: an aimed movement of a creator's kind reaches as far as that kind's definition says, µm; any other is
+        // made at the member itself, however far the others stand.
+        let own_reach = |mv: &str| {
+            let (full, name) = replica::kinds::own_moves::parts(mv)?;
+            let mv = by_kind.get(plain(full))?.get("moves")?.get(name)?;
+            if mv.get("effector").and_then(Json::str) != Some("aim") {
+                return None;
+            }
+            match mv.get("reach_mm")? {
+                Json::Int(mm) => i64::try_from(*mm).ok()?.checked_mul(1000),
+                _ => None,
+            }
+        };
         // A dance's moves are each at its own body (on the beat): the engine checks no distance at its accept.
         let reach = a
             .roles
             .iter()
             .filter(|_| !a.beat)
             .filter_map(|r| r.mv.as_ref())
-            .filter_map(|mv| moves.iter().find(|m| m.name == *mv))
-            .map(|m| m.reach)
+            .filter_map(|mv| match moves.iter().find(|m| m.name == *mv) {
+                Some(m) => Some(m.reach),
+                None => own_reach(mv.as_str()),
+            })
             .min();
         // Offered (`activity:offer`) only as the engine takes an offer (#6373): its first role takes one place, and
         // the offerer takes it; any other is proposed at its thing, and has no offerer.

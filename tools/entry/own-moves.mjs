@@ -1,0 +1,159 @@
+// A world's own movements (#10933): the `moves` section of an entry a creator defines, `{<name>: <movement>}`. A movement
+// is a `souls-move/1` record (move.mjs) without its `format` and `move`, and beside it `draw`, its drawing: made of keys, or
+// one of the character's clips. This is the author's check. The world makes the same one when the entry is defined
+// (v2/crates/replica/src/kinds/own_moves.rs), in the same words: both are tested against
+// packages/form-rules/cases/words/own-moves.json, and both read their limits from content/own-moves.json.
+//
+//   node tools/entry/own-moves.mjs <entry.json>     what is wrong with its movements, a line each; exit 1 when anything is
+import {readFileSync} from 'node:fs';
+import {isMain} from '../lib/is-main.mjs';
+
+export const RULES = JSON.parse(readFileSync(new URL('../../content/own-moves.json', import.meta.url), 'utf8'));
+const {limits: L, values: VALUES} = RULES;
+const CLASSES = ['locomotion', 'manipulator', 'gaze', 'voice'];
+/** A movement of another kind: `<its kind's full name>/<movement>`. */
+export const FULL = {test: n => { const m = /^[A-Za-z0-9_.\/-]+:[A-Za-z0-9_.:\/-]+@[0-9a-f]+\/([^/]*)$/.exec(n); return m !== null && spelled(m[1]); }};
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const whole = (v, [least, most]) => Number.isSafeInteger(v) && v >= least && v <= most;
+/** An object's keys in order, as a definition's record keeps them. */
+const keysOf = v => (isObj(v) ? Object.keys(v).sort() : []);
+const spelled = n => /^[a-z][a-z0-9_]*$/.test(n) && n.length <= L.name;
+/** A name as a refusal shows it: its start, in quotes, with nothing in it but what may stand in a name. */
+const shown = n => `"${[...n].slice(0, L.name).map(c => (/[A-Za-z0-9_:@/.-]/.test(c) ? c : '?')).join('')}"`;
+const known = n => RULES.common.includes(n) || RULES.engine.includes(n);
+
+/** What is wrong with one movement, the first thing, as `path: why`; null when nothing is. */
+export function movementWrong(name, m) {
+  if (!spelled(name)) return `moves.${shown(name)}: a name is a small letter, then small letters, digits and _, at most ${L.name}`;
+  const p = `moves.${name}`;
+  if (known(name)) return `${p}: there is a common movement of that name; give this one another`;
+  if (!isObj(m)) return `${p}: a table: how it goes and, in "draw", how it looks`;
+  for (const k of ['contact', 'ground', 'round']) if (m[k] !== undefined) return `${p}.${k}: a movement of a world's own moves one body, where it stands: no contact, no round, and none on the ground`;
+  const extra = keysOf(m).find(k => !['blocks', 'cancels_on', 'claims', 'draw', 'effector', 'phases', 'reach_mm', 'seated', 'uses_held'].includes(k));
+  if (extra !== undefined) return `${p}: ${shown(extra)} is not a key it holds`;
+  for (const k of ['claims', 'blocks']) {
+    const l = m[k];
+    if (!(Array.isArray(l) && l.length > 0 && l.every((c, i) => CLASSES.includes(c) && l.indexOf(c) === i))) return `${p}.${k}: a list of ${CLASSES.join(', ')}, each at most once`;
+  }
+  const c = m.cancels_on;
+  if (!(Array.isArray(c) && c.includes('claim_taken') && c.every(x => x === 'claim_taken' || x === 'out_of_reach'))) return `${p}.cancels_on: a list with claim_taken in it: the Soul can always do something else`;
+  if (m.effector !== 'hand' && m.effector !== 'aim') return `${p}.effector: hand or aim`;
+  const reach = L.reach_mm[m.effector];
+  if (!whole(m.reach_mm, [1, reach])) return `${p}.reach_mm: whole millimetres from 1 to ${reach}`;
+  if (!isObj(m.phases)) return `${p}.phases: start_up_us, slide_us if it has a middle, and recovery_us`;
+  if (keysOf(m.phases).some(k => !['recovery_us', 'slide_us', 'start_up_us'].includes(k))) return `${p}.phases: start_up_us, slide_us if it has a middle, and recovery_us; it ends by itself, so nothing holds`;
+  for (const k of ['start_up_us', 'recovery_us']) if (m.phases[k] === undefined) return `${p}.phases.${k}: required`;
+  for (const k of keysOf(m.phases)) if (!whole(m.phases[k], [1, L.us[1]])) return `${p}.phases.${k}: whole microseconds from 1 to ${L.us[1]}`;
+  const us = Object.values(m.phases).reduce((a, b) => a + b, 0);
+  if (!whole(us, L.us)) return `${p}.phases: from ${L.us[0]} to ${L.us[1]} microseconds in all`;
+  for (const k of ['seated', 'uses_held']) if (m[k] !== undefined && typeof m[k] !== 'boolean') return `${p}.${k}: true or false`;
+  return drawingWrong(`${p}.draw`, m, us);
+}
+
+function drawingWrong(p, m, us) {
+  const d = m.draw, claims = c => m.claims.includes(c);
+  if (d === undefined) return `${p}: required: what nobody can see is no movement`;
+  if (!isObj(d)) return `${p}: a table: keys, or a clip`;
+  for (const k of ['hold', 'pair', 'pose', 'toss']) if (d[k] !== undefined) return `${p}.${k}: it is drawn by keys or by a clip, on one body: no pose, hold, toss or pair`;
+  if ((d.keys !== undefined) === (d.clip !== undefined)) return `${p}: keys or a clip, one of the two`;
+  const extra = keysOf(d).find(k => !(d.clip !== undefined ? ['body', 'clip', 'fit_us', 'mode'] : ['keys', 'loop']).includes(k));
+  if (extra !== undefined) return `${p}: ${shown(extra)} is not a key it holds`;
+  if (d.clip !== undefined) {
+    if (!RULES.clips.includes(d.clip)) return `${p}.clip: one of ${RULES.clips.join(', ')}`;
+    if (d.mode !== 'loop' && d.mode !== 'once') return `${p}.mode: loop or once`;
+    if (d.body !== 'stand') return `${p}.body: stand`;
+    if (d.fit_us !== undefined && !(d.mode === 'once' && whole(d.fit_us, [1, us]))) return `${p}.fit_us: for a clip played once: whole microseconds from 1 to the movement's ${us}`;
+    if (!['locomotion', 'manipulator', 'gaze'].every(claims)) return `${p}.clip: a clip moves the whole body, so the movement claims locomotion, manipulator and gaze`;
+    return null;
+  }
+  if (d.loop !== undefined && typeof d.loop !== 'boolean') return `${p}.loop: true or false`;
+  if (!(Array.isArray(d.keys) && d.keys.length >= 1 && d.keys.length <= L.keys)) return `${p}.keys: a list of 1 to ${L.keys} keys`;
+  let before, shape;
+  for (const [i, key] of d.keys.entries()) {
+    const at = `${p}.keys.${i}`;
+    if (!isObj(key)) return `${at}: a table`;
+    const odd = keysOf(key).find(k => !['at_permille', 'curl_permille', 'hands', ...Object.keys(VALUES)].includes(k));
+    if (odd !== undefined) return `${at}: ${shown(odd)} is not a key it holds`;
+    if (!whole(key.at_permille, [0, 1000])) return `${at}.at_permille: a whole thousandth of the movement, from 0 to 1000`;
+    if (before !== undefined && (key.at_permille - before) * us < L.key_gap_us * 1000) return `${at}.at_permille: keys stand in order, at least ${L.key_gap_us} microseconds apart`;
+    before = key.at_permille;
+    const h = key.hands;
+    const triple = x => x === null || (Array.isArray(x) && x.length === 3 && x.every(n => whole(n, [-1_000_000, 1_000_000])));
+    if (!(h === null || (Array.isArray(h) && h.length === 2 && h.every(triple)))) return `${at}.hands: null, or [left, right], each null or [forward, outward, up] in whole millimetres from its shoulder`;
+    const s = h === null ? '--' : h.map(x => (x === null ? '-' : 'x')).join('');
+    if (shape !== undefined && s !== shape) return `${at}.hands: a hand has a place in every key or in none`;
+    shape = s;
+    for (const j of [0, 1]) if (h?.[j] && h[j].reduce((a, n) => a + n * n, 0) > L.hand_mm ** 2) return `${at}.hands.${j}: a hand goes at most ${L.hand_mm} mm from its shoulder`;
+    if (s !== '--' && !claims('manipulator')) return `${at}.hands: it moves a hand, so the movement claims manipulator`;
+    if (key.curl_permille !== undefined) {
+      const q = key.curl_permille;
+      if (!(Array.isArray(q) && q.length === 2 && q.every(n => whole(n, [0, 1000])))) return `${at}.curl_permille: [left, right], how far each hand is closed, from 0 to 1000`;
+      if ([0, 1].some(j => q[j] > 0 && s[j] !== 'x')) return `${at}.curl_permille: only a hand that has a place in this key is closed`;
+    }
+    for (const [k, v] of Object.entries(VALUES)) {
+      if (key[k] === undefined) continue;
+      if (!whole(key[k], v.range)) return `${at}.${k}: a whole number from ${v.range[0]} to ${v.range[1]}`;
+      if (!claims(v.claims)) return `${at}.${k}: it moves the ${v.claims === 'gaze' ? 'head' : 'body'}, so the movement claims ${v.claims}`;
+    }
+  }
+  if (d.loop === true && d.keys.length > 1 && (d.keys[0].at_permille + 1000 - before) * us < L.key_gap_us * 1000) return `${p}.keys: in a loop the last key is at least ${L.key_gap_us} microseconds before the first comes round again`;
+  return null;
+}
+
+/** How far apart two names are: letters to put in, take out or change. */
+function apart(a, b) {
+  let row = Array.from({length: b.length + 1}, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next.push(Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** The three known names nearest to `n`: this entry's own and the common ones. */
+export function nearest(n, own) {
+  const cut = n.slice(0, L.name);
+  return [...new Set([...own, ...RULES.common])].map(x => [apart(cut, x), x]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, 3).map(x => x[1]);
+}
+
+/** Every place of an entry that names a movement, in the order the world asks them: `[path, name, step or role, is a role]`. */
+function* namings(entry) {
+  for (const f of keysOf(entry.forms)) {
+    const form = entry.forms[f];
+    if (!isObj(form)) continue;
+    const parts = [[`forms.${f}`, form.steps], ...(Array.isArray(form.stages) ? form.stages : []).map((s, i) => [`forms.${f}.stages.${i}`, s?.steps])];
+    for (const [p, steps] of parts) for (const [i, s] of (Array.isArray(steps) ? steps : []).entries()) if (isObj(s) && s.move !== undefined) yield [`${p}.steps.${i}`, s.move, s, false];
+  }
+  for (const r of keysOf(entry.roles)) if (isObj(entry.roles[r]) && entry.roles[r].move !== undefined) yield [`roles.${r}`, entry.roles[r].move, entry.roles[r], true];
+}
+
+/** What is wrong with an entry's own movements and with every movement it names, the first thing as `path: why`, or null. */
+export function ownMovesWrong(entry) {
+  if (!isObj(entry)) return null;
+  const table = entry.moves;
+  if (table !== undefined && !(isObj(table) && keysOf(table).length >= 1 && keysOf(table).length <= L.moves)) return `moves: a table of 1 to ${L.moves} movements`;
+  if (table !== undefined && typeof entry.kind === 'string' && [...entry.kind].length > L.kind) return `kind: a kind with movements of its own has a name of at most ${L.kind} letters`;
+  for (const n of keysOf(table)) { const why = movementWrong(n, table[n]); if (why) return why; }
+  for (const [p, n, s, role] of namings(entry)) {
+    if (typeof n !== 'string') return `${p}.move: names a movement`;
+    if (n.includes(':')) {
+      if (!FULL.test(n) && !(n.startsWith('souls:') && known(n.slice(6)))) return `${p}.move: ${shown(n)} names no movement; one of another kind is written with that kind's full name, <namespace>:<kind>@<hash>/<movement>`;
+      if (!FULL.test(n)) continue;
+    } else if (!(isObj(table) && Object.hasOwn(table, n))) {
+      if (known(n)) continue;
+      return `${p}.move: there is no movement ${shown(n)}; nearest: ${nearest(n, keysOf(table)).join(', ')}`;
+    }
+    if (role) continue;
+    if (s.step !== 'move') return `${p}.move: only a move step is made with a movement of a world's own`;
+    if (s.at !== undefined) return `${p}.at: a movement of a world's own is made where the body stands; leave "at" out, or make a common one there (touch, press, stroke)`;
+  }
+  return null;
+}
+
+if (isMain(import.meta.url)) {
+  const why = ownMovesWrong(JSON.parse(readFileSync(process.argv[2], 'utf8')));
+  console.log(why ?? 'ok');
+  process.exit(why ? 1 : 0);
+}

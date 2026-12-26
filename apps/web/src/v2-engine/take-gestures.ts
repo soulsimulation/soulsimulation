@@ -4,6 +4,7 @@
 
 import { recordedConsumeMove, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
 import { ONE_HAND_GESTURES } from '../../../../mars/viewer/app/engine-view/one-hand-gestures.ts';
+import { OWN_LOOPS, OWN_ONCE, commonMove, keepOwn, ownActivity } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 import { JUGGLE, juggleThrows, juggleTimes, type JuggleV1 } from '../../../../mars/viewer/engine/items/juggle-pattern.ts';
 import { RISE_LEAN } from '../../../../mars/viewer/app/engine-view/seat-transition.ts';
 import type { MoveRec } from './source/source.ts';
@@ -11,17 +12,20 @@ import { DRAWS } from './draws.generated.ts';
 
 /** #6486: the activity each drawn move plays, by content move name (`content/moves`), read from its drawing file
  *  (`content/draws/<move>.json`, `draws.generated.ts`): the old renderer's pose its `pose` names, or, for a drawing made of
- *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none. */
+ *  keys, `keys:<move>` (activity-poses.ts plays the keys). A move with no drawing, or a hold, plays none.
+ *  #10933: after them the ids kept for a world's own movements, which `gestureOf` finds by their full name. */
 const DRAWN = Object.entries(DRAWS).filter(([, d]) => !d.hold && d.activity);
-export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries(DRAWN.map(([move, d]) => [move, d.activity!]));
+export const GESTURES: Readonly<Record<string, string>> = Object.fromEntries([...DRAWN.map(([move, d]) => [move, d.activity!]), ...[...OWN_ONCE, ...OWN_LOOPS].map((id) => [id, id])]);
 /** Only moves whose drawing is not whole-body (`seated_ok`) may overlay an authoritative seat; and a reading. */
-export const SEATED_GESTURES: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read', 'reach']);
+const SEATED = new Set([...DRAWN.filter(([, d]) => d.seated_ok).map(([m]) => GESTURES[m]), 'read', 'reach']);
+export const SEATED_GESTURES: ReadonlySet<string> = SEATED;
+keepOwn(SEATED, (d) => d.seated);
 /** Moves drawn as the old renderer's hand hold (`human.handHold`) with the member they reach, not as a pose (`hold`). */
 const HOLDS: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d]) => d.hold).map(([m]) => m));
 /** 0.134 T3: looped activities (a drawing's `loop`) a dance on the beat repeats, one record a cycle, the next on the next
  *  whole beat after each ends. A cycle is drawn on until the next begins (at most a beat later), so the loop never drops
  *  to idle between cycles; the last one, when the member leaves, plays on that much past its end. */
-export const LOOPS: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.loop).map(([m]) => GESTURES[m]));
+export const LOOPS: ReadonlySet<string> = new Set([...DRAWN.filter(([, d]) => d.loop).map(([m]) => GESTURES[m]), ...OWN_LOOPS]);
 /** Activities of moves that touch another body (a drawing's `pair`): the director frames both. */
 export const PAIRED: ReadonlySet<string> = new Set(DRAWN.filter(([, d]) => d.pair).map(([m]) => GESTURES[m]));
 /** How long a looped cycle is drawn past its end: a beat and a little (beats are about half a second), µs. */
@@ -41,7 +45,7 @@ export type Gesture = { press?: FormPress; point?: { hand: 'left' | 'right'; end
   /** #8364: the body's hand slot a take's or a put's reach is on (its hand is named from the body's hands). */
   slot?: number };
 
-export const isConsume = (name: string): boolean => name.slice(name.indexOf(':') + 1).split('@')[0] === 'consume';
+export const isConsume = (name: string): boolean => commonMove(name) === 'consume';
 
 /** Replace late move endings without mutating a record already published in a take. */
 export function recordConsume(history: readonly ConsumeMove[] | undefined, move: MoveRec): ConsumeMove[] {
@@ -64,10 +68,10 @@ export function consumeAt(history: readonly ConsumeMove[] | undefined, t: number
   return out;
 }
 
-/** The old activity a move plays, or null: `souls:wave`, `wave@2` and `wave` alike. */
+/** The old activity a move plays, or null: `souls:wave`, `wave@2` and `wave` alike; a world's own by its full name. */
 export function gestureOf(move: string): string | null {
-  const name = move.slice(move.indexOf(':') + 1).split('@')[0];
-  return GESTURES[name] ?? null;
+  const name = commonMove(move);
+  return name === null ? ownActivity(move) : GESTURES[name] ?? null;
 }
 
 /** P5d: a sit, lie or rise as the world records it (P4d's `souls:form-move`), world µs: its start S, its contact C (the
@@ -84,7 +88,7 @@ const SEAT_MOVES: Readonly<Record<string, SeatMove['kind']>> = { sit: 'sit', lie
 
 /** A sit, lie or rise record as a seat move (`souls:sit@1` and `sit` alike), or null. */
 export function seatMoveFrom(move: { name: string; start: number; ends: readonly number[]; ended?: { at: number }; run?: string; land?: { at: number } }): SeatMove | null {
-  const kind = SEAT_MOVES[move.name.slice(move.name.indexOf(':') + 1).split('@')[0]], contact = move.ends[0], end = move.ends[move.ends.length - 1];
+  const kind = SEAT_MOVES[commonMove(move.name) ?? ''], contact = move.ends[0], end = move.ends[move.ends.length - 1];
   if (!kind || !(contact >= move.start) || !(end >= contact)) return null;
   return { kind, start: move.start, contact, end, ...(move.ended && move.ended.at < end ? { cut: Math.max(move.start, move.ended.at) } : {}), ...(move.run !== undefined ? { run: move.run } : {}), ...(move.land && move.land.at >= contact ? { land: move.land.at } : {}) };
 }
@@ -118,7 +122,7 @@ export function gestureFrom(move: { name: string; start: number; ends: readonly 
   const juggle = juggleFrom(move);
   if (juggle) return juggle;
   const activity = gestureOf(move.name), last = move.ends[move.ends.length - 1];
-  const hold = HOLDS.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]);
+  const hold = HOLDS.has(commonMove(move.name) ?? '');
   if (!(activity || hold) || !(last > move.start)) return null;
   const end = activity && LOOPS.has(activity) ? last + LOOP_HOLD : last;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
@@ -204,7 +208,7 @@ const TOSSES: ReadonlySet<string> = new Set(Object.entries(DRAWS).filter(([, d])
  *  pose of its own, carrying the juggle; null for any other move. */
 export function juggleFrom(move: { name: string; start: number; ends: readonly number[]; target?: string | null; run?: string; limbs?: readonly string[] }): Gesture | null {
   const last = move.ends[move.ends.length - 1];
-  if (!TOSSES.has(move.name.slice(move.name.indexOf(':') + 1).split('@')[0]) || !move.target || !(last > move.start)) return null;
+  if (!TOSSES.has(commonMove(move.name) ?? '') || !move.target || !(last > move.start)) return null;
   const hands = (move.limbs ?? []).filter(x => x === 'souls:hand-left' || x === 'souls:hand-right');
   const hand = hands.length === 1 && hands[0] === 'souls:hand-left' ? 'left' : 'right';
   return { start: move.start, end: last, activity: null, juggle: { item: move.target, hand, until: last }, ...(move.run ? { run: move.run } : {}) };

@@ -5,13 +5,14 @@
 import type { HoldLineRec } from './source/source.ts';
 import type { HoldLineTake } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
 import { RAMP } from '../../../../mars/viewer/app/engine-view/hold-line-pose.ts';
+import { commonMove } from '../../../../mars/viewer/app/engine-view/own-drawings.ts';
 
 /** One climb of a body: its record's start (world µs), its line in world mm (foot to top, then the place or the point at
  *  the foot), and its contacts. `ladder`: up or down a ladder link (#5563), not into or out of a place. */
 export type HoldClimb = { start: number; line: [number, number, number][]; contacts: HoldLineRec['contacts']; ladder?: true };
 
 /** Whether a move is the climb of a ladder link (`sim::links` `Kind::move_name`). */
-export const isLadderClimb = (move: string): boolean => move.slice(move.indexOf(':') + 1).split('@')[0] === 'climb';
+export const isLadderClimb = (move: string): boolean => commonMove(move) === 'climb';
 
 /** A node's world transform: µm, unit quaternion [w, x, y, z]. */
 type Mat = { p: readonly number[]; q: readonly number[] };
