@@ -43,11 +43,35 @@ type IdValue = [Uint8Array, number];
 const READ_MS = 30_000;
 /** A file of the export, or null when it is not there (404). Any other answer that is not ok, a network error or a read
  *  past the time limit is a failure and throws, so it is never kept as "none". */
-async function get(url: URL): Promise<Uint8Array | null> {
+async function get(url: URL, begun?: () => void): Promise<Uint8Array | null> {
   const res = await fetch(url, { signal: AbortSignal.timeout(READ_MS) });
+  if (res.ok) begun?.();
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`history: ${res.status} reading ${url.pathname}`);
   return new Uint8Array(await res.arrayBuffer());
+}
+
+/** The host that has the world's public files near the viewer (stream-cdn.ts `nearHost`), when the page names one. */
+let near: string | null = null;
+/** How long it may take to begin its answer before the world's own host is asked beside it. */
+const NEAR_MS = 2_000;
+/** A bundle named by its hash, so any copy of it is it (one the world rewrites has no hash in its name). */
+const NAMED = /-[0-9a-f]{64}$/;
+/** A bundle's file, read near the viewer first: 1.8 MB took 0.4 to 0.8 s there and 6 to 7 s from the world's own host. The world's
+ *  own host is asked when the near one fails or has not begun its answer in time; the first whole answer counts. Where the
+ *  world's own host had it first, the near one is not asked again. */
+function nearest(own: URL, read: (url: URL, begun?: () => void) => Promise<Uint8Array | null>): Promise<Uint8Array | null> {
+  if (!near || !NAMED.test(own.pathname)) return read(own);
+  const from = new URL(own.pathname, near);
+  let come = false, late: ReturnType<typeof setTimeout> | undefined;
+  const first = read(from, () => clearTimeout(late)).then((b) => { if (!b) throw new Error(`not at ${from.host}`); come = true; return b; });
+  const second = new Promise<Uint8Array | null>((ok, no) => {
+    let asked = false;
+    const ask = () => { if (asked || come) return; asked = true; clearTimeout(late); read(own).then((b) => { if (b && !come) near = null; ok(b); }, no); };
+    late = setTimeout(ask, NEAR_MS);
+    first.then(() => clearTimeout(late), ask);
+  });
+  return Promise.any([first, second]).catch(() => second);
 }
 
 async function inflate(b: Uint8Array): Promise<Uint8Array> {
@@ -68,7 +92,7 @@ const dayIndex = (base: URL, day: number, today: number) => days(day, today, bas
 /** #3358: the stored bytes of the bundles read last (a bundle's key names it for good), so a bundle read ahead, or
  *  read by the seek before, is not fetched again. A failed read is not kept. */
 const bundles = new Map<string, Promise<Uint8Array>>();
-function bundle(base: URL, key: string, load = () => get(new URL(key, base))): Promise<Uint8Array> {
+function bundle(base: URL, key: string, load = () => nearest(new URL(key, base), get)): Promise<Uint8Array> {
   let b = bundles.get(key);
   if (!b) {
     bundles.set(key, (b = load().then((x) => x ?? Promise.reject(new Error(`no bundle ${key}`)))));
@@ -85,16 +109,19 @@ function bundle(base: URL, key: string, load = () => get(new URL(key, base))): P
 const PART = 512 * 1024;
 type Under = { key: string; from: number; to: number; wanted: boolean; stopped: boolean };
 let reading: Promise<unknown> = Promise.resolve(), round = 0, under: Under | null = null;
-async function parts(url: URL, u: Under): Promise<Uint8Array> {
+async function parts(url: URL, u: Under, begun?: () => void): Promise<Uint8Array> {
   const got: Uint8Array[] = [];
   let have = 0, total = Infinity;
   while (have < total) {
     if (u.stopped) throw new Error('read ahead stopped');
-    const res = await fetch(url, { headers: { Range: `bytes=${have}-${u.wanted ? '' : have + PART - 1}` }, signal: AbortSignal.timeout(READ_MS) });
+    const rest = u.wanted, res = await fetch(url, { headers: { Range: `bytes=${have}-${rest ? '' : have + PART - 1}` }, signal: AbortSignal.timeout(READ_MS) });
+    if (res.ok) begun?.();
     if (res.status === 200 && !have) return new Uint8Array(await res.arrayBuffer()); // no parts served: the whole
+    if (res.status === 416 && have) break; // the part before was the last one, and full
     const size = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1], b = new Uint8Array(await res.arrayBuffer());
-    if (res.status !== 206 || !size || !b.length) throw new Error(`no bundle ${u.key}`);
-    total = Number(size); got.push(b); have += b.length;
+    if (res.status !== 206 || !b.length) throw new Error(`no bundle ${u.key}`);
+    got.push(b); have += b.length;
+    total = size ? Number(size) : rest || b.length < PART ? have : Infinity; // another host's answer does not say its size to the page
   }
   const out = new Uint8Array(have);
   got.reduce((o, b) => (out.set(b, o), o + b.length), 0);
@@ -107,7 +134,7 @@ function readAhead(base: URL, at: number, now: number, floor?: number) {
     const to = f && r === round ? await f.later() : null;
     if (!f || r !== round) return;
     const u: Under = (under = { key: f.key, from: at, to: to ?? Infinity, wanted: false, stopped: false });
-    await bundle(base, f.key, () => parts(new URL(f.key, base), u)).finally(() => { under = null; });
+    await bundle(base, f.key, () => nearest(new URL(f.key, base), (url, begun) => parts(url, u, begun))).finally(() => { under = null; });
   }).catch(() => null);
 }
 
@@ -157,7 +184,9 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
 }
 const sender = new GroundSender();
 
-self.onmessage = (e: MessageEvent<{ base: string; seq: number; at: number; now: number; floor?: number; ahead?: true; until?: number }>) => {
+type Asked = { base: string; seq: number; at: number; now: number; floor?: number; ahead?: true; until?: number };
+self.onmessage = (e: MessageEvent<Asked | { near: string }>) => {
+  if ('near' in e.data) { near = e.data.near; return; }
   const { base, seq, at, now, floor, ahead, until } = e.data;
   if (ahead) return readAhead(new URL(base), at, now, floor);
   seek(new URL(base), seq, at, now, floor, until).catch((err) => post({ t: 'error', seq, message: String(err?.message ?? err) }));
