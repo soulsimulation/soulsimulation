@@ -171,12 +171,14 @@
   },
   "text": {
     "card": "A bus that goes from stop to stop by itself; it waits for whoever is getting on.",
+    "minibus": "minibus",
+    "public_transport": "public transport",
     "getting_around": "transport",
     "bus": "bus",
     "coach": "coach",
     "shuttle": "shuttle bus",
     "howto_board": "Wait at a stop until it stands there, then take a seat; rise at the stop where you get off."
   },
-  "card": {"text": "card", "category": "getting_around", "synonyms": ["bus", "coach", "shuttle"]},
+  "card": {"text": "card", "category": "getting_around", "synonyms": ["bus", "coach", "shuttle", "minibus", "public_transport"]},
   "howtos": {"board": {"text": "howto_board", "steps": [{"form": "board"}]}}
 }

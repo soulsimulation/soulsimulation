@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ALLOW, GL_LOST, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayOfTick, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
-import { keepNodes, namesOf, uploadOf } from '../../world-launcher/deploy/ship/walk.mjs';
+import { ALLOW, ASK_MS, GL_LOST, askLive, inSummary, notesOf, LIVE_WAIT_MS, arrivalLine, lagS, NO_SOUL_TO_FOLLOW, SKIPPED_AFTER_GL_LOST, SKIPPED_AFTER_LOAD, badResponse, brief, dayMissing, dayOfTick, eventfulDays, feedGaps, feedLine, readFeedGaps, followSoul, glLossWatch, manifestPathFindings, pastShown, settleMisses, settleUploads, siteProbes, verdict, walkBackMiss } from './controls.mjs';
+import { keepNodes, namesOf, uploadOf, within } from '../../world-launcher/deploy/ship/walk.mjs';
 
 test('the allow-list is empty: every same-origin 4xx/5xx fails', () => {
   assert.deepEqual(ALLOW, []);
@@ -171,7 +171,7 @@ test('a real day\'s index missing still fails', async () => {
   // 20789 had public events: it wrote bundles, so its index is real and missing
   const busy = async (base, day) => base === BASE && day === 20789;
   assert.deepEqual(await settleMisses(held(20790, 20789, 20788), r, { nowDay: 20790, eventful: busy }),
-    [`404 GET ${ix(20789)} (a day with public events: its index is missing)`]);
+    [`404 GET ${ix(20789)} (a day with public events, or its event list could not be read: its index is missing)`]);
   assert.equal(walkBackMiss(20789, r.get(BASE), { eventful: true }), false);
   // the walk found no index at all: it ran past the world's first day
   assert.deepEqual(await settleMisses(held(2, 1, 0), reads({ 2: 404, 1: 404, 0: 404 }), { eventful: noEvents }), held(2, 1, 0).map((h) => h.line));
@@ -179,6 +179,45 @@ test('a real day\'s index missing still fails', async () => {
   assert.deepEqual(await settleMisses(held(1), reads({ 0: 200, 1: 404 }), { nowDay: 0, eventful: noEvents }), [`404 GET ${ix(1)}`]);
   // a day between the found day and the miss never read: not the walk
   assert.deepEqual(await settleMisses(held(5), reads({ 5: 404, 3: 200 }), { nowDay: 5, eventful: noEvents }), [`404 GET ${ix(5)}`]);
+});
+
+test('#10682: a day that has had no event yet has no counts; a day with events has', async () => {
+  const at = (day) => `${BASE}history/everyone/counts/day/${String(day).padStart(8, '0')}`;
+  // the response's line and the browser's own about it, as a step holds them
+  const miss = (day) => [`404 GET ${at(day)}`, `console: Failed to load resource (${at(day)})`].map((line) => ({ path: at(day), line }));
+  // day 5 has just begun and nothing has happened in it; no index was read, for the panel asks for the counts alone
+  assert.deepEqual(await settleMisses(miss(5), new Map(), { nowDay: 5, eventful: noEvents }), []);
+  const asked = [], busy = async (base, day) => { asked.push([base, day]); return day === 4; };
+  assert.deepEqual(await settleMisses([...miss(5), ...miss(4)], new Map(), { nowDay: 5, eventful: busy }),
+    miss(4).map((h) => `${h.line} (a day with public events, or its event list could not be read: its counts are missing)`));
+  assert.deepEqual(asked[0], [BASE, 5], 'asked of the world\'s own history');
+  assert.deepEqual(await settleMisses(miss(6), new Map(), { nowDay: 5, eventful: noEvents }), miss(6).map((h) => h.line), 'a day after the world\'s own today');
+});
+
+test('#10682: only a 404 of the event list says that a day had no event', async () => {
+  const path = `${BASE}history/everyone/counts/day/00000005`, miss = [{ path, line: `404 GET ${path}` }], asked = [];
+  const quiet = async (...answers) => {
+    const eventful = eventfulDays('https://x.test', async (url) => { asked.push(url); const a = answers.length > 1 ? answers.shift() : answers[0]; if (!a) throw Error('no answer'); return { status: a }; });
+    return [await settleMisses(miss, new Map(), { nowDay: 5, eventful }), await settleMisses(miss, new Map(), { nowDay: 5, eventful })].map((x) => x.length === 0);
+  };
+  assert.deepEqual(await quiet(404), [true, true]);
+  assert.deepEqual(await quiet(200), [false, false]);
+  assert.deepEqual(await quiet(500), [false, false], 'a list that could not be read');
+  assert.deepEqual(await quiet(0), [false, false], 'no answer at all');
+  assert.deepEqual(await quiet(404, 200), [true, false], 'the list came while the walk ran');
+  assert.deepEqual(await quiet(500, 404), [false, true], 'a failed read is not remembered');
+  assert.equal(asked[0], `https://x.test${BASE}history/everyone/events/00000005`);
+});
+
+test('#10682: the browser\'s line about a day\'s file is held for a 404 alone; a load that broke off stays an error', () => {
+  const at = (path) => `https://x.test${path}`, counts = `${BASE}history/everyone/counts/day/00000005`, gone = 'Failed to load resource: the server responded with a status of 404 ()';
+  assert.equal(dayMissing(gone, at(counts), 'x.test'), counts);
+  assert.equal(dayMissing(gone, at(ix(5)), 'x.test'), ix(5));
+  assert.equal(dayMissing('Failed to load resource: net::ERR_CONNECTION_RESET', at(counts), 'x.test'), null);
+  assert.equal(dayMissing('Failed to load resource: the server responded with a status of 500 ()', at(counts), 'x.test'), null);
+  assert.equal(dayMissing(gone, at(counts), 'other.test'), null, 'another site');
+  assert.equal(dayMissing(gone, at(`${BASE}history/everyone/counts/year/0000`), 'x.test'), null, 'a year\'s counts');
+  assert.equal(dayMissing(gone, '', 'x.test'), null);
 });
 
 test('a tick is 50 ms of world time', () => {
@@ -276,4 +315,54 @@ test('a page that is not loading fails at the old limit, and one that stops load
 test('a page that loads for ever fails at the upper end, and one that says it could not load fails at once', async () => {
   assert.equal((await pastShown(pastPage(() => LOADING), past, 25000, 60000)).none, 'after 60.3 s: presentation live, tick 900, pill "Loading…"');
   assert.deepEqual(await pastShown(pastPage(() => LOADING, (t) => (t < 30000 ? null : 'This moment could not be loaded')), past, 25000, 60000), { bad: 'This moment could not be loaded' });
+});
+
+test('a moment that came late and a file taken away are notes: in the summary, and the world still passes', () => {
+  const steps = [{ name: 'load', ok: true, errors: [] }, { name: 'From the start', ok: true, errors: [], slow: '40.0 s' }, { name: 'Link to this moment', ok: true, errors: [], slow: '61.5 s', retired: [fileOf('a')] }];
+  const notes = ['From the start: shown after 40.0 s (slow)', 'Link to this moment: shown after 61.5 s (slow)', `Link to this moment: 1 file(s) of the world's own not there (404) that the world as it is now names nowhere: ${fileOf('a')}`];
+  assert.deepEqual(notesOf(steps), notes);
+  assert.deepEqual(inSummary(verdict('camp', steps)), { slug: 'camp', ok: true, failures: [], notes });
+  assert.deepEqual(inSummary(verdict('camp', steps.slice(0, 1))), { slug: 'camp', ok: true, failures: [] }, 'no notes: no word of them');
+});
+
+/** The live world's page on a clock of its own: opens in `opens` ms, is Live at `liveAt`, and answers `ask(ms)`. */
+function livePage({ opens = 0, liveAt = 0, ask }) {
+  let t = 0; const seen = { asked: [], closed: 0 };
+  return { seen, page: { open: async () => { t += opens; }, live: async () => t >= liveAt, ask: async () => { seen.asked.push(t); return ask(t); }, close: async () => { seen.closed++; } },
+    clock: { now: () => t, wait: async (ms) => { t += ms; } } };
+}
+
+test('the live world is asked once it is Live, again while a name stands, and all of it within one limit', async () => {
+  const f = fileOf('a'), named = { [f]: ['camp:tent@1'] }, free = { [f]: [] };
+  const at = async (o, more) => { const p = livePage(o); return { names: await askLive(p.page, [f], { ...p.clock, ...more }), ...p.seen }; };
+  assert.equal(ASK_MS, 170_000);
+  assert.deepEqual(await at({ opens: 60000, liveAt: 100000, ask: (t) => (t < 112000 ? named : free) }), { names: free, asked: [105000, 110000, 115000], closed: 1 }, 'slow to open, then Live: there is time to ask');
+  const still = await at({ ask: () => named });
+  assert.deepEqual([still.names, still.asked.at(-1), still.closed], [named, 30000, 1], 'a name that stands: 30 s of asking');
+  assert.deepEqual(await at({ opens: 100000, liveAt: Infinity, ask: () => free }), { names: null, asked: [], closed: 1 }, 'never Live');
+  let n = 0;
+  assert.deepEqual((await at({ ask: () => (n++ ? null : named) })).names, named, 'a question without an answer: the last answer counts');
+  const late = await at({ opens: 100000, liveAt: 160000, ask: () => named });
+  assert.deepEqual([late.names, late.asked.at(-1), late.closed], [named, 170000, 1], 'Live just before the end: no asking past the limit');
+});
+
+test('a live page that hangs, or fails, is given up at the limit and closed', async () => {
+  const f = fileOf('a'), never = () => new Promise(() => {}); let closed = 0;
+  const page = { open: async () => {}, live: async () => true, ask: async () => ({ [f]: [] }), close: async () => { closed++; } }, clock = { limit: 30, wait: async () => {} };
+  for (const hung of [{ open: never }, { live: never }, { ask: never }]) assert.equal(await askLive({ ...page, ...hung }, [f], clock), null);
+  await assert.rejects(askLive({ ...page, open: async () => { throw new Error('no such page'); } }, [f], clock), /no such page/);
+  assert.equal(closed, 4);
+  // it opens only after the limit, and then fails: it is closed all the same
+  let there = false, left = 0, opened;
+  const slow = { ...page, open: () => new Promise((_, no) => { opened = () => { there = true; no(new Error('too late')); }; }), close: async () => { if (there) left++; } };
+  assert.equal(await askLive(slow, [f], clock), null); assert.equal(left, 0);
+  opened(); await new Promise((yes) => setTimeout(yes, 5)); assert.equal(left, 1);
+});
+
+test('within: the answer, or null at the limit; its timer goes with the answer', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((x) => x === 'Timeout').length, before = timers();
+  assert.equal(await within(Promise.resolve('here'), 20_000), 'here');
+  await assert.rejects(within(Promise.reject(new Error('gone')), 20_000), /gone/);
+  assert.equal(timers(), before);
+  assert.equal(await within(new Promise(() => {}), 5), null);
 });

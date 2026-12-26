@@ -4446,6 +4446,8 @@ mod member_wait;
 mod mended_fork;
 #[path = "edit_served/panel_stage.rs"]
 mod panel_stage;
+#[path = "edit_served/past_uploads.rs"]
+mod past_uploads;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/reopened.rs"]
@@ -4462,6 +4464,8 @@ mod step_out;
 mod take_apart;
 #[path = "edit_served/take_entry.rs"]
 mod take_entry;
+#[path = "edit_served/turned.rs"]
+mod turned;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
 #[path = "edit_served/undo_after.rs"]
@@ -5054,23 +5058,6 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         for _ in 0..4 {
             bytes.extend((raise_mm as i32).to_le_bytes());
         }
-        let b64 = |b: &[u8]| -> String {
-            const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            let mut out = String::new();
-            for c in b.chunks(3) {
-                let n = (u32::from(c[0]) << 16)
-                    | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-                    | u32::from(*c.get(2).unwrap_or(&0));
-                for k in 0..4 {
-                    if k <= c.len() {
-                        out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
-                    } else {
-                        out.push('=');
-                    }
-                }
-            }
-            out
-        };
         let mut tiles = Vec::new();
         for tx in -6..=6 {
             for tz in -6..=6 {
@@ -5091,6 +5078,25 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         ));
     }
     (f.to_json(), numbers)
+}
+
+/// Standard base64, as the facts carry terrain.
+fn b64(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// An upright, as a creator places it: into the bay's slot `slot`, or on the open ground at (x, z) µm.

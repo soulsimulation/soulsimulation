@@ -1,12 +1,15 @@
 /** Canonical held pictures: native identity/slot/local pose, declared resources and measured rig palms only. */
 import * as THREE from 'three';
 import type { HeldEntry, HeldSet } from './held-entry.ts';
+import type { Hold } from './held-hold.ts';
 /** Who says which slot is which hand: a catalogue body's hash-verified kind file (`kindHash`), or, for a body that
  *  wears none, the world itself (`kind`: the default body's exact pinned kind its node field 146 names, #5068). */
 export type NativeHands = { body: string; kindHash?: string; kind?: string; resources: readonly (readonly [string, number, number?])[] };
 const HASH = /^[a-f0-9]{64}$/, PINNED = /^[^\s:@]+:[^\s@]+@\S+$/;
 const spoken = (b: NativeHands): boolean => b.kindHash !== undefined ? HASH.test(b.kindHash) : PINNED.test(b.kind ?? '');
-export type HeldPicture = { object: THREE.Object3D; grip: readonly [number, number, number]; bounds?: {min: readonly [number,number,number]; max: readonly [number,number,number]}; dispose(): void };
+/** `grip`, `pair`, `turn`: where hands hold it (held-hold.ts). `current`: false once the page can draw it better (it came before
+ *  its kind's look). */
+export type HeldPicture = Hold & { object: THREE.Object3D; bounds?: {min: readonly [number,number,number]; max: readonly [number,number,number]}; current?(): boolean; dispose(): void };
 export type HeldPictureFactory = (entry: HeldEntry, mode?:'probe') => HeldPicture | null;
 export type HeldProjection = { entry: HeldEntry; hand: 'left' | 'right' };
 
@@ -44,6 +47,9 @@ export function soleHeldHand(set: HeldSet | undefined, body: NativeHands | undef
   return projections.length === 1 ? projections[0].hand : undefined;
 }
 
+/** A picture as the hand the world names holds it: a thing held on both sides by that hand's own side. */
+export const inHand = (picture: HeldPicture, hand: 'left' | 'right'): HeldPicture => picture.pair ? { ...picture, grip: picture.pair[hand === 'left' ? 0 : 1] } : picture;
+
 /** Actual visible mesh geometry, without shadow duplicates or decorative flame/steam/smoke branches. */
 export function heldMeshBounds(object: THREE.Object3D): THREE.Box3 {
   object.updateMatrixWorld(true); const box = new THREE.Box3();
@@ -66,11 +72,14 @@ export function heldMeshBounds(object: THREE.Object3D): THREE.Box3 {
  * the vertical, its body to the holder's middle. By its shape alone: all of it where the thing reaches nine times as far back from the
  * grip as ahead, none up to three times, and none for one 0.3 m wide or more, which a wrist does not turn. A listed stand-in: a turn
  * the world gives is kept, and the grip is in the palm either way. `share`: how much of it, 0 where the thing is taken or laid down,
- * so that it does not turn there.
+ * so that it does not turn there. One held on both sides, or by its middle, is turned as held-hold.ts says, there too: so it stood
+ * before the one who took it.
  */
 export function asHeld(picture: HeldPicture, entry: HeldEntry, hand: 'left' | 'right', share = 1): HeldEntry {
   const [, x, y, z] = entry.rot, b = picture.bounds, part = (n: number) => Math.max(0, Math.min(1, n));
-  if (!b || x || y || z) return entry;
+  if (x || y || z) return entry;
+  if (picture.turn !== undefined) return picture.turn ? { ...entry, rot: [Math.cos(picture.turn / 2), 0, Math.sin(picture.turn / 2), 0] } : entry;
+  if (!b) return entry;
   const back = picture.grip[0] - b.min[0], ahead = b.max[0] - picture.grip[0], wide = back + ahead;
   const half = (hand === 'left' ? 1 : -1) * Math.PI / 4 * part(((back - ahead) / wide - .5) / .3) * part((.3 - wide) / .03) * share;
   return half ? { ...entry, rot: [Math.cos(half), 0, Math.sin(half), 0] } : entry;

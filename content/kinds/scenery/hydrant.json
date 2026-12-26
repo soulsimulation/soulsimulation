@@ -1,0 +1,15 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:hydrant",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A fire hydrant at the edge of a street.",
+    "street": "street",
+    "fire_hydrant": "fire hydrant",
+    "water_hydrant": "water hydrant",
+    "fire_plug": "fire plug"
+  },
+  "card": { "text": "card", "category": "street", "synonyms": ["fire_hydrant", "water_hydrant", "fire_plug"] }
+}

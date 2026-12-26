@@ -214,6 +214,11 @@ prove interrupted pending operations or crash replay.
    neither an act nor a wait in it, and reads the words. **Left out means "read the words", never "there is no
    step"**: a thing to find that no kind is named for, a hand to empty, an argument to choose, a wait of no known
    length and another Soul's act are in the words alone. The world checks the step as any act when it is sent.
+   A refusal of a kind's need gives its words in their parts too, `13: {1: what, 2: own, 3: then, 4:
+   step}`, each UTF-8 bytes, at most 240, left out when empty: what is wrong and what changes by itself (1, 3) and what to
+   do next (4) are the world's words, 2 is the kind's own (its `says`). The world's words can hold
+   names the kind gave its fields, values, places and forms. A reader takes the step from 4; 8 says the four in
+   one, for a reader that knows no parts.
    Today the refusals of a kind's needs (`worldd::needs`) carry one, and those of a thing the act chooses by itself
    and finds none of (`thing.none-selected`).
 9. **A move inside a joint activity is accepted, then resolved:** `{.., 3: 3, 4: intent id}`, then `{.., 3: 4, 4:
@@ -457,8 +462,10 @@ where it stepped off.
     `setdown.place-taken` where others took its place each time it was planned again: ask again,
     `edit.would-bury`, `edit.overlaps-thing` where it would rest inside another thing's solid, ...). A place on the ground is kept clear of each standing body exactly as the map step cuts
     that body's own size class's ground round the thing (its radius, the cut's room and the grid's rounding,
-    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. With no such place
-    near, the refusal says to move and try again, or to set it down on a surface. By a thing that stands on another's
+    `ground::cut_round`; #6320): a medium, large or giant holder is never left off its own ground. `here` is in front
+    of the body, the way it faces, then beside it, then behind it, in each the nearest place first; what lies past a
+    wall, a fence or anything else that stands between comes last. A place where it would bury a Soul or shut one in
+    is passed over for the next. With none left the refusal says what is in the way and one next step. By a thing that stands on another's
     top (`next_to`, `against`, `in_front_of`, `behind`) what is at most 550 mm high and has room on that top when it is
     empty goes on that same top, or is refused `setdown.no-room` with the next step (#10338); what is higher or larger
     goes on the ground by it. It is put down only within the

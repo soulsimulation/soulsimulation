@@ -95,6 +95,7 @@ async fn world(listener: UnixListener, answered: Arc<AtomicUsize>) {
                     detail: None,
                     stand: None,
                     next: None,
+                    said: None,
                 }
             } else if i.sequence >= 100 {
                 sequence += 1;
@@ -108,6 +109,7 @@ async fn world(listener: UnixListener, answered: Arc<AtomicUsize>) {
                     detail: None,
                     stand: None,
                     next: None,
+                    said: None,
                 }
             } else {
                 sequence += 1;

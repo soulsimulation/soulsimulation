@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:beach_sign",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "A wooden sign on a post that says The Beach, Salton Sea.",
+    "sign": "sign",
+    "signpost": "signpost",
+    "shore_sign": "shore sign"
+  },
+  "card": { "text": "card", "category": "sign", "synonyms": ["signpost", "shore_sign"] }
+}

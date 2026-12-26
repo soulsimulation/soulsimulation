@@ -177,6 +177,9 @@ export class WorldRtsCamera {
   private leftAt: number | null = null;
   private lifted = 0;
   private columnCaster = new THREE.Raycaster();
+  /** This frame: the eye is being moved by the keys, the stick or a rise; the view was aimed at a point by a flight or from outside. */
+  private moving = false;
+  private aimed = false;
   private touchHeld = false;
   private touchFlewAt = -Infinity;
   private onStart = () => { this.dragging = true; this.markerAge = 0; this.dragFrom = this.boundControls?.target.clone() ?? null; this.startLookBlend(); };
@@ -353,7 +356,7 @@ export class WorldRtsCamera {
   private adopt() {
     const c = this.bind(), w = this.written;
     if (!w || !c.target.equals(w.target)) {
-      if (!w || toPivot(w.eye, w.target).angleTo(toPivot(this.camera.position, c.target)) > 1e-4) { this.look = { yaw: 0, pitch: 0 }; this.lookBlend = null; }
+      if (!w || toPivot(w.eye, w.target).angleTo(toPivot(this.camera.position, c.target)) > 1e-4) { this.look = { yaw: 0, pitch: 0 }; this.lookBlend = null; this.aimed = true; }
       this.pivot.copy(c.target); this.write(c);
     }
     return c;
@@ -391,6 +394,17 @@ export class WorldRtsCamera {
   }
   /** B2: per frame after controls.update() (which aims the camera at controls.target): re-apply the head offset. */
   afterControls() { if (this.o.mode() === 'manual' && this.enabledNow() !== false) this.applyLook(); }
+  /** After update(), the page raised the eye by `metres` to keep it off the ground. The pivot rises by the same, so the view
+   * keeps its pitch and heading: only the viewer's own look turns it. A view held on its pivot (a left-drag orbit, a flight, a
+   * framing from outside) stays on it instead. False: not this camera's frame, or its target is somebody else's. */
+  raised(metres: number): boolean {
+    const w = this.written, eye = this.camera.position;
+    if (this.o.mode() !== 'manual' || this.enabledNow() === false || !w || this.o.controls().target.distanceTo(w.target) > 1e-6) return false;  // OrbitControls rounds its target anew
+    const orbited = Math.hypot(eye.x - w.eye.x, eye.y - metres - w.eye.y, eye.z - w.eye.z) > 1e-5;
+    if (this.moving || !this.aimed && !orbited) this.pivot.y += metres;
+    else { this.camera.up.set(0, 1, 0); this.camera.lookAt(this.pivot); this.applyLook(); }
+    this.write(this.bind()); return true;
+  }
   /** Diagnostics/tests: the current head offset. */
   get headLook(): Readonly<HeadLook> { return this.look; }
   /** Keep the controls' start/end hooks on the current controls object (it is recreated on input release). */
@@ -450,7 +464,7 @@ export class WorldRtsCamera {
   update(seconds: number): boolean {
     const dt = Number.isFinite(seconds) ? Math.max(0, Math.min(.1, seconds)) : 0;
     if(this.leftAt!==null)this.lifted+=this.camera.position.y-this.leftAt;
-    const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
+    this.aimed=!!this.flight;const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
     let changed = false;
     if (mode !== 'manual' && this.lookActive()) { this.look = { yaw: 0, pitch: 0 }; this.lookBlend = null; }
     if (this.flight) {
@@ -466,6 +480,7 @@ export class WorldRtsCamera {
     // #10724: what is left of a movement never outlives your camera: a flight, Follow or Broadcast ends it, and it never takes them over
     if(this.enabledNow()===false||(!asked&&(mode!=='manual'||this.flight)))this.glide.stop();
     const moving=dt>0&&(asked||this.glide.moving);if(!moving&&dt>0){this.heightSpeed.reset();this.indoorFloor.reset();this.lifted=0;}
+    this.moving=moving&&this.enabledNow()!==false;
     if((moving||turn.yaw||turn.pitch)&&this.enabledNow()!==false){
       const movement=moving?this.moveStep(direction,dt):{forward:0,right:0,up:0};
       c=this.startManualInput();
@@ -578,12 +593,12 @@ export class WorldRtsCamera {
     const m=farLimit(e);return [e[0]-m,e[1]-m,e[2]+m,e[3]+m];
   }
   private pivotInBounds(p:THREE.Vector3){const r=this.pivotRect();return !r||(p.x>=r[0]&&p.x<=r[2]&&p.z>=r[1]&&p.z<=r[3]);}
-  /** Pivot := drawn ground under the screen centre; the camera does not move. */
+  /** Pivot := drawn ground under the screen centre, exactly on the gaze; the camera neither moves nor turns. */
   reanchor(): boolean {
     const c = this.adopt(); this.camera.updateMatrixWorld();
     const p = centreGround(this.camera, this.o.scene(), Math.max(600, this.camera.position.distanceTo(this.pivot) * 1.5));
     if (!p || p.distanceTo(this.camera.position) < 1) return false;
-    this.pivot.copy(p); this.write(c); return true;
+    this.pivot.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(new THREE.Vector3()), p.distanceTo(this.camera.position)); this.write(c); return true;
   }
   release(){this.clearInput();this.flight=null;}
   dispose() {

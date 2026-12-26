@@ -142,3 +142,15 @@ test('a road and a lawn drawn again on new ground give back what they were drawn
   for (const e of [road, lawn]) inner.drawn.get(e.id)!.obj.traverse((c) => { const g = (c as THREE.Mesh).geometry; if (g) assert.ok(kept.has(g), 'what is drawn now is not given back'); });
   layer.dispose();
 });
+
+test('the ground\'s last metres past the world\'s edge wear the paint that reaches it, and their own colour where none does (#10677)', async () => {
+  const Layer = await layerClass(), build = (paint: boolean) => {
+    const model = new WorldModel({ constants: { extent: 400, ground: 'land' }, seed: 'edge', state: { ground: { palette: 'dust' } } as never }); for (const d of CORE_KIT) model.defineDef(d, 'core', 0);
+    if (paint) { const r = applyBatch(model, { ops: [{ op: 'place', def: coreRef('ground-paint'), shape: { area: [[-203, -203], [0, -203], [0, 203], [-203, 203]] }, params: { material: 'sand', color: '#a67847', edge: 0 } }] } as never, 'god', 1); assert.equal(r.result.accepted, true, JSON.stringify(r.result)); }
+    const { inner } = layerOn(Layer, model); inner.rebuildTerrain(); const out = new Map<string, number[]>();
+    for (const m of inner.sectors.values()) { const p = m.geometry.attributes.position, c = m.geometry.attributes.color; for (let i = 0; i < p.count; i++) out.set(`${p.getX(i)},${p.getZ(i)}`, [c.getX(i), c.getY(i), c.getZ(i)]); } return out;
+  };
+  const bare = build(false), now = build(true), want = new THREE.Color('#a67847').toArray(), level = (v: number) => new THREE.Color(v, v, v).convertLinearToSRGB().r * 255; let on = 0;
+  for (const [at, c] of now) { const [x, z] = at.split(',').map(Number), past = Math.max(Math.abs(x), Math.abs(z)) > 200; if (past && x < 0) { on++; c.forEach((v, i) => assert.ok(Math.abs(level(v) - level(want[i])) < 3, `${at}: ${c.map(level)}`)); assert.ok(level(bare.get(at)![2]) - level(c[2]) > 20); } else assert.deepEqual(c, bare.get(at)); }
+  assert.ok(on > 100, `${on} points past the edge`);
+});

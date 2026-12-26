@@ -1,0 +1,14 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:lot_fence_boards",
+  "owner": "thing",
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "text": {
+    "card": "Rough posts and boards along the front and sides of a lot, with a way in.",
+    "fence": "fence",
+    "wooden_fence": "wooden fence",
+    "board_fence": "board fence"
+  },
+  "card": { "text": "card", "category": "fence", "synonyms": ["wooden_fence", "board_fence"] }
+}

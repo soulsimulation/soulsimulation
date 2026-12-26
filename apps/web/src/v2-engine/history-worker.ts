@@ -1,8 +1,8 @@
 // R2 (0.133): the history worker the old page seeks a moved world's past with, copied from the v2 page's
 // (v2/web/src/history/worker.ts, V9 #2719), not imported. A seek is V4's two requests, the day's bundle index and the
 // bundle that holds the moment, inflated and validated by the replica's historyTimeline, so the page's thread
-// only turns the records into takes (history.ts). Only the WASM module, the header and the day indexes read are kept
-// between seeks, and none of them once its read failed (#6357). The node records are read as the stream worker reads them, the fields the bridge reads.
+// only turns the records into takes (history.ts). Only the WASM module, the header, the day indexes read and the last
+// minute read are kept between seeks, and none of them once its read failed (#6357). The node records are read as the stream worker reads them, the fields the bridge reads.
 import init, { historyTimeline } from 'replica';
 import * as replica from 'replica';
 import { decode } from './source/profile.ts';
@@ -12,8 +12,8 @@ import { rowsKept, type MovedRows } from './source/moving.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, dayIndexOf, headerKey, walk, type DayIndex } from './history-keys.ts';
-import { dayKeeper, named, once } from './history-keep.ts';
-import { GroundSender, buffersOf, groundIn, type GroundNews } from './ground-versions.ts';
+import { dayKeeper, lastKept, named, once } from './history-keep.ts';
+import { GroundSender, buffersOf, groundsOf, type GroundNews } from './ground-versions.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -112,21 +112,8 @@ function readAhead(base: URL, at: number, now: number, floor?: number) {
 }
 
 const saidLate = new Set<string>();
-async function seek(base: URL, seq: number, at: number, now: number, floor?: number, until = 0) {
-  round++;
-  if (under && under.from <= at && at < under.to) under.wanted = true;
-  else if (under) under.stopped = true;
-  const head = header(base);
-  // V4's walk (history-keys.ts): back over days with no index (a still world's) to the newest that has one, asking for
-  // no day after the world's own today (`now`, the page's world time) nor before its first (`floor`)
-  const today = Math.floor(now / DAY_US);
-  // read again when a read ahead stopped before the seek knew it wanted that bundle, or the copy it names has gone
-  const got = await named(() => walk(at, now, floor, (day) => dayIndex(base, day, today)), (key) => {
-    if (under?.key === key) Object.assign(under, { stopped: false, wanted: true });
-    return bundle(base, key);
-  }, days.forget);
-  if (!got) throw new Error(`no history in the year before ${at} µs`);
-  const { found, read: stored } = got;
+/** A bundle's minute, read whole: all of it that is the same for every moment in it. */
+async function readMinute(found: { key: string; sha: Uint8Array }, stored: Uint8Array, head: Promise<Uint8Array>) {
   await ready();
   const inflated=await inflate(stored);
   // Read the extent only to request the validated API. No node/effect is exposed before it validates the entire batch.
@@ -138,12 +125,35 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const read=nodesOf(extent,replica.roamAt),nodes=(out.get(2) as Map<number,unknown>[]).map(read);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
-  const samples=motion(nodes,from),later=await found.later(),start=num(out.get(4)),length=num(out.get(5));
+  const start=num(out.get(4)),length=num(out.get(5));
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
-  const since=Math.max(num(out.get(1)),at),last=Math.max(start+length,Math.min(later??until,until));
-  const moved=rowsKept(replica.roamAt,nodes,transitions,since,last,found.thinned?start+length:last);
-  const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
-  post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(found.thinned?{thinned:true as const}:{}),...(Object.keys(courses).length?{courses}:{}),...(moved?{moved}:{})}},buffersOf(ground));
+  return {grounds:groundsOf(out),shown:{start,length,nodes,samples:motion(nodes,from),timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(Object.keys(courses).length?{courses}:{})}};
+}
+/** The last minute read: a second step into it reads nothing. It is let go a minute after the last step into the past,
+ *  or with the worker: nobody tells the worker when the viewer goes back to now. */
+const minutes = lastKept<Awaited<ReturnType<typeof readMinute>>>(60_000);
+async function seek(base: URL, seq: number, at: number, now: number, floor?: number, until = 0) {
+  round++;
+  if (under && under.from <= at && at < under.to) under.wanted = true;
+  else if (under) under.stopped = true;
+  const head = header(base);
+  // V4's walk (history-keys.ts): back over days with no index (a still world's) to the newest that has one, asking for
+  // no day after the world's own today (`now`, the page's world time) nor before its first (`floor`)
+  const today = Math.floor(now / DAY_US);
+  // read again when a read ahead stopped before the seek knew it wanted that bundle, or the copy it names has gone
+  const got = await named(() => walk(at, now, floor, (day) => dayIndex(base, day, today)), async (key, found) => {
+    const id = `${key} ${found.sha}`, kept = minutes(id);
+    if (kept) return () => kept;
+    if (under?.key === key) Object.assign(under, { stopped: false, wanted: true });
+    const stored = await bundle(base, key);
+    return () => minutes(id, () => readMinute(found, stored, head));
+  }, days.forget);
+  if (!got) throw new Error(`no history in the year before ${at} µs`);
+  const { found, read } = got, { grounds, shown } = await read(), { start, length, nodes, timeline } = shown;
+  const later=await found.later(),since=Math.max(timeline.from,at),last=Math.max(start+length,Math.min(later??until,until));
+  const moved=rowsKept(replica.roamAt,nodes,timeline.transitions,since,last,found.thinned?start+length:last);
+  const ground=sender.news(grounds);
+  post({t:'seeked',s:{...shown,...(ground?{ground}:{}),seq,at,next:later,...(found.thinned?{thinned:true as const}:{}),...(moved?{moved}:{})}},buffersOf(ground));
 }
 const sender = new GroundSender();
 
