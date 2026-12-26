@@ -402,12 +402,12 @@ export class WorldRtsCamera {
     ray.setFromCamera(new THREE.Vector2(((x-rect.left)/rect.width)*2-1,-((y-rect.top)/rect.height)*2+1),this.camera);return ray;
   }
   /** The first visible pickable surface under the pointer that the camera does not see through (glass, mist) and the way it faces, else the drawn ground, else y = 0 (within the far limit). */
-  private pick(x:number,y:number):{point:THREE.Vector3;normal:THREE.Vector3|null}|null{
+  private pick(x:number,y:number):{point:THREE.Vector3;normal:THREE.Vector3|null;wild?:boolean}|null{
     this.camera.updateMatrixWorld();const ray=this.pointerRay(x,y),far=Math.max(600,this.farLimit()*1.5);
     for (const hit of RAYS.nearest(this.o.pickRoots(), ray)) if ((hit.object as THREE.Mesh).isMesh && shown(hit.object) && hit.distance > .5) {
       const m=hit.object.matrixWorld.clone(),copy=hit.object as THREE.InstancedMesh;if(copy.isInstancedMesh&&hit.instanceId!==undefined){const at=new THREE.Matrix4();copy.getMatrixAt(hit.instanceId,at);m.multiply(at);}
       const n=hit.face?hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(m)):null;if(n&&n.dot(ray.ray.direction)>0)n.negate();
-      return {point:hit.point.clone(),normal:n&&Number.isFinite(n.x)?n:null};
+      return {point:hit.point.clone(),normal:n&&Number.isFinite(n.x)?n:null,wild:!!hit.object.userData.scatter};
     }
     const land=this.pickLand(x,y);return land&&{point:land,normal:null};
   }
@@ -595,7 +595,7 @@ export class WorldRtsCamera {
     const {world,ready}=this.landingWorld(hit.point),memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
     const next=choosing(world,all=>{
       let mine=0;const w:LandingWorld={...all,solid:(a,u,far)=>{mine++;return all.solid(a,u,far);}};
-      const entry=enterBuilding({click,world:w,nodes,thing,memo});  // #10951: does this click mean "go inside", or out again?
+      const entry=enterBuilding({click,world:w,nodes,thing,wild:found?.wild,memo});  // #10951: does this click mean "go inside", or out again?
       if(entry==='stay'||!entry&&!found)return 'stay' as const;
       const to=entry&&!entry.met?null:landing(click,all.cut===undefined?all:{...all,cut:Math.max(0,all.cut-mine)}),there=!entry||!!to&&roomIn(nodes!,to.eye,memo)===entry.room;  // a thing or the floor in the room: the landing before it, when that is in the room
       const door=(at:V3)=>nodes&&throughDoor(w,nodes,eye,at,memo);  // open: in, or out, through it; else the picture goes dark on the way

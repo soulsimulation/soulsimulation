@@ -197,6 +197,9 @@ test('an open door is flown through in the light, in and out, on foot and from a
     } finally { end(); }
   }
 });
+test('a scattered tree with a cover like a roof is no room: landed before, as any tree', () => {
+  for (const wild of [false, true]) { const m = shed(5, 4, 2.6, 1); for (const b of m) b.userData.scatter = wild; const s = scene(m), { rts, camera, frame, end } = page(s, [9, 3, 9], [2.4, 1.3, 0.5], null); try { frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); for (let n = 0; n < 150; n++) frame(); const p = camera.position; assert.equal(Math.abs(p.x) < 2.5 && Math.abs(p.z) < 2, !wild, `wild ${wild}: ${p.toArray()}`); } finally { end(); } }
+});
 test('no way through a door somebody stands in, nor a long way round; the way ends where it should, looking as it should', () => {
   const s = scene(shed(5, 4, 2.6, 1)), from: V3 = [1.5, 1.7, 9], to: V3 = [-1, 1.6, -1], way = throughDoor(s, hut, from, to); assert.ok(way);
   assert.equal(throughDoor({ ...s, bodies: [{ at: [0, 0, 2], face: [0, 0, 1] }] }, hut, from, to), null, 'a Soul in the door');

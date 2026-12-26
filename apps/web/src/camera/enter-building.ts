@@ -250,13 +250,14 @@ function around(w: LandingWorld, eye: V3, floor: number, high: number): Room | n
 // ---- the click
 
 export type Ask = { click: Click; world: LandingWorld; nodes: Nodes | null; /** The thing that was clicked (a node's id), when the page knows it. */ thing: string | null;
+  /** The page's own scattered trees and rocks: under a fir's crown is no room. */ wild?: boolean;
   /** What needs no ray, kept for a choice made in slices (landing.ts, `choosing`), which asks again from the start each time. */ memo?: Map<string, unknown> };
 const kept = <T>(memo: Map<string, unknown> | undefined, key: string, make: () => T): T => { if (memo?.has(key)) return memo.get(key) as T; const v = make(); memo?.set(key, v); return v; };
 /** The room a point is in. */
 export const roomIn = (nodes: Nodes, p: V3, memo?: Map<string, unknown>) => roomAt(kept(memo, 'rooms', () => roomsOf(nodes)), p, 0.3)?.id ?? null;
 /** Where this click leads into or out of a building; 'stay': it means nothing (a bare wall from inside); null: it is no click on a
  *  building, or nobody can stand in it or before a door of it. */
-export function enterBuilding({ click: c, world, nodes, thing, memo }: Ask): Entry | 'stay' | null {
+export function enterBuilding({ click: c, world, nodes, thing, wild, memo }: Ask): Entry | 'stay' | null {
   // when the time to choose is over (landing.ts, `choosing`): the best so far, and no further room is looked at
   let asked = 0; const w: Timed = { ...world, late: () => world.cut !== undefined && asked > world.cut, solid: (from, u, far) => { asked++; return world.solid(from, u, far); } };
   const p = c.point, off: V3 = [p[0] - c.eye[0], p[1] - c.eye[1], p[2] - c.eye[2]], l = Math.hypot(...off) || 1, ray: V3 = [off[0] / l, off[1] / l, off[2] / l], all = nodes ? kept(memo, 'rooms', () => roomsOf(nodes)) : [], whole = (id: string) => kept(memo, `b ${id}`, () => buildingOf(nodes!, all, id));
@@ -311,7 +312,7 @@ export function enterBuilding({ click: c, world, nodes, thing, memo }: Ask): Ent
       return to && far < l ? { ...to, by: go(c.eye, ray, far) } : to;
     }
   }
-  if (node && moves(nodes!, node) || w.solid(c.eye, UP, 6) !== null && l < 8) return null;
+  if (wild || node && moves(nodes!, node) || w.solid(c.eye, UP, 6) !== null && l < 8) return null;
   const drawn = drawnRoom(w, c, c.thing?.center ?? null), v = drawn && bestView(w, c, drawn.room, [], drawn.seed, null, [], memo);
   return v ? inside(drawn!.room, v, null) : null;
 }
