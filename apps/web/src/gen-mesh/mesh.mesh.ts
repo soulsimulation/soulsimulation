@@ -73,7 +73,7 @@ const meshBuilder: MeshBuilder = {
     // VOCAB-MECH: GLBs outside the eager set load when the thing comes near the camera or in the background (lazy-assets.ts)
     const load = (sha: string = make.asset, target: THREE.Object3D = holder) => { return loadAsset(sha).then((gltf) => {
       kept.add(sha);
-      if (gone) return;
+      if (gone) { assetShown(sha, false); return; }   // taken away meanwhile (a page that opens begins with an older state of the world): the card does not wait for it
       const loaded = instantiate(gltf, { box: ctx.def.size.box as [number, number, number] });
       const v = variants.get(sha); if (v) v.inst = loaded; else inst = loaded;
       // flat things (rugs, boards, plates a few cm thick) would z-fight with gently uneven ground: draw them
@@ -99,7 +99,7 @@ const meshBuilder: MeshBuilder = {
         }));
       }
     }).catch(() => {
-      if (gone || assetHidden(sha)) return;
+      if (gone || assetHidden(sha)) { assetShown(sha, false); return; }
       // the asset is missing or broken: a soft placeholder of the def's size, so the place is still visible
       const [w, h, d] = ctx.def.size.box;
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), ctx.materials.get('paint', '#b0a090')); m.position.y = h / 2; m.name = 'asset missing';

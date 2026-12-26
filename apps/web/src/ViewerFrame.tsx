@@ -1,5 +1,6 @@
 import {NavbarMenu} from './NavbarMenu.tsx';
 import {FullscreenToggle} from './FullscreenToggle.tsx';
+import {ConversationChoice} from './Subtitles.tsx';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react';
 import {ImportCredits} from './ImportCredits.tsx';
 import { createPortal } from 'react-dom';
@@ -19,7 +20,7 @@ import { arrivalGate } from './gen-mesh/lazy-assets.ts';
 import { TouchHints } from './touch/hints.tsx';
 import { v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
-import { landingNow, momentTick } from './v2-engine/moment-link.ts';
+import { landingNow, linkOpening, momentTick } from './v2-engine/moment-link.ts';
 import { TimePanel } from './TimePanel.tsx';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
@@ -95,12 +96,14 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
   // Until it lands, the arrival card stays up and the pill says Loading…: the present is never shown first. It lifts
   // anyway when the world keeps no history, or a while after a seek that found nothing, so a link never holds the page.
   const [landing, setLanding] = useState(landingMoment !== null), [seeked, setSeeked] = useState(false);
+  // until then the view does not yet list what its first picture needs (moment-link.ts mayListOpening)
+  useLayoutEffect(() => { linkOpening.awaitsPast = landing; return () => { linkOpening.awaitsPast = false; }; }, [landing]);
   // A link's seek does not wait for the live stream: the moment is read from the world's history, and the page's first
   // picture is then the recording's (LiveWorld's arrival takes whichever take it is given first). Opened cold on
   // soul.game, the stream starts at its last checkpoint (Eden: an hour back) and reached now 10 to 11 s in, and the
   // seek waited for that; now it leaves as soon as the view and the history are there, about 1 s in. The world's now a
   // seek is never past is then the wall clock's (moment-link.ts landingNow); a world whose clock is its own waits for
-  // the stream's clock to reach the moment or now, as before.
+  // the stream's clock to reach the moment or now: the stream's own word, since nothing is drawn until the seek is in.
   const open = () => {
     if (opened.current || !handle) return;
     const drawn = state?.shownTick != null && !state.loading, h = v2History();
@@ -117,7 +120,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     }
     // #3358: the moment's bundle is read ahead, at once, so a seek that has to wait for the stream only applies it
     if (!readAhead.current) { readAhead.current = true; void h.prepare(landingMoment, null, true).catch(() => {}); }
-    const now = landingNow(drawn ? state!.shownTick : null, landingMoment, Date.now() * 1000);
+    const now = landingNow(drawn ? state!.shownTick : handle.streamNow?.() ?? null, landingMoment, Date.now() * 1000);
     if (now === null) return;
     opened.current = true;
     if (linkTimeVerdict(landingMoment, now, Date.now() * 1000, true, 0) === 'future') { sayLinkNote(LINK_NOTES.future); setLanding(false); return; }
@@ -299,6 +302,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
       {phoneSheet&&kind!=='follow'&&followable&&state?.flyingTo!==followable&&<button type="button" disabled={!handle||arriving||state?.presentation==='history'} onClick={()=>{handle?.flyToSoul?.(followable,{chip:coarse});dismiss();}}>Follow {selectedName ?? 'this Soul'}</button>}
       {held&&followable&&<button type="button" disabled={!handle||arriving||state?.presentation==='history'} onClick={()=>{handle?.flyToSoul?.(followable,{chip:coarse});dismiss();}}>Follow {followName ?? 'this Soul'} again</button>}
       {kind==='follow'&&<button type="button" onClick={()=>{yourCamera();dismiss();}}>Stop following</button>}
+      <ConversationChoice/>
       <button type="button" onClick={()=>{dismiss();onNavigationChange(true);}}>Camera controls</button><FullscreenToggle/></>}
     </NavbarMenu>
   </div>;
@@ -317,7 +321,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
         <p><b>Broadcast</b> directs itself, cutting between Souls and whatever is happening. Any drag, scroll or move key gives you the camera; <b>the camera button</b> (top left, beside Live) returns it.</p>
         {touch ? <><h3>Touch</h3>
           <ul className="camera-keys"><li><span>Thumb, lower left</span><span>walk (hold still first to keep walking)</span></li><li><span>One finger</span><span>look around in place</span></li><li><span>Pinch</span><span>glide toward or away</span></li><li><span>Two fingers up · down</span><span>rise · lower</span></li><li><span>Double-tap</span><span>fly there</span></li><li><span>Tap a Soul or its name plate</span><span>follow it</span></li><li><span>Swipe sideways while following</span><span>the next Soul</span></li><li><span>Tap the ground while following</span><span>your camera, there</span></li></ul></> : <><h3>Mouse</h3>
-          <ul className="camera-keys"><li><span>Drag</span><span>orbit around the centre</span></li><li><span>Right-drag</span><span>look around in place</span></li><li><span>Scroll</span><span>zoom toward the pointer</span></li><li><span>Double-click</span><span>fly there</span></li><li><span>Click a name plate</span><span>meet that Soul</span></li></ul>
+          <ul className="camera-keys"><li><span>Drag</span><span>turn around what you press</span></li><li><span>Right-drag</span><span>look around in place</span></li><li><span>Scroll</span><span>zoom toward the pointer</span></li><li><span>Double-click</span><span>fly there</span></li><li><span>Click a name plate</span><span>meet that Soul</span></li></ul>
           <h3>Keyboard</h3>
           <ul className="camera-keys"><li><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>forward · back · sideways, staying level</span></li><li><span>← → · ↑ ↓</span><span>turn · look up and down</span></li><li><span><kbd>Q</kbd><kbd>E</kbd></span><span>lower · raise</span></li><li><span><kbd>R</kbd><kbd>F</kbd></span><span>raise · lower, too</span></li><li><span><kbd>Shift</kbd></span><span>faster</span></li><li><span><kbd>Alt</kbd></span><span>slow precision movement</span></li></ul></>}
         <p className="camera-help-follow"><b>Follow</b> a Soul from its card{touch ? ' (or tap it)' : ''}: the camera stays on it. Drag orbits around it, scroll zooms{touch ? ', pinch zooms' : ''}. {touch ? 'Tap the ground or choose Free to stop following' : 'Right-drag, a navigation key, or Free stops following'}, right where you are.</p>
