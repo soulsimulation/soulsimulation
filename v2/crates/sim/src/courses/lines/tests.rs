@@ -835,7 +835,7 @@ fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     };
     assert_eq!(s.driver, None, "by itself");
     assert_eq!(driven("wheel").unwrap().driver, Some(2));
-    assert_eq!((driven("hold"), driven("seat")), (None, None));
+    assert_eq!((driven("hold"), driven("none")), (None, None));
 }
 
 #[test]
