@@ -455,12 +455,26 @@ async function own() {
   await film('own-boards', marks.boards - 1000, marks.sits + 3000, { fixed: { position: NEAR.eye, target: NEAR.at, fov: 50 } }, 24);
   await film('own-open-water', marks.sat, marks.sat + 4000, { fixed: { position: [-134.5, Y + 2.2, -5.5], target: [-142, Y, -13], fov: 50 } }, 12);
 }
+/** A library boat placed into the running world: is it boarded and rowed as the one the world began with? */
+async function placed() {
+  const { pairCreator } = await import('../../../tools/playtest/rack-bay/rack-bay.mjs'), NAME = 'land-west-lake-rowboat', sol = await seat('sol');
+  await viewer.until(() => node(NAME), 60_000); const old = node(NAME), berth = old.pos.map((x) => x / 1e6), full = async (r) => { for (let k = 0; k < 6 && r?.stillRunning; k++) r = await sol.cli('receipt'); return JSON.stringify(r).slice(0, 900); };
+  const at = (id) => viewer.nodes.get(id)?.pos?.map((x) => +(x / 1e6).toFixed(2));
+  const god = await pairCreator({ world: page.world, worldDir: page.world.dir, dir }); let ground = null;
+  for (let i = 0; i < 60 && !ground; i++) { ground = ((await god('describe')).nodes ?? []).find((n) => /ground/.test(n.kind ?? ''))?.id ?? null; if (!ground) await sleep(500); }
+  await sol.cli('act', 'walk:-120,26', '--wait');
+  const row = async (what, id) => { const b = clientKey(id); say(`${what}: gets in`, { answer: await full(await sol.cli('act', `ride:${b}`, '--wait')) }); const from = at(id); say(`${what}: steers`, { answer: await full(await sol.cli('act', `carrier:steer:${b}`, 'x=-140', 'z=4', '--wait')) }); await sleep(12_000); say(`${what}: went`, { from, to: at(id), course: Object.keys(viewer.nodes.get(id) ?? {}) }); };
+  say('the old one goes', { answer: brief(await god('batch', JSON.stringify([{ op: 'remove', node: clientKey(old.id) }]))) });
+  say('placed', { answer: brief(await god('batch', JSON.stringify([{ op: 'place', name: 1, kind: 'eden:rowing_boat', in: ground, at: berth, yaw: 0 }]))) }); await sleep(4000);
+  const mine = [...viewer.nodes.values()].find((q) => q.kind.startsWith('eden:rowing_boat') && q.id !== old.id && q.pos && Math.hypot(q.pos[0] / 1e6 - berth[0], q.pos[2] / 1e6 - berth[2]) < 1);
+  say('found', { yes: !!mine }); await row('placed into the running world', mine.id); await god.quit();
+}
 let bad = 0;
 try {
   if (what === 'crowd') process.env.V2_SEED_SOULS = '80';
   page = await startOldPage({ template: 'worlds/templates/eden-2026.json', dir: join(dir, 'world'), timeoutMs: 500_000, log: () => {} }); say('the world and its page run', { commit: process.env.SCENE_OF ?? null });
   viewer = await streamViewer({ world: page.world }); await viewer.until((v) => v.nodes.size > 100, 60_000);
-  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars, own }[what] ?? easel)();
+  await ({ boat, works, castoff, hands, crowd, follow, gene, float, oars, own, placed }[what] ?? easel)();
 } catch (e) { bad = 1; say('failed', { why: String(e?.stack ?? e).replaceAll(process.cwd(), '').replace(/https?:\S+/g, '<page>').slice(0, 1200) }); }
 finally { await end(); closeViewers(); for (const s of seats) await s.stop().catch(() => {}); await page?.stop().catch(() => {}); }
 process.exit(bad);
