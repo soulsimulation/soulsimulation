@@ -5509,17 +5509,9 @@ impl Assembly {
         // [`way_refuses`] off: the straight way's walks, kept for a part that cannot be fed either, and what a part
         // that goes straight with no clear track passes through.
         let (mut unswept, mut unclear) = (None, None);
-        // #9142: who of its carriers a part that rests on others would go into on the straight way, standing where it
-        // goes. It is fed then (below), straight up first and then level, where that goes into none of them.
-        let mut in_carrier = None;
         let straight = match (straight, feed.filter(|_| bay)) {
             (Ok(w), Some(feed)) => match (feed.straight)(&*tree, from, end) {
-                Ok(()) => {
-                    let walkers: Vec<Id> = w.iter().map(|w| w.body).collect();
-                    let into = || goes_into(&rest, &walkers, &[from, end], feed);
-                    in_carrier = rests.then(into).flatten();
-                    in_carrier.map_or(Ok(w), |c| Err(into_carrier(c)))
-                }
+                Ok(()) => Ok(w),
                 Err(r) => {
                     let reach = |at| out_of_reach(&rest, at);
                     let legs = match w.is_empty() {
@@ -5549,6 +5541,18 @@ impl Assembly {
             },
             (straight, _) => straight,
         };
+        // #9142: who of its carriers a part that does not stand would go into on the straight way, clear or a last resort,
+        // standing where it goes. It is fed then (below), straight up first and then level, where that goes into nobody.
+        let lies = feed.filter(|_| bay && !s.stands(pk.as_str()));
+        let through = |w: &[Walk]| {
+            let walkers: Vec<Id> = w.iter().map(|w| w.body).collect();
+            goes_into(&rest, &walkers, &[from, end], lies?)
+        };
+        let in_carrier = match &straight {
+            Ok(w) if planned.is_none() => through(w),
+            _ => None,
+        };
+        let straight = in_carrier.map_or(straight, |c| Err(into_carrier(c)));
         // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
         // (judged where its carriers stand: a feed walks nobody to a place first).
         // #8717: a thing at rest that the part would meet at its place itself, whichever way it is brought there: it
@@ -5657,7 +5661,7 @@ impl Assembly {
         };
         let mut feeding = None;
         let mut unfed = None;
-        let mut walks = match (straight, feed.filter(|_| rests)) {
+        let mut walks = match (straight, feed.filter(|_| rests || in_carrier.is_some())) {
             (Ok(w), _) => w,
             (Err(mut r), Some(feed)) => {
                 let fed = fed_stating(&*tree, carriers, from, end, feed, &under, &mut unfed);
@@ -5671,6 +5675,8 @@ impl Assembly {
                 });
                 match fed {
                     Ok(f) => {
+                        // It takes no last resort: this way is clear.
+                        unclear = None;
                         let f = match end.0.y < from.0.y && in_carrier.is_none() {
                             true => lowered_last(&*tree, carriers, from, end, feed).unwrap_or(f),
                             false => f,
@@ -5679,7 +5685,10 @@ impl Assembly {
                         feeding = Some(f);
                         w
                     }
-                    Err(_) if !way_refuses() && unswept.is_some() => {
+                    Err(_)
+                        if !way_refuses()
+                            && unswept.as_ref().is_some_and(|w| through(w).is_none()) =>
+                    {
                         unclear = Some(r);
                         unswept.take().unwrap_or_default()
                     }
