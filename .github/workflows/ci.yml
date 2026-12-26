@@ -1,4 +1,4 @@
-# TRIAL, never merged: one test of a crew's lift and set-down, many times, on five commits (#10920).
+# TRIAL, never merged: one test of a world's own paces, many times, on two commits (#10925).
 name: ci
 on:
   workflow_dispatch:
@@ -9,18 +9,17 @@ defaults:
     shell: bash {0}
 jobs:
   trial:
-    name: crew ground, ${{ matrix.arm }}
+    name: paces, ${{ matrix.arm }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arm: joined, ref: c818e8baaf4cdf5d6f0f6f999d612d32b828f1fa }
-          - { arm: main, ref: cc85dd1be03886eb97725659c17b46b150f17291 }
-          - { arm: things, ref: e96ee908f58a7725637d910517a3f1e80d3de3c6 }
-          - { arm: land, ref: 638fa8d21357d1849aa0ca85b6c562e3619209d6 }
-          - { arm: paces, ref: a009b013878e639e97bfa95d0153e55380a7de25 }
+          - { arm: main-1, ref: 12740dfaef12f4df291e892d41fde630392eda27 }
+          - { arm: main-2, ref: 12740dfaef12f4df291e892d41fde630392eda27 }
+          - { arm: weather-1, ref: 5575435efa6ac5dd4edab9117936a653a9534297 }
+          - { arm: weather-2, ref: 5575435efa6ac5dd4edab9117936a653a9534297 }
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -34,16 +33,16 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 1, ref: "${{ matrix.ref }}" }
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
         working-directory: v2
-      - name: many times, quiet and beside other work
+      - name: many times, six at once
         working-directory: v2
         run: |
-          t=i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_would
-          cargo test -p worldd --test landing_stranger --locked --no-run 2>&1 | tail -2
-          one() { cargo test -p worldd --test landing_stranger --locked -- --nocapture --test-threads=1 $t > /tmp/one.log 2>&1; r=$?; grep -q "1 passed\|1 failed" /tmp/one.log || { echo "did not run"; tail -20 /tmp/one.log; }; return $r; }
-          quiet=0; busy=0
-          for k in $(seq 1 15); do one || { quiet=$((quiet+1)); grep -aE "as a whole build has it|panicked at" /tmp/one.log | cut -c1-600; }; done
-          echo "QUIET red: $quiet of 15"
-          for i in $(seq 1 $(( $(nproc) * 2 ))); do ( while :; do :; done ) & done
-          for k in $(seq 1 15); do one || { busy=$((busy+1)); grep -aE "as a whole build has it|panicked at" /tmp/one.log | cut -c1-600; }; done
-          echo "BUSY red: $busy of 15"
-          kill $(jobs -p); [ $quiet = 0 ] && [ $busy = 0 ]
+          t=paces::a_worlds_own_paces_are_written_once_kept_by_a_fork_and_cleared
+          cargo test -p worldd --test edit_served --locked --no-run 2>&1 | tee /tmp/build.log | tail -2
+          bin=$(sed -n 's/.*Executable.*(\(.*\))$/\1/p' /tmp/build.log | tail -1); case $bin in /*) ;; *) bin=$PWD/$bin ;; esac; ls -l "$bin" || exit 1
+          cd crates/worldd; red=0; ran=0; end=$(( $(date +%s) + 1500 ))
+          for k in $(seq 1 12); do [ $(date +%s) -lt $end ] || break
+            for c in 1 2 3 4 5 6; do mkdir -p /tmp/w/$k-$c; ( TMPDIR=/tmp/w/$k-$c SERVED_ECHO=1 "$bin" --nocapture --test-threads=1 --exact $t > /tmp/w/$k-$c.log 2>&1 ) & done; wait
+            for c in 1 2 3 4 5 6; do l=/tmp/w/$k-$c.log; if grep -aq "1 passed" $l; then ran=$((ran+1)); elif grep -aq "1 failed" $l; then ran=$((ran+1)); red=$((red+1)); echo "--- RED $k-$c"; tail -n 60 $l | cut -c1-500; else echo "did not run"; tail -5 $l; fi; rm -rf /tmp/w/$k-$c; done
+            echo "after round $k: red $red of $ran, $(date +%T)"
+          done
+          echo "RED $red of $ran"; [ $red = 0 ] && [ $ran -gt 0 ]
