@@ -20,6 +20,7 @@ use sim::activity::carry::{F_ORIGIN, origin_taken};
 use sim::ground::scene::{FLOOR, xform_to};
 use worldd::assembly::in_slot;
 use worldd::engine::holds_on;
+use worldd::engine::steps::F_MEMBER_ACTIVITY;
 
 /// A take-apart nothing comes out of for this long has stopped. A bound on the test, not a rule of the build.
 const STOPPED: Duration = Duration::from_secs(240);
@@ -100,6 +101,9 @@ struct Down {
     apart: Id,
     /// Each part in its place, by the place's number, with the place's name.
     parts: BTreeMap<u64, (Id, String)>,
+    /// How much farther than a hand reaches a part is held here, µm: no farther, but where the world lets it down beside
+    /// somebody who stays under it, a tenth of a metre at most.
+    beside: i64,
     read: Reader,
 }
 
@@ -289,6 +293,7 @@ fn set_up_as(
         site,
         apart,
         parts,
+        beside: 0,
         read,
     }
 }
@@ -375,6 +380,21 @@ impl Down {
             return Some((k, format!("{} {}", self.name(t, on.load), on.phase)));
         }
         None
+    }
+
+    /// Whether the take-apart has no crew any more, and with `all` of it out says that nothing is left for it.
+    fn is_over(&self, all: bool) -> bool {
+        let t = self.read.copy.tree();
+        let says = super::teardown::says_in(t, self.apart);
+        let mut stack = vec![t.root()];
+        while let Some(h) = stack.pop() {
+            stack.extend(t.children(h).unwrap_or(&[]).iter().copied());
+            let crew = t.node(h).and_then(|n| n.fields().get(&F_MEMBER_ACTIVITY));
+            if crew == Some(&self.apart.to_value()) {
+                return false;
+            }
+        }
+        !all || says.is_some_and(|s| s.starts_with("member.parts-out: "))
     }
 
     /// Whether Soul `k` is in the take-apart.
@@ -499,6 +519,19 @@ impl Down {
             began.elapsed(),
             super::teardown::says_in(t, self.apart),
         );
+        // The last crew is let go as every other was, and with all of it out the world says that it is over.
+        let done = world_tick(&self.w);
+        while stopped.is_none() && !self.is_over(all) {
+            for part in self.read.read_on() {
+                let at = world_tick(&self.w) - from;
+                self.says(&part, at, &told, &mut feet, &mut why);
+            }
+            let long = world_since(&self.w, done) > Duration::from_secs(150);
+            assert!(!long, "it never ends, {why}");
+            pass(&self.w, Duration::from_millis(250));
+        }
+        let ticks = world_tick(&self.w) - done;
+        println!("OVER {ticks} ticks after the last part lay");
         let handed = self.handed_down();
         println!("HANDED {handed} of {n} from a floor above");
         assert!(stopped.is_none(), "{} of {n} out: {why}", away.len());
@@ -558,7 +591,7 @@ impl Down {
                     let (at, f) = (pose.point(h.middle()).unwrap(), feet[&h.body]);
                     let off = ((at.x - f.x).pow(2) + (at.z - f.z).pow(2)).isqrt();
                     *far = off.max(*far);
-                    if off > FAR {
+                    if off > FAR + self.beside {
                         bad.push(format!("{label}: held from {off} µm away"));
                     }
                 }
@@ -632,6 +665,11 @@ impl Down {
             let text = |k: u64| v.fields.get(&k).map(told).unwrap_or_default();
             match v.name.as_str() {
                 "souls:member-waiting" => {
+                    // Whoever is up there reads that it is they: the body is stated, not only named in the words.
+                    if text(2) == "member.floor-in-use" {
+                        let who = v.fields.get(&5).and_then(|v| read_id(v).ok());
+                        assert!(who.is_some_and(|b| self.bodies.contains(&b)), "{v:?}");
+                    }
                     let said = format!("{} {}", text(2), text(3));
                     if said != *why {
                         println!("tick {at} waits {said}");
@@ -654,6 +692,35 @@ impl Down {
             }
         }
     }
+}
+
+/// The same with no rack: a timber shade without its cloth, whose bents' entry here says that `turn` turn them. Its two
+/// rails come out while both bents are held. One of those who take the first bent down asks to leave as they have hold
+/// of it, and is let go.
+fn bents_come_down(tag: &str, turn: usize) {
+    let bent = super::member_crew::bent_of([2, turn]);
+    let plan = ("shade_site", &[("timber_bent", bent)][..]);
+    let lay = |label: &str| {
+        Some(match label {
+            "bent_a" => (-5_000, -3_000, 90_000),
+            "bent_b" => (-5_000, 3_000, 90_000),
+            "rail_l" => (-2_600, 0, 0),
+            _ => (2_600, 0, 0),
+        })
+    };
+    // As many as turn one bent, one who holds the other, and the one who leaves.
+    let souls = turn as u64 + 2;
+    set_up(tag, plan, (4, souls, None), &lay, false).all_down(&|_| true, true);
+}
+
+#[test]
+fn i9142_two_bents_that_three_turn_come_down_and_one_of_them_leaves() {
+    bents_come_down("9142-down-bents-3", 3);
+}
+
+#[test]
+fn i9142_two_bents_that_four_turn_come_down_and_one_of_them_leaves() {
+    bents_come_down("9142-down-bents-4", 4);
 }
 
 /// The two-storey row's first `set` places, taken down by six joins.
@@ -743,4 +810,38 @@ fn i9142_a_long_chest_comes_down_from_over_a_stage() {
 #[test]
 fn i9142_a_long_chest_comes_down_when_all_who_join_are_on_the_stage() {
     chest_comes_down("9142-down-all-up", Some("block"));
+}
+
+/// And with a sixth, who has nothing to do for it, right between the two below, where the chest comes down: it is sent
+/// clear, and the chest comes down.
+#[test]
+fn i9142_one_who_stands_under_a_long_chest_on_its_way_down_is_sent_clear() {
+    under_the_chest("9142-under-chest").all_down(&|label| label == "chest", false);
+}
+
+/// Six in the take-down of the chest over a stage, the last of them where it comes down.
+fn under_the_chest(tag: &str) -> Down {
+    let plan = ("stage_plan", &super::member_sheets::stage(4_010)[..]);
+    let lay = |label: &str| (label == "chest").then_some((-5_900, -7_800, 0));
+    let stand = [
+        (-4_500, 2_400),
+        (-4_500, 3_300),
+        (-5_300, 2_400),
+        (-1_700, -2_600),
+        (-1_700, -600),
+        (-1_900, -1_400),
+    ];
+    let set = (3, stand.len() as u64, None);
+    set_up_as(tag, plan, set, &lay, false, (&|_| None, &stand))
+}
+
+/// And with that sixth none of theirs, who stays there: those who hold the chest are not kept for as long. It comes down
+/// beside, and they are free.
+#[test]
+fn i9142_nobody_is_kept_holding_a_long_chest_over_one_who_stays() {
+    let mut down = under_the_chest("9142-over-one");
+    let got = down.hands[5].act("activity:leave", down.apart, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    down.beside = 100_000;
+    down.all_down(&|label| label == "chest", false);
 }
