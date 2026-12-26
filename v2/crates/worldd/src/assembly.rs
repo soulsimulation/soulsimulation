@@ -9485,6 +9485,36 @@ mod tests {
         assert_eq!(of(&[]), None);
     }
 
+    /// #11020: a place that the build's own parts leave no way to is tried again a minute later: nobody moves the build.
+    #[test]
+    fn i11020_a_place_the_build_itself_shuts_is_tried_again_a_minute_later() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let (plan, slot) = (w.holders[0], 7);
+        let joins = std::collections::BTreeSet::from([w.bodies[0]]);
+        let tested = Some(Tested::AtRest {
+            thing: Some(plan),
+            loose: false,
+        });
+        let reason = Stated {
+            refusal: refusal("part.out-of-reach", "no way in".to_owned()),
+            tested,
+        };
+        let said = w
+            .asm
+            .skip(&w.tree, (plan, slot), reason, joins.clone(), None, 0);
+        assert_eq!(
+            said.detail,
+            format!(
+                "place {slot} is passed over until a minute has passed or a member joins: no way in"
+            )
+        );
+        for (now, over) in [(TRIED_AGAIN_AFTER - 1, true), (TRIED_AGAIN_AFTER, false)] {
+            w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, now);
+            assert_eq!(w.asm.skipped(plan, slot).is_some(), over, "{now}");
+        }
+    }
+
     /// #8717: a place passed over for one of the build's own members, whose move is not waited for, names that member
     /// and is tried again a minute later, not once the member has moved.
     #[test]
