@@ -333,6 +333,31 @@ impl Room {
         }
     }
 
+    /// The world's creator defines the kind `record`: what the world answers.
+    pub(super) async fn define(&mut self, record: &str) -> Got {
+        let op = Op::Place {
+            name: 1,
+            kind: Name::new(&replica::kinds::defined::kind().0).unwrap(),
+            parent: Ref::Node(self.w.root),
+            at: Spot {
+                slot: None,
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::None,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                replica::kinds::defined::ENTRY,
+                Value::Bytes(record.as_bytes().to_vec()),
+            )]),
+        };
+        let (ws, god, sequence, version) = &mut self.god;
+        *sequence += 1;
+        let (got, _) = send(ws, edit_intent(&self.w, *god, *sequence, *version, op)).await;
+        *version = (*version).max(got.version);
+        got
+    }
+
     pub(super) fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
         let got = self.act(who, verb, on, named);
         assert_eq!(got.kind, 1, "{verb} {named:?}: {got:?}");

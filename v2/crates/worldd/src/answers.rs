@@ -16557,6 +16557,9 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
                     .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
                 skills::form_runner::bind_effects(&d.entry, form)
                     .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
+                // #11112: and each of its stages.
+                sim::forms::bind_stages(&d.entry, form)
+                    .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
             }
         }
     }

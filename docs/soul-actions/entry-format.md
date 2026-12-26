@@ -1070,6 +1070,11 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
 
 - **Its name**, and each argument's in `takes`, is one word an act is sent with: a small letter first, then small letters,
   digits and `_`. A definition with any other is refused (`kind.invalid`).
+- **Its words** are `who`, `starts`, `takes`, `needs`, `steps`, `effects`, `stage`, `stages`, `hatch` and `ends`. A new
+  definition whose form has another word is refused `kind.invalid`, naming the word and the nearest right one, and so is
+  a form that would do nothing: it has no step, effect, stage or hatch (#11112). A form with `stages` (each its own
+  `steps` and `effects`, its effects only a `set` with a `to`) has no steps or effects beside them, and its `stage` names
+  the `int` field that counts the stages done. A kind a world already holds is read as it was.
 - **who** may: `anyone`, `holder`, `world` (a form a timer starts, and only such a form), or `{"link": <type>}`.
 - **starts**: `act` (a Soul's act) or `timer` (set by a `timer` change).
 - **ends** (#6929, optional): a key of the text table, why the thing's activity is over once this form's effects are

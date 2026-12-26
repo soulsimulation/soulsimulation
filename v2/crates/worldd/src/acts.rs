@@ -8659,7 +8659,7 @@ impl Acts {
             // stage of a long form (F11).
             let (resolved, argument) = sim::reach::targets(entry, form, &all)
                 .map_or_else(|_| (entry.clone(), None), |(e, t)| (e, t));
-            let mut lists = match sim::forms::bind_stages(&resolved, form) {
+            let mut lists = match sim::forms::bind_stages_with(&resolved, form, &all) {
                 Ok(Some(stages)) => stages.list.into_iter().map(|s| s.steps).collect(),
                 _ => skills::form_runner::bind_with(&resolved, form, &all)
                     .map(|s| vec![s])
@@ -8861,7 +8861,7 @@ impl Acts {
                 let audiences = BTreeMap::<Id, BTreeSet<Id>>::new();
                 // The binder's refusals and who may's come first, from the run's own path below: a form the binder or who
                 // may refuses is left to it, so its refusal is the same as before.
-                let bound = match sim::forms::bind_stages(&entry, form) {
+                let bound = match sim::forms::bind_stages_with(&entry, form, &all) {
                     Ok(Some(_)) => true,
                     Ok(None) => skills::form_runner::bind_with(&entry, form, &all)
                         .and_then(|_| skills::form_runner::bind_effects_args(&entry, form, &all))
@@ -9041,6 +9041,25 @@ impl Acts {
                         form,
                         intent,
                         limits,
+                        now,
+                    );
+                }
+                // #11112: an act with stages has no steps or effects of its own to bind below: its stages are bound with
+                // its arguments, and run.
+                if hatched.is_none() && sim::forms::staged(&entry, form) {
+                    return forms.commit_with(
+                        w,
+                        &audiences,
+                        &|_| None,
+                        body,
+                        *node,
+                        &entry,
+                        form,
+                        &all,
+                        thing,
+                        &|t| held.get(&t).cloned().unwrap_or_default(),
+                        intent,
+                        Limits { on_spot, ..limits },
                         now,
                     );
                 }
