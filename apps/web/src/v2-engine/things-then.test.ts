@@ -49,6 +49,22 @@ test('a thing on its way then is the takes\' where today has its picture; gone o
   assert.deepEqual([said(world(), car(2)), said(world(), car(2, goes))], [{ [id]: [null, false] }, { [id]: [null, false] }], 'it was not there yet');
 });
 
+test('#11015: what stood in a thing on its way then goes with it: the takes\' where today has its picture, told where it has none', () => {
+  const goes = { course: new Uint8Array(1), turns: true }, id = entityId('loaf'), bike = (x: number, more = {}) => node('c', 'x:bicycle', [x, 0, 0], more), loaf = (parent: string, x = 0) => node('loaf', 'x:loaf', [x, 0, 0], { parent });
+  assert.deepEqual(said(world(bike(1, goes), loaf('c')), world(bike(2), loaf('c'))), {}, 'still in it');
+  assert.deepEqual(said(world(bike(1, goes), loaf('c')), world(bike(2), loaf('root', 9))), {}, 'taken out since');
+  assert.deepEqual(said(world(bike(1, goes), loaf('c')), world(bike(2))), { [id]: [[1, 0, 0], false] }, 'eaten since');
+  assert.deepEqual(said(world(bike(1), loaf('c')), world(bike(2), loaf('c')))[id], [[1, 0, 0], true], 'in one that stood still then');
+});
+
+test('#11015: a lamp in a boat, lit then and out today, is told lit, on the boat\'s way; one that was as it is stays the takes\'', () => {
+  const boat = node('c', 'x:boat', [1, 0, 0], { course: new Uint8Array(1) }), lamp = (on: number, parent = 'c') => node('l', 'x:lamp', [0, 1, 0], { parent, fields: { 40: on } });
+  const told = (then: number, now: number, parent = 'c') => [...all(thingsThen(world(boat, lamp(then)), world(boat, lamp(now, parent)), () => ({ id: 'l' }) as never, (n) => ({ on: !!n.fields?.[40] }) as never))].map(([id, t]) => [id, t.state, t.way, t.same]);
+  assert.deepEqual(told(1, 0), [[entityId('l'), { on: true }, true, false]]);
+  assert.deepEqual(told(1, 0, 'root'), [[entityId('l'), { on: true }, true, false]], 'taken out since, too');
+  assert.deepEqual([told(1, 1), told(1, 1, 'root')], [[], []]);
+});
+
 const KIT = { format: 'souls-entry/1', kind: 'x:bath', owner: 'thing', geometry: { bounds_mm: [600, 900, 600], parts: [{ kind: 'cyl', at: [0, 400, 0], r: 80, h: 800, tint: 'stone' }], palette: { stone: '#9a9488' } } };
 test('a thing that is gone today is drawn by its kind, a thing of the world\'s own as its first scene has it', () => {
   const kind = node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) }), then = world(node('a.1', 'x:bath@aa', [2, 0, -1]), node('a.2', 'eden:bench', [3, 0, 0], { origin: 'e_abcd1234' })), now = world(kind);
@@ -89,6 +105,14 @@ test('a thing that was driven and is gone today is made once and goes its way, t
   const at = (us: number) => { const { p, q } = past.at(us, host, drive, {}, {}, () => 0)[id].pose!; return [...p, ...q].map((v) => +v.toFixed(3)); };
   assert.deepEqual([at(1e6), at(3e6), made.length], [[101, 0, 1, 1, 0, 0, 0], [101, 0, 3, .707, 0, .707, 0], 1]);
   assert.deepEqual([past.at(null, host, null), made[0].gone], [{}, 1]);
+});
+
+test('#11015: what stood in a driven thing and is gone today goes its way with it', () => {
+  const { from, host } = page(), bike = node('v.1', 'x:bicycle', [1, 0, 0], { course: new Uint8Array(1), turns: true }), loaf = node('v.2', 'x:bath@aa', [0, 1, 0.5], { parent: 'v.1' });
+  const now = world(node('k', 'souls:kind', [0, 0, 0], { defines: 'x:bath@aa', entry: bytes(KIT) }), bike), past = new ThingsPast(() => now), id = `${entityId('v.2')}@then`;
+  const drive = { ...from, changes: [], parts: { recorded: { *nodesAt() { yield root; yield bike; yield loaf; }, hasSamples: () => false } }, way: (n: string, us: number) => (n === 'v.1' ? { p: [1e6, 0, us], yaw: us > 2e6 ? Math.PI / 2 : 0 } : null) } as unknown as PastWindow;
+  const at = (us: number) => past.at(us, host, drive, {}, {}, () => 0)[id].pose!.p.map((v) => +v.toFixed(3));
+  assert.deepEqual([at(1e6), at(3e6)], [[1, 1, 1.5], [1.5, 1, 3]], 'half a metre before the middle, also once it has turned');
 });
 
 test('a large world is worked out over frames, once; a jump to another window begins again', () => {
@@ -220,4 +244,11 @@ test('jumps left early keep no more pictures than a look back does', () => {
   const at = (k: number) => ({ changes: [], parts: { recorded: { *nodesAt() { yield root; for (let i = 0; i < N; i++) yield own(`t.${i + 1000}`, 'bowl', { 30: k }); }, hasSamples: () => false } } }) as unknown as PastWindow;
   for (let k = 1; k <= 20; k++) { const w = at(k); for (let f = 0; f < 60; f++) { past.at(1, h, w, {}, {}, clock); ms += 10; } }
   assert.ok(peak <= N + 10, `at most the moment being made: ${peak}`); past.at(null, h, null, {}, {}, clock); assert.equal(live, 0, 'back in the present: none');
+});
+
+test('a thing of a creator’s own kind that had a size of its own is, in the past, as its definition makes it and that much larger', () => {
+  const kind = 'mine:lantern@1220ab', entry = bytes({ format: 'souls-entry/1', kind: 'mine:lantern', geometry: { bounds_mm: [600, 1500, 600], parts: [{ kind: 'cyl', at: [0, 750, 0], r: 300, h: 1500, tint: 'stone' }], palette: { stone: '#27ae60' } } });
+  const then = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }), node('l', kind, [3, 0, 0], { origin: 'e_abcd1234', scale: 1_500_000 })), now = world(node('k', 'souls:kind', [0, 0, 0], { defines: kind, entry }));
+  const model = new WorldModel({ constants: { ground: 'land' }, seed: 'then' }), p = picturesOf(new Set(['l']), then, now, model as never).get('e_abcd1234')!;
+  assert.match(p.e.def, /^v2-mine-lantern-/); assert.ok(p.defs.some((d) => d.ref === p.e.def)); assert.equal(p.e.s, 1.5);
 });
