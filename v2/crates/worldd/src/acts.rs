@@ -4446,14 +4446,14 @@ impl Tie {
 
 /// #7943: whether `body` stands within tie `t`'s reach of its thing in its place ([`crate::parts::placed_near`]), a
 /// link of the tie still held there.
-fn near(tree: &Tree, body: Id, t: &Tie) -> bool {
+fn near(tree: &Tree, now: Option<(Id, Vec3)>, body: Id, t: &Tie) -> bool {
     t.near.is_some_and(|r| {
         ends_at(tree, body, t.soul).any(|l| {
             l.other == t.node
                 && tree
                     .link(l.link)
                     .is_some_and(|(ty, ..)| t.links.iter().any(|n| n == ty.as_str()))
-        }) && crate::parts::placed_near(tree, body, t.node, r)
+        }) && crate::parts::placed_near(tree, now, body, t.node, r)
     })
 }
 
@@ -7124,7 +7124,7 @@ impl Acts {
 
     /// #9221: ends each link held about a thing ([`AboutLink`]) whose body went beyond its distance or is away, told
     /// which at the thing. One not made yet is kept while its body's form at the thing runs.
-    fn end_about(&mut self, tree: &Tree, out: &mut Untied) {
+    fn end_about(&mut self, tree: &Tree, b: &Bodies, out: &mut Untied) {
         let (forms, away) = (&self.forms, &self.away_stood);
         self.about.retain(|a| {
             let held = ends_at(tree, a.body, soul_of_body(tree, a.body)).find(|l| {
@@ -7136,7 +7136,7 @@ impl Acts {
                 return forms.at_node(a.body) == Some(a.node);
             };
             let Some((within,membership))=a.current(&self.kinds,tree) else {return false};
-            let far = !crate::parts::placed_near(tree, a.body, a.node, within);
+            let far = !crate::parts::placed_near(tree, b.pose(a.body), a.body, a.node, within);
             let why = if far {
                 OUT_OF_REACH
             } else if away.contains(&a.body) {
@@ -7258,7 +7258,7 @@ impl Acts {
         };
         self.read_ties(tree, b);
         let mut out = Untied::default();
-        self.end_about(tree, &mut out);
+        self.end_about(tree, b, &mut out);
         let mut left: Vec<(Id, Id, Id)> = Vec::new();
         let forms = &self.forms;
         let away = &mut self.away_stood;
@@ -7288,7 +7288,7 @@ impl Acts {
         self.ties.retain(|body, t| {
             let stood_away = away.contains(body);
             let Some(links) = t.settle(*body, b, forms.at_node(*body), stood_away, |t| {
-                near(tree, *body, t)
+                near(tree, b.pose(*body), *body, t)
             }) else {
                 return true;
             };
@@ -7446,7 +7446,7 @@ impl Acts {
         t.near.is_some()
             && t.seated
             && !b.slots.holders_in(t.on, t.slot).contains(&body)
-            && near(tree, body, t)
+            && near(tree, b.pose(body), body, t)
     }
 
     /// Whether `body`'s Soul has a form act running or waiting to run (`Forms::running`). A run in a repeated move (a
