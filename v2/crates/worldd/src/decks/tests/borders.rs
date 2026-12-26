@@ -202,6 +202,7 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
     let start = |w: &W, bodies: &[Who]| {
         let (tree, header) = (w.live.tree(), w.live.header());
         let mut open = Vec::new();
+        let bodies = (bodies, &BTreeMap::new());
         let given = given_boxes((tree, header), &w.entries, bodies, &mut open).unwrap();
         let ids: Vec<Id> = given.0.iter().map(|g| g.0).collect();
         assert_eq!(given.1.len(), open.len());
@@ -209,7 +210,11 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
     };
     // What a start writes, written.
     let started = |w: &mut W, bodies: &[Who]| {
-        let mut effects = stand_up((w.live.tree(), w.live.header(), 9), &w.entries, bodies);
+        let (at, bodies) = (
+            (w.live.tree(), w.live.header(), 9),
+            (bodies, &BTreeMap::new()),
+        );
+        let mut effects = stand_up(at, &w.entries, bodies);
         for (k, e) in effects.iter_mut().enumerate() {
             e.envelope.sequence = w.live.version() + k as u64;
         }
@@ -259,6 +264,114 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
     assert_eq!(start(&w, &[]).0, []);
     w.set(ring, F_LINE, line(&RING[..4])).unwrap();
     assert_eq!(w.boxes(ring).unwrap().len(), 3);
+}
+
+/// A start judges each body at its own size, as an edit does: beside a row, or outside a ring, a giant is in the way of
+/// what one of the usual size stands clear of.
+#[test]
+fn a_start_judges_each_body_at_its_own_size() {
+    for (points, at, usual, giant) in [
+        (&RING[..2], [-60_000, 56_300], false, false),
+        (&RING[..2], [-60_000, 56_900], true, false),
+        (&RING[..2], [-60_000, 57_400], true, false),
+        (&RING[..2], [-60_000, 58_500], true, true),
+        (&RING[..], [-60_000, 54_600], true, false),
+        (&RING[..], MIDDLE, false, false),
+    ] {
+        let mut w = W::new();
+        let lay = w.lay(&w.hedged, points);
+        w.edit_with(vec![lay], false).unwrap();
+        let who = [stands_at(&w, at)];
+        for (size, stands) in [(Size::Standard, usual), (Size::Giant, giant)] {
+            let bodies = (&who[..], &BTreeMap::from([(soul(), size)]));
+            let world = (w.live.tree(), w.live.header());
+            let given = given_boxes(world, &w.entries, bodies, &mut Vec::new()).unwrap();
+            assert_eq!(given.0.len() == 1, stands, "{size:?} at {at:?}");
+            assert_eq!(given.1.len() == 1, !stands, "{size:?} at {at:?}");
+        }
+    }
+}
+
+/// How wide each body is comes from its record and the world's catalogue of bodies.
+#[test]
+fn a_start_reads_how_wide_a_body_is_from_what_it_wears() {
+    let mut w = W::new();
+    let lay = w.lay(&w.hedged, &RING[..2]);
+    let row = w.edit_with(vec![lay], false).unwrap()[&1];
+    let text = br#"{"format":"souls-entry/1","kind":"way:walker","owner":"family"}"#;
+    let family = defined::read(text, &|_| false).unwrap();
+    let named = Name::new(&family.full).unwrap();
+    w.rules.kinds.insert(family.full, family.kind);
+    let there = stands_at(&w, [-60_000, 56_900]).pose;
+    let mut at_root = there;
+    at_root.frame.node = w.root;
+    at_root.position = Vec3::ZERO;
+    at_root.support = Support::Surface {
+        surface: w.root,
+        height: 0,
+    };
+    let kind = Name::new(&defined::kind().0).unwrap();
+    let says = BTreeMap::from([
+        (defined::NAME, Value::Text(named.clone())),
+        (defined::ENTRY, Value::Bytes(family.bytes)),
+    ]);
+    let wears = BTreeMap::from([(skills::wear::BODY, Value::Bytes(vec![7; 32]))]);
+    let definition = Id::new(Scope([0x5e; 16]), 4).unwrap();
+    for (node, kind, pose, fields) in [
+        (definition, kind, at_root, says),
+        (soul(), named, there, wears),
+    ] {
+        let change = Change::Create {
+            node,
+            kind,
+            pose,
+            audience: Audience::Everyone,
+            fields,
+        };
+        let effect = Effect {
+            envelope: Envelope {
+                sequence: w.live.version(),
+                at: 7,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: pose.frame.node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change,
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let part = Part::of_effects(w.live.header().hash().to_bytes(), vec![effect]).unwrap();
+        w.live.apply(&part).unwrap();
+    }
+    let (tree, header) = (w.live.tree(), w.live.header());
+    let engine = Engine::new(header.clone(), w.rules.clone(), vec![], Scope([98; 16]))
+        .with_loads(&w.entries);
+    let stands = |catalogue: Option<&Catalogue>| {
+        let effects = at_start(&engine, (tree, header, 0), catalogue).unwrap();
+        let boxed = |c: &ChangeRec| match &c.change {
+            Change::Set { node, field, .. } => (*node, *field) == (row, F_SOLIDS),
+            _ => false,
+        };
+        let gives = |e: &Effect| match &e.body {
+            Body::Changes(cs) => cs.iter().any(boxed),
+            _ => false,
+        };
+        effects.iter().any(gives)
+    };
+    let wearing = |size: &str| {
+        let hash = "07".repeat(32);
+        let text = format!(
+            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"it","hash":"{hash}","size":"{size}","height":1750,"hover":0}}]}}"#
+        );
+        stands(Some(&Catalogue::read(&text).unwrap()))
+    };
+    assert!(wearing("standard"));
+    assert!(!wearing("giant"));
+    assert!(!stands(None), "one of no known size counts as the widest");
 }
 
 /// A gate or a way through: no box stands there, and it opens and shuts with one edit. A low edging has none at all.
