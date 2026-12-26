@@ -107,7 +107,8 @@ use replica::world_model::{Audience, End, plain, show};
 use replica::bodies::SkillShape;
 
 use crate::controller::{Controller, Driver};
-use crate::moves::{Instance, Moves, Reach};
+use crate::moves::{Instance, Moves, Reach, made_at, named};
+use crate::slots::hands;
 use crate::structure::Structure;
 use crate::timers::{DueList, Timer};
 
@@ -2758,7 +2759,7 @@ impl Activities {
             let mut held_any = false;
             let touches = !aims.is_empty();
             for (m, other, mv) in aims {
-                let Some(found) = library.iter().find(|x| x.name == mv) else {
+                let Some(found) = named(library, tree, &mv) else {
                     refused.push((
                         m.body,
                         Refusal {
@@ -2771,6 +2772,11 @@ impl Activities {
                 let Some(target) = other else {
                     continue;
                 };
+                let (found, target) = (&*found, made_at(&found, m.body, target));
+                if let Err(r) = hands::empty_for(tree, &self.rules, c, m.body, found) {
+                    refused.push((m.body, r));
+                    continue;
+                }
                 // #5608: the member's hands that hold nothing, so a role's one-hand move (a handshake) is given its
                 // declared hand or an empty one, as a form's move is.
                 let empty: Vec<Name> = c
@@ -2861,9 +2867,16 @@ impl Activities {
                 if let Some(l) = self.live.get_mut(&activity) {
                     l.moves.remove(&m.body);
                 }
-                let found = library.iter().find(|x| x.name == mv);
-                let aimed = match found {
-                    Some(f) => self.aim(c, moves, due, mint, geo, m.body, f, target, start),
+                let aimed = match named(library, tree, &mv) {
+                    Some(f) => {
+                        let target = made_at(&f, m.body, target);
+                        let empty = hands::empty_for(tree, &self.rules, c, m.body, &f);
+                        empty.and_then(|empty| {
+                            self.aim_with_empty(
+                                c, moves, due, mint, geo, m.body, &f, target, start, &empty,
+                            )
+                        })
+                    }
                     None => refuse("move-unknown", mv.as_str()),
                 };
                 let n = match aimed {

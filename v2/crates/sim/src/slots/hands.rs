@@ -44,6 +44,7 @@ use replica::effects::{
 };
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
+use replica::kinds::own_moves;
 use replica::moves::Move;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
@@ -386,6 +387,46 @@ pub fn steer(mv: &Move, hands: &[Name]) -> Move {
     }
     out.claims.extend(left.cloned().map(Want::Named));
     out
+}
+
+/// Whether `mv` is a movement of a creator's kind (#10933) that is made with hands that hold nothing: any but one that
+/// says it is made with what the hand holds (`uses_held`). The world's own moves are not asked.
+pub fn needs_empty(mv: &Move) -> bool {
+    !mv.uses_held && own_moves::parts(mv.name.as_str()).is_some()
+}
+
+/// The empty hands of `body` a movement that needs them ([`needs_empty`]) is made with ([`free_hands`]), none for any
+/// other move. `hands-full` when they are fewer than it moves: nobody salutes with the cup it carries.
+pub fn empty_for(
+    tree: &Tree,
+    rules: &Rules,
+    c: &Controller,
+    body: Id,
+    mv: &Move,
+) -> R<Vec<Name>> {
+    let Some(b) = c.claims(body).filter(|_| needs_empty(mv)) else {
+        return Ok(Vec::new());
+    };
+    let all = hands(b.family());
+    let want = |w: &Want| match w {
+        Want::All(Class::Manipulator) => all.len(),
+        Want::One(Class::Manipulator) => 1,
+        _ => 0,
+    };
+    let wants = mv.claims.iter().map(want).max().unwrap_or(0);
+    let free = free_hands(tree, rules, body, &all);
+    if free.len() >= wants {
+        return Ok(free.into_iter().map(|h| h.resource).collect());
+    }
+    refuse(
+        "hands-full",
+        format!(
+            "{} moves {wants} of this body's {} hands, and {} of them hold nothing; next: put down what it holds",
+            own_moves::parts(mv.name.as_str()).map_or(mv.name.as_str(), |(_, own)| own),
+            all.len(),
+            free.len(),
+        ),
+    )
 }
 
 /// `mv` made with `hand` ([`steer`]), when it claims one manipulator and leaves open which; none for any other.

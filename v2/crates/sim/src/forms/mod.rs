@@ -137,7 +137,7 @@ use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
 use crate::controller::{Controller, Driver, Part};
 use crate::host::{Emit, Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
-use crate::moves::{Fired, Instance, Moves, Reach};
+use crate::moves::{Fired, Instance, Moves, Reach, named};
 use crate::slots::{PlaceAt, Request, Slots, hands};
 use crate::timers::{DueList, Timer};
 
@@ -2640,7 +2640,7 @@ impl Forms {
                         on: None,
                         ..
                     },
-                ] => w.library.iter().find(|m| m.name == *mv).is_some_and(|m| {
+                ] => named(w.library, w.tree, mv).is_some_and(|m| {
                     w.reach
                         .distance(body, &m.effector, None, node, p)
                         .is_some_and(|d| d > m.reach)
@@ -2710,7 +2710,7 @@ impl Forms {
                 on: None,
                 ..
             }) = steps.get(k + 1)
-            && let Some(m) = w.library.iter().find(|m| m.name == *mv)
+            && let Some(m) = named(w.library, w.tree, mv)
             && w.reach
                 .distance(body, &m.effector, None, node, p)
                 .is_some_and(|d| d <= m.reach)
@@ -4799,10 +4799,10 @@ impl Forms {
                 }
             }
             Next::Move { name: mv, node, at } => {
-                let Some(found) = w.library.iter().find(|m| m.name == mv) else {
+                let Some(found) = named(w.library, w.tree, &mv) else {
                     return self.wake(w, run, Woke::Moved(name("move-unknown")), now);
                 };
-                let mut found = found.clone();
+                let mut found = found.into_owned();
                 if let Some(at) = at {
                     found.contact = at;
                 }
@@ -4862,7 +4862,9 @@ impl Forms {
                 // #10386: it is made with the hand that holds what the form needs, not the first that is free: the run's
                 // own thing when the body holds it, else the thing the move is at, else the thing an argument of its
                 // form names (a sink's `wash`), else a thing of a kind it needs.
-                let holding = w.controller.claims(body).and_then(|b| {
+                // #10933: a movement of a creator's kind that does not say it uses what is held is made with an empty hand.
+                let bare = hands::needs_empty(&found);
+                let holding = w.controller.claims(body).filter(|_| !bare).and_then(|b| {
                     let all = hands::hands(b.family());
                     let holder = |t: Id| {
                         all.iter()
@@ -4897,7 +4899,7 @@ impl Forms {
                             })
                         };
                         let at = w.reach.aimed(body, &found.contact).unwrap_or(node);
-                        if fr.noted.uses_held || in_hand(node) || in_hand(at) {
+                        if !bare && (fr.noted.uses_held || in_hand(node) || in_hand(at)) {
                             Vec::new()
                         } else {
                             hands::free_hands(w.tree, &self.hand_rules, body, &all)
@@ -4907,6 +4909,10 @@ impl Forms {
                     .into_iter()
                     .map(|h| h.resource)
                     .collect();
+                let kept = hands::empty_for(w.tree, &self.hand_rules, w.controller, body, &found);
+                if let Err(r) = kept {
+                    return self.refused(w, run, r, now);
+                }
                 let mut start = |mv: &Move| {
                     w.moves.start_with_empty(
                         w.controller,

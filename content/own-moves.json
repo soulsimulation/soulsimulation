@@ -1,0 +1,31 @@
+{
+  "about": "#10933: what a movement of a world's own may be. The world (v2/crates/replica/src/kinds/own_moves.rs) and the author's tool (tools/entry/own-moves.mjs) read this file; the page's copy (mars/viewer/app/engine-view/own-drawings.ts) is tested against it. A range is [least, most]. `common` is content/moves by name, `engine` the moves the engine has of its own, `clips` each clip of the character that may be one: the body stays upright, or kneels or crouches, where it is, and shows nothing that the world does not say.",
+  "limits": {
+    "moves": 16,
+    "world_moves": 512,
+    "name": 40,
+    "keys": 64,
+    "key_gap_us": 100000,
+    "us": [500000, 60000000],
+    "hand_mm": 700,
+    "reach_mm": {"hand": 700, "aim": 20000}
+  },
+  "values": {
+    "feet_mm": {"range": [0, 320], "claims": "locomotion"},
+    "hop_mm": {"range": [0, 320], "claims": "locomotion"},
+    "lean_mrad": {"range": [-60, 550], "claims": "locomotion"},
+    "look_mrad": {"range": [-200, 450], "claims": "gaze"},
+    "side_mrad": {"range": [-280, 280], "claims": "locomotion"}
+  },
+  "engine": ["lie", "rise", "sit"],
+  "common": [
+    "bow", "cheer", "clap", "consume", "craft", "dance", "dine", "fill", "fist_bump", "handshake", "high_five", "hold_hand", "hug",
+    "juggle", "jump", "jumping_jacks", "knock", "listen", "lock", "look", "look_around", "nod", "pass", "play_card", "play_music",
+    "point", "pour", "press", "pump", "push_ups", "raise_glass", "serve", "shake_head", "shrug", "sing", "sit_ups", "slide", "slump",
+    "stargaze", "steer", "stretch", "strike", "stroke", "swing", "swing_round", "tell_story", "touch", "tug", "turn", "wave", "yoga"
+  ],
+  "clips": [
+    "Celebration", "Crouch_Idle_Loop", "Dance_Loop", "Fixing_Kneeling", "Idle_FoldArms_Loop", "Idle_LookAround_Loop", "Idle_No_Loop",
+    "Idle_Tired_Loop", "Wave", "Yes"
+  ]
+}
