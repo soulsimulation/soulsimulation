@@ -98,7 +98,7 @@ use replica::effects::{
 use replica::encode::{Name, Value, encode};
 use replica::ids::{Id, Minter};
 use replica::kinds::sizes::Size;
-use replica::moves::{Effector, Move};
+use replica::moves::Move;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::time::{Micros, Timeline};
 use replica::tree::{Rules, Tree};
