@@ -4,11 +4,11 @@ import { isLaid, planksOf } from './laid-planks.ts';
 import { placedOf } from './world-state.ts';
 import { CreatorKinds } from './creator-kinds.ts';
 
-const floor = { surfaces: [[0, [[0, 1500], [0, -1500], [1000, -1500], [1000, 1500]]], [150, [[1000, 1500], [1000, -1500], [2000, -1500], [2000, 1500]]]] as [number, number[][]][], fields: { 171: 1 } };
+const floor = { surfaces: [[0, [[0, 1500], [0, -1500], [1000, -1500], [1000, 1500]]], [150, [[1000, 1500], [1000, -1500], [2000, -1500], [2000, 1500]]]] as [number, number[][]][], fields: { 173: 1 } };
 
 test('#11070: the world\'s own floor of a laid thing, and no other, is drawn as its planks, where the floor lies', () => {
   assert.equal(isLaid(floor), true);
-  for (const other of [undefined, {}, { fields: { 171: 1 } }, { ...floor, fields: {} }, { ...floor, surfaces: [] }]) assert.equal(isLaid(other), false);
+  for (const other of [undefined, {}, { fields: { 173: 1 } }, { ...floor, fields: {} }, { ...floor, surfaces: [] }]) assert.equal(isLaid(other), false);
   assert.deepEqual(planksOf(floor, { p: [-68, 0.12, 60], yaw: 0 }), [{ y: 0.12, ring: [[-68, 61.5], [-68, 58.5], [-67, 58.5], [-67, 61.5]] }, { y: 0.27, ring: [[-67, 61.5], [-67, 58.5], [-66, 58.5], [-66, 61.5]] }]);
   assert.equal(planksOf(floor, null), undefined);
   assert.equal(planksOf(floor, { p: [0, 0, 0], yaw: 0, tilt: [0.1, 0] }), undefined);

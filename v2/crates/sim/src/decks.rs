@@ -28,7 +28,7 @@ use replica::tree::{Handle, NodeRef, Place, Tree};
 use replica::world_model::plain;
 
 /// The mark of a floor that the world laid along its thing's line, and lays anew as the line or the ground changes.
-pub const F_LAID: u64 = 171;
+pub const F_LAID: u64 = 173;
 
 /// The most a plank lies over the one before, mm: a low step, well within what a body steps ([`crate::ground::STEP`]).
 pub const STEP_MOST: i64 = 150;

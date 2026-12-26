@@ -3,7 +3,7 @@
 import type { Plank } from '../gen-mesh/planks.ts';
 
 /** The field that marks such a floor (`sim::decks::F_LAID`). */
-const F_LAID = 171;
+const F_LAID = 173;
 type Floor = { fields?: Record<number, unknown>; surfaces?: [number, number[][]][] };
 
 /** Whether a node is such a floor. */
