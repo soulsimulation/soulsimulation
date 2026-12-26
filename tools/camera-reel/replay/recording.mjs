@@ -142,7 +142,7 @@ export async function readRecording({ history, fromUs, toUs, pkg = REPLICA_PKG, 
   const past = new V2History(base, () => worker, { rulesVersion: 'souls-v2/1' });
   if (bodies) { const { catalogueOf } = await import('../../../apps/web/src/v2-engine/take-bodies.ts'); const rows = catalogueOf(JSON.parse(readFileSync(bodies, 'utf8'))); if (rows) past.looks(rows); }
   const chunks = [], records = []; let last = '';
-  const from = Math.floor(fromUs / TICK_US), to = Math.floor(toUs / TICK_US);
+  const from = Math.ceil(fromUs / TICK_US / 20) * 20, to = Math.floor(toUs / TICK_US); // (whole seconds: a past chunk is one)
   for (let a = from; a < to; a += 1200) for (const c of await past.chunks(a, Math.min(to, a + 1200), 80, undefined, to)) {
     if (chunks.length && c.fromTick < chunks.at(-1).toTick) continue;
     const t = thin(c), key = JSON.stringify(t.records); chunks.push(t.chunk);

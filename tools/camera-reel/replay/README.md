@@ -76,4 +76,5 @@ on a Soul drawn at random, the floor. Both stand in every table and are scored o
 `node --test tools/camera-reel/replay/*.test.mjs`: every measure is shown one good and one bad made-up shot list.
 
 ## Changes
-None.
+- 26 December, after a trial of the tool with two seeds: of equally good best paths the one with the fewest cuts is taken, and its framings name
+  first the Soul worth the most. It changes no measure and no aim; before, its cuts were in arbitrary places.
