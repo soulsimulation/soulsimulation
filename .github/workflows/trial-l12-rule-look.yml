@@ -1,0 +1,44 @@
+# Trial, never merged (#11040): the page's line about a weather rule, and what a copy says of it.
+name: trial l12 rule look
+on: { push: { branches: [trial/l12-rule-look] } }
+permissions: { contents: read }
+concurrency: { group: trial-l12-rule-look, cancel-in-progress: true }
+defaults: { run: { shell: 'bash {0}' } }
+env: { BRAIN_MODE: fake, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0', RUST_BACKTRACE: '0' }
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env: { PLAYWRIGHT_BROWSERS_PATH: '${{ github.workspace }}/.e2e/browsers', GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/boost
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, repository: soulsimulation/soul, ref: agent/11040-rule-said, path: .local/soul-src }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: set -e; pnpm install --frozen-lockfile > /dev/null; pnpm assets:pull --quiet --set web,runtime | tail -2; pnpm --filter @souls/web exec playwright install --with-deps --only-shell chromium > /tmp/pw.log 2>&1 || { tail -20 /tmp/pw.log; exit 1; }
+      - run: |
+          set -e; cd .local/soul-src; npm install --no-audit --no-fund > /dev/null; node tools/kit.mjs fetch | tail -1
+          node tools/test.mjs src/creator/genesis.test.mjs src/daemon/ops-creator.test.mjs src/cli/commands.test.mjs src/cli/shape.test.mjs > /tmp/client.log 2>&1 || { grep -E "not ok" -A14 /tmp/client.log | head -80; tail -20 /tmp/client.log; exit 1; }
+          tail -8 /tmp/client.log
+          npm ci --prefix tools/use-before --no-audit --no-fund > /dev/null && node tools/use-before.mjs
+      - run: bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - run: |
+          set -e; cd v2
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --target wasm32-unknown-unknown --no-self-update
+          cargo build --locked -p worldd -p gatewayd -p directoryd -p testworld 2>&1 | tail -2
+          cargo build --locked -p assets --bin assets-check 2>&1 | tail -1
+          cargo build --locked -p directoryd --bin register-world 2>&1 | tail -1
+          cargo install wasm-bindgen-cli --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked --features vectors 2>&1 | tail -1
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/debug"; echo "V2_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+      - run: cd .local/soul-src; node served/build.mjs --out "$RUNNER_TEMP/client" --version 0.6.99 --pkg "$V2_REPLICA_PKG"
+      - run: CLIENT="$RUNNER_TEMP/client" node trial-rule/look.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: look, path: trial-rule/out, retention-days: 30, if-no-files-found: warn }
