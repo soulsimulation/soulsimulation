@@ -17,7 +17,7 @@ import { MaterialLib } from '../gen-mesh/materials.ts';
 import play from '../../../../packages/world-compiler/src/core-kit/play.json' with { type: 'json' };
 import vocab from '../../../../packages/world-compiler/src/core-kit/vocab-w1.json' with { type: 'json' };
 import { V2Bridge } from './bridge.ts';
-import { carryPoint, partMove, rideOf } from './drawn-frame.ts';
+import { carryPoint, partMove, rideOf } from './carried-body.ts';
 import { defaultLookOf, entityWithLook } from './take-bodies.ts';
 import { TICK_US } from './takes.ts';
 

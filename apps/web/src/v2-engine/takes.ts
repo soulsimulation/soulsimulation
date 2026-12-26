@@ -889,7 +889,7 @@ function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind:
 }
 
 /** #11149: a sit's, a lie's or a rise's record with the seat it goes to or leaves: the page's id of its thing, the seat's point, world m, and
- *  how high that is over the body's own point as it sits (drawn-frame.ts `rideOf`). Pure. */
+ *  how high that is over the body's own point as it sits (carried-body.ts `rideOf`). Pure. */
 function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves'>, m: M | null): (M & { in?: string; at?: [number, number, number]; up?: number }) | null {
   if (!m) return null;
   const s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, m as unknown as SeatMove);

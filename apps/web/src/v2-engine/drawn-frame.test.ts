@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { carry, carryPoint, drawnMove, still } from './drawn-frame.ts';
+import { carry, carryPoint } from './carried-body.ts';
+import { drawnMove, still } from './drawn-frame.ts';
 
 /** A thing at `p` turned `yaw`, then drawn bobbed by `bob` (m), rolled `roll` and pitched `pitch` (rad) about its origin. */
 function thing(p: [number, number, number], yaw: number, bob = 0, roll = 0, pitch = 0) {
