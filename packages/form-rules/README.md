@@ -16,7 +16,7 @@ node packages/form-rules/bin/check-reactions.mjs     # the check gate's rule che
 node packages/form-rules/bin/browser-check.mjs       # the same verdicts, timed values and crossings in Node and in a browser build
 ```
 
-`shapes.json` is what a page draws of a kind's shapes: primitives, fields, materials, patterns and limits, for the Soul
+`shapes.json` is what a page draws of a kind's shapes: primitives, fields, materials, roles and limits, for the Soul
 client's check of a creator's kind. It is written from the page's kit rules by `node packages/generators/src/shapes-list.ts`,
 never by hand; `packages/generators/src/shapes-list.test.ts` holds the two together (#11032).
 
