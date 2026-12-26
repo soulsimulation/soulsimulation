@@ -354,12 +354,14 @@ mod tests {
             ("stage", r#""cooking""#),
             ("stage", r#""eden:cooking""#),
             ("left", "0"),
+            ("taste", r#""minty""#),
+            ("taste", r#""eden:minty""#),
             // Given by an argument of the act: known when it is done.
             ("stage", r#"{"arg": "stage"}"#),
         ] {
             assert_eq!(says(name, to), None, "{name} at {to}");
         }
-        let given = "a new eden:stove is given lit, fuel, heat, stage, left, odd, any, not";
+        let given = "a new eden:stove is given lit, fuel, heat, stage, left, odd, any, taste, not";
         for (name, to, words) in [
             ("lid", "true", format!("{given} lid")),
             ("note", r#""hot""#, format!("{given} note")),
