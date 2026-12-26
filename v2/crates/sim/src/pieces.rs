@@ -51,7 +51,8 @@ mod tests {
         let im = import_eden::load(&w.text).expect("it loads");
         let ground = im.nodes["ground"];
         let cut = || {
-            let open = crate::ground::OpenGround::of(&im.tree, ground, Size::Standard.radius_mm()).expect("the ground");
+            let open = crate::ground::OpenGround::of(&im.tree, ground, Size::Standard.radius_mm())
+                .expect("the ground");
             open.cut_all(1).len() as u64
         };
         let squares = resting(count, cut);
