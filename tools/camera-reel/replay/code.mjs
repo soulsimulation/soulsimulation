@@ -22,8 +22,8 @@ export function codeOf(dir, from = ['box.mjs', 'recording.mjs']) {
     }
   };
   for (const f of from) add(join(root, HERE, f));
-  // (a file is known by its place in the repository, wherever the checkout is)
-  const place = (f) => relative(root, f).replace(/^(\.\.\/)+/, '').replace(/^.*?((?:apps|packages|tools|mars|v2)\/)/, '$1');
+  // (a file is known by its place in the repository, wherever the checkout is: an unpacked copy borrows its packages from another one, whose root is where its workspace file lies)
+  const rootOf = (f) => { if (!relative(root, f).startsWith('..')) return root; for (let d = dirname(f); d !== dirname(d); d = dirname(d)) if (existsSync(join(d, 'pnpm-workspace.yaml'))) return d; throw new Error(`${f} lies in no checkout`); }, place = (f) => relative(rootOf(f), f);
   return { files: seen.size, sum: sha([...seen].map(([f, text]) => `${place(f)} ${sha(text)}`).sort().join('\n')) };
 }
 

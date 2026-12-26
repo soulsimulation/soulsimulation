@@ -1,7 +1,7 @@
 // Every measure of the scoreboard can be wrong: each is shown one good and one bad made-up shot list (README.md, "Definitions").
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { WORTH, happened, takesPart, truthOf, wholeTalks } from './truth.mjs';
@@ -377,6 +377,15 @@ test('the switch: the code is the files the box loads, and the commit is known',
   const run = { code: one, rec: join(one, 'apps/web/src/a.ts'), search: 'q' }; assert.equal(commitOf(one), null); assert.throws(() => ranWith(run), /which commit/); writeFileSync(join(one, 'COMMIT'), 'abc123\n'); assert.deepEqual([ranWith(run).commit, ranWith(run).query], ['abc123', 'q']);
   const rec = join(one, 'r.rec'); writeFileSync(rec, 'r'); const x = { ...run, rec }, ran = { rota: ranWith(x) }, now = () => changedSince(ran, new Map([['rota', x]]));
   assert.deepEqual(now(), []); writeFileSync(join(one, 'apps/web/src/b.ts'), '3'); assert.deepEqual(now(), ['rota'], 'a file changed while it ran'); writeFileSync(join(one, 'apps/web/src/b.ts'), '1'); assert.deepEqual(now(), []); writeFileSync(rec, 's'); assert.deepEqual(now(), ['rota'], 'or the recording');
+});
+test('the switch: the same commit has one sum in every folder, also in an unpacked copy that borrows its packages', () => {
+  const make = (kind, borrow = null) => {
+    const d = mkdtempSync(join(tmpdir(), 'one-')), put = (f, text) => { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), text); };
+    for (const [f, text] of Object.entries({ 'pnpm-workspace.yaml': '', 'tools/camera-reel/replay/box.mjs': "import '../../../apps/web/a.ts';", 'tools/camera-reel/replay/recording.mjs': '', 'apps/web/a.ts': "import '@souls/p';", 'packages/p/src/index.ts': "import kind from '../../../content/kinds/k.json';", 'content/kinds/k.json': kind })) put(f, text);
+    mkdirSync(join(d, 'node_modules/@souls'), { recursive: true }); symlinkSync(join(borrow ?? d, 'packages/p'), join(d, 'node_modules/@souls/p')); return d;
+  };
+  const one = make('1'), sum = codeOf(one).sum; assert.equal(codeOf(one).files, 5); assert.equal(codeOf(make('1')).sum, sum, 'another checkout'); assert.equal(codeOf(make('1', one)).sum, sum, 'a copy with the packages of the first'); assert.equal(codeOf(make('1', make('1'))).sum, sum, 'or of another');
+  assert.notEqual(codeOf(make('2')).sum, sum, 'other content, another sum'); assert.notEqual(codeOf(make('1', make('2'))).sum, sum, 'borrowed content too');
 });
 test('the switch: several contests are of one director only with the same code and query', () => {
   const c = (code, query = 'q', like = []) => ({ ran: { rota: { commit: 'c', code, query } }, like }), one = (...l) => ranIn(l, 'rota').one;
