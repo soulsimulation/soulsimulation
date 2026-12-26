@@ -76,7 +76,7 @@ test('a glide to another scene is a change of scene as a cut is', () => {
 });
 test('who joins later counts from then, and who leaves no more', () => {
   const S = 1e6, node = (who) => ({ id: 'act1', kind: 'souls:dance@1', parent: null, crewMembers: who.map((body) => ({ body })), fields: { 2: 2 } }), parts = [];
-  for (let k = 0; k < 240; k++) { const p = { from: k * .5 * S, to: (k + 1) * .5 * S, nodes: [], removed: [], told: [] }; if (k === 20) { p.told = [{ t: 'started', activity: 'act1', at: 10.2 * S }]; p.nodes = [node(['a', 'b'])]; } if (k === 100) p.nodes = [node(['a', 'b', 'c'])]; if (k === 200) p.nodes = [node(['b', 'c'])]; parts.push(p); }
+  for (let k = 0; k < 240; k++) { const p = { from: k * .5 * S, to: (k + 1) * .5 * S, nodes: [], removed: [], samples: [], told: [] }; if (k === 20) { p.told = [{ t: 'started', activity: 'act1', at: 10.2 * S }]; p.nodes = [node(['a', 'b'])]; } if (k === 100) p.nodes = [node(['a', 'b', 'c'])]; if (k === 200) p.nodes = [node(['b', 'c'])]; parts.push(p); }
   const items = happened({ first: { nodes: [], removed: [] }, parts, fromUs: 0, toUs: 120 * S }), w = truthOf({ items, souls: new Set(['a', 'b', 'c']), seconds: 120 }), dance = items.find((i) => i.what === 'activity'), at = (s) => 'abc'.split('').filter((b) => takesPart(dance, b, s)).join('');
   assert.deepEqual([at(30), at(70), at(110)], ['ab', 'abc', 'bc']);
   assert.equal(w.raw[2][60], 0); assert.ok(w.raw[2][140] >= 2); assert.equal(w.raw[0][220], 0);

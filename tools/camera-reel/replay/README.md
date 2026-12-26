@@ -29,6 +29,8 @@ itself, on the same frames with their times off by 0.1 ms, films at least 90 % t
 (least 67 %; 5 minutes, 6 Souls). A page's times are known no better than that, so one film under 90 % does not yet show a fault of the
 box: the first difference that `page.mjs` names has to be looked at.
 
+One process may show one recording many times, but only that one: the page's modules keep things of the world they saw first.
+
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
   frame or a found view is not noticed, and the page would leave some shots that the box keeps.
@@ -186,3 +188,4 @@ difference of their means with its 95 % interval. That is the noise of the draws
   - Random was handed the whole true scene as its framing. It now gets what a director can see.
   - Questions that were out still counted in the whole. Out now means out; the owner's questions are never out.
   - The rule for a winner is new, and the whole decides nothing.
+  - Talks between people who name nobody are now seen (`WorldFacts`, #10957): who hears a line is worked out from where everybody stands.

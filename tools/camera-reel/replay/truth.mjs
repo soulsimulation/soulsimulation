@@ -1,7 +1,8 @@
 // camera-reel/replay/truth.mjs: what truly happened in a recording, half a second at a time, with every end known. The page's
 // own class says what goes on (camera/happenings.ts); here it is told everything before it is asked. The worth of a Soul, of a
 // scene and of an event are defined in README.md, "Definitions".
-import { Happenings, TALK_QUIET_US, endOf } from '../../../apps/web/src/camera/happenings.ts';
+import { TALK_QUIET_US, endOf } from '../../../apps/web/src/camera/happenings.ts';
+import { WorldFacts } from '../../../apps/web/src/camera/world-facts.ts';
 
 export const GRID = .5;
 /** README.md, "Worth": how much a Soul does. `brief`: anything under BRIEF_S; `alone`: an act, or a line outside a talk; `shared`: in a talk
@@ -12,15 +13,15 @@ export const BRIEF_S = 4, HALF_S = 20, LEAST = .7, NEAR_M = 4, GIVE_S = 3;
 /** Everything that went on, each once: `{ what, name, who: Set, when, since, begun, end, ended }` in seconds of the recording. `when`:
  *  of each body, the spells it took part, as the parts tell it (half a second at a time). */
 export function happened(rec) {
-  const h = new Happenings(), all = new Map(), last = rec.toUs / 1e6, s = (us) => us === null ? null : (us - rec.fromUs) / 1e6;
-  h.snapshot(rec.first);
+  const facts = new WorldFacts(), h = facts.happenings, all = new Map(), last = rec.toUs / 1e6, s = (us) => us === null ? null : (us - rec.fromUs) / 1e6;
+  facts.snapshot(rec.first); // (by its places the class knows who hears a line that names nobody, and so who talks)
   const see = (list, from, to) => { for (const x of list) {
     let e = all.get(x.id); const made = !e; if (!e) all.set(x.id, e = { x, when: new Map(), seen: -Infinity });
     for (const b of x.who) { const w = e.when.get(b) ?? [], l = w.at(-1); if (l && l[1] >= e.seen) l[1] = to; else w.push([made ? -Infinity : from, to]); e.when.set(b, w); }
     e.seen = to;
   } };
   see(h.now(rec.fromUs), rec.fromUs, rec.fromUs);
-  for (const p of rec.parts) { h.part(p); const now = h.now(p.to), here = new Set(now); see([...now, ...h.begun(p.from - 1, p.to).filter((x) => !here.has(x))], p.from, p.to); }
+  for (const p of rec.parts) { facts.part(p); const now = h.now(p.to), here = new Set(now); see([...now, ...h.begun(p.from - 1, p.to).filter((x) => !here.has(x))], p.from, p.to); }
   const items = [...all.values()].map(({ x, when, seen }) => {
     const e = endOf(x), over = Number.isFinite(e) && e < rec.toUs;
     // (who is in it at its last part stays to its end)
