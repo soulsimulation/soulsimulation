@@ -1,0 +1,138 @@
+{
+ "template": "worlds/templates/mars-bombay-beach.json",
+ "minutes": 30,
+ "walkS": 5,
+ "souls": [
+  {
+   "name": "Anna",
+   "to": "14,-110"
+  },
+  {
+   "name": "Ben",
+   "to": "-22,-180"
+  },
+  {
+   "name": "Cleo",
+   "to": "-237,-185"
+  },
+  {
+   "name": "Dov",
+   "to": "-100,10"
+  },
+  {
+   "name": "Eli"
+  },
+  {
+   "name": "Fay"
+  },
+  {
+   "name": "Gus"
+  },
+  {
+   "name": "Hana"
+  },
+  {
+   "name": "Ivo"
+  },
+  {
+   "name": "Juno"
+  },
+  {
+   "name": "Kit"
+  },
+  {
+   "name": "Lou"
+  }
+ ],
+ "runs": [
+  {
+   "name": "look-desktop",
+   "context": "ld",
+   "seconds": 125,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "look": [
+    [
+     -1060,
+     1080,
+     "town-six-fields"
+    ],
+    [
+     -22,
+     -180,
+     "souls"
+    ],
+    [
+     -1480,
+     960,
+     "town"
+    ],
+    [
+     -237,
+     -185,
+     "souls-west"
+    ],
+    [
+     -1060,
+     1080,
+     "town-again"
+    ],
+    [
+     14,
+     -110,
+     "souls-again"
+    ]
+   ],
+   "lookMs": 5000,
+   "every": 15,
+   "from": 32
+  },
+  {
+   "name": "look-phone",
+   "phone": true,
+   "cpu": 4,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 170,
+   "profile": false,
+   "shots": [],
+   "query": "at=60,2,60&eye=75,10,75",
+   "look": [
+    [
+     -1060,
+     1080,
+     "town-six-fields"
+    ],
+    [
+     -22,
+     -180,
+     "souls"
+    ],
+    [
+     -1480,
+     960,
+     "town"
+    ],
+    [
+     -237,
+     -185,
+     "souls-west"
+    ],
+    [
+     -1060,
+     1080,
+     "town-again"
+    ],
+    [
+     14,
+     -110,
+     "souls-again"
+    ]
+   ],
+   "lookMs": 8000,
+   "every": 20,
+   "from": 42
+  }
+ ]
+}

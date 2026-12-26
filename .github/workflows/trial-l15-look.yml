@@ -1,6 +1,6 @@
 # Trial, never merged (#11010): the long frames of a large local world with a town, before and after, by turns on one hosted Mac.
-name: trial l15 jumps
-on: { push: { branches: [trial/l15-jumps] } }
+name: trial l15 look
+on: { push: { branches: [trial/l15-look] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -38,10 +38,10 @@ jobs:
         run: |
           unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SIM_ASSETS_CACHE=$RUNNER_TEMP/assets T=$PWD/after/tools/hitch-trial; export CADDY=$(which caddy) M1_LINE=$T/line.mjs
           PV=$(node -p 'JSON.parse(require("fs").readFileSync("before/v2/client/release.json","utf8")).version'); curl -fsSL --retry 2 -o /tmp/client.tar "https://github.com/soulsimulation/soul/releases/download/v$PV/soul-client-$PV.tar"; export SOUL_RELEASE_FROM=/tmp/client.tar
-          bad=0; for n in 1 2; do for a in before after; do (cd $a; export $(cat $RUNNER_TEMP/$a.env); mkdir -p tools/hitch-run; cp $T/run.mjs $T/inpage.js tools/hitch-run/
-            echo "== $a $n"; node --max-old-space-size=3500 tools/hitch-run/run.mjs $T/jumps.json $GITHUB_WORKSPACE/out/$a-$n /tmp/w-$a-$n) || bad=1; done; done 2>&1 | tee out.log; exit $bad
+          bad=0; for n in 1; do for a in before after; do (cd $a; export $(cat $RUNNER_TEMP/$a.env); mkdir -p tools/hitch-run; cp $T/run.mjs $T/inpage.js $T/look.js tools/hitch-run/
+            echo "== $a $n"; node --max-old-space-size=3500 tools/hitch-run/run.mjs $T/look.json $GITHUB_WORKSPACE/out/$a-$n /tmp/w-$a-$n) || bad=1; done; done 2>&1 | tee out.log; exit $bad
       - if: always()
-        run: grep -E "^==|longest after|  jump|FAILED" out.log | cut -c1-700 | tee -a $GITHUB_STEP_SUMMARY; rm -f out/*/*/page.cpuprofile
+        run: grep -E "^==|longest after|  look|FAILED" out.log | cut -c1-700 | tee -a $GITHUB_STEP_SUMMARY; rm -f out/*/*/page.cpuprofile
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: hitch, path: out, retention-days: 14, if-no-files-found: warn }
