@@ -11454,6 +11454,14 @@ impl Engine {
                         // Told the same place for ten seconds and no nearer it: the build says so, by the refusal
                         // that names who stands where. Never a walk asked over and over with no word.
                         if self.takes_held_up(crew, point, feet, now) {
+                            let c = &b.runner.controller;
+                            let who: Vec<String> = c.bodies().map(|o| {
+                                let p = o.pose.position;
+                                let a = self.activities.holder(o.id);
+                                let part = a.and_then(|a| named_load(tree, a)).map(show);
+                                format!("{} ({},{},{}) on {} v {:?} in {:?} {:?}", show(o.id), p.x / 1000, p.y / 1000, p.z / 1000, show(o.pose.frame.node), c.input(o.id).map(|v| v.velocity), a.map(show), part)
+                            }).collect();
+                            println!("NUM held up: {} of {} at ({},{}) to ({},{}); all: {who:?}; walk {:?}; wait {:?}", show(h.body), show(crew), feet.x / 1000, feet.z / 1000, point.x / 1000, point.z / 1000, b.moving(h.body).map(show), self.build_waits.get(&crew).map(|w| w.said().0.detail));
                             return Err(told.refusal);
                         }
                         let face = sim::activity::carry::yaw_toward([middle.x - x, middle.z - z])?;
