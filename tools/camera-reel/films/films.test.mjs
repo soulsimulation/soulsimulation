@@ -233,6 +233,8 @@ test('a take in which the world stands for a moment passes only where that is th
   refused(ok, /stands at 20.03 s, and no stretch without a part/, rest(ok, three.slice(0, 2)));
   refused(ok, /no stretch without a part ends within the second before/, { aa: rest(ok).aa.map(([a, b]) => [a - 1_100_000, b - 1_100_000]) });
   const goes = (i) => i / 10;
+  const tied = (i) => goes(i - [200, 400, 600].reduce((n, at, k) => n + Math.min([3, 2, 4][k], Math.max(0, i - at)), 0));
+  refused(film(three, [goes, (i) => tied(i) + 1, () => 2]), /the camera stops with the world at 6.70 s: new; .*at 20.03 s: new(:|$)/);
   assert.deepEqual(got(film(three, [goes, () => 1, () => 2])).let_through[0].stands[2].camera, { today: 'moves', new: 'rests', plain: 'rests' }, 'that is how directors differ');
   refused(film(three, undefined, undefined, (k) => (k === 2 ? [20.07] : [])), /with a cut in one film and none in another/);
   assert.equal(got(film(three, undefined, undefined, () => [20.07])).let_through[0].stands[2].camera.new, 'cuts', 'a cut in all of them');

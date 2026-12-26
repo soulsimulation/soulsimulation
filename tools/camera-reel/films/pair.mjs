@@ -111,7 +111,7 @@ export function pagesOwn(films, still) {
     if (!x.still_us) not.push(`the world stands at ${s(x.from)}, and no stretch without a part ends within the second before`);
     x.camera = Object.fromEntries(films.map((f) => [f.name, cameraIn(f, x)]));
     const does = Object.values(x.camera);
-    if (does.includes('stops')) not.push(`the camera stops with the world at ${s(x.from)}`);
+    if (does.includes('stops')) not.push(`the camera stops with the world at ${s(x.from)}: ${Object.keys(x.camera).filter((n) => x.camera[n] === 'stops').join(', ')}`);
     if (does.includes('cuts') && !does.every((v) => v === 'cuts')) not.push(`the world stands at ${s(x.from)}, with a cut in one film and none in another`);
   }
   return not.length ? { not } : { stands: first.map((x) => ({ at_s: +(x.from / films[0].run.fps).toFixed(2), pictures: [x.from, x.to], ms: +x.ms.toFixed(1), still_us: x.still_us, camera: x.camera })) };
