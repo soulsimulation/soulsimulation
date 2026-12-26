@@ -8,6 +8,8 @@ import {surfaceKit} from './WorldEdenSurfaceKit.ts';
 export type RealismClass='water'|'ground'|'path'|'soil'|'foliage'|'flower'|'bark'|'wood'|'plaster'|'stone'|'roof'|'metal'|'skin'|'cloth'|'generic';
 const CLASS_ID:Record<RealismClass,number>={water:15,ground:1,path:2,soil:3,foliage:4,flower:5,bark:6,wood:7,plaster:8,stone:9,roof:10,metal:11,skin:12,cloth:13,generic:14};
 const KEY='eden-realism-v3';
+/** Seeds are whole numbers times this. */
+const SEED='.0137';
 const patched=new WeakMap<THREE.Material,{cls:RealismClass;onBeforeCompile:THREE.Material['onBeforeCompile'];key:THREE.Material['customProgramCacheKey'];names?:string[]}>();
 /** What `install` gave a material: the values a merged batch carries per vertex or shares (mergedRealismMaterial). */
 const installed=new WeakMap<THREE.Material,{realism:THREE.Vector4;style:THREE.Vector4;paint:THREE.Color;trim:THREE.Color;mural:boolean;facade:boolean}>();
@@ -19,8 +21,8 @@ varying vec3 vEdenN;
 varying float vEdenH;
 uniform vec4 edenRealismU,edenStyleU;
 #define edenRealism edenRealismU
-flat varying vec2 vEdenClass; // class and seed
-flat varying vec3 vEdenStyle; // building role, wall pattern, roof pattern
+varying vec2 vEdenClass; // class and seed
+varying vec3 vEdenStyle; // building role, wall pattern, roof pattern
 #ifdef EDEN_GOD_SURFACE
 attribute vec4 edenSurf;
 varying vec3 vEdenL;
@@ -73,12 +75,13 @@ varying vec3 vEdenO;
 varying vec3 vEdenN;
 varying float vEdenH;
 // PERF-BATCH round 2: a merged batch shares one program per building layer; each source's class, seed and style ride per
-// vertex (mergedRealismAttributes: flat, so exactly the source's uniforms), strength, height and base y are the batch's.
+// vertex (mergedRealismAttributes: the same in all corners of a triangle), strength, height and base y are the batch's. Not \`flat\`: for a
+// program with one of those the browser writes the corners of every draw anew on a Mac. The seed goes into a hash, so it is set back on its step.
 // One that is not merged hands its uniforms over in the same way: the text below is the same, and a driver that has one has both (#10877).
 uniform vec4 edenRealismU;
-flat varying vec2 vEdenClass;
-flat varying vec3 vEdenStyle;
-#define edenRealism vec4(vEdenClass.x,edenRealismU.y,vEdenClass.y,edenRealismU.w)
+varying vec2 vEdenClass;
+varying vec3 vEdenStyle;
+#define edenRealism vec4(vEdenClass.x,edenRealismU.y,floor(vEdenClass.y/${SEED}+.5)*${SEED},edenRealismU.w)
 float edenHash(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 // Value noise that fades to its mean once a cell shrinks below ~a pixel: no sparkle/shimmer at distance.
 float edenNoise(vec2 p){vec2 i=floor(p),f=fract(p),d=fwidth(p);f=f*f*(3.-2.*f);
@@ -379,7 +382,7 @@ export function patchGodSurface(shader:CompileShader,surface:GodSurface){
 function install(material:THREE.MeshStandardMaterial,cls:RealismClass,height:number,strength:number,context:string,style?:BuildingStyle,facade=false){
  let h=2166136261;for(let i=0;i<context.length;i++)h=Math.imul(h^context.charCodeAt(i),16777619);
  const previous=material.onBeforeCompile,previousKey=material.customProgramCacheKey;
- const uniform={value:new THREE.Vector4(CLASS_ID[cls],strength,((h>>>0)%997)*.0137,height)};
+ const uniform={value:new THREE.Vector4(CLASS_ID[cls],strength,((h>>>0)%997)*Number(SEED),height)};
  const kit=surfaceKit(),mural=style?.mural;
  const styleUniforms={edenPatA:{value:kit.patternsA},edenPatB:{value:kit.patternsB},edenPatC:{value:kit.patternsC},edenMuralMap:{value:mural?kit.mural:null},
   edenStyle:{value:new THREE.Vector4(style?.role??0,style?.wall??0,style?.roof??0,style?.baseY??0)},edenPaint:{value:style?.paint??new THREE.Color(1,1,1)},edenTrim:{value:style?.trim??new THREE.Color(1,1,1)},

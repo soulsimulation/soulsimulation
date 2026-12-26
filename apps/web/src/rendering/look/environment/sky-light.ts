@@ -91,7 +91,7 @@ export class SkyLight {
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer;
-    this.mix = material({ uShapes: { value: this.shapes }, uLevel: { value: 0 }, uColour: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uToSun: { value: new THREE.Vector2(1, 0) } }, /* glsl */`
+    this.mix = material({ uShapes: { value: this.shapes }, uLevel: { value: 0 }, uColour: { value: [0, 1, 2, 3].map(() => new THREE.Color(0, 0, 0)) }, uToSun: { value: new THREE.Vector2(1, 0) } }, /* glsl */`
       varying vec3 vDir; uniform sampler2D uShapes; uniform float uLevel; uniform vec3 uColour[ 4 ]; uniform vec2 uToSun;
       void main() {
         vec3 dir = normalize( vDir ); vec2 at = vec2( asin( clamp( dir.y, -1.0, 1.0 ) ) / 3.141592653589793 + 0.5, ( uLevel * 2.0 + 0.5 ) / ${LEVELS * 2}.0 );
