@@ -141,7 +141,7 @@ test('a thing\'s card gives the Soul\'s card its place back, and leaves the acco
   const shut: Panel = { tab: 'watch', open: false, thing: null, over: false }, soul = { ...shut, open: true }, on = showThingIn(soul, 'e_1', true);
   assert.deepEqual(on, { tab: 'watch', open: true, thing: 'e_1', over: true }); assert.deepEqual(showThingIn(showThingIn(on, 'e_2', true), null, true), soul, 'also after a second thing');
   assert.deepEqual(showThingIn(on, null, false), shut, 'the Soul is no longer chosen'); assert.deepEqual(showThingIn(showThingIn(shut, 'e_1', true), null, true), shut, 'a followed Soul whose card was shut');
-  const account = { ...soul, tab: 'my soul' }; assert.equal(showThingIn(account, 'e_1', true), account); assert.equal(showThingIn(soul, null, true), soul);
+  const account = { ...soul, tab: 'my soul' }; assert.equal(showThingIn(account, 'e_1', true), account); const later = { ...on, tab: 'my soul' }; assert.equal(showThingIn(later, null, true), later, 'opened over a thing\'s card: a click on nothing leaves them open'); assert.equal(showThingIn(soul, null, true), soul);
 });
 
 // --- What the card says ---------------------------------------------------------------------------------------------------

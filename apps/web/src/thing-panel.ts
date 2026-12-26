@@ -5,9 +5,7 @@ export type Panel = { tab: string; open: boolean; thing: string | null; /** It o
 /** The panel after a click on a thing (its entity) or on nothing, or its card's close (null). `soul`: a Soul is chosen now.
  *  The same object when nothing changes. */
 export function showThingIn(p: Panel, entity: string | null, soul: boolean): Panel {
-  if (entity) {
-    if (p.open && p.tab === 'my soul') return p;
-    return { tab: 'watch', open: true, thing: entity, over: p.thing ? p.over : p.open && soul };
-  }
+  if (p.open && p.tab === 'my soul') return p;
+  if (entity) return { tab: 'watch', open: true, thing: entity, over: p.thing ? p.over : p.open && soul };
   return p.thing ? { ...p, thing: null, over: false, open: p.over && soul } : p;
 }
