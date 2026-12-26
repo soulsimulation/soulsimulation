@@ -1,4 +1,4 @@
 ---
 type: feature
 ---
-A car, a bicycle or anything else that is driven keeps to its side of a road: it comes onto the road where that helps, turns from one into the next, and goes round what stands in its lane (#4932).
+Cars, bicycles and everything else that is driven keep to their side of the road, turn from one road into the next, and go round what stands in their lane.
