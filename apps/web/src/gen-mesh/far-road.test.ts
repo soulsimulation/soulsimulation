@@ -17,7 +17,7 @@ function farRoads(roads: P[][], also: unknown[] = [], lines: 'dashed' | boolean 
   const far = { op: 'place', def: 'core/far-land@1', p: [0, 0], params: { radius: 2300, areas: [], strips: [], roads: [{ pts: LINE, w: 12, lines }] } };
   const r = applyBatch(w, { ops: [...also, far, ...roads.map((path) => ({ op: 'path', def: 'core/street@1', path, params: { width: 11, material: 'asphalt', kerb: false, shoulder: 0 } }))] } as never, 'god', 1);
   assert.equal(r.result.accepted, true, JSON.stringify(r.result));
-  const e = [...w.entities.values()].find((x) => x.def.startsWith('core/far-land'))!, def = w.resolvedDef(e.def)!, params: Record<string, unknown> = {};
+  const e = [...w.entities.values()].find((x) => (w.resolvedDef(x.def)?.make as { gen?: string }).gen === 'far-land/1')!, def = w.resolvedDef(e.def)!, params: Record<string, unknown> = {};
   for (const [k, f] of Object.entries(def.params)) if ((f as { default?: unknown }).default !== undefined) params[k] = (f as { default?: unknown }).default;
   Object.assign(params, e.params ?? {});
   const ctx = { def, entity: e, params, args: {}, baked: w.bake(def, e.params ?? {}, e.seed ?? 0, e.shape), model: w, materials: new MaterialLib(), tint: (_k: string, f: string) => f } as unknown as MeshCtx;
@@ -53,7 +53,7 @@ test('nothing changes with no road, one off the line, one across it, one that re
   assert.equal(at(none, 600, 41), null); assert.notEqual(at(none, EDGE + 20, 41), null);
   const cases: [string, P[][], unknown[]?][] = [['off the line', [[[-300, 200], [300, 200]]]], ['across it', [[[100, -300], [100, 300]]]], ['ends on it from the side', [[[100, 300], [100, 40]]]],
     ['reaches the edge', [[[-EDGE + 1, 40], [EDGE - 1, 40]]]],
-    ['a house at either end', [[[-450, 40], [450, 40]]], [-550, 550].map((x) => ({ op: 'place', def: 'core/rock-large@1', p: [x, 40] }))]];
+    ['a crate in the way at either end', [[[-450, 40], [450, 40]]], [-550, 550].map((x) => ({ op: 'place', def: 'core/crate@1', p: [x, 40] }))]];
   for (const [name, roads, also] of cases) assert.ok(same(farRoads(roads, also).mesh, none), name);
 });
 
