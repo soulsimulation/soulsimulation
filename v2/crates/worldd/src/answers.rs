@@ -2136,10 +2136,15 @@ struct EditsOf {
 impl EditsOf {
     /// Whether `actor` is the creator whose edits this world takes, as last read (up to 30 s old after a hand-over,
     /// [`buildsafe::Creator::known`]): the clock thread never waits for the store. `None` while no read was answered.
+    /// So is an operator of the site, in a world the site's directory names the creator of: its gateway signs one in only
+    /// while it has the role, and this is asked for what is read, never for an edit ([`buildsafe::Creator::admits`]).
     fn is(&self, actor: Actor) -> Option<bool> {
         let (Actor::Creator(a), Some(named)) = (actor, self.named) else {
             return Some(false);
         };
+        if replica::operator::is(a) {
+            return Some(self.record.is_some());
+        }
         match &self.record {
             None => Some(a == named),
             Some(r) => r.known().map(|c| c == Some(a)),
@@ -4247,9 +4252,11 @@ impl Clock {
     /// for it. None when it names none. The world's own rules read every link and every member; what a Soul is told goes by what its
     /// copy has. Every answer is written here, so no refusal's maker has to ask. An id the Soul gave itself (`given`) is
     /// said back as given: other words for it than an id that never was gets would tell that the thing is there.
+    ///
+    /// An operator of the site is told what a Soul that nobody shows anything is: its copy has no more either.
     fn unsaid(&self, answer: &Answer, given: &[Id]) -> Option<Answer> {
         let Answer::Refused {
-            actor: Actor::Soul(soul),
+            actor,
             reason,
             detail,
             changed,
@@ -4259,6 +4266,11 @@ impl Clock {
         } = answer
         else {
             return None;
+        };
+        let soul = match actor {
+            Actor::Soul(soul) => soul,
+            Actor::Creator(id) if replica::operator::is(*id) => id,
+            _ => return None,
         };
         let tells = detail.is_some() || !changed.is_empty() || next.is_some();
         if !tells || self.containers.is_empty() {
@@ -4636,7 +4648,13 @@ impl Clock {
         if let Some(before) = kept {
             let a = match self.creator.is(actor) {
                 Some(true) => {
-                    let (edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
+                    let (mut edits, older) = self.history.told(before, edit::kept::EDITS_MOST);
+                    // An operator of the site is not told what is in a closed container, only that there is more.
+                    if replica::operator::acts(actor) {
+                        edits
+                            .iter_mut()
+                            .for_each(edit::kept::Edit::leave_closed_out);
+                    }
                     Answer::Kept {
                         actor,
                         sequence,
@@ -5705,7 +5723,12 @@ impl Clock {
                     kinds: BTreeMap::new(),
                 };
                 let history = &self.history;
-                match history.preview(redo, of, &self.replica, &world, actor, now) {
+                let would = history.preview(redo, of, &self.replica, &world, actor, now);
+                let open = |w: &sim::edit::undo::Preview| {
+                    let tree = self.replica.tree();
+                    self.closed.open_to_operator(actor, tree, &w.effects, true)
+                };
+                match would.and_then(|w| open(&w).map(|()| w)) {
                     Ok(would) => {
                         let job = CheckJob::Undo(Box::new((id, actor, redo, would)));
                         self.ask_edit(job, id, None, (actor, sequence));
@@ -7238,6 +7261,8 @@ impl Clock {
                         }
                         // The claims as they stand now: one committed since the check still binds (#3727).
                         edit::claims::judge_effects(live, list)?;
+                        self.closed
+                            .open_to_operator(actor, live.tree(), list, true)?;
                         let mut preview = live.frozen();
                         let refused = |r: Refusal| Refused {
                             op: None,
@@ -7277,8 +7302,10 @@ impl Clock {
                     r.map(|r| {
                         let hidden =
                             |t: &replica::tree::Tree, id| self.closed.hidden_from_all(t, id);
-                        left =
+                        let said =
                             crate::undo::said::said(replica.tree(), &self.boot, &hidden, &r, redo);
+                        let whose = crate::undo::said::whose(&r.made, actor, now);
+                        left = crate::undo::said::and(said, whose);
                         sim::edit::Committed {
                             part: r.part,
                             names: BTreeMap::new(),
@@ -7313,6 +7340,7 @@ impl Clock {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             Ok(nobody) => {
                                 let tree = self.replica.tree();
+                                let nobody = self.closed.told_to_operator(actor, tree, nobody);
                                 let nobody = crate::edit_places::nobody_boards(tree, &nobody);
                                 left = crate::undo::said::and(left, nobody);
                             }
@@ -7474,6 +7502,9 @@ impl Clock {
                     } => Some((Some(i), *gone)),
                     _ => None,
                 }))?;
+                // What was in the open when it was checked may have been put away since.
+                let (tree, ops) = (self.replica.tree(), &prepared.0.checked.edit.ops);
+                self.closed.still_open(actor, tree, ops)?;
                 if let Some(maps) = &prepared.4 {
                     outside_lowering(
                         self.engine.as_ref(),
@@ -7532,7 +7563,11 @@ impl Clock {
                             structure,
                             current_classes.as_ref().unwrap_or(&classes),
                             &self.timed,
-                            |live, effects| outside_carries(self.engine.as_ref(), live, effects),
+                            |live, effects| {
+                                self.closed
+                                    .open_to_operator(actor, live.tree(), effects, false)?;
+                                outside_carries(self.engine.as_ref(), live, effects)
+                            },
                         )
                     };
                     match (&mut self.bodies, maps) {
@@ -7591,7 +7626,11 @@ impl Clock {
                         structure,
                         current_classes.as_ref().unwrap_or(&classes),
                         &self.timed,
-                        |live, effects| outside_carries(self.engine.as_ref(), live, effects),
+                        |live, effects| {
+                            self.closed
+                                .open_to_operator(actor, live.tree(), effects, false)?;
+                            outside_carries(self.engine.as_ref(), live, effects)
+                        },
                     )
                 };
                 let done = match (&mut self.bodies, maps) {
@@ -7623,6 +7662,7 @@ impl Clock {
                         match places.install(&mut b.slots, &c.names, Some(&mut b.town)) {
                             Ok(nobody) => {
                                 let tree = self.replica.tree();
+                                let nobody = self.closed.told_to_operator(actor, tree, nobody);
                                 let nobody = crate::edit_places::nobody_boards(tree, &nobody);
                                 said = crate::undo::said::and(said, nobody);
                             }
@@ -16539,8 +16579,11 @@ fn edit_checker(
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         stages.end(measures::EDIT_BASIS);
                         let who = match (&world, &creator) {
-                            (None, _) => None,
-                            (Some(w), c) => c.as_ref().map_or(Some(w.creator), |c| c.get()),
+                            (None, _) => Ok(None),
+                            (Some(w), c) => {
+                                let own = Ok(Some(w.creator));
+                                c.as_ref().map_or(own, |c| c.admits(actor))
+                            }
                         };
                         // A panic in it is answered by name, as in an edit's (#3958).
                         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -16562,7 +16605,7 @@ fn edit_checker(
                             crate::undo::check(
                                 crate::undo::Ask {
                                     actor,
-                                    creator: who,
+                                    creator: who?,
                                     redo,
                                     would,
                                     copy: &copy,
@@ -17016,7 +17059,17 @@ fn edit_checker(
                     }
                     continue;
                 };
-                let who = creator.as_ref().map_or(Some(world.creator), |c| c.get());
+                let own = Ok(Some(world.creator));
+                let who = creator.as_ref().map_or(own, |c| c.admits(e.actor));
+                // An operator of the site changes what is in the open: the rest is not there for its edit.
+                let mut e = e;
+                let mut unseen = crate::closed::Unseen::default();
+                let who = who.and_then(|c| {
+                    if replica::operator::acts(e.actor) {
+                        unseen = closed.unseen_to_operator(copy.tree(), &mut e.ops)?;
+                    }
+                    Ok(c)
+                });
                 // #5006: the place a set of the world's arrival names, judged once the check takes the edit.
                 let arriving = births.then_some(entry).zip(arrival_named(&e));
                 // #3958: a panic in the check or the plan answers the edit by name and keeps the thread (and every
@@ -17032,7 +17085,8 @@ fn edit_checker(
                                 "the published copy has not reached the map basis".into()
                             },
                         }),
-                        Some(c) => {
+                        Err(refused) => Err(refused),
+                        Ok(Some(c)) => {
                             let basis = definition_basis(copy.tree());
                             if catalog.as_ref().is_none_or(|(key, _)| key != &basis) {
                                 catalog = Some((
@@ -17082,7 +17136,7 @@ fn edit_checker(
                                 .and_then(|c| definitions_form_checked(&c).map(|()| c))
                                 .map(|c| (basis, update, physical, brought, c))
                         }
-                        None => Err(Refused {
+                        Ok(None) => Err(Refused {
                             op: None,
                             name: "edit.not-the-creator",
                             detail: "the world's record names no creator".into(),
@@ -17183,7 +17237,8 @@ fn edit_checker(
                             ))
                         })
                 }))
-                .unwrap_or_else(|p| Err(check_panicked(&mut town, p.as_ref())));
+                .unwrap_or_else(|p| Err(check_panicked(&mut town, p.as_ref())))
+                .map_err(|r| unseen.as_sent(r));
                 measures::EDIT_CHECKS.checked(&stages);
                 if events.send(Event::Edited(Box::new((id, checked)))).is_err() {
                     break;

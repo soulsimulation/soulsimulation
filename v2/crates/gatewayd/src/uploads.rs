@@ -40,7 +40,7 @@
 //!   name it or what its past needs, or not yet since an edit named it here or this program started, or an edit naming
 //!   it passed here and may still reach the world, and nothing is removed. A helper's token (`/v2/creator-helper`)
 //!   neither lists nor removes. A removed file is no longer served here, but copies already served may stay in caches
-//!   for up to a year (`GET /v2/uploads/<hash>` is immutable): the answer says so.
+//!   for up to a year (`GET /v2/uploads/<hash>` is immutable): the answer says so. The log says who removed it.
 //! - **`GET /v2/uploads/<hash>`** serves an allowed upload's bytes, with their type and a year's immutable caching
 //!   (the bytes are their hash's); held, removed or unknown is 404. No sign-in: a page draws what a world shows.
 //! - **One at a time:** checks run on a blocking thread, one upload at a time per gateway, each logged with its size,
@@ -505,6 +505,9 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
             "a creator's token uploads",
         );
     };
+    if let Err(refused) = crate::operator::admits(&gw, actor).await {
+        return refused;
+    }
     let size = body.len();
     // #6471: over the world's quota, refused before the check's child starts; the same file again counts nothing. The
     // world is asked what only its past needs once every file together is over: until then none need be counted apart.
@@ -613,7 +616,8 @@ pub async fn upload(State(gw): State<Arc<Gateway>>, headers: HeaderMap, body: By
     let ms = crate::times::stamp().saturating_sub(started) / 1000;
     let format = record.map_or("", |r| r.format.name());
     (gw.log)(&format!(
-        "gatewayd: upload of {size} bytes {state} as {hash} ({format}, {} bytes{}) in {ms} ms",
+        "gatewayd: upload of {size} bytes by {} {state} as {hash} ({format}, {} bytes{}) in {ms} ms",
+        crate::operator::whose(actor),
         bytes.len(),
         match &tops {
             Some(Ok(t)) => format!(
@@ -735,7 +739,7 @@ fn creator_of(gw: &Gateway, headers: &HeaderMap) -> Option<(Actor, replica::ids:
     }
 }
 
-/// [`creator_of`], the world's creator itself: a helper's token (#3727) is none.
+/// [`creator_of`], the world's creator itself, or an operator of the site: a helper's token (#3727) is none.
 fn owner_of(gw: &Gateway, headers: &HeaderMap) -> Option<(Actor, replica::ids::Id)> {
     creator_of(gw, headers).filter(|(_, id)| !crate::creator::is_helper(gw, *id))
 }
@@ -873,6 +877,9 @@ pub async fn list(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Respons
             "the creator's own token lists the uploads",
         );
     };
+    if let Err(refused) = crate::operator::admits(&gw, actor).await {
+        return refused;
+    }
     let past = up.past();
     let now = models_named(&gw, Grant::Actor(actor)).await.ok();
     let apart = match (&past, &now) {
@@ -950,13 +957,16 @@ pub async fn remove(
             "this world takes no uploads",
         );
     };
-    let Some((_, creator)) = owner_of(&gw, &headers) else {
+    let Some((actor, creator)) = owner_of(&gw, &headers) else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             "token.refused",
             "the creator's own token removes an upload",
         );
     };
+    if let Err(refused) = crate::operator::admits(&gw, actor).await {
+        return refused;
+    }
     let unknown = || {
         refuse(
             StatusCode::NOT_FOUND,
@@ -1085,7 +1095,11 @@ pub async fn remove(
     } else {
         ("", "")
     };
-    (gw.log)(&format!("gatewayd: upload {hash} ({state}) removed{said}"));
+    // The removal can't be undone, and the world's log has nothing of it: this line alone says who did it.
+    (gw.log)(&format!(
+        "gatewayd: upload {hash} ({state}) removed by {}{said}",
+        crate::operator::whose(actor)
+    ));
     json(
         StatusCode::OK,
         format!(

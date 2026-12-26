@@ -85,6 +85,7 @@ pub mod inbox;
 pub mod kept_mail;
 pub mod listed;
 pub mod mailbox;
+pub mod operator;
 pub mod receipts;
 pub mod resume;
 pub mod socket;
@@ -165,6 +166,8 @@ pub struct Gateway {
     pub entries: std::sync::OnceLock<entries::Entries>,
     /// The creator's live helpers (#3727): each helper's actor id and its token's hash, until it lapses.
     pub helpers: Mutex<BTreeMap<replica::ids::Id, [u8; 32]>>,
+    /// The operators of the site signed in here ([`operator`]).
+    pub operators: Mutex<BTreeMap<replica::ids::Id, operator::Live>>,
     /// A creator's bulk edits' counts (#3695, `bulk.rs`).
     pub bulk: bulk::Gauge,
     /// A creator's uploads (`--uploads`, #3697, `uploads.rs`); unset, the routes answer 404.
@@ -493,6 +496,7 @@ impl Gateway {
             exchange: std::sync::OnceLock::new(),
             entries: std::sync::OnceLock::new(),
             helpers: Mutex::new(BTreeMap::new()),
+            operators: Mutex::new(BTreeMap::new()),
             bulk: bulk::Gauge::default(),
             uploads: std::sync::OnceLock::new(),
             floor: std::sync::OnceLock::new(),
