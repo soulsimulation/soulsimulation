@@ -1,5 +1,6 @@
 //! #11000: a Soul that sat, knelt, lay or leaned and walks off is recorded as standing from its first step, by the world,
-//! once; a walk that is refused, a passenger's ride and an act done in that posture leave it as it is.
+//! once; a walk that is refused and a seat taken and left leave it as it is (a ride: `driven.rs`; an act done in that
+//! posture: `sim::forms`, its tests of stages).
 //!
 //! `cargo test -p worldd --test join walked_off -- --nocapture`.
 use super::*;
@@ -146,51 +147,6 @@ fn it_stands_as_the_walk_begins_and_may_sit_down_again() {
     run.stop();
 }
 
-/// An act of the family's that gets down on its knees, goes along on them and gets up at its end: three stages. Test
-/// only, beside the shipped forms.
-pub(super) fn crawls(humanoid: &mut Json) {
-    let crawl = r#"{ "who": "anyone", "starts": "act", "takes": { "place": { "type": "thing" } }, "needs": [],
-      "stage": "crawling", "stages": [
-        { "steps": [{ "step": "wait", "us": 100000 }],
-          "effects": [{ "change": "set", "field": "posture", "to": "kneel" }] },
-        { "steps": [{ "step": "walk_to", "point": { "arg": "place" } }], "effects": [] },
-        { "steps": [{ "step": "wait", "us": 100000 }],
-          "effects": [{ "change": "set", "field": "posture", "to": "stand" }] }] }"#;
-    let stage = r#"{ "n": 990, "type": "int", "unit": "count", "default": 0, "audience": { "rule": "everyone" } }"#;
-    let Json::Obj(entry) = humanoid else {
-        panic!("an entry")
-    };
-    for (k, v) in entry.iter_mut() {
-        let Json::Obj(part) = v else { continue };
-        match k.as_str() {
-            "forms" => part.push(("crawl".to_owned(), parse(crawl).unwrap())),
-            "state" => part.push(("crawling".to_owned(), parse(stage).unwrap())),
-            _ => {}
-        }
-    }
-}
-
-#[test]
-fn an_act_done_on_the_knees_keeps_them_until_it_is_over() {
-    let (run, mut a, body) = born("crawl");
-    let from = last_at(&run, body);
-    a.act("eden:crawl", Some(body), thing("place", base()))
-        .expect("crawls");
-    // A form with stages is answered before its last stage: up to 20 s for the rise that ends it.
-    for _ in 0..200 {
-        if told(&run, body).last().is_some_and(|(p, _)| p == "stand") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let (gone, all) = (flat(from, last_at(&run, body)), told(&run, body));
-    println!("crawled {gone} µm: {all:?}");
-    assert!(gone > 2_000_000);
-    let act = |p: &str| (p.to_owned(), "act");
-    assert_eq!(all, [act("kneel"), act("stand")], "never by the world");
-    run.stop();
-}
-
 /// Stored while its Soul sits: it sits after the restart, and its first walk ends that.
 #[test]
 fn the_first_walk_after_a_restart_ends_it_too() {
@@ -236,5 +192,28 @@ fn a_walk_cut_short_has_ended_it() {
     touched.expect("touches it");
     let by = |who| told(&run, body).iter().filter(|(_, by)| *by == who).count();
     assert_eq!((by("world"), posture(&run, body)), (1, "stand".to_owned()));
+    run.stop();
+}
+
+/// On a bench: sitting down on it and getting up are no steps, so the record stays as the body's own act left it.
+#[test]
+fn a_seat_taken_and_left_is_no_step() {
+    let (run, mut a, body) = born("bench");
+    let s = first_spot();
+    // down and up once: it stands where one sits down from, and lies down there
+    a.act("eden:sit", Some(chair()), BTreeMap::new())
+        .expect("sits");
+    a.act("eden:rise", None, BTreeMap::new()).expect("gets up");
+    a.act("eden:lie_down", Some(body), thing("spot", chair()))
+        .expect("lies");
+    a.act("eden:sit", Some(chair()), BTreeMap::new())
+        .expect("sits");
+    std::thread::sleep(Duration::from_millis(1_000));
+    let lie = ("lie".to_owned(), "act");
+    assert_eq!(told(&run, body), [lie.clone()], "on the bench");
+    a.act("eden:rise", None, BTreeMap::new()).expect("gets up");
+    println!("up: {:?}", told(&run, body));
+    walk_to(&mut a, s.x + 4_000_000, s.z - 1_000_000).expect("walks off");
+    assert_eq!(told(&run, body), [lie, ("stand".to_owned(), "world")]);
     run.stop();
 }

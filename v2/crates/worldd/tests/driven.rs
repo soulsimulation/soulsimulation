@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use replica::effects::{Actor, Body, Change, TransferRec};
+use replica::effects::{Actor, Body, Cause, Change, TransferRec};
 use replica::encode::{Name, Value, decode, encode};
 use replica::host::F_LETS_BY;
 use replica::ids::{Id, Scope, Version};
@@ -954,6 +954,55 @@ fn whoever_asks_to_get_off_all_the_while_steps_off_where_it_stands() {
 /// The world is killed in mid-ride and served again: the bicycle and its rider are where the course has them, go on to
 /// the place, and the rider gets off there. So from its log alone, and from a checkpoint taken under way. Another Soul
 /// that walks straight at it then goes round it: what stands there is in its way.
+/// #11000: who rides goes far and takes no step. A Soul lies down beside the bicycle, gets on from where it lies and
+/// rides: its record is as its own acts left it, all the way. Its first step after getting off ends it.
+#[test]
+fn a_ride_is_no_step_of_its_riders() {
+    /// A body's posture in the library's entry.
+    const POSTURE: u64 = 28;
+    let place = Place::new("no-step");
+    let served = serve(&place.dir);
+    let (mut a, me) = place.join(1);
+    let told = || {
+        let mut out = Vec::new();
+        for e in parts(&place.dir).into_iter().flat_map(|p| p.effects) {
+            let by = matches!(e.envelope.cause, Cause::World);
+            let Body::Changes(cs) = e.body else { continue };
+            out.extend(cs.into_iter().filter_map(|c| match c.change {
+                Change::Set {
+                    node,
+                    field: POSTURE,
+                    to: Value::Text(t),
+                    ..
+                } if node == me => Some((t.as_str().to_owned(), by)),
+                _ => None,
+            }));
+        }
+        out
+    };
+    // On and off once: it stands where one gets on.
+    a.form("ride", place.thing);
+    a.form("stand", me);
+    let spot = Value::Array(vec![Value::Bytes(b"spot".to_vec()), place.thing.to_value()]);
+    let spot = BTreeMap::from([(1, Value::Array(vec![spot]))]);
+    a.done("eden:lie_down", me, spot);
+    let lies = told();
+    println!("lies beside it: {lies:?}");
+    assert!(lies.last().is_some_and(|(t, by)| t.ends_with(":lie") && !by));
+    a.form("ride", place.thing);
+    a.done("carrier:steer", place.thing, there([20_000, -20_000]));
+    let ride = place.stands(Duration::from_secs(60));
+    assert!(ride.check(&[]).0 > 40_000_000, "it went far");
+    assert_eq!(told(), lies, "nothing of its posture written on the way");
+    a.form("stand", me);
+    a.done("eden:walk", place.ground, on_foot([24_000, -24_000]));
+    let last = told();
+    println!("walks off: {last:?}");
+    assert_eq!(last.last(), Some(&("eden:stand".to_owned(), true)));
+    drop(served);
+    place.end();
+}
+
 #[test]
 fn a_ride_goes_on_after_a_restart() {
     goes_on("restart", &[], |_| {

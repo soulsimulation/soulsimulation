@@ -1,8 +1,8 @@
 //! #11000: which of the bodies that took a step are written as standing, and what asking costs with 200 of them.
 
 use super::*;
-use std::collections::BTreeMap;
 use replica::world_model::{Draft, Node, parse_kinds, plain};
+use std::collections::BTreeMap;
 
 const KINDS: &str = include_str!("../../../../replica/fixtures/world-model/kinds.diag");
 

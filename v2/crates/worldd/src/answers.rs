@@ -10583,8 +10583,11 @@ impl Clock {
         // #11000: whoever walks sits, kneels or lies no more, before this tick's acts are decided and land.
         let tree = self.replica.tree();
         let stood = self.forms.forms.stood_by_step(tree, &stepped, now);
-        if !stood.is_empty() {
-            self.write_own(stood, "a posture ended by a step");
+        if !stood.is_empty() && self.try_own(stood.clone()).is_err() {
+            // One the world refuses takes no other's with it.
+            for one in stood {
+                self.write_own(vec![one], "a posture ended by a step");
+            }
         }
         // #8853: a bare sit that began to wait on a body standing still in its way: named once in its receipt, and
         // due a tick after its wait's bound.

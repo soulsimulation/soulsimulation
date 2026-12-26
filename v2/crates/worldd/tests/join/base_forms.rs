@@ -83,8 +83,7 @@ fn mat_ring() -> [Vec3; 4] {
 /// The entries: the family's, a card for the things (the rack's kind), the bench's and the mat's, the body given the
 /// family's by the rule.
 fn base_entries() -> Json {
-    let mut humanoid = parse(HUMANOID).unwrap();
-    walked_off::crawls(&mut humanoid);
+    let humanoid = parse(HUMANOID).unwrap();
     let card = r#"{ "format": "souls-entry/1", "kind": "test:rack", "owner": "thing",
       "text": { "card": "A thing with a card and no forms of its own." }, "card": { "text": "card" } }"#;
     let bench = r#"{ "format": "souls-entry/1", "kind": "test:bench", "owner": "thing",

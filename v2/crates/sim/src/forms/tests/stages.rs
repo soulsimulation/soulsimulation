@@ -384,3 +384,53 @@ fn i8860_a_later_stage_is_measured_by_how_the_body_is_held_then() {
         "asked as for a body standing in its place: {asked:?}"
     );
 }
+
+/// #11000: an act done on the knees keeps them. Its first stage kneels, its second goes on: a step taken in the second
+/// writes nothing, whoever steps while another's act set the word is stood up, and so is the body once the act is over.
+#[test]
+fn a_stage_that_is_over_keeps_the_posture_it_set_while_its_act_lasts() {
+    use skills::form_runner::{Effect as Fx, Step};
+    const POSTURE: u64 = 2;
+    let word = |w: &str| Value::Text(Name::new(w).expect("a name"));
+    let pause = || vec![Step::Wait(1_000_000)];
+    let stages = Stages {
+        field: STAGE,
+        list: vec![
+            Stage {
+                steps: pause(),
+                effects: vec![Fx::Set {
+                    field: POSTURE,
+                    to: word("kneel"),
+                }],
+            },
+            Stage {
+                steps: pause(),
+                effects: Vec::new(),
+            },
+        ],
+    };
+    let entry = parse(LONG).expect("JSON");
+    let mut b = Bench::new();
+    let (body, thing) = b.add(&entry, Vec3::ZERO, Vec3::ZERO);
+    b.snap.things.insert(body, (Vec3::ZERO, points(&entry)));
+    b.forms.postures.insert("press".to_owned(), POSTURE);
+    // asked of its record as the log leaves it
+    let stood = |b: &Bench, log: &[Effect], node| {
+        let tree = tree_with(node, state(log, node));
+        let stepped = std::collections::BTreeSet::from([node]);
+        b.forms.stood_by_step(&tree, &stepped, b.now).len()
+    };
+    for (on, in_the_act) in [(body, 0), (thing, 1)] {
+        let mut log = Vec::new();
+        b.start_long(body, on, &stages, intent(body, u64::from(on == thing)));
+        while b.forms.stage(body) != Some(1) {
+            b.step(&mut log);
+        }
+        assert_eq!(state(&log, on).get(&POSTURE), Some(&word("kneel")));
+        assert_eq!(stood(&b, &log, on), in_the_act, "a step in stage two");
+        while b.forms.stage(body).is_some() {
+            b.step(&mut log);
+        }
+        assert_eq!(stood(&b, &log, on), 1, "a step after the act");
+    }
+}
