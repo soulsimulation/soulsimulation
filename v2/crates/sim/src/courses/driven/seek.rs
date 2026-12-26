@@ -743,9 +743,20 @@ impl Seek {
     }
 }
 
+/// What is known of the room a thing has at the point it is steered to ([`Stand::go`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// A way is to be looked for, to here: the point, or another place as near to it as the steer allows.
+    At(Xz),
+    /// See [`Found::Full`] and [`Found::Taken`].
+    Full(Xz),
+    Taken(Option<Xz>),
+}
+
 /// Whether a thing has room at all at the point it is steered to, asked before any way there is looked for
 /// ([`Stand::go`]): over the free blocks alone a point close before a wall, or at the foot of a jetty, is ground, and
-/// every line there would be tried in vain.
+/// every line there would be tried in vain. And where a steer lets it stand elsewhere near the point
+/// ([`Stand::near`]), the nearest place there that it can have.
 pub struct Stand {
     ground: Ground,
     make: Make,
@@ -758,13 +769,22 @@ pub struct Stand {
     /// too narrow to turn in. And the nearest place beyond where it has room.
     road: Option<(i64, Xz)>,
     over: Option<Xz>,
+    /// How far from the point another place will do, µm; what stands or comes to stand about there; and the places given
+    /// before that no way led to.
+    near: i64,
+    kept: Arc<[Parked]>,
+    failed: Vec<Xz>,
+    /// Whether it has room at the point but for what is kept there.
+    taken: bool,
 }
 
 impl Stand {
     /// How many places count as the point itself.
     const HERE: usize = 9;
     /// How far about the point another place is looked for, µm.
-    const ABOUT: i64 = 8_000_000;
+    pub const ABOUT: i64 = 8_000_000;
+    /// How far another place given has to be from one that no way led to, µm.
+    const ELSE: i64 = 2_000_000;
 
     pub fn new(ground: Ground, make: Make, to: Xz) -> Stand {
         let near = SQUARE / 2 - 10_000;
@@ -797,7 +817,45 @@ impl Stand {
             side: None,
             road: None,
             over: None,
+            near: 0,
+            kept: Arc::default(),
+            failed: Vec::new(),
+            taken: false,
         }
+    }
+
+    /// The same for a steer that lets the thing stand anywhere within `near` µm of the point, [`Stand::ABOUT`] at most,
+    /// `kept` being what stands or comes to stand about there.
+    pub fn near(mut self, near: i64, kept: Arc<[Parked]>) -> Stand {
+        (self.near, self.kept) = (near - SQUARE / 2, kept);
+        self
+    }
+
+    /// No way led to `at`, a place given: the next is another.
+    pub(super) fn fails(&mut self, at: Xz) {
+        self.failed.push(at);
+    }
+
+    /// Whether, standing at `at` whichever way it faces, it leaves all that stands or comes to stand there its room: also
+    /// where it comes to stand only so near that place as a way ends.
+    fn leaves(&self, at: Xz) -> bool {
+        let free = |yaw| {
+            let mut kept = self.kept.iter();
+            kept.all(|k| k.leaves(&self.make, Pose { at, yaw }, SQUARE / 2))
+        };
+        self.kept.is_empty() || (0..360_000).step_by(15_000).all(free)
+    }
+
+    /// Whether `at` is on a road.
+    fn in_road(&self, at: Xz) -> bool {
+        let mut roads = self.ground.roads.iter();
+        roads.any(|r| {
+            let far = |w: &[Xz]| {
+                let q = on_line(at, [w[0], w[1]]);
+                len([q[0] - at[0], q[1] - at[1]])
+            };
+            r.line.windows(2).any(|w| far(w) <= r.wide / 2)
+        })
     }
 
     /// To a tenth of a metre, as a place is named to whoever steers.
@@ -839,13 +897,18 @@ impl Stand {
         (1..n).any(|k| !self.ground.open([0, 1].map(|i| side[i] + d[i] / n * k)))
     }
 
-    /// Judges `slice` places on. `Some(None)`: a way there is to be looked for. `Some` of a place: it has no room at the
-    /// point whichever way it faces, and that is the nearest where it has room whichever way it comes: on the point's side of
-    /// a wall or a fence, if there is one, or on a road there if that is nearer.
-    pub fn go(&mut self, slice: usize) -> Option<Option<Xz>> {
+    /// Judges `slice` places on. The place named with no room at the point, whichever way it faces there, is the nearest
+    /// where it has room whichever way it comes: on the point's side of a wall or a fence, if there is one, or on a road
+    /// there if that is nearer. One within what the steer allows is on that side, too, and leaves what is kept its room.
+    pub fn go(&mut self, slice: usize) -> Option<Room> {
         for _ in 0..slice {
             let Some(&at) = self.places.get(self.next) else {
-                return Some(self.road.map(|r| r.1).or(self.over));
+                let named = self.road.map(|r| r.1).or(self.over);
+                return Some(match named {
+                    named if self.taken => Room::Taken(named),
+                    Some(named) => Room::Full(named),
+                    None => Room::At(self.places[0]),
+                });
             };
             if self.next == Stand::HERE {
                 self.side = self.beside();
@@ -854,20 +917,37 @@ impl Stand {
             let room = |yaw| self.ground.clear(&self.make, Pose { at, yaw });
             if self.next < Stand::HERE {
                 if (0..360_000).step_by(5_000).any(room) {
-                    return Some(None);
+                    if self.leaves(self.places[0]) {
+                        return Some(Room::At(self.places[0]));
+                    }
+                    self.taken = true;
                 }
                 self.next += 1;
                 continue;
             }
-            let far = len([at[0] - self.places[0][0], at[1] - self.places[0][1]]);
-            if let Some((_, road)) = self.road.filter(|(by, _)| *by <= far) {
-                return Some(Some(road));
+            let off = |p: Xz| len([at[0] - p[0], at[1] - p[1]]);
+            let far = off(self.places[0]);
+            let within = far <= self.near;
+            let says = |taken: bool, p: Xz| match taken {
+                true => Room::Taken(Some(p)),
+                false => Room::Full(p),
+            };
+            if !within && let Some((_, road)) = self.road.filter(|(by, _)| *by <= far) {
+                return Some(says(self.taken, road));
             }
-            if (0..360_000).step_by(15_000).all(room) {
-                if !self.beyond(at) {
-                    return Some(Some(at));
+            let other = self.failed.iter().all(|p| off(*p) >= Stand::ELSE);
+            if other && (0..360_000).step_by(15_000).all(room) && self.leaves(at) {
+                match (self.beyond(at), within) {
+                    (true, _) => {
+                        self.over.get_or_insert(at);
+                    }
+                    (false, false) => return Some(says(self.taken, at)),
+                    (false, true) if !self.in_road(at) => return Some(Room::At(at)),
+                    // Nothing is stood on a road unasked: steered there it comes to stand in its lane.
+                    (false, true) => {
+                        self.over.get_or_insert(at);
+                    }
                 }
-                self.over.get_or_insert(at);
             }
             self.next += 1;
         }

@@ -64,6 +64,8 @@ export type SubjectIn = {
   /** C21: set down by Broadcast, which cuts from one subject to the next: no opening high wide (it would be most of
    *  every shot), unless the scene asks for one (`scene.wide`). Unset in Follow. */
   direct?: true;
+  /** Broadcast: the lens drawn in the last frame (degrees tall): what a body near the camera takes of the picture. */
+  lens?: number;
   /** C21 fix round: with `direct`, every Soul of this subject is in the picture already (Broadcast's stage looks): it
    *  is what is on screen, so a new lead is never cut to (#5771: a cut is for a new subject or scene); the camera moves
    *  to its shot from the view in hand. */

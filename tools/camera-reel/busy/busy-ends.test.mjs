@@ -31,7 +31,7 @@ function stream(dir, gens) {
 /** A folder in run.sh's place: it says its own pid and its program's, and `ready` when `ready`. */
 function standIn({ ready }) {
   const dir = mkdtempSync(join(tmpdir(), 'busy-ends-')), sh = join(dir, 'checkout/v2/tools/dev'); mkdirSync(sh, { recursive: true });
-  writeFileSync(join(sh, 'run.sh'), `trap 'kill $P 2> /dev/null' EXIT; trap 'exit 0' INT TERM\nsleep 600 & P=$!\nprintf '%s\\n' $$ $P > '${dir}/pids.part'; mv '${dir}/pids.part' '${dir}/pids'\nprintf '%s' "$SOULS_STREAM_GENERATION_PARTS" > '${dir}/env'\n${ready ? 'echo "ready http://x"' : ''}\nwait $P\n`);
+  writeFileSync(join(sh, 'run.sh'), `trap 'kill $P 2> /dev/null' EXIT; trap 'exit 0' INT TERM\nsleep 600 & P=$!\nprintf '%s' "$SOULS_STREAM_GENERATION_PARTS" > '${dir}/env'\nprintf '%s\\n' $$ $P > '${dir}/pids.part'; mv '${dir}/pids.part' '${dir}/pids'\n${ready ? 'echo "ready http://x"' : ''}\nwait $P\n`);
   writeFileSync(join(dir, 'facts.json'), '{"kinds":[],"things":[]}');
   return dir;
 }
