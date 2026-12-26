@@ -433,6 +433,7 @@ impl Touch {
             | Effect::RemoveHeld { .. }
             | Effect::Timer { .. }
             | Effect::Here
+            | Effect::Offer { .. }
             | Effect::End { .. } => {}
         }
         Some(())
