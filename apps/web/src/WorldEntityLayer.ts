@@ -1107,7 +1107,7 @@ export class WorldEntityLayer {
     if (!p) { this.overrideYaw.delete(e.id); if (this.overrides.delete(e.id)) { const d = this.drawn.get(e.id); if (d) d.settled = false; } return; }
     const d = this.drawn.get(e.id); if (!d) return;
     const g = this.groundAt(d.to.p.x, d.to.p.z) ?? 0;
-    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = d.to.p.y - g; v.set(p[0], (lift < 0.5 ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
+    const v = this.overrides.get(e.id) ?? new THREE.Vector3(); const lift = drivenThings().has(e.id) ? 0 : d.to.p.y - g; /* #11015: the world has a driven thing's height, and that of what stands in its basket */ v.set(p[0], (lift < 0.5 ? 0 : lift) + p[1], p[2]); this.overrides.set(e.id, v); this.live.add(e.id);  // BALLOON-BODY: a basket standing on the ground draws its floor at the twin's floor (its riders' feet)
     if (yaw === undefined) this.overrideYaw.delete(e.id); else this.overrideYaw.set(e.id, yaw);
   }
 

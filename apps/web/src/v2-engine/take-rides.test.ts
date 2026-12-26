@@ -306,6 +306,25 @@ test('#4932: looking back, a creator\'s car and boat and the world\'s own bus go
   for (const i of [0, 2, 3]) assert.ok(drivenThings().has(names[i]), `the layer is told that ${things[i].kind} is driven`);
 });
 
+test('#11015: what stands in a driven thing\'s basket goes and turns with it; what its rider holds is not told as a thing on its way', async () => {
+  const { coursePlaces } = await import('./course-samples.ts'), h = BigInt(Math.round(Math.SQRT1_2 * Q));
+  // it goes along z at 2 m/s, a quarter turned; the basket is 0.96 m up and 0.62 m before its middle
+  const goes: CourseAt = (_f, t) => { const s = (Number(t) - T0) / 1e6; return [0n, 0n, BigInt(Math.round(s * 2e6)), 0n, 0n, 2_000_000n, h]; };
+  const at = (id: string, kind: string, parent: string, slot: number | null, more = {}) => ({ id, kind, parent, slot, pos: [0, 0, 0] as [number, number, number], rot, at: null, ...more });
+  const driven = at('w.60', 'eden:bicycle@1', 'w.0', null, { slots: [[1, 0, 850, -200, 0, 1], [2, 0, 960, 620, 0, 3]], course: new Uint8Array([3]), turns: true as const });
+  const nodes = [world, driven, at('w.61', 'eden:loaf@1', 'w.60', 2), { ...body, parent: 'w.60', slot: 1 }, at('w.62', 'eden:cup@1', body.id, 1), at('w.63', 'eden:bench@1', 'w.0', null)];
+  const b = new V2Bridge({ rulesVersion: 'test/1' }); b.receive({ t: 'snapshot', s: { nodes, removed: [] } } as never);
+  for (let n = 0; n < 6; n++) { const p = part(n); b.receive({ ...p, p: { ...p.p, courses: coursePlaces(goes, [driven], p.p.from, p.p.to) } } as never); }
+  const last = b.view.takes.chunks.at(-1)!, us = last.fromTick * TICK_US, s = (us - T0) / 1e6, e = sampleTake(last.take as unknown as Take, 0).entities;
+  const bike = e[entityId('w.60')], loaf = e[entityId('w.61')];
+  assert.deepEqual([Math.hypot(loaf.p[0] - bike.p[0], loaf.p[2] - bike.p[2]), loaf.p[1], loaf.yaw - bike.yaw].map((x) => +x.toFixed(3)), [0.62, 0.96, 0], 'in its basket, turned as it is');
+  assert.ok(Math.abs(bike.p[2] - 2 * s) < 0.02 && bike.p[2] > 1, 'and the bicycle is well under way');
+  assert.deepEqual(['w.62', 'w.63'].map((id) => e[entityId(id)]), [undefined, undefined], 'a cup in the rider\'s hand, a bench beside the road');
+  assert.ok(drivenThings().has(entityId('w.61')), 'the layer draws it where the take has it');
+  const carriers = (last.take as unknown as { finalState: { entities: Record<string, { carrier?: unknown }> } }).finalState.entities;
+  assert.deepEqual(['w.60', 'w.61'].map((id) => !!carriers[entityId(id)].carrier), [true, false], 'nobody rides in a loaf');
+});
+
 test('#4932: whoever sits in a thing that is driven faces as it stands, under way, parked, as they get up and after it, also when they stay seated for long or sit down in it again', async () => {
   const { coursePlaces } = await import('./course-samples.ts'), start = T0 + 2_000_000, end = T0 + 5_000_000;
   // `by`: they sit down and get up by the world's records of it, half a second each; else they sit in it from the first and are out at once
