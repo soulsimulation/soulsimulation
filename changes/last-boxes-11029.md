@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A rowing punt, a tap, a railing, a saucer, a deck, a shore, a lawn and a patch of sand stand as what they are when a creator puts them down, and a flower garden laid over an area shows its beds. A terrace is no longer offered: nothing draws it.
+A rowing punt, a tap, a railing, a saucer, a deck, a shore, a lawn and a patch of sand stand as what they are when a creator puts them down, and a flower garden laid over an area shows its beds. Who asks for a terrace or a patio is offered the deck; the old terrace, ground cut level, is no longer offered, as nothing draws it.

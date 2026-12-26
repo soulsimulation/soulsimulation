@@ -50,7 +50,7 @@
     "card": "A wooden deck: walk out onto it.",
     "ground": "ground",
     "boardwalk": "boardwalk",
-    "platform": "platform"
+    "platform": "platform", "terrace": "terrace", "patio": "patio"
   },
-  "card": {"text":"card","category":"ground","synonyms":["boardwalk","platform"]}
+  "card": {"text":"card","category":"ground","synonyms":["boardwalk","platform", "terrace", "patio"]}
 }
