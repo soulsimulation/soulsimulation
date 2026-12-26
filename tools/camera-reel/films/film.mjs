@@ -46,6 +46,8 @@ const SITE = 'https://recorded.invalid', WORLD = 'recorded', SETTLE_S = 3, RUN_I
  *  for the last 5 s. After 15 s its playhead was some millionths of a second off, otherwise each time, and a camera that
  *  decides every 0.3 s, just 9 pictures, then did so after 9 or after 10. After 40 s it goes on alike to the last digit. */
 export const STEADY_S = 40;
+/** So long before the film the page is opened: this, and 37 s to arrive. */
+const LEAD_S = 85;
 export const steadySteps = (fps) => [...Array.from({ length: (STEADY_S - 5) * 10 }, (_, i) => (i + 1) * 100), ...Array.from({ length: 5 * fps }, (_, i) => (STEADY_S - 5) * 1000 + Math.round((i + 1) * 1000 / fps))];
 /** What a page asks its site and its world's door for (who is here, which worlds there are): a recording has neither. */
 export const NO_SITE = /^\/(?:__sim\/worlds(?:\.json|\/[^/]+)|w\/[^/]+\/v1\/world\/(?:visitors|context|seq))$/;
@@ -161,14 +163,14 @@ export function momentsOf(ticks, fps = 30) {
 
 /** Films, or fails within the deadline with nothing left where the film should be. */
 export async function film(o) {
-  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? 85) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`, `${out}.track.json`]) rmSync(f, { force: true }); };
+  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? LEAD_S) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`, `${out}.track.json`]) rmSync(f, { force: true }); };
   mkdirSync(dirname(out), { recursive: true }); drop();
   const work = take({ ...o, out }, open); work.catch(() => { /* after the deadline nobody waits for it */ });
   try { return await within(work, ms, 'the film'); }
   catch (e) { for (const c of open) c.kill?.(); await within(Promise.all(open.map((c) => c.close?.())), 15_000, 'closing the browser').catch(() => { /* the process ends it */ }); drop(); throw e; }
 }
 
-async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = 85, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, log = () => {} }, open) {
+async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = LEAD_S, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, log = () => {} }, open) {
   if (!past && lead < 55) throw Error('--lead is less than 55 s');
   if (!(to > from)) throw Error('--to is before --from');
   recording = resolve(recording); build = resolve(build);
@@ -303,6 +305,6 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : d; };
   if (!opt('recording') || !opt('out') || opt('to') === null) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
-  const { run, list } = await film({ recording: opt('recording'), from: Number(opt('from', 0)), to: Number(opt('to')), out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', 60)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) });
+  const { run, list } = await film({ recording: opt('recording'), from: Number(opt('from', 0)), to: Number(opt('to')), out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', LEAD_S)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) });
   console.log(JSON.stringify({ out: opt('out'), pictures: run.pictures, ms_a_picture: run.ms_a_picture, filmed_in_s: run.filmed_in_s, parts_late: run.parts_late, shots: list.length, cuts: cutsOf(list), errors: run.errors.length }));
 }
