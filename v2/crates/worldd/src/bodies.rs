@@ -3154,10 +3154,11 @@ impl Bodies {
             }
             if let Verdict::No(n) = move_check::check(&ask, &self.seen(world, a.body, &ask)) {
                 // #8933: a sit or a lie on a thing with no free place because nobody can stand at it is said so
-                // (#8794), not told the place is taken.
+                // (#8794), not told the place is taken; nor where the one left is a place taken by name only (#10926).
                 let ground = match &ask {
                     Ask::Sit { thing } | Ask::Lie { thing } if n == "place-taken" => {
-                        self.slots.ground_refused(a.body, *thing, None)
+                        (self.slots.ground_refused(a.body, *thing, None))
+                            .or_else(|| self.slots.only_by_name(*thing))
                     }
                     _ => None,
                 };
