@@ -10,6 +10,7 @@ import { decode } from './source/profile.ts';
 import { gesturesOf, lateWords, nodesOf, type GesturesAt } from './history-nodes.ts';
 import { coursesOver, type CoursePlaces } from './course-samples.ts';
 import { rowsKept, type MovedRows } from './source/moving.ts';
+import { happenedIn, type Happened } from './source/sound-record.ts';
 import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carry-fields.ts';
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, dayIndexOf, headerKey, walk, type DayIndex, type Found } from './history-keys.ts';
@@ -25,6 +26,8 @@ export type HistorySample = [string, string, number | null, number, number, numb
 export type Seeked = { seq: number; at: number; start: number; length: number; next: number | null; nodes: HistoryNode[]; samples: HistorySample[]; carryChanges?:CarryChange[]; timeline?:{from:number;transitions:HistoryTransition[]};
   /** #10286: what the bodies did with themselves over the bundle. */
   gestures?: GesturesAt[];
+  /** #11033: the fields set over the bundle, each at its time (a chime rung sets one). */
+  happened?: Happened[];
   /** K4 (0.135): where each node on a course is over the bundle, worked out here so the page never loads the replica. */
   courses?: CoursePlaces;
   /** #10179: where each thing the world itself moved was over the bundle, and on through a quiet after it, up to `until`. */
@@ -171,9 +174,10 @@ async function readMinute(found: { key: string; sha: Uint8Array }, stored: Uint8
   const read=nodesOf(extent,replica.roamAt),nodes=(out.get(2) as Map<number,unknown>[]).map(read);
   const motion=(nodes:HistoryNode[],at:number):HistorySample[]=>nodes.flatMap(n=>n.parent&&n.at===at?[[n.id,n.parent,n.slot,at,...n.pos,n.rot] as HistorySample]:[]);
   const transitions:HistoryTransition[]=(out.get(3) as Map<number,unknown>[]).map(t=>{const at=num(t.get(1)),nodes=(t.get(2) as Map<number,unknown>[]).map(read);return{at,nodes,removed:(t.get(3) as IdValue[]).map(key),samples:motion(nodes,at)};});
-  const start=num(out.get(4)),length=num(out.get(5));
+  const start=num(out.get(4)),length=num(out.get(5)),view=extent.get(6);
+  const happened=view instanceof Map?happenedIn((view.get(8) as unknown[]|undefined)??[]).filter(h=>h.field!==undefined&&h.at>=start):[];
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
-  return {grounds:groundsOf(out),shown:{start,length,nodes,samples:motion(nodes,from),timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(Object.keys(courses).length?{courses}:{})}};
+  return {grounds:groundsOf(out),shown:{start,length,nodes,samples:motion(nodes,from),timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(happened.length?{happened}:{}),...(Object.keys(courses).length?{courses}:{})}};
 }
 /** The last minute read: a second step into it reads nothing. It is let go a minute after the last step into the past,
  *  or with the worker: nobody tells the worker when the viewer goes back to now. */

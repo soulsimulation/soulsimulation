@@ -48,3 +48,16 @@ export class Strikes {
     return first ? [] : come.filter((s) => now - s.at <= LATE_US);
   }
 }
+
+/** Hears the strokes of a past the page plays (#11033): those between the moment shown last and the one shown now. The first look, a
+ *  jump and a step back hear nothing, nor does any `speed` but the world's own; what is played over again is heard again. */
+export class StrikesThen {
+  private last: number | null = null;
+  due(struck: readonly Struck[] | null, now: number, speed = 1): Struck[] {
+    const from = this.last;
+    this.last = struck ? now : null;
+    return !struck || speed !== 1 || from === null || now < from || now - from > JUMP_US ? [] : struck.filter((s) => from < s.at && s.at <= now);
+  }
+}
+/** The furthest the time shown goes on between two looks when it plays: the sound layer looks several times a second. */
+const JUMP_US = 1_000_000;
