@@ -3,11 +3,15 @@
 //! edit of its line, its place, the ground and the water, and goes back with one undo.
 
 use super::*;
-use crate::undo::{Ask, aside, check};
+use crate::buildsafe::{MapBasis, PreparedMaps};
+use crate::undo::{Ask, Checked, aside, check};
+use replica::bodies::{Class, Family, Resource};
 use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, NodeState, Rest};
 use replica::ids::Scope;
+use replica::kinds::sizes::Build;
 use replica::rules::json::parse;
 use replica::tree::Rules;
+use sim::controller::{BuildBasis, Controller};
 use sim::edit::safety::Stood;
 use sim::edit::undo::{Before, Held, History, When};
 use sim::ground::scene::{F_LINE_WIDTH, F_OUTLINE, F_TILES, F_WATER_LEVEL};
@@ -230,10 +234,29 @@ impl W {
     }
 
     fn edit_with(&mut self, ops: Vec<Op>, decks: bool) -> Result<BTreeMap<u64, Id>, Refused> {
-        let mut e = Edit {
-            claim: None,
-            intent: self.intents.mint().unwrap(),
+        let planned = self.planned(ops, (self.world.creator, None), decks)?;
+        let reads = planned.checked.reads.iter().map(|(_, id)| *id);
+        let was = Before::of(self.live.tree(), reads);
+        let c = sim::edit::commit(&mut self.live, &mut self.ids, &planned, &[], 7)?;
+        let when = When {
+            at: 7,
             actor: Actor::Creator(self.world.creator),
+        };
+        self.history.record(&was, &self.live, &c.part, None, when);
+        Ok(c.names)
+    }
+
+    /// An edit `by` somebody, under a claim or none, as the world's checker takes it, not committed.
+    fn planned(
+        &mut self,
+        ops: Vec<Op>,
+        (by, claim): (Id, Option<Name>),
+        decks: bool,
+    ) -> Result<sim::edit::Planned, Refused> {
+        let mut e = Edit {
+            claim,
+            intent: self.intents.mint().unwrap(),
+            actor: Actor::Creator(by),
             planned: self.live.version(),
             ops,
         };
@@ -256,16 +279,47 @@ impl W {
             "{more} more placed, {parts} ids kept for them"
         );
         let checked = edit::check(e, &copy, &self.world)?;
-        let planned = sim::edit::plan(checked, &copy, Some(self.ground))?;
-        let reads = planned.checked.reads.iter().map(|(_, id)| *id);
-        let was = Before::of(self.live.tree(), reads);
-        let c = sim::edit::commit(&mut self.live, &mut self.ids, &planned, &[], 7)?;
-        let when = When {
-            at: 7,
-            actor: Actor::Creator(self.world.creator),
+        sim::edit::plan(checked, &copy, Some(self.ground))
+    }
+
+    /// The walkers' ground as the clock hands it to the checker, and a Soul on the middle plank of the thing's one floor.
+    fn somebody_on(&self, thing: Id) -> (MapBasis, [BuildBasis; 1]) {
+        let town = self.town();
+        let floor = self.floors(thing)[0];
+        let planks = self.planks(thing);
+        let frame = replica::pose::Frame {
+            node: floor,
+            slot: None,
         };
-        self.history.record(&was, &self.live, &c.part, None, when);
-        Ok(c.names)
+        let (soul, build) = (Id::new(Scope([0x5e; 16]), 2).unwrap(), Build::STANDARD);
+        let at = self.middle(floor, &planks[planks.len() / 2]);
+        let moved = town.surfaces[&floor].place_built(soul, frame, at, Quat::IDENTITY, build);
+        let family = Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: vec![Resource {
+                name: Name::new("souls:legs").unwrap(),
+                class: Class::Locomotion,
+                slot: None,
+            }],
+        };
+        let mut bodies = Controller::new();
+        bodies.add_built(family, moved.unwrap(), build).unwrap();
+        let source = MapBasis {
+            version: self.live.version(),
+            ground: self.ground,
+            stamp: Arc::new(town.versions.clone()),
+            basis: town.basis(),
+        };
+        (source, [bodies.build_basis(soul).unwrap()])
+    }
+
+    /// The middle of a plank, in its floor's frame.
+    fn middle(&self, floor: Id, (y, ring): &(i64, Vec<[i64; 2]>)) -> Vec3 {
+        let tree = self.live.tree();
+        let of = |id| tree.handle(id).unwrap();
+        let x = sim::ground::scene::xform_to(tree, of(floor), of(self.ground)).unwrap();
+        let mid = [0, 1].map(|k| ring.iter().map(|p| p[k] * 250).sum::<i64>());
+        x.back(Vec3::new(mid[0], y * 1000, mid[1])).unwrap()
     }
 
     /// The newest edit undone, or the newest undo done again: all of it.
@@ -275,6 +329,26 @@ impl W {
 
     /// The newest edit undone, or the newest undo done again, checked as the world does; and what stayed as it was.
     fn turn(&mut self, redo: bool) -> Held {
+        let checked = self.looked_back(redo, None, &[]);
+        let checked = checked.unwrap_or_else(|r| panic!("{r:?}"));
+        let actor = Actor::Creator(self.world.creator);
+        let (live, world) = (&mut self.live, &self.world);
+        let mut rule = |_: &Replica, _: &[Effect]| Ok(());
+        let of = (redo, None);
+        (self
+            .history
+            .turn(of, live, world, actor, 9, &checked.found, &mut rule))
+        .expect("turned");
+        checked.found.held
+    }
+
+    /// The newest edit's undo, or the newest undo's redo, as the world's checker looks at it, with who is there.
+    fn looked_back(
+        &mut self,
+        redo: bool,
+        source: Option<&MapBasis>,
+        movers: &[BuildBasis],
+    ) -> Result<Checked, Refused> {
         let copy = self.live.frozen();
         let actor = Actor::Creator(self.world.creator);
         let (live, world) = (&mut self.live, &self.world);
@@ -290,19 +364,12 @@ impl W {
             entries: &self.entries,
             moving: &[],
             sizes: &BTreeMap::new(),
-            source: None,
-            movers: &[],
+            source,
+            movers,
             stages: &crate::measures::EditStages::start(),
             awaited: &|| true,
         };
-        let checked = check(ask, &mut town).unwrap_or_else(|r| panic!("{r:?}"));
-        let mut rule = |_: &Replica, _: &[Effect]| Ok(());
-        let of = (redo, None);
-        (self
-            .history
-            .turn(of, live, world, actor, 9, &checked.found, &mut rule))
-        .expect("turned");
-        checked.found.held
+        check(ask, &mut town)
     }
 
     fn floors(&self, thing: Id) -> Vec<Id> {
@@ -411,12 +478,11 @@ fn a_bent_and_humped_bridge_is_crossed_both_ways() {
         node: floor,
         slot: None,
     };
-    for (y, ring) in &planks {
-        let mid = [0, 1].map(|k| ring.iter().map(|p| p[k] * 250).sum::<i64>());
-        let at = x.back(Vec3::new(mid[0], y * 1000, mid[1])).unwrap();
+    for plank in &planks {
+        let (y, at) = (plank.0, w.middle(floor, plank));
         let soul = Id::new(Scope([0x5e; 16]), 2).unwrap();
         let stood = surface.place(soul, frame, at, Quat::IDENTITY);
-        let stood = stood.unwrap_or_else(|e| panic!("at {mid:?}: {e:?}"));
+        let stood = stood.unwrap_or_else(|e| panic!("on {plank:?}: {e:?}"));
         let high = x.point(stood.pose.position).unwrap().y / 1000;
         assert!((high - y).abs() <= 2, "{high} on a plank at {y}");
     }
@@ -538,6 +604,75 @@ fn it_follows_the_ground_and_the_water_or_the_edit_is_refused() {
     w.set(bridge, F_LINE, line(&OVER.map(|[x, z]| [x, z + 3_000])))
         .unwrap();
     assert!(w.floors(bridge).is_empty());
+}
+
+/// An edit, or an undo, that brings a floor out at another height under a Soul is refused. The world's creator is told who
+/// is on what, also of one who came while the edit was looked at. A claim's helper and an operator of the site, who may
+/// not see every body, are told the same with nobody's name.
+#[test]
+fn who_is_on_one_whose_height_changes_is_named_to_the_creator_alone() {
+    let mut w = W::new();
+    w.stream();
+    let bridge = w.edit(vec![w.lay(&w.humped, &OVER)]).unwrap()[&1];
+    let up = w.earth([-55, 50, -48, 66], 400);
+    let (source, there) = w.somebody_on(bridge);
+    let prepared = |w: &mut W, by: Id, claim: Option<Name>, there: &[BuildBasis]| {
+        let planned = w.planned(vec![up.clone()], (by, claim), true);
+        let planned = planned.expect("nothing else is against it");
+        let (ids, sizes) = (w.ids.clone(), BTreeMap::new());
+        PreparedMaps::prepare_classes(&w.live, &planned, None, ids, &[], &source, &sizes, there)
+    };
+    let nobody = "a floor somebody stands on comes out at another height; next: ask again once nobody is on it";
+    let show = replica::world_model::show;
+    let soul = show(there[0].moved.id);
+    let named = format!("Soul {soul} is on the humped {}: {nobody}", show(bridge));
+    let is = |r: Refused, detail: &str| {
+        assert_eq!((r.name, r.op), ("edit.body-support-changed", None));
+        assert_eq!(r.detail, detail);
+    };
+    let creator = w.world.creator;
+    is(
+        prepared(&mut w, creator, None, &there).err().unwrap(),
+        &named,
+    );
+    // One who came meanwhile.
+    let mut maps = prepared(&mut w, creator, None, &[]).unwrap_or_else(|r| panic!("{r:?}"));
+    is(maps.reprepare(&there).unwrap_err(), &named);
+    // An operator of the site.
+    let operator = replica::operator::of_principal(creator).unwrap();
+    w.world.creator = operator;
+    is(
+        prepared(&mut w, operator, None, &there).err().unwrap(),
+        nobody,
+    );
+    w.world.creator = creator;
+    // An undo, once the bank is higher.
+    w.edit(vec![up.clone()]).unwrap();
+    let (raised, on) = w.somebody_on(bridge);
+    is(
+        w.looked_back(false, Some(&raised), &on).err().unwrap(),
+        &named,
+    );
+    w.undo(false);
+    // A helper, under its claim of the land there.
+    let helper = Id::new(Scope([0x4e; 16]), 1).unwrap();
+    let text = |t: &str| Name::new(t).unwrap();
+    let claim = text("c:bank");
+    let row = [
+        Value::Text(claim.clone()),
+        Value::Text(text("part:bank")),
+        int(-90_000),
+        int(-10_000),
+        int(20_000),
+        int(90_000),
+        Value::Text(text(&format!("helper:h{}-1", "4e".repeat(16)))),
+    ];
+    let claims = Value::Array(vec![Value::Array(row.to_vec())]);
+    w.set(w.root, edit::claims::F_CLAIMS, claims).unwrap();
+    is(
+        prepared(&mut w, helper, Some(claim), &there).err().unwrap(),
+        nobody,
+    );
 }
 
 /// A kind defined in the same edit that lays one gets its floor there and then.
