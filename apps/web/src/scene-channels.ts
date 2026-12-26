@@ -245,7 +245,7 @@ export class Channels {
     if (this.stay && !live.some((s) => s.id === this.stay)) {
       const now = this.clock();
       if (joined && live.some((s) => s.id === joined)) { this.stay = joined; this.backAt = null; }
-      else if (this.backAt === null) this.backAt = now + BACK_AFTER_MS;
+      else if (this.backAt === null) { this.backAt = now + BACK_AFTER_MS; this.gone = null; } // (what is told now is the end of this one)
       else if (now >= this.backAt) { this.automatic(); return; }
     } else this.backAt = null;
     this.tell();

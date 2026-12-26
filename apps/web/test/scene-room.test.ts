@@ -133,6 +133,20 @@ test('one of two goes out: the camera turns to who stays, and never past them', 
 test('somebody alone turns round every 4 s: a shot still has its 10 s', async () => {
   const w = await stay({ ada: { at: [3, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(12); const at = cuts(w.play(120, () => w.put('ada', [3, 2.5], [Math.floor(clock / 4) % 2 ? 9 : -9, 2.5]))); assert.ok(at.length > 0 && apart(at), `${at}`); w.close();
 });
+test('people first seen side on who all turn their backs to it: after 3 to 4 s one cut to where their faces are, for one and for two; while one of them shows a cheek, none', async () => {
+  const side: V = [4.1, 1.6, .3], front: V = [4.1, 1.6, 4.6];
+  for (const [ids, both] of [[['ada'], true], [['ada', 'bo'], true], [['ada', 'bo'], false]] as const) {
+    const w = await stay(Object.fromEntries(ids.map((id) => [id, TWO[id]!])), OUTSIDE); places(w, [side, front]); w.frame.ada!.yaw = Math.PI; if (w.frame.bo) w.frame.bo.yaw = 0; w.again(); w.play(12); assert.deepEqual(w.at(), side);
+    for (const id of both ? ids : ['ada']) w.frame[id]!.yaw = Math.PI / 2; const t = clock, at = cuts(w.play(60)); assert.equal(at.length, both ? 1 : 0, `${ids} ${at}`); if (both) { assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at[0]! - t}`); assert.deepEqual(w.at(), front); } w.close();
+  }
+});
+test('somebody alone wanders about the room, stops and goes on: at least 5 s between two cuts, and no more than five a minute', async () => {
+  for (const seed of [1, 2, 3, 4]) {
+    const w = await stay({ ada: { at: [3, 2.5], to: [4, 2.5] } }, OUTSIDE); w.play(5); let r = seed * 7919, rest = 0, at: [number, number] = [3, 2.5], to: [number, number] = [3, 2.5]; const random = () => (r = r * 16807 % 2147483647) / 2147483647;
+    const c = cuts(w.play(180, () => { const d = Math.hypot(to[0] - at[0], to[1] - at[1]); if (d >= .06) { const from = at; at = [at[0] + (to[0] - at[0]) * .05 / d, at[1] + (to[1] - at[1]) * .05 / d]; w.put('ada', at, [at[0] * 2 - from[0], at[1] * 2 - from[1]], 'walk'); } else if (!rest) rest = clock + 1 + random() * 6; else if (clock > rest) { rest = 0; to = [1 + random() * 4, 1 + random() * 3]; } }));
+    assert.ok(c.length <= 15 && c.every((t, i) => !i || t - c[i - 1]! >= 4.9), `${c}`); w.close();
+  }
+});
 test('somebody steps before one of them, soon after the last cut too: after 3 to 4 s one cut to a place that shows both; gone again within 2 s, none', async () => {
   for (const goes of [false, true]) { const w = await stay(TWO, OUTSIDE), p = w.at(), h = w.frame.ada!.p; w.play(2); w.put('zed', [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [4.1, 2.4]); const t = clock;
     if (goes) { w.play(1.8); w.put('zed', [40, 40], [41, 40]); } const at = cuts(w.play(15));
@@ -205,6 +219,16 @@ test('no map, somebody comes before the camera wherever it goes: the picture cha
 test('no map, nobody can be seen from anywhere: the planner\'s view, then the plain one, 10 s apart, and that stands', async () => {
   const w = await stay(TWO, OUTSIDE, false); w.play(5); const heads = ['ada', 'bo'].map((id) => headOf(w.frame[id]!.p)); w.inner.rendered.reach = (a, c) => (heads.some((h) => Math.hypot(c[0]! - h[0]!, c[2]! - h[2]!) < .5 || Math.hypot(a[0]! - h[0]!, a[2]! - h[2]!) < .5) ? 0 : reach(w.boxes, a, c));
   const rows = w.play(30), later = w.play(60); assert.ok(apart(cuts(rows)) && cuts(rows).length <= 3, `${cuts(rows)}`); assert.ok(rows.at(-1)!.plain); assert.deepEqual(cuts(later), []); w.close();
+});
+test('no map, walled in closely, nobody seen from anywhere: a cut is marked where the picture jumps, and nowhere else, whatever the planner calls it', async () => {
+  let left = 0;
+  for (const says of [true, false]) for (const eye of [[4.1, 1.6, 9], [9, 1.6, 2.4], [-3, 1.6, 6]] as V[]) {
+    const w = await stay(TWO, [4.1, 1.6, -5], false), stage = w.inner.stage, shot = stage.shot; if (!says) stage.shot = (...a) => { const s = shot(...a); (s.pose as unknown as { cut: boolean }).cut = false; return s; };
+    w.boxes.length = 0; w.play(12); w.planner.eye = eye; let last = w.play(3).at(-1)!.pose; const [x0, x1, z0, z1] = [2.9, 5.3, 1.2, 3.6];
+    w.boxes.push([x0 - .2, 0, z0, x0, 3, z1], [x1, 0, z0, x1 + .2, 3, z1], [x0, 0, z0 - .2, x1, 3, z0], [x0, 0, z1, x1, 3, z1 + .2], [x0, 2.4, z0, x1, 2.6, z1]);
+    for (const r of w.play(40)) { const d = Math.hypot(...r.pose.position.map((v, i) => v - last.position[i]!)), turned = Math.hypot(...r.pose.target.map((v, i) => v - last.target[i]!)); if (r.cut) assert.ok(d > .3 || turned > .5, `${eye} at ${r.t.toFixed(1)}: nothing jumps`); else assert.ok(d < 1, `${eye} at ${r.t.toFixed(1)}: ${d.toFixed(1)} m without a mark`); left += +(d > 1); last = r.pose; } w.close();
+  }
+  assert.ok(left >= 2, 'it did go to another view');
 });
 test('no map, a page that does not keep time: the hold looks for itself, once in two seconds and never on a ride, and still leaves a shut door; a page that does asks nothing of its own', async () => {
   const run = async (slow: boolean, away = false) => { const w = await stay(TWO, OUTSIDE, false); w.play(4); w.pace.on = !slow; const r = w.inner.rendered; let looks = 0, lists = 0; const own = () => new Error().stack!.includes('slowly');

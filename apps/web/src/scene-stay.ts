@@ -45,6 +45,8 @@ type V3 = readonly [number, number, number];
 const off = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const at3 = (a: V3, b: V3, k: number): [number, number, number] => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 const tall = (s: SampledEntity) => s.activity === 'sit' ? 1.35 : 1.75, headOf = (s: SampledEntity): [number, number, number] => [s.p[0], s.p[1] + tall(s) * .92, s.p[2]];
+/** Whether two pictures are not one that moved on: another place, or another way it looks (from 8 degrees on), or another lens. */
+const differs = (a: CameraPose, b: CameraPose) => { const way = (v: CameraPose) => { const d = [0, 1, 2].map(i => (v.target as V3)[i] - (v.position as V3)[i]), l = Math.hypot(...d) || 1; return d.map(x => x / l) as unknown as V3; }; return off(a.position as V3, b.position as V3) > .3 || off(way(a), way(b)) > .14 || Math.abs(a.fov - b.fov) > 5; };
 /** How far somebody turns to a place: 1 into it, 0 side on, -1 their back. */
 const turned = (s: SampledEntity, p: V3) => { const dx = p[0] - s.p[0], dz = p[2] - s.p[2]; return (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / Math.max(.01, Math.hypot(dx, dz)); };
 /** The lens (degrees tall) that holds these heads whole from `p`, looking at `to`. */
@@ -185,7 +187,7 @@ export class SceneStay {
   calmly(view: CameraPose, cut: boolean, planned: boolean, frame: Record<string, SampledEntity>, aspect: number, now: number, dt: number): CameraPose | null {
     const on = this.staying!, choice = this.b.choice, was = this.b.rundownHeld(), asked = this.b.framing!, fresh = this.holdOn[0] !== on.id;
     if (choice?.kind !== 'subjects' || choice.key !== on.id) return null;
-    if (fresh || on.settled) this.hold.reset();
+    const settled = on.settled; if (fresh || settled) this.hold.reset();
     on.settled = false;
     // (whoever of the shot on screen is still in the scene; nobody: the view is lost)
     const shown = fresh || !was || was.key !== on.id ? asked : was, there = shown.souls.filter(x => frame[x] && choice.members.includes(x)), first = there[0] ?? choice.focus, e = frame[first];
@@ -222,7 +224,9 @@ export class SceneStay {
     const hidden = !this.of.inFrame(out.view as unknown as CameraPose, aspect, head) || !sight.seen || covered(out.view), plain = now < on.plain;
     if (hidden || !plain && speaker && faces(out.view) < -.35) { on.badAt ??= now; if (now - on.badAt >= WORSE + 1) this.unseen(now); } else on.badAt = null;
     // (the shot on screen goes on in the rundown while it is held; what is moved to is Broadcast's)
-    this.b.framing = out.own && this.hold.still && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: out.cut };
+    // (a cut is what jumps on the screen: Broadcast's own view after a plain one that found no place is one, the same view again is none)
+    const last = this.b.onScreen, jumps = !last || differs(last, out.view as unknown as CameraPose), jumped = fresh ? out.cut : jumps && (out.cut || settled);
+    this.b.framing = out.own && this.hold.still && was?.key === on.id ? { ...was, cut: false } : { ...asked, cut: jumped };
     return out.view as unknown as CameraPose;
   }
   /** #10946: the Soul the camera has shown most while the viewer stays: when its people part, the scene goes on with that one. */
@@ -318,7 +322,9 @@ export class SceneStay {
       let is: Judged = { seen: 0, worth: 0 }, search = !was;
       if (was) {
         if (now - was.listed >= 5) { r.prepare(roots); was.listed = now; } was.judged = now; is = r.drawn(() => this.judge(was.pose, was.of.filter(id => ids.includes(id)), aspect));
-        if (who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
+        // (nor do all of them turn their backs to it: seen side on at first, that is worth hardly less)
+        const backs = ids.length > 0 && ids.every(id => turned(frame[id], was.pose.position as V3) < -.35);
+        if (backs || who(ids) !== was.who || is.worth < was.worth * .6) was.badAt ??= now; else was.badAt = null;
         // (while as many are seen as before, somebody who turns about say, a shot has its time)
         search = was.badAt !== null && now - was.badAt >= WORSE && (is.seen < was.seen || now - was.since >= HOLD.turns);
         if (search && !ids.length) { room = roomOf(here[0]); ids = within(room); }
