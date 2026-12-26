@@ -6,6 +6,7 @@ import { WorldBroadcast } from '../src/WorldBroadcast.ts';
 import { channels } from '../src/scene-channels.ts';
 import { HOLD } from '../src/scene-hold.ts';
 import { SceneStay } from '../src/scene-stay.ts';
+import { freeLens } from '../src/camera/free-lens.ts';
 import { loadScenes } from '../src/scenes-load.ts';
 import { MAX_HOLD, WorldDirector, type DirectorInput } from '../src/WorldDirector.ts';
 import { setBuildNodes } from '../src/v2-engine/creator-build.ts';
@@ -31,9 +32,9 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
   const pace = { on: true }; (b as unknown as { pace: unknown }).pace = { p95: 0, frame: () => pace.on };
   clock = 0; const off = channels.subscribe(() => {}); await loaded();
   while (!(b as unknown as { viewsModule: unknown }).viewsModule) await loaded(); // (its town views load by themselves)
-  let t = 0; const rows: Row[] = [], inner = b as unknown as { framing: { souls: string[]; path: string; cut: boolean } | null; choice: { key: string } | null };
-  const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05, drawn); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
-  return { b, pace, frame, put, play, stage, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
+  let t = 0, last: ReturnType<WorldBroadcast['sample']> = null; const rows: Row[] = [], inner = b as unknown as { framing: { souls: string[]; path: string; cut: boolean } | null; choice: { key: string } | null };
+  const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = last = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05, drawn); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
+  return { b, pace, frame, put, play, stage, shot: () => last, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
 }
 /** Broadcast's part of staying (scene-stay.ts), there from the first picture on. */
 const stayOf = (w: Awaited<ReturnType<typeof open>>) => (w.b as unknown as { stay: unknown }).stay;
@@ -188,6 +189,18 @@ test('everybody leaves, and nobody is there: no picture is lost and nothing thro
 });
 test('a seek or another camera lets the scene go', async () => { const w = await open(); w.play(5); channels.step(1); w.play(1); const seen = (w.b as unknown as { picker: WorldDirector }).picker; assert.ok(seen.offered); w.b.reset(); assert.equal(channels.on, null); assert.equal(seen.offered, null, 'who talked before the jump is not together after it'); w.close(); });
 test('a moment of the past has its scenes as well, without the present\'s names of activities', async () => { const w = await open(undefined, true); w.play(5); assert.equal(channels.read().count, 3); channels.step(1); const id = channels.on; w.play(30); assert.equal(channels.on, id); w.close(); });
+test('a body without a Soul is no scene, nor one of a scene\'s people; a Soul who leaves the page\'s list ends its own', async () => {
+  const w = await open(), hints = w.b.hints!, asleep = new Map(['ada', 'cass', 'dov'].map((id) => [id, false])); w.b.hints = () => ({ ...hints()!, sleep: () => asleep }); w.play(5);
+  assert.equal(channels.read().count, 2, 'eli has no Soul, nor has bo beside ada'); for (let i = 0; i < 4; i++) { channels.step(1); assert.ok(w.play(5).every((r) => !r.souls.some((s) => s === 'eli' || s === 'bo'))); }
+  while (!w.play(.1).at(-1)!.souls.includes('ada')) channels.step(1);
+  asleep.delete('ada'); let s = 0; while (channels.read().on && !channels.read().on!.ended && s < 30) { w.play(.25); s += .25; } assert.ok(s > 3 && s < 8, `${s} s`); w.play(12); assert.equal(channels.on, null); w.close();
+});
+test('taken by hand from a scene with a lens of its own: the viewer\'s camera goes back to 45 degrees; Broadcast chosen again is automatic, with its own lens', async () => {
+  const lens = freeLens(), w = await onAda(), planner = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { fov: number } } } }).stage, shot = planner.shot.bind(planner); let filmed = 34; planner.shot = (...a) => { const s = shot(...a); s.pose.fov = filmed; return s; };
+  w.play(20); const held = w.shot()!.pose.fov; assert.equal(held, 34); let now = lens(held, 'broadcast', .05); assert.equal(now, held);
+  for (let i = 0; i < 10; i++) now = lens(now, 'manual', .05, true); assert.equal(now, held, 'not under the hand'); for (let i = 0; i < 20; i++) now = lens(now, 'manual', .05); assert.equal(now, 45);
+  w.b.reset(); assert.equal(channels.on, null); filmed = 50; const back = w.play(5); assert.ok(back.every((r) => !r.stay && !r.key.startsWith('scene:'))); assert.notEqual(w.shot()!.pose.fov, held); w.close();
+});
 test('private talk: its people\'s names and nothing more', async () => {
   const w = await open(); setBuildNodes(() => new Map(['ada', 'bo'].map((id) => [id, { id, kind: 'souls:body', name: id, soul: id }])) as never);
   for (const id of ['ada', 'bo']) speakingNow.set('s_' + id, { colour: '', since: performance.now(), thread: 'p', text: 'the secret', private: true, key: id } as never);
@@ -204,6 +217,13 @@ test('automatic again: on to something else at once when a cut is due, and not s
   const seen: { t: number; focus: string }[] = [];
   for (let t = 200; t < 240; t += .25) { const c = d.choose(at(t)); const f = c?.kind === 'subjects' ? c.focus : c?.key ?? ''; assert.ok(!c?.key.startsWith('scene:')); if (seen.at(-1)?.focus !== f) seen.push({ t, focus: f }); }
   assert.notEqual(seen.at(-1)!.focus, 'ada'); assert.equal(seen.filter((s, i) => i > 0 && s.focus === 'ada').length, 0, JSON.stringify(seen)); assert.ok(seen.find((s) => s.focus !== 'ada')!.t < 208, 'soon ' + JSON.stringify(seen));
+});
+test('stayed on during a sleeper\'s turn: that turn is over, and automatic goes on as in any world asleep', () => {
+  const d = new WorldDirector(1), all = bodies(['ada', 0, 'sleep'], ['bo', 60, 'sleep']), asleep = new Set(['ada', 'bo']);
+  const at = (now: number, stay = false): DirectorInput => ({ bodies: all, asleep, speaking: new Map(), now, landmarks: [], daylight: 1, ...(stay ? { stay: { kind: 'subjects', key: 'scene:1', label: 'sleeping', score: 0, focus: 'ada', members: ['ada'], tier: 1, why: 'stay' } as never } : {}) });
+  const turn = () => (d as unknown as { dozer: string | null }).dozer; for (let t = 0; t < 3; t += .25) d.choose(at(t)); assert.ok(turn());
+  for (let t = 3; t < 30; t += .25) d.choose(at(t, true)); assert.equal(turn(), null);
+  const after: string[] = []; for (let t = 30; t < 60; t += .25) after.push(d.choose(at(t))?.key ?? 'none'); assert.ok(after.every((k) => /^soul:/.test(k)), [...new Set(after)].join()); assert.ok(after.includes('soul:bo'));
 });
 test('automatic again a moment after the press: the scene is no choice of the director\'s any more', () => {
   const d = new WorldDirector(1), all = bodies(['ada', 0, 'paint'], ['bo', 60, 'paint'], ['cass', 120, 'paint']);
