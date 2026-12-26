@@ -1,0 +1,4 @@
+---
+type: fix
+---
+Cooking on a stove now leaves real food in the pot standing on it: twelve spoonfuls, three bowls, that stay until somebody eats them.

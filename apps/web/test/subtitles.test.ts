@@ -6,7 +6,7 @@ import { createDialogueStore, ingestDialogue, type DialogueThread } from '../src
 import { headPlaces, paintSpeakingDot, placeHeads, showSpeech, speakingClock, speakingNow, speakNow } from '../src/dialogue-speaking.ts';
 import { SpectatorSpeechLayer } from '../src/WorldSpectatorSpeech.ts';
 import { alike, COLOURS, coloursFor, SoulColours } from '../src/soul-colours.ts';
-import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
+import { arrowOf, chooseConversation, CHOICE_KEY, cutLine, GONE_MS, noRoomOver, partMs, PART_MIN_MS, PART_WIDTH, readChoice, rowsOf, speechLook, SubtitleStage, textWidth, timeLines, upAt, voiceMs, type Place, type Shown, type Spoken } from '../src/subtitles.ts';
 
 const TICK = 50, sec = (s: number) => Math.round(s * 1000 / TICK);
 const line = (soulId: string, at: number, text: string): Spoken => ({ key: `${soulId}@${at}`, tick: sec(at), soulId, name: soulId, text });
@@ -26,6 +26,11 @@ test('the choice is kept in the browser; an unknown one and a blocked store are 
   kept.set(CHOICE_KEY, 'shouting'); assert.equal(readChoice(store), 'automatic');
   const blocked = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } };
   assert.equal(readChoice(blocked), 'automatic'); assert.doesNotThrow(() => chooseConversation('automatic', blocked));
+});
+
+test('over an open Build bar the lines stand while there is room; over a tall one on a phone the words go over the heads', () => {
+  assert.equal(noRoomOver(0, 390, 844), false, 'no bar'); assert.equal(noRoomOver(200, 390, 844), false, 'a low bar on a phone'); assert.equal(noRoomOver(330, 390, 844), true, 'a tall one');
+  assert.equal(noRoomOver(330, 1280, 720), false, 'a wide screen has room'); assert.equal(noRoomOver(200, 844, 390), true, 'a phone on its side has none');
 });
 
 /* one line */
