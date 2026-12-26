@@ -1674,8 +1674,9 @@ export class HumanViews {
     const carryAge = seatExit?.activity === 'stand-up' ? v.seatSample!.postureChange!.age - seatExit.end : tSec - v.carrySince!;
     const carryW = carried ? smooth(Math.min(1, carryAge / CARRY_EASE)) : 0;
     // A thing the world's record names is drawn as itself or, till the page can (its look is not here yet, or it is still drawn
-    // where it was taken), not at all: a stand-in is another thing.
-    const wantProp = !held ? propKind : v.heldEntries?.entries.length && !drawsHeld ? 'thing' : carriedProp(propKind, v.activity);
+    // where it was taken), not at all: a stand-in is another thing. In a body whose hands the page does not know (its catalogue
+    // entry has not come) nothing can be drawn as itself: there the stand-in stays.
+    const wantProp = !held ? propKind : !drawsHeld && heldProjections(v.heldEntries, v.nativeHands).length ? 'thing' : carriedProp(propKind, v.activity);
     // #5068: while an arm owner keeps the canonical picture off, the carried stand-in goes in the hand the world names
     // for the thing's slot, never a default side (a right-held bowl stays right while the left hand waves).
     // #8249: a guitar the music pose holds across the body spans both hands (its body stays in the hand the world names)

@@ -108,13 +108,19 @@ test('a thing with two grips, or a broad one with none, is held before the body 
   } finally {setHumanGround(null);}
 });
 
-test('a thing the page cannot draw yet is in the hand as nothing, not as another thing', async () => {
-  const views=new HumanViews();views.setTemplates([await template(Object.keys(CHARACTER_WIRE)[0])]);
-  views.setHeldPictureFactory(()=>null);
-  try {
-    for(let n=0;n<8;n++){views.setFrame([{id:'b',p:at,yaw,walk:0,walkDist:0,baseActivity:'idle',restAge:10,activity:'idle',prop:'cup',...holds(entry('chair',2))}],40+n*.05);views.render(1);}
-    const view=(views as unknown as {views:Map<string,{prop?:{kind:string;obj:THREE.Object3D}}>}).views.get('b')!;
-    let meshes=0;view.prop?.obj.traverse(o=>{if((o as THREE.Mesh).isMesh)meshes++;});
-    assert.equal(meshes,0,`a ${view.prop?.kind} is drawn`);
-  } finally {views.clear();}
+test('a thing the page cannot draw yet is in the hand as nothing, not as another thing; a body with unknown hands keeps its stand-in', async () => {
+  const source=await template(Object.keys(CHARACTER_WIRE)[0]);
+  const meshes=(prop:string,known:boolean)=>{
+    const views=new HumanViews();views.setTemplates([source]);views.setHeldPictureFactory(()=>null);
+    try {
+      const {nativeHands:hands,heldEntries}=holds(entry('chair',2));
+      for(let n=0;n<8;n++){views.setFrame([{id:'b',p:at,yaw,walk:0,walkDist:0,baseActivity:'idle',restAge:10,activity:'idle',prop,heldEntries,...known?{nativeHands:hands}:{}}],40+n*.05);views.render(1);}
+      const {prop:drawn}=(views as unknown as {views:Map<string,{prop?:{obj:THREE.Object3D}}>}).views.get('b')!;
+      let count=0;if(drawn?.obj.visible)drawn.obj.traverse(o=>{if((o as THREE.Mesh).isMesh)count++;});
+      return count;
+    } finally {views.clear();}
+  };
+  assert.equal(meshes('cup',true),0,'its hands are known: the thing itself, or nothing');
+  assert(meshes('cup',false)>0,'its hands are not known (its catalogue entry has not come): the stand-in, as before');
+  assert.equal(meshes('thing',false),0,'one with no stand-in is not drawn as a hammer');
 });
