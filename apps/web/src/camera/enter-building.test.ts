@@ -122,6 +122,10 @@ test('chosen a slice a frame, the answer is the same one, and the rooms are read
     assert.deepEqual(got.chosen, enterBuilding({ click: c, world: p.w, nodes: p.nodes, thing: null }));
   }
 });
+test('a house seen through both windows of the one before it is the one that was clicked', () => {
+  const p = place(house([windowAt('behind', 'bedroom', 2, -3, Math.PI), node('barn', 'barn', 'land', [2, 0, -24]), node('bf', 'floor', 'barn', [0, 0, 0]), node('loft', 'room', 'bf', [0, 0.1, 0], { outline: oblong(9, 7), fields: { 9: 3000 } } as Partial<MapNode>)]));
+  const e = got(enterBuilding({ click: { ...click(p.w, [2, 6, 16], [2, 4.4, 3]), point: [2, 1.6, -20.3], normal: [0, 0, 1] }, world: p.w, nodes: p.nodes, thing: 'barn' })); assert.equal(e.how, 'inside'); assert.equal(e.room, 'loft');
+});
 test('a dome\'s glass, a thing of its own round a room, leads into that room; a tree by the wall does not', () => {
   const more = [node('glass', 'glass', 'land', [0, 0, 0]), node('tree', 'tree', 'land', [6, 0, 5])], ask = (p: ReturnType<typeof place>, thing: string, center: V3, radius: number) => enterBuilding({ click: { ...click(p.w, [16, 7, 16], [6, 4, 5]), thing: { center, radius, front: null } }, world: p.w, nodes: p.nodes, thing });
   const e = got(ask(place(house(more)), 'glass', [0, 2.5, 0], 6)); assert.equal(e.how, 'inside'); assert.equal(ask(place(house(more), [], [6, 4, 5]), 'tree', [6, 4, 5], 1.5), null);
