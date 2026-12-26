@@ -8,8 +8,8 @@ defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   BRAIN_MODE: fake
-  ENGINE_WITH: '5f95fe6666411b1f74e0df5cb01ee537542216e9'
-  CLIENT_WITH: ''
+  ENGINE_WITH: 'ab5a083fe8fc546c91f8b5ce0a1aa12705127914'
+  CLIENT_WITH: '6dac25d51768d1085c64f4bd9f958b340e85a277'
 jobs:
   import:
     runs-on: ubuntu-24.04
@@ -74,7 +74,7 @@ jobs:
       - run: npm ci --prefix v2/web --no-audit --no-fund
       - name: The camps
         run: |
-          for t in mars-two mars-camp littlemartians-garden littlemartians-two; do
+          for t in littlemartians-two; do
             mkdir -p "worlds/templates/l10-$t"; echo '[0, 0]' > "worlds/templates/l10-$t/entry.json"
             node v2/tools/import-eden/export/export.ts --template "worlds/templates/$t.json" --out "worlds/templates/l10-$t/facts.json"
           done
