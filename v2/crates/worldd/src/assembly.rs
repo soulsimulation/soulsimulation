@@ -10268,7 +10268,6 @@ mod tests {
             hands: None,
             body,
             feet: Vec3::new(800_000 + side * 1_250_000, 0, 484_000),
-            more: 0,
             reach: 2_060_000,
             grip: Vec3::new(side * 900_000, 9_000, 0),
         });
