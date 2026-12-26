@@ -148,6 +148,29 @@ fn what_this_build_cannot_read_is_said() {
     assert!(e.contains("not the ones their hash names"), "{e}");
 }
 
+/// #11111: what a creator wrote about a thing is a reference in this world, as in that one, and its words are found by it.
+#[test]
+fn words_about_a_thing_are_a_reference_to_them() {
+    let on = r#"{"which": 1, "node": "ab-1", "height": 0}"#;
+    let said = |h: &str| {
+        let mug = r#""106": {"words": "HASH"}, "4": {"hex": "HASH"}"#.replace("HASH", h);
+        facts(&node("ab-2", "t:mug", "ab-1", &mug, &at("ab-1", "", 0, on)))
+    };
+    let hash = sha256(b"a mug");
+    let im = import_eden::load(&said(&to_hex(&hash))).expect("loads");
+    let root = im.tree.handle(im.nodes["world"]).expect("the world");
+    let ground = im.tree.children(root).expect("its ground")[0];
+    let mug = im.tree.children(ground).expect("the mug")[0];
+    let fields = im.tree.node(mug).expect("the mug").fields();
+    assert_eq!(fields.get(&4), Some(&Value::Bytes(hash.to_vec())));
+    let r = replica::audience::reference(&fields[&106]).expect("a reference");
+    assert_eq!(import_eden::given::words_of(&im.texts, r), Some("a mug"));
+    let other = replica::ids::Id::new(r.scope(), r.counter() ^ 1).expect("an id");
+    assert_eq!(import_eden::given::words_of(&im.texts, other), None);
+    let e = import_eden::load(&said("aa")).err().expect("refused");
+    assert!(e.contains("a t:mug, field"), "{e}");
+}
+
 /// A kind its creator made, as the file holds it under the revision `rev`.
 fn made(id: &str, rev: char, record: &str) -> String {
     let kind = record.split('"').nth(7).expect("the record's kind");

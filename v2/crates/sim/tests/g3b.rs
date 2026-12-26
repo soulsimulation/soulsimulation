@@ -339,13 +339,17 @@ fn eden_changes_cut_only_their_squares() {
         } else {
             crate_box(&t, node)
         };
+        let gives =
+            |t: &Town| Scene::of_child(&t.tree, gh, t.tree.handle(node).unwrap(), None).unwrap();
+        let was = gives(&t);
         let cut = apply(&mut t, &p, &mut open);
         if cut.is_empty() {
-            // Nothing cut again: the thing gives the open ground's scene nothing (a door in its doorway is the link's).
-            let tree = &t.tree;
-            let s = Scene::of_child(tree, gh, tree.handle(node).unwrap(), None).unwrap();
+            // Nothing cut again: the thing gives the open ground's scene nothing (a door in its doorway is the link's),
+            // or what it gave before (a hedge as big as the crate it is set to, #10130).
+            let (tree, s) = (&t.tree, gives(&t));
+            let nothing = s.solids.is_empty() && s.footprints.is_empty() && s.doorways.is_empty();
             assert!(
-                s.solids.is_empty() && s.footprints.is_empty() && s.doorways.is_empty(),
+                nothing || format!("{s:?}") == format!("{was:?}"),
                 "A2: {} changed the open ground's scene and cut no square",
                 tree.node(tree.handle(node).unwrap())
                     .unwrap()
