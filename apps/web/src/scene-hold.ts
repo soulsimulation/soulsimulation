@@ -13,7 +13,8 @@ export const HOLD = {
   drift: .3, grows: .3,
   /** The people hidden or out of the picture for this long are a view lost: left at once (s). */
   lost: 1,
-  /** Somebody else stands before them for this long, while Broadcast's own view shows them: it is left (s). */
+  /** Somebody else stands before them for this long, while Broadcast's own view shows them: it is left (s); like `away`, never
+   *  twice within `turns`. */
   covered: 3,
   /** Nobody in it turns so much as a cheek to it for this long, while Broadcast's own view shows a face: its time is up; but
    *  never twice within `turns` (s), or one who dances would keep the camera going. */
@@ -91,15 +92,15 @@ export class SceneHold {
     if (f.fast) return this.take(f, true);
     if (f.covered?.(v) && !f.covered(f.view)) this.coveredAt ??= f.now; else this.coveredAt = null;
     if (f.faces && f.faces(v) < -.35 && f.faces(f.view) > 0) this.awayAt ??= f.now; else this.awayAt = null;
-    const back = this.awayAt !== null && f.now - this.awayAt >= HOLD.away && f.now - this.turnedAt >= HOLD.turns;
-    const lost = this.gone || this.coveredAt !== null && f.now - this.coveredAt >= HOLD.covered || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost, age = f.now - this.since;
+    const may = f.now - this.turnedAt >= HOLD.turns, back = may && this.awayAt !== null && f.now - this.awayAt >= HOLD.away, front = may && this.coveredAt !== null && f.now - this.coveredAt >= HOLD.covered;
+    const lost = this.gone || front || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost, age = f.now - this.since;
     if (lost || (back || age >= least) && f.now - this.asked >= .5) {
       this.asked = f.now;
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position);
       const size = (p.r * Math.tan(v.fov * Math.PI / 360)) / Math.max(.01, q.r * Math.tan(f.view.fov * Math.PI / 360));
       if (!this.gone && round <= HOLD.round && way <= HOLD.far && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)))) {
-        this.mode = 'move'; this.from = v; this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null; if (back) this.turnedAt = f.now;
-      } else if (lost || round >= HOLD.side || size >= HOLD.size || size <= 1 / HOLD.size || age >= HOLD.long) { if (back) this.turnedAt = f.now; return this.take(f, true); }
+        this.mode = 'move'; this.from = v; this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null; if (back || front) this.turnedAt = f.now;
+      } else if (lost || round >= HOLD.side || size >= HOLD.size || size <= 1 / HOLD.size || age >= HOLD.long) { if (back || front) this.turnedAt = f.now; return this.take(f, true); }
     }
     return { view: v, own: true, cut: false };
   }

@@ -50,6 +50,10 @@ test('they turn their back to it: after 3 s it goes to the view that has a face,
   const d = film({ way: () => false, quiet: true }); d.play(1, from(0), 'cut', { faces: faces(0) }); const cuts: number[] = []; for (let i = 0; i < 240; i++) { const to = Math.floor(i / 16) % 2 ? 180 : 0; for (const r of d.play(.25, from(to), i % 16 ? null : 'cut', { faces: faces(to) })) if (r.cut) cuts.push(r.t); }
   assert.ok(cuts.length >= 2, `${cuts}`); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= HOLD.turns, `${cuts}`);
 });
+test('somebody always steps in front, and the planner cuts to a free side every 5 s: the shot is left for it at most once in 10 s', () => {
+  const f = film({ way: () => false, quiet: true }), cuts: number[] = []; for (let i = 0; i < 24; i++) { const free = i % 2 ? 0 : 180; for (const r of f.play(5, from(free), 'cut', { covered: (v) => (v.position[0] > 0) !== (free === 0) })) if (r.cut) cuts.push(r.t); }
+  const after = cuts.slice(1); assert.ok(after.length >= 4, `${cuts}`); for (let i = 1; i < after.length; i++) assert.ok(after[i]! - after[i - 1]! >= HOLD.turns - .01, `${cuts}`);
+});
 test('hidden during the slow move, or measured as empty: the move is left within its second', () => {
   const f = film(); f.play(8, from(0), 'cut'); f.play(8, from(60), 'cut'); assert.ok(f.seen.at(-1)!.own); const hid = f.play(3, from(60), null, { sees: () => false }), at = hid.findIndex((r) => r.cut); assert.ok(at >= 0 && at <= 21, `${at}`);
   const g = film(); g.play(8, from(0), 'cut'); g.play(8, from(60), 'cut'); g.h.lose(); assert.equal(g.play(.1, from(60))[0]!.cut, true);
