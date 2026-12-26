@@ -32,7 +32,7 @@ import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 import { isMain } from '../../lib/is-main.mjs';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { F, THINGS_MOST, anyOf, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, heldIn, inTheWay, kindsFor, kindsToGo, laidBy, landed, landEdits, landOf, landToGo, looksFor, looksToGo, nameOf, onNewLand, ownSeen, placedBy, plain, rowName, rowsOut, sealsOf, sealsSent, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
+import { F, THINGS_MOST, anyOf, arrived, bound, broughtBy, cameFrom, changesOf, compile, editsOf, groundOf, guard, heldIn, inTheWay, kindsFor, kindsToGo, laidBy, landed, landEdits, landOf, landToGo, looksFor, looksToGo, nameOf, onNewLand, overTheEdge, ownSeen, placedBy, plain, rowName, rowsOut, sealsOf, sealsSent, textOf, thingsOf, tilesOf, underWay } from './extension.mjs';
 import { begun, inMemory, onDisk, runName } from './record.mjs';
 
 /** A Soul in the way goes on, and the checker's line gets shorter; an edit refused for one is asked again so often, this long apart. */
@@ -171,7 +171,7 @@ export async function send(ext, { call, importOf, yes = null, library = libraryK
   if (plan.inTheWay.length && !anyway) return not('extend.in-the-way', `${plan.inTheWay.length} things stand where it would build: move them, or --anyway`, { in_the_way: plan.inTheWay });
   const blind = anyway ? null : await cantSayWhichLook(call, waitMs); if (blind === NO_LOOK) return not(...NO_LOOK);
   if (!anyway && (blind || !await undoesByName(call, waitMs))) return not('extend.no-way-back', 'this creator\'s client or world can\'t name the edit an undo means, or which look at the world an edit was made of, so taking this back could take what is somebody\'s own: both need a later release, or --anyway');
-  const had = { world: live.world, extension: ext.name, ground: plan.ground, core: plan.land.was, looks: (groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref)), had: live.nodes.map((n) => n.id), old: plan.changes.map(({ id, kind, field, from, to }) => ({ id, kind, field, from, to })) };
+  const had = { world: live.world, extension: ext.name, ground: plan.ground, core: plan.land.was, looks: (groundOf(live).fields[F.LOOKS] ?? []).map(([ref]) => textOf(ref)), had: live.nodes.map((n) => n.id), over: overTheEdge(live, plan.land.was, library), old: plan.changes.map(({ id, kind, field, from, to }) => ({ id, kind, field, from, to })) };
   const rec = was ? { ...was, run: runName(), whole: false, taken_back: null, old: [...was.old, ...had.old.filter((c) => !was.old.some((o) => o.id === c.id && o.field === c.field))], copies: [...new Set([...(was.copies ?? []), ...(live.copies ?? [])])] } : begun(had);
   const seen = async () => ownSeen(ext, await exported(call), rec);
   const lists = { ground: plan.ground, tiles: new Set(tilesOf(groundOf(live)).at.keys()), looks: groundOf(live).fields[F.LOOKS] === undefined ? null : new Set(had.looks), changes: plan.changes, made: new Set(plan.there.map((n) => n.id)) };
@@ -306,7 +306,7 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
   const mine = new Map(rec.edits.map((e) => [e.step, e])), read = async () => (await keptBy(call, waitMs)).filter((e) => e.build === ext.name && mine.has(e.step));
   let kept = await read(); const todo = kept.filter((e) => e.state !== 'undone'), known = new Set(kept.map((e) => e.step)), unkept = rec.edits.filter((e) => e.state !== 'undone' && !known.has(e.step));
   const there = broughtBy(ext, live), had = new Set(rec.had), own = (w) => { const ids = new Set(broughtBy(ext, w).map((n) => n.id)); return (n) => ids.has(n.id); }, mineNow = own(live);
-  const since = { stays_since_somebody_changed_it: heldIn(ext, live, rec.seals).stays, others_on_the_new_land: onNewLand(live, rec.core, library, had).filter((n) => !mineNow(n)).map(({ tiles, ...n }) => n) };
+  const since = { stays_since_somebody_changed_it: heldIn(ext, live, rec.seals).stays, others_on_the_new_land: onNewLand(live, rec.core, library, had, rec.over).filter((n) => !mineNow(n)).map(({ tiles, ...n }) => n) };
   if (!todo.length) return there.length ? not('undo.before-start', `the world has started again since ${ext.name} came, or keeps none of its edits any more: back takes it out`) : not('extend.not-there', `nothing of ${ext.name} is left to take back in this world`);
   const blind = await cantSayWhichLook(call, waitMs); if (blind) return not(...blind);
   const other = meant(live, yes); if (other) return { ...other, extension: ext.name, takes_back: { edits: todo.length, things: there.length, and_its: 'land, looks, kinds and backdrop' }, ...since, ...(unkept.length ? { from_before_the_world_started_again: unkept.length } : {}) };
@@ -343,7 +343,7 @@ export async function undo(ext, { call, yes = null, library = libraryKinds(), af
     const way = waysBack(ext, { call, seen, after, stop, waitMs, lateMs, k: edits }), bad = await takeAway(way, (w) => heldIn(ext, w, rec.seals).free.filter((n) => said.get(n.id) !== 'changed')); edits += way.edits; if (bad) refused.push(bad);
   }
   // the land, the last that was laid first: down to the first piece that something stands on, which stays with all within it
-  let now = await seen(), left = broughtBy(ext, now); const on = onNewLand(now, rec.core, library, had), held = new Set(on.flatMap((n) => n.tiles)), pieces = of('land'), first = pieces.findIndex((e) => mine.get(e.step).tiles.some((t) => held.has(t)));
+  let now = await seen(), left = broughtBy(ext, now); const on = onNewLand(now, rec.core, library, had, rec.over), held = new Set(on.flatMap((n) => n.tiles)), pieces = of('land'), first = pieces.findIndex((e) => mine.get(e.step).tiles.some((t) => held.has(t)));
   let bare = !over && !refused.length;
   for (const e of bare ? pieces.slice(0, first < 0 ? pieces.length : first) : []) { const a = await turn(e, TRIES); if (a && !a.ok) refused.push(a); if (!a?.ok || a.stays?.some((s) => s.thing === rec.ground)) { bare = false; break; } }
   bare &&= first < 0 && !unkept.some((e) => e.step.startsWith('land-'));
@@ -379,7 +379,7 @@ export async function back(ext, { call, yes = null, library = libraryKinds(), se
   const mine = broughtBy(ext, live), { free, stays } = heldIn(ext, live, rec?.seals), tops = topsOf(free), taken = new Set(free.map((n) => n.id));
   const can = !!rec && await takesRowsOut(call, live), then = { ...live, nodes: live.nodes.filter((n) => !taken.has(n.id)) }, land = can ? landToGo(then, rec, library) : null;
   const own = (w, ground) => rec.old.filter((c) => (c.id === rec.ground) === ground && c.from !== null && c.to !== undefined && JSON.stringify(w.nodes.find((n) => n.id === c.id)?.fields[c.field]) === JSON.stringify(c.to));
-  const rest = rec ? { ...(land?.stays ? { land_stays: land.stays } : {}), and: can ? 'the land that nothing stands on; when all of it goes, the backdrop, kinds, colours and looks too' : 'the land, its colours and its backdrop stay: this creator\'s client or world can\'t take rows out of the ground yet, both need a later release' } : { and: 'the land, its colours and its backdrop stay: what was laid is not written down' };
+  const rest = rec ? { ...(land?.stays ? { land_stays: land.stays } : {}), ...(land?.edge ? { edge_stays: land.edge } : {}), and: can ? 'the land that nothing stands on; when all of it goes, the backdrop, kinds, colours and looks too' : 'the land, its colours and its backdrop stay: this creator\'s client or world can\'t take rows out of the ground yet, both need a later release' } : { and: 'the land, its colours and its backdrop stay: what was laid is not written down' };
   const said = { world: live.world, extension: ext.name, takes_away: tops.length, with_what_is_in_them: free.length, ...(land ? { takes_land: land.pieces.reduce((n, p) => n + p.rows.length, 0) } : {}), stays, ...rest, ...(rec?.seals ? {} : { not_known: 'whether somebody has changed, moved or copied a thing since it came: all that is named as one of them goes, a copy only if its original is gone' }) };
   if (can === null) return { ok: false, code: 'extend.no-answer', detail: 'the world did not say whether it can take rows out of its ground; nothing is sent, ask again' };
   if (!mine.length && !(rec && anyOf(ext, live, rec))) return { ok: false, code: 'extend.not-there', detail: `nothing of ${ext.name} is in this world` };
@@ -393,7 +393,7 @@ export async function back(ext, { call, yes = null, library = libraryKinds(), se
     for (const { step } of pieces) {
       // read again for each: somebody may have come to stand there while the ones before it went
       bad = await way.one('land', (w) => { const p = landToGo(w, rec, library).pieces.find((x) => x.step === step); return p ? [rowsOut(ground, F.TILES, p.rows)] : []; }, now); now = await seen();
-      if (bad || landToGo(now, rec, library).stays) break;
+      if (bad) break;
     }
     const left = landToGo(now, rec, library), there = new Set(groundOf(now).fields[F.TILES].map((r) => rowName(F.TILES, r)));
     bare = !bad && !left.stays && !left.pieces.length && !broughtBy(ext, now).length;
@@ -406,7 +406,7 @@ export async function back(ext, { call, yes = null, library = libraryKinds(), se
   if (rec && !bad) { rec.taken_back = new Date().toISOString(); records.write(rec); }
   const { was_there, the_same, differ } = rec ? unchanged(withoutIt(ext, live, rec), withoutIt(ext, now, rec), rec.old) : unchanged(then, now), beyond = end ? (end.stays?.tiles ?? 0) + end.pieces.reduce((n, p) => n + p.rows.length, 0) : 0;
   return { ...(bad ? { ok: false, code: bad.code, detail: `${bad.detail}; ${way.edits} edits are made, ${left.length} things of ${ext.name} still stand` } : { ok: true }), world: live.world, extension: ext.name, edits: way.edits, things_left: left.length,
-    ...(left.length ? { stays: left.map((n) => why.get(n.id) ?? { id: n.id, kind: plain(n.kind), ...nameOf(now, n) }) } : {}), ...(beyond ? { land_stays: { ...end.stays, tiles: beyond } } : {}), ...(can ? {} : { and: said.and }), ...(said.not_known ? { not_known: said.not_known } : {}), ...(old.length ? { not_as_it_was: old } : {}), was_there, the_same, changed_that_should_not: differ };
+    ...(left.length ? { stays: left.map((n) => why.get(n.id) ?? { id: n.id, kind: plain(n.kind), ...nameOf(now, n) }) } : {}), ...(beyond ? { land_stays: { ...end.stays, tiles: beyond } } : {}), ...(end?.edge ? { edge_stays: end.edge } : {}), ...(can ? {} : { and: said.and }), ...(said.not_known ? { not_known: said.not_known } : {}), ...(old.length ? { not_as_it_was: old } : {}), was_there, the_same, changed_that_should_not: differ };
 }
 
 if (isMain(import.meta.url)) {
