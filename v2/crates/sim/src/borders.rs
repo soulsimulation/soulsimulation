@@ -20,12 +20,12 @@
 
 use crate::decks::{F_LAID, Unlaid, Xz, alike, between, int, long, near, round, sides};
 use crate::ground::STEP;
-use crate::ground::scene::{F_LINE, F_SOLIDS, Terrain, ring_mm, xform_to};
+use crate::ground::scene::{F_LINE, F_SOLIDS, Terrain, ring_mm};
 use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::ways::Border;
-use replica::pose::Vec3;
 use replica::tree::{Handle, NodeRef, Tree};
+use std::collections::BTreeMap;
 
 /// The openings of a thing laid along a line: rows `[middle, width]`, whole mm, the middle as far along the line from its
 /// first point.
@@ -157,17 +157,32 @@ fn cut(border: &Border, looks: &[(Xz, [i64; 2])], [rise, most]: [i64; 2]) -> Vec
     let mut open: Option<(Bar, i64)> = None;
     for s in looks.windows(2) {
         let ((from, a), (to, b)) = (s[0], s[1]);
-        let (under, side) = ([a[0].min(b[0]), a[1].max(b[1])], (a[1] - a[0]).max(b[1] - b[0]));
+        let (under, side) = (
+            [a[0].min(b[0]), a[1].max(b[1])],
+            (a[1] - a[0]).max(b[1] - b[0]),
+        );
         let more = open.take().and_then(|(o, across)| {
-            let (y, across) = ([o.y[0].min(under[0]), o.y[1].max(under[1])], across.max(side));
+            let (y, across) = (
+                [o.y[0].min(under[0]), o.y[1].max(under[1])],
+                across.max(side),
+            );
             let fits = y[1] - y[0] <= rise + across && long(o.ends[0], to) <= most;
-            let longer = Bar { ends: [o.ends[0], to], y };
+            let longer = Bar {
+                ends: [o.ends[0], to],
+                y,
+            };
             if !fits {
                 out.push(o);
             }
             fits.then_some((longer, across))
         });
-        open = more.or(Some((Bar { ends: [from, to], y: under }, side)));
+        open = more.or(Some((
+            Bar {
+                ends: [from, to],
+                y: under,
+            },
+            side,
+        )));
     }
     out.extend(open.map(|(o, _)| o));
     for b in &mut out {
@@ -176,58 +191,32 @@ fn cut(border: &Border, looks: &[(Xz, [i64; 2])], [rise, most]: [i64; 2]) -> Vec
     out
 }
 
-/// The boxes of the thing at `h` ([`F_SOLIDS`]), in its own frame: its line is the ground's.
+/// The boxes of the thing at `h` ([`F_SOLIDS`]), in the ground's own frame, as its line is: what the ground's maps read
+/// a shaped thing's boxes in, wherever the thing itself stands (`ground::scene`).
 fn laid_on(tree: &Tree, ground: Id, h: Handle, border: &Border) -> Result<Value, Unlaid> {
-    let line = tree
-        .node(h)
-        .and_then(|n| n.fields().get(&F_LINE).map(ring_mm));
-    let line = line
-        .transpose()
-        .map_err(Unlaid::Unread)?
-        .unwrap_or_default();
+    let line = tree.node(h).and_then(|n| n.fields().get(&F_LINE).map(ring_mm));
+    let line = line.transpose().map_err(Unlaid::Unread)?.unwrap_or_default();
     let bb = round(&line, border.thick * 1000);
     let terrain = Terrain::within(tree, ground, bb).map_err(Unlaid::Unread)?;
     let height = |[x, z]: Xz| {
-        let y = terrain
-            .as_ref()
-            .and_then(|t| t.height_at(x * 1000, z * 1000));
+        let y = terrain.as_ref().and_then(|t| t.height_at(x * 1000, z * 1000));
         near(y.unwrap_or(0).into(), 1000)
     };
     let line: Vec<Xz> = line.iter().map(|p| p.map(|v| v / 1000)).collect();
     let far = line.windows(2).map(|s| long(s[0], s[1])).sum();
-    let gaps = tree
-        .node(h)
-        .and_then(|n| n.fields().get(&F_OPENINGS).map(|v| openings(v, far)));
+    let gaps = tree.node(h).and_then(|n| n.fields().get(&F_OPENINGS).map(|v| openings(v, far)));
     let openings = gaps.transpose()?.unwrap_or_default();
-    let gone = || Unlaid::Unread("the open ground is gone".to_owned());
-    let x = xform_to(tree, h, tree.handle(ground).ok_or_else(gone)?).map_err(Unlaid::Unread)?;
-    let tilted = || Unlaid::Unread("it stands tilted, or outside the world".to_owned());
-    let own = |[px, pz]: Xz, y: i64| {
-        let p = x.back(Vec3::new(px * 1000, y * 1000, pz * 1000));
-        let p = p.map_err(|_| tilted())?;
-        Ok([p.x, p.y, p.z].map(|v| near(v.into(), 1000)))
-    };
     let row = |bar: Bar| {
         let ([a, b], [low, high]) = (bar.ends, bar.y);
-        let (from, to) = (own(a, low)?, own(b, low)?);
-        let top = own(a, high)?;
-        // Upright, and level: its foot as low at both ends, its top over its foot.
-        if (from[1] - to[1]).abs() > 1 || (top[0] - from[0]).abs() + (top[2] - from[2]).abs() > 2 {
-            return Err(tilted());
-        }
-        let way = [to[0] - from[0], to[2] - from[2]];
+        let [dx, dz] = [0, 1].map(|k| b[k] - a[k]);
         // The turn that brings a box's own x along the line: its z then goes to the line's left.
-        let yaw = replica::arrange::yaw_toward(-way[1], way[0], 0).unwrap_or(0) % 180_000;
-        let half = (long([0, 0], way) + 1) / 2;
-        let middle = [0, 2].map(|k| (from[k] + to[k]).div_euclid(2));
-        let thick = (border.thick / 2).max(1);
-        let numbers = [middle[0], middle[1], half, thick, yaw, from[1], top[1]];
-        Ok(Value::Array(numbers.map(int).to_vec()))
+        let yaw = replica::arrange::yaw_toward(-dz, dx, 0).unwrap_or(0) % 180_000;
+        let [x, z] = [0, 1].map(|k| (a[k] + b[k]).div_euclid(2));
+        let (half, thick) = ((long(a, b) + 1) / 2, (border.thick / 2).max(1));
+        Value::Array([x, z, half, thick, yaw, low, high].map(int).to_vec())
     };
-    let rows: Result<Vec<Value>, Unlaid> = (bars(border, &line, &openings, &height)?.into_iter())
-        .map(row)
-        .collect();
-    Ok(Value::Array(rows?))
+    let bars = bars(border, &line, &openings, &height)?;
+    Ok(Value::Array(bars.into_iter().map(row).collect()))
 }
 
 /// The things on the open ground laid along a line that stand up along it by their kind, and have no boxes: each with
@@ -237,7 +226,7 @@ pub fn bare(tree: &Tree, ground: Id, border: BorderOf<'_>) -> Vec<(Id, Value)> {
     let one = |&h: &Handle| {
         let n = tree.node(h)?;
         let f = n.fields();
-        if !f.contains_key(&F_LINE) || f.contains_key(&F_SOLIDS) || f.contains_key(&F_LAID) {
+        if !f.contains_key(&F_LINE) || f.contains_key(&F_SOLIDS) {
             return None;
         }
         let boxes = laid_on(tree, ground, h, &border(&n)?).ok()?;
@@ -261,9 +250,17 @@ pub fn how_far(tree: &Tree, id: Id, p: Xz) -> Option<i64> {
     line.windows(2).map(from).min()
 }
 
+/// [`F_LAID`] of one that a world's start left without boxes, since somebody was in it: the mark its creator is told by.
+pub const OPEN: u64 = 2;
+
 /// Whether the world laid the boxes of node `n` along its line.
 pub fn laid(n: &NodeRef<'_>) -> bool {
-    [F_LAID, F_LINE].iter().all(|f| n.fields().contains_key(f))
+    laid_in(n.fields())
+}
+
+/// [`laid`] of a node's fields.
+pub fn laid_in(fields: &BTreeMap<u64, Value>) -> bool {
+    fields.get(&F_LAID) == Some(&Value::Uint(1)) && fields.contains_key(&F_LINE)
 }
 
 /// A thing whose boxes are not where its line has them, and the boxes it is to have, or why it cannot.

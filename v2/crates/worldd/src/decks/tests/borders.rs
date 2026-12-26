@@ -62,7 +62,7 @@ fn its_boxes_follow_the_line_the_place_and_the_ground_and_undo_takes_both_back()
     w.undo(true);
     assert_eq!(w.boxes(ring).unwrap().len(), 3);
     w.undo(false);
-    // The thing turned and set elsewhere: its line is the ground's, and so is where its boxes stand.
+    // The thing turned and set elsewhere: its line is the ground's, and so are its boxes.
     let at = Spot {
         slot: None,
         position: Vec3::new(3_210_000, 0, -1_230_000),
@@ -71,7 +71,7 @@ fn its_boxes_follow_the_line_the_place_and_the_ground_and_undo_takes_both_back()
     };
     let node = Ref::Node(ring);
     w.edit(vec![Op::Move { node, at }]).unwrap();
-    assert_ne!(w.boxes(ring), first);
+    assert_eq!(w.boxes(ring), first);
     assert!(w.way(OUTSIDE, MIDDLE).is_err(), "it stands where it stood");
     assert!(w.way(OUTSIDE, [-50_000, 60_000]).is_ok());
     w.undo(false);
@@ -117,12 +117,9 @@ fn laid_boxes_stand_in_no_things_way_and_a_box_of_its_own_does() {
     let through = wall(&w, ground, -59_000, &[]);
     refused(&mut w, through);
     let to_the_wall = [[-60_000, 52_000], [-60_000, 60_000]];
-    let fence = w.edit(vec![w.lay(&w.hedged, &to_the_wall)]).expect("to it")[&1];
+    w.edit(vec![w.lay(&w.hedged, &to_the_wall)]).expect("to it");
     let corner = [[-60_000, 52_000], [-70_000, 52_000]];
     w.edit(vec![w.lay(&w.hedged, &corner)]).expect("a corner");
-    // A post of its own on the fence, through the wall.
-    let post = wall(&w, fence, -58_500, &[]);
-    refused(&mut w, post);
     // The mark given by hand to one that does not stand along its line makes its box no laid one.
     let marked = [(F_LINE, line(&to_the_wall)), (F_LAID, int(1))];
     let marked = wall(&w, ground, -61_000, &marked);
@@ -206,12 +203,22 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
         let (tree, header) = (w.live.tree(), w.live.header());
         let mut open = Vec::new();
         let given = given_boxes((tree, header), &w.entries, bodies, &mut open).unwrap();
-        let ids: Vec<Id> = given.iter().map(|g| g.0).collect();
-        assert_eq!(
-            stand_up((tree, header, 9), &w.entries, bodies).len(),
-            ids.len()
-        );
+        let ids: Vec<Id> = given.0.iter().map(|g| g.0).collect();
+        assert_eq!(given.1.len(), open.len());
         (ids, open)
+    };
+    // What a start writes, written.
+    let started = |w: &mut W, bodies: &[Who]| {
+        let mut effects = stand_up((w.live.tree(), w.live.header(), 9), &w.entries, bodies);
+        for (k, e) in effects.iter_mut().enumerate() {
+            e.envelope.sequence = w.live.version() + k as u64;
+        }
+        let n = effects.len();
+        if n > 0 {
+            let part = Part::of_effects(w.live.header().hash().to_bytes(), effects).unwrap();
+            w.live.apply(&part).unwrap();
+        }
+        n
     };
     for at in [MIDDLE, [-60_000, 56_100]] {
         let (ids, open) = start(&w, &[stands_at(&w, at)]);
@@ -227,13 +234,22 @@ fn a_start_gives_the_old_ones_their_boxes_but_shuts_nobody_in() {
     }
     let (ids, open) = start(&w, &[stands_at(&w, OUTSIDE)]);
     assert_eq!((ids, open.len()), (vec![ring, far], 0));
-    // Written, they are as those laid with the word, and the next start has nothing to give.
-    let mut effects = stand_up((w.live.tree(), w.live.header(), 9), &w.entries, &[]);
-    for (k, e) in effects.iter_mut().enumerate() {
-        e.envelope.sequence = w.live.version() + k as u64;
-    }
-    let part = Part::of_effects(w.live.header().hash().to_bytes(), effects).unwrap();
-    w.live.apply(&part).unwrap();
+    // With a Soul in the ring, the ring is marked for its creator and walked through; again so at the next start, which
+    // has nothing to write then; also when its creator lays it another way meanwhile.
+    let mark = |w: &W| {
+        let n = w.live.tree().handle(ring).and_then(|h| w.live.tree().node(h));
+        n.unwrap().fields().get(&F_LAID).cloned()
+    };
+    let within = [stands_at(&w, MIDDLE)];
+    assert_eq!(started(&mut w, &within), 2);
+    assert_eq!((mark(&w), w.boxes(ring)), (Some(int(2)), None));
+    assert!(w.boxes(far).is_some() && w.way(MIDDLE, OUTSIDE).is_ok());
+    assert_eq!(started(&mut w, &within), 0);
+    w.set(ring, F_LINE, line(&RING)).unwrap();
+    assert_eq!((mark(&w), w.boxes(ring)), (Some(int(2)), None));
+    // With nobody there it is as one laid with the word, and the next start has nothing to give.
+    assert_eq!(started(&mut w, &[]), 1);
+    assert_eq!(mark(&w), Some(int(1)));
     assert!(w.way(OUTSIDE, MIDDLE).is_err());
     assert_eq!((w.boxes(ring).unwrap().len(), w.boxes(plain)), (4, None));
     assert_eq!(start(&w, &[]).0, []);
@@ -276,6 +292,26 @@ fn an_opening_lets_everybody_through_and_an_edging_is_stepped_over() {
         .edit(vec![w.lay(&edging, &RING.map(|[x, z]| [x - 30_000, z]))])
         .unwrap()[&1];
     assert_eq!(w.boxes(across), None);
+}
+
+/// Round three sides of a small place it leaves that place free: its boxes are no legs with a top on them.
+#[test]
+fn what_lies_between_the_sides_of_a_small_one_stays_free() {
+    let mut w = W::new();
+    let u = [[-61_200, 60_000], [-61_200, 57_600], [-58_800, 57_600], [-58_800, 60_000]];
+    let small = w.edit(vec![w.lay(&w.hedged, &u)]).unwrap()[&1];
+    assert_eq!(w.boxes(small).unwrap().len(), 3);
+    let (inside, open) = ([-60_000, 59_200], [-60_000, 62_000]);
+    assert!(w.way(open, inside).is_ok() && w.way(inside, open).is_ok());
+    assert!(w.way(open, [-61_200, 58_800]).is_err(), "but not into it");
+    // Laid 1 m further on, back again, and taken away.
+    let free = |w: &W| w.way(open, inside).is_ok() && w.way(inside, open).is_ok();
+    w.set(small, F_LINE, line(&u.map(|[x, z]| [x + 200, z - 1_000]))).unwrap();
+    assert!(free(&w));
+    w.undo(false);
+    assert!(free(&w) && w.way(open, [-61_200, 58_800]).is_err());
+    w.edit(vec![Op::Remove { node: Ref::Node(small) }]).unwrap();
+    assert!(free(&w) && w.way(open, [-61_200, 58_800]).is_ok());
 }
 
 /// Between two starts only what has the world's own boxes follows its line.
