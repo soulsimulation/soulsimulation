@@ -38,6 +38,9 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
             }
             continue;
         };
+        for (i, stage) in stages.arr().unwrap_or(&[]).iter().enumerate() {
+            words_of(stage, &STAGE_WORDS, &format!("{at}.stages.{i}"), "a stage")?;
+        }
         let does = |s: &Json| some(s, "steps") || some(s, "effects");
         let Some(stages) = stages.arr().filter(|s| s.iter().any(does)) else {
             return no(
@@ -63,7 +66,6 @@ pub fn acts_worded(entry: &Json) -> Result<(), (&'static str, String)> {
         }
         for (i, stage) in stages.iter().enumerate() {
             let at = format!("{at}.stages.{i}");
-            words_of(stage, &STAGE_WORDS, &at, "a stage")?;
             let effects = stage.get("effects").and_then(Json::arr).unwrap_or(&[]);
             for (j, e) in effects.iter().enumerate() {
                 let set = e.get("change").and_then(Json::str) == Some("set");
@@ -189,7 +191,7 @@ mod tests {
                 "what its stages say",
             ),
             (
-                r#"{"stage": "done", "stages": [{"steps": WAIT}, {"efects": SET}]}"#,
+                r#"{"stage": "done", "stages": [{"steps": []}, {"efects": SET}]}"#,
                 "stages.1.efects:",
                 "did you mean \"effects\"?",
             ),
