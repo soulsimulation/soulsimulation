@@ -1302,6 +1302,11 @@ impl Engine {
         self.lines.alone(thing)
     }
 
+    /// Whether what `body` drives from stop to stop stands at one for want of a driver ([`crate::lines::Lines::wheel_idle`]).
+    pub(crate) fn wheel_idle(&self, slots: &Slots, body: Id) -> Option<bool> {
+        self.lines.wheel_idle(slots, body)
+    }
+
     fn drive_step(&self, live: &Tree, c: &Controller, id: Id, d: &mut Drive, at: Micros) {
         if d.ends {
             return;
@@ -1939,6 +1944,7 @@ impl Engine {
         };
         if !free && !matches!(d.order.does, Does::Stops { .. }) && d.order.ways < WAYS_MOST {
             d.order.ways += 1;
+            d.unwritten = true;
             d.looks = Looks::Ask((to, d.order.near), None);
             self.road.on.insert(id, d);
             return;
@@ -2323,17 +2329,20 @@ impl Engine {
                     ),
                 )
             }
-            Found::Taken(other) => {
-                let next = other.map_or_else(
-                    || "carrier:steer to another place, or there again once one of them has gone".to_owned(),
-                    |p| {
-                        format!(
-                            "carrier:steer to the nearest place that has room, if it can come to ({:.1}, {:.1}) m, or there again once one of them has gone",
-                            m(p[0]),
-                            m(p[1])
-                        )
-                    },
-                );
+            taken @ (Found::Taken(_) | Found::Kept(_)) => {
+                let there = |p: Xz| format!("({:.1}, {:.1}) m", m(p[0]), m(p[1]));
+                let next = match taken {
+                    Found::Kept(p) => format!(
+                        "it can come to {}, the nearest place a way was found to: carrier:steer there, or to where it was to go again once one of them has gone",
+                        there(p)
+                    ),
+                    Found::Taken(Some(p)) => format!(
+                        "carrier:steer to the nearest place that has room, if it can come to {}, or there again once one of them has gone",
+                        there(p)
+                    ),
+                    _ => "carrier:steer to another place, or there again once one of them has gone"
+                        .to_owned(),
+                };
                 refusal(
                     "place-taken",
                     format!(

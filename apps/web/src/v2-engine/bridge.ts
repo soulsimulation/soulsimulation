@@ -16,11 +16,12 @@ import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
-import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
+import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
+import type { WindDown } from './source/wind-down.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -64,6 +65,8 @@ type NodeRec = { id: string; kind: string; parent: string | null; slot: number |
   turns?: true;
   /** #10179: the walk of a thing the world itself moves; the page draws such a thing by its rows (moved-bodies.ts). */
   roam?: Roam;
+  /** #10989: how far a Soul's body has wound down, as it says itself (source/wind-down.ts). */
+  windDown?: WindDown;
   /** N14: the courses of a ride's seats that move with their cabins (field 88), by slot, for `courseAt`. */
   seats?: Record<number, Uint8Array> };
 export type { CourseAt };
@@ -234,9 +237,10 @@ export class V2Bridge {
   private readonly late = new Map<string, Late>();
   /** Up to when the page had the world as it last made its chunks, world µs. */
   private known = 0;
-  /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
+  /** Public sentences still on (the last minute), and each body's newest wind-down words, the latest last (B3-3): the picture
+   *  is behind the world, so the word before the newest is still the one it shows. */
   private said: Said[] = [];
-  private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
+  private readonly wound = new Map<string, WindDown[]>();
   private worker: Worker | null = null;
   /** World time of the first part played live: before it the reader caught up without samples, so no chunk is made. */
   private liveFrom: number | null = null;
@@ -438,8 +442,14 @@ export class V2Bridge {
     for (const e of p.runEnds ?? []) { const t = this.tracks.get(e.body); if (t) { cutGestures(t.gestures.filter((g) => g.activity !== REACH && !(g.recorded !== undefined && e.at >= g.recorded)), e.at, e.run); if (t.seatMoves) cutSeatMoves(t.seatMoves, e.at, e.run); t.consumes = endConsumes(t.consumes, e); } }
     for (const h of p.happened ?? []) {
       const word = h.name === undefined ? undefined : WOUND.get(h.name);
-      if (word && (this.wound.get(h.node)?.at ?? -Infinity) <= h.at) this.wound.set(h.node, { at: h.at, word });
+      if (word) this.winds(h.node, { at: h.at, word });
     }
+  }
+
+  /** A body's newest wind-down word stands, whether the world said it as it happened or (#10989) its record says it. */
+  private winds(node: string, said: WindDown): void {
+    const had = this.wound.get(node) ?? [];
+    if ((had.at(-1)?.at ?? -Infinity) <= said.at) this.wound.set(node, [...had.filter((w) => w.at < said.at), said].slice(-4));
   }
 
   /** What was said; `to`: the world's time as far as it is told. */
@@ -463,6 +473,7 @@ export class V2Bridge {
     // bundle's state lists a seated body before its bench: it was drawn nowhere for the whole bundle)
     for (const n of nodes) {
       this.nodes.set(n.id, n);
+      if (n.windDown) this.winds(n.id, n.windDown);
       if (n.defines && n.entry) {
         try {
           const entry = JSON.parse(new TextDecoder().decode(n.entry)), bounds = entry?.geometry?.bounds_mm;
@@ -821,6 +832,13 @@ export class V2Bridge {
     return key ?? layerId(n);
   }
 
+  /** #11025: each ring of seats as this copy has it, for a past window to keep (history.ts): its thing's entity id and node, and
+   *  where its seats were declared (µm), by slot. */
+  ringsHeld(): { entity: string; id: string; rests: Map<number, [number, number, number]> }[] {
+    return [...this.seatRings()].map(([entity, { id, slots }]) => ({ entity, id, rests: new Map(slots.map((slot) => {
+      const row = this.slotRow(this.nodes.get(id), slot)!; return [slot, [row[1] * 1000, row[2] * 1000, row[3] * 1000]]; })) }));
+  }
+
   /** #6812: the turn of thing `entity`'s ring of seats at world time `t`: from their declared points to where their
    *  courses have them (seat-turns.ts `ringTurn`); null when the world moves none of its seats round a ring. */
   seatTurn(entity: string, t: number): SeatTurn | null {
@@ -855,16 +873,26 @@ export class V2Bridge {
   /** K4: the things on a course (a balloon), each where its course has it, as the takes carry them; keyed by the old
    *  page's entity id (the node's `origin`) where it has one, so the layer that draws it and the camera find it. */
   private things(): Thing[] {
-    const out: Thing[] = [];
+    const out: Thing[] = [], goes = (n: NodeRec) => !!n.course || this.places.has(n.id);
+    // #11015: and what stands in or on one (a loaf in a bicycle's basket) goes with it; not what its rider holds. By its frame,
+    // whose answer is kept: most things of a world stand in a few
+    const takes = new Map<string, boolean>();
+    const along = (id: string | null, d = 0): boolean => {
+      if (id === null || d > 32) return false;
+      let is = takes.get(id);
+      if (is === undefined) { const f = this.nodes.get(id); takes.set(id, is = !!f && !isBody(f) && (goes(f) || along(f.parent, d + 1))); }
+      return is;
+    };
     for (const n of this.nodes.values()) {
-      if (!n.course && !this.places.has(n.id) || isBody(n)) continue;
+      const own = goes(n);
+      if (!own && !along(n.parent) || isBody(n)) continue;
       const id = n.id;
       const plain = n.kind.split('@')[0].split(':').pop()!;
       const entity = this.pageKey(n);
-      if (n.turns || this.places.has(facingKey(id))) isDriven(entity);
+      if (!own || n.turns || this.places.has(facingKey(id))) isDriven(entity);
       // #10758: a boat's course says no headings (it lies as it was moored): it is driven once it is away from its mooring
       const rowed = (t: number) => { const p = n.course && !n.turns && this.driveOf(n.kind) ? this.coursePos(n, t) : null; if (p && Math.hypot(p[0] - n.pos[0], p[1] - n.pos[1], p[2] - n.pos[2]) > MOORED) isDriven(entity); };
-      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: true,
+      out.push({ entity, label: n.name ?? plain.replace(/_/g, ' '), def: plain, carrier: own,
         at: (t) => { rowed(t); const w = this.world(id, 0, t); return w ? { p: [w.p[0] / 1000, w.p[1] / 1000, w.p[2] / 1000], yaw: -2 * Math.atan2(w.q[2], w.q[0]) } : null; } });
     }
     // N14: each seat of a ride that moves with its cabin, a cabin the page draws where the seat's course has it (its
@@ -995,6 +1023,11 @@ export class V2Bridge {
         if (declared?.holds && row && !row[4]) seat.holds = from(declared.holds);
         // #10414: and has its feet on the pedals, if the thing has any
         if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };
+        // #11068: and its hands on the two levers it is driven by, while it goes (levers.ts)
+        if (declared?.levers && row) {
+          const m = (at: readonly number[]) => [at[0] / 1000, at[1] / 1000, at[2] / 1000] as const, [a, b] = declared.levers;
+          seat.levers = { at: [[m(a[0]), m(a[1])], [m(b[0]), m(b[1])]], seat: [row[1] / 1000, (row[2] - high) / 1000, row[3] / 1000, (row[4] ?? 0) / 180_000 * Math.PI], thing: frame, pulls: (t) => goesAt(this.places.get(frame), t) };
+        }
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out); let went = false;
@@ -1084,7 +1117,7 @@ export class V2Bridge {
     // First day (25 Nov): a body-kind node with no Soul link (an imported resident figure) is drawn but is not a Soul:
     // the Souls panel, the navbar and the card list only bodies a Soul drives.
     const souls = new Map((this.listsSouls ? bodies : []).filter((b) => !!this.nodes.get(b.node)?.soul).map((b) => {
-      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
+      const doing = doingOf(this.nodes.get(b.node) ?? null, b.samples, shown, this.said.some((x) => x.speaker === b.node && x.at <= shown && shown < x.at + x.length), this.wound.get(b.node)?.filter((w) => w.at <= shown).at(-1), activityAt(b, shown), this.takesOffIn(b.node, shown), this.loadOf?.(b.node, shown));
       const state = doing === 'idle' || doing === 'zombie' || doing === 'asleep' ? doing : 'awake';
       return [b.soul, { id: b.soul, entityId: b.entity, name: b.name, description: b.description, doing, state } satisfies V2Soul];
     }));

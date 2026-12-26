@@ -9,17 +9,18 @@ const cases: Case[] = read('packages/form-rules/cases/words/own-moves.json').cas
 const salute = () => structuredClone(cases[0].entry.moves!.salute) as { phases: Record<string, number>; draw: { loop?: boolean; keys: { hands: unknown }[] } };
 
 void test('the page draws within the limits the world has', () => {
-  const { limits, values, clips } = read('content/own-moves.json');
+  const { limits, values, clips, places } = read('content/own-moves.json');
   assert.deepEqual([OWN_LIMITS.us, OWN_LIMITS.keys, OWN_LIMITS.key_gap_us, OWN_LIMITS.hand_mm], [limits.us, limits.keys, limits.key_gap_us, limits.hand_mm]);
   assert.deepEqual(OWN_LIMITS.values, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, (v as { range: number[] }).range])));
   assert.deepEqual(OWN_LIMITS.clips, clips);
+  assert.deepEqual(OWN_LIMITS.places, places);
 });
 
 void test('every movement the world takes is drawn, and none whose drawing it refuses', () => {
   for (const c of cases) for (const [name, m] of Object.entries(c.entry.moves ?? {})) {
     if (c.refused === null) assert.ok(drawnFrom(m), `${c.case}: ${name}`);
     // What the page does not read (claims, a reach, a key it has no use for) is the world's to refuse.
-    else if (/\.(at_permille|hands|\w+_mrad|hop_mm|feet_mm|clip|mode|body|fit_us)\b.*: (?!it moves|a clip moves)|\.curl_permille: \[|phases\.\w+: whole|phases: from|draw: (required|a table|keys)/.test(c.refused)) assert.equal(drawnFrom(m), null, c.case);
+    else if (/\.(at_permille|hands|\w+_mrad|hop_mm|feet_mm|clip|mode|body|fit_us)\b[^:]*: (?!it moves|a clip moves|a movement to a point|the hand is at the point when)|\.curl_permille: \[|phases\.\w+: whole|phases: from|draw: (required|a table|keys)/.test(c.refused)) assert.equal(drawnFrom(m), null, c.case);
   }
 });
 

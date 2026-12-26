@@ -9,20 +9,12 @@ import { registerMesh, type MeshCtx } from './registry.ts';
 import { at, bridgeDeck, line } from './l3-path.ts';
 import { Soup, drapeArea, h01, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 import { waterMaterial, waterMesh } from './water.ts';
+import { reedMesh, type Reed } from './reeds.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const inLake = (g: Ground, x: number, z: number) => g.waters.some((w) => w.area && inPoly(x, z, w.area));
 const BANKS: Record<string, string> = { grass: '#6f9a4f', sand: '#d8c690', stone: '#a9a294', reeds: '#6d6a45', pebble: '#a8a090' };
 
-function reeds(soup: Soup, x: number, y: number, z: number, s: number, seed: number) {
-  const stalk = rgb('#6f8a3f'), head = rgb('#6b4a2c');
-  for (let k = 0; k < 4; k++) {
-    const a = h01(seed, k) * 6.28, r = 0.12 * h01(seed, k, 2), h = (0.9 + h01(seed, k, 3) * 0.9) * s;
-    const bx = x + Math.cos(a) * r, bz = z + Math.sin(a) * r, lean = (h01(seed, k, 4) - 0.5) * 0.3;
-    soup.rod([bx, y - 0.1, bz], [bx + lean, y + h, bz + lean * 0.5], 0.018, stalk, 3);
-    if (k < 2) soup.rod([bx + lean * 0.8, y + h * 0.78, bz + lean * 0.4], [bx + lean, y + h * 0.95, bz + lean * 0.5], 0.04, head, 5);
-  }
-}
 function pebbles(soup: Soup, x: number, y: number, z: number, seed: number, big = false) {
   const n = big ? 2 : 3;
   for (let k = 0; k < n; k++) { const r = (big ? 0.35 : 0.1) * (0.6 + h01(seed, k) * 0.8), a = h01(seed, k, 1) * 6.28, d = h01(seed, k, 2) * 0.6; soup.blob([x + Math.cos(a) * d, y + r * 0.35, z + Math.sin(a) * d], [r * 1.3, r * 0.7, r], scale(rgb('#9c968a'), 0.8 + h01(seed, k, 3) * 0.35), 0, 0.2, seed + k); }
@@ -51,7 +43,7 @@ registerMesh({
       group.add(waterMesh(geo, waterMaterial({ flow: 0.7, color: '#3f86ad' }), 'river-water', group.name));
     }
     // banks
-    const soup = new Soup(), bankCol = rgb(BANKS[banks] ?? BANKS.grass), wet = scale(bankCol, 0.72);
+    const soup = new Soup(), reeds: Reed[] = [], bankCol = rgb(BANKS[banks] ?? BANKS.grass), wet = scale(bankCol, 0.72);
     // the bank fades into the bare ground of the world's palette (green on grass, sand on desert…)
     const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass';
     const outer = rgb(pal === 'desert' || pal === 'dust' || pal === 'sand' ? '#d1ad74' : pal === 'snow' ? '#e6ebef' : pal === 'rock' ? '#9b958a' : pal === 'meadow' ? '#8a9b6e' : '#6f9a4f');
@@ -67,9 +59,9 @@ registerMesh({
       }
       const edge = at(L, (q0 + q1) / 2, side * (W / 2 - 0.2)), ey = ground(edge[0], edge[1]);
       const seed = (i * 7 + (side > 0 ? 1 : 2)) * 13 + (e.seed ?? 0);
-      if (banks === 'reeds' && h01(seed, 1) < 0.7) reeds(soup, edge[0], Math.max(ey, lv[i] - 0.3), edge[1], 1, seed);
+      if (banks === 'reeds' && h01(seed, 1) < 0.7) reeds.push({ x: edge[0], y: Math.max(ey, lv[i] - 0.3), z: edge[1], s: 1, seed });
       if ((banks === 'pebble' || banks === 'stone') && h01(seed, 2) < 0.6) pebbles(soup, edge[0], ey, edge[1], seed, banks === 'stone');
-      if (banks === 'grass' && h01(seed, 3) < 0.25) reeds(soup, edge[0], Math.max(ey, lv[i] - 0.3), edge[1], 0.7, seed);
+      if (banks === 'grass' && h01(seed, 3) < 0.25) reeds.push({ x: edge[0], y: Math.max(ey, lv[i] - 0.3), z: edge[1], s: 0.7, seed });
     }
     // waterfalls: a falling sheet of water (flowing down), foam at the foot, rocks at the lip
     const foam = new Soup(), white = rgb('#eef5f8');
@@ -93,6 +85,7 @@ registerMesh({
       group.add(waterMesh(geo, waterMaterial({ flow: 2.2, color: '#cfe6ef', opacity: 0.82 }), 'river-falls', group.name));
     }
     const banksMesh = soupMesh(soup, 'river-banks'); if (banksMesh) group.add(banksMesh);
+    const reedsMesh = reedMesh(ctx, reeds, 'river-reeds'); if (reedsMesh) group.add(reedsMesh);
     const foamMesh = soupMesh(foam, 'river-foam', { shadow: false }); if (foamMesh) group.add(foamMesh);
     return group.children.length ? group : null;
   },
@@ -101,17 +94,18 @@ registerMesh({
 registerMesh({
   gen: 'shore/1', world: true,
   build(ctx) {
-    const mat = String(ctx.params.material ?? 'sand'), soup = new Soup(), ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
+    const mat = String(ctx.params.material ?? 'sand'), soup = new Soup(), reeds: Reed[] = [], ground = (x: number, z: number) => ctx.model.terrain.sample(x, z);
     const col = rgb(BANKS[mat] ?? BANKS.sand), wet = scale(col, 0.75);
     for (const s of ctx.baked.surfaces ?? []) {
       const [i0, i1, o1, o0] = s.polygon as [number, number][];
       drapeArea(soup, s.polygon as [number, number][], 1, ground, 0.025, (x, z) => { const di = Math.hypot(x - (i0[0] + i1[0]) / 2, z - (i0[1] + i1[1]) / 2), dO = Math.hypot(x - (o0[0] + o1[0]) / 2, z - (o0[1] + o1[1]) / 2); const t = di / Math.max(0.01, di + dO); return scale(mix(wet, mix(col, rgb('#7d9c56'), 0.25), t), 0.94 + hf2(x, z) * 0.1); });
       const mid: [number, number] = [(i0[0] + i1[0]) / 2 * 0.7 + (o0[0] + o1[0]) / 2 * 0.3, (i0[1] + i1[1]) / 2 * 0.7 + (o0[1] + o1[1]) / 2 * 0.3];
       const seed = Math.round(mid[0] * 13 + mid[1] * 7);
-      if (mat === 'reeds') reeds(soup, mid[0], ground(mid[0], mid[1]), mid[1], 1, seed);
+      if (mat === 'reeds') reeds.push({ x: mid[0], y: ground(mid[0], mid[1]), z: mid[1], s: 1, seed });
       if (mat === 'pebble' || mat === 'stone') pebbles(soup, mid[0], ground(mid[0], mid[1]), mid[1], seed, mat === 'stone');
     }
-    return soupMesh(soup, `shore ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
+    const shore = soupMesh(soup, `shore ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }), reedsMesh = reedMesh(ctx, reeds, 'shore-reeds', { shadow: false });
+    return shore && reedsMesh ? new THREE.Group().add(shore, reedsMesh) : shore ?? reedsMesh;
   },
 });
 const hf2 = (x: number, z: number) => h01(Math.floor(x * 2), Math.floor(z * 2), 5);

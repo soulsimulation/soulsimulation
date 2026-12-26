@@ -20,9 +20,10 @@
 
 use crate::json::Json;
 use crate::{F_ORIGIN, FLOOR, GROUND, R, ROOM, WINDOW, hex, i, kind_name, name, need, s};
+use replica::audience::REFERENCE;
 use replica::effects::Change;
 use replica::encode::{Value, to_hex};
-use replica::ids::{Id, sha256};
+use replica::ids::{Id, Scope, sha256};
 use replica::kinds::defined;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::world_model::{Audience, End, plain};
@@ -286,6 +287,11 @@ impl<'a> Given<'a> {
     /// A value as the export writes it (`plainValue` in the client's `genesis.mjs`).
     fn value(&self, v: &Json) -> R<Value> {
         let one = |k: &str| v.get(k).and_then(Json::str);
+        if let Some(h) = one("words") {
+            let h = hex(h).ok().and_then(|h| <[u8; 32]>::try_from(h).ok());
+            let h = h.ok_or("words by no hash")?;
+            return Ok(Value::Map([(REFERENCE, reference(&h).to_value())].into()));
+        }
         Ok(match v {
             Json::Int(n) => i(*n),
             Json::Str(t) => Value::Text(name(t).map_err(|_| "a name of no known form")?),
@@ -517,6 +523,28 @@ impl<'a> Given<'a> {
             },
         })
     }
+}
+
+/// The reference the words of hash `h` go by in this world (#11111). What a creator wrote about a thing (its other names,
+/// what it is, what it is for) is a reference in a world, and readers know such words by no other; only a title is known
+/// by its hash. Made from the hash, so every start gives the same one, and nothing beside [`names`] has to be kept.
+fn reference(h: &[u8; 32]) -> Id {
+    let (mut scope, mut counter) = ([0; 16], [0; 8]);
+    scope.copy_from_slice(&h[..16]);
+    counter.copy_from_slice(&h[16..24]);
+    let counter = u64::from_be_bytes(counter) >> 11;
+    Id::new(Scope(scope), counter).expect("53 bits")
+}
+
+/// The words of `names` that `r` refers to, if a file gave them.
+pub fn words_of(names: &BTreeMap<[u8; 32], String>, r: Id) -> Option<&str> {
+    let mut from = [0; 32];
+    from[..16].copy_from_slice(&r.scope().0);
+    names
+        .range(from..)
+        .take_while(|(h, _)| h[..16] == from[..16])
+        .find(|(h, _)| reference(h) == r)
+        .map(|(_, text)| text.as_str())
 }
 
 /// The words the nodes name, by their SHA-256; one that is not the hash of its words is refused.
