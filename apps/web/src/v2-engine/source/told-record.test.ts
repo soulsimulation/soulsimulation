@@ -108,7 +108,7 @@ const PEOPLE: Ev[][] = [[
   ['souls:said-privately', BO, 144_444, F({ 1: id(TALK), 3: [id(ANN)] })],
   offer(ASK, 200_000, dance, [BO], 20_200_000),
   ['souls:offer-declined', ASK, 210_000, F({ 1: id(ASK), 2: id(ANN), 3: [id(BO)] })],
-  offer(LATE, 220_000, dance, [CY], 440_000),
+  offer(LATE, 220_000, dance, [CY], 30_440_000),
   ['souls:offer-lapsed', LATE, 440_000, F({ 1: id(LATE), 2: id(ANN), 3: [id(CY)] })],
 ], [
   ['souls:activity-left', TALK, 655_555, F({})],
@@ -121,13 +121,14 @@ test('no message of the worker says when a private talk began or ended, who aske
   const all = await posts('people', PEOPLE), told = all.flatMap((m) => m.p?.told ?? []);
   assert.deepEqual(all.filter((m) => m.t === 'error'), []);
   const said = JSON.stringify(all, (_, v) => (typeof v === 'bigint' ? Number(v) : v));
+  assert.ok(!said.includes('"until"') && !said.includes('20200000') && !said.includes('30440000'), 'till when an offer could be answered');
   // every time of the talk but its single turn's, the words for an offer's end, and the kind of the talk
   for (const no of [111_111, 60_111_111, 111_112, 122_222, 133_333, 655_555, 666_666, 677_777, 60_677_777, 688_888, 'souls:conversation', 'declined', 'lapsed', 'thing-gone', key(TALK + 1)]) assert.ok(!said.includes(String(no)), String(no));
   assert.deepEqual(told, [
     { t: 'private', at: 144_444, body: key(BO), talk: key(TALK), members: [key(ANN)] },
-    { t: 'offer', at: 200_000, offer: key(ASK), kind: dance, by: key(ANN), asked: [key(BO)], until: 20_200_000, thing: null },
+    { t: 'offer', at: 200_000, offer: key(ASK), kind: dance, by: key(ANN), asked: [key(BO)], thing: null },
     { t: 'over', at: 210_000, offer: key(ASK) },
-    { t: 'offer', at: 220_000, offer: key(LATE), kind: dance, by: key(ANN), asked: [key(CY)], until: 440_000, thing: null },
+    { t: 'offer', at: 220_000, offer: key(LATE), kind: dance, by: key(ANN), asked: [key(CY)], thing: null },
     { t: 'over', at: 440_000, offer: key(LATE) },
   ]);
   assert.deepEqual(all.flatMap((m) => m.p?.said ?? []).map((x) => [x.at, x.length, x.words]), [[144_444, 0, null]], 'the single turn, as before');
@@ -136,11 +137,15 @@ test('no message of the worker says when a private talk began or ended, who aske
 test('an offer is over once nobody may still answer; an activity whose kind is not known tells nothing', () => {
   const at = 5, ask: Wrote = { t: 'offer', at, offer: 'o', kind: dance, by: 'a', asked: ['b', 'c'], until: 90, thing: null, group: true };
   const no = (who: string): Wrote => ({ t: 'declined', at, offer: 'o', bodies: [who], pair: null }), yes = (until: number | null): Wrote => ({ t: 'joined', at, activity: 'o', offer: 'o', until });
-  const kinds = (wrote: Wrote[], known: Record<string, string> = {}, nodes: { id: string; kind: string; crewMembers?: [] }[] = []) => new ToldRows().rows(wrote, nodes, (n) => known[n]).map((r: Told) => r.t);
+  const kinds = (wrote: Wrote[], known: Record<string, string> = {}, nodes: { id: string; kind: string; crewMembers?: [] }[] = []) => new ToldRows().rows(wrote, nodes, (n) => known[n], at).map((r: Told) => r.t);
   assert.deepEqual([kinds([ask, no('b')]), kinds([ask, no('b'), no('c')]), kinds([ask, no('b'), yes(null)]), kinds([ask, yes(99)]), kinds([ask, yes(null)])],
     [['offer'], ['offer', 'over'], ['offer', 'joined', 'over'], ['offer', 'joined'], ['offer', 'joined', 'over']]);
   const started: Wrote = { t: 'started', at, activity: 'x' }, made: Wrote = { t: 'proposed', at, place: 'g' };
   assert.deepEqual([kinds([started]), kinds([started], { x: talk }), kinds([started], { x: dance }), kinds([started], {}, [{ id: 'x', kind: talk }])], [[], [], ['started'], []]);
+  // one whose end was in a part this page passed over
+  const kept = new ToldRows(), late = (to: number) => kept.rows([], [], () => undefined, to);
+  kept.rows([ask], [], () => undefined, at);
+  assert.deepEqual([late(1_000_000), late(1_000_091), late(2_000_000)], [[], [{ t: 'over', at: 1_000_091, offer: 'o' }], []]);
   const node = (id: string, kind: string) => ({ id, kind, crewMembers: [] as [] });
   assert.deepEqual([kinds([made]), kinds([made], {}, [node('x', dance)]), kinds([made], {}, [node('x', dance), node('y', talk)])], [[], ['proposed'], []]);
 });

@@ -721,7 +721,7 @@ async function run(stream: URL) {
     for (const id of now.removed) lacking.delete(id);
     return now.nodes;
   };
-  /** #10941: what of the world's words on starts and ends the page's thread is told: nothing of how a private talk went, or who said no. */
+  /** #10941: what of the world's words on starts and ends the page's thread is told: nothing on how long a private talk lasted, or why an offer is over. */
   const toldRows = new ToldRows();
   /** Up to when the part last played goes (world µs). */
   let playedTo: number | null = null;
@@ -776,7 +776,7 @@ async function run(stream: URL) {
     nodes.push(...filled(new Set([...removed, ...nodes.map(r => r.id)])));
     for (const x of said) if (!x.private) x.words = words.get(x.ref) ?? null;
     resolveWords(nodes);
-    const told = toldRows.rows(wrote, nodes, (id) => known.get(id)?.kind);
+    const told = toldRows.rows(wrote, nodes, (id) => known.get(id)?.kind, played.to);
     let carryChanges:PartRec['carryChanges']=[],carryError:string|undefined;
     try{carryChanges=carryChangesInPart(bytes);}catch(error){carryError=String(error);}
     if (past && unshown) showAll(whole());

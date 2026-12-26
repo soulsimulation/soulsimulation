@@ -42,7 +42,7 @@ function play(events: Ev[], until: number, changes: Record<number, Partial<PartL
   for (let t = from; t < until; t += .5) {
     const entries = events.filter(([at]) => t < at && at <= t + .5).map(([at, name, n, f]) => F({ 2: us(at), 6: id(n), 8: [F({ 1: name, 2: F(f) })] }));
     const part = { from: us(t), to: us(t) + P, nodes: [], removed: [], ...(changes[t + .5] ?? {}) };
-    h.part({ ...part, told: toldIn(entries, keep.rows, part.nodes, (n) => keep.kinds.get(n)) });
+    h.part({ ...part, told: toldIn(entries, keep.rows, part.nodes, (n) => keep.kinds.get(n), part.to) });
     for (const n of part.nodes) keep.kinds.set(n.id, n.kind);
   }
   return h;
@@ -118,6 +118,20 @@ test('a sit cut short before it touches the seat leaves no seat open; cut after 
   assert.equal(only(h, 8, 'seat').target, key(BENCH));
 });
 
+test('one who walks sits nowhere: a walk that cuts its rise short closes the seat, and so does one that cuts a sit that had touched it', () => {
+  // sim/src/slots/mod.rs `give_way`: the walk has claimed its legs, so the body is put on the floor and the seat is free; the cut move is written again
+  const sat = move(1, 8, ANN, 'sit', [1.6, 2], { target: BENCH }), walk = (at: number) => [started(at, ANN, CUP), due(at + .05, ANN, at + 27)];
+  const cut = (at: number, name: string, start: number, ends: number[]) => move(at, 9, ANN, name, ends, { target: BENCH, start, ended: [at, 'cancelled'] });
+  // the record before the walk's start, after it, and in the next part, after the walk's deadline
+  for (const [t, name, start, ends, before] of [[10.2, 'rise', 10, [10.5, 10.8], [sat, move(10, 9, ANN, 'rise', [10.5, 10.8], { target: BENCH })]], [1.8, 'sit', 1, [1.6, 2], [sat]]] as const)
+    for (const events of [[cut(t, name, start, [...ends]), ...walk(t)], [...walk(t), cut(t + .01, name, start, [...ends])], [...walk(t), cut(t + .4, name, start, [...ends])]]) {
+      const h = play([...before, ...events], 20);
+      assert.deepEqual([only(h, 20, 'seat'), over(h, 0, 20, 'seat')], [undefined, [[t, 'walked-off']]], `${name} cut`);
+    }
+  // a walk that began before the sit, to the seat, leaves it alone
+  assert.equal(only(play([...walk(.2), arrived(.9, ANN), sat], 5), 5, 'seat').target, key(BENCH));
+});
+
 test('a seat whose thing is taken away is over then: the world writes no rise for it', () => {
   const h = play([move(1, 8, ANN, 'sit', [1.6, 2], { target: BENCH }), move(1, 9, BO, 'lie', [1.9, 2.5], { target: CUP })], 5, { 4: { removed: [key(BENCH)] } });
   assert.deepEqual([over(h, 0, 5, 'seat'), h.now(us(5)).map((x) => [x.what, x.who])], [[[4, 'thing-gone']], [['seat', [key(BO)]]]]);
@@ -169,19 +183,19 @@ test('a private talk: its single turns and among whom; not when it began or ende
 
 test('an offer: those asked are announced; then it is over, and not why: taken, declined, never answered', () => {
   const ask = offer(1, ANN, [BO], 21), h = play([ask], 3);
-  assert.deepEqual(h.announced(us(3)).map((a) => [a.what, a.who, a.of.name, a.of.who, (a.of.ends.by! - T0) / S]), [['offer', [key(BO)], 'handshake', [key(ANN)], 21]]);
+  assert.deepEqual(h.announced(us(3)).map((a) => [a.what, a.who, a.of.name, a.of.who, a.of.ends]), [['offer', [key(BO)], 'handshake', [key(ANN)], { sure: 'open', at: null, by: null }]]);
   assert.deepEqual(over(play([ask, [4, 'souls:activity-joined', ACT, { 1: id(ACT) }]], 5), 0, 5, 'offer'), [[4, 'over']]);
   assert.deepEqual(over(play([ask, [4, 'souls:offer-declined', ACT, { 1: id(ACT), 2: id(ANN), 3: [id(BO)] }]], 5), 0, 5, 'offer'), [[4, 'over']]);
   assert.deepEqual(over(play([ask, [21, 'souls:offer-lapsed', ACT, { 1: id(ACT), 2: id(ANN), 3: [id(BO)] }]], 22), 0, 22, 'offer'), [[21, 'over']]);
-  assert.deepEqual(over(play([ask], 22), 0, 22, 'offer'), [[21, 'over']]);
+  assert.deepEqual(over(play([ask], 23), 0, 23, 'offer'), [[22.5, 'over']], 'its end was in a part passed over');
   assert.deepEqual(over(play([ask], 5, { 4: { removed: [key(ANN)] } }), 0, 5, 'offer'), [[4, 'over']], 'one who asked and left');
   const two = play([offer(1, ANN, [BO, CY], 21), [4, 'souls:offer-declined', ACT, { 1: id(ACT), 3: [id(BO)] }]], 5);
   assert.deepEqual(h.announced(us(3)).length && two.announced(us(5)).map((a) => a.who), [[key(BO), key(CY)]], 'open while one may still answer, and not who said no');
 });
 
-test("a group's offer stays open for the rest as each accept says, and closes with the last", () => {
+test("a group's offer stays open for the rest after an accept, and closes with the last", () => {
   const ask = offer(1, ANN, [BO, CY], 21, { 7: 20 * S, 8: us(101) }), h = play([ask, [4, 'souls:activity-joined', ACT, { 1: id(ACT), 2: us(24) }]], 5, { 1: { nodes: [crew([ANN], 1)] }, 4: { nodes: [crew([ANN, BO], 1)] } });
-  assert.deepEqual(h.announced(us(5)).map((a) => [a.what, a.who, (a.of.ends.by! - T0) / S]), [['offer', [key(CY)], 24]]);
+  assert.deepEqual(h.announced(us(5)).map((a) => [a.what, a.who]), [['offer', [key(CY)]]]);
   play([[6, 'souls:activity-joined', ACT, { 1: id(ACT) }]], 7, { 6: { nodes: [crew([ANN, BO, CY], 1)] } }, h, 5);
   assert.deepEqual([over(h, 0, 7, 'offer'), only(h, 7, 'activity').who.length], [[[6, 'over']], 3]);
 });

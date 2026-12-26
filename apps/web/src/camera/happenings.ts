@@ -200,6 +200,8 @@ export class Happenings {
           if (more < WALK_LEAST_US) { w.what = 'act'; w.begun = w.since; w.ends = open(e.by); } // no route: it sits, lies down or gets up
           else {
             w.ends = { sure: 'guess', at: e.at + Math.min(more - WALK_LEAST_US, more / 1.5), by: e.by };
+            const seat = this.seats.get(e.body); // one that walks sits nowhere, also when its walk cut its sit or its rise short
+            if (seat && seat.since! <= w.since!) this.end(seat, w.since!, 'walked-off');
             // only now is it known to have a way to go, and so to leave whom it talks with; one that sits down stays with them
             for (const k of this.talks) if (goes(k, w.since!) && k.who.includes(e.body) && !(w.target && k.who.includes(w.target))) this.leaves(k, e.body, w.since!, 'walked-off');
           }
@@ -229,9 +231,9 @@ export class Happenings {
         return this.said(e.body, [...new Set([...(e.to ? [e.to] : []), ...e.heard])].filter((b) => b !== e.body), e.at, e.at + e.length);
       }
       case 'private': return void this.add({ what: 'turn', who: [...new Set([e.body, ...e.members])], since: e.at, begun: e.at, ends: at(e.at) });
-      case 'offer': return void this.offers.set(e.offer, this.add({ what: 'offer', name: plain(e.kind), who: [e.by], asked: e.asked, target: e.thing, since: e.at, ends: open(e.until) }));
+      case 'offer': return void this.offers.set(e.offer, this.add({ what: 'offer', name: plain(e.kind), who: [e.by], asked: e.asked, target: e.thing, since: e.at }));
       case 'over': return this.end(this.offers.get(e.offer), e.at, 'over');
-      case 'joined': { const o = e.offer ? this.offers.get(e.offer) : undefined; if (o && e.until !== null) o.ends = open(e.until); return; }
+      case 'joined': return; // (who joined, the activity's node says)
       case 'started': this.group(e.activity, e.at).begun ??= e.at; return;
       case 'left': this.lastLeft.set(e.activity, e.at); return;
       case 'closed': return this.end(this.groups.get(e.activity), e.at, e.why);
