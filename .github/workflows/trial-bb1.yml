@@ -40,8 +40,8 @@ jobs:
       - name: The page's body files and the world's facts
         run: |
           chmod +x bin/*
-          pnpm install --frozen-lockfile --ignore-scripts > /dev/null
           bash v2/tools/ops/release/prepare.sh "$PWD/.local/page" | tail -2
+          pnpm install --frozen-lockfile --ignore-scripts > /dev/null
           node .local/bb1/make.mjs .local/bb1-out | tail -4
       - name: The rehearsal
         run: bash .local/bb1/rehearse.sh "$PWD/bin" "$PWD/.local/page" "$PWD/.local/bb1-out"
