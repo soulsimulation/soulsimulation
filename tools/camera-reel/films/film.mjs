@@ -273,7 +273,9 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       await wait(1000);
       await page.evaluate(() => { if (window.__soulsRundown) window.__soulsRundown.length = 0; });
     }
-    const n = Math.round(seconds * fps), wall = [], t0 = Date.now(), track = [];
+    const n = Math.round(seconds * fps), wall = [], t0 = Date.now(), track = [], souls = [];
+    // where the page draws each Soul, every 5 s: a page that caught up wrongly shows one elsewhere (pair.mjs compares two)
+    const drawnAt = () => page.evaluate((names) => { const all = window.__soulsEntity?.transportFrame?.().entities ?? {}; return Object.fromEntries(Object.keys(names).flatMap((id) => (all[id]?.p ? [[id, [...all[id].p].map((v) => +v.toFixed(2))]] : []))); }, names);
     for (let i = -runIn; i < n; i++) {
       const f0 = Date.now(), next = first + Math.round(i * 1000 / fps) + 1;
       // one jump, one picture (`fastForward` runs what is due once: one animation frame)
@@ -282,7 +284,8 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
       if (i < 0) continue;
       const f = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return { jpeg: c.toDataURL('image/jpeg', 0.95), at: window.__soulsEntity?.depictedTick ?? null, cam: window.__soulsRundown?.at(-1) }; }).then(({ jpeg, at, cam }) => ({ jpeg, at: [at, ...(cam?.eye1 ?? []), ...(cam?.look1 ?? [])] }));
       await ff.write(Buffer.from(f.jpeg.slice(f.jpeg.indexOf(',') + 1), 'base64'));
-      track.push(f.at); wall.push(Date.now() - f0);
+      track.push(f.at); if (i % (fps * 5) === 0 || i === n - 1) souls.push([+(i / fps).toFixed(2), await drawnAt()]);
+      wall.push(Date.now() - f0);
       if (i % (fps * 10) === 0) log(`${(i / fps).toFixed(0)} of ${seconds} s, ${((Date.now() - t0) / (i + 1)).toFixed(0)} ms a picture`);
     }
     await ff.end();
@@ -294,7 +297,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     wall.sort((a, b) => a - b);
     const run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
       ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), parts_late: late, errors, missing: [...missing].slice(0, 40) };
-    run.pictures = pictures(out, track, fps);
+    run.pictures = pictures(out, track, fps); run.souls = souls; run.names = names;
     writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), nothing_chosen: idle, shots: list }, null, 1));
     writeFileSync(`${out}.track.json`, JSON.stringify(track));
     writeFileSync(`${out}.run.json`, JSON.stringify(run, null, 1));

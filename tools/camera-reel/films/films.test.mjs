@@ -118,7 +118,7 @@ test('only what a recording cannot answer is let pass as missing', () => {
 });
 
 const probe = { seconds: 30, fps: 30, width: 1280, height: 720 };
-const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [] };
+const run = { schema: 'souls-film/1', recording: { name: 'r', stream: 'aa' }, build: { page: 'p' }, query: 'x=1', past: false, from_us: 1, from: 0, to: 30, seed: 1, lead: 40, run_in_s: 5, hour: '12:00', weather: 'clear', size: '1280x720', fps: 30, gl: 'g', browser: '1', pictures: { file: 900, moments: 897, black: 0, step_ms: [33.3, 33.3], uneven: 0 }, parts_late: 0, errors: [], missing: [], names: { a: 'Ada', b: 'Bo' }, souls: [[0, { a: [0, 0, 0], b: [5, 0, 5] }], [5, { a: [1, 0, 0], b: [5, 0, 5] }]] };
 const ticks = Array.from({ length: 900 }, (_, i) => 100 + i * 2 / 3);
 const both = (b, more, other = ticks) => unlike({ name: 'x', probe, run, ticks }, { name: 'y', probe, run: b === null ? null : { ...run, ...b }, ticks: other }, more).join('; ');
 
@@ -126,6 +126,9 @@ test('a pair differs in build and query only, and the second round has the lette
   assert.equal(both({ query: 'x=2', build: { page: 'q' }, recording: { name: 'a copy', stream: 'aa' } }), '');
   assert.match(both({ seed: 2 }), /seed 1 and 2/);
   assert.match(both({ recording: { name: 'r', stream: 'bb' } }), /stream aa and bb/);
+  assert.match(both({ souls: [run.souls[0], [5, { a: [1, 0, 0], b: [5, 0, 8] }]] }), /at 5 s Bo stands 3.0 m apart/, 'a page that left a Soul behind');
+  assert.match(both({ souls: [run.souls[0], [5, { a: [1, 0, 0] }]] }), /at 5 s only one of them shows Bo/);
+  assert.match(both({ souls: undefined }), /where their Souls stand is not known/);
   assert.equal(both({}, {}, ticks.map((t) => t + 1e-4)), '', 'the page\'s own arithmetic');
   assert.match(both({}, {}, ticks.map((t, i) => t + (i === 700 ? .5 : 0))), /other moments of the world, up to 25 ms apart/, 'one picture is enough');
   for (const other of [null, ticks.slice(1), ticks.map((t, i) => (i === 3 ? null : t))]) assert.match(both({}, {}, other), /moments of their pictures are not known/);

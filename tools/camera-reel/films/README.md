@@ -47,9 +47,12 @@ A film far into a recording takes no longer than one at its beginning: the page 
   draws are seeded by that moment.
 - The picture is the world alone, without the page's bar, captions or subtitles, and there is no sound.
 
-The same settings give the same shots at the same times, also when the page loads slowly (`--hold`), and
-`pair.mjs` refuses two films whose pictures are not the same moments of the world. A director may read something new that hangs on the page's own
-past or on the machine's speed, so film one side twice when a director is new. Flames, smoke and leaves still differ.
+The same settings give the same film: every cut on the same picture, and the camera at the same place in each (compare two
+films' `.track.json`). For that the page is stepped for 40 s before its Broadcast begins, until its clock goes on alike to
+the last digit, and its workers have answered before each picture. A director may read something new that hangs on the page's
+own past or on the machine's speed, so film one side twice when a director is new. Flames, smoke and leaves still differ.
+`pair.mjs` refuses two films whose pictures are not the same moments of the world, or whose Souls do not stand at the same
+places: a page that caught up wrongly has shown a Soul where it was minutes before.
 
 ## What a recording must have
 

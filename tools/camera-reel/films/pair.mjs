@@ -32,6 +32,8 @@ const MOMENTS = 0.98;
 const UNEVEN = 0.002;
 /** So far apart may the world's moments be in the same picture of both films, ms: the page's own arithmetic is up to 0.005 apart. */
 const APART_MS = 1;
+/** And a Soul's place in them, m. */
+const SOUL_M = 0.1;
 
 /** The most two films' moments are apart, picture by picture, ms (`<film>.track.json`), or null when that cannot be told. */
 export function apart(a, b) {
@@ -56,6 +58,19 @@ export function flaws(run) {
   if (p.black !== 0) out.push(`${p.black ?? 'unknown'} pictures are black`);
   return out;
 }
+/** Where the two pages drew a Soul in two places at the same moment (`run.souls`), said in words, `[]` when they agree. One
+ *  page had left a Soul where it had been minutes before. */
+export function elsewhere(a, b) {
+  if (!a.souls?.length || a.souls.length !== b.souls?.length) return ['where their Souls stand is not known'];
+  for (const [i, [t, was]] of a.souls.entries()) {
+    const is = b.souls[i][1];
+    for (const id of new Set([...Object.keys(was), ...Object.keys(is)])) {
+      const name = a.names?.[id] ?? id, far = was[id] && is[id] ? Math.hypot(...was[id].map((v, k) => v - is[id][k])) : Infinity;
+      if (far > SOUL_M) return [far === Infinity ? `at ${t} s only one of them shows ${name}` : `at ${t} s ${name} stands ${far.toFixed(1)} m apart in them`];
+    }
+  }
+  return [];
+}
 /** What makes two films no pair: `[]` when they are one. `a`, `b`: `{name, probe, run, ticks}`, `run` null for a film from elsewhere. */
 export function unlike(a, b, { known = false } = {}) {
   const out = [];
@@ -64,7 +79,7 @@ export function unlike(a, b, { known = false } = {}) {
   for (const f of [a, b]) if (f.run) out.push(...flaws(f.run).map((x) => `${f.name}: ${x}`)); else if (!known) out.push(`${f.name}: no settings beside it (<film>.run.json), and only a pair chosen earlier may do without`);
   if (!a.run !== !b.run) out.push('only one has its settings beside it');
   if (a.run && b.run) for (const [k, of] of Object.entries(SAME)) if ((of(a.run) ?? null) !== (of(b.run) ?? null)) out.push(`${k} ${of(a.run)} and ${of(b.run)}`);
-  if (a.run && b.run) { const ms = apart(a.ticks, b.ticks); if (ms === null) out.push('the moments of their pictures are not known (<film>.track.json)'); else if (ms > APART_MS) out.push(`they show other moments of the world, up to ${ms.toFixed(0)} ms apart`); }
+  if (a.run && b.run) { out.push(...elsewhere(a.run, b.run)); const ms = apart(a.ticks, b.ticks); if (ms === null) out.push('the moments of their pictures are not known (<film>.track.json)'); else if (ms > APART_MS) out.push(`they show other moments of the world, up to ${ms.toFixed(0)} ms apart`); }
   return out;
 }
 /** Which film has which letter in each round. */
