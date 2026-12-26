@@ -89,6 +89,18 @@ export function coursesOver(courseAt: CourseAt, nodes: Iterable<OnCourse>, chang
   return Object.fromEntries(out);
 }
 
+/** #11025: `over` (a bundle's own places) and on from there: what `changes` left on its way has its places from `from` to `to` too. A
+ *  world in which nothing begins or ends writes no bundle, and its rides go on: a wheel takes its next step in such a minute. */
+export function coursesOn(courseAt: CourseAt, over: CoursePlaces, nodes: Iterable<OnCourse>, changes: Iterable<{ nodes: Iterable<OnCourse>; removed: Iterable<string> }>, from: number, to: number): CoursePlaces {
+  if (!(to > from)) return over;
+  const left = new Map<string, OnCourse>(), goes = (n: OnCourse) => { if (n.course || n.seats) left.set(n.id, n); else left.delete(n.id); };
+  for (const n of nodes) goes(n);
+  for (const c of changes) { for (const id of c.removed) left.delete(id); for (const n of c.nodes) goes(n); }
+  const out = new Map(Object.entries(over));
+  keepPlaces(out, coursePlaces(courseAt, left.values(), from, to));
+  return Object.fromEntries(out);
+}
+
 /** First-day round 4: how far ahead `courseLeaves` looks for a still thing to move on, world µs. */
 export const LEAVES_LOOK_US = 10 * 60_000_000;
 
