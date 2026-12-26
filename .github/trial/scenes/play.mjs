@@ -51,7 +51,8 @@ const cut = async (p, v, name) => {
   const two = await p.evaluate((v) => new Promise((done) => {
     const s = window.__soulsEntity, c = s.camera, canvas = s.renderer.domElement, out = [];
     s.controls.target.set(...v.at); c.position.set(...v.eye); c.lookAt(...v.at); c.updateProjectionMatrix(); s.controls.update?.();
-    const read = () => { out.push(canvas.toDataURL('image/jpeg', 0.88)); if (out.length < 2) requestAnimationFrame(read); else done(out); };
+    let drew = s.renderer.info.render.frame;
+    const read = () => { if (s.renderer.info.render.frame === drew) return void requestAnimationFrame(read); /* the page skipped this one */ drew = s.renderer.info.render.frame; out.push(canvas.toDataURL('image/jpeg', 0.88)); if (out.length < 2) requestAnimationFrame(read); else done(out); };
     requestAnimationFrame(read); // asked for after the page's own, so it runs after the page has drawn
   }), v);
   two.forEach((d, i) => writeFileSync(join(OUT, `${name}-${i + 1}.jpg`), Buffer.from(d.split(',')[1], 'base64')));
@@ -113,7 +114,7 @@ async function works() {
   const ali = await seat('ali'), E = 'street-easel-1';
   if (!await viewer.until(() => node(E), 60_000)) say('no easel there');
   const id = clientKey(node(E).id); say('Ali stands there', { answer: brief(await ali.cli('act', `walk:${id}`, '--wait')) });
-  await place(); await start(); const front = view(E, [0.45, 1.4, 1.05]), a = await open(front);
+  await place(); await start(); const front = view(E, [1.15, 1.35, 0.95]), a = await open(front);
   await still(a.p, 'work-0-empty'); say('empty', { page: await drawn(a.p, E) });
   const WORKS = [['long', 'A pond at dawn, mist lying over the water, two herons in the reeds on the left and a third one far out where the light comes through. '.repeat(3).trim(), 'The Pond Before Anybody Else Was Awake, Painted from the Jetty on a Cold Morning in Late November'],
     ['foreign', '池のほとり、春の朝。\nпруд на рассвете\nبركة عند الفجر', 'Drei Sprachen'], ['cat', ' /\\_/\\\n( o.o )\n > ^ <', 'Cat'],
