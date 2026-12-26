@@ -27,7 +27,7 @@ use replica::encode::{Name, Value};
 use replica::ids::Id;
 use replica::time::{MICROS_PER_SECOND, Micros};
 use replica::tree::Tree;
-use replica::wind_down::{self as public, F_WIND_DOWN};
+use replica::wind_down::{self as public, F_AWAKE};
 use replica::world_model::Audience;
 
 /// The rule's name, as today's.
@@ -93,7 +93,7 @@ impl Word {
         }
     }
 
-    /// Its number in a body's public field ([`F_WIND_DOWN`]).
+    /// Its number in a body's public field ([`F_AWAKE`]).
     pub fn code(self) -> u64 {
         match self {
             Word::Awake => public::AWAKE,
@@ -734,7 +734,7 @@ pub fn record(o: &Order, s: &State, at: Micros, sequence: u64) -> Effect {
     }
 }
 
-/// The body's public field ([`F_WIND_DOWN`], #10989) said with the rule's `records`, in the very record whose event says
+/// The body's public field ([`F_AWAKE`], #10989) said with the rule's `records`, in the very record whose event says
 /// the word, so the two never disagree. One whose word `tree` holds already (another leg of the same wandering) changes
 /// nothing: its time is when the state began. A body `tree` does not hold for everyone keeps its record as it is.
 pub fn say(records: &mut [Effect], tree: &Tree) {
@@ -756,7 +756,7 @@ pub fn say(records: &mut [Effect], tree: &Tree) {
                 if let Change::Set {
                     node, field, to, ..
                 } = &c.change
-                    && (*node, *field) == (body, F_WIND_DOWN)
+                    && (*node, *field) == (body, F_AWAKE)
                 {
                     *now = Some(to.clone());
                 }
@@ -775,7 +775,7 @@ fn set(node: Id, to: Value) -> ChangeRec {
     ChangeRec {
         change: Change::Set {
             node,
-            field: F_WIND_DOWN,
+            field: F_AWAKE,
             to,
             by: None,
         },

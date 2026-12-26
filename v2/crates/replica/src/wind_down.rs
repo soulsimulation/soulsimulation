@@ -14,20 +14,20 @@ use crate::world_model::Audience;
 
 /// `[state, since]` on a Soul's body: its state ([`AWAKE`], [`IDLE`], [`ZOMBIE`] or [`ASLEEP`]) and the world time, µs,
 /// that state began.
-pub const F_WIND_DOWN: u64 = 171;
+pub const F_AWAKE: u64 = 171;
 pub const AWAKE: u64 = 0;
 pub const IDLE: u64 = 1;
 pub const ZOMBIE: u64 = 2;
 pub const ASLEEP: u64 = 3;
-/// The refusal of an edit that sets [`F_WIND_DOWN`].
+/// The refusal of an edit that sets [`F_AWAKE`].
 pub const REFUSED: &str = "edit.wind-down";
 
-/// [`F_WIND_DOWN`]'s value.
+/// [`F_AWAKE`]'s value.
 pub fn value(state: u64, since: Micros) -> Value {
     Value::Array(vec![Value::Uint(state), int(since)])
 }
 
-/// The state and since when, as a body's [`F_WIND_DOWN`] says it; `None` when it does not read.
+/// The state and since when, as a body's [`F_AWAKE`] says it; `None` when it does not read.
 pub fn read(v: &Value) -> Option<(u64, Micros)> {
     match v {
         Value::Array(a) => match &a[..] {
@@ -38,11 +38,11 @@ pub fn read(v: &Value) -> Option<(u64, Micros)> {
     }
 }
 
-/// What `body` holds of [`F_WIND_DOWN`] in `tree`. `None` where the world says nothing on it: no such node, or one only
+/// What `body` holds of [`F_AWAKE`] in `tree`. `None` where the world says nothing on it: no such node, or one only
 /// some may see, which a record to everyone may not change.
 pub fn held(tree: &Tree, body: Id) -> Option<Option<Value>> {
     let node = tree.node(tree.handle(body)?)?;
-    (node.audience() == Audience::Everyone).then(|| node.fields().get(&F_WIND_DOWN).cloned())
+    (node.audience() == Audience::Everyone).then(|| node.fields().get(&F_AWAKE).cloned())
 }
 
 #[cfg(test)]

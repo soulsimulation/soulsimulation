@@ -60,11 +60,7 @@ const RESERVED: &[Reserved] = &[
     r(crate::walk::F_MANNER, "walk::F_MANNER", On::Body),
     r(crate::host::F_LETS_BY, "host::F_LETS_BY", On::Body),
     // #10989: whether a Soul has wound down, written by the world alone.
-    r(
-        crate::wind_down::F_WIND_DOWN,
-        "wind_down::F_WIND_DOWN",
-        On::Body,
-    ),
+    r(crate::wind_down::F_AWAKE, "wind_down::F_AWAKE", On::Body),
     r(crate::sky::F_DAY_S, "sky::F_DAY_S", On::World),
     r(crate::sky::F_CIVIL_ORIGIN, "sky::F_CIVIL_ORIGIN", On::World),
     r(crate::sky::F_OFFSETS, "sky::F_OFFSETS", On::World),
@@ -230,7 +226,7 @@ pub fn world_only(field: u64) -> Option<(&'static str, &'static str)> {
             crate::roam::WORLD_ONLY,
             "where a thing the world moves itself walks is written only by the world",
         )),
-        crate::wind_down::F_WIND_DOWN => Some((
+        crate::wind_down::F_AWAKE => Some((
             crate::wind_down::REFUSED,
             "whether a Soul is awake or has wound down is written only by the world",
         )),

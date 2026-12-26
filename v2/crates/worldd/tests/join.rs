@@ -2193,7 +2193,7 @@ fn shown_wind_down(state: &Value, body: Id) -> Option<(u64, i64)> {
     let Some(Value::Map(fields)) = fields else {
         panic!("the body is in the copy")
     };
-    let said = fields.get(&replica::wind_down::F_WIND_DOWN)?;
+    let said = fields.get(&replica::wind_down::F_AWAKE)?;
     Some(replica::wind_down::read(said).expect("it reads"))
 }
 
@@ -2202,7 +2202,7 @@ fn shown_wind_down(state: &Value, body: Id) -> Option<(u64, i64)> {
 fn wind_said(log: &[u8], body: Id) -> (Vec<(String, i64, bool)>, Vec<Effect>) {
     let sets = |e: &Effect| {
         matches!(&e.body, Body::Changes(cs) if cs.iter().any(|c| matches!(&c.change,
-            Change::Set { node, field, .. } if (*node, *field) == (body, replica::wind_down::F_WIND_DOWN))))
+            Change::Set { node, field, .. } if (*node, *field) == (body, replica::wind_down::F_AWAKE))))
     };
     let (mut events, mut silent) = (Vec::new(), Vec::new());
     for rec in recover(log).unwrap().records {
@@ -2236,7 +2236,7 @@ fn before_the_field(log: &[u8]) -> Vec<u8> {
             if let Body::Changes(cs) = &mut e.body {
                 cs.retain(|c| {
                     !matches!(&c.change, Change::Set { field, .. }
-                        if *field == replica::wind_down::F_WIND_DOWN)
+                        if *field == replica::wind_down::F_AWAKE)
                 });
             }
         }
