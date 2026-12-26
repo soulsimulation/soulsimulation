@@ -363,10 +363,18 @@ function vendorGroups() {
  *  `KIND_COVER` (#8371): what a kind says it is as ground cover (its entry's `ground`), for the page's ground cover.
  *  `KIND_CARDS_URL`: a data file of each kind's one line for people and its open words, read when a thing's card first opens. */
 /** #7925: an entry's stand points (where a body stands to use the thing): the camera shoots a thing from that side. #8653:
- *  and its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). */
+ *  its grip: a hand takes a thing and puts it down by it (bridge.ts `gripAt`). #10973: and its contacts: a hand goes there
+ *  where the world's record of a move names one and no touch point of its own (bridge.ts `touchOf`). */
+const PAGE_POINTS = new Set<unknown>(['stand', 'grip', 'contact']);
 const pagePoints = (points: Record<string, { role?: unknown }> | undefined) => {
-  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => p?.role === 'stand' || p?.role === 'grip'));
+  const out = Object.fromEntries(Object.entries(points ?? {}).filter(([, p]) => PAGE_POINTS.has(p?.role)));
   return Object.keys(out).length ? out : null;
+};
+/** #10973: what an entry's forms change, for a kind whose table sounds at an event: which set strikes it (gen-mesh/struck.ts). */
+const pageForms = (e: { looks?: { table?: unknown }; forms?: unknown }) => {
+  if (!Array.isArray(e.looks?.table) || !e.looks.table.some((r) => r?.do === 'sound' && r.event !== undefined)) return {};
+  const forms = Object.entries((e.forms ?? {}) as Record<string, { effects?: unknown }>).filter(([, f]) => Array.isArray(f?.effects));
+  return { forms: Object.fromEntries(forms.map(([k, f]) => [k, { effects: f.effects }])) };
 };
 /** #10093: what an entry says of its ride that the page asks: whether its riders sit in or on the thing (seat-turns.ts `needsCar`). */
 const pageRide = (e: object) => {
@@ -443,7 +451,11 @@ export function kindBounds(): Plugin {
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
+<<<<<<< HEAD
         if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+=======
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), ...pageRide(e), ...pageDrive(e), ...pageForms(e), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), ...(writtenFields(e).length ? { written: writtenFields(e) } : {}), ...(e.moves ? { moves: e.moves } : {}), looks: { ...(lookOf(e) ? { model: lookOf(e) } : {}), shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+>>>>>>> 1cab111fc6 (The page's copy of an entry keeps its contact points, and what a set strikes (#10973))
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
