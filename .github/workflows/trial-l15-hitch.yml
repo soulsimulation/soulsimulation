@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: 22 }
       - run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; system_profiler SPDisplaysData | head -20; rustup target add wasm32-unknown-unknown; brew install caddy > /dev/null; caddy version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: '${{ runner.temp }}/engine', key: trial-l15-engine }
       - name: Engine, once
         run: |
           unset CI; export SOULS_ENGINE_BUILDS=$RUNNER_TEMP/engine
@@ -31,7 +33,7 @@ jobs:
             (cd apps/web; npx vite build --sourcemap > /dev/null 2>&1)
             W=$PWD/v2/web; npm ci --prefix $W --no-audit --no-fund > /dev/null
             cd $W; V2_PAGE_INPUTS=$W/node_modules/.page-build/inputs.json npx vite build --logLevel warn; node ../tools/dev/page-reuse.mjs record $W/dist $V2_REPLICA_PKG); done
-          cd after; npx playwright install chromium | tail -1
+          cd after; pnpm --filter @souls/web exec playwright install chromium | tail -1
       - name: By turns
         run: |
           unset CI; ulimit -n 10240 || true; export TMPDIR=/tmp SIM_ASSETS_CACHE=$RUNNER_TEMP/assets T=$PWD/after/tools/hitch-trial; export CADDY=$(which caddy) M1_LINE=$T/line.mjs

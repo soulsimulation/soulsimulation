@@ -10,6 +10,12 @@
     const up = /^(tex|compressedTex|buffer|generateMipmap)/.test(k);
     proto[k] = function (...a) { const t = performance.now(); try { return f.apply(this, a); } finally { const d = performance.now() - t, c = (cur[k] ??= [0, 0, 0, 0]); c[0]++; c[1] += d; if (d > c[3]) c[3] = d; if (up) c[2] += size(a); if (k === 'linkProgram') P.programs++; } };
   }
+  // every visit is a first one: a number in each program that no visit before had, or the system's own store of finished programs answers
+  const salt = (1 + Math.random()).toFixed(12), src = proto.shaderSource, link = proto.linkProgram, ask = proto.getProgramParameter, attach = proto.attachShader, texts = new WeakMap(), made = new WeakMap(); P.blocked = [];
+  proto.shaderSource = function (sh, text) { const e = text.lastIndexOf('}'), out = /gl_Position/.test(text) ? `gl_Position.x += ${salt}e-20;` : /gl_FragColor/.test(text) ? `gl_FragColor.r += ${salt}e-20;` : ''; if (window.__cold !== false && e > 0 && out) text = text.slice(0, e) + out + text.slice(e); texts.set(sh, text); return src.call(this, sh, text); };
+  proto.attachShader = function (p, sh) { const m = made.get(p) ?? {}; m.name = [m.name, /SHADER_NAME (.*)/.exec(texts.get(sh) ?? '')?.[1]].filter(Boolean)[0]; const d = [...(texts.get(sh) ?? '').matchAll(/#define (USE_\w+|FLAT_SHADED|NUM_\w+ \d+)/g)].map((x) => x[1]); m.defs = [...new Set([...(m.defs ?? []), ...d])]; m.size = (m.size ?? 0) + (texts.get(sh) ?? '').length; made.set(p, m); return attach.call(this, p, sh); };
+  proto.linkProgram = function (p) { const m = made.get(p); if (m) m.t = performance.now(); return link.call(this, p); };
+  proto.getProgramParameter = function (p, what) { const t = performance.now(), r = ask.call(this, p, what), d = performance.now() - t; if (d > 15) { const m = made.get(p) ?? {}; P.blocked.push([Math.round(t), Math.round(d), m.name, Math.round(t - (m.t ?? 0)), what, m.size, m.defs?.join(' ')]); } return r; };
   P.squares = []; P.waits = 0; let had = new Set(); let prev = 0, cam = null, lastStand = '';
   const cuts = P.cuts = [];
   const tick = (t) => {

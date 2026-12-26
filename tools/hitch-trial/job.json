@@ -1,3 +1,80 @@
-{"template":"worlds/templates/mars-bombay-beach.json","minutes":30,"walkS":5,
- "souls":[{"name":"Anna","to":"14,-110"},{"name":"Ben","to":"-22,-180"},{"name":"Cleo","to":"-237,-185"},{"name":"Dov","to":"-100,10"}],
- "runs":[{"name":"phone","phone":true,"cpu":3,"mbps":20,"latency":120,"seconds":90,"shots":[10,14,20]},{"name":"desktop","context":"d","seconds":150,"shots":[60]}]}
+{
+ "template": "worlds/templates/mars-bombay-beach.json",
+ "minutes": 30,
+ "walkS": 5,
+ "souls": [
+  {
+   "name": "Anna",
+   "to": "14,-110"
+  },
+  {
+   "name": "Ben",
+   "to": "-22,-180"
+  },
+  {
+   "name": "Cleo",
+   "to": "-237,-185"
+  },
+  {
+   "name": "Dov",
+   "to": "-100,10"
+  },
+  {
+   "name": "Eli"
+  },
+  {
+   "name": "Fay"
+  },
+  {
+   "name": "Gus"
+  },
+  {
+   "name": "Hana"
+  },
+  {
+   "name": "Ivo"
+  },
+  {
+   "name": "Juno"
+  },
+  {
+   "name": "Kit"
+  },
+  {
+   "name": "Lou"
+  }
+ ],
+ "runs": [
+  {
+   "name": "phone",
+   "phone": true,
+   "cpu": 3,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 75,
+   "profile": false,
+   "shots": []
+  },
+  {
+   "name": "desktop",
+   "context": "desktop",
+   "seconds": 150,
+   "profile": false,
+   "shots": []
+  },
+  {
+   "name": "phone-link",
+   "phone": true,
+   "cpu": 3,
+   "mbps": 20,
+   "latency": 120,
+   "seconds": 45,
+   "profile": false,
+   "shots": [
+    40
+   ],
+   "query": "follow=1",
+   "soul": "Cleo"
+  }
+ ]
+}
