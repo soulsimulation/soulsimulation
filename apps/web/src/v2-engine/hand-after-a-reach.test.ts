@@ -794,6 +794,26 @@ test('#9658: a thing with its grip on its far side is held beside the forearm, n
   } finally { setHumanGround(null); }
 });
 
+/** #11242: how straight a hand's four fingers are: 1 stretched out, less the more they close. */
+const straight = (arm: Arm) => { const at = arm.fingers.map((o) => o.getWorldPosition(new THREE.Vector3())); return [0, 1, 2, 3].reduce((sum, f) => { const [a, b, c, d] = at.slice(f * 4, f * 4 + 4); return sum + a.distanceTo(d) / (a.distanceTo(b) + b.distanceTo(c) + c.distanceTo(d)) / 4; }, 0); };
+test('#11242: a hand that holds something keeps its fingers round it as it reaches, and opens them only as it lets go', async (t) => {
+  setHumanGround(() => 0);
+  try {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box] of GRIPPED.filter(([, , b]) => b.max[0] - b.min[0] < .2)) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
+      const seen: { ms: number; open: number }[] = [], aside = hand === 1 ? -160 : 160;
+      play(tpl, { mode: 'take', hand, ahead: 420, aside, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside } }, 5, (x) => {
+        const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!;
+        seen.push({ ms: x.ms, open: straight(arm) });
+      });
+      const over = (from: number, to: number) => seen.filter((x) => x.ms > from && x.ms < to).map((x) => x.open), round = over(1_000, 1_300)[0], held = Math.max(...over(200, 1_795)), reaches = Math.max(...over(-150, -10)), step = Math.max(...seen.slice(1).map((x, k) => Math.abs(x.open - seen[k].open)));
+      t.diagnostic(`${name}, ${what}: ${round.toFixed(2)} round it, ${held.toFixed(2)} at most while it is held, ${reaches.toFixed(2)} as the empty hand comes to it; ${step.toFixed(3)} at most in a frame`);
+      assert.ok(held < round + .04, `the fingers open to ${held.toFixed(2)} with the thing in them, ${round.toFixed(2)} round it`);
+      assert.ok(reaches > round + .04, 'the empty hand comes to it open');
+      assert.ok(step < .06, `the fingers go ${step.toFixed(3)} in one frame`);
+    }); }
+  } finally { setHumanGround(null); }
+});
+
 test('#10441: a page that opens in the middle of a walk, or just after a take, draws at once, and no hand jumps', async (t) => {
   setHumanGround(() => 0);
   // (what the page never saw of a walk or a reach it cannot draw: the arms begin elsewhere than with the whole past, and go on from there.
