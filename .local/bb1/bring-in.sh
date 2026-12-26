@@ -141,7 +141,15 @@ step() {
       rm -rf "$H/seed.try" "$H/in"
       # copies its account can read: the facts are the operator's file, the entries the release's
       install -d -o souls -g souls -m 750 "$H/in"
-      cp "$SRC/facts.json" "$H/in/facts.json"; cp "$BODIES" "$H/in/bodies.json"; cp -R "$KINDS" "$H/in/kinds"; chown -R souls:souls "$H/in"
+      cp "$SRC/facts.json" "$H/in/facts.json"; cp "$BODIES" "$H/in/bodies.json"; cp -R "$KINDS" "$H/in/kinds"
+      # The same facts seed the same name, and the store keeps the log of a name that ran once (a second one refuses to
+      # start: restart-gap). So after a world of these facts ran here and was taken back, the next gets a name of its own.
+      n=$(find "$D/bring-in" -maxdepth 3 -path "*/$SLUG.aside-*/steps/started" | wc -l | tr -d ' ')
+      if [ "$n" != 0 ]; then
+        node -e 'const f=require("fs"),[p,w]=process.argv.slice(1);f.writeFileSync(p,JSON.stringify({world:w,...JSON.parse(f.readFileSync(p,"utf8"))}))' "$H/in/facts.json" "$SLUG-$((n + 1))"
+        say "one of these facts ran here before ($n taken back): this one gets a name of its own"
+      fi
+      chown -R souls:souls "$H/in"
       # as the account that will serve it, in 2 GB of its own, so that a too large one hurts nobody
       systemd-run --quiet --wait --pipe --collect --uid=souls --gid=souls -p MemoryMax=2G -p MemorySwapMax=0 -p WorkingDirectory="$H" -- \
         bash -c '"$@" > seed.log 2>&1; s=$?; echo "bring-in: the seed held at most $(($(cat "/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/memory.peak" 2> /dev/null || echo 0) / 1048576)) MB"; exit $s' _ \
@@ -157,10 +165,12 @@ step() {
     3)
       k=(); [ "$(conf sleep)" != true ] || k+=(--sleep)
       [ ! -e "$D/worlds/worlds/$W" ] || k+=(--resume)   # a step stopped halfway: what stands is compared and kept
+      if [ ! -e "$E/gateway-$W.env" ]; then date -u +%FT%TZ > "$H/started"; fi
       bash "$OPS/place-world.sh" "$H/seed" --port "$PORT" --build "$BUILD" ${k[@]+"${k[@]}"} --start 2>&1 | mask
       node --input-type=module -e '
-        const {ready}=await import(process.argv[1]); const c=JSON.parse((await import("node:fs")).readFileSync(process.argv[2],"utf8")); const t=Date.now();
-        await ready(c,process.argv[3],Number(process.argv[4])); console.log(`bring-in: it serves (${((Date.now()-t)/1000).toFixed(1)} s waited)`);' "$OPS/place-created-world.mjs" "$E/placement.json" "$D/worlds/worlds/$W" "$PORT" || no "it does not serve within 60 s"
+        const [,,ops,conf,world,port]=process.argv, {ready}=await import(ops); const c=JSON.parse((await import("node:fs")).readFileSync(conf,"utf8")); const t=Date.now();
+        await ready(c,world,Number(port)); console.log(`bring-in: it serves (${((Date.now()-t)/1000).toFixed(1)} s waited)`);' _ "$OPS/place-created-world.mjs" "$E/placement.json" "$D/worlds/worlds/$W" "$PORT" || no "it does not serve within 60 s"
+      say "its first start took $((($(systemctl show "worldd@$W" -p ActiveEnterTimestampMonotonic --value) - $(systemctl show "worldd@$W" -p ExecMainStartTimestampMonotonic --value)) / 1000000)) s (its unit allows $(systemctl show "worldd@$W" -p TimeoutStartUSec --value)), starts again $(systemctl show "worldd@$W" -p NRestarts --value), memory at most $(($(systemctl show "worldd@$W" -p MemoryPeak --value) / 1048576)) MB"
       # Its units' settings beside those of the owner's other world: the same option names, or it says which differ.
       o=$(instance_of "$OWNER_OF"); opts() { { grep -oE -- '--[a-z-]+' "$E/gateway-$1.env"; ls "/etc/systemd/system/worldd@$1.service.d" 2> /dev/null; } | sort -u; }
       if k=$(diff <(opts "$o") <(opts "$W")); then say "its settings have the same options as $OWNER_OF's"; else say "options that differ from $OWNER_OF's (< only there, > only here): $(echo "$k" | grep '^[<>]' | tr '\n' ' ')"; fi
@@ -176,9 +186,9 @@ step() {
       row "$MAP" "owners' map after register-world"
       # Archive asks for lineage, zone and port, which a create writes and register-world does not. The same writer as a create's.
       node --input-type=module -e '
-        import {readFileSync} from "node:fs"; const [ops,path,slug,id,port]=process.argv.slice(1); const {atomic}=await import(ops);
+        import {readFileSync} from "node:fs"; const [ops,path,slug,id,port]=process.argv.slice(2); const {atomic}=await import(ops);
         process.setegid("souls"); const m=JSON.parse(readFileSync(path,"utf8")), r=m.worlds[slug], [lineage,scope,n]=id.split("-");
-        if(r?.instance!==id) throw Error("not this world"); m.worlds[slug]={instance:id,creator:r.creator,lineage,zone:`${scope}:${n}`,port:Number(port)}; await atomic(path,m);' "$OPS/place-created-world.mjs" "$MAP" "$SLUG" "$W" "$(cat "$H/port")"
+        if(r?.instance!==id) throw Error("not this world"); m.worlds[slug]={instance:id,creator:r.creator,lineage,zone:`${scope}:${n}`,port:Number(port)}; await atomic(path,m);' _ "$OPS/place-created-world.mjs" "$MAP" "$SLUG" "$W" "$(cat "$H/port")"
       row "$MAP" "owners' map after"
       node -e 'const f=require("fs"),[a,b,s]=process.argv.slice(1),x=JSON.parse(f.readFileSync(a,"utf8")),y=JSON.parse(f.readFileSync(b,"utf8"));delete y.worlds[s];if(!y.aliases||!Object.keys(y.aliases).length)delete y.aliases;if(!x.aliases||!Object.keys(x.aliases).length)delete x.aliases;if(JSON.stringify(x)!==JSON.stringify(y)){console.error("bring-in: another row changed");process.exit(1)}console.log("bring-in: every other row of it is as before")' "$H/authority.json.before" "$MAP" "$SLUG"
       say "the file: $(stat -c '%U:%G %a' "$MAP"), before $(stat -c '%U:%G %a' "$H/authority.json.before")"
@@ -220,7 +230,7 @@ back() {
   fi
   if [ -f "$H/others" ]; then same tell; fi
   mv "$H" "$to/steps"
-  say "taken back; its files are in $(basename "$to"), nothing deleted. Its build's record stays in the store: no world reads it"
+  say "taken back; its files are in $(basename "$to"), nothing deleted. $([ ! -e "$to/steps/started" ] && echo "Its build's record stays in the store: no world reads it" || echo "It ran: its build's record and its log stay in the store; no world reads them, and the next seed gets another name")"
 }
 
 case $WHAT in

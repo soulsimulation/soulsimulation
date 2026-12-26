@@ -108,8 +108,9 @@ own() { sudo grep -qx "# souls-creator/1 0 $OWNER" "$D/worlds/worlds/$W/tokens" 
 echo "     before anybody joins: $(line) line(s)"; for t in 60; do sleep $t; echo "     $t s later: $(line)"; done
 echo "     the owner opens the list of their worlds (POST /v1/worlds/mine): $(curl -sS -m 20 -H 'content-type: application/json' -H 'authorization: Bearer test:Ada' -d '{}' $DIR/v1/worlds/mine | head -c 200 | sed -E 's/[0-9a-f]{32}(:[0-9]+)?/<id>/g'); lines: $(line)"
 sec=$(openssl rand -hex 32); hash=$(printf %s "$sec" | sha256sum | cut -c1-64)
-code=$(post /v1/pair/request "{\"secret_hash\":\"$hash\",\"device\":\"a laptop\",\"label\":\"an agent\",\"new\":true,\"scope\":\"soul\",\"world\":\"bombay-beach\"}" | node -p 'JSON.parse(require("fs").readFileSync(0)).code')
+code=$(post /v1/pair/request "{\"secret_hash\":\"$hash\",\"device\":\"a laptop\",\"label\":\"an agent\",\"new\":true,\"scope\":\"soul\",\"world\":\"bombay-beach\"}" | tee /tmp/asked | node -p 'JSON.parse(require("fs").readFileSync(0)).code')
 post /v1/pair/approve "{\"code\":\"$code\",\"confirm\":true,\"test_person\":\"Bea\"}" | head -c 200 | sed -E 's/[0-9a-f]{32}(:[0-9]+)?/<id>/g'; echo
+[ "$code" != undefined ] || sed -E 's/[0-9a-f]{32,}/<id>/g' /tmp/asked; sleep 7
 echo "     a stranger's Soul approved: $(line) line(s)"
 post /v1/pair/poll "{\"secret\":\"$sec\"}" | head -c 120 | sed -E 's/[0-9a-f]{32,}/<id>/g; s/"token":"[^"]*"/"token":"<not shown>"/'; echo; sleep 2
 echo "     and handed its place there: $(line) line(s); $(own)"
