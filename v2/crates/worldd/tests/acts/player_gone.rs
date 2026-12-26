@@ -7,7 +7,7 @@ use super::*;
 
 const MUSIC: u64 = 28;
 
-/// Two stands 4 m apart, north-east of the first walker.
+/// A violin's stand and a keyboard's 4 m apart, north-east of the first walker.
 pub(super) fn near() -> Id {
     id(83)
 }
@@ -152,5 +152,49 @@ fn a_stand_is_free_when_its_players_client_is_away_too_long() {
     assert_eq!(told(&store, near()), vec![why]);
     let (played, _) = send(&world, t, at(w2(), 1, "eden:play", near()));
     played.expect("the next player");
+    world.stop();
+}
+
+/// Whoever the world let begin keeps playing while it stands there, whichever way it came: how far it is from the stand
+/// is measured from where its body stands, not from where the world's copy last had it on its walk there. Before, one
+/// that came straight up was dropped as it began, and the next was let in beside it.
+#[test]
+fn a_player_is_kept_whichever_way_it_came() {
+    let (world, store, initial, _) = hall("player-comes", true);
+    let (mut t, mut sequence, mut played, mut dropped) = (0, 0, 0, Vec::new());
+    let mut next = || {
+        sequence += 1;
+        sequence
+    };
+    for (stand, at_mm) in [(near(), near_at()), (far(), far_at())] {
+        for (x, z) in [
+            (0, 5), (2, 5), (4, 4), (5, 2), (5, 0), (4, -4), (0, -5), (-2, -5), (-4, -4), (-5, 0), (-5, 2), (-3, 5), (1, 3), (-1, 7),
+        ] {
+            let from = Vec3::new(at_mm.x + x * 1_000_000, 0, at_mm.z + z * 1_000_000);
+            let walk = intent_bytes(w1(), next(), "eden:walk", Some(ground()), point(from));
+            let (walked, now) = send(&world, t, walk);
+            t = now;
+            if walked.is_err() {
+                continue;
+            }
+            let (began, now) = send(&world, t, at(w1(), next(), "eden:play", stand));
+            t = now;
+            if began.is_err() {
+                continue;
+            }
+            played += 1;
+            t = run_to(&world, t + 20, None).1;
+            if shown(&replay(&initial, &store), stand) != plays(w1(), "calm") {
+                dropped.push((stand, x, z));
+                continue;
+            }
+            let (stopped, now) = send(&world, t, at(w1(), next(), "eden:stop", stand));
+            t = now;
+            stopped.expect("stops by its own act");
+        }
+    }
+    println!("played {played} times, dropped as it began: {dropped:?}");
+    assert!(played >= 20, "{played}");
+    assert!(dropped.is_empty(), "{dropped:?}");
     world.stop();
 }
