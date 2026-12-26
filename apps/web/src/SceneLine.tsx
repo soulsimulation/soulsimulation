@@ -95,7 +95,7 @@ export function SceneLine({ phone }: { phone: boolean }) {
   if (!shown) return <div ref={box}><span className="scene-told" role="status">{told}</span>{alone && <div className="scene-nobody viewer-follow-hint" aria-hidden="true">Nobody is here right now</div>}</div>;
   const on = s.on, next = beside(s, 1), back = beside(s, -1), only = !next && !back;
   const label = on ? on.name : `${s.count} scenes`, count = !on ? '' : ended ? 'has ended' : only ? 'the only scene' : `${s.at} of ${s.rows.length}`;
-  const arrow = (dir: 1 | -1, to: SceneRow | null) => <button type="button" className="scene-arrow" disabled={!to} aria-label={`${dir > 0 ? 'Next' : 'Previous'} scene${to ? `: ${to.name}` : ''}`} title={to ? to.name : undefined} onClick={() => step.current(dir)}><Arrow back={dir < 0} /></button>;
+  const arrow = (dir: 1 | -1, to: SceneRow | null) => <button type="button" className="scene-arrow" disabled={!to} aria-label={`${dir > 0 ? 'Next' : 'Previous'} scene${to?.name ? `: ${to.name}` : ''}`} title={to?.name || undefined} onClick={() => step.current(dir)}><Arrow back={dir < 0} /></button>;
   const toggle = () => { setHint(false); if (open === 'held') { setOpen(null); return; } setOpen('held'); requestAnimationFrame(() => (list.current?.querySelector<HTMLElement>('[aria-current=true]') ?? list.current?.querySelector<HTMLElement>('button:not(:disabled)'))?.focus()); };
   const close = () => { setOpen(null); name.current?.focus(); };
   const keys = (e: KeyboardEvent) => {

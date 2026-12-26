@@ -34,6 +34,11 @@ test('without a press Broadcast is as it was; the line only counts', async () =>
   const plain = await run(false), listed = await run(true);
   assert.deepEqual(listed, plain);
 });
+test('the list costs no story of the director\'s: his crowds are never worked out for it, nor a name while nobody looks', async () => {
+  const w = await open(), inner = w.b as unknown as { stage: { stories(): unknown[] }; reader: { facts(...a: unknown[]): unknown } }; let crowds = 0, names = 0;
+  inner.stage.stories = () => { crowds++; return []; }; const facts = inner.reader.facts.bind(inner.reader); inner.reader.facts = (...a) => { names++; return facts(...a); };
+  w.play(30); assert.equal(channels.read().count, 3); assert.equal(names, 0); channels.step(1); assert.ok(channels.read().on?.name, 'the press has its name at once'); assert.ok(names > 0); w.play(30); assert.equal(crowds, 0); w.close();
+});
 test('right: the next scene at once, and only that scene for minutes; right again: the one after', async () => {
   const w = await open(); w.play(20); assert.equal(channels.read().count, 3);
   const planner = (w.b as unknown as { stage: { shot(c: unknown, f: { entities: object }, ...r: unknown[]): unknown } }).stage, shot = planner.shot.bind(planner), asked = new Set<string>();

@@ -58,6 +58,11 @@ test('people: the viewer\'s own first, four at most by name, fewer beside a long
   assert.equal(peopleWords(who('A', 'B', 'C', 'D', 'E'), 'Carrying the ridge beam for it'), 'A, B and 3 others');
   assert.equal(peopleWords(who('Bo', null)), 'Bo and 1 other');
 });
+test('a talk within a larger company: the place is what one sees; the two who talk are not said to be all', () => {
+  const p = who('Ada', 'Bo', 'Cass', 'Dov', 'Eli').map((x, i) => ({ ...x, ...(i > 1 ? { beside: true } : {}) }));
+  assert.deepEqual(name({ people: p, talk: true, place: 'Campfire' }), ['Campfire', 'Talking · Ada, Bo, Cass and 2 others']); assert.deepEqual(name({ people: p.slice(0, 3), talk: true, place: 'Bar' }), ['Ada and Bo talking', 'Bar']);
+  assert.deepEqual(name({ people: who('Ada', 'Bo', 'Cass', 'Dov'), place: 'Campfire', doing: 'sitting', idle: true }), ['Campfire', 'Ada, Bo, Cass and Dov']); assert.deepEqual(name({ people: p, talk: true, private: true, place: 'Campfire' }), ['Ada, Bo and 3 others', '']);
+});
 test('two scenes of one name are told apart by the place, else by somebody in them', () => {
   const s = (place: string | null, ...n: string[]) => { const facts: SceneFacts = { people: who(...n), thing: 'Supper table', place }; return { name: 'Supper table', facts }; };
   assert.deepEqual(distinctNames([s('Library', 'Bo'), s('Kitchen', 'Kit')]), ['Supper table, Library', 'Supper table, Kitchen']);

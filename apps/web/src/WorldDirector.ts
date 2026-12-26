@@ -326,6 +326,8 @@ export class WorldDirector {
   /** #2202: entity → last activity, when it changed, last position and speed (motion energy). */
   private motion = new Map<string, { activity: string; changed: number; p: readonly number[]; at: number; speed: number }>();
   current: DirectorChoice | null = null;
+  /** #10946: every candidate of the last call, before anything is left out: what goes on (scene-channels.ts). */
+  offered: readonly SubjectChoice[] | null = null;
   since = -Infinity;
   private started: number | null = null;
   /** Phone arrival (early-arrival.ts): the card lifted over the opening view seconds before the live world came, so that
@@ -490,7 +492,7 @@ export class WorldDirector {
     for (const aliases of [this.talkBanned, this.talkCooling]) for (const [k, until] of aliases) if (until <= now) aliases.delete(k);
     // (#6510: with stories, an arrival is a story of its own, broadcast-events.ts)
     const raw = candidates({ ...input, arrivals: input.arrivals ?? (input.stories ? new Map() : this.arrivals(input)) });
-    this.normalizeTalk(raw);
+    this.normalizeTalk(raw); this.offered = [...raw];
     const all = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned));
     for (const c of all) if (c.key.startsWith('pair:')) this.pairs.set(c.key, { c, until: now + PAIR_LINGER });
     const ids = new Set(input.bodies.map(b => b.id));

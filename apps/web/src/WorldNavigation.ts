@@ -52,7 +52,7 @@ export function editableEvent(event: KeyboardEvent): boolean {
  *  key is not Broadcast's. Not while something is typed, a dialog is open, a menu, a slider or a list has the focus (each has
  *  arrows of its own), or Build is open (`building`). `within`: the scene line itself, where the arrows count too. */
 export function sceneKey(e:KeyboardEvent,doc:Pick<Document,'activeElement'|'querySelector'|'body'>,building:boolean,within='.scene-line'):-1|0|1 {
-  if((e.code!=='ArrowLeft'&&e.code!=='ArrowRight')||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||building||editableEvent(e)||doc.querySelector('[aria-modal="true"]'))return 0;
+  if((e.code!=='ArrowLeft'&&e.code!=='ArrowRight')||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||building||editableEvent(e)||doc.querySelector('[aria-modal="true"],dialog[open]'))return 0;
   const a=doc.activeElement,own=!!a?.closest?.(within);
   if(a&&a!==doc.body&&!own&&(a.closest('[role=dialog],[role=radiogroup],[role=listbox],[role=menu],[role=slider],[role=tablist]')||!/^(CANVAS|BUTTON)$/.test(a.tagName)))return 0;
   return e.code==='ArrowRight'?1:-1;

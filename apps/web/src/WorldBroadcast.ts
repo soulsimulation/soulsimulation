@@ -239,6 +239,8 @@ const costKeep = () => typeof location !== 'undefined' && new URLSearchParams(lo
  * Recorded activities nominate shots; selection/private intention never does.
  * WorldDirector chooses; the planner (camera/broadcast-page.ts) films Souls and scenes; rides and town views have their
  * own shots. Nothing else films. */
+/** A scene's row while only the number of scenes is shown. */
+const bare = (s: Scene) => ({ id: s.id, name: '', detail: '', mine: false, idle: s.rank === 2, ended: false });
 export class WorldBroadcast {
   /** `seed`: the director's, the planner's and the town tour's draws (#6515: a take that names Broadcast passes its range's first tick,
    *  so the same take gives the same cuts twice); a page's own Broadcast is seeded by its load time.
@@ -686,18 +688,21 @@ export class WorldBroadcast {
     const now = input.now, asked = channels.on, came = asked !== (this.staying?.id.slice(6) ?? null);
     if (now - this.scenesAt >= (asked ? STAYING_EVERY : SCENES_EVERY) || now < this.scenesAt) {
       this.scenesAt = now;
-      const started = performance.now(), at = (id: string) => frame[id]?.p;
-      // (the published activities, as the director's stories have them: asked for here when it is run without)
-      const together = (this.storiesFirst ? input.stories ?? [] : this.stage?.stories(withSouls(frame, records), tick, dt, input.speaking, now, past) ?? []).filter(s => s.kind === 'activity');
-      const groups = groupScenes(candidates({ ...input, stories: together }), input.bodies), nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null, said = this.said();
-      const live = this.book.update(groups, now, at, members => {
-        const lines = members.flatMap(id => said.get(id) ?? []);
-        const facts = this.reader.facts(members, { nodes, at: id => frame[id], mine: id => this.mine.has(id), // (one alone "speaks" while a line of theirs is just heard; several talk as long as the director says so)
+      const started = performance.now(), at = (id: string) => frame[id]?.p, nodes = buildNodes() as ReadonlyMap<string, NodeRec> | null;
+      // (the director's own candidates of a moment ago; what Souls do together from the world's published activities)
+      const together = nodes && !past ? this.reader.activities(input.bodies.map(b => b.id), nodes, started) : [];
+      const groups = groupScenes(this.picker.offered ?? candidates(input), input.bodies, together);
+      let said: ReturnType<WorldBroadcast['said']> | null = null;
+      const read = (members: readonly string[], g: { core: number }) => {
+        const lines = members.flatMap(id => (said ??= this.said()).get(id) ?? []);
+        const facts = this.reader.facts(members, { nodes, at: id => frame[id], mine: id => this.mine.has(id), core: g.core, // (one alone "speaks" while a line of theirs is just heard; several talk as long as the director says so)
           talk: lines.some(l => !l.private && (members.length > 1 || l.ago < 8)), private: lines.some(l => l.private), past, now: started });
         return { facts, name: sceneName(facts) };
-      }, asked);
-      const on = this.book.get(asked), lead = this.subject;
-      channels.hear(this.rows(now, live), live.find(s => lead !== null && s.members.includes(lead))?.id ?? null, on && !live.includes(on) ? this.book.joined(on, now)?.id ?? null : null);
+      };
+      // (while Broadcast chooses and nobody looks at the list, only the number is shown: the names wait until they are needed)
+      const named = channels.detailed, live = this.book.update(groups, now, at, named ? read : null, asked, !channels.open), on = this.book.get(asked), lead = this.subject;
+      const names = () => { for (const s of live) this.book.tell(s, read(s.members, s), now); return this.rows(now, live); };
+      channels.hear(named ? this.rows(now, live) : live.map(bare), live.find(s => lead !== null && s.members.includes(lead))?.id ?? null, on && !live.includes(on) ? this.book.joined(on, now)?.id ?? null : null, named ? null : names);
       const cost = ((globalThis as unknown as { __soulsScenesCost?: number[] }).__soulsScenesCost ??= []); cost.push(performance.now() - started); if (cost.length > 600) cost.shift();
     }
     const id = channels.on, scene = this.book.get(id);

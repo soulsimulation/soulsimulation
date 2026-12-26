@@ -9,7 +9,7 @@ import type { NodeRec } from './v2-engine/source/source.ts';
 import { placedOf } from './v2-engine/world-state.ts';
 
 /** Somebody in a scene: the page's entity id, the public name (null: not known yet), and whether it is the viewer's own. */
-export type Person = { id: string; name: string | null; mine?: boolean };
+export type Person = { id: string; name: string | null; mine?: boolean; /** Only stands or sits with those who talk or do it. */ beside?: boolean };
 /** What is publicly known of a scene. Absent: not known. */
 export type SceneFacts = {
   /** Those there, the scene's first people first. */
@@ -67,20 +67,23 @@ export function sceneName(f: SceneFacts): SceneName {
   const n = f.people.length, place = f.place && f.place !== f.thing && f.place !== f.aboard ? (f.near ? `Near ${f.place}` : f.place) : '';
   const all = (name: string) => peopleWords(f.people, name);
   // (a name made of people says everybody there, so the second line has no people)
-  const who = crowd(f.people), by = f.people.map((p) => p.id);
+  // (who talks, or does it: not those who only stand by)
+  const core = f.people.filter((p) => !p.beside), who = crowd(core), by = f.people.map((p) => p.id);
   const said = (rule: number, name: { name: string; detail: string; by?: string[] }, ...facts: (string | null | undefined | boolean)[]): SceneName =>
     ({ by: [], ...name, sig: [rule, ...facts].join('|') });
   const nobody = !f.people.some((p) => p.name);
-  if (f.private) return said(0, { name: who, detail: '', by }, who);
+  if (f.private) return said(0, { name: crowd(f.people), detail: '', by }, crowd(f.people));
   if (n > 1) {
     if (f.shared && !f.load) { const name = place && !f.near ? at(f.shared, f.place!) : f.shared; return said(1, { name, detail: all(name) }, f.shared, f.near ? '' : f.place); }
     if (f.load) { const name = `Carrying ${f.load.what}`; return said(3, { name, detail: line(f.load.to && `For ${f.load.to}`, all(name)) }, f.load.what); }
     if (f.aboard) { const name = `${f.aboard} ride`; return said(4, { name, detail: all(name) }, f.aboard); }
     if (f.thing) return said(5, { name: f.thing, detail: line(f.talk ? 'Talking' : f.doing && !f.idle && cap(f.doing), all(f.thing)) }, f.thing);
     if (nobody) return said(10, { name: souls(n), detail: line(f.talk ? 'Talking' : f.doing && !f.idle && cap(f.doing), place) }, 'nobody');
+    // (a talk within a larger company: the place is what one sees)
+    if (n > 3 && f.place && !f.near && (f.talk ? core.length < n : !f.doing || f.idle)) return said(5, { name: f.place, detail: line(f.talk && 'Talking', all(f.place)) }, f.place);
     if (f.talk) return said(6, { name: `${who} talking`, detail: place, by }, 'talk', who);
     if (f.doing && !f.idle) return said(7, { name: `${who} ${f.doing}`, detail: place, by }, f.doing, who);
-    return said(10, { name: who, detail: place, by }, who);
+    return said(10, { name: crowd(f.people), detail: place, by }, crowd(f.people));
   }
   const one = f.people[0]?.name ?? souls(1), its = f.thing && (f.bare ? `the ${f.thing[0]!.toLowerCase()}${f.thing.slice(1)}` : f.thing);
   const there = its && (f.going ? `Going to ${its}` : `At ${its}`);
@@ -96,7 +99,8 @@ export function sceneName(f: SceneFacts): SceneName {
 
 /** Two scenes of one name: each has its place added, else its first person. */
 export function distinctNames<T extends { name: string; facts: SceneFacts }>(scenes: readonly T[]): string[] {
-  const count = (of: readonly string[], n: string) => of.filter((x) => x === n).length;
+  const counts = new Map<readonly string[], Map<string, number>>();
+  const count = (of: readonly string[], n: string) => { let m = counts.get(of); if (!m) { counts.set(of, m = new Map()); for (const x of of) m.set(x, (m.get(x) ?? 0) + 1); } return m.get(n) ?? 0; };
   const names = scenes.map((s) => s.name);
   const placed = scenes.map((s, i) => (count(names, s.name) > 1 && s.facts.place && !s.facts.near && !s.name.includes(s.facts.place) ? `${s.name}, ${s.facts.place}` : names[i]!));
   return scenes.map((s, i) => (count(placed, placed[i]!) > 1 ? (s.facts.people.find((p) => p.name && !s.name.startsWith(p.name))?.name ? `${s.name}, ${s.facts.people.find((p) => p.name)!.name}` : placed[i]!) : placed[i]!));
@@ -132,8 +136,21 @@ export class SceneReader {
   private readonly entityOf: (node: string) => string;
   constructor(entityOf: (node: string) => string) { this.entityOf = entityOf; }
 
+  /** The published activities that have begun, with those of `ids` who take part. */
+  activities(ids: readonly string[], nodes: Nodes, now: number): { id: string; members: string[] }[] {
+    const out = new Map<string, { id: string; members: string[] }>();
+    for (const id of ids) {
+      const act = this.body(nodes, id, now)?.links?.find(([t]) => t === 'souls:member')?.[1], node = act ? nodes.get(act) : undefined;
+      if (!act || !node || Number(node.fields?.[2] ?? 2) === 1) continue;
+      const a = out.get(act); if (a) a.members.push(id); else out.set(act, { id: act, members: [id] });
+    }
+    return [...out.values()];
+  }
   private body(nodes: Nodes, id: string, now: number): NodeRec | null {
     const base = id.replace(/_[abc]$/, '');
+    // (an entity's id is made of its node's: read back, and checked)
+    const m = /^v2_(.+)_([^_]+)$/.exec(base), direct = m && nodes.get(`${m[1]}.${m[2]}`);
+    if (direct && this.entityOf(direct.id) === base) return direct;
     const got = () => nodes.get(this.bodies.get(id) ?? this.bodies.get(base) ?? '') ?? null;
     const n = got();
     if (n || now - this.bodiesAt < 2000) return n;
@@ -169,9 +186,9 @@ export class SceneReader {
   }
 
   /** The facts of the scene of `members` (its first people first). `now` in ms. */
-  facts(members: readonly string[], input: { nodes: Nodes | null; at(id: string): { p: readonly number[]; activity?: string } | undefined; mine(id: string): boolean; talk: boolean; private: boolean; past: boolean; now: number }): SceneFacts {
+  facts(members: readonly string[], input: { nodes: Nodes | null; at(id: string): { p: readonly number[]; activity?: string } | undefined; mine(id: string): boolean; talk: boolean; private: boolean; past: boolean; now: number; core?: number }): SceneFacts {
     const { nodes, now } = input, bodies = members.map((id) => (nodes ? this.body(nodes, id, now) : null));
-    const people = members.map((id, i): Person => ({ id, name: bodies[i]?.name?.trim() || null, ...(input.mine(id) ? { mine: true } : {}) }));
+    const people = members.map((id, i): Person => ({ id, name: bodies[i]?.name?.trim() || null, ...(input.mine(id) ? { mine: true } : {}), ...(input.core !== undefined && i >= input.core ? { beside: true } : {}) }));
     if (input.private) return { people, private: true };
     const most = Math.max(1, Math.ceil(members.length / 2));
     /** What at least half of them (and two, where there are two) have in common. */
