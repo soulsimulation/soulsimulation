@@ -1102,6 +1102,10 @@ fn free_in(used: &[(Id, Id)], tree: &Tree, thing: Id, by: &[Id]) -> R<()> {
 /// #8794: the refusal of a place nobody can stand at to take it ([`Slots::set_ground`]).
 pub const PLACE_NO_GROUND: &str = "place-no-ground";
 
+/// #10926: the refusal of one who asks for a place of a thing and names none, where only a place is free that the world
+/// chooses for nobody ([`Slots::set_by_name`]).
+pub const PLACE_BY_NAME: &str = "place-by-name";
+
 /// #9009: the refusal of a place asked for while it waits to be judged again, past what one tick judges for intents
 /// ([`Slots::set_judging`]): its answer is not yet known, and is within a few ticks.
 pub const PLACE_JUDGING: &str = "place-judging";
@@ -1474,6 +1478,8 @@ struct Calling {
     to: Option<Vec3>,
     /// From when on nobody new gets on where it stands, once it waits there ([`Slots::shuts`]).
     shuts: Option<Micros>,
+    /// Nobody drives it: it goes to its next stop and stands there until somebody does ([`Slots::stays`]).
+    stays: bool,
 }
 
 /// How near to a stop one is told to wait there, not to walk there, µm.
@@ -1540,6 +1546,8 @@ pub struct Slots {
     /// Each line's grips (#7525): points of the thing only hands hold, never stood on or passed through, as offsets
     /// from the slot's point in its frame, µm, as its holds are.
     grips: BTreeMap<Key, Vec<Vec3>>,
+    /// The places the world never chooses for anybody, each with how it is asked for ([`Slots::set_by_name`]).
+    by_name: BTreeMap<Key, String>,
     /// The line each climb down begun at a rise's contact publishes, and where and when it lands, by body: taken by
     /// [`Slots::fire`] onto the rise's record.
     down: BTreeMap<Id, (replica::moves::HoldLine, replica::moves::Landing)>,
@@ -1685,11 +1693,13 @@ impl Slots {
         self.moving(thing, course, home)?;
         let was = self.calling.get(&thing);
         let (to, shuts) = (was.and_then(|c| c.to), was.and_then(|c| c.shuts));
+        let stays = was.is_some_and(|c| c.stays);
         let now = Calling {
             stops,
             waits,
             to,
             shuts,
+            stays,
         };
         self.calling.insert(thing, now);
         Ok(())
@@ -1700,6 +1710,14 @@ impl Slots {
     pub fn shuts(&mut self, thing: Id, at: Option<Micros>) {
         if let Some(c) = self.calling.get_mut(&thing) {
             c.shuts = at;
+        }
+    }
+
+    /// #10926: nobody drives `thing`, which goes from stop to stop: it goes to its next stop and no farther, and is got on
+    /// and off there for as long as it stands there, or, `stays` false, it goes on from stop to stop.
+    pub fn stays(&mut self, thing: Id, stays: bool) {
+        if let Some(c) = self.calling.get_mut(&thing) {
+            c.stays = stays;
         }
     }
 
@@ -2126,10 +2144,13 @@ impl Slots {
         let left = t.stopped(at).ok().flatten().map_or(0, |s| s.left);
         let walk = (i128::from(away(home)) * 1_000_000 / i128::from(speed.max(1))) as i64;
         let here = self.off_its_stop(thing, now, crate::links::boarding::CROSSING);
-        if here.is_none() && walk <= left.saturating_add(line.waits) {
+        if here.is_none() && (line.stays || walk <= left.saturating_add(line.waits)) {
             return Ok(());
         }
-        let Some((_, stop, place)) = line.stops.iter().min_by_key(|(.., p)| away(p)) else {
+        // One that nobody drives comes to its next stop alone, and stands there for whoever walks to it.
+        let next = t.next(at, None, 1).first().map(|s| s.station);
+        let stops = (line.stops.iter()).filter(|(k, ..)| !line.stays || next == Some(*k));
+        let Some((_, stop, place)) = stops.min_by_key(|(.., p)| away(p)) else {
             return self.boardable(thing, now);
         };
         // The next time it stands there that leaves room for the walk, and to cross.
@@ -2138,7 +2159,9 @@ impl Slots {
         let same = |k: &usize| line.stops.iter().any(|(j, s, _)| j == k && s == stop);
         let comes = (t.next(at, None, 2 * line.stops.len()).into_iter())
             .filter(|s| same(&s.station) && s.arrives > at)
-            .find(|s| s.leaves.saturating_add(line.waits) >= at.saturating_add(walk));
+            .find(|s| {
+                line.stays || s.leaves.saturating_add(line.waits) >= at.saturating_add(walk)
+            });
         let Some(comes) = comes else {
             return self.boardable(thing, now);
         };
@@ -2154,7 +2177,12 @@ impl Slots {
             format!("you are at {}", show(*stop))
         } else {
             let m = far / 1_000_000;
-            format!("the stop nearest to you is {}, {m} m off", show(*stop))
+            let which = if line.stays {
+                "its next stop"
+            } else {
+                "the stop nearest to you"
+            };
+            format!("{which} is {}, {m} m off", show(*stop))
         };
         let words = format!(
             "{} {how}; {near}, and it stands there in {s} s{held}",
@@ -2895,6 +2923,29 @@ impl Slots {
         }
     }
 
+    /// #10926: the places of `thing` that the world never chooses for anybody, by their slots, each with how it is asked for
+    /// in words: whoever asks for a place of it and names none is given another, or refused [`PLACE_BY_NAME`]. Kept by thing
+    /// and slot, as its holds are; none takes them away.
+    pub fn set_by_name(&mut self, thing: Id, places: impl IntoIterator<Item = (u64, String)>) {
+        self.by_name.retain(|(t, _), _| *t != thing);
+        let own = places.into_iter().map(|(slot, ask)| ((thing, slot), ask));
+        self.by_name.extend(own);
+    }
+
+    /// Why whoever asks for a place of `thing` is given none though one is free: the world chooses that one for nobody.
+    /// `None` when none of these is free.
+    pub fn only_by_name(&self, thing: Id) -> Option<Refusal> {
+        let mut own = self.by_name.range((thing, 0)..=(thing, u64::MAX));
+        let (_, ask) = own.find(|(key, _)| self.free_spot(**key).is_some())?;
+        Some(Refusal {
+            name: PLACE_BY_NAME,
+            detail: format!(
+                "{}: every place the world gives by itself is taken; only {ask}",
+                show(thing)
+            ),
+        })
+    }
+
     /// `thing`'s place in `slot`'s line's grips ([`Slots::set_grips`]); empty when it has none.
     pub fn grips_of(&self, thing: Id, slot: u64) -> &[Vec3] {
         self.grips.get(&(thing, slot)).map_or(&[], Vec::as_slice)
@@ -3207,7 +3258,8 @@ impl Slots {
         ))
     }
 
-    /// [`Slots::free`], skipping each slot `taken` says is taken (#4575: every place of it reserved by other runs).
+    /// [`Slots::free`], skipping each slot `taken` says is taken (#4575: every place of it reserved by other runs), and
+    /// each that the world chooses for nobody ([`Slots::set_by_name`]).
     pub fn free_unless(
         &self,
         c: &Controller,
@@ -3219,6 +3271,7 @@ impl Slots {
         let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
         self.places_of(thing)
             .filter(|p| self.free_spot((thing, p.place.slot)).is_some() && !taken(p.place.slot))
+            .filter(|p| !self.by_name.contains_key(&(thing, p.place.slot)))
             .filter_map(|p| {
                 let s = p.stand().ok()?;
                 Some((d(s.x, from.x) + d(s.z, from.z), p.place.slot))
@@ -3354,6 +3407,9 @@ impl Slots {
                 }
                 None => {
                     if let Some(e) = self.ground_refused(r.body, r.thing, None) {
+                        return Err(e);
+                    }
+                    if let Some(e) = self.only_by_name(r.thing) {
                         return Err(e);
                     }
                     let by: Vec<String> = self.holders(r.thing).into_iter().map(show).collect();
@@ -5754,8 +5810,15 @@ fn off_its_call(
         // It stands between two stops: its riders may get off there, nobody gets on.
         None => left == 0,
     };
-    if put && open {
+    if put && (open || line.stays && stopped.is_some()) {
         return None;
+    }
+    if line.stays && stopped.is_some() {
+        let words = format!(
+            "{} is just coming to a stand at its stop; next: ask again",
+            show(thing)
+        );
+        return Some((words, Some(1)));
     }
     let next = t.next(now, None, 2);
     let comes = next.iter().find(|s| s.arrives > now).or(next.first());

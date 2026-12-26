@@ -25,15 +25,26 @@ export const SEAT_REACH = 1200;
 /** Things a body lies on rather than sits on, by kind name (`<pack>:<name>@<rev>`). */
 const LIE_ON = /(^|[:_-])(bed|bunk|cot|hammock|mattress|sleeping[_-]?(?:bag|mat)|futon)([_-]|@|$)/i;
 
+/** How far from the place it is driven from a grip is still one for whoever sits there, mm. */
+const ARM = 900;
 /** #4932: the place an entry says its thing is driven from, and the grip whoever sits there steers it by (the point its
- *  `steer` form's move is made at): a handlebar, a wheel, a tiller. */
+ *  `steer` form's move is made at): a handlebar, a wheel, a tiller. #10926: of one that goes along its line while somebody
+ *  sits there, which has no such form, the grip nearest to that place. */
 function steeredFrom(entry: unknown): { slot: string; holds: number[] } | null {
   type Form = { steps?: { step?: unknown; at?: unknown }[] };
-  const e = entry as { vehicle?: { drive?: unknown; steer?: unknown }; points?: Record<string, { role?: unknown; at_mm?: unknown }>; forms?: Record<string, Form> };
+  type At = { role?: unknown; at_mm?: unknown };
+  const e = entry as { vehicle?: { drive?: unknown; steer?: unknown }; ride?: { line?: { driver?: unknown } }; slots?: Record<string, At>; points?: Record<string, At>; forms?: Record<string, Form> };
+  const spot = (at: unknown): at is number[] => Array.isArray(at) && at.length === 3 && at.every(Number.isSafeInteger);
+  const driver = e.ride?.line?.driver, from = typeof driver === 'string' ? e.slots?.[driver]?.at_mm : undefined;
+  if (typeof driver === 'string' && spot(from)) {
+    const far = (at: number[]) => Math.hypot(...at.map((x, i) => x - from[i]));
+    const near = Object.values(e.points ?? {}).flatMap((p) => p?.role === 'grip' && spot(p.at_mm) && far(p.at_mm) <= ARM ? [p.at_mm] : []).sort((a, b) => far(a) - far(b))[0];
+    return near ? { slot: driver, holds: near } : null;
+  }
   const slot = e.vehicle?.drive, steps = typeof e.vehicle?.steer === 'string' ? e.forms?.[e.vehicle.steer]?.steps : undefined;
   if (typeof slot !== 'string' || !Array.isArray(steps)) return null;
   const at = steps.find((s) => s?.step === 'move' && typeof s.at === 'string')?.at as string | undefined, point = at === undefined ? undefined : e.points?.[at];
-  return point?.role === 'grip' && Array.isArray(point.at_mm) && point.at_mm.length === 3 && point.at_mm.every(Number.isSafeInteger) ? { slot, holds: point.at_mm } : null;
+  return point?.role === 'grip' && spot(point.at_mm) ? { slot, holds: point.at_mm } : null;
 }
 
 /** A contact point is on a crank's part when it is this near the part's middle, mm. */

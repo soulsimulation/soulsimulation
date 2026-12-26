@@ -6473,7 +6473,7 @@ fn other_place(
 }
 
 /// Who a body acts for: its Soul, or the body itself with none.
-fn soul_of(tree: &Tree, body: Id) -> Id {
+pub(crate) fn soul_of(tree: &Tree, body: Id) -> Id {
     tree.links_at(body)
         .iter()
         .find(|e| plain(tree.ty(e)) == "souls:body-of")
@@ -8143,6 +8143,11 @@ impl Acts {
                 // #8794: or because nobody can stand at those nobody holds.
                 let why = away.or_else(|| {
                     let r = bodies.as_deref()?.slots.ground_refused(body, *node, None);
+                    r.map(Told::from)
+                });
+                // #10926: or because the one left is a place nobody is given unasked.
+                let why = why.or_else(|| {
+                    let r = bodies.as_deref()?.slots.only_by_name(*node);
                     r.map(Told::from)
                 });
                 let e = why.unwrap_or_else(|| none_free_refusal(&key).into());

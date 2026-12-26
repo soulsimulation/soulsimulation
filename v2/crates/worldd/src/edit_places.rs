@@ -175,6 +175,58 @@ pub(crate) fn held_of(tree: &Tree, entries: &Json, (thing, slot): (Id, u64)) -> 
     Some(Held { given, faces })
 }
 
+/// How the place `slot` of a thing with this entry is asked for, and that it is free, in words: by the first of its forms
+/// that puts whoever asks for it there, else by its name.
+fn ask_for(entry: &Json, slot: &str) -> String {
+    let puts = |e: &Json| {
+        let is = |k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
+        is("change", "reparent") && is("what", "actor") && is("into", slot)
+    };
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    let form = forms.iter().find(|(_, f)| {
+        let effects = f.get("effects").and_then(Json::arr);
+        effects.unwrap_or(&[]).iter().any(puts)
+    });
+    match form {
+        Some((form, _)) => format!("{slot} is free, and the act {form} takes it"),
+        None => format!("{slot} is free, asked for by that name"),
+    }
+}
+
+/// Place `place` of `thing` as [`ask_for`] says it, by the entry it reads its places from.
+pub(crate) fn asked_by(tree: &Tree, entries: &Json, thing: Id, place: u64) -> Option<String> {
+    let n = tree.node(tree.handle(thing)?)?;
+    let entry = entry_of(tree, entries, n.kind().as_str(), n.fields())?;
+    let own = entry.get("slots")?.obj()?;
+    let (slot, _) = own.get(usize::try_from(place).ok()?.checked_sub(1)?)?;
+    Some(ask_for(&entry, slot))
+}
+
+/// Tells the slots which places of `things` the world chooses for nobody (#10926): those whose entry says `by_name`, each
+/// with how it is asked for.
+pub(crate) fn set_by_name(
+    slots: &mut Slots,
+    tree: &Tree,
+    entries: &Json,
+    things: impl IntoIterator<Item = Id>,
+) {
+    for thing in things {
+        let entry = (tree.handle(thing).and_then(|h| tree.node(h)))
+            .and_then(|n| entry_of(tree, entries, n.kind().as_str(), n.fields()));
+        let own = entry
+            .as_deref()
+            .and_then(|e| Some((e, e.get("slots")?.obj()?)));
+        let Some((entry, own)) = own else { continue };
+        let named = (1u64..)
+            .zip(own)
+            .filter(|(_, (_, s))| matches!(s.get("by_name"), Some(Json::Bool(true))));
+        let all: Vec<_> = named
+            .map(|(place, (slot, _))| (place, ask_for(entry, slot)))
+            .collect();
+        slots.set_by_name(thing, all);
+    }
+}
+
 /// The entry `thing` reads its places from, and the slots of its that hold a body, in the thing's own axes.
 pub(crate) fn entry_and_slots(
     tree: &Tree,
