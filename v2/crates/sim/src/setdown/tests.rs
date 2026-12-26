@@ -26,8 +26,8 @@ use replica::tree::Tree;
 use replica::world_model::{Audience, parse_kinds, plain, show};
 
 use super::{
-    Ask, Chosen, NoPlan, Reach, Search, SetDown, What, World, judge, judge_on, part, plan_from,
-    rest_on, root_of,
+    Ask, Chosen, NoPlan, Reach, SetDown, What, World, judge, judge_on, part, plan_from, rest_on,
+    root_of,
 };
 use crate::edit::safety::{Known, Who};
 use crate::ground::scene::Scene;
@@ -461,11 +461,11 @@ impl Eden {
         anchor: Option<Id>,
         facing: Facing,
     ) -> Result<(SetDown, Part), Refusal> {
-        self.plan_from(body, what, word, anchor, facing, &mut Search::default())
+        self.plan_from(body, what, word, anchor, facing, 0)
             .map(|(sd, p, _)| (sd, p))
     }
 
-    /// [`Eden::plan`], its search going on in `search`, with whether it goes on after this place.
+    /// [`Eden::plan`], its search going on from `from`, with where it goes on after this place.
     fn plan_from(
         &mut self,
         body: Id,
@@ -473,8 +473,8 @@ impl Eden {
         word: Word,
         anchor: Option<Id>,
         facing: Facing,
-        search: &mut Search,
-    ) -> Result<(SetDown, Part, bool), Refusal> {
+        from: usize,
+    ) -> Result<(SetDown, Part, Option<usize>), Refusal> {
         let (_, at) = self.bodies();
         let soul = self.souls[&body];
         let hd = self.header();
@@ -495,7 +495,7 @@ impl Eden {
         let mint = &mut self.mint;
         let rules = self.town.doors.rules.clone();
         let (at_now, clock) = (self.at, self.at + self.owed);
-        let (sd, more) = self.town.with_ground(|tree, g| {
+        let (sd, next) = self.town.with_ground(|tree, g| {
             let mut w = World {
                 tree,
                 rules: &rules,
@@ -506,7 +506,7 @@ impl Eden {
                 header: &hd,
                 mint,
             };
-            plan_from(&mut w, &ask, at_now, clock, search).map_err(NoPlan::said)
+            plan_from(&mut w, &ask, at_now, clock, from).map_err(NoPlan::said)
         })?;
         let p = part(
             &hd,
@@ -516,7 +516,7 @@ impl Eden {
             Cause::World,
             sd.entries.clone(),
         )?;
-        Ok((sd, p, more))
+        Ok((sd, p, next))
     }
 
     /// Plans a set-down, judges it by G2's rule for the bodies as they stand, and commits it.
@@ -1184,53 +1184,19 @@ fn a_place_passed_over_gives_way_to_the_next_nearest() {
     let mut e = built();
     let maker = e.on_ground(Vec3::new(-39_000_000, 0, 30_000_000));
     let hop = e.names[1].clone();
-    let (mut search, mut tried): (Search, Vec<(u16, u16)>) = Default::default();
+    let (mut from, mut tried): (usize, Vec<(u16, u16)>) = (0, Vec::new());
     for n in 0..20 {
         let made = What::Make(hop.clone());
-        let (sd, _, more) = e
-            .plan_from(maker, made, Word::Here, None, Facing::AsItWas, &mut search)
+        let (sd, _, next) = e
+            .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
             .unwrap_or_else(|r| panic!("place {n}: {}: {}", r.name, r.detail));
         tried.push((sd.chosen.ring, sd.chosen.k));
-        assert!(more, "on the ground the search goes on");
+        from = next.expect("on the ground the search goes on");
     }
     let once: BTreeSet<_> = tried.iter().collect();
     assert_eq!(once.len(), tried.len(), "each once: {tried:?}");
     let in_order = tried.windows(2).all(|w| w[0].0 <= w[1].0);
     assert!(in_order, "the nearest first: {tried:?}");
-}
-
-/// What a held thing may meet is read once for a whole search: it gives the same places, in the same order, as one that
-/// reads it anew for each.
-#[test]
-fn a_search_that_reads_the_world_once_gives_the_places_of_one_that_reads_it_each_time() {
-    let mut e = built();
-    e.reach = true;
-    let spot = far_from(&e, lawn());
-    let body = e.on_ground(spot);
-    let g = e.ground;
-    // A post in front of it, a little to one side, that some of the places would meet.
-    let row = Value::Array([0u64, 0, 100, 100, 0, 0, 1_000].map(Value::Uint).to_vec());
-    let post = BTreeMap::from([(crate::ground::scene::F_SOLIDS, Value::Array(vec![row]))]);
-    let at = Vec3::new(spot.x + 900_000, 0, spot.z + 200_000);
-    e.create_with(e.names[3].clone(), g, at, g, post);
-    let w = e.weight_for(body);
-    let places = |e: &mut Eden, once: bool| {
-        let (mut search, mut places) = (Search::default(), Vec::new());
-        for n in 0..30 {
-            if !once {
-                search.feet = None;
-            }
-            let held = What::Held(w);
-            let (sd, _, more) = e
-                .plan_from(body, held, Word::Here, None, Facing::AsItWas, &mut search)
-                .unwrap_or_else(|r| panic!("place {n}: {}: {}", r.name, r.detail));
-            assert!(more && search.feet.is_some(), "place {n}");
-            places.push((sd.chosen.ring, sd.chosen.k, sd.chosen.pose.position));
-        }
-        places
-    };
-    let each = places(&mut e, false);
-    assert_eq!(places(&mut e, true), each);
 }
 
 /// Which side of a body facing `ahead` the step `off` goes to: 0 in front of it, 1 beside it, 2 behind it; none on the
@@ -1278,18 +1244,18 @@ fn here_is_in_front_of_the_body_then_beside_it_then_behind_it() {
         let ahead = root_of(&e.town.tree, maker).unwrap().rot;
         let ahead = ahead.rotate(own).unwrap();
         let hop = e.names[1].clone();
-        let (mut search, mut sides) = (Search::default(), Vec::new());
+        let (mut from, mut sides) = (0, Vec::new());
         while !sides.contains(&2) {
             let made = What::Make(hop.clone());
-            let (sd, _, more) = e
-                .plan_from(maker, made, Word::Here, None, Facing::AsItWas, &mut search)
+            let (sd, _, next) = e
+                .plan_from(maker, made, Word::Here, None, Facing::AsItWas, from)
                 .unwrap_or_else(|r| panic!("{}: {}", r.name, r.detail));
             let to = e
                 .pos(sd.chosen.parent)
                 .plus(sd.chosen.pose.position)
                 .unwrap();
             sides.extend(side([ahead.x, ahead.z], [to.x - at.x, to.z - at.z]));
-            assert!(more, "on the ground the search goes on");
+            from = next.expect("on the ground the search goes on");
         }
         assert_eq!(sides[0], 0, "in front of it");
         assert!(sides.contains(&1) && sides.is_sorted(), "{sides:?}");

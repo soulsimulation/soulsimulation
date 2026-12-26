@@ -309,6 +309,7 @@ With a folder of its own, new or empty, a copy is still there when you stop it:
 ```sh
 v2/tools/dev/run.sh --copy pond-village --dir <folder>     # the first time; a file of `god export` goes too
 v2/tools/dev/run.sh --dir <folder>                         # from then on; --page draws it, as above
+v2/tools/dev/run.sh --dir <folder> --back                  # the worlds from before another engine ran it, if there are any
 ```
 
 Its name, its address, its Soul, its creator and everything built in it are the same at every start. The folder keeps
@@ -316,13 +317,28 @@ the port it began with, for the Soul knows the world by its address. Its path ha
 
 - **Its past.** While it runs, a copy saves what happens in it, minute by minute, in its own folder. With `--page` you can go
   back to any minute since the first start: things stand where they stood then, on the ground as it was. The hours it was
-  stopped are not in it. For some seconds after a start, the last minute before the stop is not there yet. (A throwaway copy
+  stopped, or the computer slept, are not in it. For some seconds after a start, the last minute before the stop is not there yet. (A throwaway copy
   has a past as well, for as long as it runs.)
 - **What it weighs.** The line `folder` says at each start how large the whole folder is and how far back the past goes. The
   saved minutes have a limit of 2 GB: over it, the oldest hours keep only their first minute. Another limit, in bytes, is
   `WORLDD_HISTORY_MOST_BYTES`, set for the command; it is the one thing a copy takes from your shell. What else the folder
   holds, the record of every act among it, has no limit and grows as long as the world runs. In a measured hour with three
   Souls at work the folder grew by 110 MB, 60 of them the past; the world's steps were as short as without a past.
+- **Time goes on without you.** A world's time never stops. What it was stopped for, it goes through at the next start, much
+  faster than the clock, with nothing left out: plants grow, and what was under way ends. When the computer slept with the
+  world running, the world notices within some seconds and does the same. The lines `time` say how long it was, how far it
+  has come, and when it is at the present again. A night of ten hours in the pond village takes about two
+  minutes; its Soul and its creator can act meanwhile.
+- **Another engine** may run it: your next build, a newer kit, or an older one. Before that engine gets at the folder, a copy of
+  the world is set aside in `<folder>.before/`; on a Mac or another disk that shares equal files it takes hardly any room. An
+  engine that cannot open the world ends, says why, and leaves the folder as it was, with the command that goes on with the
+  last one. When it opened the world and you want the old one back, stop it: `--back` lists the copies, and `--back <number>`
+  puts one in the folder's place. The world that was there is kept too, and a page that is still open shows it until you load
+  the page again. Between your own builds one copy a day is kept, and from before or after a kit every one. They are yours
+  to delete. A build you make while the world runs gets at it at the next start, never before.
+- **Newer kinds of things** in your checkout do not change a world that is there. The line `kinds` counts them and gives the
+  command that takes them. That command has no way back of its own, so copy the folder first. An older engine leaves out
+  what it cannot read of them.
 - **To be rid of the past,** stop the world and delete `store` in its folder, and `world/history` with it. The world goes on
   where it was; from then on it saves no past, and there is no way to begin a new one. The start says so.
 - **How it ends.** Ctrl-C ends its programs and its Soul; the folder stays as it is. So does a kill, by the same small
