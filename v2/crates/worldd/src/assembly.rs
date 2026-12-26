@@ -5567,7 +5567,8 @@ impl Assembly {
         };
         // #9142: who of its carriers a part that does not stand would go into on the straight way, clear or a last resort,
         // standing where it goes. It is fed then (below), straight up first and then level, where that goes into nobody.
-        let lies = feed.filter(|_| bay && !s.stands(pk.as_str()));
+        let own = crate::engine::steps::member_parent(tree, activity).is_some();
+        let lies = feed.filter(|_| own && bay && !s.stands(pk.as_str()));
         let through = |w: &[Walk]| {
             let walkers: Vec<Id> = w.iter().map(|w| w.body).collect();
             goes_into(&rest, &walkers, &[from, end], lies?)
