@@ -16703,6 +16703,9 @@ fn definitions_form_checked(c: &edit::Checked) -> Result<(), Refused> {
                     .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
                 skills::form_runner::bind_effects(&d.entry, form)
                     .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
+                // #11112: and each of its stages.
+                sim::forms::bind_stages(&d.entry, form)
+                    .map_err(|r| no(format!("{form}: {}: {}", r.name, r.detail)))?;
             }
         }
     }
@@ -17635,6 +17638,13 @@ fn edit_checker(
                                     // A part placed into a bay's slot joins as a Soul's put joins it (racks, lane C).
                                     crate::edit_joins::with_joins(
                                         &mut e, &copy, world, &structure,
+                                    )?;
+                                    // A thing laid along a line that is walked has its floor in the same edit (#11070).
+                                    crate::decks::with_decks(
+                                        &mut e,
+                                        &copy,
+                                        world,
+                                        (&entries, ground),
                                     )?;
                                     let checked = edit::check(e, &copy, world)?;
                                     let checked = checked.with_stood(stood, c)?;

@@ -16,12 +16,13 @@ import type { GroundMsg } from './source/far-ground.ts';
 import type { Change } from './source/early-rows.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
-import { facingAt, facingKey, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
+import { facingAt, facingKey, goesAt, keepPlaces, lastWay, placeAt, seatKey, type CourseAt, type CoursePlaces } from './course-samples.ts';
 import { isDriven } from './driven-things.ts';
 import { layerId } from './entity-id.ts';
 import { MovedBodies, movedLook, onAFloor, setMovedBodies, type MovedOn } from './moved-bodies.ts';
 import type { MovedRows, Roam } from './source/moving.ts';
 import type { WindDown } from './source/wind-down.ts';
+import { aroundOf, bodyShape, facesFor, sleepsOf, thingsOf, turnsFor, type NearNode, type Rest } from './asleep-ground.ts';
 import { needsCar, rideFacts, ringTurn, setSeatTurns, type RideFacts, type SeatTurn } from './seat-turns.ts';
 import { privateTurnOf, tickerOf, turnKey } from './take-talk.ts';
 import type { Heard } from './member-turns.ts';
@@ -30,6 +31,7 @@ import type { CarryChange } from './source/carry-fields.ts';
 import { reloadForFormat } from './stream-format.ts';
 import { holdClimbFrom, isLadderClimb, recordHoldClimb, type HoldClimb } from './take-holds.ts';
 import { kindEntry } from './kind-entries.ts';
+import type { Round } from '../../../../mars/viewer/app/engine-view/round-thing.ts';
 import { holdOf, type HoldPoint } from '../../../../mars/viewer/app/engine-view/held-hold.ts';
 import { KIND_BOUNDS, KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { rowOnOutline } from '../gen-mesh/on-outline.ts';
@@ -717,11 +719,11 @@ export class V2Bridge {
   }
 
   /** `t` (world time µs): a node on a course is where its course has it then (K4); without, where it was placed. */
-  private world(id: string | null, depth = 0, t?: number): Mat | null {
+  private world(id: string | null, depth = 0, t?: number, frame = (up: string | null) => this.world(up, depth + 1, t)): Mat | null {
     if (id === null) return { p: [0, 0, 0], q: [1, 0, 0, 0] };
     const n = this.nodes.get(id);
     if (!n || depth > 32) return null;
-    const up = this.inSlot(this.world(n.parent, depth + 1, t), n.parent, n.slot, t);
+    const up = this.inSlot(frame(n.parent), n.parent, n.slot, t);
     if (!up) return null;
     const q: Mat['q'] = (t !== undefined && this.courseTurn(n, t)) || [n.rot[0] / Q, n.rot[1] / Q, n.rot[2] / Q, n.rot[3] / Q], r = rotate(up.q, (t !== undefined && this.coursePos(n, t)) || n.pos);
     return { p: [up.p[0] + r[0], up.p[1] + r[1], up.p[2] + r[2]], q: mul(up.q, q) };
@@ -1015,18 +1017,36 @@ export class V2Bridge {
       // A sitter faces out of its seat: the thing's +z turned by the slot's yaw (as a stand point lies in front of it). So
       // does somebody lying (#10253): the feet that way and the head the other, whichever way it walked up
       if (seat && !seat.ride) {
-        const half = (row?.[4] ?? 0) / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
+        // #11118: a seat that moves has its turn from its kind's entry first: a ride placed before the entry said one keeps rows of its own without it
+        const turn = (thing.seats?.[slot!] ? this.declaredSlot(thing, slot)?.row[4] : undefined) ?? row?.[4] ?? 0;
+        const half = turn / 1000 * Math.PI / 360, out = rotate(mul(f.q, [Math.cos(half), 0, Math.sin(half), 0]), [0, 0, 1]);
         seat.heading = Math.atan2(out[2], out[0]);
         // #4932: whoever sits where the thing is driven from holds what it is steered by
         const declared = this.declaredSlot(thing, slot), high = seat.height;
         const from = (at: readonly number[]): [number, number, number] => [(at[2] - row![3]) / 1000, (at[1] - row![2] + high) / 1000, (row![1] - at[0]) / 1000];
-        if (declared?.holds && row && !row[4]) seat.holds = from(declared.holds);
+        if (declared?.holds && row && !row[4]) {
+          seat.holds = from(declared.holds);
+          // #11076: and what is round there: its hands lie across it (hand-round.ts)
+          if (declared.rounds) { const round = (x: Round | null): Round | null => x && { at: from(x.at), along: [x.along[2], x.along[1], -x.along[0]], r: x.r / 1000 }; seat.rounds = [round(declared.rounds[0]), round(declared.rounds[1])]; }
+        }
         // #10414: and has its feet on the pedals, if the thing has any
         if (declared?.pedals && row && !row[4]) seat.pedals = { at: [from(declared.pedals[0]), from(declared.pedals[1])], of: [-row[3] / 1000, row[1] / 1000] };
+        // #11068: and its hands on the two levers it is driven by, while it goes (levers.ts)
+        if (declared?.levers && row) {
+          const m = (at: readonly number[]) => [at[0] / 1000, at[1] / 1000, at[2] / 1000] as const, [a, b] = declared.levers;
+          seat.levers = { at: [[m(a[0]), m(a[1])], [m(b[0]), m(b[1])]], seat: [row[1] / 1000, (row[2] - high) / 1000, row[3] / 1000, (row[4] ?? 0) / 180_000 * Math.PI], ...(declared.thick ? { r: declared.thick / 1000 } : {}), thing: frame, pulls: (t) => goesAt(this.places.get(frame), t) };
+        }
         // #4932: and turns with it once somebody drives it off, which writes no row of whoever sits in it
         // (from then on: also when it stands again and the ways it went are no longer kept)
         const out0 = rotate([f.q[0], -f.q[1], -f.q[2], -f.q[3]], out); let went = false;
-        seat.turns = (t) => { went ||= this.places.has(facingKey(frame)); const w = went ? this.world(frame, 0, t) : null; if (!w) return null; const o = rotate(w.q, out0); return Math.atan2(o[2], o[0]); };
+        // #11118: and round with a ring that says how far its seat has turned (a merry-go-round's horse; a wheel's gondola says nothing)
+        const round = facingKey(seatKey(frame, slot!));
+        seat.turns = (t) => {
+          went ||= this.places.has(facingKey(frame)); const w = went ? this.world(frame, 0, t) : null, yaw = facingAt(this.places.get(round), t);
+          if (!w && yaw === null) return null;
+          const o = rotate(w?.q ?? f.q, yaw === null ? out0 : rotate([Math.cos(yaw / 2), 0, Math.sin(yaw / 2), 0], out0)); return Math.atan2(o[2], o[0]);
+        };
+        if (this.places.has(round)) seat.heading = seat.turns(at) ?? seat.heading;
       }
     }
     // in a seat of a thing that stands it goes with it from when somebody drives it off, and stays with it after that
@@ -1073,8 +1093,44 @@ export class V2Bridge {
       out.push({ node: id, entity, soul, ...(n.soul || /:body$/.test(n.kind.split('@')[0]) ? {} : { empty: true as const }), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
         ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
+    this.sitDown(out);
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
     return out;
+  }
+
+  /** #11075: whether each sleeper has room to sit, and which way it faces then, chosen once a sleep, from what is around it then; who fell asleep first comes first. */
+  private readonly rests = new Map<string, Rest>();
+  private aboard(id: string): boolean {
+    const on = this.nodes.get(id)?.parent ?? null;
+    for (let n = this.nodes.get(on ?? ''), d = 0; n && d <= 32; n = this.nodes.get(n.parent ?? ''), d++) if (this.places.has(n.id)) return true;
+    return this.onCourseFrame(on);
+  }
+  private sitDown(bodies: (Body & { node: string })[]): void {
+    const asleep = bodies.flatMap((b) => sleepsOf(this.wound.get(b.node)).map((s) => ({ b, s, key: `${b.node} ${s.from}` }))).sort((a, c) => a.s.from - c.s.from || (a.b.node < c.b.node ? -1 : 1));
+    const keep = new Set(asleep.map((x) => x.key)), stands = (b: Body, t: number) => { for (let k = b.samples.length - 1; k >= 0; k--) if (b.samples[k].at <= t) return b.samples[k]; return undefined; };
+    for (const k of this.rests.keys()) if (!keep.has(k)) this.rests.delete(k);
+    const faced = (b: Body, t: number) => motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).heading;
+    // one pass over the world, and only when somebody new has fallen asleep; a frame many things stand in is worked out once
+    const frames = new Map<string | null, Mat | null>(), frame = (id: string | null) => { let f = frames.get(id); if (f === undefined) frames.set(id, f = this.world(id)); return f; };
+    let things: ReturnType<typeof thingsOf> | null = null;
+    for (const { b, s, key } of asleep) {
+      let rest = this.rests.get(key); const x = stands(b, s.from) ?? b.samples[0];
+      if (!rest) {
+        if (!x) continue;
+        rest = { ...s, sits: false };
+        if (!x.seat && !x.atSlot && !b.empty && !this.aboard(b.node)) { // (who fell asleep aboard rides on)
+          const p: [number, number] = [x.p[0] / 1000, x.p[2] / 1000], inHand = (n: NearNode) => { for (let up = this.nodes.get(n.id), d = 0; up && d <= 32; up = this.nodes.get(up.parent ?? ''), d++) if (isBody(up)) return true; return false; };
+          const around = aroundOf([p[0], x.p[1] / 1000, p[1]], things ??= thingsOf(this.nodes.values(), (n) => this.world(n.id, 0, undefined, frame), (n) => this.kindBounds.get(n.kind) ?? this.kindBounds.get(n.kind.split('@')[0])), (id) => this.nodes.get(id ?? ''), inHand);
+          // (who came since has kept nobody standing: only where a body is known to have stood then)
+          for (const o of bodies) { if (o.node === b.node) continue; const l = asleep.find((y) => y.b === o && y.s.from <= s.from && s.from < y.s.to), had = l && this.rests.get(l.key), at = stands(o, s.from) ?? (l && o.samples[0]);
+            if (!at || Math.abs(at.p[1] - x.p[1]) > 1000 || Math.hypot(at.p[0] - x.p[0], at.p[2] - x.p[2]) > 3000) continue;
+            (around.bodies ??= []).push(had?.sits ? bodyShape([at.p[0] / 1000, at.p[2] / 1000], had.faces!) : { at: [[at.p[0] / 1000, at.p[2] / 1000]], r: .3 }); }
+          const faces = facesFor(p, faced(b, s.from), around); if (faces !== null) rest = { ...rest, sits: true, faces };
+        }
+      }
+      rest = { ...rest, to: s.to }; this.rests.set(key, rest); b.rests = [...b.rests ?? [], rest];
+    }
+    for (const b of bodies) { const own = b.rests ? turnsFor(b.rests, (t) => faced(b, t)) : []; if (own.length) b.turns = [...b.turns ?? [], ...own].sort((x, y) => x.at - y.at); }
   }
 
   /** #9657: the page calls this every 200 ms: while the world stands by its own word, its next chunk is made before the

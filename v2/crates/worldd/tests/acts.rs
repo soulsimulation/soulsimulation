@@ -4582,8 +4582,9 @@ fn wheel_places(ground: Id) -> Vec<(sim::slots::PlaceAt, sim::courses::rides::Se
         0,
     );
     assert_eq!(runs.len(), 4, "every gondola runs");
+    // Only where one gets on and off: a ring's course has points between its stops too, passed without a halt (#11118).
     for r in &mut runs {
-        for s in &mut r.course.stations {
+        for s in r.course.stations.iter_mut().filter(|s| s.dwell > 0) {
             s.dwell = 40_000_000;
         }
     }

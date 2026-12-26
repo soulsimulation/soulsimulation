@@ -13,6 +13,9 @@ const hull = (L, W, D, c) => lathe([0, 0, 0], [[0, 0], [0.32, 0.02], [0.46, D * 
 // #4932: the bicycle's parts (its cranks, pedals, hubs and spokes among them) are its kind entry's own, read here so there is one list
 const BICYCLE = shapeInMetres(JSON.parse(readFileSync(new URL('../../../../../content/kinds/vehicles/bicycle.json', import.meta.url), 'utf8')).looks.shape);
 
+// #11068: the benches and oars of the rowing boat are its kind entry's own too, each oar a lever about its rowlock
+const BENCHES_OARS = shapeInMetres(JSON.parse(readFileSync(new URL('../../../../../content/kinds/vehicles/rowing_boat.json', import.meta.url), 'utf8')).looks.shape).shapes.filter((s) => s.tint === 'seat' || s.role === 'lever');
+
 const ROUTE = { route: { speed: 2, loop: true, altitude: 0 } };
 export default [
   veh('cart', 'A two-wheeled wooden hand cart for hauling goods (a container).', ['cart', 'market', 'farm'],
@@ -26,8 +29,7 @@ export default [
       ...[[-0.72, 1.15], [0.72, 1.15], [-0.72, -1.15], [0.72, -1.15]].map(([x, z]) => wheel(x, 0.32, z, 0.32, 0.22, 'tyre', 10)), ...[-0.5, 0.5].map((x) => sph([x, 0.6, 1.79], 0.11, 'lamp', { scale: [1, 0.7, 0.4], seg: 5, glow: 0.6 })), box([0, 0.38, 1.81], [1.2, 0.12, 0.04], 'trim'), box([0, 0.38, -1.81], [1.2, 0.12, 0.04], 'trim')],
     { body: '#d9534f', glass: '#bcd8e6', tyre: TYRE, lamp: '#fff3d0', trim: '#cfd3d6' }, { components: { carrier: { seats: 4 }, ...ROUTE, light: { color: '#fff3d0', range: 8, on: true } }, state: { on: { type: 'bool', default: true } } }),
   veh('rowing-boat', 'A wooden rowing boat with two oars and seats; floats on water (anchor float).', ['boat', 'water', 'rowing'],
-    [hull(3.2, 1.3, 0.5, 'hull'), { kind: 'ring', at: [0, 0.5, 0], r: 0.48, r2: 0.035, segments: 14, tint: 'rim', scale: [1.3, 1, 3.2] }, ...[-0.6, 0.1, 0.9].map((z) => cbox([0, 0.36, z], [1.1, 0.05, 0.25], 'seat')),
-      cyl([0.85, 0.45, 0.1], 0.025, 2.0, 'oar', { pitch: Math.PI / 2, yaw: 0.3, seg: 5 }), cyl([-0.85, 0.45, 0.1], 0.025, 2.0, 'oar', { pitch: Math.PI / 2, yaw: -0.3, seg: 5 })],
+    [hull(3.2, 1.3, 0.5, 'hull'), { kind: 'ring', at: [0, 0.5, 0], r: 0.48, r2: 0.035, segments: 14, tint: 'rim', scale: [1.3, 1, 3.2] }, ...BENCHES_OARS],
     { hull: '#3f6f8a', rim: '#e9e2cf', seat: WOOD, oar: '#c9a77a' }, { anchor: 'float', slots: [seat('rower', [0, 0.39, 0.1], Math.PI), seat('bow', [0, 0.39, 0.9], Math.PI), seat('stern', [0, 0.39, -0.6])], components: { carrier: { seats: 3 }, seat: { height: 0.39 }, hover: { height: 0, bob: 0.04, period: 3.5 } } }),
   veh('sailboat', 'A small sailboat with a white mainsail and a jib; floats and drifts (route along a water path ref).', ['boat', 'sail', 'water', 'moving'],
     [hull(5.0, 1.8, 0.7, 'hull'), cyl([0, 0.7, 0], 0.86, 0.06, 'deck', { scale: [1.05, 1, 2.9], seg: 12 }), cyl([0, 3.6, 0.3], 0.06, 5.8, 'mast', { seg: 6 }),
