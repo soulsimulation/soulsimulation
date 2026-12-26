@@ -29,8 +29,8 @@ export function loudCopy<T extends object>(copy: T, left: readonly string[], ask
 }
 
 /** What the drawing (creator-kinds.ts `kindDef`) asks every entry, to do without where there is none. Its whole answer is compared for every
- *  kind in vite.test.ts, so these are no loss; any other field it asks for is. */
-export const DRAWING_ASKS: readonly string[] = ['text', 'forms', 'slots', 'links', 'points', 'looks.model', 'geometry.parts'];
+ *  kind in vite.test.ts, so these are no loss; any other field it asks for is. `ground`: the page has it by kind (`KIND_COVER`). */
+export const DRAWING_ASKS: readonly string[] = ['text', 'forms', 'slots', 'links', 'points', 'looks.model', 'geometry.parts', 'ground'];
 export const ofDrawing = (field: string): boolean => DRAWING_ASKS.includes(field) || /^(text|points)\./.test(field);
 
 /** Every entry marked by `marked` is read loud from now on; `say` is told once of each kind and field. A development build's page. */
