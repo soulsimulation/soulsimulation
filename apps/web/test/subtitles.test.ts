@@ -82,6 +82,12 @@ test('whatever they say and when: never three lines, never one speaker twice, ne
   }
 });
 
+test('the last part of a long line stands as long as it takes to say, though a third person speaks meanwhile', () => {
+  const kit = "I have three stops in mind: the old sets, then the inn, then the pipe ribs on the salt flats. We stop wherever one of you calls out, and if it gets too hot we wait at the inn until the sun is lower.";
+  const [t, bram, oona] = timeLines([line('kit', 14, kit), line('bram', 26, 'Suits me well.'), line('oona', 27.5, 'Slow down a little, I want to see the mountains from here.')], TICK, (l) => cutLine(l.text, phone));
+  const last = t.parts.at(-1)!; assert.ok(last.text.length > 60 && t.until - last.from >= voiceMs(last.text), `${last.text.length} letters: ${t.until - last.from} ms`); assert.equal(oona.from, Math.min(t.until, bram.until), 'she comes when one of the two leaves');
+});
+
 /* which conversation */
 const HEARS: Record<string, string[]> = { kit: ['oona', 'bram'], oona: ['kit', 'bram'], bram: ['kit', 'oona'], ada: ['basil'], basil: ['ada'], juno: ['otis'], otis: ['juno'] };
 const say = (who: string, at: number, text: string, more: object = {}) => ({ type: 'edge' as const, kind: 'speech', id: `${who}${at}`, tick: sec(at), at: at * 1000, from: { soulId: who, name: who }, text, channel: { kind: 'earshot', radius: 5 }, heardBy: HEARS[who], ...more });

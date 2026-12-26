@@ -6,7 +6,7 @@ import {coloursFor,soulColours} from './soul-colours.ts';
 import {session,watchSession} from './auth-session.ts';
 import {playSpeed} from './v2-engine/history.ts';
 import {bubbleCould,headPlaces,POPUP_NEAR_M,showSpeech} from './dialogue-speaking.ts';
-import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,onConversationChoice,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
+import {arrowOf,CHOICE_WORDS,chooseConversation,CONVERSATION_CHOICES,conversationChoice,cutLine,onConversationChoice,RECENT_MS,rowsOf,setOnAir,speakersLately,speechLook,SubtitleStage,TOO_FAST,type ConversationChoice as Choice,type Place,type SpeechLook,type Spoken,type Up} from './subtitles.ts';
 import {TICK_US} from './v2-engine/tick.ts';
 import './Subtitles.css';
 
@@ -44,10 +44,12 @@ function cutter(wide:number):(line:Spoken)=>readonly string[]{
 
 /** The subtitles' memory, which the dialogue dock keeps while they are not drawn, so that a change of person or world in the meantime
  *  counts. `threads`: all the page holds. */
-export type Screen={scope:string;viewer:string;of:SubtitleStage;talk:string;colours:Map<string,string>};
+export type Screen={scope:string;viewer:string;of:SubtitleStage;talk:string;colours:Map<string,string>;/** The panel's threads of the conversation shown, and when a line of each last stood there (world ms). */threads:Map<string,number>};
+/** `thread` is what the subtitles show, or showed last and not long ago: a marker over its speakers would say nothing new. */
+export const underSubtitles=(screen:Screen,thread:string,tick:number)=>tick*TICK_MS-(screen.threads.get(thread)??-Infinity)<RECENT_MS;
 export function useScreen(scope:string,threads:()=>Iterable<DialogueThread>):Screen{
  const screen=useRef<Screen|null>(null),viewer=useSyncExternalStore(watchSession,viewerNow,viewerNow),was=screen.current;
- if(was?.scope!==scope)screen.current={scope,viewer,of:new SubtitleStage(),talk:'',colours:new Map()};
+ if(was?.scope!==scope)screen.current={scope,viewer,of:new SubtitleStage(),talk:'',colours:new Map(),threads:new Map()};
  const now=screen.current!;if(was&&(was!==now||was.viewer!==viewer))now.of.forget([...threads()]);
  now.viewer=viewer;return now;
 }
@@ -64,7 +66,8 @@ export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObjec
   const wide=root.current?.clientWidth||innerWidth;if(cuts.current?.wide!==wide)cuts.current={wide,cut:cutter(wide)};
   const shown=s.of.at({threads,places,now,clock,tickMs:TICK_MS,past,followed:followedIn(state),subject:state?.broadcastSoulId,cut:cuts.current.cut}),up=shown?.up??[];
   // the panel's colour, unless two who talk here have one much alike there; it stays while the conversation is shown
-  if(shown&&shown.id!==s.talk){s.talk=shown.id;s.colours=new Map([...s.colours].filter(([id])=>up.some(u=>u.soulId===id)));}
+  if(shown&&shown.id!==s.talk){s.talk=shown.id;s.threads.clear();s.colours=new Map([...s.colours].filter(([id])=>up.some(u=>u.soulId===id)));}
+  for(const u of up)s.threads.set(u.thread,now);
   for(const id of s.colours.keys())if(shown&&!shown.speakers.includes(id))s.colours.delete(id);
   const wish=(id:string)=>{const t=threads.find(t=>t.id===up.find(u=>u.soulId===id)?.thread);return (t?soulColours.of(participants(t),t.id).get(id):undefined)??soulColours.liked(id);};
   const colours=coloursFor(up.map(u=>u.soulId),s.colours,wish);s.colours=new Map([...s.colours,...colours]);
@@ -79,13 +82,14 @@ export function Subtitles({root,screen:s,state,threads,held,look}:{root:RefObjec
   const wide=!media('(max-width: 700px)'),set=(k:string,v:number)=>{const t=v>0?`${Math.ceil(v)}px`:'0px';if(el.style.getPropertyValue(k)!==t)el.style.setProperty(k,t);};
   set('--right',wide&&panel?.width?f.right-panel.left:0);set('--left',wide&&dock?.width?dock.right-f.left:0);set('--above',!wide&&panel?.height?f.bottom-panel.top:0);
  });
- // a third speaker moves the line that stays up one row: it glides there
+ // a third speaker moves the line that stays up one row: it glides there, and the new one comes in below it at the same pace, never over it
  useLayoutEffect(()=>{
-  const next=new Map<string,{row:number;top:number}>();
+  const next=new Map<string,{row:number;top:number}>(),come:HTMLElement[]=[];let by=0;
   for(const el of box.current?.querySelectorAll<HTMLElement>('[data-line]')??[]){
    const key=el.dataset.line!,row=Number(el.dataset.row),top=el.offsetTop,old=rows.current.get(key);next.set(key,{row,top});
-   if(old&&old.row!==row&&!media('(prefers-reduced-motion: reduce)'))el.animate?.([{transform:`translateY(${old.top-top}px)`},{transform:'none'}],{duration:180,easing:'ease-out'});
+   if(!old)come.push(el);else if(old.row!==row){by=old.top-top;come.push(el);}
   }
+  if(by&&!media('(prefers-reduced-motion: reduce)'))for(const el of come)el.animate?.([{transform:`translateY(${by}px)`},{transform:'none'}],{duration:180,easing:'ease-out'});
   rows.current=next;
  });
  if(look!=='subtitles')return null;

@@ -71,8 +71,8 @@ type Cut=(line:Spoken)=>readonly string[];
 const whole:Cut=l=>cutLine(l.text);
 /** A line waits at most this long for a place; after that it is left out (it is in the conversation's panel). */
 export const WAIT_MS=6_000;
-/** The earliest a line may leave for a newer one: it has been said, and its last part has stood PART_MIN_MS. */
-const least=(t:Timed)=>Math.min(t.until,Math.max(t.from+voiceMs(t.line.text),t.parts.at(-1)!.from+PART_MIN_MS));
+/** The earliest a line may leave for a newer one: it has been said, and its last part has stood PART_MIN_MS and as long as it takes to say. */
+const least=(t:Timed)=>Math.min(t.until,Math.max(t.from+voiceMs(t.line.text),t.parts.at(-1)!.from+Math.max(PART_MIN_MS,voiceMs(t.parts.at(-1)!.text))));
 const partsFrom=(texts:readonly string[],from:number,until:number)=>{const all=texts.reduce((n,x)=>n+partMs(x),0);let t=from;return texts.map(text=>{const p={text,from:t};t+=partMs(text)/all*(until-from);return p;});};
 /** Finds `line` its time and place after the lines of `out`, which keep theirs (one may leave a little sooner, for this one). At most
  *  two speakers at once, the newest below, and one line a speaker. A line leaves early only for a newer one, and never before `least`:
