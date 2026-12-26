@@ -74,16 +74,23 @@ fn defines(n: &Json) -> bool {
     kind_of(n) == Ok(plain(&defined::kind().0))
 }
 
-/// Every kind `text` names by its revision (`name@1220` and 64 hex digits): where the name begins and ends.
+/// Every kind `text` names by its revision (`name@1220` and 64 hex digits): where the name begins and ends. Two never
+/// overlap: a name that stands right behind another begins where that one ends.
 fn revisions(text: &str) -> Vec<(usize, usize)> {
     let b = text.as_bytes();
     let named = |c: &u8| c.is_ascii_alphanumeric() || b"_-.:/".contains(c);
+    let mut last = 0;
     text.match_indices("@1220")
         .filter_map(|(at, _)| {
             let end = at + 5 + 64;
             let hex = b.get(at + 5..end)?;
-            let from = at - b[..at].iter().rev().take_while(|c| named(c)).count();
-            (hex.iter().all(u8::is_ascii_hexdigit) && from < at).then_some((from, end))
+            let before = b.get(last..at)?;
+            let from = at - before.iter().rev().take_while(|c| named(c)).count();
+            if !hex.iter().all(u8::is_ascii_hexdigit) || from == at {
+                return None;
+            }
+            last = end;
+            Some((from, end))
         })
         .collect()
 }

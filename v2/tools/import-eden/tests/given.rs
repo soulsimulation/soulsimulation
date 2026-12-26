@@ -226,6 +226,15 @@ fn the_kinds_its_creator_made_are_defined_in_it() {
         assert!(replica::kinds::defined::defined_named(&im.tree, kind).is_some());
     }
 
+    // Two names right behind each other are two names, each this build's own revision.
+    let mug = format!("t:mug{OLD}");
+    let close = made("ab-10", 'b', &cup(&format!("{mug}{mug}")));
+    let im = import_eden::load(&facts(&[thing("ab-5", &mug), close].concat())).expect("loads");
+    let own = replica::kinds::defined::nodes(&im.tree);
+    let said = String::from_utf8_lossy(&own[0].2).into_owned();
+    assert_eq!(said.matches("t:mug@1220").count(), 2, "{said}");
+    assert!(!said.contains(&OLD[1..]), "{said}");
+
     // What this build cannot read of one is said, by its name.
     let bad = cup("").replace(r#""text""#, r#""smell""#);
     let e = import_eden::load(&facts(&made("ab-10", 'b', &bad)))
