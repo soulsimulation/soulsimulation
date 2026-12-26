@@ -53,7 +53,8 @@ export const linkOpening = { awaitsPast: false };
  *  (ViewerFrame `open`), so its opening never waits. */
 export const mayListOpening = (past: boolean, history: boolean) => past || !history || !linkOpening.awaitsPast;
 
-/** Whether a past that has come but cannot be drawn is given up. It never gives the opening its list, and the present
- *  gives none while the past is shown, so the loading card would stay for good. A second of it: one bad frame is not the
- *  end of a link. Once the opening has its list a picture stands, and the view says itself what it cannot draw. */
-export const openingGivesUp = (past: boolean, listed: boolean, brokenMs: number) => past && !listed && brokenMs >= 1000;
+/** Whether a past that has come but cannot be drawn is given up. It never gives the opening its list, or its first
+ *  picture where the drawing fails after the list, and the present gives none while the past is shown: the loading card
+ *  would stay for good. A second of it: one bad frame is not the end of a link. Once the opening has its list and a
+ *  picture `stands`, the card goes, and the view says itself what it cannot draw. */
+export const openingGivesUp = (past: boolean, stands: boolean, brokenMs: number) => past && !stands && brokenMs >= 1000;

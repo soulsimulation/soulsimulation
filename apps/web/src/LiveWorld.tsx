@@ -1179,7 +1179,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           if(people&&!(people instanceof WorldLightPeople))people.setSupplementalStairs([]);
           if (brokenTake === null) brokenSince = now;
           if (brokenTake !== take.id) { brokenTake = take.id; console.warn('live view: a recorded moment could not be drawn', e); }
-          if (initialGate && openingGivesUp(!!past.current, initialSnapshot, now - brokenSince)) { goLive(); sayLinkNote(LINK_NOTES.noHistory); }
+          if (initialGate && openingGivesUp(!!past.current, initialSnapshot && !!shown.current.take, now - brokenSince)) { goLive(); sayLinkNote(LINK_NOTES.noHistory); }
         }
       }
 
