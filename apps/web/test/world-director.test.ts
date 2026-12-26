@@ -405,3 +405,28 @@ test('#11099: by day, everybody asleep: a sleeper first and again now and then, 
   const d=new WorldDirector(1,{cast:true});run(d,by(far),0,40);
   assert.ok(run(d,by([{...far[0],activity:'paint'},...far.slice(1)]),40,60).includes('soul:a'));
 });
+
+// #11098: a Soul filmed for its walk came to rest and the director chose nothing: the page kept a dead picture until somebody moved.
+test('#11098: while somebody awake is there the director always has something to show, and holding on is no new cut', () => {
+  const legs=(k:number,t:number,n:number)=>{const u=t%n<n*.4?t%n:n*.4;return [k*30+u,k*10] as const;};
+  for(const stories of [false,true])for(const landmarks of [L,[]])for(let seed=1;seed<=20;seed++){
+    const d=new WorldDirector(seed,{cast:true,stories}),say=`seed ${seed}, stories ${stories}, ${landmarks.length} views`;let empty=0,last:string|undefined;
+    for(let t=0;t<240;t+=.25){
+      const [ax,az]=legs(0,t,40),[bx,bz]=legs(1,t+13,54),c=d.choose({bodies:[body('a',ax,az,t%40<16?'walk':'sit'),body('b',bx,bz,(t+13)%54<21.6?'walk':'idle'),body('p',9,4,'play-piano')],speaking:new Map(),now:t,landmarks,daylight:.8,...(stories?{stories:[]}:{})});
+      if(!c)empty++;last=c?.key??last;
+    }
+    assert.equal(empty,0,`${say}: ${empty*.25} s of nothing`);assert.ok(last);
+  }
+});
+
+test('#11098: a walker alone whom the page refuses: a view for the 40 s, not the walker again; with no view the walker, some seconds on, not in each picture', () => {
+  for(const stories of [false,true])for(let seed=1;seed<=10;seed++)for(const landmarks of [L3,[]]){
+    const d=new WorldDirector(seed,{cast:true,stories}),say=`seed ${seed}, stories ${stories}, ${landmarks.length} views`,input=(t:number):DirectorInput=>({bodies:[body('w',t*1.2,0,'walk')],speaking:new Map(),now:t,landmarks,daylight:.8,...(stories?{stories:[]}:{})});
+    let t=0,refusedAt=-1,offered:number[]=[],before:string|undefined;const after:(string|undefined)[]=[];
+    for(;t<200&&refusedAt<0;t+=.25){const c=d.choose(input(t));if(c?.kind==='subjects'){d.reject(c.key,t,true);refusedAt=t;before=c.key;}}
+    assert.ok(refusedAt>=0,say+': the walker is filmed at all');
+    for(;t<refusedAt+30;t+=.25){const c=d.choose(input(t));after.push(c?.key);if(c?.kind==='subjects'){offered.push(t-refusedAt);d.reject(c.key,t,true);}}
+    if(landmarks.length)assert.ok(after.every(k=>k?.startsWith('landmark:')),`${say}: after ${before}: ${[...new Set(after)]}`);
+    else{assert.ok(offered.length>=3&&offered.length<=5,`${say}: tried again at ${offered}`);offered.forEach((x,i)=>assert.ok(x-(offered[i-1]??0)>=5.9,`${say}: ${offered}`));}
+  }
+});
