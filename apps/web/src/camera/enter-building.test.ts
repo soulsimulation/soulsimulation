@@ -95,6 +95,30 @@ test('an upstairs window gives the room upstairs, one below the room below, a wa
 test('a tree or a cart before the wall is the tree or the cart; without one the wall is the house', () => {
   const p = place(house([node('tree', 'tree', 'land', [2, 0, 5])]), [], [2, 2.2, 5]); assert.equal(into(p, [2, 1.7, 16], [2, 1.7, 3], 'tree'), null); assert.equal(got(into(p, [-6, 1.7, 14], [-3.4, 1.7, 3])).room, 'hall');
 });
+test('a roof is the topmost room, also where the mouse is far over it: a gable, a chimney', () => {
+  const p = place(house()); for (const thing of ['house', null]) { const c: Click = { eye: [6, 12, 14], yaw: 0, point: [0.5, 9.4, 0.5], normal: [0, 0, 1], half: HALF, aspect: DESK }; assert.equal(got(enterBuilding({ click: c, world: p.w, nodes: p.nodes, thing })).room, 'bedroom', `clicked: ${thing}`); }
+});
+test('what is under the mouse decides: a Soul, a fence, a bush or the ground before a house is not the house', () => {
+  const p = place(house()), eye: V3 = [-3.4, 1.7, 14];
+  for (const far of [0.3, 1, 2, 3]) {
+    const at: V3 = [-3.4, 1.2, 3 + far], c: Click = { eye, yaw: 0, point: at, normal: [0, 0, 1], half: HALF, aspect: DESK };
+    assert.equal(enterBuilding({ click: { ...c, soul: { at: [-3.4, 0, 3 + far], face: [0, 0, 1] } }, world: p.w, nodes: p.nodes, thing: null }), null, `a Soul ${far} m before the wall`);
+    assert.equal(enterBuilding({ click: c, world: p.w, nodes: p.nodes, thing: null, wild: true }), null, `a tree ${far} m before the wall`);
+    for (const nodes of [p.nodes, place(house([node('fence', 'fence', 'land', [-3.4, 0, 3 + far])])).nodes, null]) assert.equal(enterBuilding({ click: { ...c, thing: { center: [-3.4, 0.6, 3 + far - 0.05], radius: 0.8, front: null } }, world: p.w, nodes, thing: nodes?.has('fence') ? 'fence' : null }), null, `a fence ${far} m before the wall, ${nodes ? nodes.has('fence') ? 'known' : 'not known to the page' : 'no rooms known'}`);
+    if (far >= 1) assert.equal(enterBuilding({ click: { ...c, point: [-3.4, 0.05, 3 + far], normal: far > 1.5 ? [0, 1, 0] : null }, world: p.w, nodes: p.nodes, thing: null }), null, `the ground ${far} m before the wall`);
+  }
+});
+test('two houses that share a wall: the one that was clicked, by its wall and by its roof, whether the page names it or not', () => {
+  const two = new Map(house()); for (const [k, n] of house()) if (!['world', 'land'].includes(k)) two.set(`b-${k}`, { ...n, id: `b-${k}`, parent: n.parent === 'land' ? 'land' : `b-${n.parent}`, ...(k === 'house' ? { pos: [7.8e6, 0, 0] } : {}) } as MapNode);
+  const all = roomsOf(two), a = buildingOf(two, all, 'house'), b = buildingOf(two, all, 'b-house'), w = drawn({ rooms: [...a.rooms, ...b.rooms], openings: [...a.openings, ...b.openings], things: new Map() }, [], 0);
+  for (const [x, id] of [[3.6, 'house'], [4.2, 'b-house']] as [number, string][]) for (const at of [[x, 1.4, 3], [x, 4.4, 3], [x, 6, 1]] as V3[]) for (const thing of [id, null]) {
+    const e = got(enterBuilding({ click: click(w, at[1] > 5 ? [x, 25, 14] : [x, at[1], 14], at), world: w, nodes: two, thing })); assert.equal(all.find((r) => r.id === e.room)?.building, id, `${at} named ${thing}`); good(w, e, all.find((r) => r.id === e.room)!.y0, `${at}`);
+  }
+});
+test('rooms and windows are known by what they are, not by what they are called', () => {
+  const called = new Map([...house()].map(([k, n]) => [k, { ...n, kind: `player:${k.length}-thing@1` }])), p = place(called), q = place(house()); assert.deepEqual(p.all, q.all); assert.deepEqual(p.b.openings, q.b.openings);
+  assert.equal(got(into(p, [1, 1.7, 16], [2, 4.5, 3])).room, 'bedroom');
+});
 test('Souls in the room are in the picture, and nobody is stood in', () => {
   const soul: Body = { at: [-3, 3, 1.8], face: [0, 0, 1] }, p = place(house(), [soul]), e = got(into(p, [2, 1.7, 16], [2, 4.5, 3])), d: V3 = [soul.at[0] - e.to.eye[0], 0, soul.at[2] - e.to.eye[2]], f = faces(e), l = Math.hypot(d[0], d[2]);
   assert.equal(e.room, 'bedroom'); assert.ok(l > 1 && (d[0] * f[0] + d[2] * f[2]) / l > Math.cos(Math.atan(HALF * DESK)), 'the Soul is in the picture');
@@ -196,6 +220,36 @@ test('an open door is flown through in the light, in and out, on foot and from a
       if (inTheLight) { assert.equal(least, 1, `${what}: never dark`); assert.ok(step < 0.6 && turn < 9 * DEG, `${what}: no leap (${step.toFixed(2)} m, ${(turn / DEG).toFixed(1)} degrees in one frame)`); } else assert.ok(least < 0.1, `${what}: dark`);
     } finally { end(); }
   }
+});
+test('a car, a tent, a building half built: into the tent or before it, before the others; never in a wall', () => {
+  const car = [mesh([0, 0.3, 0, 1.8, 0.7, 4.2]), mesh([0, 1, -0.2, 1.6, 0.6, 2])];
+  const cloth = (side: number) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.6), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); m.rotation.set(-Math.PI / 2, side * 0.95, 0, 'ZYX'); m.position.set(side * 0.95, 1.35, 0); return m; };
+  const half = [mesh([0, 0, -2, 5, 2.6, 0.1]), mesh([-2.5, 0, 0, 0.1, 2.6, 4]), mesh([2.5, 0, 0, 0.1, 1.2, 4])];
+  for (const [what, m, at, may] of [['a car', car, [0.2, 0.8, 0.3], false], ['a tent', [cloth(1), cloth(-1)], [0.9, 1.4, 0.2], true], ['half built', half, [0.4, 1.5, -1.9], false]] as [string, THREE.Mesh[], V3, boolean][]) for (const from of [[7, 1.7, 7], [6, 7, 8]] as V3[]) {
+    const s = scene(m), e = ask(s, from, at); if (!may) assert.equal(e, null, what); if (e && e !== 'stay') good(s, e, 0, what);
+    const { rts, camera, frame, light, end } = page(s, from, at, null); try { frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); for (let n = 0; n < 200; n++) frame(); const p = camera.position.toArray() as V3; assert.equal(light(), 1, what); assert.ok(p[1] > 1.3 && p[1] < 4 && stands(s, p, 0.2, 0.9, 1.6), `${what} from ${from}: ends at ${p}`); } finally { end(); }
+  }
+});
+test('a building taken away on the way, or while it is dark: the light comes back and the flight ends', () => {
+  for (const [from, at, when] of [[[1, 1.7, -9], [0.5, 1.4, -2], 5], [[1, 1.7, -9], [0.5, 1.4, -2], 31], [[1.5, 1.7, 9], [0, 1.2, 0], 20]] as [V3, V3, number][]) {
+    const m = shed(5, 4, 2.6, 1), s = scene(m), nodes = new Map(hut), { rts, camera, frame, light, end } = page(s, from, at, nodes);
+    try { frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); for (let n = 0; n < 200; n++) { if (n === when) { for (const b of m) s.all.remove(b); nodes.clear(); } frame(); } const p = camera.position.clone(); assert.equal(light(), 1, `at frame ${when}`); assert.ok(p.toArray().every(Number.isFinite) && p.y > 1.3 && p.y < 2.2, `${p.toArray()}`); for (let n = 0; n < 30; n++) frame(); assert.ok(camera.position.distanceTo(p) < 0.01, 'and stays'); } finally { end(); }
+  }
+});
+test('a door that shuts on the way: no flight through its leaf, the short dark and the room', () => {
+  for (const [from, at, inside] of [[[1.5, 1.7, 9], [0, 1.2, 0], true], [[0.8, 1.6, -1.2], [0, 1.4, 2.1], false]] as [V3, V3, boolean][]) {
+    const m = shed(5, 4, 2.6, 1), leaf = mesh([0, 0, 2, 1, 2.6, 0.1]), s = scene(m), { rts, camera, frame, light, end } = page(s, from, at, hut);
+    try { frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); let least = 1; for (let n = 0; n < 240; n++) { if (n === 4) { s.all.add(leaf); s.all.updateMatrixWorld(true); } frame(); least = Math.min(least, light()); if (light() > 0) assert.ok(!within(n < 4 ? m : [...m, leaf], camera.position.toArray() as V3, 0.05), `in the light through the leaf at ${camera.position.toArray()}`); } assert.ok(least < 0.1, 'dark'); assert.equal(light(), 1); const p = camera.position; assert.equal(Math.abs(p.x) < 2.4 && Math.abs(p.z) < 1.9, inside); } finally { end(); }
+  }
+});
+test('from far and at a slant: every step of the way that is flown was asked for, so none crosses a wall', () => {
+  const m = shed(5, 4, 2.6, 1), s = scene(m); let ways = 0; const free = (a: V3, b: V3) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); if (l < 1e-6) return true; const u = unit(a, b); return s.solid(a, u, l) === null && s.solid(b, back(u), l) === null; };
+  for (let x = -60; x <= 60; x += 4) for (const z of [2.8, 4, 7, 14, 30, 60]) for (const y of [1.7, 9]) for (const to of [[-1.6, 1.6, -1], [1.6, 1.6, 0.9]] as V3[]) { const way = throughDoor(s, hut, [x, y, z], to); if (!way) continue; ways++; for (let i = 0; i + 1 < way.path.length; i++) assert.ok(free(way.path[i], way.path[i + 1]), `from ${[x, y, z]}: step ${i}`); }
+  assert.ok(ways > 40, `${ways} ways`);
+  // a thin post on the bend itself, which the straight line between the places before and after it misses
+  const from: V3 = [-40, 9, 12], to: V3 = [-1.6, 1.6, -1], way = throughDoor(s, hut, from, to); assert.ok(way);
+  const bend = way.path.map((p, i) => { const a = way.path[i - 1], b = way.path[i + 1]; return a && b && i % 2 ? Math.hypot(p[0] - (a[0] + b[0]) / 2, p[2] - (a[2] + b[2]) / 2) : 0; }), i = bend.indexOf(Math.max(...bend)); assert.ok(bend[i] > 0.06, `${bend[i]} m`);
+  const [x, y, z] = way.path[i], post = scene([...m, mesh([x, y - 0.1, z, 0.03, 0.2, 0.03])]); assert.equal(throughDoor(post, hut, from, to), null, 'a post on the bend');
 });
 test('a scattered tree with a cover like a roof is no room: landed before, as any tree', () => {
   for (const wild of [false, true]) { const m = shed(5, 4, 2.6, 1); for (const b of m) b.userData.scatter = wild; const s = scene(m), { rts, camera, frame, end } = page(s, [9, 3, 9], [2.4, 1.3, 0.5], null); try { frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); for (let n = 0; n < 150; n++) frame(); const p = camera.position; assert.equal(Math.abs(p.x) < 2.5 && Math.abs(p.z) < 2, !wild, `wild ${wild}: ${p.toArray()}`); } finally { end(); } }

@@ -6,7 +6,7 @@ import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,mov
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { along, choosing, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
-import { enterBuilding, onWay, roomIn, throughDoor, turnSeconds, type Way } from './camera/enter-building.ts';
+import { enterBuilding, gateAt, onWay, roomIn, stillOpen, throughDoor, turnSeconds, type Way } from './camera/enter-building.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
 import type { V3 } from './camera/place-shot.ts';
 
@@ -52,6 +52,8 @@ const FLY_SECONDS = .8, MARKER_SECONDS = .9;
 const DIP_SECONDS = .36, DIP_DARK = .12;
 /** #10951: on the way into a building the eye first goes on toward what was clicked, this long and to this far before it, and the dark falls over the last DIP_DARK of it. */
 const APPROACH_SECONDS = .5, APPROACH_STOP = 1.5;
+/** #10951: so long before the eye is in a door it looks once more whether that is still open. */
+const LAST_LOOK = .18;
 /** #10950: a frame's share for choosing a landing (ms), the frames it waits for large models' triangle cells, and the time after which the best so far is taken (ms). */
 const CHOOSE_MS = 8, CHOOSE_FRAMES = 60, CHOOSE_LIMIT = 1500;
 /** C1 zoom. One wheel notch (100 px) moves the eye ZOOM_PER_PIXEL*100 ≈ 12% of the way toward (or away from) the point
@@ -155,7 +157,7 @@ export function farLimit(extent: readonly [number, number, number, number] | nul
 }
 
 /** #10950: a flight that sets the visitor down: its view goes from `from` to `to`; `lead`: how the height goes ahead (null: a dip to dark). */
-type Land = { from: { yaw: number; pitch: number }; to: Landing; lead: number | null; /** #10951: with a dip, where the eye is when the picture is dark, and when that is. */ via?: V3; dark?: number; /** #10951: through an open door. */ way?: Way;
+type Land = { from: { yaw: number; pitch: number }; to: Landing; lead: number | null; /** #10951: with a dip, where the eye is when the picture is dark, and when that is. */ via?: V3; dark?: number; /** #10951: through an open door; `look`: when to look once more whether it is (0 to 1). */ way?: Way; look?: number;
   /** Still choosing where: the eye waits, a slice a frame. */ seek?: () => (() => void) | null };
 /** Drawn, and nothing that the camera sees through (glass, mist). */
 const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible || p.userData.cameraTransparent) return false; return true; };
@@ -653,11 +655,13 @@ export class WorldRtsCamera {
     if(off.length()<NEAR_LIMIT+.01)off.copy(off.length()<.1?gazeFrom(to.yaw,to.pitch):off).setLength(NEAR_LIMIT+.01);
     if(way)lead=1;const on=lead===null&&toward?Math.max(0,from.distanceTo(toward)-APPROACH_STOP):0,via=on>.5?from.clone().lerp(toward!,on/from.distanceTo(toward!)).toArray():undefined,dark=via?APPROACH_SECONDS:DIP_DARK;
     const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS-DIP_DARK+dark:way?flightSeconds(way.metres)+turnSeconds(way,this.heading(),to.yaw):flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
-    this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead,via,dark,way:way??undefined}};this.markerAge=0;
+    this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead,via,dark,way:way??undefined,look:way?Math.max(0,gateAt(way)-LAST_LOOK/seconds):undefined}};this.markerAge=0;
   }
   /** One frame of a landing: the eye on its way, the view its own (never aimed at a moving pivot, which whips). Through a
    *  door the eye may pass what it will turn round, so there the pivot goes along with it. */
   private stepLanding(f:NonNullable<typeof this.flight>,land:Land){
+    // the door may have shut, or somebody stepped into it, since the way was chosen: then the short dark, from here
+    if(land.way&&land.look!==undefined&&f.t>=land.look&&!this.o.reducedMotion?.()){const t=land.look;land.look=undefined;const {world,ready}=this.landingWorld(f.toP);ready(CHOOSE_MS);if(!stillOpen(world,land.way,t)){this.flyToShot(land.to,f.toT,null);return;}}
     const dark=land.dark??DIP_DARK,now=f.t*(f.seconds??DIP_SECONDS),far=land.lead===null?now>=dark-1e-9?1:0:null,on=land.way&&onWay(land.way,land.from,land.to,f.t),view=on??viewAlong(land.from,land.to,far??f.t),eye=this.camera.position;
     eye.fromArray(on?on.eye as V3:far===null?along(f.fromP.toArray(),f.toP.toArray(),f.t,land.lead!):far?f.toP.toArray():land.via?f.fromP.clone().lerp(new THREE.Vector3(...land.via),(now/dark)**2).toArray():f.fromP.toArray());
     this.camera.up.set(0,1,0);this.camera.lookAt(eye.clone().add(gazeFrom(view.yaw,Math.max(-STRAIGHT,Math.min(STRAIGHT,view.pitch)))));this.pivot.copy(f.toT);if(on)this.pivot.sub(f.toP).add(eye);this.keepView();
@@ -689,7 +693,7 @@ export class WorldRtsCamera {
     if (this.flight) {
       let f = this.flight; f.t = Math.min(1, f.t + dt / (f.seconds ?? FLY_SECONDS));
       const go=f.land?.seek?.();if(go){go();f=this.flight;f.t=Math.min(1,dt/(f.seconds??FLY_SECONDS));}
-      if (f.land) this.stepLanding(f, f.land);
+      if (f.land) { this.stepLanding(f, f.land); f = this.flight ?? f; }
       else { const k = f.t * f.t * (3 - 2 * f.t); pivot.lerpVectors(f.fromT, f.toT, k); this.camera.position.lerpVectors(f.fromP, f.toP, k); this.camera.lookAt(pivot); }
       this.markerAge = 0; changed = true;
       if (f.t >= 1) { this.flight = null; this.dim(1); this.o.arrived?.(); }

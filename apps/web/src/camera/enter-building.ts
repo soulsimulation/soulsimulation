@@ -60,7 +60,11 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 // ---- rooms of the world's own nodes
 
-const leaf = (kind: string) => kind.split('@')[0].split(':').pop() ?? '';
+/** What makes a room and a window here, whatever they are called: an outline with a height is a hollow one stands in; a width, a
+ *  height and a sill are an opening in a wall (the engine reads the same fields: v2/crates/sim/src/setdown). In mm. */
+const WIDTH = 8, HEIGHT = 9, SILL = 10;
+const field = (n: MapNode, k: number) => Number(n.fields?.[k] ?? 0) || 0;
+const hollow = (n: MapNode) => (n.outline?.length ?? 0) >= 3 && field(n, HEIGHT) > 0, opening = (n: MapNode) => field(n, WIDTH) > 0 && field(n, HEIGHT) > 0 && n.fields?.[SILL] !== undefined;
 type Nodes = ReadonlyMap<string, MapNode & { course?: unknown; roam?: unknown }>;
 /** Whether a node or what it stands on goes about (a bus, a cable car, a thing in a hand): nobody is set down in it. */
 function moves(nodes: Nodes, n: ReturnType<Nodes['get']>): boolean { for (let i = 0; n && i < 32; i++) { if (n.course || n.roam || n.soul) return true; n = n.parent === null ? undefined : nodes.get(n.parent); } return false; }
@@ -69,11 +73,11 @@ const areaOf = (r: readonly XZ[]) => Math.abs(r.reduce((s, [x, z], i) => { const
 export function roomsOf(nodes: Nodes): Room[] {
   const out: Room[] = [], still = new Map<string, boolean>();
   for (const n of nodes.values()) {
-    if (leaf(n.kind) !== 'room' || !n.outline || n.outline.length < 3 || n.parent === null) continue;
+    if (!hollow(n) || n.parent === null) continue;
     const building = nodes.get(n.parent)?.parent ?? n.parent; if (!still.has(building)) still.set(building, !moves(nodes, nodes.get(building)));
     const at = still.get(building) ? worldPose(nodes, n.id) : null; if (!at) continue;
-    const ring = n.outline.map(([x, z]): XZ => { const p = rotate(at.q, [x / 1000, 0, z / 1000]); return [at.p[0] + p[0], at.p[2] + p[2]]; });
-    out.push({ id: n.id, building, ring, y0: at.p[1], y1: at.p[1] + (Number(n.fields?.[9] ?? 0) / 1000 || 2.6), area: areaOf(ring) });
+    const ring = n.outline!.map(([x, z]): XZ => { const p = rotate(at.q, [x / 1000, 0, z / 1000]); return [at.p[0] + p[0], at.p[2] + p[2]]; });
+    out.push({ id: n.id, building, ring, y0: at.p[1], y1: at.p[1] + field(n, HEIGHT) / 1000, area: areaOf(ring) });
   }
   return out;
 }
@@ -85,11 +89,11 @@ export function buildingOf(nodes: Nodes, all: readonly Room[], id: string): Buil
     if (a !== b) openings.push(a ? { at, way, half, y0, y1, a, b, window } : { at, way: back(way), half, y0, y1, a: b, b: a, window });
   };
   for (const n of nodes.values()) {
-    const window = leaf(n.kind) === 'window' && of.has(n.parent ?? ''), own = n.id === id || of.has(n.id);
+    const window = of.has(n.parent ?? '') && opening(n), own = n.id === id || of.has(n.id);
     // a room's doorways stand in its floor's frame, not in its own (all 815 of a recorded town do), at the room's height
     if (window || own && n.doorways?.length) { const p = worldPose(nodes, of.has(n.id) ? n.parent! : n.id), base = of.has(n.id) ? rooms.find((r) => r.id === n.id)!.y0 : p?.p[1] ?? 0; if (p) {
       const turned = (yaw: number) => { const v = rotate(p.q, [Math.sin(yaw), 0, Math.cos(yaw)]), l = Math.hypot(v[0], v[2]) || 1; return [v[0] / l, 0, v[2] / l] as V3; };
-      if (window) { const f = (k: number, or: number) => (Number(n.fields?.[k] ?? 0) || or) / 1000, y = p.p[1] + f(10, 900); open(p.p, turned(0), f(8, 1000) / 2, y, y + f(9, 1200), true); }
+      if (window) { const y = p.p[1] + field(n, SILL) / 1000; open(p.p, turned(0), field(n, WIDTH) / 2000, y, y + field(n, HEIGHT) / 1000, true); }
       else for (const [x, z, yaw, wide, high] of n.doorways!) { const q = rotate(p.q, [x / 1000, 0, z / 1000]); open([p.p[0] + q[0], base, p.p[2] + q[2]], turned((yaw / 1000) * DEG), (wide || 900) / 2000, base, base + (high || 2100) / 1000, false); }
     } }
     if (!n.solids?.length || own) continue;
@@ -213,16 +217,17 @@ function before(w: Timed, rooms: readonly Room[], o: Opening, away: boolean): La
 // ---- a room that is only drawn
 
 /** Behind the clicked face: a floor with a roof over it, walls round a good part of it and a way to look out; null: there is none. */
-export function drawnRoom(w: Timed, c: Click, center: V3 | null): { room: Room; seed: XZ } | null {
+export function drawnRoom(w: Timed, c: Click, thing: { center: V3; radius: number } | null): { room: Room; seed: XZ } | null {
   const p = c.point, n = c.normal; if (!n) return null;
   const flat = Math.hypot(n[0], n[2]), seeds: V3[] = [];
   if (Math.abs(n[1]) < 0.6) for (const d of [1.1, 2, 3.2]) for (const up of [0, 1.5]) {
     const s: V3 = [p[0] - (n[0] / flat) * d, p[1] + up, p[2] - (n[2] / flat) * d], wall = w.solid(s, [n[0] / flat, 0, n[2] / flat], d);
     if (up || wall === null || wall > d - 0.7) seeds.push(s);  // else the clicked thing is thin, and this is behind it
   }
-  if (n[1] > 0.3) { seeds.push([p[0], p[1] - 0.3, p[2]]); if (center) seeds.push([(p[0] + center[0]) / 2, p[1] - 0.3, (p[2] + center[2]) / 2]); for (const [x, z] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) seeds.push([p[0] + x, p[1] - 0.3, p[2] + z]); }
+  if (n[1] > 0.3) { seeds.push([p[0], p[1] - 0.3, p[2]]); if (thing) seeds.push([(p[0] + thing.center[0]) / 2, p[1] - 0.3, (p[2] + thing.center[2]) / 2]); for (const [x, z] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) seeds.push([p[0] + x, p[1] - 0.3, p[2] + z]); }
   for (const s of seeds) {
     if (w.late?.()) break;
+    if (thing && Math.hypot(s[0] - thing.center[0], s[2] - thing.center[2]) > thing.radius) continue;  // the room of a house behind a fence is not the fence's
     let from = s[1];
     for (let storey = 0; storey < 3; storey++) {
       const d = w.solid([s[0], from, s[2]], DOWN, 14), g = w.ground(s[0], s[2]), y = Math.max(d === null ? -Infinity : from - d, g ?? -Infinity); if (y === -Infinity || y > from) break;
@@ -258,6 +263,7 @@ export const roomIn = (nodes: Nodes, p: V3, memo?: Map<string, unknown>) => room
 /** Where this click leads into or out of a building; 'stay': it means nothing (a bare wall from inside); null: it is no click on a
  *  building, or nobody can stand in it or before a door of it. */
 export function enterBuilding({ click: c, world, nodes, thing, wild, memo }: Ask): Entry | 'stay' | null {
+  if (c.soul || wild) return null;  // what is under the mouse decides: a Soul before a wall is the Soul, a tree is the tree
   // when the time to choose is over (landing.ts, `choosing`): the best so far, and no further room is looked at
   let asked = 0; const w: Timed = { ...world, late: () => world.cut !== undefined && asked > world.cut, solid: (from, u, far) => { asked++; return world.solid(from, u, far); } };
   const p = c.point, off: V3 = [p[0] - c.eye[0], p[1] - c.eye[1], p[2] - c.eye[2]], l = Math.hypot(...off) || 1, ray: V3 = [off[0] / l, off[1] / l, off[2] / l], all = nodes ? kept(memo, 'rooms', () => roomsOf(nodes)) : [], whole = (id: string) => kept(memo, `b ${id}`, () => buildingOf(nodes!, all, id));
@@ -294,12 +300,14 @@ export function enterBuilding({ click: c, world, nodes, thing, wild, memo }: Ask
   // thing seen through both (a mill, a tree) is itself what was clicked
   const pane = nodes && !there && (owner || !node?.solids?.length) && throughWindow(whole, all, c.eye, ray, l);
   const glass = pane && owner && pane.building !== owner ? null : pane;  // a house behind a house
-  if (nodes && all.length && (glass || there || !node || owner)) {
+  // nobody says what was clicked: the building only when its own wall or roof is there, not the ground or a thing before it
+  const own = (r: Room) => within(r.ring, p[0], p[2]) || !!c.normal && toEdge(r.ring, p[0], p[2]) < (Math.abs(c.normal[1]) < 0.7 ? 0.7 : p[1] > r.y1 - 0.5 ? 1.2 : 0);
+  if (nodes && all.length && (glass || there || owner || !t && all.some((r) => p[1] > r.y0 - 0.6 && p[1] < r.y1 + 9 && own(r)))) {
     // seen through a window or an open door; else the first room behind the face, along the look and then straight in
     const ways: V3[] = [ray, ...(c.normal && Math.abs(c.normal[1]) < 0.7 ? [back(c.normal)] : [])]; let room = there ?? (glass || null);
     for (const u of ways) for (let d = 0.1; d <= E.wall && !room; d += 0.1) { const r = roomAt(all, go(p, u, d), 0.15); if (r && (!owner || r.building === owner)) room = r; }
     // a roof, a gable, a chimney: the building under it, from the top
-    const under = room ? null : all.filter((r) => (owner ? r.building === owner : p[1] > r.y0 && p[1] < r.y1 + 9 && (within(r.ring, p[0], p[2]) || toEdge(r.ring, p[0], p[2]) < 1.2)))[0];
+    const under = room ? null : all.filter((r) => (owner ? r.building === owner : p[1] > r.y0 && p[1] < r.y1 + 9 && own(r)))[0];
     const id = room?.building ?? under?.building;
     if (id) {
       const b = whole(id), near = (r: Room) => (within(r.ring, p[0], p[2]) ? 0 : toEdge(r.ring, p[0], p[2])), y = room?.y0 ?? Infinity;
@@ -312,8 +320,8 @@ export function enterBuilding({ click: c, world, nodes, thing, wild, memo }: Ask
       return to && far < l ? { ...to, by: go(c.eye, ray, far) } : to;
     }
   }
-  if (wild || node && moves(nodes!, node) || w.solid(c.eye, UP, 6) !== null && l < 8) return null;
-  const drawn = drawnRoom(w, c, c.thing?.center ?? null), v = drawn && bestView(w, c, drawn.room, [], drawn.seed, null, [], memo);
+  if (node && moves(nodes!, node) || w.solid(c.eye, UP, 6) !== null && l < 8) return null;
+  const drawn = drawnRoom(w, c, t ?? null), v = drawn && bestView(w, c, drawn.room, [], drawn.seed, null, [], memo);
   return v ? inside(drawn!.room, v, null) : null;
 }
 
@@ -337,18 +345,31 @@ export function throughDoor(w: LandingWorld, nodes: Nodes, from: V3, to: V3, mem
     ways.push({ path, metres, gate: (ends[1] + 0.7) / metres, yaw: Math.atan2(u[0], -u[2]) });
   }
   return ways.sort((x, y) => x.metres - y.metres).find(({ path }) => {
-    if (w.bodies.some((s) => path.some((p) => Math.hypot(p[0] - s.at[0], p[2] - s.at[2]) < 0.45 && Math.abs(s.at[1] + 1 - p[1]) < 1.3))) return false;
-    for (let i = 0; i < STEPS; i += 2) {
-      const p = path[i], q = path[i + 2], l = Math.hypot(q[0] - p[0], q[2] - p[2]) || 1, sx = (-(q[2] - p[2]) / l) * 0.25, sz = ((q[0] - p[0]) / l) * 0.25;
-      for (const k of i > 1 && i < STEPS - 3 ? [0, 1, -1] : [0]) if (!clearLine(w, [p[0] + sx * k, p[1], p[2] + sz * k], [q[0] + sx * k, q[1], q[2] + sz * k])) return false;
-    }
-    return true;
+    if (inTheWay(w, path)) return false;
+    return clearWay(w, path, 0, STEPS);
   }) ?? null;
 }
+/** Whether every step of the way that is flown, from place `a` to place `b` of it, is free, with a shoulder's room beside it. */
+function clearWay(w: LandingWorld, path: readonly V3[], a: number, b: number): boolean {
+  for (let i = a; i < b; i++) {
+    const p = path[i], q = path[i + 1], l = Math.hypot(q[0] - p[0], q[2] - p[2]) || 1, sx = (-(q[2] - p[2]) / l) * 0.25, sz = ((q[0] - p[0]) / l) * 0.25;
+    for (const k of i > 1 && i < STEPS - 2 ? [0, 1, -1] : [0]) if (!clearLine(w, [p[0] + sx * k, p[1], p[2] + sz * k], [q[0] + sx * k, q[1], q[2] + sz * k])) return false;
+  }
+  return true;
+}
+const smooth = (v: number) => { const k = clamp(v, 0, 1); return k * k * (3 - 2 * k); };
+/** When the eye is in the door (0 to 1 of the time). */
+export function gateAt(way: Way): number { let lo = 0, hi = 1; for (let n = 0; n < 20; n++) { const m = (lo + hi) / 2; if (smooth(m) < way.gate) lo = m; else hi = m; } return lo; }
+/** Whether the door is still open for an eye at `t` of the way, and nobody stepped into it. */
+export function stillOpen(w: LandingWorld, way: Way, t: number): boolean {
+  const from = Math.floor(smooth(t) * STEPS), to = Math.min(STEPS, Math.ceil((way.gate + 1 / way.metres) * STEPS));
+  return !inTheWay(w, way.path.slice(from, to + 1)) && clearWay(w, way.path, from, to);
+}
+const inTheWay = (w: LandingWorld, path: readonly V3[]) => w.bodies.some((s) => path.some((p) => Math.hypot(p[0] - s.at[0], p[2] - s.at[2]) < 0.45 && Math.abs(s.at[1] + 1 - p[1]) < 1.3));
 /** Where the eye is on that way at `t` (0 to 1), and where it looks: through the door until it is there, then to `to`. */
 export function onWay(way: Way, from: { yaw: number; pitch: number }, to: { yaw: number; pitch: number }, t: number): { eye: V3; yaw: number; pitch: number } {
-  const ease = (v: number) => { const k = clamp(v, 0, 1); return k * k * (3 - 2 * k); }, d = ease(t) * STEPS, i = Math.min(STEPS - 1, Math.floor(d)), k = d - i, p = way.path[i], q = way.path[i + 1];
-  let lo = 0, hi = 1; for (let n = 0; n < 20; n++) { const m = (lo + hi) / 2; if (ease(m) < way.gate) lo = m; else hi = m; }
+  const ease = smooth, d = ease(t) * STEPS, i = Math.min(STEPS - 1, Math.floor(d)), k = d - i, p = way.path[i], q = way.path[i + 1];
+  const lo = gateAt(way);
   const turn = (a: { yaw: number; pitch: number }, b: { yaw: number; pitch: number }, v: number) => ({ yaw: a.yaw + wrap(b.yaw - a.yaw) * ease(v), pitch: a.pitch + (b.pitch - a.pitch) * ease(v) }), gate = { yaw: way.yaw, pitch: E.pitch };
   return { eye: [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k], ...(lo < 0.08 ? turn(from, to, t) : t < lo ? turn(from, gate, t / lo) : turn(gate, to, (t - lo) / (1 - lo))) };
 }
