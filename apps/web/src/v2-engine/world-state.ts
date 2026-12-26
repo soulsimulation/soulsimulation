@@ -15,6 +15,8 @@
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
 import { earlyIn } from './source/early-rows.ts';
+import { KIND_SLOTS } from './source/kind-bounds.ts';
+import type { BodyPlace } from './take-bodies.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
 
@@ -80,6 +82,10 @@ export function thingState(n: NodeLike, kinds?: Record<string, KindFields>): Rec
   const tint = tintState(n.tint), out = kindFields(n, kinds);
   return tint === undefined ? out : { ...out, tint };
 }
+
+/** #10926: the number of the place a kind's thing goes along its line from while somebody sits there; null for a kind that has none.
+ *  From the places the build reads off the whole entries: the entries the page loads have their looks and little more. */
+const wheelOf = (kind: string): number | null => KIND_SLOTS[kind.split('@')[0]]?.find((p: BodyPlace) => p.line)?.row[0] ?? null;
 
 function kindFields(n: NodeLike, kinds?: Record<string, KindFields>): Record<string, boolean | number | string> | null {
   const fields = n.fields ?? {}, entry = typeof fields[F_ENTRY] === 'string' ? (fields[F_ENTRY] as string) : n.kind;
@@ -422,13 +428,30 @@ export class WorldState {
 
   /** #10974: the kinds this world defines itself, by their full names. */
   private readonly own = new Set<string>();
-  /** A thing's state as its fields have it (`thingState`); of one drawn by the world's own definition of its kind, its tint alone.
-   *  Its fields are read by that definition (creator-kinds.ts `look`), never by the library's kind of the same short name: the two
-   *  would set each other right without end. */
+  /** #10926: whoever sits where their thing is driven from, and that thing: it is drawn `driven`, its headlamps lit. */
+  private readonly drivers = new Map<string, string>();
+
+  /** A thing's state as its fields have it (`thingState`), and whether somebody drives it, for one that is driven. Of one drawn by
+   *  the world's own definition of its kind, its tint alone: its fields are read by that definition (creator-kinds.ts `look`), never
+   *  by the library's kind of the same short name: the two would set each other right without end. */
   private stateOf(n: NodeLike): Record<string, boolean | number | string> | null {
-    if (n.def || !this.own.has(n.kind)) return thingState(n);
-    const tint = tintState(n.tint);
-    return tint === undefined ? null : { tint };
+    const tint = tintState(n.tint), s = n.def || !this.own.has(n.kind) ? thingState(n) : tint === undefined ? null : { tint };
+    return wheelOf(n.kind) === null ? s : { ...s, driven: [...this.drivers.values()].includes(n.id) };
+  }
+  /** Body `id` sits where `thing` is driven from, or no longer in any such place: the things that changes are drawn so from `tick`. */
+  private drives(id: string, thing: string | undefined, tick: number): void {
+    const was = this.drivers.get(id);
+    if (was === thing) return;
+    if (thing === undefined) this.drivers.delete(id); else this.drivers.set(id, thing);
+    for (const t of [was, thing]) {
+      const n = t === undefined ? undefined : this.nodes.get(t);
+      if (n?.origin) { this.again.add(n.origin); this.things.set(n.origin, this.stateOf(n)!); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
+    }
+  }
+  /** Where body `n` sits now (`drives`). */
+  private sits(n: NodeLike, tick: number): void {
+    const on = n.parent !== null && n.slot ? this.nodes.get(n.parent) : undefined;
+    this.drives(n.id, on && wheelOf(on.kind) === n.slot ? on.id : undefined, tick);
   }
 
   /** Listens to the reader worker beside the bridge (which takes its `onmessage`); returns it. */
@@ -453,7 +476,7 @@ export class WorldState {
       if (!this.keeps(id)) this.remove(id, tick); else if (o) this.leaving.set(id, o);
     }
     for (const n of c.nodes) if (n.defines && n.entry?.length) this.own.add(n.defines);
-    let moves = false;
+    let moves = false, wheel = false;
     const shifted: string[] = [], fresh: string[] = [], begun = this.nodes.size > 0;
     // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never
     // where the layer last had it
@@ -469,6 +492,7 @@ export class WorldState {
       if (begun && this.captured.has(n.id) && (!before || remade(before, n))) this.later.add(n.id);
       if ((before ? !stays(before, n) : this.returned.has(n.id)) && !isBody(n)) shifted.push(n.id);
       this.nodes.set(n.id, n); this.changed.add(n.id);
+      wheel ||= !before && wheelOf(n.kind) !== null;
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
@@ -480,6 +504,8 @@ export class WorldState {
       if (was === undefined) { this.first.set(n.id, at); this.unchecked.add(n.id); fresh.push(n.id); }
       else if (was !== at || this.moved.has(n.origin) || this.returned.has(n.id)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
+    // whoever sits in a thing may have come to the page before the thing did
+    for (const n of wheel ? this.nodes.values() : c.nodes) if (isBody(n)) this.sits(n, tick);
     // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
     const on = this.ridersOf(shifted, fresh);
     for (const n of on) this.ticks.set(n.origin!, tick);
@@ -505,6 +531,7 @@ export class WorldState {
 
   /** A node gone from the stream: its thing is not drawn by the layer from `tick`. */
   private remove(id: string, tick: number): void {
+    this.drives(id, undefined, tick);
     this.nodes.delete(id); this.changed.delete(id); this.riders.delete(id); this.carriers.delete(id);
     const o = this.origins.get(id); if (o) { forgetText(o); this.again.delete(o); this.seen.delete(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.seen.delete(was); this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
