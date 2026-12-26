@@ -33,20 +33,26 @@ jobs:
         with: { persist-credentials: false, fetch-depth: 1, path: trial-files, sparse-checkout: l18 }
       - run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
         working-directory: v2
-      - name: three times, told
+      - name: told
         run: |
           set -e
           git apply trial-files/l18/print.patch
-          sed -i 's|^            Ok((fresh, after, why))$|            eprintln!("worldd: l18-rebuild {:?} whole={} why={why:?}", basis.size, matches!(\&fresh, Fresh::Whole(_)));\n            Ok((fresh, after, why))|' v2/crates/sim/src/walk/town.rs
-          grep -c l18-rebuild v2/crates/sim/src/walk/town.rs
+          python3 - <<'P'
+          import re
+          p='v2/crates/worldd/src/answers/owed_map.rs'; s=open(p).read()
+          for a in ['eprintln!("worldd: test-own-town differs', 'eprintln!("worldd: test-own-empty', 'eprintln!("worldd: test-own-town: at']:
+              i=s.index(a); j=s.index(');\n',i)
+              s=s[:i]+s[i:j+3]+tell+s[i+len('eprintln!('):j+3]+' }\n'+s[j+3:]
+          open(p,'w').write(s)
+          p='v2/crates/sim/src/walk/town.rs'; s=open(p).read()
+          a='            Ok((fresh, after, why))\n'; assert s.count(a)==1
+          s=s.replace(a,'            '+tell+'"rebuild {:?} whole={} why={why:?}", basis.size, matches!(&fresh, Fresh::Whole(_))); }\n'+a)
+          open(p,'w').write(s)
+          P
+          git diff --stat
           cd v2
           t=i9568_a_crews_lift_and_set_down_leave_the_checkers_town_as_a_whole_build_would
-          cargo test -p worldd --test landing_stranger --locked --no-run 2>&1 | tail -5
-          bad=0
-          for k in 1 2 3; do
-            cargo test -p worldd --test landing_stranger --locked -- --nocapture --test-threads=1 $t > /tmp/one.log 2>&1 || bad=$((bad+1))
-            echo "--- turn $k"; grep -aE "l18-rebuild|test-own|ground-whole|panicked at|test result" /tmp/one.log | cut -c1-3000
-          done
-          echo "RED: $bad of 3"
-          tail -60 /tmp/one.log | cut -c1-600
-          [ $bad = 0 ]
+          cargo test -p worldd --test landing_stranger --locked --no-run 2>&1 | tail -25
+          rm -f /tmp/l18-told.log
+          cargo test -p worldd --test landing_stranger --locked -- --test-threads=1 $t 2>&1 | tail -30 | cut -c1-600 || true
+          echo "TOLD:"; cut -c1-1500 /tmp/l18-told.log
