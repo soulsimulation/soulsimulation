@@ -210,3 +210,35 @@ for (const stories of [false, true]) test(`a Soul's turn at night${stories ? ', 
   // a line begins during a view's hold: at once; during another Soul's turn: as soon as a cut may come
   assert.deepEqual(film(() => ['idle', 'idle'], [35, 45])[3], [35, 'line s1']); assert.deepEqual(film(() => ['idle', 'idle'], [18, 28]).slice(1, 3), [[14, 's0'], [20, 'line s1']]);
 });
+
+test('a Soul who begins something late in its turn at night stays, but not on one framing past 28 s after the last cut', async () => {
+  // it stands idle on screen from 14 s and paints from 27.5 s: shown to 51.5 s, 37.5 s in all
+  const g = globalThis as unknown as { Worker?: unknown; location?: unknown; window?: unknown }, was = g.location; g.Worker ??= class { addEventListener() {} postMessage() {} terminate() {} }; g.window ??= globalThis;
+  g.location = { search: '?shots=timetable', pathname: '/w/test/', href: 'http://127.0.0.1/w/test/' };
+  const { PROGRAMME } = await import('../src/camera/broadcast-programme.ts'), hold = PROGRAMME.hold;
+  try {
+    const page = await import('../src/camera/broadcast-page.ts');
+    // (the director looks a few times a second.) The camera's own fresh angle comes 25 s after a cut; were there none (the control), the director asks for one
+    for (const own of [true, false]) { (PROGRAMME as { hold: number }).hold = own ? hold : Infinity;
+      const asked: number[] = []; let now = 0, from = NaN, to = NaN, side = NaN, turned = 0;
+      class Stage extends page.BroadcastStage { constructor(seed: number) { super(seed); this.follow.world.nodeOf.set('v2_b_1', 'b.1');
+        const plan = this.follow.plan.bind(this.follow); this.follow.plan = (f, input, eye, look) => { if (input.fresh) asked.push(now); return plan(f, input, eye, look); }; } }
+      const c = new WorldBroadcast({ load: async () => ({ ...page, BroadcastStage: Stage }) as never, retryMs: 0 }, 1), records = { v2_b_1: { kind: 'human', human: {} } } as unknown as Record<string, Entity>;
+      c.hints = () => ({ soulEntity: () => null, eden: false, daylight: 0, views: [{ id: 'v', label: 'V', p: [35, 20, 35], target: [0, 1, 0] }] }); await loaded(); await loaded(); (c as unknown as { watchEmpty(): void }).watchEmpty = () => {};
+      for (; now < 60; now += .1) {
+        const shot = c.sample({ v2_b_1: at([0, 0, 0], now >= 27.5 ? 'paint' : 'idle') }, records, scene, 100 + now * 20, .05, 16 / 9, now, .1), k = (c as unknown as { choice: { kind: string } | null }).choice;
+        if (k?.kind !== 'subjects' || !shot?.pose) { if (from > 0 && !(to > 0)) to = now; continue; } if (!(from > 0)) from = now; if (to > 0) continue;
+        const a = Math.atan2(shot.pose.position[2], shot.pose.position[0]); if (now < from + 24) side = a; else turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(a - side), Math.cos(a - side))));
+      }
+      const say = `${own ? 'as it is' : 'no angle of its own'}: on screen ${from.toFixed(1)} to ${to.toFixed(1)} s, fresh angles asked at ${asked.map((t) => t.toFixed(1))}, turned ${turned.toFixed(2)}`;
+      assert.ok(from < 14.3 && to > 51 && to < 52, say); assert.ok(asked.some((t) => t > 27.5 && t <= from + 28.4), say); assert.ok(turned > .3, say);
+    }
+  } finally { (PROGRAMME as { hold: number }).hold = hold; g.location = was; }
+});
+
+test('a Soul filmed since the day who begins something and is still on screen at dusk has the day\'s hold, not one more', () => {
+  const L: Landmark[] = [{ id: 'v', label: 'V', p: [35, 20, 35], target: [200, 1, 0] }];
+  for (let seed = 1; seed <= 10; seed++) { const d = new WorldDirector(seed, { cast: true }), out: [number, string][] = [];
+    for (let t = 0; t < 60; t += .25) { const c = d.choose({ bodies: [body('a', 0, 0, t >= 10 ? 'paint' : 'idle')], speaking: new Map(), now: t, landmarks: L, daylight: t < 23 ? .8 : 0 }), k = c?.kind === 'subjects' ? c.focus : 'view'; if (out.at(-1)?.[1] !== k) out.push([t, k]); }
+    assert.deepEqual(out.slice(0, 2), [[0, 'a'], [24, 'view']], `seed ${seed}: ${out.join(' | ')}`); }
+});

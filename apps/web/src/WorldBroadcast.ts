@@ -303,6 +303,8 @@ export class WorldBroadcast {
    *  keep their spacing from it. And whether the last frame was the planner's (null before any), and the choice it
    *  showed. */
   private cutClock = -Infinity;
+  /** #10939: the shot on screen has been begun again (the director's `anew`). */
+  private begunAnew = false;
   private wasPlanned: boolean | null = null;
   /** The epoch's seconds less Broadcast's clock, taken once: the rundown's records are stamped with their frame's time. */
   private epoch: number | null = null;
@@ -611,7 +613,10 @@ export class WorldBroadcast {
       const view = this.shown, p = frame[focus]?.p ?? [0, 0, 0];
       const eye: Vec3 = view ? [view.position[0], view.position[1], view.position[2]] : [p[0] + 12, p[1] + 6, p[2] + 12];
       const look: Vec3 = view ? [view.target[0], view.target[1], view.target[2]] : [p[0], p[1] + 1, p[2]];
-      const film = () => this.stage!.shot(choice, { id: focus, entities: withSouls(frame, records), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
+      // (#10939: a shot that goes on from another framing is begun again on the stage as a return, which opens on one)
+      const anew = this.picker.anew, told = anew ? { ...choice, returning: true as const } : choice;
+      if (anew && !this.begunAnew) this.stage.leave(); this.begunAnew = anew;
+      const film = () => this.stage!.shot(told, { id: focus, entities: withSouls(frame, records), nearby: frame, chunks: this.hints?.().chunks ?? [], past: !!this.hints?.().past, tick, dt, step: movementDt, fov: PLANNER_FOV, aspect, roots: renderRoots }, eye, look, wallSeconds, this.cutClock, kind => ROUTE[kind] === 'new', this.speaking, this.rundown.list.slice(-2), this.mine, choice.story?.key);
       let out = film();
       if (out && out !== 'reject' && 'round' in out) {
         // #6577: a move round the story; none clear: refused, and the stage gives its wide this frame
