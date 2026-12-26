@@ -824,7 +824,7 @@ fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     let aloft = r#"{"ride":{"stops":["x","x"],"returns":false,"speed_mm_s":6000,"ground":"air"}}"#;
     assert_eq!(read(aloft), None);
     // #10926: the place it is driven from, by its number among its slots; one no body takes, or none of its own, is no line.
-    let slots = r#""slots":{"rack":{"admits":"thing"},"wheel":{"admits":"body"}},"ride""#;
+    let slots = r#""slots":{"hold":{"admits":"thing"},"wheel":{"admits":"body"}},"ride""#;
     let driven = |by: &str| {
         let says = format!(r#""driver":"{by}","waits_ms""#);
         read(
@@ -835,7 +835,7 @@ fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     };
     assert_eq!(s.driver, None, "by itself");
     assert_eq!(driven("wheel").unwrap().driver, Some(2));
-    assert_eq!((driven("rack"), driven("seat")), (None, None));
+    assert_eq!((driven("hold"), driven("seat")), (None, None));
 }
 
 #[test]
