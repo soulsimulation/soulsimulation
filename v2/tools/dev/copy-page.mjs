@@ -41,8 +41,11 @@ export function fresh(repo = REPO) {
 /** Notes the page just built. `key` is what it was built from, taken before the build: a file saved during it is a change. */
 export const record = (repo = REPO, key = keyOf(repo)) => writeFileSync(kept(repo), JSON.stringify({ key, page: page(repo) }));
 
+/** What the page of `repo` cannot be built without and a person installs, in words, or null (ready.mjs asks too). */
+export const lacks = (repo = REPO) => existsSync(join(repo, 'apps/web/node_modules/vite')) ? null : `the drawn page needs this checkout's packages (about 600 MB): \`pnpm install --frozen-lockfile\` in ${repo}`;
+
 function build() {
-  if (!existsSync(join(REPO, 'apps/web/node_modules/vite'))) throw Error(`the drawn page needs this checkout's packages (about 600 MB): \`pnpm install --frozen-lockfile\` in ${REPO}`);
+  if (lacks()) throw Error(lacks());
   // Nothing of the shell's settings: `vite.config.ts` reads some, a release's among them.
   const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
   const node = (cwd, ...args) => spawnSync(process.execPath, args, { cwd, env, encoding: 'utf8', maxBuffer: 1 << 28 });

@@ -13,7 +13,8 @@
 // looks; a copy-on-write clone where the disk allows). A key it lacks is built in this checkout's target, exactly as
 // old-page.mjs and run.sh built it before, through sccache (one cache, `.local/sccache` beside the shared builds), then
 // published by one rename, so another checkout sees all of it or none of it. One build per key at a time: another
-// checkout asking for the same key waits for it.
+// checkout asking for the same key waits for it. Before it asks here, `run.sh` looks for a published kit of the same
+// sources and puts its programs in that folder (ready.mjs), so nothing is built; this file itself fetches nothing.
 //
 // Prints JSON {key, shared, bin, pkg, built}; --key only the key; --env `V2_BIN=<dir>` and `V2_REPLICA_PKG=<dir>` lines
 // (run.sh reads them). In CI (CI set) nothing here runs: CI builds as it always has.
@@ -73,7 +74,8 @@ export function sccacheEnv(root, env = process.env) {
   return { RUSTC_WRAPPER: 'sccache', SCCACHE_DIR: env.SCCACHE_DIR ?? join(dirname(root), 'sccache'), SCCACHE_CACHE_SIZE: env.SCCACHE_CACHE_SIZE ?? SCCACHE_SIZE };
 }
 
-const complete = (dir) => PROGRAMS.every((p) => existsSync(join(dir, 'bin', p))) && PKG_FILES.every((f) => existsSync(join(dir, 'pkg', f)));
+/** Whether a folder of the shared root holds a whole build. */
+export const complete = (dir) => PROGRAMS.every((p) => existsSync(join(dir, 'bin', p))) && PKG_FILES.every((f) => existsSync(join(dir, 'pkg', f)));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // A clone where the file system makes one (APFS, btrfs, XFS), a copy elsewhere; always writable, so a later cargo or
@@ -131,14 +133,15 @@ function build(checkout, target, env) {
   run(join(target, 'tools/bin/wasm-bindgen'), ['--target', 'web', '--out-dir', join(target, 'wasm-load/pkg'), join(target, 'wasm32-unknown-unknown/release/replica.wasm')]);
 }
 
-/** Publishes `target`'s build as `key`: copied into a scratch folder in the shared root, then renamed into place. */
-function publish(root, key, target) {
+/** Publishes the programs in `bin` and the package in `pkg` as `key`: copied into a scratch folder in the shared root,
+ *  then renamed into place. `from` says where they came from (ready.mjs: the kit), else they were built here. */
+export function publish(root, key, bin, pkg, from = { built: new Date().toISOString() }) {
   const tmp = join(root, `.tmp-${key}-${process.pid}`);
   rmSync(tmp, { recursive: true, force: true });
   mkdirSync(join(tmp, 'bin'), { recursive: true }); mkdirSync(join(tmp, 'pkg'));
-  for (const p of PROGRAMS) clone(join(target, 'release', p), join(tmp, 'bin', p));
-  for (const f of readdirSync(join(target, 'wasm-load/pkg'))) if (statSync(join(target, 'wasm-load/pkg', f)).isFile()) clone(join(target, 'wasm-load/pkg', f), join(tmp, 'pkg', f));
-  writeFileSync(join(tmp, 'key.json'), JSON.stringify({ key, built: new Date().toISOString() }) + '\n');
+  for (const p of PROGRAMS) clone(join(bin, p), join(tmp, 'bin', p));
+  for (const f of readdirSync(pkg)) if (statSync(join(pkg, f)).isFile()) clone(join(pkg, f), join(tmp, 'pkg', f));
+  writeFileSync(join(tmp, 'key.json'), JSON.stringify({ key, ...from }) + '\n');
   try { renameSync(tmp, join(root, key)); } catch (e) {
     rmSync(tmp, { recursive: true, force: true });
     if (!complete(join(root, key))) throw e;   // another checkout published the same key first: theirs stands
@@ -204,7 +207,7 @@ export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, c
       recordCompiled(buildDirOf(checkout), trees);
       // a checkout edited during the build is not the version it was asked for: that build is not shared
       if (engineKey(checkout) !== key) { say('v2/ or content/ changed during the build: kept in this checkout, not shared'); return answer(true); }
-      publish(root, key, target);
+      publish(root, key, join(target, 'release'), join(target, 'wasm-load/pkg'));
       writeFileSync(join(target, 'engine-build.key'), key + '\n');
       return answer(true);
     } finally { rmSync(lock, { recursive: true, force: true }); }
