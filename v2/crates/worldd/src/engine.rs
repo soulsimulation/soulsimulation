@@ -792,7 +792,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 self.live, controller, key, load, places_at, &e.closed,
             )
             .advance(path, step, at, !reversing && clear) else {
-                return false;
+                { if at % 1_000_000 < 50_000 { let t = self.e.carries.get(&key).and_then(|c| c.track.last().copied()); println!("HELDSTEP 0 {} at {at}, held {:?}, load {t:?}", show(key), self.e.lift_holds.contains_key(&key)); } return false; }
             };
             self.loads.insert(key, (ground, Some(sweep)));
             return true;
@@ -804,7 +804,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         e.joint_asked.insert(key);
         // Held at an earlier tick of this step: it stands until the engine's tick stops its carry.
         if e.joint_held.contains_key(&key) {
-            return false;
+            { if at % 1_000_000 < 50_000 { let t = self.e.carries.get(&key).and_then(|c| c.track.last().copied()); println!("HELDSTEP 1 {} at {at}, held {:?}, load {t:?}", show(key), self.e.lift_holds.contains_key(&key)); } return false; }
         }
         let Some(carry) = e.carries.get_mut(&key) else {
             return true;
@@ -820,7 +820,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             if self.booked.stops_crew(controller, &steps, reach).is_some() {
                 lift_held(&mut e.lift_holds, key, None, at);
                 carry.hold_lift(at);
-                return false;
+                { if at % 1_000_000 < 50_000 { let t = self.e.carries.get(&key).and_then(|c| c.track.last().copied()); println!("HELDSTEP 2 {} at {at}, held {:?}, load {t:?}", show(key), self.e.lift_holds.contains_key(&key)); } return false; }
             }
         }
         let crew = e
@@ -835,7 +835,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             // Another crew's load, no body of its own to name.
             lift_held(&mut e.lift_holds, key, None, at);
             carry.hold_lift(at);
-            return false;
+            { if at % 1_000_000 < 50_000 { let t = self.e.carries.get(&key).and_then(|c| c.track.last().copied()); println!("HELDSTEP 3 {} at {at}, held {:?}, load {t:?}", show(key), self.e.lift_holds.contains_key(&key)); } return false; }
         }
         // #8784: a crew carries on the floor it stands on. A member's step onto another node (a doorway, a stair's top
         // step) is not taken: the whole crew stands, nothing set down, and its leader's walk is stopped and told why
@@ -861,7 +861,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         {
             e.crossing.insert(key, step);
             carry.hold_lift(at);
-            return false;
+            { if at % 1_000_000 < 50_000 { let t = self.e.carries.get(&key).and_then(|c| c.track.last().copied()); println!("HELDSTEP 4 {} at {at}, held {:?}, load {t:?}", show(key), self.e.lift_holds.contains_key(&key)); } return false; }
         }
         // #9122: each where its step would stand it, read in the carry's own frame.
         let (live, ground) = (self.live, carry.ground);
@@ -903,14 +903,14 @@ impl sim::controller::Joint for CarryJoint<'_> {
         ) {
             lift_held(&mut e.lift_holds, key, by, at);
             carry.hold_lift(at);
-            return false;
+            { if at % 1_000_000 < 50_000 { let t = self.e.carries.get(&key).and_then(|c| c.track.last().copied()); println!("HELDSTEP 5 {} at {at}, held {:?}, load {t:?}", show(key), self.e.lift_holds.contains_key(&key)); } return false; }
         }
         if apart {
             return true;
         }
         // Its ground's geometry is not read: nobody steps into what is not known. The engine's tick stops the carry.
         let Some((_, _, fixed, _)) = e.fixed.get(&carry.ground) else {
-            return false;
+            { if at % 1_000_000 < 50_000 { let t = self.e.carries.get(&key).and_then(|c| c.track.last().copied()); println!("HELDSTEP 6 {} at {at}, held {:?}, load {t:?}", show(key), self.e.lift_holds.contains_key(&key)); } return false; }
         };
         match joint_step(carry, at, (f, k), fixed) {
             None => {

@@ -2005,6 +2005,12 @@ impl Ladder {
                     self.shut.insert(who, on_line);
                     self.closed.insert(order, (by, placed));
                 }
+                {
+                    let show = replica::world_model::show;
+                    let near: Vec<_> = runner.controller.bodies().filter(|b| b.id != who && node_of(b) == node_of(&body)).map(|b| (show(b.id), b.pose.position.x - p.x, b.pose.position.z - p.z)).collect();
+                    let legs = self.walkers.get(&who).map(|w| w.legs.iter().map(|l| (l.link.map(show), l.to.x, l.to.z)).collect::<Vec<_>>());
+                    println!("LADDER {} on {} at {p:?} leg {wleg} of {legs:?}, aim {aim:?} next {:?}, granted {:?}, waits {:?}, fields {:?}, near {near:?}, straight {}", show(who), show(node_of(&body)), town.next_corner_toward(who), runner.granted.get(&who), waits.is_some(), runner.fields.get(&who), town.walks_straight(&body, leg.to));
+                }
                 self.end(runner, who, order, "goal-unreachable", detail);
                 if held {
                     // Carried back to where it began if that is free, held there as the carry was; else its hold runs
