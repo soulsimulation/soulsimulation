@@ -78,7 +78,7 @@ import { PRONE_ACTIVITY } from '../../engine/construction/handup.ts';
 import { ACTIVITY_OVERLAYS, CARRY_HAND, type HandGoal, GESTURE_RETURN, GROUND_SEAT, LOOPED, ONE_HAND_GESTURES, RETURNS, WAVE_CLIP_HAND, onRecordedHand, LYING, spansHands, PIANO_FADE, SING_LET_GO, activityFrame, carriedProp, carrySide, gameArmBlend, makeProp, placeProp, propFor, danceStyle, formPresses, consumePress, pressAlong, pressWeight, type FormPress, type ActivityFrame, type PropKind } from './activity-poses.ts';
 import type { HeldSet, ConsumeMove } from './held-entry.ts';
 import { accompanistOf } from './piano-score.ts';
-import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight } from './asleep-pose.ts';
+import { ASLEEP, GETS_UP, asleepPose, asleepWeight, groundedWeight, type AsleepPart } from './asleep-pose.ts';
 import { ACT_BLEND, ACT_HISTORY, OWN_FADE, blendFrames, postureKind, postureNow, posturePhaseEnds, type PostureChange, type PostureNow } from './posture-transition.ts';
 import {posePianoHand} from './piano-hands.ts';
 import { handGameActive, handGameGestureClock, handGameSuppress, poseHandGames, type HandGameDiag } from './hand-games.ts';
@@ -263,8 +263,8 @@ type View = {
   surf: { leg?: Map<number, VertexRefs>; foot: Map<number, VertexRefs>; hand: Map<number, VertexRefs>; body?: VertexRefs };
   /** PERF-PASSES: restNeed's lowest samples from its last full pass (see restNeed). */
   restCache?: RestCache;
-  /** #11075: the same for a sleeper on the ground, once it is settled: its trunk, all of it. */
-  asleepCache?: (RestCache | undefined)[];
+  /** #11075: the same for a sleeper on the ground, once it is settled. */
+  asleepCache?: Partial<Record<AsleepPart, RestCache>>;
   stairShoes?:ReturnType<typeof stairShoeRefs>;
   stairContact?:StairRigContact|null;
   stairGoals?:[number,number,number][];
@@ -2284,7 +2284,7 @@ export class HumanViews {
     const asleep = v.activity === ASLEEP, woken = !asleep && v.prevAct === ASLEEP;
     if ((asleep || woken || v.activity === GETS_UP) && freeBody && v.spine && v.dims && !sourcePose) {
       const age = v.since ?? Infinity, deep = asleep ? asleepWeight(age) : woken ? asleepWeight(age, true) * asleepWeight(v.prevDuration ?? Infinity) : 0, floor = v.cur.p[1];
-      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made! }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part === 'trunk', deep >= 1));
+      asleepPose({ spine: v.spine, legs: v.legs, arms: v.arms, holder: h, facing: new THREE.Quaternion().setFromAxisAngle(UP, -yaw), flat: v.footRest, ankle: v.dims.ankleH, ground: (x, z) => groundUnder(x, z, floor), made: v.made! }, h.name, tSec, deep, groundedWeight(v.activity, age), (part) => groundNeed(v, floor, part, deep >= 1));
     }
     // #8856: after a reach at the world's place both arms go from it to what comes next, whatever that draws them with
     const afterReach=!!v.heldArmOrigin&&!act?.lying&&[v.heldArmOrigin,...v.heldArmOrigin.history??[]].some(o=>o.sample.activity==='reach'&&o.sample.stood);
@@ -3210,11 +3210,11 @@ function restOn(c: RestCache | undefined, key: string, every: number, all: Verte
   for (const s of scored.slice(0, REST_KEEP)) { let r = refs.find((q) => q.mesh === s.mesh); if (!r) refs.push((r = { mesh: s.mesh, idx: [] })); r.idx.push(s.i); }
   return { need, cache: { key, n: 0, refs } };
 }
-/** #11075: the same for one asleep on the ground, its limbs too (`trunk`: without them). Settled, it only breathes. */
-function groundNeed(v: View, floor: number, trunk: boolean, settled: boolean): number {
-  const h = v.rig.holder.position, all = [...v.surf.body ?? [], ...(trunk ? [] : [...v.surf.leg?.values() ?? [], ...v.surf.foot.values(), ...v.surf.hand.values()].flat())];
-  const r = restOn(settled ? v.asleepCache?.[trunk ? 0 : 1] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 120, all, (x, z) => groundUnder(x, z, floor) + .008);
-  if (settled) (v.asleepCache ??= [])[trunk ? 0 : 1] = r.cache; else v.asleepCache = undefined;
+/** #11075: the same for one asleep on the ground, or a part of it. Settled, it only breathes. */
+function groundNeed(v: View, floor: number, part: AsleepPart, settled: boolean): number {
+  const h = v.rig.holder.position, all = [...(part === 'legs' ? [] : v.surf.body ?? []), ...(part === 'trunk' ? [] : [...v.surf.leg?.values() ?? [], ...v.surf.foot.values(), ...(part === 'all' ? v.surf.hand.values() : [])].flat())];
+  const r = restOn(settled ? v.asleepCache?.[part] : undefined, `${v.activity}|${Math.round(h.x * 20)}|${Math.round(h.z * 20)}|${Math.round(v.rig.holder.rotation.y * 100)}|${floor}`, 120, all, (x, z) => groundUnder(x, z, floor) + .008);
+  if (settled) (v.asleepCache ??= {})[part] = r.cache; else v.asleepCache = undefined;
   return r.need;
 }
 /** Lowest point (world y) of these vertices as rendered now (bone world matrices up to date): lowest-point.ts. */

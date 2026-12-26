@@ -58,9 +58,22 @@ test('sitting down, waking and walking off at once are drawn without a jump, als
   };
   run('long', 'sleep', 'idle', 0, 3.4); run('long', 'get-up', 'sleep', 0, 1.7, 3.4); run('long', 'idle', 'get-up', 0, .5, 1.7); last = new Map();
   run('off', 'sleep', 'idle', 3.3, .1); run('off', 'walk', 'sleep', 0, .8, 3.4); last = new Map();
+  run('new', 'walk', 'sleep', 0, .3, 60); last = new Map(); // first drawn in the picture in which it wakes
   run('short', 'sleep', 'idle', 0, .8); run('short', 'idle', 'sleep', 0, .6, .8); last = new Map();
   run('nearly', 'sleep', 'idle', 0, 1.3); run('nearly', 'get-up', 'sleep', 0, 1.7, 1.3);
   views.clear();
+});
+
+test('asleep it sits on its seat and stands on both soles, level or sloping: no part of the three hovers', () => {
+  for (const slope of [0, .2]) for (const id of ['Wren', 'Juno', 'Otis']) {
+    setHumanGround((x) => x * slope);
+    const v = people(), low = new Map<string, number>(), p = new THREE.Vector3(); v.setFrame([sample(id, 'sleep', 20, 'idle')], 100); v.render(1); v.bodyObject(id)!.updateMatrixWorld(true);
+    v.bodyObject(id)!.traverse((o) => { const m = o as THREE.SkinnedMesh; if (!m.isSkinnedMesh || m.userData.bodyDraw) return; const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+      for (let i = 0; i < si.count; i++) { let k = 0; for (let j = 1; j < 4; j++) if (sw.getComponent(i, j) > sw.getComponent(i, k)) k = j; const n = m.skeleton.bones[si.getComponent(i, k)].name.replace(/^(Body|Hips|UpperLeg[LR])$/, 'seat').replace(/^(LowerLeg|Foot)/, 'sole');
+        m.getVertexPosition(i, p).applyMatrix4(m.matrixWorld); low.set(n, Math.min(low.get(n) ?? 9, p.y - p.x * slope)); } });
+    v.clear();
+    for (const n of ['seat', 'soleL', 'soleR']) assert.ok(low.get(n)! > 0 && low.get(n)! < .035, `slope ${slope}, ${id}: ${n} ${(low.get(n)! * 1000).toFixed(0)} mm`);
+  }
 });
 
 test('asleep: on the ground, the feet flat before it, the head down over the knees', () => {
