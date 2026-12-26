@@ -1226,13 +1226,14 @@ fn not_placed(r: sim::walk::town::NotPlaced) -> replica::edit::Refused {
 impl Moving {
     /// Clock thread: a shared map basis, never a geometry build or whole-tree copy. The first offer, at boot before the
     /// first tick, also hands the edit checker a memory copy of the town to seed its own with (#3743).
-    /// `tick` is the tick whose bodies these are: the snapshot is that tick's.
-    pub fn offer_map(&self, bodies: &Bodies, version: u64, tick: u64) {
+    /// `tick` is the tick whose bodies these are: the snapshot is that tick's. Gives the one it takes the place of, often
+    /// the last to hold the ground from before an edit of land, for its caller to let go of off the clock (#10541).
+    pub fn offer_map(&self, bodies: &Bodies, version: u64, tick: u64) -> Option<Arc<BodySnapshot>> {
         // Seeded already and nobody asked since the last: nothing to build (S10).
         if self.3.load(Ordering::Acquire) && !self.4.wanted.swap(false, Ordering::AcqRel) {
-            return;
+            return None;
         }
-        self.build(bodies, version, tick);
+        Some(self.build(bodies, version, tick))
     }
 
     /// Clock thread, as it stops (its queue to the checker dropped, for any reason): no snapshot comes any more, so a
@@ -1271,7 +1272,7 @@ impl Moving {
         self.4.wanted.store(true, Ordering::Release);
     }
 
-    fn build(&self, bodies: &Bodies, version: u64, tick: u64) {
+    fn build(&self, bodies: &Bodies, version: u64, tick: u64) -> Arc<BodySnapshot> {
         if !self.3.swap(true, Ordering::AcqRel) {
             let town = bodies.town.duplicate();
             let mut taken = self.1.lock().unwrap_or_else(|e| e.into_inner());
@@ -1294,7 +1295,7 @@ impl Moving {
                 (size != Size::Standard).then_some((id, size))
             })
             .collect();
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(BodySnapshot {
+        let now = Arc::new(BodySnapshot {
             bodies: Arc::new(moving(bodies)),
             classes,
             movers: bodies
@@ -1305,9 +1306,11 @@ impl Moving {
                 .collect(),
             map: Some(map),
         });
+        let was = std::mem::replace(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()), now);
         let mut built = self.4.built.lock().unwrap_or_else(|e| e.into_inner());
         *built = (*built).max(tick);
         self.4.done.notify_all();
+        was
     }
 
     /// Edit checker: the bodies as the clock had them at tick `need` or later (S10): a check job's sending tick. With
@@ -1387,6 +1390,17 @@ impl Moving {
                 late: false,
             });
         self.2.fetch_max(version, Ordering::Release);
+    }
+
+    /// Clock thread: something was put down as `part`, with the ground `made` for it, if it changed any. One that changed
+    /// none (a cup set on a table) is not told to the edit checker's town, which then holds what the walkers' own does.
+    /// Told, it had the whole ground built again, seconds in a large world, for the first cup a newcomer put down: it had
+    /// never heard of the body that held it.
+    pub fn moved(&self, part: &Arc<Part>, version: u64, made: Option<Option<Rebuilt>>) {
+        match made {
+            Some(map) => self.committed(Arc::clone(part), version, map),
+            None => _ = self.2.fetch_max(version, Ordering::Release),
+        }
     }
 
     /// Clock thread: the walkers' map caught up with a load let go without one (#9369), as `part` puts it there.
@@ -2324,6 +2338,37 @@ mod checker_town_tests {
             Some(next),
             "the seed's"
         );
+    }
+
+    /// What is put down with no new ground made for it (a cup on a table) is not told to the checker's town, which has
+    /// never heard of a newcomer's things: told of one, it had the whole ground built again. A check still waits for a
+    /// copy that has it.
+    #[test]
+    fn what_changes_no_ground_has_none_built_again() {
+        let facts = testworld::generate(1, 0).unwrap();
+        let imported = import_eden::load(&facts.text).unwrap();
+        let (root, ground) = (imported.nodes["world"], imported.nodes["ground"]);
+        let header = import_eden::header(root, &imported.rules).unwrap();
+        let next = imported.tree.to_state().next;
+        let copy = Replica::restored(header.clone(), imported.tree.frozen(), next);
+        let doors = Doors::new(header.clone(), imported.rules.clone(), next);
+        let town = Town::new(imported.tree, ground, doors).unwrap();
+        let theirs = Id::new(ground.scope(), 0x7000_0000).unwrap();
+        // The version the checker's town was read or built at, once a thing it does not hold was put down.
+        let built_at = |told: &dyn Fn(&Moving, Arc<Part>)| {
+            let mut checker = TownCopy::new(imported.rules.kinds.clone());
+            let moving = Moving::default();
+            moving.1.lock().unwrap().seed = Some((next - 1, town.duplicate()));
+            told(&moving, Arc::new(crate_box(&header, theirs, next, 90)));
+            assert_eq!(moving.edited(), next + 1, "a check waits for it");
+            checker.add(moving.take());
+            assert!(checker.on(&copy, Some(ground), false).is_some());
+            checker.built.as_ref().map(|b| b.0)
+        };
+        let whole = built_at(&|m, part| m.moved(&part, next + 1, Some(None)));
+        assert_eq!(whole, Some(next), "told of it, it is built whole again");
+        let kept = built_at(&|m, part| m.moved(&part, next + 1, None));
+        assert_eq!(kept, Some(next - 1), "the seed's");
     }
 
     /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The

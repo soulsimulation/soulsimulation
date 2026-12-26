@@ -115,6 +115,23 @@ the new entry has is `form-unknown`. What it had before goes on working.
 - Another world, a copy of this one included, has the entry only when its own operator takes it. A world on a hosting
   machine is refused here: its entries come with its release.
 
+### Paces of its own
+
+A world you run yourself may have its own three paces, in metres a second:
+
+```sh
+worldd pace --dir <run>/world --walk 2.8 --jog 3.2 --run 4
+worldd pace --dir <run>/world --clear                          # the engine's own again: 1.4, 2.5 and 4
+```
+
+They count from the world's next start (`kill -USR1 <run.sh's process>`). A walk is at least 0.7, a jog at least 0.4 faster
+than the walk, a run no slower than the jog, and nothing goes faster than 4; the command says which of these a pace
+breaks. Two or more who carry a load together walk at the engine's own pace in every world. The world writes its paces
+on its root, so a fork of it keeps them, and its history says since when it had them. The page draws a body as jogging by
+its speed, from about 2.3 on: with the walk of 2.8 above every walk looks like a jog, and a jog slower than that like a
+walk. The page and the client do not tell a visitor yet that a world has paces of its own: keep them to a world you run
+for yourself.
+
 ## Try an engine change
 
 To walk a Soul about in a world that runs your change, to the engine or to a kind of thing (its entry in
@@ -133,7 +150,8 @@ is not handed to the copy. `--client <folder>` serves a client you built and dow
 It runs the engine of this checkout as it is on disk, committed or not, and builds it when no published kit has it. It
 serves a throwaway copy of the template's world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
-that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. In a second terminal, with
+that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. To keep the world and go on with
+it another day, give it a folder ([a copy that stays](#a-copy-that-stays)). In a second terminal, with
 the folder the `soul` line names:
 
 ```sh
@@ -258,8 +276,8 @@ v2/tools/dev/run.sh --copy mine.souls.json
 Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
 shape the file gives. Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
 
-To keep what you built in a copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short name
-is written into the copy's own folder, and goes away with it.
+To keep what you built in a throwaway copy, export it to a full path: `<folder>/god export "$PWD/mine.souls.json"`. A short
+name is written into the copy's own folder, and goes away with it. The file holds the things, not the Soul or the past.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
@@ -289,17 +307,61 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
   a wrong name lists those there are) or from your export file, never from a served world or a world's folder. Its
-  name is `<template>-copy-<build>` (of a file, `world` in the template's place), the Soul's
+  name is `<template>-copy-<build>` (of a file, `world` in the template's place; without the build when it stays), the Soul's
   `status` gives that name and the whole build, and every answer carries the header `X-Souls-Copy`.
 - **What stays out.** Its programs get none of your shell's environment, so no key or sign-in set there reaches them;
   its accounts are local test ones; it listens on this machine's loopback address only. Its Soul has a home inside the
   copy's folder: your own `~/.souls` is not read.
-- **How it ends.** Ctrl-C ends its programs and its Soul and removes its folder. So does a kill, by a small watcher:
+- **How a throwaway copy ends.** Ctrl-C ends its programs and its Soul and removes its folder. So does a kill, by a small watcher:
   mostly within 2 seconds, and up to about 15 when a program does not end by itself. If one of its programs falls
   over, the last lines of that program's log are printed first. A build under way when `run.sh` alone is killed goes on
   to its end. Only when `run.sh` and its watcher are killed together, or the power goes, does a `souls-copy.*` folder
   stay in the temporary folder, and possibly its programs.
 - Without `--page` the address answers a Soul, not a browser.
+
+### A copy that stays
+
+With a folder of its own, new or empty, a copy is still there when you stop it:
+
+```sh
+v2/tools/dev/run.sh --copy pond-village --dir <folder>     # the first time; a file of `god export` goes too
+v2/tools/dev/run.sh --dir <folder>                         # from then on; --page draws it, as above
+v2/tools/dev/run.sh --dir <folder> --back                  # the worlds from before another engine ran it, if there are any
+```
+
+Its name, its address, its Soul, its creator and everything built in it are the same at every start. The folder keeps
+the port it began with, for the Soul knows the world by its address. Its path has at most 68 characters and no space.
+
+- **Its past.** While it runs, a copy saves what happens in it, minute by minute, in its own folder. With `--page` you can go
+  back to any minute since the first start: things stand where they stood then, on the ground as it was. The hours it was
+  stopped, or the computer slept, are not in it. For some seconds after a start, the last minute before the stop is not there yet. (A throwaway copy
+  has a past as well, for as long as it runs.)
+- **What it weighs.** The line `folder` says at each start how large the whole folder is and how far back the past goes. The
+  saved minutes have a limit of 2 GB: over it, the oldest hours keep only their first minute. Another limit, in bytes, is
+  `WORLDD_HISTORY_MOST_BYTES`, set for the command; it is the one thing a copy takes from your shell. What else the folder
+  holds, the record of every act among it, has no limit and grows as long as the world runs. In a measured hour with three
+  Souls at work the folder grew by 110 MB, 60 of them the past; the world's steps were as short as without a past.
+- **Time goes on without you.** A world's time never stops. What it was stopped for, it goes through at the next start, much
+  faster than the clock, with nothing left out: plants grow, and what was under way ends. When the computer slept with the
+  world running, the world notices within some seconds and does the same. The lines `time` say how long it was, how far it
+  has come, and when it is at the present again. A night of ten hours in the pond village takes about two
+  minutes; its Soul and its creator can act meanwhile.
+- **Another engine** may run it: your next build, a newer kit, or an older one. Before that engine gets at the folder, a copy of
+  the world is set aside in `<folder>.before/`; on a Mac or another disk that shares equal files it takes hardly any room. An
+  engine that cannot open the world ends, says why, and leaves the folder as it was, with the command that goes on with the
+  last one. When it opened the world and you want the old one back, stop it: `--back` lists the copies, and `--back <number>`
+  puts one in the folder's place. The world that was there is kept too, and a page that is still open shows it until you load
+  the page again. Between your own builds one copy a day is kept, and from before or after a kit every one. They are yours
+  to delete. A build you make while the world runs gets at it at the next start, never before.
+- **Newer kinds of things** in your checkout do not change a world that is there. The line `kinds` counts them and gives the
+  command that takes them. That command has no way back of its own, so copy the folder first. An older engine leaves out
+  what it cannot read of them.
+- **To be rid of the past,** stop the world and delete `store` in its folder, and `world/history` with it. The world goes on
+  where it was; from then on it saves no past, and there is no way to begin a new one. The start says so.
+- **How it ends.** Ctrl-C ends its programs and its Soul; the folder stays as it is. So does a kill, by the same small
+  watcher. To delete the world, stop it and delete the folder.
+- **One at a time.** A second start on a folder whose world runs says where that world is, and changes nothing.
+- A plain `--dir`, without `--copy`, is what it was: a test world for tools, with no past.
 
 ## Layout
 
