@@ -170,8 +170,13 @@ impl Engine {
         if self.fetches.left.contains_key(&(part, in_order(who))) {
             self.hand_up_plans.takes_more();
             let [a, b] = who.map(show);
-            let why = format!("{a} and {b} came to a stop with it on its way out");
-            return Err(stays_up(part, &why));
+            let why = format!(
+                "{} lies on a floor of this build; {a} and {b} came to a stop with it on its way out and are not asked \
+                 for it again for {} minutes; next: another member joins, or another such part is brought",
+                show(part),
+                LEFT_FOR / 60_000_000
+            );
+            return Err(refusal("member.part-above", why));
         }
         let mut found = self.fetches.found.lock().map_err(|_| unread())?;
         let old = found.get(&(part, who));

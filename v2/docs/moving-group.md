@@ -258,7 +258,8 @@ where they are too few, how many it takes.
 its floors: let down there when nobody could take it on, or put there by somebody. Once no part that lies on the ground
 does for the place, two of the crew stand under the floor's edge, slide the part out along its length to whichever side is
 clear, set it down there, and then carry it to its place as any other. Whoever is up on the build comes down first. While
-it cannot be slid out, the build says why (`member.part-above`) and looks again. Only parts carried by two are fetched.
+it cannot be slid out, the build says why (`member.part-above`) and looks again. Two who come to a stop with it on its way
+out let it down there and are not asked for it again for ten minutes; others are. Only parts carried by two are fetched.
 
 **Who could not does not go again first (#9142).** Where a crew finds no way to a place with its part, the place is open at
 once to as many others of the build, the narrowest and then the lowest of those with nothing in hand, whoever joined
