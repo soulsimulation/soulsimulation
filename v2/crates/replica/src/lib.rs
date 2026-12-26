@@ -5,6 +5,7 @@
 #![deny(clippy::float_arithmetic)]
 
 pub mod activity;
+pub mod addons;
 pub mod apply;
 pub mod arrange;
 pub mod arrival;
