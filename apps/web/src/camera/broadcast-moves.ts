@@ -68,6 +68,10 @@ export type MoveIn = {
   want?: Want;
   /** #6509: the beat's scale and movement; `souls[0]` is the Soul the scale is measured on. */
   ask?: Ask;
+  /** Indoors: the widest lens drawn, degrees tall, whatever a scale, a fit or a move asks. */
+  most?: number;
+  /** Indoors: the share of the frame's height the shot's first Soul keeps at least, unless a Soul of the shot would be cropped. */
+  tall?: number;
 };
 export type MoveOut = { eye: Vec3; look: Vec3; fov: number; move: MoveKind | null };
 
