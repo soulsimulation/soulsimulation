@@ -6,6 +6,8 @@
 //
 //   node tools/playtest/outing/outing.mjs --out <new folder> --ask <file: one plain request> [--names Wren,Moss,Juno]
 //        [--template worlds/templates/mars-bombay-beach.json] [--model claude-opus-5-6] [--minutes 45] [--quiet 180] [--client <a built client, soul's served/build.mjs --out>]
+//   --roads: the highway and the streets, the paved roads, say in this world's own copy of the template that cars drive on them both ways, so that a
+//   car keeps to them; no template says so yet.
 //   --fake: scripted minds (fake.mjs) in the agents' place, to try everything but the agents: no model, no login.
 //   V2_BIN, V2_REPLICA_PKG: the engine's programs and replica (v2/tools/dev/run.sh); without them they are built.
 //
@@ -32,7 +34,7 @@ import { closeViewers, pageKey, streamViewer } from '../observer/new-engine/stre
 import { fakeMind } from './fake.mjs';
 
 const { values: o } = parseArgs({ options: { out: { type: 'string' }, ask: { type: 'string' }, names: { type: 'string', default: 'Wren,Moss,Juno' }, template: { type: 'string', default: 'worlds/templates/mars-bombay-beach.json' },
-  model: { type: 'string', default: 'claude-opus-5-6' }, minutes: { type: 'string', default: '45' }, quiet: { type: 'string', default: '180' }, client: { type: 'string' }, homes: { type: 'string' }, fake: { type: 'boolean', default: false } } });
+  model: { type: 'string', default: 'claude-opus-5-6' }, minutes: { type: 'string', default: '45' }, quiet: { type: 'string', default: '180' }, client: { type: 'string' }, homes: { type: 'string' }, fake: { type: 'boolean', default: false }, roads: { type: 'boolean', default: false } } });
 if (!o.out || !o.ask) { console.error('outing.mjs --out <new folder> --ask <file>'); process.exit(2); }
 const dir = resolve(o.out);
 if (existsSync(dir)) { console.error(`${dir} exists: name a new folder`); process.exit(2); }
@@ -45,10 +47,16 @@ const text = (c) => (typeof c === 'string' ? c : (c ?? []).map((x) => x.text ?? 
 /** Where the car stands: in the right-hand lane of the road out of the camp, 14 m along it, facing the way out. */
 const [a, b] = L.right(L.CAR_WAY.map(([x, z]) => [x, z]), 1.75), l = Math.hypot(b[0] - a[0], b[1] - a[1]);
 const at = [a[0] + (b[0] - a[0]) * 14 / l, a[1] + (b[1] - a[1]) * 14 / l].map((v) => +v.toFixed(2)), yaw = +Math.atan2(b[0] - a[0], b[1] - a[1]).toFixed(4);
-const made = { template: o.template, map: 'content/worlds/mars/map.json', rows: [{ def: 'core/open-car@1', entry: 'eden:open_car', forms: 'own' }],
+let template = o.template;
+if (o.roads) {
+  const t = JSON.parse(readFileSync(resolve(REPO_ROOT, o.template), 'utf8')), names = [];
+  for (const b of t.batches) for (const q of b.ops) if (q.op === 'place' && ['core/street@1', 'core/road@1'].includes(q.def) && (q.name === 'highway-111' || q.about?.kind === 'street')) { q.params = { ...q.params, drive: 'both' }; names.push(q.name); }
+  writeFileSync(template = join(dir, 'template.json'), JSON.stringify(t)); say('marked as roads for cars', { names: names.join(' ') });
+}
+const made = { template, map: 'content/worlds/mars/map.json', rows: [{ def: 'core/open-car@1', entry: 'eden:open_car', forms: 'own' }],
   add: [{ op: 'place', def: 'core/open-car@1', name: 'camp-car', p: at, r: yaw }] };
 
-writeFileSync(join(dir, 'made.json'), JSON.stringify(made));
+writeFileSync(join(dir, 'made.json'), JSON.stringify({ ...made, template: o.roads ? 'template.json' : template }));
 
 const run = servedRun({ log: (s) => say('run', { s }) }), seats = [];
 let world, busy = 0, lastNews = Date.now(), over = null, newest = null;

@@ -1,6 +1,6 @@
 // TRIAL, never merged (#4932): pieces of an outing (outing.mjs), filmed on the page from the recorded world's own history, each
 // piece uncut and at real speed. The page runs on COPY/page/world, a copy of the record's world, so the record itself is never written to.
-//   REC (outing.mjs's OUT), PIECES (a JSON file of [{name, from, to (world µs), track ('car.jsonl') | null, camera: {back, up, side, ahead, fov} | {eye, at, fov}}]), WHICH (names)
+//   REC (outing.mjs's OUT), PIECES (a JSON file of [{name, from, to (world µs), path (the shot's own points) | nothing, track ('car.jsonl') | null, camera: {back, up, side, ahead, fov} | {eye, at, fov}}]), WHICH (names)
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { startOldPage } from '../../tools/playtest/arena/new-engine/old-page.mjs';
@@ -16,16 +16,16 @@ const evenly = (l) => { const out = []; for (let t = l[0][0], i = 0; t <= l.at(-
 let page, bad = 0;
 try {
   // the very facts it was made from (outing.mjs's made.json)
-  const made = JSON.parse(readFileSync(join(REC, 'made.json'), 'utf8'));
+  const made = JSON.parse(readFileSync(join(REC, 'made.json'), 'utf8')); if (made.template === 'template.json') made.template = join(REC, 'template.json');
   const { add, facts } = worldOf(made, dir);
   page = await startOldPage({ template: made.template, add, facts, dir: join(dir, 'page'), pkg: process.env.V2_REPLICA_PKG, bin: process.env.V2_BIN, timeoutMs: 400_000, log: (s) => say('page', { note: String(s).replace(/https?:\S+/g, '<page>').slice(0, 160) }) });
   say('the recorded world and its page run');
   for (const p of pieces) {
-    const rows = p.track ? evenly(readFileSync(join(REC, p.track), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) : null, c = p.camera, T = (p.to - p.from) / 1e6;
+    const rows = p.track ? evenly(readFileSync(join(REC, p.track), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))) : null, c = p.camera ?? {}, T = (p.to - p.from) / 1e6;
     const where = (t) => { let i = Math.round((t - rows[0][0]) / 50_000); i = Math.max(0, Math.min(rows.length - 1, i)); return rows[i]; };
     // the car's place and heading, evened over 1.2 s to each side, so that the camera never jerks
     const even = (t, s = 12) => { let x = 0, y = 0, z = 0, a = 0, b = 0, n = 0; for (let d = -s; d <= s; d++) { const r = where(t + d * 1e5); x += r[1]; z += r[2]; a += Math.sin(r[3]); b += Math.cos(r[3]); y += r[4] ?? 0; n++; } return { x: x / n, y: y / n, z: z / n, yaw: Math.atan2(a, b) }; };
-    const path = []; for (let at = 0; at <= T + 0.001; at += 0.25) {
+    const path = p.path ?? []; if (!p.path) for (let at = 0; at <= T + 0.001; at += 0.25) {
       if (c.eye) { path.push({ at, position: c.eye, target: c.at, fov: c.fov ?? 45 }); continue; }
       const q = even(p.from + at * 1e6, c.even ?? 14), h = even(p.from + at * 1e6, 25).yaw, f = [Math.sin(h), Math.cos(h)], r = [-f[1], f[0]];
       path.push({ at, position: [q.x - f[0] * c.back + r[0] * (c.side ?? 0), q.y + c.up, q.z - f[1] * c.back + r[1] * (c.side ?? 0)], target: [q.x + f[0] * (c.ahead ?? 4), q.y + 1, q.z + f[1] * (c.ahead ?? 4)], fov: c.fov ?? 46 });
