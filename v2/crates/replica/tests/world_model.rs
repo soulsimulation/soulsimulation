@@ -3,8 +3,8 @@
 
 use replica::ids::{FIXTURE_SCOPE_A, Id};
 use replica::world_model::{
-    DEPTH_LIMIT, Draft, FIXTURE_KINDS, FIXTURE_SCOPE_SOULS, FIXTURES, Refusal, Viewer, World,
-    check, parse_kinds, parse_world, show, take_revisions,
+    DEPTH_LIMIT, Draft, FIXTURE_KINDS, FIXTURE_SCOPE_SOULS, FIXTURES, Refusal, THINGS_HOLD, Viewer,
+    World, check, parse_kinds, parse_world, show, take_revisions, things_hold,
 };
 
 fn fixture(name: &str) -> &'static str {
@@ -265,6 +265,26 @@ fn a_slot_admits_by_category_read_from_the_childs_own_kind() {
         said.contains(") slot 1 does not admit souls:body ("),
         "{said}"
     );
+}
+
+/// What a kinds text says every kind of things holds, each kind of its text admits, those of things alone, and with no
+/// line changed: the kinds' names, which hash their lines, stay. A line that names no place, or a pin, is refused.
+#[test]
+fn a_place_that_things_hold_is_in_every_kind_of_things_and_in_no_hash() {
+    let text = "{1: \"eden:floor\", 2: \"place\", 11: [\"thing\"]}\n{1: \"eden:cottage\", 2: \"thing\", 11: [\"thing\"]}\n";
+    let mut kinds = parse_kinds(text).unwrap();
+    let before: Vec<String> = kinds.keys().cloned().collect();
+    things_hold(text, &mut kinds).unwrap();
+    assert!(kinds.values().all(|k| !k.children.contains("eden:floor")));
+    things_hold(&format!("{text}{THINGS_HOLD}eden:floor\n"), &mut kinds).unwrap();
+    for (name, kind) in &kinds {
+        let takes = kind.children.contains("eden:floor");
+        assert_eq!(takes, kind.owner == "thing", "{name}");
+    }
+    assert!(kinds.keys().eq(before.iter()));
+    for wrong in ["", "eden:floor eden:room", before[0].as_str()] {
+        assert!(things_hold(&format!("{THINGS_HOLD}{wrong}"), &mut kinds).is_err());
+    }
 }
 
 /// #7412: a world's kinds text lists a kind it takes at its own revision by both pins (`# souls-kind-taken <world pin>

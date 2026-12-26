@@ -655,6 +655,35 @@ pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<
     Ok(())
 }
 
+/// The line of a world's kinds text that says a place every kind of things in it may hold: `# souls-things-hold <plain
+/// name>`. It is beside the kind lines and in no kind's hash, so a world begun before it takes it at its next start.
+pub const THINGS_HOLD: &str = "# souls-things-hold ";
+
+/// Every kind of things among `kinds` admits `place`: whether a thing may hold a floor is no matter of which things
+/// stood in the world when it began.
+pub fn things_admit(kinds: &mut BTreeMap<String, Kind>, place: &str) {
+    for kind in kinds.values_mut().filter(|k| k.owner == "thing") {
+        kind.children.insert(place.to_owned());
+    }
+}
+
+/// What a kinds text's [`THINGS_HOLD`] lines say, on the kinds read from it: a creator's copy checks a floor in a thing
+/// as the world does.
+pub fn things_hold(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<(), Refusal> {
+    for line in text.lines().map(str::trim) {
+        let Some(place) = line.strip_prefix(THINGS_HOLD) else {
+            continue;
+        };
+        if Name::new(place).is_none() || plain(place) != place {
+            return source(format!(
+                "a place that things hold is one plain name: {line}"
+            ));
+        }
+        things_admit(kinds, place);
+    }
+    Ok(())
+}
+
 /// Reads the kinds file: one kind per line, `{1: name, 2: owner, 6: {slot: [admits]}, 11: [admits]}`. Each line is
 /// also read by T3's kind reader, and the kinds are keyed by their full names, `namespace:name@hash`.
 pub fn parse_kinds(text_: &str) -> Result<BTreeMap<String, Kind>, Refusal> {

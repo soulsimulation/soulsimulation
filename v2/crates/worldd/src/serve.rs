@@ -961,6 +961,12 @@ fn build_from(
             ));
         }
     }
+    // Every kind of things may hold a floor (`import_eden::load_with`), which a kind's own line need not say.
+    kinds_text.push_str(&format!(
+        "{}{}\n",
+        replica::world_model::THINGS_HOLD,
+        import_eden::FLOOR
+    ));
     let (root, ground) = match (im.nodes.get("world"), im.nodes.get("ground")) {
         (Some(r), Some(g)) => (*r, *g),
         _ => return Err("the facts have no world or no ground".into()),
@@ -1606,6 +1612,7 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
             }
         }
         built.rules.kinds.insert(pin.as_str().to_owned(), kind);
+        replica::world_model::things_admit(&mut built.rules.kinds, import_eden::FLOOR);
         added.push_str(line);
         added.push('\n');
         replacing.push((*pin).clone());
@@ -12561,6 +12568,17 @@ mod tests {
             built.kinds_text.starts_with(&prefix),
             "imported kind bytes are unchanged"
         );
+        // What every kind of things may hold is said once, beside the lines, and holds for each.
+        let hold = format!(
+            "{}{}",
+            replica::world_model::THINGS_HOLD,
+            import_eden::FLOOR
+        );
+        assert_eq!(built.kinds_text.lines().filter(|l| *l == hold).count(), 1);
+        for (name, kind) in &built.rules.kinds {
+            let takes = kind.children.contains(import_eden::FLOOR);
+            assert!(takes || kind.owner != "thing", "{name}");
+        }
         let mut exported = std::collections::BTreeMap::new();
         for line in built.kinds_text.lines() {
             exported.extend(parse_kinds(line).expect("a kind or boot annotation"));
