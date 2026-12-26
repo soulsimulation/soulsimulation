@@ -415,7 +415,8 @@ async fn main() {
         }
         let kept = d.run(&good_b, &mut *unit, &mut probe);
         out.push(("a good new build".into(), kept));
-        let before = records(&state_path(&root2, &world));
+        let count = || records(&state_path(&root2, &world)).map_or_else(|e| e, |n| n.to_string());
+        let before = count();
         let mut tl = Timeline::default();
         let t0 = Instant::now();
         let refused = d.roll_back(&older, &good_b, true, &mut *unit, &mut probe, &mut |s| {
@@ -427,7 +428,7 @@ async fn main() {
             &mut probe,
             false,
         );
-        let after = records(&state_path(&root2, &world));
+        let after = count();
         tl.0.push((
             t0.elapsed().as_millis(),
             format!(
@@ -476,15 +477,8 @@ async fn main() {
                 .display()
                 .to_string();
             println!(
-                "\nRehearsal (A5): scratch copy `{scratch}/log`; {} records copied; {} recorded intents fed, {} named ends ({} receipts, refused {:?}); served log `root/worlds/<world>/log`: its first {} bytes (SHA-256 {}…) the same after: {}.",
-                r.copied,
-                r.fed,
-                r.ended,
-                r.receipts,
-                r.refused,
-                r.served_len,
-                &r.served_sha[..16],
-                r.served_kept
+                "\nRehearsal (A5): scratch copy `{scratch}/log`, removed since; {} records copied; {} recorded intents fed, {} named ends ({} receipts, refused {:?}); served log `root/worlds/<world>/log`: every record in its first {} bytes there after: {}.",
+                r.copied, r.fed, r.ended, r.receipts, r.refused, r.served_len, r.served_kept
             );
             if !r.served_kept
                 || r.fed == 0

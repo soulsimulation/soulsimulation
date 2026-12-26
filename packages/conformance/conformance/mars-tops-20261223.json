@@ -1,0 +1,42 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-23 #9806 nine pieces of Mars furniture with their top where it is drawn (families/mars-tops.family.ts), each the mesh of its revision before with boxes of its own. The one finding is that mesh's triangle count, the same as pinned for core-mars-dry-goods-long-shelf@2. The nine new rows in known-20261015.json's qualificationGaps say the same as for every mesh.",
+  "findings": [
+    {
+      "def": "core-mars-dry-goods-long-shelf@3",
+      "hash": "a8229137b3fc99866297c65b94ec3c2f9d4cf641349334f81c47b56492b5b8fd",
+      "stage": "budget",
+      "code": "triangles",
+      "detail": "2316 > 600",
+      "fields": [
+        "defaults",
+        "random[0]",
+        "random[10]",
+        "random[11]",
+        "random[12]",
+        "random[13]",
+        "random[14]",
+        "random[15]",
+        "random[16]",
+        "random[17]",
+        "random[18]",
+        "random[19]",
+        "random[1]",
+        "random[20]",
+        "random[21]",
+        "random[22]",
+        "random[23]",
+        "random[2]",
+        "random[3]",
+        "random[4]",
+        "random[5]",
+        "random[6]",
+        "random[7]",
+        "random[8]",
+        "random[9]",
+        "size.scale.max",
+        "size.scale.min"
+      ]
+    }
+  ]
+}

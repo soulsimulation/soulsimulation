@@ -57,15 +57,15 @@ export class WorldLightning {
 
   private model(): ModelLike | null { return (this.layer as unknown as { model?: ModelLike | null }).model ?? null; }
 
-  /** Call every frame with the world tick the view shows. */
-  update(tick: number, camera: THREE.Camera, dt: number, reducedMotion = false) {
-    const m = this.model();
+  /** Call every frame with the world tick the view shows. `then`: a past moment's world state, in place of the world's now (#10225). */
+  update(tick: number, camera: THREE.Camera, dt: number, reducedMotion = false, then?: { weather: unknown }) {
+    const m = this.model(), state = then ?? m?.state;
     if (!this.layer.active || !m || !Number.isFinite(tick)) return;
-    this.keepLight(m, tick);
+    this.keepLight(state, tick);
     // first frame, a jump (replay, resync) or time running back: start from here, no backlog of old strikes
     if (this.lastTick < 0 || tick < this.lastTick || tick - this.lastTick > 400) this.lastTick = tick;
     else if (tick > this.lastTick) {
-      const list = strikesBetween(m.state as never, m.seed, m.ground().extent, this.lastTick, tick);
+      const list = strikesBetween(state as never, m.seed, m.ground().extent, this.lastTick, tick);
       this.lastTick = tick;
       for (const s of list) this.fire(s, camera, reducedMotion);
     }
@@ -167,8 +167,8 @@ export class WorldLightning {
    *  fair weather). Its programs are linked in parallel first (warmSceneChange: the scene compiled with the light and a bolt
    *  in it, both taken out again before the next frame), only 2 s after the arrival and in idle time, so it never competes with the arrival's frames.
    *  It leaves a minute after the storm and the last bolt; the programs without it are still cached then. */
-  private keepLight(m: ModelLike, tick: number) {
-    const now = performance.now(), w = (m.state as { weather?: { kind?: string; until?: number | null } } | null)?.weather;
+  private keepLight(state: unknown, tick: number) {
+    const now = performance.now(), w = (state as { weather?: { kind?: string; until?: number | null } } | null)?.weather;
     if (w?.kind === 'storm' && setWeatherInForce(w, tick)) this.lightWanted = Math.max(this.lightWanted, now + 60_000);
     const want = now < this.lightWanted;
     if (want && this.lightState === 'off' && arrivalOver()) {

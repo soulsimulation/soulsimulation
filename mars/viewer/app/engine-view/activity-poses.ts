@@ -6,6 +6,7 @@ import {swingAngle} from './play-motion.ts';
 import {storytellingPose} from './storytelling-pose.ts';
 import {WORLD_BEAT} from './clip-library.ts';
 import {DRAWS} from '../../../../apps/web/src/v2-engine/draws.generated.ts';
+import type {ConsumeMove} from './held-entry.ts';
 // Body activities (ACTIVITIES-v1, Core `mars:pose_v1`) as a cosmetic, random-access renderer layer: hand goals
 // relative to each shoulder, whole-body layouts (sitting on the ground, lying on the back), procedural cycles for
 // exercise/dance ids, and small hand props. Pure function of (activity, base, prop, seconds, id): canonical
@@ -69,6 +70,15 @@ export function pressWeight(p: FormPress, seconds: number): number {
   const off = p.second ?? p.contact;
   const at = (at: number) => at < p.contact ? ease((at-p.start)/(p.contact-p.start)) : at < off ? 1 : 1-ease((at-off)/(p.end-off));
   return p.cut !== undefined && t >= p.cut ? at(p.cut)*(1-ease((t-p.cut)/(p.end-off))) : at(t);
+}
+/** #10373: a bite of a held thing or a sip from it (the world's `consume` move) as such a press: the hand its record names
+ *  goes up with the thing by the first end, has it at the mouth until the second, and is back by the last; where the world
+ *  ended the move or its run sooner, it lowers from there. Undefined for a record that names no hand or not one alone. */
+export function consumePress(m: ConsumeMove | undefined): FormPress | undefined {
+  const hands = (m?.limbs ?? []).filter((l) => l === 'souls:hand-left' || l === 'souls:hand-right');
+  if (!m || hands.length !== 1 || m.ends.length < 3) return undefined;
+  const cut = Math.min(m.ended?.at ?? Infinity, m.runEnd?.at ?? Infinity), end = m.ends.at(-1)!;
+  return { hand: hands[0] === 'souls:hand-left' ? 'left' : 'right', start: m.start, contact: m.ends[0], second: m.ends[1], end, ...(cut < end ? { cut } : {}) };
 }
 /** #8129: how far the hand has gone from the press's first point to its second, 0 to 1: none before the contact, all of
  *  it at `second`, where it stays while the hand lowers; a cut keeps the share it had reached. 0 for a press with one point. */
@@ -177,16 +187,16 @@ export const SING_LET_GO = 1.0;
  *  2.5 s), and the seconds such a gesture takes to come back after it ends (`released`), from where it was at `priorAge`. */
 export const RETURNS: ReadonlySet<string> = new Set(['bow', 'point']);
 export const GESTURE_RETURN = 0.5;
-export { ONE_HAND_GESTURES } from './one-hand-gestures.ts';
+export { LOOPED, ONE_HAND_GESTURES } from './one-hand-gestures.ts';
 /** The arm the shared rigs' authored Wave clip (people.ts EXTRA_CLIPS) raises: the body's left. */
 export const WAVE_CLIP_HAND = 'left';
-/** A one-hand frame on the recorded hand: a frame whose right arm alone has a goal, recorded on the left, has it on the
- *  left arm instead (mirrored across the body by that arm's outward sign), with its weights and curl; the right arm is
- *  left to the base posture. Any other frame, or the right hand, is returned as it is. Pure. */
+/** A one-hand frame on the recorded hand: a frame whose right arm alone has a goal, or works while the left one only rests
+ *  (`rest`), recorded on the left, has it on the left arm instead (mirrored across the body by that arm's outward sign), with
+ *  its weights and curl; the right arm is left to the base posture, or rests. Any other frame, or the right hand, is returned as it is. Pure. */
 export function onRecordedHand(f: ActivityFrame | null, hand: 'left' | 'right' | undefined): ActivityFrame | null {
-  if (!f || hand !== 'left' || !f.hands || f.hands[0] || !f.hands[1]) return f;
+  if (!f || hand !== 'left' || !f.hands || (f.hands[0] && !f.rest?.[0]) || !f.hands[1]) return f;
   const swap = <T>(pair: [T, T]): [T, T] => [pair[1], pair[0]];
-  return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}),
+  return { ...f, hands: swap(f.hands), ...(f.handW ? { handW: swap(f.handW) } : {}), ...(f.handWeights ? { handWeights: swap(f.handWeights) } : {}), ...(f.rest ? { rest: swap(f.rest) } : {}),
     ...(f.curl ? { curl: swap(f.curl) } : {}), ...(f.rootHands ? { rootHands: swap(f.rootHands) } : {}) };
 }
 /** Singing at a mic stand: the right hand eases onto the mic and holds it there; the left hangs easy and moves a little
@@ -339,7 +349,8 @@ export function activityFrame(activity: string, base: string, seconds: number, i
     case 'paint': { const k = tri(t * 0.7), s = Math.sin(t * 3.1) * 0.06;
       f.hands = [[0.22, 0.06, -0.42], [0.5, 0.06 + s, -0.08 + 0.12 * k]]; f.look = 0.05; return f; }
     // #2197: seated, the hands rest above the lap (over the thighs, not in them) and the right hand lifts the food to the mouth
-    case 'eat': { const k = S(Math.max(0, Math.sin(t * 0.9))), ground = opts.groundSeat || base === 'sit-ground', lap = ground ? 0.4 : seated ? 0.3 : 0, fwd = ground ? -0.14 : 0;
+    // #10373: it goes to its place first, then to the mouth: a hand that comes from a reach is not flung there
+    case 'eat': { const k = S(Math.max(0, Math.sin(t * 0.9))) * S(Math.min(1, opts.since ?? 1)), ground = opts.groundSeat || base === 'sit-ground', lap = ground ? 0.4 : seated ? 0.3 : 0, fwd = ground ? -0.14 : 0;
       f.hands = [[0.3 + fwd, -0.1, down - 0.08 + lap], [0.32 + fwd * (1 - k) - 0.14 * k, -0.08 - 0.08 * k, down - 0.04 + lap * (1 - k) + 0.48 * k]]; f.mouth = k; f.rest = [true, false]; f.look = 0.3 * (1 - k); return f; }
     case 'drink': { const k = S(Math.max(0, Math.sin(t * 0.6) * 1.3 - 0.3));
       f.hands = [null, [0.3 - 0.13 * k, -0.06 - 0.1 * k, down + 0.06 + 0.42 * k]]; f.look = -0.15 * k; return f; }

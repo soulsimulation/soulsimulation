@@ -139,13 +139,12 @@ fn machine_a(args: &[String]) -> R<()> {
     std::thread::spawn(move || {
         loop {
             let at = unix_us();
-            match shipper.due(at) {
-                Ok(s) => {
-                    for s in s {
-                        ship_say(format!("shipped {at} {} {} {}", s.name, s.key, s.bytes));
-                    }
-                }
-                Err(e) => ship_say(format!("ship-failed {at} {e}")),
+            let pass = shipper.due(&unix_us);
+            for s in pass.shipped {
+                ship_say(format!("shipped {at} {} {} {}", s.name, s.key, s.bytes));
+            }
+            for (name, e) in pass.failed {
+                ship_say(format!("ship-failed {at} {name} {e}"));
             }
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
@@ -315,7 +314,7 @@ fn conduct(args: &[String]) -> R<()> {
     for r in &restored {
         println!("  {}: {} files, {} bytes", r.name, r.files, r.bytes);
     }
-    let left = unlisted(&b, &checked_in()?);
+    let left = unlisted(&b, &checked_in()?)?;
     println!(
         "  files no line covers: {}",
         if left.is_empty() {

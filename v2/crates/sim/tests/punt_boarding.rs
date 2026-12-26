@@ -25,7 +25,7 @@ fn a_punt_is_boardable_only_at_its_stop() {
     let chair = Id::new(Scope([0x36; 16]), 3).unwrap();
     let mut slots = Slots::new();
     slots.moving(punt, &own, home).unwrap();
-    let away = |r: Result<(), replica::effects::Refusal>| r.map_err(|e| e.name);
+    let away = |r: Result<(), replica::effects::Told>| r.map_err(|e| e.refusal.name);
 
     // Its own loop: boardable in its stop while a crossing's time is left, not after, not out on the loop.
     assert_eq!(away(slots.boardable(punt, 0)), Ok(()));
@@ -47,6 +47,11 @@ fn a_punt_is_boardable_only_at_its_stop() {
         Err("boarding-frame-away"),
         "standing offshore"
     );
+    // #9480: nobody can say when it is back, so no number is said and no wait is its next step.
+    let r = slots.boardable(punt, 200 * m).unwrap_err();
+    assert_eq!(r.next, None);
+    let bare = format!("{} is not at its stop", replica::world_model::show(punt));
+    assert_eq!(r.refusal.detail, bare);
     // Rowed back to its home and standing there: boardable again.
     let back = once(out, &[home], 200 * m).unwrap();
     slots.moving(punt, &back, home).unwrap();
@@ -55,6 +60,14 @@ fn a_punt_is_boardable_only_at_its_stop() {
         Err("boarding-frame-away"),
         "on its way"
     );
+    // #9480: its course brings it home: the wait until then is the next step, and true.
+    let r = slots.boardable(punt, 210 * m).unwrap_err();
+    let Some(replica::intents::NextStep::Wait { s }) = r.next.as_deref() else {
+        panic!("a wait: {r:?}")
+    };
+    let then = |s: i64| slots.boardable(punt, 210 * m + s * 1_000_000).is_ok();
+    let s = i64::try_from(*s).unwrap();
+    assert_eq!((then(s), then(s - 1)), (true, false), "{r}");
     assert_eq!(away(slots.boardable(punt, 300 * m)), Ok(()), "home");
     // A thing on no course is not asked.
     assert_eq!(away(slots.boardable(chair, 0)), Ok(()));

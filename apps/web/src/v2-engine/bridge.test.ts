@@ -7,6 +7,7 @@ import { BEHIND_US, CHUNK, LATE_PART_MS, PLAY_DELAY, V2Bridge, soulIdOf } from '
 import { doingOf } from './doing.ts';
 import { handOver, type HandedTo } from './hand-over.ts';
 import { DT, TICK_US } from './takes.ts';
+import { validChunks } from '../WorldGeometry.ts';
 import { defaultLookOf, entityWithLook, seededLookOf, seededLooksReady } from './take-bodies.ts';
 await seededLooksReady();
 import { setCarryHeading } from './carry-heading.ts';
@@ -468,6 +469,21 @@ test('#5566: a chunk made before its samples came is made again before it plays,
   } finally { performance.now = now; }
 });
 
+test('each part is told of once, when all of it has been taken in: the page looks at it then; never after a stop', () => {
+  const b = new V2Bridge({ rulesVersion: 'test/1' }), told: (number | null)[] = [];
+  const worker: { onmessage?: (e: { data: unknown }) => void; postMessage(): void; terminate(): void } = { postMessage() {}, terminate() {} };
+  b.onPart = () => told.push(b.view.newestTo);
+  b.start('/s/w/', () => worker as never);
+  const post = (m: unknown) => worker.onmessage!({ data: m }), at = (n: number) => T0 + n * 500_000;
+  post({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+  assert.deepEqual(told, []);
+  post(part(0, [])); post(part(1, []));
+  post({ t: 'pointer', p: { newest: 1, newestTo: at(2), period: 500_000, anchorWorld: at(2), anchorWallMs: 0, quietUntil: at(2) + 350_000 } });
+  assert.deepEqual(told, [at(1), at(2)], 'a pointer brings no change of the world');
+  b.stop(); b.receive(part(2, []) as never);
+  assert.equal(told.length, 2);
+});
+
 test('#8088: each time the takes are replaced they are handed on once, inside the receive that did it; never after a stop', () => {
   const now = performance.now;
   let clock = 0;
@@ -766,4 +782,19 @@ test('inside the window a ticker event or a heard turn given again is shown once
   b.heard(heard);
   assert.deepEqual(b.view.ticker.map((l) => l.text), ['Ada waved']);
   assert.equal(b.view.conversations.filter((m) => m.kind === 'conversation.turn').length, 1);
+});
+
+test('#8116: the page has the same checked chunk from one window to the next, so what it worked out from it is kept', () => {
+  const bridge = new V2Bridge({ rulesVersion: 'test/1' });
+  bridge.receive({ t: 'snapshot', s: { nodes: [world, building, floor, body], removed: [] } });
+  const seen = (n: number) => { bridge.receive(part(n, [['b.7', 'w.2', null, T0 + n * 500_000, 1_000_000 + n * 100_000, 0, 0]])); return validChunks(bridge.view.takes.chunks); };
+  let before = seen(0); let kept = 0;
+  for (let n = 1; n < 14; n++) {
+    const now = seen(n), was = new Map(before.map((c) => [c.fromTick, c]));
+    for (const c of now) { const o = was.get(c.fromTick); if (o) { assert.equal(c, o, `the chunk from tick ${c.fromTick} is the same object at part ${n}`); kept++; } }
+    // and it is what the check makes of it: a copy that is not yet kept reads the same
+    assert.deepEqual(JSON.parse(JSON.stringify(validChunks(structuredClone(now)))), JSON.parse(JSON.stringify(now)));
+    before = now;
+  }
+  assert.ok(kept > 20, `${kept} chunks seen again`);
 });

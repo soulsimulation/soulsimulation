@@ -22,6 +22,7 @@ Paths start in `v2/crates`. Creator edit claims play no role.
   `raise_resumed` turns a recognized interrupted raise into lowering.
 * **Seated support.** Put can end a carry while `hold_standing` records continuing grips.
   In `sim/src/structure/mod.rs`, `Assembly::holders` counts started holds and kept shares.
+  A share is kept for a holder who went, and ends as its crew takes the part out or lays it down.
   `Assembly::held_up` checks required holders or bracing. `Structure::check` checks the proposed
   change. Only joints declared for that pair count (`Assembly::joint`, `Structure::joint_link`).
 * **Joined work.** In `worldd/src/steps.rs`, `Engine::member_builds` assigns workers per pass.

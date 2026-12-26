@@ -67,6 +67,32 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
+A crew of two whose set-down is refused because somebody stands where the part would rest, or because it would tip
+there, carries it aside and sets it down there (#9242), a minute after it was stopped on its way: at most 3 m at a
+time, by the crew's ordinary walk, to ground where it rests by the ordinary set-down's own rules, over nobody and past
+nobody who stands on the way. Where there is such ground, it lies clear of the build's places and loose parts, and of
+where the next part is laid down to be raised. So does a crew that waits while one of its carriers shuts the way of
+somebody who is not of the build and has come no nearer for some seconds. The build says that it is carried aside and
+because of whom. The place is passed over until that body has moved or a minute has gone, and then the build takes the
+part up again by itself. One lift is carried aside at most four times, a way that is given up counted too. After that,
+and where no such ground is found, the crew holds the part and the build names who stands beneath it, as before, until
+its way or the ground beneath it is clear. A crew of three or four always does so: it is not carried aside yet. Nor is
+one that takes an assembly apart (#7793): it holds, and the activity names who stands there. Nobody outside the build
+is moved. A member of it who stands beneath with empty hands is walked off, also under a carry that was broken off; when
+an assembly is taken apart, not under one that was broken off.
+
+A part that would tip where it is laid down to be raised, because something lies there, is not held that long (#6503):
+half a minute on, a crew of two carries it back to where it lay, or aside as above where it cannot. The build names what
+lies there from the first, and who can carry it. The place is tried again once any of that is not where it was, also if
+it was moved while the crew was still on its way back, or a member has joined; with nothing to name, a minute on too.
+Where what lies there is another part that would do for that place, the crew takes that one next. Each is brought once:
+that the build's own crew has one in its hands does not have the others tried again.
+
+A part being raised over somebody stays leaning, held, and is lowered once they have gone. While they stay, its crew
+stands it up again when its place allows it, at most three times. A crew that is refused the turn or the lowering at the
+spot where it lays such a part down waits with the same end as a refused put: a minute, then the part is set down and
+the place passed over.
+
 If the world sets a lifted part down on its way before a fit, the build counts that failed delivery against the
 empty place. The second failure passes the place over and records the reason even when a different crew took
 the part. Moving the named obstruction, a new join or a minute of world time lets the build try again. Filling

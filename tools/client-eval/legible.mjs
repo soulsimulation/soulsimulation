@@ -9,11 +9,12 @@
 //   the refusal's next step the answer's own next step (a `fix`, a `try`) is taken, then the act is asked again, and so
 //                           on for up to MAX_STEPS answers: `cured` in so many commands, `not-cured` (the step was done
 //                           and the same refusal came back), `step-refused` (the step itself was refused and named no
-//                           further one), `loop` (a step came round a third time), `found-none` (the step was to find
-//                           a thing and `find` names none), `gave-up` (more than MAX_STEPS answers), `already` (refused
+//                           further one), `loop` (a step came round over MAX_REPEATS times), `found-none` (the step was to find
+//                           a thing and `find` names none), `unread` (a set-down was sent and the hand could not be read after), `gave-up` (more than MAX_STEPS answers), `already` (refused
 //                           because it is so already: nothing to do), or no step at all: `none`,
 //                           `words` (a next step in words only), `wait`, `another` (only another Soul can), `other`
-//                           (the answer names something else to do and says it is no way to this act)
+//                           (the answer names something else to do and says it is no way to this act). Every step
+//                           named that was itself refused to the same Soul then, or led nowhere, is listed (`nowhere`)
 //   receipt against state   an act the world ended as done whose own entry says what it sets (`set` to a value, the
 //                           thing into the hand, the body into the thing) and the Soul's reads do not show it two
 //                           seconds later (`effect-unseen`); an act never taken after which the thing or the Soul
@@ -36,6 +37,8 @@ import { TEMPLATE, finish, heldIds, judge, run, settle, summary } from './every-
 const ID = /[0-9a-f]{32}-\d+/g;
 /** The most answers whose next step is taken for one act. */
 export const MAX_STEPS = 4;
+/** How many times one step is taken again while each time moves the refusal's words (a count on its way). */
+export const MAX_REPEATS = 12;
 const SETTLE_MS = 2000;
 const scrub = (t) => String(t ?? '').replace(ID, '<id>');
 const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -121,10 +124,16 @@ const WRONG_WORD = new Set(['bad_input', 'act-not-offered', 'form-unknown']);
 async function take(seat, s, id) {
   if (s.kind === 'act') {
     const a = await finish(seat, await seat.cli(...s.cli));
-    // a command with no receipt to wait for (`set-down`, `leave`): sent and not refused, it is given its time to land
-    const plain = s.cli[0] !== 'act' && s.cli[0] !== 'join' && a?.ok === true && !a?.phase && !a?.code;
-    if (plain) await new Promise((r) => setTimeout(r, 3000));
-    const v = (a?.sent === undefined || plain) && a?.ok !== false ? { result: 'done' } : judge(a);
+    // `set-down <id>` has no receipt to wait for: sent is not yet an outcome, so the hand is read afterwards
+    if (s.cli[0] === 'set-down' && a?.ok === true && a?.sent === true) {
+      await new Promise((r) => setTimeout(r, 3000));
+      const look = await seat.cli('look');
+      // no read of the hand (the look failed, or names no `holding`): not known, neither done nor misled
+      if (!look || look.ok === false || look.holding === undefined) return { ok: false, commands: 1, answer: null, code: 'unread' };
+      const down = !heldIds(look.holding).includes(s.cli[1]);
+      return { ok: down, commands: 1, answer: a, code: down ? null : 'still-in-hand' };
+    }
+    const v = a?.sent === undefined && a?.ok !== false ? { result: 'done' } : judge(a);
     return { ok: v.result === 'done', commands: 1, answer: a, code: v.code ?? v.why ?? null };
   }
   const found = ((await seat.cli(...s.cli)).found ?? []).filter((r) => r.id && r.id !== id).slice(0, 4);
@@ -151,18 +160,24 @@ export async function follow(seat, a, id, again, code) {
   // refused because it is so already ("it is already not locked; nothing needs doing"): nothing to follow
   if (/nothing needs doing/.test(String(a?.dropped?.[0]?.detail ?? a?.detail ?? ''))) return { end: 'already', commands: 0, steps: [] };
   let cur = a, commands = 0, before = said(a).reason;
-  for (let n = 0; n < MAX_STEPS; n++) {
+  // a step that comes again after the refusal's words moved (a count one nearer: five slices before `finish`) is the
+  // same advice still true: it is taken again, up to MAX_REPEATS times, and does not use up the steps
+  let repeats = 0;
+  for (let n = 0; n < MAX_STEPS + repeats; n++) {
     const s = stepOf(cur, id);
     if (!s) return { end: n ? 'step-refused' : 'none', commands, steps, ...(n ? { last: said(cur) } : {}) };
     if (s.kind !== 'act' && s.kind !== 'find') return { end: n ? `then-${s.kind}` : s.kind, commands, steps: [...steps, scrub(s.key)] };
     seenKeys.set(s.key, (seenKeys.get(s.key) ?? 0) + 1);
-    if (seenKeys.get(s.key) > 2) return { end: 'loop', commands, steps: [...steps, scrub(s.key)] };
+    if (seenKeys.get(s.key) > 1) repeats++;
+    if (repeats > MAX_REPEATS) return { end: 'loop', commands, steps: [...steps.slice(0, 3), `… ${steps.length - 3} more`, scrub(s.key)] };
     const t = await take(seat, s, id);
     // the step is the act itself, once more ("send the same again")
     if (s.cli?.[1] === again[1]) return { end: t.ok ? 'cured' : 'not-cured', commands: commands + 1, steps: [...steps, 'the same again'], ...(t.ok ? {} : { code }) };
     commands += t.commands;
     steps.push(`${scrub(s.key)} → ${t.ok ? 'done' : `refused ${t.code ?? ''}`.trim()}`);
-    if (!t.ok) { if (!t.answer) return { end: t.code === 'found-none' ? 'found-none' : 'step-refused', commands, steps, code: t.code }; cur = t.answer; continue; }
+    // the same act on another thing ("find one like it, then ask again", of a loaf already eaten): done is done
+    if (t.ok && s.kind === 'act' && said(cur).code === 'thing-missing' && s.cli[0] === again[0] && String(s.cli[1]).split(':')[0] === String(again[1]).split(':')[0]) return { end: 'cured', commands, steps };
+    if (!t.ok) { if (!t.answer) return { end: t.code === 'found-none' || t.code === 'unread' ? t.code : 'step-refused', commands, steps, code: t.code }; cur = t.answer; continue; }
     const b = await finish(seat, await seat.cli(...again));
     commands += 1;
     const v = judge(b);
@@ -223,6 +238,18 @@ export const PROVOKED = {
     const chairs = ((await a.cli('find', 'chair')).found ?? []).filter((r) => r.id && /chair/.test(r.kind));
     if (chairs.length < 2 || judge(await finish(a, await a.cli('act', `sit:${chairs[0].id}`, '--wait'))).result !== 'done') return null;
     return { id: chairs[1].id, cli: ['act', `sit:${chairs[1].id}`, '--wait'] };
+  },
+  // A hold the client does not end by itself (it rises from a chair before a walk): lying on a rug, and aboard a thing
+  // that moves. The world's words must name the thing and a step that works from there.
+  'walk to a thing while lying on a rug': async (a, b, w) => {
+    const rug = await w.first(a, 'carpet', (r) => /carpet|rug/.test(r.kind)), lamp = await w.first(a, 'lamp', () => true);
+    if (!rug || !lamp || judge(await finish(a, await a.cli('act', `lie_down:${rug.id}`, '--wait'))).result !== 'done') return null;
+    return { id: lamp.id, cli: ['act', `walk:${lamp.id}`, '--wait'] };
+  },
+  'walk to a thing while aboard a boat': async (a, b, w) => {
+    const boat = await w.first(a, 'narrowboat', (r) => /narrowboat/.test(r.kind)), lamp = await w.first(a, 'lamp', () => true);
+    if (!boat || !lamp || judge(await finish(a, await a.cli('act', `ride:${boat.id}`, '--wait'))).result !== 'done') return null;
+    return { id: lamp.id, cli: ['act', `walk:${lamp.id}`, '--wait'] };
   },
   'lie on a chair': async (a, b, w) => { const c = await w.first(a, 'chair', (r) => /chair/.test(r.kind)); return c ? { id: c.id, cli: ['act', `lie:${c.id}`, '--wait'] } : null; },
   'rise while standing': async () => ({ id: null, cli: ['act', 'rise', '--wait'] }),
@@ -322,6 +349,15 @@ export function outcome(r) {
 /** The ends that leave the agent with a true way on, or with nothing to do. */
 const GOOD = new Set(['cured', 'already', 'wait']);
 
+/** What became of a printed next step that did not hold (#9480): every one, followed, gets the Soul further or is refused
+ *  for a reason that does. `refused <code>`, the step named was itself refused to the same Soul at that moment, even
+ *  when a later one cured; else the end the follow came to with no way on; else null. */
+export const LED_NOWHERE = new Set(['not-cured', 'step-refused', 'found-none', 'loop', 'gave-up']);
+export function ledNowhere(f) {
+  const no = f?.steps?.map((s) => / → (refused.*)$/.exec(s)?.[1]).find(Boolean);
+  return no ?? (LED_NOWHERE.has(f?.end) ? f.end : null);
+}
+
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
 
 /** The three readings of a sweep's rows (first tries only: `follow` and the reads are made once per act). */
@@ -343,6 +379,7 @@ export function readings(rows) {
     tries: first.length, outcome: count(first, outcome),
     checkPassedRefused: first.filter((r) => outcome(r) === 'check-passed-refused').map((r) => ({ kind: r.kind, act: r.act, code: r.code, reason: scrub(r.reason) })),
     refused: refused.length, ends: count(refused, (r) => r.follow.end), curedIn: median(refused.filter((r) => r.follow.end === 'cured').map((r) => r.follow.commands)), byCode,
+    nowhere: refused.filter((r) => ledNowhere(r.follow)).map((r) => ({ kind: r.kind, act: r.act, code: r.code, how: ledNowhere(r.follow), end: r.follow.end, reason: scrub(r.reason).slice(0, 200), steps: r.follow.steps })),
     doneWithEffects: done.filter((r) => r.effects > 0).length, unseen: done.filter((r) => r.unseen).map((r) => ({ kind: r.kind, act: r.act, unseen: r.unseen })),
     changedUnasked: first.filter((r) => r.changedUnasked).map((r) => ({ kind: r.kind, act: r.act, code: r.code, changed: r.changedUnasked })),
   };
@@ -359,6 +396,7 @@ export function markdown(now, was = null) {
   for (const k of ['done', 'stopped-by-client', 'check-passed-refused', 'refused-unchecked', 'taken-then-refused', 'unfinished', 'not-set-up']) out.push(row(k, (c) => pct(c.outcome[k] ?? 0, c.tries)));
   out.push('', '### A refusal\'s own next step, followed', '', head, rule, row('refusals', (c) => c.refused));
   for (const k of [...new Set(cols.flatMap((c) => Object.keys(c.ends)))]) out.push(row(k, (c) => pct(c.ends[k] ?? 0, c.refused)));
+  out.push(row('a step named that was itself refused, or led nowhere', (c) => pct(c.nowhere?.length ?? 0, c.refused)));
   out.push(row('commands to the act done, median of the cured', (c) => c.curedIn ?? ''));
   out.push('', '| refusal | n | what following its next step came to | an example that was not cured |', '|---|---|---|---|');
   const codes = [...new Set(cols.flatMap((c) => Object.keys(c.byCode)))].sort((a, b) => (now.byCode[b]?.n ?? 0) - (now.byCode[a]?.n ?? 0));
@@ -368,6 +406,7 @@ export function markdown(now, was = null) {
     out.push(`| ${c} | ${was ? `${was.byCode[c]?.n ?? 0} → ${now.byCode[c]?.n ?? 0}` : now.byCode[c].n} | ${cell(was ? `${say(was)} → ${say(now)}` : say(now))} | ${cell(e && !GOOD.has(e.end) ? `${e.kind} ${e.act}: ${e.reason} ⇒ ${e.steps.join('; ') || 'no step'} (${e.end}${e.last ? `: ${e.last.code}: ${e.last.reason}` : ''})` : '')} |`);
   }
   out.push('', '### Receipt against state', '', head, rule, row('acts done whose entry names an effect a read shows', (c) => c.doneWithEffects), row('of those, the effect not seen', (c) => c.unseen.length), row('refused before the world took it, yet something read differently', (c) => c.changedUnasked.length), '');
+  for (const u of now.nowhere ?? []) out.push(`- next step no way on: ${u.kind} ${u.act}: ${u.how}${u.end === u.how ? '' : ` (then ${u.end})`}: ${cell(u.reason)} ⇒ ${cell(u.steps.join('; '))}`);
   for (const u of now.unseen) out.push(`- effect unseen: ${u.kind} ${u.act}: ${cell(u.unseen.join(', '))}`);
   for (const u of now.changedUnasked) out.push(`- changed unasked: ${u.kind} ${u.act} (${u.code}): ${u.changed.join(', ')}`);
   for (const u of now.checkPassedRefused) out.push(`- check passed, refused: ${u.kind} ${u.act}: ${u.code}: ${cell(u.reason)}`);
@@ -395,7 +434,7 @@ if (isMain(import.meta.url)) {
     const kept = { schema: 'souls-legible/1', commit, client, date: new Date().toISOString().slice(0, 10), template: opt('template') ?? TEMPLATE, ran_s: Math.round(ms / 1000), sweep: summary(rows), readings: r, rows };
     if (opt('out')) writeFileSync(opt('out'), JSON.stringify(kept, null, 1) + '\n');
     if (opt('md')) writeFileSync(opt('md'), markdown(r));
-    console.log(JSON.stringify({ sweep: kept.sweep, outcome: r.outcome, ends: r.ends, unseen: r.unseen.length, changedUnasked: r.changedUnasked.length }, null, 1));
+    console.log(JSON.stringify({ sweep: kept.sweep, outcome: r.outcome, ends: r.ends, nowhere: r.nowhere.length, unseen: r.unseen.length, changedUnasked: r.changedUnasked.length }, null, 1));
     console.log(`ran in ${kept.ran_s} s`);
   } else {
     console.error('usage: legible.mjs run --dir .local/<fresh> [--seats n] [--kinds a,b] [--template <t>] [--no-follow] [--out t.json] [--md t.md] | table <t.json> [<after.json>] [--md t.md]');

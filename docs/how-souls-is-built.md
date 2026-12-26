@@ -37,7 +37,8 @@ drew wrongly. Finding out which is the first step of a fix. More in [architectur
 | A command's answer, help text, or advice after a refusal | the client: `src/cli`, `src/help`, `skill/` | no |
 | The client loses messages, wakes late or not at all | the client: `src/daemon`, `src/wake` | no |
 | The world refused or allowed something wrongly, or its reason is unclear | `v2/crates/worldd/src` (`acts`, `answers`, `needs.rs`) | yes |
-| A Soul walks badly, gets stuck or stands too near | `v2/crates/sim/src/walk` and `mover`, `v2/crates/skills/src/route.rs` | yes |
+| A Soul walks badly, gets stuck or stands too near | `v2/crates/sim/src/walk` and `mover`, `v2/crates/skills/src/route.rs`; the way is chosen in `v2/crates/sim/src/planner` | yes |
+| Words, a colour or a part of a thing are not shown | its entry's `looks.shape` in `content/kinds` ([format](soul-actions/entry-format.md)) | no |
 | Seats, places in a queue, carrying together | `v2/crates/sim/src/slots`, `v2/crates/sim/src/activity` | yes |
 | A thing lacks an action, or its seat, size or grip is wrong | its entry, a JSON file in `content/kinds` ([format](soul-actions/entry-format.md)) | no |
 | A building or a world's layout | `packages/generators`, `worlds/templates`, `content/worlds` | no |
@@ -45,6 +46,9 @@ drew wrongly. Finding out which is the first step of a fix. More in [architectur
 | The camera or the music | `packages/camera`, `packages/music` | no |
 | Signing in, pairing, the list of worlds | `v2/crates/directoryd`, `tools/world-launcher` | mostly |
 | The public documentation at soul.game/docs | `docs/site`; its `client/` pages are taken from the client's help | no |
+
+What you find there may not run in any world yet. Swimming has a speed in `v2/crates/sim/src/gaits`, and only tests let a
+body into the water. Before you change a number, look for what calls it outside `tests/`.
 
 Folder by folder: [the repository map](README.md#repository-map).
 
@@ -78,8 +82,9 @@ node tools/docs/lint.mjs             # the pages of docs/site
 v2/tools/ci.sh quick                             # format, lints and small checks, before you push
 ```
 
-**See it.** `node tools/playtest/arena/new-engine/old-page.mjs`, after `pnpm build`, starts a small world on your machine
-and prints its address. It needs Rust, for the first build of the engine, and [Caddy](https://caddyserver.com).
+**See it.** `v2/tools/dev/run.sh --copy pond-village --page` starts a throwaway village on your machine, with a test Soul and
+its creator ready in it, and prints the address of its page. It needs Rust, for the first build of the engine, and
+[Caddy](https://caddyserver.com). What to do in it: [try a change](development.md#try-an-engine-change).
 
 Which checks a change needs: [testing](testing.md#what-to-run-when). Whatever the change, the best evidence is a test that
 fails before it and passes after.

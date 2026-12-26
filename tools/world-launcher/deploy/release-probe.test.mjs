@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { folder } from './probe-edits.stand-in.mjs';
 
 const PROBE = process.env.RELEASE_PROBE || join(dirname(fileURLToPath(import.meta.url)), 'release-probe.mjs');
 const BUILD = 'we-aaaaaaaaaaaa';
@@ -26,15 +27,25 @@ window.__soulsV2 = { newestTo: 1, error: null };${moving ? ' setInterval(() => {
 const DROP_PAGE = `<!doctype html><title>eden</title><body>Eden<script>
 const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/w/drop/ws'); setTimeout(() => ws.close(), 3000);
 </script></body>`;
+// a page that ends loading only once its script has read the world's welcome: its picture is held by the origin until the
+// script says so, so the welcome always comes before the probe's mark, which follows the load
+const EARLY_PAGE = `<!doctype html><title>eden</title><body>Eden<script>
+const k = Math.random(); document.write('<img src="/w/early/hold?' + k + '">');
+const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/w/early/ws'); ws.addEventListener('message', () => { fetch('/w/early/heard?' + k); });
+</script></body>`;
 
 function origin({ isUp, builds = {}, siteBefore = null }) {
   const sockets = new Set(); let site = 0;
+  const heard = new Set(), held = new Map();   // the early page's held pictures, by its key
   const server = createServer((req, res) => {
     const path = req.url.split('?')[0];
     if (path === '/w/down/' || !isUp()) { res.writeHead(503, { 'content-type': 'text/plain' }); res.end('world unavailable'); return; }
     if (path === '/__sim/healthz') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, build: siteBefore && site++ < 2 ? siteBefore : BUILD })); return; }   // siteBefore: the build before the release (the two marks' reads)
+    const key = req.url.split('?')[1];
+    if (path === '/w/early/hold') { const send = () => { res.writeHead(204); res.end(); }; if (heard.has(key)) send(); else held.set(key, send); return; }
+    if (path === '/w/early/heard') { heard.add(key); held.get(key)?.(); res.writeHead(204); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/html' });
-    res.end(path === '/w/v2/' ? V2_PAGE(true) : path === '/w/v2-stuck/' ? V2_PAGE(false) : path === '/w/drop/' ? DROP_PAGE : PAGE.replace("'/w/eden/ws'", `'${path}ws'`));
+    res.end(path === '/w/early/' ? EARLY_PAGE : path === '/w/v2/' ? V2_PAGE(true) : path === '/w/v2-stuck/' ? V2_PAGE(false) : path === '/w/drop/' ? DROP_PAGE : PAGE.replace("'/w/eden/ws'", `'${path}ws'`));
   });
   server.on('upgrade', (req, socket) => {
     const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
@@ -47,13 +58,13 @@ function origin({ isUp, builds = {}, siteBefore = null }) {
   return new Promise((yes) => server.listen(0, '127.0.0.1', () => yes({ url: `http://127.0.0.1:${server.address().port}`, close: () => { for (const s of sockets) s.destroy(); server.close(); } })));
 }
 
-async function probe(availability, { pages = '/w/eden/', phonePages = '/w/eden/', builds, siteBefore } = {}) {
+async function probe(availability, { pages = '/w/eden/', phonePages = '/w/eden/', builds, siteBefore, cli = null, expect = BUILD } = {}) {
   const out = mkdtempSync(join(tmpdir(), 'release-probe-'));
   // READY follows both watchers' first navigations. Browser startup cannot use up the outage.
   const isUp = () => availability === 'up' || (availability === 'recover' && existsSync(join(out, 'released')));
   const o = await origin({ isUp, builds, siteBefore });
   const child = spawn(process.execPath, [PROBE, '--origin', o.url, '--pages', pages, '--phone-pages', phonePages, '--out', out,
-    '--expect-build', BUILD, '--settle-s', '1', '--after-s', '4', '--arrive-every', '2', '--retry-s', '1', '--max-min', '2'], { env: { ...process.env, SIM_CHROME_LEASE: '' } });
+    ...(expect ? ['--expect-build', expect] : []), '--settle-s', '1', '--after-s', '4', '--arrive-every', '2', '--retry-s', '1', '--max-min', '2', ...(cli ? ['--cli', cli, '--cli-every', '0.2'] : [])], { env: { ...process.env, SIM_CHROME_LEASE: '' } });
   let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   // release right after READY, as ship.sh does once the activation returns
   const t = setInterval(() => { if (existsSync(join(out, 'ready')) && !existsSync(join(out, 'released'))) writeFileSync(join(out, 'released'), ''); }, 200);
@@ -77,6 +88,19 @@ test('a page that answers 503 when the probe starts is retried, and the build it
   assert.equal(r.bar.errorPages, r.arrivalErrors, 'only what fresh visitors saw counts against the release');
   assert.equal(r.code === 3, false, r.log);
 });
+
+// The daily run of main 51149280356: on a slow machine the phone's welcome came before the probe's mark, and the page that
+// had answered 503 was reported with the build it first showed as the one from before the release.
+for (const expect of [BUILD, null]) {
+  test(`a page that first loads after READY had no build before the release, however early its welcome comes (${expect ? 'the build named' : 'no build named'})`, { timeout: 120_000 }, async () => {
+    const r = await probe('recover', { pages: '/w/early/', phonePages: '/w/early/', expect });
+    assert.ok(r.bar, r.log);
+    assert.deepEqual(r.watchers.map((w) => [w.firstStatus, w.status, w.sockets[0].first <= w.markAt]), [[503, 200, true], [503, 200, true]], r.log);
+    assert.deepEqual(r.bar.builds, { 'desktop /w/early/': `null -> ${BUILD}`, 'phone /w/early/': `null -> ${BUILD}` });
+    assert.deepEqual(r.bar.rolledBack, [], r.log);
+    assert.equal(r.code === 3, false, r.log);
+  });
+}
 
 test('a page that never loads is notLoaded (exit 1), never a rollback (exit 3)', { timeout: 120_000 }, async () => {
   const r = await probe('down');
@@ -124,4 +148,22 @@ test('a v2 page across a release that lands: the site\'s new build, no false rol
   assert.equal(r.code, 0, r.log);
   assert.deepEqual(r.bar.builds, { 'desktop /w/v2/': `we-000000000000 -> ${BUILD}`, 'phone /w/v2/': `we-000000000000 -> ${BUILD}` });
   assert.deepEqual(r.bar.rolledBack, []);
+});
+
+// #9551: 0.194 to 0.197 passed with 0 of 84 to 100 edits placed: "lost 0, duplicates 0" of nothing.
+test('a creator\'s edits across the release: placed, none lost or done twice, all taken away', { timeout: 120_000 }, async (t) => {
+  const f = folder(); t.after(f.done);
+  const r = await probe('up', { pages: '/w/v2/', phonePages: '/w/v2/', cli: f.dir });
+  assert.equal(r.code, 0, r.log);
+  assert.ok(r.bar.cliPlaced > 0, r.log);
+  assert.deepEqual([r.bar.editsNotMeasured, r.bar.lost, r.bar.duplicates, r.bar.cliLeftAfterCleanup], [[], 0, 0, 0]);
+});
+
+test('no edit placed is not measured (exit 1), named with its refusal, though every page is well', { timeout: 120_000 }, async (t) => {
+  const f = folder({ refuse: 'true' }); t.after(f.done);
+  const r = await probe('up', { pages: '/w/v2/', phonePages: '/w/v2/', cli: f.dir });
+  assert.equal(r.code, 1, r.log);
+  assert.deepEqual([r.bar.cliPlaced, r.bar.lost, r.bar.duplicates, r.bar.unclean, r.bar.pass], [0, 0, 0, 0, false]);
+  assert.match(r.bar.editsNotMeasured[0], /^no edit was placed; \d+ of \d+ calls answered edit\.refused-here$/);
+  assert.match(r.log, /EDITS NOT MEASURED: no edit was placed/);
 });

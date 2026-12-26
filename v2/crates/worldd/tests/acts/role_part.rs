@@ -1631,13 +1631,23 @@ fn a8133_a_dj_plays_and_six_dancers_dance_on_its_beat() {
 #[path = "shared_meal.rs"]
 mod shared_meal;
 
+#[path = "act_named.rs"]
+mod act_named;
 #[path = "act_while_walked.rs"]
 mod act_while_walked;
 #[path = "band_places.rs"]
 mod band_places;
+#[path = "from_a_count.rs"]
+mod from_a_count;
+#[path = "gone_soul.rs"]
+mod gone_soul;
 #[path = "line_role.rs"]
 mod line_role;
+#[path = "place_asked_again.rs"]
+mod place_asked_again;
 #[path = "played_card.rs"]
 mod played_card;
 #[path = "table_leave.rs"]
 mod table_leave;
+#[path = "tied_by_an_act.rs"]
+mod tied_by_an_act;

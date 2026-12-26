@@ -84,10 +84,10 @@ somebody stands on, or that a thing was left on, is not taken out: `part.stood-o
 A link is judged by its two ends. Whether a whole body fits all the way between them is a second check
 (`v2/crates/sim/src/links/swept.rs`): a link it refuses is `link-no-room`. **It is off** (`WHOLE_BODY` in
 `v2/crates/sim/src/links/mod.rs`), so today a body on a stair, ramp or ladder can pass through something solid beside
-or across it. With it on, the upper floors of some of Eden's towers and its lighthouse would be cut off; the links it
-would refuse are listed in `v2/crates/sim/tests/chiba_crossings.rs` (`REFUSED`). Tests ask for it by name
-(`Building::read_with_room`, `Town::new_reading`). Turning it on is parked:
-[#9126](https://github.com/soulsimulation/soulsimulation/issues/9126), then
+or across it. With it on, the body itself needs the room, without the 60 mm of clearance a floor is cut back by, and
+a floor never loses its last way: where every link to it is refused, one stays open
+(`v2/crates/sim/src/links/last_way.rs`). Tests ask for the check by name (`Building::read_with_room`,
+`Town::new_reading`). What is left before it is turned on:
 [#9127](https://github.com/soulsimulation/soulsimulation/issues/9127).
 
 A body that finds itself where it cannot stand, because the ground changed under it, walks out in a straight line to the

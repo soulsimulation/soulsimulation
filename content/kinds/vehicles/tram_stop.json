@@ -1,0 +1,76 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:tram_stop",
+  "owner": "thing",
+  "state": {},
+  "points": {
+    "front_1": {"role": "stand", "at_mm": [0, 0, -500], "yaw_mdeg": 90000},
+    "front_2": {"role": "stand", "at_mm": [0, 0, 500], "yaw_mdeg": 90000}
+  },
+  "slots": {
+    "bench_1": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [550, 690, -500], "yaw_mdeg": -90000, "stand": "front_1"},
+    "bench_2": {"admits": "body", "posture": "sit", "most": 1, "at_mm": [550, 690, 500], "yaw_mdeg": -90000, "stand": "front_2"}
+  },
+  "geometry": {"bounds_mm": [1990, 3020, 6000]},
+  "forms": {
+    "sit": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "seat": {"type": "slot", "select": {"of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1}}
+      },
+      "needs": [{"need": "slot_free", "slot": {"arg": "seat"}}],
+      "steps": [{"step": "walk_to", "point": {"arg": "seat"}}, {"step": "sit", "slot": {"arg": "seat"}}],
+      "effects": [{"change": "reparent", "what": "actor", "into": {"arg": "seat"}, "event": "sat_down"}]
+    }
+  },
+  "motion": {"how": "fixed"},
+  "loose": {"ever": true},
+  "looks": {
+    "model": "look:tram_stop",
+    "shape": {
+      "shapes": [
+        {
+          "kind": "extrude",
+          "at": [0, 30, 0],
+          "polygon": [[-970, -2970], [970, -2970], [970, 2970], [-970, 2970]],
+          "h": 180,
+          "tint": "paving"
+        },
+        {"kind": "box", "at": [880, 1350, 0], "size": [30, 1900, 2800], "round": 0, "tint": "glass"},
+        {
+          "kind": "extrude",
+          "at": [300, 2580, 0],
+          "polygon": [[-670, -1570], [670, -1570], [670, 1570], [-670, 1570]],
+          "h": 40,
+          "tint": "roof"
+        },
+        {"kind": "box", "at": [850, 1400, -1400], "size": [60, 2300, 60], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [850, 1400, 1400], "size": [60, 2300, 60], "round": 0, "tint": "frame"},
+        {"kind": "box", "at": [600, 660, 0], "size": [380, 50, 2000], "round": 0, "tint": "bench"},
+        {"kind": "cyl", "at": [300, 1500, 2400], "r": 50, "h": 2600, "segments": 6, "tint": "frame"},
+        {"kind": "box", "at": [300, 2400, 2400], "size": [440, 440, 20], "round": 0, "tint": "sign"}
+      ],
+      "round": 20,
+      "palette": {
+        "paving": "#b5aea2",
+        "glass": "#bcd9e0",
+        "roof": "#2f6b6b",
+        "frame": "#3b3d40",
+        "bench": "#9a6b43",
+        "sign": "#2f6b8b"
+      },
+      "tags": ["transport", "stop"]
+    }
+  },
+  "text": {
+    "card": "A stop with a shelter and a bench: what calls here stands beside it.",
+    "getting_around": "transport",
+    "stop": "stop",
+    "bus_stop": "bus stop",
+    "tram_stop": "tram stop",
+    "howto_sit": "Sit on the bench and wait; the bus says when it stands here next."
+  },
+  "card": {"text": "card", "category": "getting_around", "synonyms": ["stop", "bus_stop", "tram_stop"]},
+  "howtos": {"sit": {"text": "howto_sit", "steps": [{"form": "sit"}]}}
+}

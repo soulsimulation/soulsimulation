@@ -80,13 +80,6 @@
          "node": "h1",
          "slot": "place_1"
         }
-       },
-       {
-        "change": "set",
-        "node": "h1",
-        "field": "phase",
-        "n": 28,
-        "to": "speaking"
        }
       ],
       "events": [
@@ -102,13 +95,6 @@
         "node": "h1",
         "changes": [
          1
-        ]
-       },
-       {
-        "event": "eden:panel_began",
-        "node": "h1",
-        "changes": [
-         2
         ]
        }
       ]
@@ -144,13 +130,6 @@
          "node": "h1",
          "slot": "place_2"
         }
-       },
-       {
-        "change": "set",
-        "node": "h1",
-        "field": "phase",
-        "n": 28,
-        "to": "speaking"
        }
       ],
       "events": [
@@ -166,13 +145,6 @@
         "node": "h1",
         "changes": [
          1
-        ]
-       },
-       {
-        "event": "eden:panel_began",
-        "node": "h1",
-        "changes": [
-         2
         ]
        }
       ]
@@ -728,9 +700,6 @@
      "slots": {
       "place_1": [],
       "place_2": []
-     },
-     "fields": {
-      "phase": "speaking"
      }
     }
    }

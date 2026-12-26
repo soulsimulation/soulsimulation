@@ -33,6 +33,8 @@ const FIX = {
   drawn: () => mk(0, 'drawn', e => { e.looks.shape.shapes.find(s => s.role === 'lid').role = 'cap'; }),
   // #8405: the sawhorse as it was before #8375, its one stand point at the middle, two of its places beyond an arm
   reach: () => { const e = JSON.parse(readFileSync(`${root}content/kinds/furniture/sawhorse.json`, 'utf8')); e.kind = 'fixture:reach'; e.points = {side: {role: 'stand', at_mm: [0, 0, 750], yaw_mdeg: 180000}}; return JSON.stringify(e, null, 2); },
+  // #9497: a listed kind (the bench) with a new place written before the two that worlds have
+  'slot-order': () => mk(1, 'slot-order', e => { e.kind = 'eden:bench'; e.slots = {middle: {...e.slots.left}, ...e.slots}; }),
   refs: () => mk(0, 'refs', e => { e.forms.pour.effects.push({change: 'remove', what: 'this', event: 'used_up'}, {change: 'create', kind: 'fixture:missing', into: 'actor_hand', event: 'made'}); }),
 };
 const dir = mkdtempSync(join(tmpdir(), 'entry-fixtures-'));
@@ -68,11 +70,30 @@ test('#9210: an act that gives a Soul a place and also changes its thing is warn
   assert.deepEqual([apart.findings, apart.warnings], [[], []]);
   // a value the sitter sets is the same whoever sets it: the world holds only the place for it
   assert.deepEqual(C.checkText(bench(e => { e.forms.sit.effects.push({change: 'set', field: 'sat', to: 1, event: 'counted'}); })).warnings, []);
+  // #10388: nor is it held for one taken from a count into the sitter's own hand; the world asks the count again as it is taken
+  const takes = [{change: 'set', field: 'sat', by: -1, event: 'counted'}, {change: 'create', kind: 'eden:ladle', into: 'actor_hand', event: 'counted'}];
+  assert.deepEqual(C.checkText(bench(e => { e.forms.sit.needs.push({need: 'state', field: 'sat', at_least: 1}); e.forms.sit.effects.push(...takes); })).warnings, []);
+  // but it is where the act's need asks for too little, or the act begins with a rise: whoever came too late could not be told
+  const low = (at_least, rises) => C.checkText(bench(e => { const f = e.forms.sit; f.needs.push({need: 'state', field: 'sat', at_least}); f.effects.push(...takes); if (rises) f.steps.unshift({step: 'rise'}); })).warnings.map(w => w.rule);
+  assert.deepEqual([low(1, false), low(0, false), low(1, true)], [[], ['seat-holds-thing'], ['seat-holds-thing']]);
+  // and where the act also sets that count to a value
+  assert.deepEqual(C.checkText(bench(e => { const f = e.forms.sit; f.needs.push({need: 'state', field: 'sat', at_least: 1}); f.effects.push(...takes, {change: 'set', field: 'sat', to: 1, event: 'counted'}); })).warnings.map(w => w.rule), ['seat-holds-thing']);
   const file = join(dir, 'counting-bench.json');
   writeFileSync(file, bench(e => { e.forms.sit.effects.push(count); }));
   const r = run(file);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(r.stdout.includes('"warnings":[{"rule":"seat-holds-thing","form":"sit"'), r.stdout);
+});
+
+test('a place that names a kind larger than its room is worth a look, and is not refused', () => {
+  const holds = (name, slot) => { const f = join(dir, `${name}.json`); writeFileSync(f, mk(1, name, e => { e.slots.shelf = {admits: 'thing', most: 1, at_mm: [0, 460, 0], ...slot}; })); return f; };
+  const kettle = `${root}content/kinds/kitchen/kettle.json`, [w, h, d] = ex(0).geometry.bounds_mm;
+  const said = (name, slot) => { const f = holds(name, slot), r = C.checkFiles([f], [f, kettle, ...EXAMPLES, `${root}content/kinds/body/humanoid.json`])[0]; return [r.findings, r.warnings.map(x => [x.rule, x.path])]; };
+  const larger = [['place-names-larger', 'slots.shelf.fits_mm']];
+  assert.deepEqual(said('low-shelf', {kinds: ['eden:kettle'], fits_mm: [w, h - 1, d]}), [[], larger], 'too low');
+  assert.deepEqual(said('fit-shelf', {kinds: ['eden:kettle'], fits_mm: [w, h, d]}), [[], []], 'just room');
+  assert.deepEqual(said('turned-shelf', {kinds: ['eden:kettle'], fits_mm: [d, h, w]}), [[], []], 'turned a quarter');
+  assert.deepEqual(said('any-shelf', {fits_mm: [1, 1, 1]}), [[], []], 'names no kind: the world asks the size');
 });
 
 test('#9210: a dancer\'s moves on its own place are no change to the floor, and four sit in at the card table at once', () => {
@@ -208,6 +229,8 @@ test('#8533: an act\'s count, thing or slot argument needs a published value: a 
   assert.deepEqual(targets(pour), ['forms.pour.takes.grams']);
   pour.howtos = {...pour.howtos, measure: {text: 'card', steps: [{form: 'pour', args: {grams: 1}}]}};
   assert.deepEqual(targets(pour), [], 'a how-to step that gives the count passes');
+  delete pour.howtos.measure; pour.forms.pour.takes.grams.default = 1;
+  assert.deepEqual(targets(pour), [], 'a count that states what it is when left out passes (#10154)');
   // a thing or slot with no selector
   const bench = ex(1); delete bench.forms.sit.takes.seat.select;
   assert.deepEqual(targets(bench), ['forms.sit.takes.seat']);
@@ -224,4 +247,31 @@ test('#8585: a selector may ask for a thing that has a state field, by its name'
     const e = structuredClone(pitcher); e.forms.pour.takes.into.select.has = bad;
     assert.ok(findings(e).some(f => f.endsWith('forms.pour.takes.into.select.has')), `has ${JSON.stringify(bad)} is refused`);
   }
+});
+
+test('#9535: a kind misspelt in a selector\'s list, or in a place\'s, is refused where it stands, with the nearest name', () => {
+  const kinds = ['kitchen/sink', 'kitchen/tap', 'washing/washbasin', 'water/rain_collector'].map(p => `${root}content/kinds/${p}.json`);
+  const can = JSON.parse(readFileSync(`${root}content/kinds/garden/watering_can.json`, 'utf8'));
+  can.kind = 'fixture:can'; can.forms = {...can.forms}; delete can.forms.water;
+  const refs = list => {
+    can.forms.fill.takes.from.select.kind = list;
+    const file = join(dir, 'listed.json'); writeFileSync(file, JSON.stringify(can));
+    return C.checkFiles([file], [file, ...kinds]).flatMap(r => r.findings).filter(f => f.path.startsWith('forms.fill'));
+  };
+  assert.deepEqual(refs(['eden:tap', 'eden:sink']), []);
+  const at = 'forms.fill.takes.from.select.kind.1';
+  const [slip, ...rest] = refs(['eden:tap', 'eden:washbasn']);
+  assert.deepEqual([slip.rule, slip.path, rest], ['refs', at, []]);
+  assert.match(slip.reason, /eden:washbasn, which is not loaded/);
+  assert.match(slip.fix, /did you mean eden:washbasin\?/);
+  const [other] = refs(['eden:tap', 'eden:paddling_pool']);
+  assert.equal(other.path, at);
+  assert.doesNotMatch(other.fix, /did you mean/, 'nothing is near it');
+  // the same of the kinds a place takes
+  const bench = ex(1); bench.kind = 'fixture:shelf';
+  bench.slots = {...bench.slots, rack: {admits: 'thing', kinds: ['eden:tap', 'eden:snk'], most: 1, at_mm: [0, 500, 0], fits_mm: [400, 400, 400]}};
+  const file = join(dir, 'place.json'); writeFileSync(file, JSON.stringify(bench));
+  const placed = C.checkFiles([file], [file, ...kinds]).flatMap(r => r.findings);
+  assert.deepEqual(placed.map(f => [f.rule, f.path]), [['refs', 'slots.rack.kinds.1']], JSON.stringify(placed));
+  assert.match(placed[0].fix, /did you mean eden:sink\?/);
 });

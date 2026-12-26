@@ -223,6 +223,107 @@
      }
     }
    }
+  },
+  {
+   "name": "taken_down_and_put_back",
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "nb"
+      ]
+     },
+     "nb": {
+      "kind": "eden:notice_board"
+     },
+     "t1": {
+      "kind": "eden:calendar_entry",
+      "fields": {
+       "words": "w1"
+      },
+      "links": {
+       "poster": [
+        "b1"
+       ],
+       "interested": [],
+       "part_of": [],
+       "place": []
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "t1",
+       "right": null
+      }
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "put_back",
+      "args": {
+       "board": "nb"
+      }
+     },
+     "receipt": "p1",
+     "expect": {
+      "verdict": "no",
+      "reason": "field_differs",
+      "need": 0,
+      "says": "written_on"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "take_down"
+     },
+     "receipt": "p2",
+     "expect": {
+      "verdict": "yes"
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "put_back",
+      "args": {
+       "board": "nb"
+      }
+     },
+     "receipt": "p3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "remove",
+        "node": "t1"
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:notice_put_back",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "after": {
+    "b1": {
+     "hands": {
+      "left": null,
+      "right": null
+     }
+    }
+   }
   }
  ]
 }

@@ -93,7 +93,7 @@ fn a4_every_store_on_a_machine_is_listed() {
     let list = checked_in().expect("the list reads");
     assert!(list.iter().any(|e| e.copy == Copy::TextStore));
     assert_eq!(
-        unlisted(&root, &list),
+        unlisted(&root, &list).unwrap(),
         Vec::<String>::new(),
         "every store has a line in stores.json"
     );
@@ -109,7 +109,7 @@ fn a4_an_unlisted_store_fails() {
     std::fs::write(root.join("worlds").join("w1").join("notes"), b"x").expect("planted");
     let list = checked_in().expect("the list reads");
     assert_eq!(
-        unlisted(&root, &list),
+        unlisted(&root, &list).unwrap(),
         vec![
             "directory/bookmarks.sqlite".to_owned(),
             "worlds/w1/notes".to_owned()
@@ -183,7 +183,7 @@ fn w3b_placed_identity_and_private_authority_recovery_stores_are_covered() {
         )
         .unwrap();
     }
-    assert!(unlisted(&root, &checked_in().unwrap()).is_empty());
+    assert!(unlisted(&root, &checked_in().unwrap()).unwrap().is_empty());
     let held = folder
         .get(&directoryd::worlds::create::NameRecord::key("created"))
         .unwrap()
@@ -225,7 +225,8 @@ fn i6752_a_worlds_uploads_and_generation_ship_with_its_stores_and_come_back() {
     );
     shipper.strip = "worlds/w1/".into();
     let shipped: Vec<String> = shipper
-        .due(1)
+        .due(&|| 1)
+        .all()
         .expect("ships")
         .into_iter()
         .map(|s| s.name)
@@ -295,7 +296,7 @@ fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
     );
     shipper.strip = "worlds/w1/".into();
     let shipped = |s: Vec<backup::Shipped>| s.into_iter().map(|s| s.name).collect::<Vec<_>>();
-    let first = shipped(shipper.due(1).expect("ships"));
+    let first = shipped(shipper.due(&|| 1).all().expect("ships"));
     assert!(
         first.contains(&"facts".to_owned()) && first.contains(&"world-json".to_owned()),
         "{first:?}"
@@ -308,7 +309,7 @@ fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
     );
     // A2: a reseed writes new facts; the shipper's next round ships them, and a restore gets the new ones.
     std::fs::write(world.join("facts.json"), br#"{"world":"reseeded"}"#).unwrap();
-    let again = shipped(shipper.due(1 + 271_000_000).expect("ships"));
+    let again = shipped(shipper.due(&|| 1 + 271_000_000).all().expect("ships"));
     assert_eq!(again, vec!["facts".to_owned()], "only what changed ships");
     let back = root.join("back");
     backup::restore(
@@ -328,4 +329,165 @@ fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
         br#"{"name":"w1"}"#
     );
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// #9580: a folder whose restore was cut off may lack any file, so none of its stores is copied, whichever it has.
+#[test]
+fn a_folder_whose_restore_was_cut_off_ships_nothing() {
+    let root = scratch("cut-off");
+    std::fs::write(root.join("facts.json"), "{}").unwrap();
+    let stores = backup::world_stores("w1").unwrap();
+    let facts = stores.iter().find(|e| e.name == "facts").unwrap();
+    let copy = || {
+        let e = backup::Entry {
+            path: "facts.json".into(),
+            ..facts.clone()
+        };
+        backup::copy(&root, &e, &Default::default(), &root.join("staging"))
+    };
+    assert!(copy().unwrap().is_some(), "a folder without the mark");
+    std::fs::write(root.join(backup::UNFINISHED), "").unwrap();
+    assert_eq!(copy().unwrap_err().name, "restore-unfinished");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_a_failure_and_never_an_empty_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("unreadable");
+    let world = root.join("worlds/w1");
+    for (f, text) in [
+        ("uploads/kept", "a picture"),
+        ("uploads/held/model", "a held model"),
+        ("log.text/text", "words"),
+        ("log.text/removed", ""),
+        ("log.text/uploads/1", "a picture in words"),
+        ("boot", "a boot"),
+        ("entries/bench.json", "a bench"),
+        ("library/sign.json", "a sign"),
+    ] {
+        std::fs::create_dir_all(world.join(f).parent().unwrap()).unwrap();
+        std::fs::write(world.join(f), text).unwrap();
+    }
+    let stores = backup::world_stores("w1").unwrap();
+    let copy = |name: &str| {
+        let e = stores.iter().find(|e| e.name == name).unwrap();
+        backup::copy(&root, e, &Default::default(), &root.join("staging"))
+    };
+    let mode = |at: &Path, mode: u32| {
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    for (name, folder, files) in [
+        ("uploads", "uploads/held", 2),
+        ("text", "log.text/uploads", 3),
+        ("support", "entries", 3),
+    ] {
+        let whole = copy(name).unwrap().expect("there");
+        assert_eq!(whole.len(), files, "{name}");
+        let at = world.join(folder);
+        mode(&at, 0);
+        assert!(std::fs::read_dir(&at).is_err(), "planted (not as root)");
+        let e = copy(name).expect_err("no copy without what could not be read");
+        assert!(e.name == "io" && e.detail.contains(folder), "{e:?}");
+        mode(&at, 0o755);
+        assert_eq!(copy(name).unwrap().unwrap(), whole, "{name}: whole again");
+        // One that is not there is empty.
+        std::fs::remove_dir_all(&at).unwrap();
+        assert_eq!(copy(name).unwrap().unwrap().len(), files - 1, "{name}");
+    }
+    // The store's own folder: not there is no store yet; one that does not answer is a failure.
+    std::fs::remove_dir_all(world.join("uploads")).unwrap();
+    assert_eq!(copy("uploads").unwrap(), None);
+    std::os::unix::fs::symlink(world.join("uploads"), world.join("uploads")).unwrap();
+    assert_eq!(copy("uploads").unwrap_err().name, "io");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// #9580: which of the supports the bucket keeps a restore tries, and in what order: the newest that was in force by the
+/// end of the log it restores, the ones before it, then the ones from after it, the nearest first.
+#[test]
+fn a_restore_tries_the_newest_support_that_is_not_past_the_end_of_its_log() {
+    use directoryd::directory::store::{Memory, Store, When};
+    let bucket = Memory::default();
+    let key = backup::Key::from_passphrase(b"a test passphrase, never production's").expect("key");
+    let order = |bucket: &Memory, end| -> Vec<(String, bool)> {
+        let all = backup::supports_for(bucket, Some(&key), "w1", None, end).unwrap();
+        let short = |what: &str| match what.split("from record ").nth(1) {
+            Some(rest) => rest.split(',').next().unwrap().to_owned(),
+            None => what.to_owned(),
+        };
+        let name = |what: &str| match what.split_once(", not the same as ") {
+            Some((newest, k)) => format!("{newest}, not {}", short(k)),
+            None => short(what),
+        };
+        all.iter().map(|f| (name(&f.what), f.late)).collect()
+    };
+    let is = |got: Vec<(String, bool)>, want: &[(&str, bool)]| {
+        let want: Vec<_> = want.iter().map(|(n, l)| ((*n).to_owned(), *l)).collect();
+        assert_eq!(got, want);
+    };
+    is(order(&bucket, 500), &[]);
+    // A program that keeps none but the newest wrote this one.
+    let newest = "store/worlds/w1/support";
+    let put = |text: &[u8], when: When| {
+        bucket
+            .put(newest, &key.seal(newest, text).unwrap(), when)
+            .unwrap()
+    };
+    let tag = put(b"a", When::Absent);
+    is(order(&bucket, 500), &[("its newest copy", false)]);
+    let kept = backup::Supports::of("w1", None);
+    for (epoch, record, text) in [(1, 0, b"a"), (2, 300, b"b"), (3, 600, b"c"), (3, 700, b"d")] {
+        let since = backup::Since {
+            generation: None,
+            epoch,
+            record,
+        };
+        kept.keep(&bucket, &key, &since, text)
+            .unwrap()
+            .expect("written");
+    }
+    let (a, b, c, d) = (
+        "0 of claim 1",
+        "300 of claim 2",
+        "600 of claim 3",
+        "700 of claim 3",
+    );
+    // The newest copy is not the newest of those kept: an operator put this one back, or an older program wrote it.
+    let n = "its newest copy";
+    is(
+        order(&bucket, 650),
+        &[
+            ("its newest copy, not 600 of claim 3", false),
+            (c, false),
+            (b, false),
+            (a, false),
+            (d, true),
+        ],
+    );
+    let tag = put(b"d", When::Is(&tag));
+    is(
+        order(&bucket, 700),
+        &[(d, false), (n, false), (c, false), (b, false), (a, false)],
+    );
+    // The log that is left ends before the last two came into force: they come last.
+    is(
+        order(&bucket, 599),
+        &[(b, false), (a, false), (c, true), (d, true), (n, true)],
+    );
+    // One that is like none of them was written after them all, or its world was lost before it was kept: the line names
+    // the kept one it goes before.
+    put(b"e", When::Is(&tag));
+    is(
+        order(&bucket, 599),
+        &[
+            ("its newest copy, not 300 of claim 2", false),
+            (b, false),
+            (a, false),
+            (c, true),
+            (d, true),
+        ],
+    );
+    let none = backup::supports_for(&bucket, None, "w1", None, 599);
+    assert_eq!(none.err().expect("no key").name, "backup-key");
 }

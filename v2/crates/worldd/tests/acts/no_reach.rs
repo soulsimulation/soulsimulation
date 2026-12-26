@@ -53,8 +53,12 @@ fn i7365_a_form_no_body_reaches_is_refused_by_its_reason_before_any_walk() {
     );
     match refused {
         Err(e) => {
-            assert_eq!(e.name, "no-place-to-stand");
-            assert!(e.detail.contains("reach_far walks to far"), "{}", e.detail);
+            assert_eq!(e.refusal.name, "no-place-to-stand");
+            assert!(
+                e.refusal.detail.contains("reach_far walks to far"),
+                "{}",
+                e.refusal.detail
+            );
         }
         other => panic!("refused before any walk: {other:?}"),
     }
@@ -141,7 +145,7 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
     acts.no_reach(std::sync::Arc::new(standard));
     let own = ask(&mut acts, 1);
     assert!(
-        !matches!(&own, Err(e) if e.name == NO_PLACE),
+        !matches!(&own, Err(e) if e.refusal.name == NO_PLACE),
         "a standard-only listing is not the medium body's: {own:?}"
     );
     // From the place-classes fact: no class can take its place.
@@ -157,8 +161,12 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
     acts.no_reach(std::sync::Arc::new(listed));
     match ask(&mut acts, 2) {
         Err(e) => {
-            assert_eq!(e.name, NO_PLACE);
-            assert!(e.detail.contains("a body of any class"), "{}", e.detail);
+            assert_eq!(e.refusal.name, NO_PLACE);
+            assert!(
+                e.refusal.detail.contains("a body of any class"),
+                "{}",
+                e.refusal.detail
+            );
         }
         other => panic!("refused by name for a medium body: {other:?}"),
     }
@@ -166,10 +174,10 @@ fn i7681_a_listing_from_the_place_classes_is_for_every_class_and_follows_an_edit
     acts.places_again(r.tree(), &[(vessel(), false)]);
     let lifted = ask(&mut acts, 3);
     assert!(
-        !matches!(&lifted, Err(e) if e.name == NO_PLACE),
+        !matches!(&lifted, Err(e) if e.refusal.name == NO_PLACE),
         "lifted: {lifted:?}"
     );
     // One takes it away again: the refusal is back.
     acts.places_again(r.tree(), &[(vessel(), true)]);
-    assert!(matches!(ask(&mut acts, 4), Err(e) if e.name == NO_PLACE));
+    assert!(matches!(ask(&mut acts, 4), Err(e) if e.refusal.name == NO_PLACE));
 }

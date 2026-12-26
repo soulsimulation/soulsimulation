@@ -16,6 +16,8 @@ use worldd::views::subscription::{Hub, Request, Scope};
 
 const BODY: &str =
     "souls:body@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
+const CRATE: &str =
+    "test:crate@1220ee1ad75a34f067112ef6d2a095fe5bd3e121a75611a1a95ba85198efcb131cb2";
 
 fn id(n: u64) -> Id {
     Id::new(IdScope([0x8e; 16]), n).expect("an id")
@@ -251,20 +253,64 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
         said("souls:activity-started", BTreeMap::new()),
     );
     step(&mut hub, started, [2, 2, 0], "the start: to both members");
+    // #8109: why their load may not come down yet, the one in its way kept from a member and so said as somebody.
+    let held = BTreeMap::from([
+        (1, act.to_value()),
+        (2, id(8).to_value()),
+        (3, Value::Bytes(b"edit.would-bury".to_vec())),
+        (5, Value::Array(vec![Value::Text(name("souls:somebody"))])),
+    ]);
+    let held = effect(6, act, Vec::new(), said("souls:set-down-waiting", held));
+    step(
+        &mut hub,
+        held,
+        [3, 3, 0],
+        "why their load stays up: to both members, never to the one beside",
+    );
+    // #9545: why a leave of one of them waits, the one in its way kept from a member and so said as somebody.
+    let waits = BTreeMap::from([
+        (1, act.to_value()),
+        (2, Value::Bytes(b"laydown.no-room".to_vec())),
+        (3, Value::Bytes(b"somebody is in the way".to_vec())),
+        (4, Value::Uint(1)),
+        (5, Value::Text(name("souls:somebody"))),
+        (9, Value::Array(vec![asked.to_value()])),
+    ]);
+    let waits = effect(6, act, Vec::new(), said("souls:member-waiting", waits));
+    step(
+        &mut hub,
+        waits,
+        [4, 4, 0],
+        "why a leave waits: to both members, never to the one beside",
+    );
+    // #9552: the words said to one member at a time, that it holds nothing (field 3 whom) and that its hold is kept
+    // (field 5 whom): to that one, not to the other member; to nobody when they name nobody or one that is no member.
+    let (nothing, kept) = ("souls:hold-out-of-reach", "souls:hold-kept");
+    for (event, whom, want) in [
+        (nothing, Some((3, asked)), [4, 5, 0]),
+        (kept, Some((5, asker)), [5, 5, 0]),
+        (kept, None, [5, 5, 0]),
+        (kept, Some((5, third)), [5, 5, 0]),
+    ] {
+        let mut fields = BTreeMap::from([(1, act.to_value()), (2, id(8).to_value())]);
+        fields.extend(whom.map(|(k, b)| (k, b.to_value())));
+        let word = effect(6, act, Vec::new(), said(event, fields));
+        step(&mut hub, word, want, &format!("{event}, for {whom:?}"));
+    }
     let left = effect(
         6,
         act,
         vec![Change::Unlink { link: l2 }],
         said("souls:activity-left", BTreeMap::new()),
     );
-    step(&mut hub, left, [3, 3, 0], "a leave: to the one leaving too");
+    step(&mut hub, left, [6, 6, 0], "a leave: to the one leaving too");
     let down = BTreeMap::from([
         (1, act.to_value()),
         (2, id(8).to_value()),
         (3, Value::Text(name("souls:partner-left"))),
     ]);
     let down = effect(8, act, Vec::new(), said("souls:carry-set-down", down));
-    step(&mut hub, down, [4, 3, 0], "a set-down: to its members");
+    step(&mut hub, down, [7, 6, 0], "a set-down: to its members");
     let last = effect(
         9,
         act,
@@ -274,7 +320,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         last,
-        [5, 4, 0],
+        [8, 7, 0],
         "its end (the last leave): to the last member, and to the one who left before",
     );
     let ended = BTreeMap::from([
@@ -285,7 +331,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         ended,
-        [5, 5, 0],
+        [8, 8, 0],
         "an end told at a body (its activity gone): to that body",
     );
     let after = effect(
@@ -294,7 +340,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
         Vec::new(),
         said("souls:activity-started", BTreeMap::new()),
     );
-    step(&mut hub, after, [5, 5, 0], "no members left: to no one");
+    step(&mut hub, after, [8, 8, 0], "no members left: to no one");
 
     // A two-member offer already taken: a third who takes it joins a new pair, the event naming the offer in field 1.
     let (offer, pair, thing) = (id(20), id(21), id(22));
@@ -311,7 +357,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
         vec![to(30, asker, offer), to(31, asked, offer)],
         None,
     );
-    step(&mut hub, taken, [5, 5, 0], "an offer taken: nothing told");
+    step(&mut hub, taken, [8, 8, 0], "an offer taken: nothing told");
     let joined = BTreeMap::from([(1, offer.to_value())]);
     let second = effect(
         12,
@@ -322,7 +368,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         second,
-        [6, 5, 1],
+        [9, 8, 1],
         "a second taker's pair: to its members, not to the first taker",
     );
     // A creator removes the thing the pair is under (the removal names the thing alone); each member is told at its
@@ -331,7 +377,7 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         gone,
-        [6, 5, 1],
+        [9, 8, 1],
         "the thing's removal: nothing told",
     );
     let end = |seq: u64, body: Id| {
@@ -344,13 +390,13 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         end(14, asker),
-        [7, 5, 1],
+        [10, 8, 1],
         "an end at a body: to it alone",
     );
     step(
         &mut hub,
         end(15, third),
-        [7, 5, 2],
+        [10, 8, 2],
         "an end at a body: to it alone",
     );
     let late = effect(
@@ -362,7 +408,107 @@ fn an_activity_tells_its_members_who_joins_starts_leaves_and_when_it_ends() {
     step(
         &mut hub,
         late,
-        [7, 5, 2],
+        [10, 8, 2],
         "its memberships let go: to no one",
+    );
+}
+
+/// #10083: why a crew's load may not come down is told to the body it names in the way, which is in the crew no longer,
+/// and to nobody else outside; not when that load, or the word, is only for some.
+#[test]
+fn i10083_who_is_in_a_loads_way_is_told_so_and_nobody_else_outside_the_crew() {
+    use replica::activity::{MEMBER, SET_DOWN_WAITING};
+    use replica::world_model::End;
+    let (floor, holds, gone, near, act) = (id(1), id(2), id(3), id(4), id(5));
+    let (open, kept) = (id(6), id(7));
+    let create = |n: Id, kind: &str, x: i64, audience: Audience| Change::Create {
+        node: n,
+        kind: name(kind),
+        pose: Pose {
+            frame: Frame {
+                node: floor,
+                slot: None,
+            },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: floor,
+                height: 0,
+            },
+        },
+        audience,
+        fields: BTreeMap::new(),
+    };
+    let mut hub = Hub::new();
+    let made = vec![
+        create(holds, BODY, 0, Audience::Everyone),
+        create(gone, BODY, 1_000_000, Audience::Everyone),
+        create(near, BODY, 2_000_000, Audience::Everyone),
+        create(open, CRATE, 500_000, Audience::Everyone),
+        create(kept, CRATE, 500_000, Audience::Of(holds)),
+    ];
+    let joined = Change::Link {
+        link: id(8),
+        ty: name(MEMBER),
+        ends: [holds, act],
+        owner: End::Second,
+        audience: Audience::Everyone,
+    };
+    hub.tick(&part(&[
+        effect(0, floor, made, None),
+        effect(1, act, vec![joined], None),
+    ]))
+    .expect("the start");
+    let subs = [holds, gone, near].map(|b| {
+        hub.subscribe(Request {
+            scopes: vec![Scope::Follow(b)],
+            level: Level::Counts,
+            budget: 1_000_000,
+        })
+        .expect("subscribed")
+    });
+    let world = (Actor::World, Cause::World);
+    let mut by = world;
+    let mut step = |load: Id, who: Vec<Value>, audience: Audience, want: [u64; 3], what: &str| {
+        let fields = BTreeMap::from([
+            (1, act.to_value()),
+            (2, load.to_value()),
+            (3, Value::Bytes(b"edit.would-bury".to_vec())),
+            (5, Value::Array(who)),
+        ]);
+        let word = Event {
+            name: name(SET_DOWN_WAITING),
+            fields,
+            changes: Vec::new(),
+            rest: Rest::new(),
+        };
+        let mut e = effect(2, act, Vec::new(), Some(vec![word]));
+        e.envelope.audience = audience;
+        // Said by the world, and by who asks to leave, in turn.
+        (e.envelope.actor, e.envelope.cause) = by;
+        by = if by == world {
+            (Actor::Soul(holds), Cause::Intent(id(9)))
+        } else {
+            world
+        };
+        hub.tick(&part(&[e])).expect(what);
+        let got = subs.map(|s| hub.stats(s).expect("stats").addressed_in);
+        assert_eq!(got, want, "{what}");
+    };
+    let all = Audience::Everyone;
+    let gone = gone.to_value();
+    let somebody = Value::Text(name("souls:somebody"));
+    step(open, vec![gone.clone()], all, [1, 1, 0], "named: told");
+    step(open, vec![gone.clone()], all, [2, 2, 0], "by who leaves");
+    step(open, vec![somebody], all, [3, 2, 0], "kept from the crew");
+    step(open, vec![open.to_value()], all, [4, 2, 0], "no body");
+    step(kept, vec![gone.clone()], all, [5, 2, 0], "a private load");
+    // Nobody here reads as a member of the crew: a word for the crew alone.
+    step(
+        open,
+        vec![gone],
+        Audience::Of(act),
+        [5, 2, 0],
+        "a private word",
     );
 }

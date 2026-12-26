@@ -5,11 +5,12 @@
 
 import type { NodeRec } from '../../v2-engine/source/source.ts';
 import type { SpatialScene } from '../../../../../mars/viewer/engine/spatial/types.ts';
+import type { Rect } from '@souls/ground/cells';
 import { TB, tileKey, type Terrain } from './space-map.ts';
 import type { Box, Item } from './build.ts';
 
 /** The node fields the map reads (a NodeRec, or a plain copy of one). */
-export type MapNode = Pick<NodeRec, 'id' | 'kind' | 'parent' | 'slot' | 'pos' | 'rot' | 'soul' | 'solids' | 'slots' | 'outline' | 'surfaces' | 'line' | 'lineWidth' | 'waterLevel' | 'tileSize' | 'tiles' | 'fields' | 'origin' | 'doorways'>;
+export type MapNode = Pick<NodeRec, 'id' | 'kind' | 'parent' | 'slot' | 'pos' | 'rot' | 'soul' | 'solids' | 'slots' | 'outline' | 'surfaces' | 'line' | 'lineWidth' | 'waterLevel' | 'tileSize' | 'tiles' | 'farBox' | 'fields' | 'origin' | 'doorways'>;
 
 type Q4 = [number, number, number, number];
 const QS = 2 ** 30, MDEG = Math.PI / 180000;
@@ -22,7 +23,9 @@ export const SOFT_KINDS = /(^|[:_-])(tree|woodland|forest|oak|pine|birch|willow|
 
 const plain = (k: string) => k.split('@')[0];
 const leaf = (k: string) => plain(k).split(':').pop() ?? '';
-const isBody = (n: MapNode) => !!n.soul || /:(humanoid|body)$/.test(plain(n.kind));
+/** Whether a node is a body by its kind, which no later record changes. */
+export const bodyKind = (n: Pick<MapNode, 'kind'>) => /:(humanoid|body)$/.test(plain(n.kind));
+const isBody = (n: MapNode) => !!n.soul || bodyKind(n);
 
 /** A node's world pose (metres, unit quaternion), or null when a frame is missing or a body holds it. */
 export function worldPose(nodes: ReadonlyMap<string, MapNode>, id: string): { p: [number, number, number]; q: Q4 } | null {
@@ -81,6 +84,17 @@ export function terrainOf(ground: MapNode | undefined): Terrain | null {
     tiles.set(tileKey(tx, tz), h); max.set(tileKey(tx, tz), m);
   }
   return n ? { size, n, tiles, max } : null;
+}
+
+/** How far the world goes [x0, z0, x1, z1] m by its ground: the box it states, else what its tiles cover; null: neither. */
+export function worldOf(ground: MapNode | undefined): Rect | null {
+  const b = ground?.farBox;
+  if (b?.length === 4 && b.every(Number.isFinite)) return [b[0], b[1], b[2], b[3]];
+  if (!ground?.tiles?.length || !ground.tileSize) return null;
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  for (const [x, z] of ground.tiles) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x + 1); z1 = Math.max(z1, z + 1); }
+  const m = ground.tileSize / 1000;
+  return [x0 * m, z0 * m, x1 * m, z1 * m];
 }
 
 /** One node's items in the world frame (none for a body, a thing in a hand, or a node with nothing solid). */

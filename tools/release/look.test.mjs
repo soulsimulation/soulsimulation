@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, godWorld, LIMITS, streamBehind, worldUp, STREAM_BEHIND_S } from './look.mjs';
+import { movedSoul, table, verdictLine, exitCode, issueLine, setupMissing, mintTicket, askProvider, approveAt, onTheHolds, endOf, standsAt, godWorld, LIMITS, streamBehind, worldUp, STREAM_BEHIND_S } from './look.mjs';
 import { STANDING_WORLD } from './made-worlds.mjs';
 
 test('a Soul moves: a step on the ground, or a walk begun; a turn on the spot or a new Soul is not one', () => {
@@ -121,6 +121,25 @@ test('#7454: the climb is seen when the drawn feet reach the line\'s first hold,
   assert.equal(onTheHolds(null, 0.47), false, 'not drawn');
   assert.equal(onTheHolds(1, null), false, 'no line');
   assert.ok(LIMITS.climbDrawn > 0 && LIMITS.climbDrawn < LIMITS.climb, 'the drawing has its own time after the walk');
+});
+
+test('#8061: an act\'s end is read from its receipt: done, refused with when and why, or still going on', () => {
+  const sentAt = '2026-12-23T12:04:10.688Z';
+  const accepted = { answer: 'accepted', at: '2026-12-23T12:04:10.702Z' };
+  const receipt = (...answers) => ({ ok: true, receipt: { sequence: 4, sentAt, answers } });
+  assert.equal(endOf(receipt(accepted)), null, 'accepted is not an end');
+  assert.deepEqual(endOf(receipt(accepted, { answer: 'receipt', at: '2026-12-23T12:06:43.188Z' })), { done: true, s: 152.5, why: null });
+  assert.deepEqual(endOf(receipt(accepted, { answer: 'refused', reason: 'souls:no-way', at: '2026-12-23T12:04:59.903Z' })), { done: false, s: 49.2, why: 'souls:no-way' });
+  assert.deepEqual(endOf({ answers: [{ answer: 'refused', code: 'no-route' }] }), { done: false, s: null, why: 'no-route' }, 'no times: no seconds');
+  assert.equal(endOf(null), null, 'no answer from the client');
+  assert.equal(standsAt([23.4, 0.1, -40.6]), '(23, -41) m');
+  assert.equal(standsAt(undefined), null, 'not drawn');
+});
+
+test('#8061: the climb starts beside the ladder, and each clock is one a good run clears by far', () => {
+  // measured on a fresh Eden (0.194 to 0.197): 152 to 157 s from the quad to the ladder's holds, 10 to 11 s from the barn
+  assert.ok(LIMITS.toLadder >= 1.5 * 157, 'the walk to the barn');
+  assert.ok(LIMITS.climb >= 4 * 11, 'the climb from beside it');
 });
 
 test('#8017: the God Mode row opens the test person\'s standing world by name; without it the row is unproved', () => {

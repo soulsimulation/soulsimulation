@@ -1,7 +1,8 @@
 //! Engine v2 W5 (#2801), A4: the session exchange. A directory stand-in answers W1's test sign-in for two accounts;
 //! the gateway is told one of them is the world's creator. That account's session is exchanged for a token whose
 //! socket signs in; the other signed-in account is refused `not-the-creator`, and a session the directory refuses or
-//! none at all is refused `session-refused`. Nothing is stored but the token's hash.
+//! none at all is refused `session-refused`. Nothing is stored but the token's hash. A directory that refuses this
+//! gateway says nothing about the session: `directory-refused` (#9787).
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -64,6 +65,30 @@ fn directory(maker: Id, visitor: Id) -> String {
                 s,
                 "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}",
                 out.len()
+            );
+        }
+    });
+    addr
+}
+
+/// A directory that gives this one answer, a status and a body, whatever it is asked.
+fn always((status, body): (&'static str, String)) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"}") {
+                let mut some = [0; 512];
+                match s.read(&mut some) {
+                    Ok(n) if n > 0 => asked.extend(&some[..n]),
+                    _ => break,
+                }
+            }
+            let length = body.len();
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\ncontent-length: {length}\r\n\r\n{body}"
             );
         }
     });
@@ -227,6 +252,69 @@ async fn w5_a4_only_the_worlds_creator_gets_a_token_and_its_socket_signs_in() {
         );
     }
     assert_eq!(gw.tokens.read().unwrap().stored().count(), 1);
+}
+
+/// #9787: the real directory answers a machine it does not list at once, the request unread, so the connection ends in a
+/// reset. The gateway takes that answer every time and says that the directory refused it, not the session. The same
+/// session asked of the directory's own listener is taken, and one it does not take is still `session-refused`.
+#[tokio::test(flavor = "multi_thread")]
+async fn i9787_a_directory_that_refuses_this_gateway_does_not_refuse_the_session() {
+    use directoryd::accounts::{serve, store::Store};
+    let [own, private] = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [own_at, private_at] = [&own, &private].map(|l| l.local_addr().unwrap().to_string());
+    let app = serve::App {
+        store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: None,
+        log: std::sync::Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    // No list of machines is there, so nobody is on it.
+    let list = std::env::temp_dir().join(format!("no-machines-{}", std::process::id()));
+    let private = Some((listen::Private::Bound(private), list));
+    std::thread::spawn(move || serve::run_on(own, private, std::sync::Arc::new(app)));
+    let gateway = async |directory: String| {
+        let log: Log = std::sync::Arc::new(|_: &str| {});
+        let gw = Gateway::with_receipts(Tokens::default(), BUILD.to_vec(), log, Receipts::off());
+        let _ = gw.exchange.set(Exchange {
+            authority_required: false,
+            creator: Id::new(Scope([0xc0; 16]), 1).unwrap(),
+            directory,
+        });
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = tcp.local_addr().unwrap().to_string();
+        tokio::spawn(axum::serve(tcp, socket::router(gw)).into_future());
+        base
+    };
+    let refused = |name: &str| format!("{{\"refused\":\"{name}\"}}");
+    let unlisted = gateway(private_at).await;
+    for k in 0..500 {
+        let got = exchange(&unlisted, Some("test:maker")).await;
+        assert_eq!(got, (503, refused("directory-refused")), "asked {k} times");
+    }
+    // Nor is it the session's fault that the directory cannot read the request, has no keys to check it by, or names
+    // nobody.
+    for answer in [
+        ("400 Bad Request", refused("request")),
+        ("503 Service Unavailable", refused("keys-unavailable")),
+        ("200 OK", "{}".into()),
+    ] {
+        let got = exchange(&gateway(always(answer.clone())).await, Some("test:maker")).await;
+        assert_eq!(got, (503, refused("directory-refused")), "{answer:?}");
+    }
+    let listed = gateway(own_at).await;
+    // The directory took this session: its account is another than the one this world names.
+    let got = exchange(&listed, Some("test:maker")).await;
+    assert_eq!(got, (403, refused("not-the-creator")));
+    // No sign-in but the test one is there, and a name it does not take.
+    for session in ["a-provider-session", "test:not/a/name"] {
+        let got = exchange(&listed, Some(session)).await;
+        assert_eq!(got, (401, refused("session-refused")), "{session}");
+    }
 }
 
 #[tokio::test]

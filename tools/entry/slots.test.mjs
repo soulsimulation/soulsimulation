@@ -162,3 +162,20 @@ test('#7748: a thing slot of several names a place for each; one point for sever
   const unsized = copy(line); delete unsized.slots.line.fits_mm;
   refused(unsized, 'slots.line.hang');
 });
+
+test('a kind has at most so many places in a slot, in all its slots for things, and boxes; one more is refused kind.too-many', () => {
+  const rust = readFileSync(new URL('../../v2/crates/replica/src/kinds/defined.rs', import.meta.url), 'utf8');
+  for (const name of ['SLOT_PLACES_MOST', 'PLACES_MOST', 'SOLIDS_MOST']) assert.match(rust, new RegExp(`pub const ${name}: usize = ${F[name]};`));
+  const shelving = load('content/kinds/storage/shop_shelving.json');
+  const slot = n => ({...shelving.slots.shelf_1, most: n, places_mm: Array.from({length: n}, (_, k) => [k * 4 - 126, 120, 50])});
+  const full = n => ({...copy(shelving), slots: Object.fromEntries(Array.from({length: n}, (_, k) => [`shelf_${k + 1}`, slot(F.SLOT_PLACES_MOST)]))});
+  const many = entry => F.validateEntry(entry).filter(e => e.reason.includes('kind.too-many')).map(e => e.path);
+  const most = full(F.PLACES_MOST / F.SLOT_PLACES_MOST);
+  assert.deepEqual(many(most), []);
+  most.slots.one = {admits: 'thing', most: 1, at_mm: [0, 120, 50], stand: shelving.slots.shelf_1.stand};
+  assert.deepEqual(many(most), ['slots']);
+  assert.deepEqual(many({...copy(shelving), slots: {shelf_1: slot(F.SLOT_PLACES_MOST + 1)}}), ['slots.shelf_1.places_mm']);
+  const boxes = n => ({...copy(shelving), geometry: {...shelving.geometry, solids_mm: Array.from({length: n}, () => [0, 0, 20, 20, 0, 0, 700])}});
+  assert.deepEqual(many(boxes(F.SOLIDS_MOST)), []);
+  assert.deepEqual(many(boxes(F.SOLIDS_MOST + 1)), ['geometry.solids_mm']);
+});

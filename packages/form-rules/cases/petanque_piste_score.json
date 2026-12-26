@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "eden:petanque_piste's count (#6490): each form of the score, the end and a new game with every need met and each need unmet; a side's throw needs the game playing, its count below 13 and a free hand; a side's win needs the game playing and its count at 13; the jack's throw and gather as before.",
+  "about": "eden:petanque_piste's count (#6490): each form of the score, the end and a new game with every need met and each need unmet; a side's throw needs the game playing, its count below 13 and a free hand; a side's win needs the game playing and its count at 13; the jack's throw and gather as before. The sides take turns (#9535): a throw needs its side's turn, and a side takes over the turn only of a side nobody plays on.",
   "cases": [
     {
       "name": "petanque_piste/score_side_a_every_need_met",
@@ -251,7 +251,7 @@
       "expect": {
         "verdict": "no",
         "reason": "no_free_hand",
-        "need": 3,
+        "need": 4,
         "fix": {
           "step": "put"
         }
@@ -424,7 +424,8 @@
           "t1": {
             "kind": "eden:petanque_piste",
             "fields": {
-              "side_b_score": 12
+              "side_b_score": 12,
+              "turn": "side_b"
             },
             "links": {
               "side_b": [
@@ -472,7 +473,8 @@
           "t1": {
             "kind": "eden:petanque_piste",
             "fields": {
-              "phase": "over"
+              "phase": "over",
+              "turn": "side_b"
             },
             "links": {
               "side_b": [
@@ -522,7 +524,8 @@
           "t1": {
             "kind": "eden:petanque_piste",
             "fields": {
-              "side_b_score": 13
+              "side_b_score": 13,
+              "turn": "side_b"
             },
             "links": {
               "side_b": [
@@ -572,7 +575,8 @@
           "t1": {
             "kind": "eden:petanque_piste",
             "fields": {
-              "side_a_score": 13
+              "side_a_score": 13,
+              "turn": "side_b"
             },
             "links": {
               "side_b": [
@@ -621,7 +625,9 @@
           },
           "t1": {
             "kind": "eden:petanque_piste",
-            "fields": {},
+            "fields": {
+              "turn": "side_b"
+            },
             "links": {
               "side_b": [
                 "b1"
@@ -655,7 +661,7 @@
       "expect": {
         "verdict": "no",
         "reason": "no_free_hand",
-        "need": 3,
+        "need": 4,
         "fix": {
           "step": "put"
         }
@@ -1158,6 +1164,680 @@
         "verdict": "no",
         "reason": "field_differs",
         "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_a_when_it_is_side_b_s_turn",
+      "act": {
+        "this": "t1",
+        "form": "score_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_b"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 3,
+        "fix": null,
+        "says": "turn_of_side_b"
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_a_when_side_b_has_the_turn_and_nobody_plays_names_taking_it",
+      "act": {
+        "this": "t1",
+        "form": "score_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_b"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 3,
+        "fix": {
+          "form": "take_turn_side_a"
+        }
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_a_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_b"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_a_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over",
+              "turn": "side_b"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_a_when_it_is_its_own_already",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_a"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1,
+        "says": "turn_is_yours"
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_a_while_side_b_has_a_player",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_a"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_b"
+            },
+            "links": {
+              "side_a": [
+                "b1"
+              ],
+              "side_b": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2,
+        "says": "side_b_plays",
+        "fix": null
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_b_when_it_is_side_a_s_turn",
+      "act": {
+        "this": "t1",
+        "form": "score_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_a"
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ],
+              "side_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 3,
+        "fix": null,
+        "says": "turn_of_side_a"
+      }
+    },
+    {
+      "name": "petanque_piste/score_side_b_when_side_a_has_the_turn_and_nobody_plays_names_taking_it",
+      "act": {
+        "this": "t1",
+        "form": "score_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_a"
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 3,
+        "fix": {
+          "form": "take_turn_side_b"
+        }
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_b_every_need_met",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_a"
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "yes"
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_b_after_the_game_is_over",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "phase": "over",
+              "turn": "side_a"
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 0
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_b_when_it_is_its_own_already",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_b"
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "field_differs",
+        "need": 1,
+        "says": "turn_is_yours"
+      }
+    },
+    {
+      "name": "petanque_piste/take_turn_side_b_while_side_a_has_a_player",
+      "act": {
+        "this": "t1",
+        "form": "take_turn_side_b"
+      },
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "t1"
+            ]
+          },
+          "t1": {
+            "kind": "eden:petanque_piste",
+            "fields": {
+              "turn": "side_a"
+            },
+            "links": {
+              "side_b": [
+                "b1"
+              ],
+              "side_a": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s1"
+              ]
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            },
+            "links": {
+              "soul": [
+                "s2"
+              ]
+            }
+          }
+        }
+      },
+      "asker": {
+        "sees": [
+          "public"
+        ]
+      },
+      "expect": {
+        "verdict": "no",
+        "reason": "already_linked",
+        "need": 2,
+        "says": "side_a_plays",
+        "fix": null
       }
     }
   ]

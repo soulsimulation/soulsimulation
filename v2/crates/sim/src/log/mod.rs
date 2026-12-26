@@ -40,11 +40,13 @@ mod record;
 mod storage;
 
 pub use record::{
-    At, HEAD_LEN, HEADER_LEN, Header, MAX_RECORD, Recovered, Torn, crc32c, encode_record, recover,
-    recover_from,
+    At, FORMAT, HEAD_LEN, HEADER_LEN, Header, MAX_RECORD, Recovered, Torn, crc32c, encode_record,
+    recover, recover_from,
 };
+use storage::Look;
 pub use storage::{FileStore, Mem, MemDisk, Storage};
 
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -133,6 +135,39 @@ impl Durable {
     }
 }
 
+/// What recovery finds in `storage` (rule 4), reading from `at` when it is given and belongs to this log (rule 8).
+/// Nothing is written.
+fn find<S: Storage>(storage: &mut S, at: Option<At>) -> R<Recovered> {
+    // A compacted log (rule 9) is read from its cut, or from a later place; never from byte 0.
+    let cut = storage.cut()?;
+    for a in [at, cut].into_iter().flatten() {
+        if cut.is_some_and(|c| a.offset < c.offset) {
+            continue;
+        }
+        let head = storage.read_from(0, HEADER_LEN)?;
+        let tail = storage.read_from(a.offset, usize::MAX)?;
+        if let Some(found) = recover_from(&head, &tail, a)? {
+            return Ok(found);
+        }
+    }
+    if let Some(c) = cut {
+        return refuse(
+            "log-cut-bad",
+            format!(
+                "the log's cut at record {} does not continue its chain",
+                c.record
+            ),
+        );
+    }
+    recover(&storage.read()?)
+}
+
+/// The log at `path` as [`Log::open`] would find it, only read: a compacted one from its cut. It takes no lock and
+/// changes nothing, a torn tail included, so another process may be writing the log (`log-io` when there is none).
+pub fn look(path: &Path) -> R<Recovered> {
+    find(&mut Look::open(path)?, None)
+}
+
 /// An open log: recovered, its torn tail cut, and its writer thread running.
 pub struct Log<S: Storage + 'static> {
     tx: Option<Sender<Vec<u8>>>,
@@ -151,35 +186,7 @@ impl<S: Storage + 'static> Log<S> {
     /// As [`Log::open`], reading from `at` (a checkpoint's place) when it is given and belongs to this log (rule 8):
     /// what it returns are the records from `at.record` on (`Recovered::first`), and new ones follow them.
     pub fn open_at(mut storage: S, epoch: u64, at: Option<At>) -> R<(Log<S>, Recovered)> {
-        // A compacted log (rule 9) is read from its cut, or from a later place; never from byte 0.
-        let cut = storage.cut()?;
-        let mut from = None;
-        for a in [at, cut].into_iter().flatten() {
-            if cut.is_some_and(|c| a.offset < c.offset) {
-                continue;
-            }
-            let head = storage.read_from(0, HEADER_LEN)?;
-            let tail = storage.read_from(a.offset, usize::MAX)?;
-            from = recover_from(&head, &tail, a)?;
-            if from.is_some() {
-                break;
-            }
-        }
-        if from.is_none()
-            && let Some(c) = cut
-        {
-            return refuse(
-                "log-cut-bad",
-                format!(
-                    "the log's cut at record {} does not continue its chain",
-                    c.record
-                ),
-            );
-        }
-        let found = match from {
-            Some(f) => f,
-            None => recover(&storage.read()?)?,
-        };
+        let found = find(&mut storage, at)?;
         let header = match found.header {
             Some(h) if h.epoch > epoch => {
                 return refuse(

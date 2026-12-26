@@ -1,0 +1,62 @@
+// #9507: the plan of a body's facing is made from no further back than it must be, and says what the whole past says.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { facingHandoffs, TICK_US, type StandingFacing, type Turn, type WorldSample } from './takes.ts';
+import type { SeatMove } from './take-gestures.ts';
+
+const rng = (seed: number) => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+type Past = { samples: WorldSample[]; turns: Turn[]; standing: StandingFacing[]; moves: SeatMove[] };
+
+/** A made-up past: straight and winding walks, stops, turns in place and while walking, standing slots, sits and rises. */
+function past(seed: number, seconds: number): Past {
+  const r = rng(seed), out: Past = { samples: [], turns: [], standing: [], moves: [] }, end = 1e9 + seconds * 1e6;
+  let at = 1e9, x = 0, z = 0, way = r() * 6;
+  const put = (seat?: WorldSample['seat']) => out.samples.push({ at, p: [Math.round(x * 1000) / 1000, 0, Math.round(z * 1000) / 1000], ...(seat ? { seat } : {}) });
+  const walk = (n: number, bend: number) => { for (let i = 0; i < n; i++) { const step = [50, 100, 100, 100, 250][Math.floor(r() * 5)] * 1000; at += step; way += bend * (r() - .3); x += Math.cos(way) * step / 1000 * 1.4; z += Math.sin(way) * step / 1000 * 1.4; put(); if (r() < .03) out.turns.push({ at: at - Math.floor(r() * 3) * 10_000, from: way, to: r() * 6 }); } };
+  put();
+  while (at < end) {
+    const what = r();
+    if (what < .55) { way += r() < .5 ? (r() - .5) * 6 : 0; walk(5 + Math.floor(r() * 80), r() < .6 ? 0 : r() * 1.5); }
+    else if (what < .7) { at += Math.floor(r() * 3e6) + TICK_US; put(); }
+    else if (what < .82) { const to = r() * 6; out.turns.push({ at: at + Math.floor(r() * 4e5), from: way, to }); at += 500_000; if (r() < .5) put(); }
+    else if (what < .91) { const front = r() * 6; out.standing.push({ at, heading: front, from: way }); at += Math.floor(r() * 2e6) + TICK_US; put(); out.standing.push({ at, heading: null, from: front }); }
+    else {
+      const start = at, contact = at + 700_000, seat = { height: 450, lie: false, heading: r() * 6 };
+      if (r() < .8) out.moves.push({ kind: 'sit', start, contact, end: contact + 300_000 });
+      at = contact; x += .4; put(seat); at += Math.floor(r() * 3e6) + 400_000; put(seat);
+      const rise: SeatMove = { kind: 'rise', start: at, contact: at + 600_000, end: at + 900_000, land: at + 1_200_000 }; if (r() < .8) out.moves.push(rise);
+      at += 700_000; put(seat); at += 500_000; z += .5; put();
+    }
+  }
+  out.turns.sort((a, b) => a.at - b.at);
+  return out;
+}
+
+test('a plan made from the last settled walk says at every tick what a plan of the whole past says', () => {
+  let asked = 0, short = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const { samples, turns, standing, moves } = past(seed, 70), from = samples[0].at, to = samples.at(-1)!.at;
+    for (let since = from; since < to; since += 500_000) {
+      // what the page had when it made this chunk (the newest samples not here yet), and again with all that came late
+      for (const known of [since + 500_000, since + 1_300_000, Infinity]) {
+        const s = samples.filter((x) => x.at <= known), t = turns.filter((x) => x.at <= known), f = standing.filter((x) => x.at <= known), m = moves.filter((x) => x.start <= known);
+        let read = 0; const counted = new Proxy(s, { get: (o, k) => { if (typeof k === 'string' && k >= '0' && k <= '9999') read++; return Reflect.get(o, k); } });
+        const whole = facingHandoffs(s, 1, t, f, m), plan = facingHandoffs(counted, 1, t, f, m, since);
+        if (read < s.length) short++;
+        for (let at = since; at <= since + 500_000; at += TICK_US) { asked++; if (!Object.is(whole(at), plan(at))) assert.fail(`seed ${seed}, chunk at ${(since - from) / 1e6} s, ${(at - since) / 1e6} s in: ${whole(at)} and ${plan(at)}`); }
+      }
+    }
+  }
+  assert.ok(asked > 200_000 && short > 5_000, `${asked} facings compared, ${short} plans read less than the past`);
+});
+
+test('the work for one chunk does not grow with the length of the past kept', () => {
+  const reads = [20, 60, 240].map((seconds) => {
+    const samples: WorldSample[] = [], n = seconds * 10; let read = 0;
+    for (let i = 0; i <= n; i++) samples.push({ at: i * 100_000, p: [i * 140 + Math.sin(i / 9) * 300, 0, Math.cos(i / 7) * 900] });
+    const at = n * 100_000 - 500_000;
+    facingHandoffs(new Proxy(samples, { get: (o, k) => { if (typeof k === 'string' && k >= '0' && k <= '9999') read++; return Reflect.get(o, k); } }), 0, [], [], [], at)(at);
+    return read;
+  });
+  assert.ok(Math.max(...reads) < 200 && reads[2] - reads[0] < 12, `samples read for a past of 20, 60 and 240 s: ${reads}`);
+});

@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod trace;
+pub mod yard;
 
 use import_eden::Import;
 use replica::bodies::{Class, Family, Resource};

@@ -5,17 +5,20 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, speed-bars, facts-sim-0 to -1, facts-worldd-0 to -6,
-# facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
-# the facts legs only in the daily and manual full runs). No argument
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, optimised, speed-bars, facts-sim-0 to -1, facts-worldd-0 to -6,
+# facts-tools, crowd-gate or walk (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, speed-bars, crowd-gate and
+# the facts legs only in the daily and manual full runs, walk only when a world template changes). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
 # about a minute, so a three-second rule never costs a CI run (docs/testing.md#pre-push-quick-check).
 # A leg builds what its own steps read: the WASM package (wasm_pkg) where a step loads it, the binaries the client
-# tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
+# tests start, and the Rust test that writes a file a later step reads (rules and hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | optimised | speed-bars | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | walk | eden-uses | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+# V2_SKIP: steps the change cannot reach, as ci-scope.mjs says (NOT_SIM): `sim-tests` is the sim crate's tests and the hatch.
+skip=${V2_SKIP:-}
+case "$skip" in '' | sim-tests) ;; *) echo "ci.sh: unknown V2_SKIP '$skip'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -75,13 +78,16 @@ no_kind_names() { step no-kind-names kind_names; }
 rust_checks() {
 step format cargo fmt --all --check
 no_kind_names
-step lints cargo clippy --workspace --all-targets --locked -- -D warnings
-# replica's WASM-only code (the wasm-bindgen export) is linted on its own target too.
-step lints-wasm cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings
 # The architecture's own rules (K14, #2648): a self-test on seeded violations, then the tree (v2/tools/arch/README.md).
 step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
+}
+# On the sim leg, with rust_checks: every change that runs the rust leg runs it too. With them the rust leg took 15 to 18 minutes (#9490).
+lints() {
+step lints cargo clippy --workspace --all-targets --locked -- -D warnings
+# replica's WASM-only code (the wasm-bindgen export) is linted on its own target too.
+step lints-wasm cargo clippy -p replica --target wasm32-unknown-unknown --locked -- -D warnings
 }
 # `cargo test --workspace`, in seven parts that run on seven runners: sim's tests, worldd's tests in five parts, and
 # every other package's. worldd's tests/edit_served.rs runs in two halves on legs of its own (worldd-edit-0, -1): on
@@ -94,23 +100,69 @@ step no-dead-paths node tools/ci/no-dead-paths.mjs
 # runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the worldd leg with no edit
 # here) and the doc tests. A file moves to a list by its time in the worldd job's log (`finished in`).
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
-WORLDD_SLOW=(setdown walk_to_moved_thing moved_places stage_restart landing_stranger walk_map)
+WORLDD_SLOW=(setdown stage_restart moved_places landing_stranger walk_to_moved_thing walk_map restart_owed)
 # The rest's doc tests run first, in their own cargo run (#6795): a test that builds a binary into this target folder
 # (`cargo build -p worldd`, with another package set) rebuilds replica's rlib, which is a cdylib too and so has no hash
 # in its file name; the doc tests of the same cargo run, after it, would then be handed that rlib and fail
 # (E0463: can't find crate for `sim`). `--all-targets` is the rest: every target but the doc tests.
+#
+# Those targets run three at a time (#9490): one after another they took 8 of the rust leg's 21 minutes, mostly waiting.
+# cargo builds them and starts each through a runner that only writes down how (its folder, environment and command) in a
+# temporary folder; `run_queued` then starts every one that way and prints its output whole. Every one runs, also after
+# one failed; one failure fails the step. Two of the tests build the programs they start (`cargo build -p worldd`, `-p
+# directoryd`): built here first, beside nothing, so that no program changes under another test.
 tests_rest() {
   step tests-doc cargo test --workspace --exclude sim --exclude worldd --locked --doc
-  step tests cargo test --workspace --exclude sim --exclude worldd --locked --all-targets
+  step tests-build queue_tests --workspace --exclude sim --exclude worldd --locked --all-targets
+  step tests-programs bash -c 'cargo build -p worldd --locked && cargo build -p directoryd --bin directoryd --locked'
+  step tests run_queued
+}
+# Of the environment only cargo's and rustup's own variables are written down, never a token. Without rustup's, a test that
+# builds with cargo has the crates.io packages compiled by the machine's default rustc, not the pinned one.
+queue_tests() {
+  local host; host=$(rustc -vV | sed -n 's/^host: //p')
+  queued=$(mktemp -d "${TMPDIR:-/tmp}/queued-tests.XXXXXX")
+  cat >"$queued/runner" <<'SH'
+#!/usr/bin/env bash
+{ for v in $(compgen -e | grep -E '^(CARGO|RUSTUP_|OUT_DIR$|LD_LIBRARY_PATH$|DYLD_)' | grep -vE 'TOKEN|CREDENTIAL|SECRET'); do printf 'export %s=%q\n' "$v" "${!v}"; done
+  printf 'cd %q\nexec' "$PWD"; printf ' %q' "$@"; echo; } >"$(dirname "$0")/$(basename "$1").sh"
+SH
+  chmod +x "$queued/runner"
+  cargo --config "target.$host.runner=[\"$queued/runner\"]" test "$@"
+}
+# The last by name first: the longest file of all (tools/gates/team's carry) would otherwise start among the last.
+run_queued() {
+  local f
+  [[ -n $(find "$queued" -name '*.sh') ]] || { echo "v2: no test was queued" >&2; return 1; }
+  find "$queued" -name '*.sh' | sort -r | xargs -P 3 -I{} bash -c '
+    rc=0; echo "Running $(basename "$1" .sh)" >"$1.log"; bash "$1" >>"$1.log" 2>&1 || rc=1
+    [[ $rc == 0 ]] || echo "v2: $(basename "$1" .sh) FAILED" >>"$1.log"; echo "$1"; exit "$rc"' _ {} |
+    while read -r f; do cat "$f.log"; done
 }
 tests_sim() { step tests-sim cargo test -p sim --locked; }
+# worldd's served tests wait on the wall clock far more than they compute (#9490: with optimised crates carry_served took
+# 681 s with 18% of one core busy), so a file runs WORLDD_THREADS tests at a time, whatever the cores, and side_by_side
+# runs WORLDD_FILES files at a time, in the order given (the longest first), each in its own `cargo test` once all are
+# built. No more than that: of 96 worlds started at once some loaded past 15 s, and the watchdog ended them; of 32 the
+# slowest took 6 s, of 24, as here, 3 s. A file's output (kept in target/side-by-side) is printed whole as it ends. Every
+# file runs, also after one failed; one failure fails the step.
+WORLDD_THREADS=${RUST_TEST_THREADS:-8} WORLDD_FILES=3
+side_by_side() {
+  local out=${CARGO_TARGET_DIR:-target}/side-by-side f
+  mkdir -p "$out"
+  printf '%s\n' "$@" | RUST_TEST_THREADS=$WORLDD_THREADS xargs -P "$WORLDD_FILES" -I{} bash -c '
+    rc=0; cargo test -p worldd --locked --test "$1" >"$2/$1.log" 2>&1 || rc=1; echo "$1"; exit "$rc"' _ {} "$out" |
+    while read -r f; do cat "$out/$f.log"; done
+}
 tests_worldd() {
-  local f args=()
+  local f args=() files=()
   for f in crates/worldd/tests/*.rs; do
     f=${f##*/}; f=${f%.rs}
-    [[ $f == edit_served || " ${WORLDD_LONG[*]} ${WORLDD_SLOW[*]} " == *" $f "* ]] || args+=(--test "$f")
+    [[ $f == edit_served || " ${WORLDD_LONG[*]} ${WORLDD_SLOW[*]} " == *" $f "* ]] || { args+=(--test "$f"); files+=("$f"); }
   done
-  step tests-worldd cargo test -p worldd --locked --lib --bins "${args[@]}"
+  step build-worldd cargo test -p worldd --locked --no-run --lib --bins "${args[@]}"
+  step tests-worldd-units cargo test -p worldd --locked --lib --bins
+  step tests-worldd side_by_side "${files[@]}"
   step tests-worldd-doc cargo test -p worldd --locked --doc
 }
 # The tests that fill a disk (#8759): `#[ignore = "needs a small file system ..."]`, picked by that reason. Each fills a
@@ -143,7 +195,8 @@ tests_worldd_files() {
     [[ -f crates/worldd/tests/$f.rs ]] || { echo "v2: $1 names tests/$f.rs, which is gone" >&2; return 1; }
     args+=(--test "$f")
   done
-  step "$2" cargo test -p worldd --locked "${args[@]}"
+  step "build-${2#tests-}" cargo test -p worldd --locked --no-run "${args[@]}"
+  step "$2" side_by_side "${!list}"
 }
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
@@ -164,7 +217,7 @@ tests_worldd_edit() {
     { echo "v2: the halves of edit_served are not the whole of it" >&2; return 1; }
   log=$(mktemp)
   # shellcheck disable=SC2086 # one filter per name
-  step "tests-worldd-edit-$1" cargo test -p worldd --locked --test edit_served -- --exact $mine | tee "$log"
+  step "tests-worldd-edit-$1" env RUST_TEST_THREADS="$WORLDD_THREADS" cargo test -p worldd --locked --test edit_served -- --exact $mine | tee "$log"
   [[ $(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed; \([0-9]*\) ignored;.*/\1 \2/p' "$log" | awk '{ print $1 + $2 }') == "$n" ]] ||
     { echo "v2: worldd-edit-$1: not all of its $n tests were run or counted as ignored" >&2; return 1; }
   rm -f "$log"
@@ -200,6 +253,18 @@ nightly_tests() {
   { echo "$head"; sort "$NIGHTLY_ROWS"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   rm -f "$NIGHTLY_ROWS"
   return "$rc"
+}
+# The way back to the last engine from before checkpoint format 2, with that engine itself (#10197): its download and one
+# test, about a minute once this leg's tests are built.
+older_worldd() { step older-worldd older_run; }
+# Its failure is kept (`older_failed`) and ends the leg after the other nightly tests ran: the older build is fetched
+# from another machine, and a fetch that fails says nothing of this commit's other tests.
+older_run() {
+  bash -c 'set -euo pipefail
+    OLDER_WORLDD=$(tools/older-worldd.sh "$(mktemp -d)")
+    export OLDER_WORLDD
+    cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --exact \
+      i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it' || older_failed=1
 }
 gap_rows() {
   cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
@@ -318,22 +383,26 @@ crowd_gate() {
     ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
 }
 
-small_node() {
+entry_v2() {
 # The entries runner (tools/entry/v2, its own workspace over v2's crates; #7672): it builds, and its tests run with none
 # skipped. A crate change that breaks it fails here; the kinds leg, which has no Rust, only skips them.
 step entry-v2 bash -c 'set -o pipefail
   cargo build --release --manifest-path ../tools/entry/v2/Cargo.toml --target-dir target --locked --quiet &&
   node --test --test-reporter=tap ../tools/entry/v2-runner.test.mjs | tee target/entry-v2.tap &&
   if grep -E "^# skipped [1-9]" target/entry-v2.tap; then echo "v2: an entry-v2 runner test skipped" >&2; exit 1; fi'
+}
+small_node() {
 # The viewer's origin (V2, #2711): its headers on a part, the pointer and a 404 (v2/docs/viewer-cache.md); the site's pages it serves (O23, #3324).
 # The test files by name: Node 24 on CI reads a bare folder as one file, not as the tests inside it.
 # processes.test.mjs: the origin's several processes on one port, which need SO_REUSEPORT (Linux, as here; #7684).
-step origin-headers node --test tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
+step origin-headers node --test tools/readers/check.test.mjs tools/origin/origin.test.mjs tools/origin/agents.test.mjs tools/origin/machines.test.mjs tools/origin/site.test.mjs tools/origin/processes.test.mjs tools/ops/archive-world.test.mjs web/src/home/list.test.ts
 # The shared engine build's key and its cargo check (#7626), which needs cargo (as here; #7684).
 step engine-build node --test tools/dev/engine-build.test.mjs
 step page-reuse node --test tools/dev/page-reuse.test.mjs
+# What ends a throwaway copy of a world (#9623), with stand-ins for its programs; the real ones run in ci.yml's smoke job.
+step copy node --test tools/dev/copy.test.mjs
 # One list of what goes where behind soul.game (#6338): both front-door files, the launcher's and the origin's copies held to it.
-step front-paths node --test tools/ops/proxy/front-paths.test.mjs
+step front-paths node --test tools/ops/proxy/front-paths.test.mjs tools/ops/proxy/route-config.test.mjs
 # front-check.mjs's sign-in and domains points (#4972): soul.game is the sign-in home; the old domains redirect.
 step front-check node --test tools/ops/front-check.test.mjs
 # The install (O17, #2810): nothing it would write, and no unit, user or port it names, is today's system's.
@@ -345,14 +414,18 @@ step ops-tools node --test tools/ops/cutover/eden-residents.test.mjs tools/ops/c
   tools/ops/cutover/souls-state.test.mjs tools/ops/cutover/state.test.mjs tools/ops/give-world.test.mjs \
   tools/ops/health/usage-counts.test.mjs tools/ops/memory-bounds.test.mjs tools/ops/seed-captured-state.test.mjs \
   tools/ops/store-new-env.test.mjs tools/ops/test-soul.test.mjs tools/ops/watch/look-token.test.mjs \
-  tools/ops/world-limits.test.mjs tools/origin/upgrade-refusal.test.mjs
+  tools/ops/world-limits.test.mjs tools/ops/world-stop.test.mjs tools/origin/upgrade-refusal.test.mjs
 # What a world costs (O11, #2721): the scripted hour, the sum check, a stopped world, the not-metered rule, the page.
 step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).
 step cutover-count node --test tools/ops/cutover/count.test.mjs
 # The release head's checks (the merge queue's ci run counts) and the reseed a release carries (0.133 R13). The bundle's
-# mcp.tar carries the client's modules with packages/ground's zod (#6198), so the bundle needs it installed.
+# mcp.tar carries the client's modules with packages/ground's zod (#6198), so the bundle needs it installed. The bundle
+# can export a template's facts too (#9562, EXPORTED), which reads the packages linked as for showcase-plans below.
 step ops-release bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
+  npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
+  mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
+  ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
   node --test tools/ops/release/release.test.mjs'
 # The site owner's health page, usage table and history (O21, #3325); A2 runs the supervisor the tests above built.
 }
@@ -361,6 +434,10 @@ step ops-health bash -c 'cargo build -p supervisor --locked --quiet && node --te
 # A template published from a seed forks with the same build's worldd (the catalogue New world creates from; 0.142), with
 # the courses a seeded world has (a small world here; Eden where its facts are exported).
 step templates-publish bash -c 'cargo build -p worldd -p templates --locked --quiet && node --test tools/templates/publish.test.mjs'
+# A world made from a template before a release comes back from its backup after it, with its own support (#9580).
+step restore-after-release bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/restore-after-release.test.mjs'
+# What a restore needs of a world that does not start by itself reaches the bucket all the same (#9580).
+step support-ship bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/support-ship.test.mjs'
 }
 small_node2() {
 # Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.
@@ -376,6 +453,8 @@ step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 10
 step driver-loads node --test tools/driver/loads.test.mjs
 # Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
 step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
+# Fifty Soul clients' bench (#8108): the scripted mind's day is the same for the same seed, and its report counts right.
+step fifty-clients node --test tools/bench/fifty/fifty.test.mjs
 # The crowd gate's nightly check (#8114): a run that is not whole, or worse than the recorded limits, fails.
 step crowd-gate-check node --test tools/bench/crowd-gate/check.test.mjs
 }
@@ -401,6 +480,9 @@ native=$(cargo run -p wasm-load --locked --quiet -- "$input")
 echo "native: load_probe($input) = $native"
 step load-node node tools/wasm-load/node.mjs target/wasm-load/pkg "$input" "$native"
 step load-browser node tools/wasm-load/browser.mjs target/wasm-load/pkg "$input" "$native"
+# Where a thing the world itself moves is, read by both builds from the same fields (#10179).
+step roam-reads bash -c 'cargo run -p wasm-load --locked --quiet -- roam 400 > target/wasm-load/roam.jsonl &&
+  node tools/wasm-load/roam.mjs target/wasm-load/pkg target/wasm-load/roam.jsonl'
 
 # The encoding vectors (T0, #2639) through the same WASM build and the cborg library, in Node. The native build runs
 # them in `cargo test` (crates/replica/tests/encoding.rs).
@@ -408,12 +490,22 @@ step encoding-vectors bash -c 'npm ci --prefix tools/encoding-vectors --no-audit
   node tools/encoding-vectors/run.mjs target/wasm-load/pkg crates/replica/fixtures/encoding'
 
 }
-web_steps() {
+web_ready=
+web_deps() {
+[[ -z $web_ready ]] || return 0
+web_ready=1
 step web-deps npm ci --prefix web --no-audit --no-fund
-# #3871: every content kind's entry draws (web/kind-entries.test.ts, beside src/, so web-unit does not find it).
-step web-kind-entries node --test web/kind-entries.test.ts
+}
+body_presets() {
 # B15: acquire only the released inputs and exercise the actual prepared artifact, after the locked page dependencies.
 step body-presets bash -c 'node tools/import-body/prepare.mjs --out .local/ci-body-assets --test'
+}
+web_steps() {
+web_deps
+# #3871: every content kind's entry draws (web/kind-entries.test.ts, beside src/, so web-unit does not find it).
+step web-kind-entries node --test web/kind-entries.test.ts
+# The links to the page's packages that the next two steps read; body-presets, on the optimised leg, makes them too.
+step body-links node -e 'import("./tools/import-body/prepare.mjs").then((m) => m.prepareDependencies())'
 step body-import node --test tools/import-body/refresh-metadata.test.mjs tools/import-body/body-companion.test.ts
 # The page's typecheck, the first half of its `npm run build` (install-v2, release-v2), after the links above (#1960).
 step web-types bash -c 'cd web && npx tsc --noEmit -p .'
@@ -521,6 +613,29 @@ step checker-artifact bash -c 'CARGO_TARGET_DIR=target/checker cargo build -p re
   CHECKER_WASM="$PWD/target/checker/wasm32-unknown-unknown/release/replica.wasm" \
     cargo test -p replica --test intents --locked the_built_checker_artifact_loads_by_its_hash -- --nocapture'
 }
+pinned_walk() {
+  local out=target/pinned-walk k rc=0 ran want
+  mkdir -p "$out"
+  for k in 0 1 2 3 meant; do echo "$k"; done | xargs -P 5 -I{} bash -c '
+    if [[ $1 == meant ]]; then set -- "$1" "$2" client/test/compat/pinned/meant.test.mjs
+    else export WALK_PART=$1/4; set -- "$1" "$2" client/test/compat/pinned/walk.test.mjs; fi
+    node --test --test-reporter=tap "$3" >"$2/$1.tap" 2>&1' _ {} "$out" || rc=1
+  for k in 0 1 2 3 meant; do cat "$out/$k.tap"; done
+  ran=$(cat "$out"/[0-3].tap | awk '/^# tests /{ n += $3 } END { print n + 0 }')
+  want=$(node -p '2 * (1 + JSON.parse(require("fs").readFileSync("client/release.json", "utf8")).supported.length)')
+  echo "v2: the pinned walk ran $ran tests of $want"
+  [[ $rc == 0 && $ran == "$want" ]]
+}
+showcase_plans() {
+# The Eden showcase plans on current Eden (#7058): Eden exported from its template, served, and every plan in
+# worlds/patches/eden-2026-showcase-* applied by its creator; a refused op fails. The export reads packages/ground,
+# generators and world-compiler, which find zod and each other in packages/node_modules (this leg runs no pnpm install).
+# The world is a release build: a debug world checks an edit on Eden slower than the edit's 8 s.
+step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
+  mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
+  ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
+  cargo build --release -p gatewayd -p worldd --locked --quiet && node --test tools/import-eden/showcase/plans.test.mjs'
+}
 client_steps() {
 # #6739: every client this leg drives is the one people are served, the `soul` release v2/client/release.json pins,
 # fetched by hash through pin.mjs and unpacked as it unpacks for a person (client/test/compat/pinned/source.mjs); never
@@ -532,11 +647,13 @@ client_steps() {
 # world is exported from the template, which reads packages/ground, generators and world-compiler: they find zod and
 # each other in packages/node_modules, as for showcase-plans below (this leg runs no pnpm install).
 # First of the client's steps: a world change that breaks the client people have fails here, by name.
-step client-pinned-walk bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
+step client-walk-build bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
   mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
   ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
-  cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet &&
-  node --test client/test/compat/pinned/walk.test.mjs client/test/compat/pinned/meant.test.mjs'
+  cargo build -p directoryd -p gatewayd -p worldd -p testworld --locked --quiet'
+# The walk in four parts at once, each a world of its own with every fourth release (#9490: one after another the 23
+# releases took 5 minutes, mostly waiting); the parts' tests are counted: two for each release the pin names.
+step client-pinned-walk pinned_walk
 # Worlds on more than one machine (#6537): two loopback addresses stand in for two machines, each with a world, its
 # gateway and its own origin, behind one front origin and one relay. First its port choice, with a forced draw (#8669).
 step two-machines bash -c 'node --test tools/ops/tests/two-machines-ports.test.mjs && cargo build -p gatewayd -p worldd -p testworld --locked --quiet && bash tools/ops/tests/two-machines.sh target/debug target/wasm-load/pkg'
@@ -545,6 +662,8 @@ step two-machines bash -c 'node --test tools/ops/tests/two-machines-ports.test.m
 step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && bash tools/ops/tests/directory-remote.sh target/debug target/wasm-load/pkg'
 # Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591).
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
+# The operator's archive there and back on a real world that has stopped answering (#8083), and on another build (#9704).
+step operator-archive bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates -p ops --bins --locked --quiet && node --test tools/ops/tests/operator-archive.test.mjs'
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&
@@ -556,14 +675,6 @@ step web-owner-box node --test web/src/owner/box.e2e.ts
 # runs no pnpm install).
 step creator-terrain bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
   node --test tools/terrain/*.test.ts'
-# The Eden showcase plans on current Eden (#7058): Eden exported from its template, served, and every plan in
-# worlds/patches/eden-2026-showcase-* applied by its creator; a refused op fails. The export reads packages/ground,
-# generators and world-compiler, which find zod and each other in packages/node_modules (this leg runs no pnpm install).
-# The world is a release build: a debug world checks an edit on Eden slower than the edit's 8 s.
-step showcase-plans bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
-  mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
-  ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
-  cargo build --release -p gatewayd -p worldd --locked --quiet && node --test tools/import-eden/showcase/plans.test.mjs'
 # A thing used together keeps its ground clear on Eden (#8374): nothing solid on a see-saw's or a chess table's
 # footprint or where its members stand. Eden exported here, on the packages the step above linked.
 step together-clear node --test tools/import-eden/export/together-clear.test.mjs
@@ -612,7 +723,9 @@ step replica-equal bash -c 'cargo run -p bench --release --bin replica-equal --l
 # Reads target/tmp/rules, which tests/rules.rs (tests_rest) writes.
 rules_equal() {
 # The form rules (R2, #2685): every case `cargo test` ran (tests/rules.rs: 10,000 generated, and the case files) through
-# the same WASM build in Node, giving the native answers byte for byte.
+# the same WASM build in Node, giving the native answers byte for byte. The test runs on the rust leg with its package's
+# others, and once more here, on the sim leg, which builds the package anyway: it writes the cases (#9490).
+step rules-cases cargo test -p replica --test rules --locked
 step rules-equal node --input-type=module -e '
   import { readFileSync } from "node:fs"; import { pathToFileURL } from "node:url";
   const r = await import(pathToFileURL("target/wasm-load/pkg/replica.js").href);
@@ -691,16 +804,28 @@ if [[ $leg == quick ]]; then quick; exit 0; fi
 # The legs. `all` keeps one order that satisfies every read above.
 on() { [[ $leg == all || $leg == "$1" ]]; }
 if on rust; then
-  rust_checks; tests_rest; small_node; small_node2; wasm_pkg; rules_equal
+  tests_rest; small_node; small_node2
+  # The cargo cache every leg restores is this leg's target folder: on the run that saves it (ci.yml), Clippy's builds
+  # and the WASM package are in it too.
+  [[ -z ${V2_SAVES_CACHE:-} ]] || { lints; wasm_pkg; }
 fi
-if on sim; then tests_sim; wasm_pkg; hatch; fi
+# The checks that build nothing run here too: a change to worldd's own tests runs this leg and not the rust leg (#9723).
+if on sim; then
+  rust_checks; lints
+  [[ $skip == sim-tests ]] || tests_sim
+  wasm_pkg
+  [[ $skip == sim-tests ]] || hatch
+  rules_equal
+fi
 if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
 for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
 if on worldd-nightly && [[ -n $full ]]; then stair_seeds || stair_failed=1; fi
+if on worldd-nightly && [[ -n $full ]]; then older_worldd; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 [[ -z ${stair_failed:-} ]] || { echo "ci.sh: the stair's hundred seeds are under their bar (#9251)" >&2; exit 1; }
+[[ -z ${older_failed:-} ]] || { echo "ci.sh: a world an older build made did not pass here, or that build could not be fetched (#10197)" >&2; exit 1; }
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
@@ -724,9 +849,22 @@ if on facts-tools && [[ -n $full ]]; then for c in templates import-world import
   # an edited world's import by the runbook's command, with the crate built above (#8840)
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
 if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
+# Every committed template walked against its baseline, for a pull request that changes one (#10160). Named by its leg, not
+# `on`: a run of every leg has it above, with the faults it plants (facts-sim-1), and in the gate's V3-walk.
+if [[ $leg == walk ]]; then step walk node tools/walk-gate/walk.mjs; fi
+# Two of worldd's facts tests on Eden's export, for a pull request that changes its template (#10448), which alone
+# turns them red: each water has its punt, and a medium body can use what a standard one can.
+eden_uses() {
+  (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json) &&
+    cargo test -p worldd --release --locked --test eden -- --ignored --exact every_punt_lies_at_its_landing uses_by_class |
+    tee /dev/stderr | grep "^test result: ok. 2 passed" >/dev/null
+}
+if [[ $leg == eden-uses ]]; then step eden-uses eden_uses; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
   [[ -z $full ]] || search_score
 fi
+# The steps that build in release, which the cargo cache holds none of, so they share one build (#9490).
+if on optimised; then entry_v2; wasm_pkg; web_deps; body_presets; showcase_plans; fi
 if on speed-bars && [[ -n $full ]]; then speed_bars; fi

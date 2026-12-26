@@ -8,25 +8,29 @@
 // place's name (import-eden's field 4, a SHA-256 of its words) is a `[hash, words]` row of the same files (#3574).
 import init, { StreamPlayer, readPointer } from 'replica';
 import * as replica from 'replica';
-import { decode } from 'cborg';
-import { encode } from './profile.ts';
+import { decode, encode } from './profile.ts';
 import { sha256Hex } from '@souls/world-compiler';
 import { publicLinks, publicSoul, wayRows, type MoveRec, type RunEndRec, type NodeRec, type PartRec, type Pointer, type SaidRec, type SnapshotRec } from './source.ts';
 import { happenedInPart } from './sound-record.ts';
 import { readChanged } from './changed.ts';
+import { same } from './same-record.ts';
 import { skyFields } from './sky-record.ts';
+import { shapeFields } from './shape-fields.ts';
 import { defaultFamilyOf } from './family-record.ts';
 import { BEHIND_US, CUT_US } from './clock.ts';
 import { LateWords, readWords } from './late-words.ts';
 import { fieldsOf } from './kinds-state.ts';
-import { courseLeaves, coursePlaces, type CoursePlaces } from '../course-samples.ts';
+import { courseLeaves, courseOf, coursePlaces, type CoursePlaces } from '../course-samples.ts';
+import { GO_ON_US, stands } from '../still-time.ts';
 import { unreadFormat } from '../stream-format.ts';
+import { ifRead, Moving, roamOf } from './moving.ts';
 import {nativeId as key,carryFields,carryChangesInPart} from './carry-record.ts';
-import { moveRec } from './move-record.ts';
+import { gestureEvent } from './move-record.ts';
 import { backoffMs } from './backoff.ts';
 import { PollDue } from './poll-due.ts';
 import { PartAsk, varied, WAITS } from './part-ask.ts';
 import { JoinedError, joinedFor, readJoined } from './joined.ts';
+import { FarGround, type GroundMsg, type Tile } from './far-ground.ts';
 
 /** Parts fetched at once from the one played (#3822): a joiner far behind is not one round trip a part. 64 (#4898):
  *  a cold arrival on an hour-old checkpoint reads some 7,000 small part files. Only while no read is refused (#5068). */
@@ -66,7 +70,7 @@ const LEFT_MS = 10_000, LATE_MS = 250;
 const SLOW = 3, SLOW_PARTS = 1.35, SLOW_MS = [4000, 8000, 16_000, 30_000] as const;
 
 type Msg = { t: 'snapshot'; s: SnapshotRec } | { t: 'pointer'; p: Pointer } | { t: 'part'; p: PartRec } | { t: 'error'; message: string } | { t: 'format'; format: number }
-  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean };
+  | { t: 'catching'; behind: number } | { t: 'out-of-step'; waits: boolean } | { t: 'ground'; g: GroundMsg };
 // This worker's own scope, taken once: a test harness that loads several workers in one process gives each its own.
 const scope = self as unknown as Worker & { location?: { origin?: string } };
 const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
@@ -75,6 +79,8 @@ const post = (m: Msg, transfer: Transferable[] = []) => scope.postMessage(m, tra
 let hidden = false;
 /** The live poll, once the first install holds: run at once when the page is shown again. */
 let wake: (() => void) | null = null;
+/** #10197: a large world's ground, whose squares the page asks for (`want`). */
+let land: FarGround | null = null;
 
 const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number));
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -97,6 +103,9 @@ const BASELINE_MS = 90_000;
  *  wait before the second (then twice it before the third). All of it takes no longer than READ_MS. */
 const WORDS_TRIES = 3;
 const WORDS_RETRY_MS = 250;
+/** #10197: how long a file of a large world's ground may take (some 100 KB), and how long a page's first picture waits for
+ *  the ground from afar: what is not here by then comes after it. */
+const GROUND_MS = 20_000, GROUND_FIRST_MS = 1000;
 /** #7986: a world that has written no part for this long is still: it writes one each half second while anything moves. */
 const STILL_MS = 1000;
 
@@ -107,10 +116,11 @@ let refused = false;
 let fails = 0;
 
 /** `limitMs`: the read, body included, is given up after it (0: never). `head` (#8808) is given the first HEAD bytes as
- *  soon as they are here; when it throws, the rest is not read. */
-async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void): Promise<Uint8Array | null> {
-  const res = await fetch(url, { cache: 'no-store', ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
+ *  soon as they are here; when it throws, the rest is not read. Past the browser's cache, unless `cache` says otherwise. */
+async function get(url: URL, limitMs = 0, onRefused?: () => void, head?: (b: Uint8Array) => void, notThere?: (res: Response) => Promise<void>, cache: RequestCache = 'no-store'): Promise<Uint8Array | null> {
+  const res = await fetch(url, { cache, ...(limitMs ? { signal: AbortSignal.timeout(limitMs) } : {}) }).catch((e) => { refused = true; onRefused?.(); throw e; });
   if (!res.ok && res.status !== 404) { refused = true; onRefused?.(); }
+  if (res.status === 404) await notThere?.(res);
   if (!res.ok) return null;
   if (!head || !res.body) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader(), came: Uint8Array[] = [];
@@ -131,6 +141,15 @@ function readPtr(bytes: Uint8Array): StreamPointer {
   return { newest: p.newest, newestTo: p.newestTo ?? null, period: p.period, anchorWorld: p.anchorWorld, anchorWallMs: p.anchorWallMs, quietUntil: p.quietUntil ?? null, header: p.header, ...(p.baseline ? { baseline: p.baseline, generation: p.generation } : {}), ...(p.legacyHash ? { legacyVersion: p.legacyVersion, legacyNext: p.legacyNext, legacyHash: p.legacyHash } : {}), ...(p.handoffFrom ? { handoffFrom: p.handoffFrom } : {}), ...(p.asleep ? { asleep: true, stillUntil: p.stillUntil ?? null } : {}) };
 }
 
+/** #9657: the stream's pointer as the origin's "not there" for a part carries it (v2/tools/origin/origin.mjs), by the header
+ *  or by the body; null: it carries none that can be read, and the answer says no more than it did before. */
+async function toldBy(res: Response): Promise<StreamPointer | null> {
+  try {
+    const h = res.headers.get('x-souls-pointer');
+    return readPtr(h ? Uint8Array.from(atob(h), (c) => c.charCodeAt(0)) : new Uint8Array(await res.arrayBuffer()));
+  } catch { return null; }
+}
+
 /** A text reference has only its identity and optional removed/words fields (audience rules 6–8).
  * A kind's ordinary record may also have key 21, such as a plan's prerequisite slots. */
 const refOf = (v: unknown): string | null => {
@@ -144,7 +163,6 @@ const SAID = 'souls:said';
 const SAID_PRIVATELY = 'souls:said-privately'; // #3775: who spoke in a private conversation, and when; no words
 const PLACE_NAME = 4;
 const ALIASES = 101, WHAT = 106, PLACE_IN = 107, PART_BOX = 108; // the catalog's fields (docs/design/soul-catalog.md)
-const MOVED = 'souls:form-move', RUN_ENDED = 'souls:form-ended';
 const NAME = 30;
 const DESCRIPTION = 31;
 const COURSE = 80; // a moving node's course (#3603)
@@ -166,6 +184,7 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   };
   const links = publicLinks(v.get(9), key); // C05 (#5345): membership and reservations, for the camera
   if (links) rec.links = links;
+  ifRead(Object.assign(rec, roamOf(f, encode)), replica.roamAt); // #10179: a thing the world itself moves, if the replica can say where it is or it has a look to stand in
   // The importer's fields share numbers with a kind's own state fields (a fridge's `open` is field 1): each is read
   // only in the shape the importer writes it.
   const o = f.get(1);
@@ -185,23 +204,25 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   // the open ground's palette (import-eden's field 103, `souls:<palette>`), which the page colours its ground by
   const palette = f.get(103);
   if (typeof palette === 'string' && f.has(25)) rec.groundPalette = palette;
-  if (Array.isArray(f.get(11))) rec.outline = rows(f.get(11));
+  shapeFields(rec, f);
   if (Array.isArray(f.get(12))) rec.solids = rows(f.get(12));
-  if (Array.isArray(f.get(13))) rec.slots = rows(f.get(13));
-  if (f.has(14)) rec.surfaces = (f.get(14) as unknown[][]).map((r) => [num(r[0]), rows(r[1])!]);
   const ways = wayRows(f.get(21), key); // E205: a floor's stair and ladder links (`sim::links::F_STAIRS`)
   if (ways) rec.ways = ways;
-  if (Array.isArray(f.get(16))) rec.line = rows(f.get(16));
-  if (f.has(17)) rec.lineWidth = num(f.get(17));
-  if (f.has(18)) rec.waterLevel = num(f.get(18));
   // C06: a doorway's owning end, `[link, kind, x, z, yaw mdeg, width, height]` (import-eden's field 22), for the space map
   if (Array.isArray(f.get(22))) rec.doorways = (f.get(22) as unknown[]).flatMap((r) => (Array.isArray(r) && r.length >= 7 ? [r.slice(2, 7).map(num)] : []));
-  if (f.has(23)) rec.scale = num(f.get(23));
+  if (f.get(20) === 'eden:extent') rec.bounds = true; // a place whose outline is the world's bounds: land a creator added (field 20: what a place is made from)
   if (f.has(24)) rec.tileSize = num(f.get(24));
-  if (f.has(25)) rec.tiles = (f.get(25) as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
+  const tiles = f.get(25);
+  if (Array.isArray(tiles)) rec.tiles = (tiles as unknown[][]).map((t) => [num(t[0]), num(t[1]), t[2] as Uint8Array, t[3] as Uint8Array]);
+  // #10197: `{1: 1, 2: [[x, z, hash, bytes], ...], 3: [x0, z0, x1, z1]}`: a large ground's sheets by name, and the box it
+  // covers in metres (replica `stream::far`)
+  else if (tiles instanceof Map && tiles.get(1) === 1) {
+    rec.far = (tiles.get(2) as unknown[][]).map((s) => ({ x: num(s[0]), z: num(s[1]), hash: hex(s[2] as Uint8Array), bytes: num(s[3]) }));
+    if (Array.isArray(tiles.get(3))) rec.farBox = (tiles.get(3) as unknown[]).map(num);
+  }
   if (f.has(NAME)) rec.name = refOf(f.get(NAME));
   if (f.has(DESCRIPTION)) rec.description = refOf(f.get(DESCRIPTION));
-  if (f.has(COURSE)) rec.course = encode(f.get(COURSE)); // #3603: re-encoded canonically, as the record holds it
+  if (f.has(COURSE)) Object.assign(rec, courseOf(f.get(COURSE), encode)); // #3603: re-encoded canonically, as the record holds it
   const seats = f.get(SEATS);
   if (seats instanceof Map) rec.seats = Object.fromEntries([...seats].map(([k, c]) => [num(k), encode(c)]));
   if (f.has(32)) rec.body = hex(f.get(32) as Uint8Array);
@@ -218,10 +239,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   if (Array.isArray(inside) && Array.isArray(inside[0])) rec.placeIn = { building: key(inside[0] as IdValue), level: inside.length > 1 ? num(inside[1]) : null };
   const box = f.get(PART_BOX);
   if (Array.isArray(box) && box.length === 6) rec.partBox = box.map(num);
-  // R4 (0.134): a creator's tint, `[part, rgb]` rows (field 145)
-  const tint = f.get(145);
-  const text = (t: unknown) => (typeof t === 'string' ? t : t instanceof Uint8Array ? new TextDecoder().decode(t) : null);
-  if (Array.isArray(tint)) rec.tint = tint.flatMap((r) => (Array.isArray(r) && r.length === 2 && text(r[0]) !== null ? [[text(r[0])!, num(r[1])] as [string, number]] : []));
   carryFields(rec,f); // membership, holds and (#5134) where an activity's node holds its slots' riders
   const fields = fieldsOf(f); // #3871: its kind's state, by field number
   if (fields) rec.fields = fields;
@@ -236,10 +253,6 @@ function nodeRec(v: Map<number, unknown>): NodeRec {
   const family = defaultFamilyOf(f); // #5068: what the world's default body is made of (the world node's field 146)
   if (family) rec.family = family;
   return rec;
-}
-
-function runKey(run: unknown): string | undefined {
-  return run === undefined ? undefined : typeof run === 'number' || typeof run === 'bigint' ? String(run) : key(run as IdValue);
 }
 
 type StreamPointer = Pointer & { header: string; baseline?: string; generation?: string; legacyVersion?: number; legacyNext?: number; legacyHash?: string; handoffFrom?: string };
@@ -264,6 +277,9 @@ async function run(stream: URL) {
   let active: string | undefined;
   let version = 0;
   let busy = false;
+  /** A read of the edge's pointer is on its way, and the one that waits for the lock with it. */
+  let reading = false, waiting: (() => void) | null = null;
+  const release = () => { busy = false; const go = waiting; waiting = null; go?.(); };
   let quiet: number | null = null;
   /** Up to when the courses' places are posted (K4): a still world writes no part, yet its rides go on moving. */
   let coursedTo = -Infinity;
@@ -290,7 +306,7 @@ async function run(stream: URL) {
   const path = (p: StreamPointer, file: string) => p.generation ? `g/${p.generation}/${file}` : file;
   const addWords = (b: Uint8Array | null) => {
     if (!b) return;
-    for (const [id, w] of decode(b, { useMaps: true }) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
+    for (const [id, w] of decode(b) as [IdValue | Uint8Array, Uint8Array][]) came = true, words.set(id instanceof Uint8Array ? nameKey(id) : key(id), text.decode(w));
   };
   // A part's file (`suffix` '') or its words ('.text'), with the next AHEAD up to `upTo` (the newest the pointer names)
   // already asked for. `undefined`: it was to come in a joined object and did not, so it is read on its own (#5239).
@@ -384,7 +400,29 @@ async function run(stream: URL) {
       });
     }
   };
-  const query = (q: Map<number, unknown>) => decode(player.query(encode(q)), { useMaps: true });
+  // #10197: a large ground's files lie beside the parts of every generation that names them (worldd view_out `f/`), so each is
+  // read from the one being played. A file never changes, so the browser may keep it. A read that fails is this file's own
+  // affair: it is asked for again (far-ground.ts), and the stream's reads go on at their pace.
+  const bytesOf = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
+  const ground = land = new FarGround({
+    file: async (hash) => {
+      const res = await fetch(new URL(`g/${active}/f/${hash}`, stream), { signal: AbortSignal.timeout(GROUND_MS) });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`refused (${res.status})`);
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    sheet: (name, file) => {
+      const s = replica.groundSheet(name.x, name.z, bytesOf(name.hash), file);
+      try {
+        return { ...name, heights: s.heights(), slopeX: s.slopeX(), slopeZ: s.slopeZ(), steepest: s.steepest(), lowest: s.lowest(), highest: s.highest(), classes: s.classes(),
+          squares: (JSON.parse(s.squares()) as [number, number, string, number, number][]).map(([x, z, h, bytes, miss]) => ({ x, z, hash: h, bytes, miss })) };
+      } finally { s.free(); }
+    },
+    square: (id, name, file) => decode(replica.groundSquare(encode(idOf(id)), name.x, name.z, bytesOf(name.hash), file)) as Tile[],
+    post: (g, transfer) => post({ t: 'ground', g }, transfer),
+    idle: () => hidden,
+  });
+  const query = (q: Map<number, unknown>) => decode(player.query(encode(q)));
   // #4684: the changed nodes in one query (7), read at the part's size; null once a replica refuses it (an older one).
   let manyOk = true;
   const many = (ids: readonly IdValue[]): Map<string, Map<number, unknown>> | null => {
@@ -431,14 +469,25 @@ async function run(stream: URL) {
     const s = under.get(n.parent);
     if (s?.delete(n.id) && !s.size) under.delete(n.parent);
   };
+  const moving = new Moving(); // #10179
   const onCourse = () => [...coursed].filter(id => drawn.has(id)).map(id => known.get(id)!);
   const observe = (nodes: NodeRec[], removed: string[], samples: PartRec['samples'], rest?: Omit<PartRec, 'nodes' | 'removed' | 'samples'>) => {
+    const ending: NodeRec[] = [];
+    // #9761: the world names the open ground as changed whenever a body is put on it or moves between things on it, though
+    // nothing in it is other than it was. The page has it then: its megabytes of tiles are not handed over again. (A whole
+    // copy holds everything; a ground that is not drawn comes back below, with its frame.)
+    if (rest) nodes = nodes.filter(n => !((n.tiles || n.far) && same(known.get(n.id), n)));
+    // the tiles of a shaped ground that are other than the page has them (ground-time.ts)
+    const reshaped = new Map(nodes.flatMap(n => { const was = rest && n.tiles && drawn.has(n.id) ? known.get(n.id)?.tiles : undefined; if (!was) return []; const had = new Map(was.map(t => [`${t[0]},${t[1]}`, t[2]])); return [[n.id, n.tiles!.flatMap(t => same(had.get(`${t[0]},${t[1]}`), t[2]) ? [] : [`${t[0]},${t[1]}`])] as const]; }));
     for (const id of removed) { unhang(known.get(id)); known.delete(id); coursed.delete(id); named.delete(id); lacking.delete(id); }
     for (const node of nodes) {
-      unhang(known.get(node.id));
+      const was = known.get(node.id);
+      if (was?.course && !node.course) ending.push(was); // #4932: it was on its way for the first of this part
+      unhang(was);
       known.set(node.id, node);
       if (node.parent !== null) { let s = under.get(node.parent); if (!s) under.set(node.parent, s = new Set()); s.add(node.id); }
       if (node.course || node.seats) coursed.add(node.id); else coursed.delete(node.id);
+      if (node.far) void ground.named(node.id, node.far);
     }
     // Only a changed or removed node, or one under it, can become drawable or stop being: every other one stays as it was.
     const touched = new Set<string>([...removed, ...nodes.map(n => n.id)]);
@@ -454,7 +503,7 @@ async function run(stream: URL) {
     shown.sort((a, b) => a[0] - b[0]); // a frame before what is in it
     const visible = shown.map(([, id]) => {
       const n = known.get(id)!;
-      return { ...n, ...(n.tiles ? { tiles: n.tiles.map(t => [t[0], t[1], t[2].slice(), t[3].slice()] as NonNullable<NodeRec['tiles']>[number]) } : {}) };
+      return { ...n, ...(reshaped.has(n.id) ? { tilesChanged: reshaped.get(n.id) } : {}), ...(n.tiles ? { tiles: n.tiles.map(t => [t[0], t[1], t[2].slice(), t[3].slice()] as NonNullable<NodeRec['tiles']>[number]) } : {}) };
     });
     const transfer: Transferable[] = [];
     // A retained unresolved record may become drawable later; transfer fresh buffers, retaining its exact bytes.
@@ -462,15 +511,19 @@ async function run(stream: URL) {
     // K4 (0.135): where each node on a course is over the part, so the page never loads the replica (course-samples.ts)
     // Only over the time the page keeps (COURSE_KEEP_US): the places it is given for that time are the same as before.
     const keepFrom = (ptr.newestTo ?? rest?.to ?? 0) - COURSE_KEEP_US, kept = !!rest && rest.to >= keepFrom && !!replica.courseAt;
-    const courses = kept ? coursePlaces(replica.courseAt, onCourse(), Math.max(rest.from, keepFrom), rest.to) : {};
-    if (rest) coursedTo = Math.max(coursedTo, rest.to);
+    // #9657: places posted ahead of a still world are the part's to say again, as far as they went: the picture may be past
+    // the end of a part that comes late, and a ride would step back to where the part leaves it
+    if (rest) coursedTo = Math.max(rest.to, Math.min(coursedTo, rest.to + GO_ON_US));
+    const courses = kept ? coursePlaces(replica.courseAt, [...ending, ...onCourse()], Math.max(rest.from, keepFrom), coursedTo) : {};
     // First-day round 4: when each still thing on a course moves on (a balloon at its stop takes off). A part that spans
     // the kept time's start also says it as of that start, as the parts before it, which are given none, would have.
     const leaves = kept ? { ...(rest.from < keepFrom ? courseLeaves(replica.courseAt, onCourse(), keepFrom) : {}), ...courseLeaves(replica.courseAt, onCourse(), rest.to) } : {};
+    moving.know(nodes, removed, rest?.from);
+    const moved = rest && moving.rows(replica.roamAt, drawn, rest.to);
     // #5584: a node this part removed (not one only hidden: it is still known), in a frame that is still drawn
     const ended = new Set(gone.filter(id => !known.has(id)));
     const removedSamples = ended.size ? samples.filter(s => ended.has(s[0]) && drawn.has(s[1])) : [];
-    if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}) } }, transfer);
+    if (rest) post({ t: 'part', p: { ...rest, nodes: visible, removed: gone, samples: samples.filter(s => drawn.has(s[0])), ...(removedSamples.length ? { removedSamples } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(moved ? { moved } : {}) } }, transfer);
     else post({ t: 'snapshot', s: { nodes: visible, removed: gone } }, transfer);
     letWordsGo();
   };
@@ -512,17 +565,23 @@ async function run(stream: URL) {
     post({ t: 'out-of-step', waits: stuck });
     return !stuck;
   };
+  // #10596: a header and a baseline are named by the hash of what they hold and served to be kept for a year, so a copy the
+  // browser kept is as good as a new one: which of them is the world's state now, the pointer says, read past the cache.
+  // After a try that did not hold, both are fetched anew: it may have been the kept copy.
+  let anewNext = false;
   const install = async (p: StreamPointer) => {
     refuseFormat(p);
     newHead = null;
+    const cache = anewNext ? 'reload' : 'default';
+    anewNext = true;
     // #4898: a baseline's words are asked for beside it. #7986: if they cannot be had the picture is shown without them.
     const said = /^[0-9a-f]{64}$/.test(p.generation ?? '') ? get(new URL(path(p, 'baseline.text'), stream), BASELINE_MS) : null;
     said?.catch(() => {});
-    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS);
+    const header = await get(new URL(`../../../headers/${p.header}`, stream), READ_MS, undefined, undefined, undefined, cache);
     if (!header) throw new Error('no header');
-    if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = false; return; }
+    if (!p.generation) { player = new StreamPlayer(header); active = undefined; retake = stuck = anewNext = false; return; }
     if (!/^[0-9a-f]{64}$/.test(p.generation) || p.baseline !== p.generation) throw new Error('stream-generation-record');
-    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b));
+    const baseline = await get(new URL(path(p, 'baseline'), stream), BASELINE_MS, undefined, (b) => refuseFormat(p, b), undefined, cache);
     // #6354: refused or not there is not corruption: only bytes that came and do not match are a hash error
     if (!baseline) throw new Error('stream-baseline-refused');
     // Private HTTP viewers may lack SubtleCrypto; keep exact SHA-256 verification on both paths.
@@ -531,20 +590,23 @@ async function run(stream: URL) {
     const nextPlayer = StreamPlayer.fromBaseline(header, baseline);
     let nodes: NodeRec[], nextVersion: number;
     try {
-      const baselineRecord = decode(baseline, { useMaps: true }) as Map<number, unknown>;
+      const baselineRecord = decode(baseline) as Map<number, unknown>;
       nextVersion = num((baselineRecord.get(3) as Map<number, unknown>).get(1));
       if (p.legacyHash && nextPlayer.publicHash() !== p.legacyHash) throw new Error('stream-handoff-baseline');
       late.clear(); // this baseline's words hold all its state names
       if (said) addWords(await wordsFile(path(p, 'baseline.text'), said, WORDS_TRIES));
-      nodes = (decode(nextPlayer.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
+      nodes = (decode(nextPlayer.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     } catch (error) { nextPlayer.free(); throw error; }
     const previous = player;
     // #8808: a copy taken again starts before what is drawn: it is shown once it is as far (catchUp), never going back
     if (active !== p.generation) shownTo = -1;
-    player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = false; joinedTo = -1;
+    player = nextPlayer; version = nextVersion; active = p.generation; cold = true; retake = stuck = anewNext = false; joinedTo = -1;
     for (const file of fetching.keys()) if (!file.startsWith(path(p, ''))) fetching.delete(file); // an older generation's
     previous?.free();
     if (shownTo >= 0) return;
+    // #10197: the ground from afar is there in the first picture, but does not hold it up for longer than a moment
+    const open = nodes.find((n) => n.far);
+    if (open) await Promise.race([ground.named(open.id, open.far!), new Promise((go) => setTimeout(go, GROUND_FIRST_MS))]);
     resolveWords(nodes);
     showAll(nodes);
   };
@@ -576,7 +638,7 @@ async function run(stream: URL) {
     }
     if (!any || Number(player.next()) <= shownTo) return false;
     apply(Number(player.next()) - 1, () => player.verify());
-    const nodes = (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec);
+    const nodes = (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec);
     resolveWords(nodes);
     showAll(nodes);
     shownTo = Number(player.next()) - 1;
@@ -590,13 +652,15 @@ async function run(stream: URL) {
     if (!ids.length) return [];
     const now = readChanged(ids, key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
       nodeRec, many);
     for (const id of now.removed) lacking.delete(id);
     return now.nodes;
   };
   /** Up to when the part last played goes (world µs). */
   let playedTo: number | null = null;
+  /** #9657: and the last sample of a body on the move in the parts played: a standing one has none. */
+  let movedTo = -Infinity;
   // `asked`: the part's bytes, got by a direct ask (#8089)
   const playOne = async (p: StreamPointer, asked?: Uint8Array): Promise<boolean> => {
     const n = Number(player.next());
@@ -613,14 +677,15 @@ async function run(stream: URL) {
     const { nodes, removed } = readChanged(
       changed.map(([id]) => id), key,
       (id) => query(new Map<number, unknown>([[1, 1], [2, id]])) as Map<number, unknown>,
-      () => new Map((decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
+      () => new Map((decode(player.snapshot()) as Map<number, unknown>[]).map(v => [key(v.get(1) as IdValue), v])),
       nodeRec,
       many,
     );
-    const samples = JSON.parse(player.samples());
+    const samples = JSON.parse(player.samples()) as PartRec['samples'];
+    for (const s of samples) movedTo = Math.max(movedTo, s[3]);
     let happened: PartRec['happened'] = [];
     try { happened = happenedInPart(bytes); } catch { /* sound observes only a successfully played part */ }
-    const events = decode(player.events(), { useMaps: true }) as Map<number, unknown>[];
+    const events = decode(player.events()) as Map<number, unknown>[];
     const said: SaidRec[] = [], moves: MoveRec[] = [], runEnds: RunEndRec[] = [];
     for (const e of events) {
       if (e.get(1) === SAID_PRIVATELY) {
@@ -629,15 +694,7 @@ async function run(stream: URL) {
           private: { conversation: key(conv), members: ((f.get(3) ?? []) as IdValue[]).map(key) } });
         continue;
       }
-      if (e.get(1) === MOVED || e.get(1) === RUN_ENDED) {
-        const f = e.get(2) as Map<number, unknown>;
-        try {
-          if (e.get(1) === RUN_ENDED) runEnds.push({ body: key(f.get(2) as IdValue), at: num(e.get(4)), how: text.decode(f.get(3) as Uint8Array), ...(f.has(1) ? { run: runKey(f.get(1)) } : {}) });
-          else moves.push(moveRec(f.get(3) as Map<number, unknown>, f.get(1)));
-        } catch { /* a record the page cannot read is not drawn */ }
-        continue;
-      }
-      if (e.get(1) !== SAID) continue;
+      if (gestureEvent({ moves, runEnds }, e.get(1), e.get(2), num(e.get(4))) || e.get(1) !== SAID) continue;
       const f = e.get(2) as Map<number, unknown>, ref = refOf(f.get(1));
       if (ref) said.push({ speaker: key(e.get(3) as IdValue), at: num(e.get(4)), length: num(f.get(4)), reach: num(f.get(2)), ref, words: null });
     }
@@ -671,12 +728,15 @@ async function run(stream: URL) {
     const sleep = ptr as StreamPointer & { asleep?: true; stillUntil?: number | null };
     const to = sleep.asleep ? Math.max(quiet ?? -Infinity, sleep.stillUntil == null ? now : Math.min(now, sleep.stillUntil)) : quiet;
     let courses: CoursePlaces = {}, leaves: Record<string, number> = {};
-    if (to !== null && to > coursedTo && Number.isFinite(coursedTo) && replica.courseAt) {
-      courses = coursePlaces(replica.courseAt, onCourse(), Math.max(coursedTo, to - COURSE_KEEP_US), to);
+    // #9657: and as far ahead of it as the page draws on while the world stands
+    const standing = to !== null && stands(to, playedTo, movedTo), ahead = standing ? to! + GO_ON_US : to;
+    if (to !== null && ahead! > coursedTo && Number.isFinite(coursedTo) && replica.courseAt) {
+      courses = coursePlaces(replica.courseAt, onCourse(), Math.max(coursedTo, to - COURSE_KEEP_US), ahead!);
       leaves = courseLeaves(replica.courseAt, onCourse(), to);
-      coursedTo = to;
+      coursedTo = ahead!;
     }
-    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
+    const moved = to === null ? undefined : moving.rows(replica.roamAt, drawn, to); // #10179: a still world's go on too
+    post({ t: 'pointer', p: { ...ptr, quietUntil: quiet, ...(moved ? { moved } : {}), ...(standing ? { stands: true } : {}), ...(Object.keys(courses).length ? { courses } : {}), ...(Object.keys(leaves).length ? { leaves } : {}), ...(ask?.asked ? { asks: { asked: ask.asked, early: ask.early, fallbacks: ask.fallbacks, looks: ask.looks, lateTurns: ask.lateTurns } } : {}) } });
   };
   // #6354: the first install is tried until it holds, as the first pointer is read: a refused or unanswered header or
   // baseline at page start (a 503, a dropped connection, a release swapping the stream) is said and tried again, the
@@ -730,7 +790,7 @@ async function run(stream: URL) {
     busy = true;
     ask!.looks++;
     try { const b = await get(origin, LOOK_MS); p = b && readPtr(b) as StreamPointer; } catch { /* the edge's pointer says it */ }
-    busy = false;
+    release();
     if (p?.generation && p.generation !== ptr.generation) return void poll(p);
     if (p) ask!.looked(n, p.newest ?? -1, Date.now()); else ask!.stop();
     askDue();
@@ -752,22 +812,32 @@ async function run(stream: URL) {
     dueTimer = ms === null ? null : setTimeout(() => { dueTimer = null; dueRead = performance.now(); void poll(); }, ms);
     (dueTimer as unknown as { unref?: () => void } | null)?.unref?.();
   };
+  // #9657: while a due part is not there the pointer is read too, no more often than a still world's: it says whether the
+  // world is still (every 100 ms, worldd view_out PUBLIC_QUIET_EVERY_US). It was left unread while the part was asked for
+  // again, up to 1.5 s, and the picture stood still at the end of what the page held. Read where the stream is read from,
+  // never past its cache: a world that goes still is met by all its viewers at once.
+  const overdue = () => !!ask?.missing() && askAt() !== null && performance.now() - pointerRead >= POLL_MS;
   // #8808: by a clock that is never put back
-  const tick = () => (performance.now() - dueRead < POLL_MS || (ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
-  // #8089: one ask for the next part by its number, under the pointer reads' lock (the player plays one part at a time).
+  const tick = () => (performance.now() - dueRead < POLL_MS || (!overdue() && ask?.going && askAt() !== null && performance.now() - pointerRead < POINTER_MS + 2 * POLL_MS) ? undefined : poll());
+  // #9657: whether a pointer that came with a "not there" says more than the page knows. No cache is to keep that answer; one
+  // that does hands on an old one, which changes nothing: a generation is taken from it only when it follows this page's.
+  const news = (p: StreamPointer) => (p.generation === ptr.generation ? (p.quietUntil ?? -Infinity) > (quiet ?? -Infinity) : p.handoffFrom !== undefined && p.handoffFrom === active);
+  // #8089: one ask for the next part by its number, under the lock (the player plays one part at a time).
   // What holds the lock plans the next ask as it lets go. A part that comes is played as any other, and what the page
   // knows as the newest moves on with it.
   const askPart = async () => {
-    if (hidden || busy || askAt() === null) return;
+    // #9710: past a read of the pointer that is on its way only while asks bring the parts, and quickly: on a line too slow
+    // for them, and where the pointer brings the parts, that read goes first, as before
+    if (hidden || busy || (reading && (!ask!.going || slow > 0 || spells > 0)) || askAt() === null) return;
     const n = Number(player.next()), file = path(ptr, String(n));
     busy = true;
     refused = false;
     partRead = false;
-    let done = false, anew = false;
+    let done = false, anew = false, told: StreamPointer | null = null;
     const began = performance.now();
     try {
       ask!.asked++;
-      const bytes = await get(new URL(file, stream), READ_MS);
+      const bytes = await get(new URL(file, stream), READ_MS, undefined, undefined, async (res) => { told = await toldBy(res); });
       if (performance.now() - began > SLOW_PARTS * ptr.period / 1000) slow++; else slow = spells = 0;
       if (bytes) {
         ask!.got();
@@ -786,30 +856,50 @@ async function run(stream: URL) {
       refusedPart = null;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
     } finally {
-      busy = false;
+      release();
       fails = refused ? fails + 1 : 0;
       wait = Math.floor((anew ? Math.random() * RETAKE_MS : backoffMs(fails)) / POLL_MS);
       if (slow >= SLOW) { slow = 0; askAfter = performance.now() + SLOW_MS[Math.min(spells++, SLOW_MS.length - 1)]!; ask!.stop(); }
       askDue();
     }
-    if (done && performance.now() - pointerRead >= POINTER_MS) void poll();
+    // #9657: what the origin said beside "not there": the world is still, or this generation ends here
+    if (told && news(told)) void poll(told);
+    else if ((done && performance.now() - pointerRead >= POINTER_MS) || overdue()) void poll();
   };
   /** `given` (#8096): a pointer the origin has just given, in place of a read of the edge's. */
   const poll = async (given?: StreamPointer) => {
-    if (hidden || busy) return;
+    if (hidden || busy || (reading && !given)) return;
     if (wait > 0 && !given) return void wait--;
+    // #9710: the pointer is read without the lock. Its answer can take longer than a part lasts, and the part that is due
+    // meanwhile is asked for and played; what the answer says is looked at once no part is on its way. What the read met is
+    // kept apart until then (`refused` is the part's own).
+    let b: Uint8Array | null = null, failed: unknown, no = false, answered = 0;
+    if (!given) {
+      reading = true;
+      pointerRead = performance.now();
+      try {
+        const res = await fetch(new URL('pointer', stream), { cache: 'no-store', signal: AbortSignal.timeout(READ_MS) });
+        no = !res.ok && res.status !== 404;
+        if (res.ok) b = new Uint8Array(await res.arrayBuffer());
+      } catch (e) { failed = e; no = true; }
+      answered = Date.now();
+      while (busy) await new Promise<void>((go) => { waiting = go; });
+      reading = false;
+      // a part met on the way was refused, and the wait it set stands (#8808: a random one, so that a world's pages do not all
+      // take a new copy at once): the pointer is read again after it
+      if (wait > 0) { if (failed) post({ t: 'error', message: String((failed as Error)?.stack ?? failed) }); return; }
+    }
     busy = true;
-    refused = false;
+    refused = no;
     partRead = false;
     // #8808: `anew`: a new copy is to be taken; `starting`: a baseline is being read, or its format
     let anew = false, starting = false;
     try {
-      pointerRead = performance.now();
-      const b = given ? null : await get(new URL('pointer', stream), READ_MS);
+      if (failed) throw failed;
       let latest = given ?? (b ? readPtr(b) as StreamPointer : ptr);
       if (!given && left !== undefined && latest.generation === left && performance.now() - leftAt < LEFT_MS) latest = ptr;
       // #7644: a newer part than the last read named, for when the next is due
-      if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) { due.arrived(latest, Date.now()); ask?.named(latest, Date.now()); }
+      if (b && latest.generation === ptr.generation && latest.newest !== null && (ptr.newest === null || latest.newest > ptr.newest)) { due.arrived(latest, answered); ask?.named(latest, answered); }
       // #8089: an edge's pointer can be older than the parts this page has asked for: what it knows as the newest stays
       else if (latest.generation === ptr.generation && ptr.newest !== null && (latest.newest ?? -1) < ptr.newest) latest = { ...latest, newest: ptr.newest, newestTo: ptr.newestTo };
       // #8808: out of step, and the world is in the same generation still: what this page cannot play is not asked for again
@@ -872,7 +962,7 @@ async function run(stream: URL) {
       // #7986: a world that writes no part (none for STILL_MS) has none to say late words with: the page shows the whole
       // picture again with them, as a baseline does. While parts come a part says them, so nothing in motion is cut.
       if (came && performance.now() - playedAt >= STILL_MS && Number(player.next()) > (ptr.newest ?? -1)) {
-        const nodes = filled(new Set()).length ? (decode(player.snapshot(), { useMaps: true }) as Map<number, unknown>[]).map(nodeRec) : [];
+        const nodes = filled(new Set()).length ? (decode(player.snapshot()) as Map<number, unknown>[]).map(nodeRec) : [];
         if (nodes.length) { resolveWords(nodes); showAll(nodes); }
       }
     } catch (e) {
@@ -886,19 +976,20 @@ async function run(stream: URL) {
       if (String((e as Error)?.message).startsWith('stream-format')) refused = retake = true;
       post({ t: 'error', message: String((e as Error)?.stack ?? e) });
     } finally {
-      busy = false;
+      release();
       fails = refused ? fails + 1 : 0;
       wait = Math.floor((anew ? Math.random() * RETAKE_MS : backoffMs(fails)) / POLL_MS);
       askDue();
     }
   };
   // a back-off left from before a pause does not hold the read on return: the pointer is read at once
-  wake = () => { wait = 0; dueRead = -Infinity; pointerRead = -Infinity; void poll(); };
+  wake = () => { wait = 0; dueRead = -Infinity; pointerRead = -Infinity; ground.go(); void poll(); };
   await poll();
   setInterval(tick, POLL_MS);
 }
 
-scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean }>) => {
+scope.onmessage = (e: MessageEvent<{ stream: string } | { hidden: boolean } | { want: [number, number][] }>) => {
+  if ('want' in e.data) { land?.want(e.data.want); return; }
   if ('hidden' in e.data) { hidden = e.data.hidden; if (!hidden) wake?.(); return; }
   run(new URL(e.data.stream)).catch((err) => post({ t: 'error', message: String(err?.stack ?? err) }));
 };

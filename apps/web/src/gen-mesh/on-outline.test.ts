@@ -20,6 +20,8 @@ const drawn = (o: OnOutline, p: number[]) => { const x = p[0] * o.stretch[0], z 
 test('the entry is drawn as before with no outline', () => {
   assert.equal(onOutlineOf(ctx()), null);
   assert.equal(onOutlineOf({ ...ctx(rect(0, 0, 4, 4)), args: {} }), null, 'only a kit\'s parts are laid');
+  const bare = { ...ctx(), def: {} as ReturnType<typeof ctx>['def'] };
+  assert.equal(onOutlineOf(bare), null, 'a thing on no outline is not asked its size');
 });
 
 for (const [name, outline, turned] of [['4 m square', rect(-20, 30, 4, 4), false], ['16 m square', rect(0, 0, 16, 16), false], ['16 by 4 m', rect(5, 0, 16, 4), true]] as const) {

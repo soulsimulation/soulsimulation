@@ -7,6 +7,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { ThreeResources, loadGltf } from '../../lib/three-resources.ts';
 import type { RetryOptions } from '../../lib/retry.ts';
 import { BODY_MODEL } from './rig.ts';
+import { MIRRORED, mirrorClip } from './mirror-clip.ts';
 import {collectTemplateAppearance,transferActorAppearance,type TemplateAppearance,type ActorAppearance} from './human-appearance.ts';
 import {BASE} from '../../../../apps/web/src/base-path.ts';
 import {CHARACTER_CLIPS,CHARACTER_WIRE} from './character-wire.ts';
@@ -53,12 +54,12 @@ export type Rig = {
   /** Library clip actions (clip-library.ts), created on first use: only clips someone plays cost anything. */
   lib: Map<string, THREE.AnimationAction | null>;
 };
-/** The rig's action for a library clip, or null when its GLB has no such clip. */
+/** The rig's action for a library clip, or null when its GLB has no such clip; with MIRRORED after its name, as the other arm makes it (#10503). */
 export function libAction(rig: Rig, name: string): THREE.AnimationAction | null {
   let a = rig.lib.get(name);
   if (a === undefined) {
-    const c = THREE.AnimationClip.findByName(rig.template.gltf.animations, name);
-    a = c ? rig.mixer.clipAction(c) : null;
+    const other = name.endsWith(MIRRORED), c = THREE.AnimationClip.findByName(rig.template.gltf.animations, other ? name.slice(0, -MIRRORED.length) : name);
+    a = c ? rig.mixer.clipAction(other ? mirrorClip(c, rig.template.gltf.scene, THREE.AnimationClip.findByName(rig.template.gltf.animations, 'Idle')) : c) : null;
     rig.lib.set(name, a);
   }
   return a;
@@ -332,6 +333,22 @@ export function cullAsOneBody(holder: THREE.Object3D): void {
   }
 }
 
+/**
+ * #8116: bones draw nothing, yet they are most of a body's objects, and three visits each one of every body in the world
+ * for the picture and again for each shadow. A bone with no mesh anywhere under it is not `visible`, so both walks stop
+ * there. Skinning, matrices and clips do not ask for that.
+ */
+export function hideBareBones(model: THREE.Object3D): void {
+  const bare = (o: THREE.Object3D): boolean => {
+    let all = (o as THREE.Bone).isBone === true;
+    const under: THREE.Object3D[] = [];
+    for (const c of o.children) if (bare(c)) under.push(c); else all = false;
+    if (!all) for (const c of under) c.visible = false; // the topmost ones, the rest stay as they are
+    return all;
+  };
+  bare(model);
+}
+
 export function createRig(t: Template): Rig {
   const { model, mixer, idle, walk, extra,appearance } = fit(t.gltf,t.appearance);
   model.traverse((o) => {
@@ -350,6 +367,7 @@ export function createRig(t: Template): Rig {
   holder.userData.bodyModel=t.name;
   holder.add(inner);
   cullAsOneBody(holder);
+  hideBareBones(model);
   idle.play();
   walk.play();
   walk.setEffectiveWeight(0);

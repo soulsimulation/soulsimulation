@@ -26,15 +26,7 @@ struct Served {
 impl Served {
     /// The first line starting with `prefix`, within `secs`.
     fn line(&self, prefix: &str, secs: u64) -> String {
-        let end = Instant::now() + Duration::from_secs(secs);
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            match self.lines.recv_timeout(left) {
-                Ok(l) if l.starts_with(prefix) => return l,
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        panic!("no line {prefix:?}");
+        world_child::line(&self.lines, self.child.id(), prefix, secs)
     }
 }
 
@@ -123,6 +115,7 @@ fn serve_options(
     command.envs(envs.iter().copied());
     command
         .env("BRAIN_MODE", "fake")
+        .env("WORLDD_TEST_MAP", "1")
         .env("DATA_DIR", &w.dir)
         .env("TMPDIR", w.dir.parent().unwrap());
     command
@@ -308,8 +301,14 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
     let first = replica::effects::Part::read(first).expect("a non-input log record is a part");
     let path = PathBuf::from(replica::stream::header_path(&prefix))
         .with_file_name(replica::encode::to_hex(&first.header));
+    // The world writes it on another thread: right after a start its log can be there first.
+    let file = w.dir.join("views").join(&path);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !file.exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let header = replica::effects::Header::read(
-        &std::fs::read(w.dir.join("views").join(&path)).expect("the actual served header"),
+        &std::fs::read(&file).expect("the actual served header"),
     )
     .expect("a canonical served header");
     assert_eq!(
@@ -410,6 +409,8 @@ struct Hand {
     sequence: u64,
     /// The crew this Soul last acted in ([`crew_mark`]).
     crew: Option<Id>,
+    /// The last intent as it was sent.
+    last: Vec<u8>,
 }
 
 fn crew_mark(crew: &mut Option<Id>, verb: &str, target: Option<Id>, p: &mut BTreeMap<u64, Value>) {
@@ -441,6 +442,7 @@ impl Hand {
             lineage: w.root.scope(),
             sequence: 0,
             crew: None,
+            last: Vec::new(),
         }
     }
 
@@ -466,10 +468,15 @@ impl Hand {
             reflex: false,
         };
         let bytes = encode(&i.to_value()).unwrap();
+        self.send_bytes(bytes);
+    }
+
+    fn send_bytes(&mut self, bytes: Vec<u8>) {
         self.s
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.s.write_all(&bytes).unwrap();
+        self.last = bytes;
     }
 
     fn act(&mut self, verb: &str, target: Id, parameters: BTreeMap<u64, Value>) -> Got {

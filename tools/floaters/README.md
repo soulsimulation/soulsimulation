@@ -20,6 +20,7 @@ code from the **sampled tick** (never wall time), so a replay draws the same hea
 Tools (isolated npm package; `npm install` here, nothing in the workspace):
 `node build-assets.mjs --archive <3d-models-dir> [--force]` rebuilds the models from a local copy of the Little
 Martians 3D archive (read-only; it is not distributed with this repository);
+`node roughness.mjs <in.glb> <out.glb> [--width <texels>]` runs the build's last step on one file, no archive needed;
 `node policy-table.mjs` regenerates POLICY.md; `node preview.mjs [mode[:tick[:model]] …]` bundles a preview
 and screenshots it with the system Chrome (`lineup`, `side`, `kin`, `axes:0:<model>`).
 
@@ -41,7 +42,7 @@ with no network, archive or browser. CI's `floaters` job runs it on every change
    floater's radius. Stairs/ladders/climbs/beams are refused by name (`floater.stairs-unsupported`, …,
    with the link ids); level changes only through link ids declared in `openings` (or `ramp` links),
    glided continuously. `sampleFloat(track, s)` gives ground point (for `pose.p`), hover point and yaw.
-4. **Rendering.** `const v = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', dracoDecoderPath })`;
+4. **Rendering.** `const v = new FloaterView(scene, { baseUrl: '/worlds/littlemartians/characters/', loader })`;
    `v.sync(floaterBodiesOfTake(take))`; each redraw `v.update(frame.entities, take.startTick + frame.tick, take.dt)`.
    Pass the **absolute** tick so the bob is continuous across streamed take chunks. TakePeople must skip
    floater ids (it would draw a humanoid rig). The GLBs use `KHR_draco_mesh_compression` +
@@ -62,6 +63,14 @@ with no network, archive or browser. CI's `floaters` job runs it on every change
 - **Verdelis is rebuilt from the canonical scan**, not the web file: morph targets (104) and animations
   (2) stripped, then the archive's `optimize.mjs` pipeline re-implemented with output here (the original
   script always writes into the archive). Its basis shape is used, not the default morph weights.
+- **Roughness is low-passed, colour and normals are not** (#9609). The scans' roughness maps hold camera noise: at full
+  size, under the sky's light, glazed faces break into speckle. `roughness.mjs` runs last in the build, on the roughness
+  channel only; the other pictures and the geometry keep their bytes. The page draws every map at 1024 px (colour) or
+  512 px (the rest), which hides some of the noise; a world's look can raise that for the subjects and maps it names
+  (`surface.maps`, `apps/web/src/rendering/look/groups/surface.ts`). Colour and normals gain from it; a low-passed
+  roughness map does not, and one that is not low-passed gets worse. The files in the manifest today have not been
+  through this step: `--roughness 0` rebuilds them as they are. A re-imported file has a new hash, which the released
+  body presets pin (`v2/tools/import-body/presets.ts`).
 - Defaults: radius 0.35 m, hover 1.45 m (head centre; face to face with a standing person).
 
 ## Limitations

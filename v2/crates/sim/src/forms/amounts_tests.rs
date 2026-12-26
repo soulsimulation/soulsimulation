@@ -725,7 +725,7 @@ fn a1_a2_ten_thousand_random_pours_takes_puts_makes_and_removes_keep_every_total
         }
         // A kill, now and then: before the tick's entries reach the log (they are lost), or after (below).
         let kill = |b: &mut Bench| {
-            let forms = Forms::recover(&b.log, b.now);
+            let forms = Forms::recover(&b.log, b.now, &|_| false);
             b.restart(forms);
         };
         if r == 99 {
@@ -1461,7 +1461,7 @@ fn a_transfer_between_two_fields_of_one_thing_moves_once_in_one_part() {
     );
     println!("own-field transfers: amount and well {:?}", amounts(&b));
     // A resend after a restart is the first receipt: nothing moves again.
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     let (before, logged) = (amounts(&b), b.log.len());
     assert!(matches!(
@@ -1514,7 +1514,7 @@ fn a_blend_of_no_mint_moves_the_green_and_leaves_the_mint() {
         ask_again(&mut b, "blend", &blend(1, 0), 2),
         Some(Asked::Applied(_))
     ));
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     assert!(matches!(
         ask_again(&mut b, "blend", &blend(1, 0), 2),
@@ -1744,7 +1744,7 @@ fn a_made_thing_has_the_fields_its_create_sets_or_is_not_made() {
     let sad_arg = [("m", Arg::Name("sad".into()))];
     let resend = |b: &mut Bench| ask_again(b, "make_filled", &sad_arg, made_at);
     assert!(matches!(resend(&mut b), Some(Asked::Applied(_))));
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     assert!(matches!(resend(&mut b), Some(Asked::Applied(_))));
     assert_eq!(held(&b).len(), 1, "one thing made");
@@ -1844,6 +1844,8 @@ fn e5_transfer(at: usize, form: &str, args: &[(&str, u64)]) -> Result<Vec<E5Set>
         stocks: &crate::forms::Stocks::new(),
         timed: &Default::default(),
         within_reach: &|_| None,
+        pushed: &|_, _| None,
+        pushes: &std::collections::BTreeSet::new(),
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
         rules: &crate::forms::amounts::NO_RULES,
@@ -1924,6 +1926,8 @@ fn e5_a_transfer_between_kinds_that_number_the_field_differently_moves_the_amoun
         stocks: &crate::forms::Stocks::new(),
         timed: &Default::default(),
         within_reach: &|_| None,
+        pushed: &|_, _| None,
+        pushes: &std::collections::BTreeSet::new(),
         body_place: &|_, _| false,
         kinds: &BTreeMap::new(),
         rules: &crate::forms::amounts::NO_RULES,
@@ -2095,6 +2099,8 @@ fn a_make_at_a_stocked_container_carries_the_top_row_of_its_pile() {
             stocks: &stocks,
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -2204,6 +2210,8 @@ fn a_made_thing_has_its_kinds_timed_fields_set_at_the_make() {
             stocks: &stocks,
             timed: &timed,
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -2338,6 +2346,8 @@ fn a_transfer_lands_in_a_timed_field_in_a_finer_unit() {
             stocks: &Default::default(),
             timed: &timed,
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -2558,6 +2568,152 @@ fn i7820_solid_effects_wait_for_commit_and_cancel_without_transferring() {
             );
         }
     }
+}
+
+/// An act that takes a solid thing and also moves a count waits for the walkers' maps. What another changes of the count
+/// meanwhile stands: the act's own change is worked out again as it lands, and is refused when there is no room for it.
+#[test]
+fn i10484_a_count_held_back_is_worked_out_as_it_is_written() {
+    use skills::form_runner::{Effect as Fx, Of};
+    for (meanwhile, lands) in [(5, Some(6)), (9, Some(10)), (MAX as u64, None)] {
+        let mut b = Bench::new(1, 2, &[5, 0]);
+        let (body, stand, load) = (id(2), id(100), id(101));
+        let set = |node: Id, field: u64, to: Value| {
+            let mut e = world_set(node, 0);
+            let Body::Changes(cs) = &mut e.body else {
+                unreachable!()
+            };
+            let by = None;
+            cs[0].change = Change::Set {
+                node,
+                field,
+                to,
+                by,
+            };
+            e
+        };
+        let row = [0, 0, 100, 100, 0, 0, 200].map(Value::Uint).to_vec();
+        let solids = Value::Array(vec![Value::Array(row)]);
+        b.commit(vec![set(load, crate::ground::scene::F_SOLIDS, solids)]);
+        b.p.forms.defer_solids = true;
+        let it = intent(body, 930);
+        let steps = bind(&b.entry, "lift_other").unwrap();
+        let what = Of::Node(load);
+        let field = AMOUNT;
+        let does = vec![Fx::Take { what }, Fx::Add { field, by: 1 }];
+        let now = b.now;
+        {
+            let (mut w, forms) = b.world();
+            let limits = Limits::default();
+            forms
+                .start(&mut w, body, stand, it, steps, does, limits, now)
+                .expect("started");
+        }
+        for _ in 0..100 {
+            b.flush();
+            if b.p.forms.committing(it.id) {
+                break;
+            }
+            b.tick();
+        }
+        let [(held, effects)] = std::mem::take(&mut b.p.forms.map_effects)
+            .try_into()
+            .unwrap();
+        assert_eq!(held, it.id);
+        b.commit(vec![set(stand, AMOUNT, Value::Uint(meanwhile))]);
+        let got = {
+            let (w, forms) = b.world();
+            forms.landing(&w, it.id, &effects)
+        };
+        let counts = |effects: &[Effect]| -> Vec<Value> {
+            (effects.iter().flat_map(Effect::changes))
+                .filter_map(|c| match &c.change {
+                    Change::Set { node, to, .. } if *node == stand => Some(to.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let got = got.map(|effects| counts(&effects));
+        println!("#10484 meanwhile {meanwhile}: {got:?}");
+        match lands {
+            Some(n) => assert_eq!(got, Ok(vec![Value::Uint(n)])),
+            None => assert_eq!(got.expect_err("no room").name, "out-of-range"),
+        }
+    }
+}
+
+/// #10484: 5 paid out of a hand (`pays` and one more effect beside it) whose vessel another's change of the same tick
+/// empties. A refusal among a tick's acts has the rest counted more than once: each count gives the same, the payment
+/// moves nothing and the other effect stays.
+fn paid_from_an_emptied_hand(pays_last: bool) {
+    let mut b = Bench::new(1, 1, &[0]);
+    let mut does = [
+        r#"{"change":"transfer","field":"amount","from":{"held":"f4:vessel"},"into":"this","amount":5,"event":"paid"}"#,
+        r#"{"change":"set","field":"mood","to":"sad","event":"saddened"}"#,
+    ];
+    if pays_last {
+        does.reverse();
+    }
+    let form = format!(
+        r#""forms":{{"pay":{{"who":"anyone","steps":[{{"step":"wait","us":50000}}],"effects":[{}]}},"#,
+        does.join(",")
+    );
+    let text = b.entry.to_json().replacen(r#""forms":{"#, &form, 1);
+    let entry = parse(&text).expect("JSON");
+    let (body, node) = (id(2), id(100));
+    let start = |b: &mut Bench, form: &str, n: u64| {
+        let asked = b.ask(&entry, body, node, form, None, intent(body, n));
+        assert!(matches!(asked, Ok(Asked::Started(_))), "{form}");
+    };
+    start(&mut b, "make_held", 1);
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let held = b.things().into_keys().find(|t| *t != node).expect("made");
+    b.commit(vec![world_set(held, 5)]);
+
+    start(&mut b, "pay", 2);
+    let sets = |e: &Effect| {
+        let mut all = e.changes().iter();
+        all.any(|c| matches!(c.change, Change::Set { .. }))
+    };
+    for _ in 0..100 {
+        b.tick();
+        if b.p.forms.out.iter().any(sets) {
+            break;
+        }
+        b.flush();
+    }
+    let mut emitted = std::mem::take(&mut b.p.forms.out);
+    // (the link that says who is at the thing while a form runs comes and goes beside them)
+    emitted.retain(sets);
+    assert_eq!(emitted.len(), 3, "out of the vessel, into the thing, mood");
+    b.commit(vec![world_set(held, 0)]);
+    let moods = |effects: &[Effect]| {
+        let changes = effects.iter().flat_map(Effect::changes);
+        let set = |c: &Change| matches!(c, Change::Set { field: 2, .. });
+        let sets: Vec<bool> = changes.map(|c| set(&c.change)).collect();
+        (effects.len(), sets)
+    };
+    for time in 1..=3 {
+        let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+        println!("#10484 count {time}: {:?}", moods(&counted));
+        assert_eq!(moods(&counted), (2, vec![true]), "count {time}");
+    }
+    let counted = b.p.forms.recount(&b.tree, &emitted).expect("counted");
+    b.commit(counted);
+    assert_eq!(b.things(), BTreeMap::from([(node, 0), (held, 0)]));
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_keeps_the_effect_after_it() {
+    paid_from_an_emptied_hand(false);
+}
+
+#[test]
+fn i10484_a_payment_that_shrank_counted_again_ends_where_the_effects_end() {
+    paid_from_an_emptied_hand(true);
 }
 
 /// Two body-owned forms can start before either reaches contact. Holding every map callback must not hide the
@@ -3050,6 +3206,8 @@ fn i8632_each_effect_names_a_thing_gone_by_its_kind_or_says_it_never_was() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: kept,
             rules: &crate::forms::amounts::NO_RULES,
@@ -3171,6 +3329,8 @@ fn i8725_a_removal_of_a_thing_in_use_is_refused_wherever_it_is_held() {
             stocks: &crate::forms::Stocks::new(),
             timed: &Default::default(),
             within_reach: &|_| None,
+            pushed: &|_, _| None,
+            pushes: &std::collections::BTreeSet::new(),
             body_place: &|_, _| false,
             kinds: &BTreeMap::new(),
             rules: &crate::forms::amounts::NO_RULES,
@@ -3275,4 +3435,166 @@ fn i8899_two_two_handed_things_made_into_the_hand_in_one_form_are_refused() {
         how.as_str()
     );
     assert_eq!((how.as_str(), made), ("hands-full", 0));
+}
+
+/// What an `out-of-range` refusal says of a field's amount ([`super::amounts::past`], the words of both such refusals): the
+/// field, its node, the step and the end it would pass; it is given no amount to say.
+#[test]
+fn a_refusal_out_of_range_does_not_say_the_amount_held() {
+    let node = replica::world_model::show(id(100));
+    assert_eq!(
+        super::amounts::past(3, id(100), Some(5), true),
+        format!("field 3 of {node}: by 5, past its most")
+    );
+    assert_eq!(
+        super::amounts::past(3, id(100), Some(-5), false),
+        format!("field 3 of {node}: by -5, past its least")
+    );
+    assert_eq!(
+        super::amounts::past(3, id(100), None, false),
+        format!("field 3 of {node}: past its least")
+    );
+}
+
+/// What a `no-room` refusal says ([`super::amounts::no_room`], the words of both such refusals): the thing and the
+/// amount the act names, as it names it; it is given neither the room left nor what the source has. And as a form
+/// refuses: a pour of more than the source has, into a thing with room for less, says the form's own number.
+#[test]
+fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
+    use super::amounts::no_room;
+    use skills::form_runner::Amount;
+    let node = replica::world_model::show(id(100));
+    assert_eq!(
+        no_room(id(100), &Amount::Units(20)),
+        format!("{node} has no room for the 20 asked")
+    );
+    assert_eq!(
+        no_room(id(100), &Amount::Room),
+        format!("{node} has no room for it")
+    );
+    // A pitcher of 400 and a mug with room for 50: 5,000 asked is more than the pitcher has and than the mug takes.
+    let mut b = Bench::new(1, 2, &[400, 950]);
+    let entry = b.entry.clone();
+    let (pitcher, mug) = (id(100), id(101));
+    let args = [("n", Arg::Int(5000))];
+    start(&mut b, &entry, id(2), pitcher, "pour_by", mug, &args, 1).expect("binds");
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let ended = b.p.forms.ended.pop().expect("ended");
+    assert_eq!(ended.how.as_str(), "no-room");
+    let mug = replica::world_model::show(mug);
+    assert_eq!(
+        ended.why.as_deref(),
+        Some(
+            format!(
+                "{mug} has no room for the 5000 asked; next: make room in it, or give it to one that has room"
+            )
+            .as_str()
+        )
+    );
+    assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
+}
+
+/// #9728: every leave content ships (a dancer's, a drummer's, a chess player's), its thing gone since it started: each
+/// effect is written at the body, or on what the body holds, or falls away; none is refused. Every other form that
+/// writes on its thing is refused `thing-missing`, one that takes a link down on its way too.
+#[test]
+fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
+    use super::amounts::{Cx, lets_go};
+    use skills::form_runner::Effect;
+    let b = Bench::new(1, 1, &[0]);
+    let (body, thing) = (id(2), id(777));
+    let gone = replica::encode::Name::new("test:gone").expect("a name");
+    let kinds = BTreeMap::from([(thing, gone)]);
+    let limits = super::amounts::limits(&b.kinds);
+    let cx = Cx {
+        view: View {
+            tree: &b.tree,
+            out: &[],
+        },
+        limits: &limits,
+        defs: &Default::default(),
+        header: Some(&b.header),
+        body,
+        soul: body,
+        hands: &[],
+        controller: &b.p.c,
+        node: thing,
+        reserved: &[],
+        used: &[],
+        now: 0,
+        stocks: &crate::forms::Stocks::new(),
+        timed: &Default::default(),
+        within_reach: &|_| None,
+        pushed: &|_, _| None,
+        pushes: &std::collections::BTreeSet::new(),
+        body_place: &|_, _| false,
+        kinds: &kinds,
+        rules: &crate::forms::amounts::NO_RULES,
+    };
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")];
+    let (mut leaves, mut others, mut unbound) = (BTreeMap::new(), 0, 0);
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(dir).expect("a folder") {
+            let f = f.expect("an entry").path();
+            if f.is_dir() {
+                dirs.push(f);
+                continue;
+            }
+            if f.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let entry = parse(&std::fs::read_to_string(&f).expect("read")).expect("JSON");
+            let Some(forms) = entry.get("forms").and_then(json::Value::obj) else {
+                continue;
+            };
+            let of = f.file_stem().expect("a name").to_string_lossy();
+            for (form, _) in forms {
+                // (a form with an argument binds none here)
+                let Ok(effects) = bind_effects_args(&entry, form, &Args::new()) else {
+                    unbound += 1;
+                    continue;
+                };
+                let what = format!("{of} {form}");
+                let mut m = Minter::new(Scope([0xe5; 16]));
+                let steps = bind(&entry, form).unwrap_or_default();
+                if lets_go(&entry, form, &steps, &effects) {
+                    let away = effects.iter().filter(|e| cx.falls_away(e)).count();
+                    // (an activity's end is told by the forms' own writer, never worked out here)
+                    let end = |e: &Effect| matches!(e, Effect::End { .. });
+                    for e in effects.iter().filter(|e| !cx.falls_away(e) && !end(e)) {
+                        let out = cx.entries(&mut m, e);
+                        let out = out.unwrap_or_else(|r| panic!("{what}: {e:?}: {r:?}"));
+                        assert!(out.iter().all(|(n, ..)| *n == body), "{what}: {out:?}");
+                    }
+                    leaves.insert(what, away);
+                } else if let Some(e) = effects.iter().find(|e| cx.falls_away(e)) {
+                    let r = cx.entries(&mut m, e).expect_err("its thing is gone");
+                    assert_eq!(r.name, "thing-missing", "{what}: {e:?}: {r:?}");
+                    others += 1;
+                }
+            }
+        }
+    }
+    let mixed: Vec<_> = leaves.iter().filter(|(_, n)| **n > 0).collect();
+    println!(
+        "#9728: {} leaves, {} of them lose something with the thing: {mixed:?}; {others} others refused; {unbound} need an argument",
+        leaves.len(),
+        mixed.len()
+    );
+    for what in [
+        "chess_table leave_white",
+        "drum_kit stop",
+        "dance_floor stop_playing",
+        "wardrobe step_out",
+    ] {
+        assert!(leaves.get(what).is_some_and(|n| *n > 0), "{what}");
+    }
+    // A form for anyone that takes a link down on its way is no leave.
+    for what in ["fridge close", "chest unlock"] {
+        assert!(!leaves.contains_key(what), "{what}");
+    }
+    assert!(others > 0);
 }

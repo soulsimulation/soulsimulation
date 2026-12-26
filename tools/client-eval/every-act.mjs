@@ -66,6 +66,7 @@ export const RULES = {
   not_enough: 'an amount the act takes is not there (a drill press out of cutter uses), with what it has, what the act takes, and the world\'s own next step: the act that refills it, else another thing like it (#8531)',
   no_room: 'an amount the act puts in has no room (a creel already holding its fish), with the room, the amount, and the world\'s own next step: the act that empties it, else another thing like it (#8531)',
   'thing-missing': 'the thing is not in the world as the Soul sees it (gone since it was seen, a loaf cut up, out of sight in a closed container, or never was), with the world\'s own next step: find one like it (#8531)',
+  'not-in-place': 'the act is a leave of a place the Soul is not in, with the world\'s own next step (`next: go into one of its places first`, #7485)',
   'thing-reserved': 'another Soul\'s act holds the thing for now, with who holds it and the next step (`next: wait until it is free, then ask again`, #8722)',
 };
 
@@ -247,7 +248,8 @@ export const optionalArgs = (usage) => [...String(usage ?? '').matchAll(/\[(\w+)
  *  refused `arg-type`). → {result, why} or {} */
 export function argDefect(code, detail, usage) {
   if (code !== 'arg-missing' && code !== 'arg-type') return {};
-  const arg = String(detail ?? '');
+  // The detail is the argument's name, or (#9990) says it first: `it needs drawer (one of top, bottom); next: ...`.
+  const arg = /^it needs (\w+) \(/.exec(String(detail ?? ''))?.[1] ?? String(detail ?? '');
   if (code === 'arg-missing' && optionalArgs(usage).includes(arg)) return { result: 'defect', why: 'optional-arg-required' };
   if (arg && String(usage ?? '').includes(`${arg}=<part>`)) return { result: 'defect', why: 'part-names-unlisted' };
   return {};
@@ -389,6 +391,7 @@ export function argsFromFacts(entry, name, offer, parts = [], given = null) {
   for (const [k, t] of Object.entries(form?.takes ?? {})) {
     if (filled.has(k) || t?.select || optional.includes(k)) continue;
     if (Object.hasOwn(stepArgs, k)) out.push(`${k}=${stepArgs[k]}`);
+    else if (t?.default !== undefined) continue; // the world gives it (#10154)
     else if (Array.isArray(t?.of) && t.of.length) out.push(`${k}=${t.of[0]}`);
     else if (t?.type === 'text' || t?.type === 'part') continue;
     else if (t?.type === 'thing' || t?.type === 'slot') return { args: out, missing: `${name}'s ${k}: a ${t.type} its entry neither selects (\`select\`) nor names the kind of` };

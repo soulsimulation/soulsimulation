@@ -1,8 +1,11 @@
 import test, { type TestContext } from 'node:test'; import assert from 'node:assert/strict';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { getEventListeners } from 'node:events';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { captureTexturePreparation, compileModel, compileObject, compileSceneAsync, setTextureRenderer, uploadTextures, waitForPrograms, warmReadyProgramMetadata, warmSceneChange } from './texture-budget.ts';
+import { raiseMaps } from '../rendering/look/larger-maps.ts';
+import { captureTexturePreparation, compileModel, compileObject, compileSceneAsync, fitTextures, keepMapFiles, setTextureRenderer, uploadTextures, waitForPrograms, warmReadyProgramMetadata, warmSceneChange } from './texture-budget.ts';
 // production 2026-10-11: three's compileAsync threw "Cannot read properties of undefined (reading 'isReady')" in its own
 // timer when LiveWorld re-mounted mid-compile (old renderer disposed: its material properties have no currentProgram)
 test('a material without a program (disposed renderer) resolves, never throws', async () => {
@@ -205,6 +208,16 @@ test('metadata: one distinct ready program per task, no attribute second pass or
   assert.ok(tasks.closed.every(ports => ports.every(Boolean)));
 });
 
+for (const [what, wait, turns] of [['quiet: a task each', 1, 30], ['each waited 50 ms and goes on for 50 ms', 50, 6], ['never more than 100 ms at once', 900, 3]] as const)
+  test(`metadata, #8116: a task that waited its turn goes on with the next programs (${what})`, async t => {
+    const tasks = metadataTasks(t), log: number[] = [];
+    let clock = 0; t.mock.method(performance, 'now', () => clock);
+    const r = metadataRenderer(Array.from({ length: 30 }, () => ({ program: {}, isReady: () => true, getUniforms: () => { log.push(tasks.task); clock += 10; } })));
+    const work = warmReadyProgramMetadata(r, () => true);
+    for (let i = 0; i < turns; i++) { clock += wait; await tasks.flush(); for (let k = 0; k < 100; k++) await Promise.resolve(); }
+    assert.equal(log.length, 30); assert.equal(tasks.task, turns); await work;
+  });
+
 test('metadata: lack of KHR cannot turn an unconditional isReady into a synchronous native link', async t => {
   const tasks = metadataTasks(t), r = metadataRenderer([], false);
   Object.defineProperty(r.info, 'programs', { get: () => assert.fail('must not inspect or force programs without KHR') });
@@ -278,7 +291,10 @@ test('metadata: a compile timeout leaves unready links untouched while other rea
   await tasks.flush(); await tasks.flush(); await work; assert.deepEqual(calls, ['ready']);
 });
 
-test('metadata: real MessageChannel tasks let a queued cancellation stop work between programs', async () => {
+test('metadata: on a quiet page real MessageChannel tasks let a queued cancellation stop work between programs', async t => {
+  // The clock stands still, so no task waits: one that waited over BUSY_MS on a slow machine would go on with the next
+  // program in the same task, before the queued cancellation (#8116, tested above; #9548).
+  t.mock.method(performance, 'now', () => 0);
   const abort = new AbortController(), calls: string[] = [];
   const a = { program: {}, isReady: () => true, getUniforms: () => { calls.push('first'); queueMicrotask(() => abort.abort()); } };
   const b = { program: {}, isReady: () => true, getUniforms: () => calls.push('second') };
@@ -306,4 +322,43 @@ test('metadata: constructor/post failures use timer tasks, close partial ports a
     assert.deepEqual(closed, phase === 'post' ? ['port1', 'port2', 'port1', 'port2'] : []);
     abort.abort(); assert.deepEqual(calls, [0, 0]);
   }
+});
+
+// #9609: a subject the world's look names wears larger maps, decoded again from the file it came from
+test('raiseMaps: today’s size, then up to the asked one from the same file, then back, whoever wears it', async (t) => {
+  const raf = frames(t), open = new Set<object>(), G = globalThis as unknown as Record<string, unknown>, was = { createImageBitmap: G.createImageBitmap, ImageBitmap: G.ImageBitmap, Worker: G.Worker };
+  class Bitmap { width: number; height: number; constructor(w: number, h = w) { this.width = w; this.height = h; open.add(this); } close() { open.delete(this); } }
+  G.createImageBitmap = async () => { throw Error('off the main thread only'); }; G.ImageBitmap = Bitmap;
+  G.Worker = class { onmessage: ((e: unknown) => void) | null = null; postMessage(m: { id: number; rw?: number; rh?: number; file?: Blob; cap?: number }) { queueMicrotask(() => this.onmessage?.({ data: { id: m.id, bmp: m.file ? new Bitmap(Math.min(2048, m.cap!)) : new Bitmap(m.rw!, m.rh!) } })); } };
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete G[k]; else G[k] = v; });
+  const map = new THREE.Texture(new Bitmap(2048) as never), rough = new THREE.Texture(new Bitmap(2048) as never), plain = new THREE.Texture(new Bitmap(256) as never);
+  const material = new THREE.MeshStandardMaterial({ map, roughnessMap: rough, metalnessMap: rough, aoMap: plain }), scene = new THREE.Group().add(new THREE.Mesh(new THREE.BufferGeometry(), material));
+  const g = { scene, parser: { associations: new Map([[map, { textures: 0 }], [rough, { textures: 1 }], [plain, { textures: 2 }]]), json: { textures: [{ extensions: { EXT_texture_webp: { source: 0 } } }, { source: 1 }, { source: 2 }], images: [0, 1, 2].map((bufferView) => ({ bufferView, mimeType: 'image/webp' })) }, getDependency: async () => new ArrayBuffer(8) } } as unknown as GLTF;
+  const size = (x: THREE.Texture | null) => (x!.image as Bitmap).width, sizes = () => [material.map, material.roughnessMap, material.metalnessMap, material.aoMap].map(size);
+  const uploaded: number[] = []; setTextureRenderer({ initTexture: (x: THREE.Texture) => uploaded.push(size(x)) } as never);
+  const settle = async () => { for (let i = 0; i < 12; i++) { await new Promise((res) => setImmediate(res)); raf.flush(); } };
+  t.after(keepMapFiles()); await fitTextures(g); assert.deepEqual(sizes(), [1024, 512, 512, 256], 'today');
+  assert.equal(raiseMaps(material, { map: 512, aoMap: 2048 }), undefined, 'never less than it has; a map that was not shrunk has no more to give');
+  const undo = raiseMaps(material, { map: 2048, roughnessMap: 1024 })!; assert.deepEqual(sizes(), [1024, 512, 512, 256], 'the usual maps until the larger ones are on the card');
+  await settle(); assert.deepEqual(sizes(), [2048, 1024, 512, 256], 'only the slots named'); assert.deepEqual(uploaded.sort(), [1024, 2048], 'each once');
+  assert.equal(material.map!.colorSpace, map.colorSpace); assert.notEqual(material.map, map);
+  const copy = material.clone(), undoCopy = raiseMaps(copy, { map: 2048, roughnessMap: 1024 })!; assert.equal(copy.map, material.map, 'one larger copy however many wear it');
+  undo(); assert.equal(material.map, map); assert.equal(material.roughnessMap, rough); assert.equal(size(copy.map), 2048, 'still worn');
+  undoCopy(); assert.equal(copy.map, map); assert.equal(copy.roughnessMap, rough, 'a clone made while raised goes back too');
+  await Promise.resolve(); // at the end of the turn: one taken off and put on again in one go is kept
+  assert.equal(open.size, 3, 'the larger pictures are freed: left are the two shrunk ones and the small one');
+  const late = raiseMaps(material, { map: 2048 })!; late(); await settle(); assert.equal(material.map, map, 'switched off before it arrived');
+  assert.equal(open.size, 3);
+});
+test('no file is held and no timer runs unless a view asks for larger maps', async (t) => {
+  setFlagsFromString('--expose-gc'); const gc = runInNewContext('gc') as () => void, G = globalThis as unknown as Record<string, unknown>, was = { createImageBitmap: G.createImageBitmap, ImageBitmap: G.ImageBitmap };
+  G.createImageBitmap = async () => ({ width: 1024, height: 1024 }); G.ImageBitmap = class {};
+  t.after(() => { for (const [k, v] of Object.entries(was)) if (v === undefined) delete G[k]; else G[k] = v; });
+  const timers = t.mock.method(globalThis, 'setTimeout'), textures: THREE.Texture[] = [];
+  const load = async () => { const map = new THREE.Texture({ width: 2048, height: 2048 } as never), g = { scene: new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map })) } as unknown as GLTF; await fitTextures(g); assert.equal((map.image as { width: number }).width, 1024); textures.push(map); return new WeakRef(g); };
+  const held = async (file: WeakRef<GLTF>) => { for (let i = 0; i < 3; i++) { await new Promise((res) => setImmediate(res)); gc(); } return file.deref() !== undefined; };
+  assert.equal(await held(await load()), false, 'nothing asked');
+  const done = keepMapFiles(), asked = await load(); assert.equal(await held(asked), true, 'asked'); done(); done();
+  assert.equal(await held(await load()), false, 'the view closed');
+  assert.equal(timers.mock.callCount(), 0); assert.equal(textures.length, 3, 'the textures themselves live on');
 });

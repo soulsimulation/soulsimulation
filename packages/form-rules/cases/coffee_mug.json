@@ -1,0 +1,118 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "eden:coffee_mug: held, the grounds a grinder dosed it with are tipped out again.",
+ "cases": [
+  {
+   "name": "empty_every_need_met",
+   "act": {
+    "this": "a1",
+    "form": "empty"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:coffee_mug",
+      "fields": {
+       "grounds": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "a1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "empty_not_held",
+   "act": {
+    "this": "a1",
+    "form": "empty"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:coffee_mug",
+      "fields": {
+       "grounds": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_held",
+    "need": 0,
+    "fix": {
+     "step": "take",
+     "thing": "a1"
+    }
+   }
+  },
+  {
+   "name": "empty_already_empty",
+   "act": {
+    "this": "a1",
+    "form": "empty"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:coffee_mug",
+      "fields": {
+       "grounds": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "a1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "grounds",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     },
+     "already": true
+    }
+   }
+  }
+ ]
+}

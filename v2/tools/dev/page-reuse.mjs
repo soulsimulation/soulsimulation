@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMain } from '../../../tools/lib/is-main.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const WEB = join(REPO, 'v2/web');
@@ -73,7 +74,7 @@ export function record(pkg, { env = process.env, state = STATE } = {}) {
   writeFileSync(join(state, 'key.json'), JSON.stringify({ key: keyOf([...m, ...extraFiles(pkg, env)], env), modules: m.length }) + '\n');
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const [what, dist, pkg] = process.argv.slice(2);
   if (what === 'fresh' && dist && pkg) process.exit(fresh(resolve(dist), pkg) ? 0 : 1);
   else if (what === 'record' && pkg) record(pkg);

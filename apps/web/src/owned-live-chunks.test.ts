@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {hydrateTakeEntitiesV1,TakeEntitiesEncoderV1,type TakeEntitiesStateV1} from '@souls/protocol';
 import {ownLiveChunk,detachedData} from './owned-live-chunks.ts';
+import {chunkOf} from './v2-engine/takes.ts';
 
 const entity=(i:number)=>({id:'e'+i,kind:i%3?'tree':'person',pose:{p:[i,0,i/2],yaw:.25},tags:['a'],state:{hp:3,inv:[{k:'apple',n:i}]}});
 const table=(n:number)=>Object.fromEntries(Array.from({length:n},(_,i)=>['e'+i,entity(i)]));
@@ -68,4 +69,42 @@ test('P2 arrival: a frozen wire entity is checked like a copy would be; anything
  const frozenBudget={nodes:0},copiedBudget={nodes:0},e=c.take.finalState.entities;
  detachedData(c,undefined,frozenBudget,0,e);detachedData(JSON.parse(JSON.stringify(c)),undefined,copiedBudget,0);
  assert.equal(frozenBudget.nodes,copiedBudget.nodes);
+});
+
+/** Every object and array in `v`, each once. */
+const all=(v:any,seen=new Set<any>())=>{if(v&&typeof v==='object'&&!seen.has(v)){seen.add(v);for(const k of Reflect.ownKeys(v))all(v[k],seen);}return seen;};
+const shut=(v:any):any=>{for(const o of all(v))Object.freeze(o);return v;};
+
+test('what is handed over can be changed in every place, and the owned chunk stays as it was (#9689)',()=>{
+ const look=shut({hair:'bob',worn:[{id:'hat',at:[0,1]}]}),ajar=Object.freeze({hair:'bun',worn:[{id:'scarf'}]});
+ const raw:any=chunk(1,{e0:{...entity(0),look},e1:{...entity(1),look:ajar},e2:entity(2)}),one:any=ownLiveChunk(raw),before=JSON.stringify(one);
+ assert.deepEqual(one,JSON.parse(JSON.stringify(raw)));
+ for(const o of all(one))assert.ok(Object.isFrozen(o));
+ assert.equal(one.take.finalState.entities.e0.look,look,'frozen all the way down: used as it is');
+ assert.notEqual(one.take.finalState.entities.e1.look,ajar,'an open part in it: copied');
+ let changed=0;
+ for(const o of all(raw)){if(Object.isFrozen(o))continue;changed++;for(const k of Object.keys(o))o[k]=typeof o[k]==='object'?null:'changed';o.more=1;}
+ assert.ok(changed>20);assert.equal(JSON.stringify(one),before);
+});
+
+test('a frozen part is refused for what an open one is (#9689)',()=>{
+ const bad:Record<string,()=>unknown>={
+  accessor:()=>Object.freeze(Object.defineProperty({},'a',{get:()=>1,enumerable:true})),
+  'number that is not finite':()=>shut({a:[1,Infinity]}),
+  cycle:()=>{const a:any={};a.a={a};return shut(a);},
+  'other prototype':()=>Object.freeze(new Date(0)),
+  symbol:()=>shut({[Symbol('a')]:1}),
+  depth:()=>{let v:any=1;for(let i=0;i<70;i++)v={v};return shut(v);},
+ };
+ assert.ok(ownLiveChunk(chunk(1,{e0:{...entity(0),look:shut({a:1})}})));
+ for(const [what,make] of Object.entries(bad))assert.equal(ownLiveChunk(chunk(1,{e0:{...entity(0),look:make()}})),null,what);
+ // counted in full each time, though only looked through once
+ const big=shut(Array.from({length:1000},(_,i)=>({i}))),with_=(n:number)=>chunk(1,{e0:{...entity(0),looks:Array.from({length:n},()=>big)}});
+ assert.ok(ownLiveChunk(with_(900)));assert.equal(ownLiveChunk(with_(1001)),null,'too much data');
+});
+
+test('a chunk as the page makes it is open down to its state: a frozen one would be taken whole, and its shared table made again for each chunk (#9689)',()=>{
+ const raw:any=chunkOf([],20,{rulesVersion:'r',datetime:'2026-01-01T00:00:00Z'},20,[],[]);
+ for(const part of [raw,raw.take,raw.take.finalState])assert.ok(part&&!Object.isFrozen(part));
+ assert.ok(ownLiveChunk(raw));
 });

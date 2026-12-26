@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { setTextureRenderer } from './texture-budget.ts';
@@ -76,4 +77,28 @@ test('settled failures keep the existing retry delay after releasing their loade
   await assert.rejects(loadAsset(sha), /temporary failure/); assert.equal(calls, 1);
   t.mock.timers.tick(30_000); assert.equal(assetFailed(sha), false);
   assert.equal(await loadAsset(sha), gltf); assert.equal(calls, 2);
+});
+
+/** A model file with one triangle. */
+function triangle(): ArrayBuffer {
+  const at = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), json = Buffer.from(JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }], bufferViews: [{ buffer: 0, byteLength: 36 }], buffers: [{ byteLength: 36 }] })), text = Buffer.concat([json, Buffer.alloc((4 - json.length % 4) % 4, 32)]);
+  const head = (n: number, kind: number) => { const b = Buffer.alloc(8); b.writeUInt32LE(n, 0); b.writeUInt32LE(kind, 4); return b; }, start = Buffer.alloc(12); start.writeUInt32LE(0x46546c67, 0); start.writeUInt32LE(2, 4); start.writeUInt32LE(28 + text.length + 36, 8);
+  return new Uint8Array(Buffer.concat([start, head(text.length, 0x4e4f534a), text, head(36, 0x004e4942), Buffer.from(at.buffer)])).buffer;
+}
+test('before the page hands over a loader, the first model brings its reader along: asked for beside the file, one for all, and nobody takes it for ready before it is read', async t => {
+  fixtureLocation(t); const own = globalThis.fetch, { Request } = globalThis, asked: string[] = []; t.after(() => { globalThis.fetch = own; globalThis.Request = Request; });
+  globalThis.Request = class extends Request { constructor(at: string, how?: RequestInit) { super(new URL(at, 'http://localhost'), how); } } as typeof globalThis.Request;
+  const { assetFailed, loadAsset, whenAssetsSettled } = await import('./gltf-assets.ts'), gate: (() => void)[] = [];
+  globalThis.fetch = (async (r: Request | string) => { asked.push(typeof r === 'string' ? r : r.url); await new Promise<void>((go) => { gate.push(go); }); return new Response(triangle()); }) as typeof fetch;
+  globalThis.ProgressEvent ??= class extends Event {} as never;
+  const one = loadAsset('1'.repeat(64)), two = loadAsset('2'.repeat(64)); assert.equal(loadAsset('1'.repeat(64)), one, 'asked for once');
+  let settled = false; const all = whenAssetsSettled().then(() => { settled = true; }); for (let i = 0; gate.length < 2 && i < 400; i++) await new Promise((r) => { setTimeout(r, 5); }); assert.equal(asked.length, 2); assert.equal(settled, false, 'a picture waits for them');
+  for (const go of gate) go(); const [a, b] = await Promise.all([one, two]); await all; assert.equal(a.parser.fileLoader.manager, b.parser.fileLoader.manager); assert.equal(settled, true); assert.equal(assetFailed('1'.repeat(64)), false);
+  let corners = 0; a.scene.traverse((o) => { corners += (o as THREE.Mesh).geometry?.attributes.position?.count ?? 0; }); assert.ok(corners >= 3, 'it is read');
+  assert.equal(await loadAsset('1'.repeat(64)), a, 'kept');
+});
+test('the page\'s first part names the reader of model files by its type only', () => {
+  const text = readFileSync(new URL('./gltf-assets.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(text, /^import (?!type )[^\n]*(?:GLTFLoader|DRACOLoader|meshopt|gltf-loader)/m); assert.match(text, /import\('\.\/gltf-loader\.ts'\)/);
 });

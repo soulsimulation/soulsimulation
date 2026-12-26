@@ -3067,7 +3067,8 @@ impl Stage {
         self.surfaces = BTreeMap::from([(ground_id(), g)]);
         self.due = DueList::new();
         self.moves = Moves::new();
-        self.forms = Forms::recover(&self.log, self.now);
+        let tree = &self.tree;
+        self.forms = Forms::recover(&self.log, self.now, &|id| tree.handle(id).is_none());
         self.forms.kinds(&self.k3);
         self.forms.zone(self.header.clone());
         self.look();

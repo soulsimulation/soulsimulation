@@ -73,8 +73,9 @@ release workflow's plan step) shows what it would change and changes nothing.
 
 **Kept words (#6535).** Each world's gateway keeps the words said to a Soul whose owner's agent is away (a whisper,
 speech by name, an invitation) until that agent reads them with `pending`: `--inbox-dir <world>/inbox`, last on the
-line `place-world.sh` writes, so in `/var/lib/souls/worlds/worlds/<world>/inbox/`, one file per Soul, 0600 in a 0700
-folder, the services' user's. Limits (`gatewayd/src/inbox_store.rs`): 64 words and 64 KiB per Soul, 128 MiB for one
+line `place-world.sh` writes, so in `/var/lib/souls/worlds/worlds/<world>/inbox/`, one file per Soul, and one file
+`heard`, which says up to which second each Soul's words were heard, with no words in it; 0600 in a 0700 folder, the
+services' user's. Limits (`gatewayd/src/inbox_store.rs`): 64 words and 64 KiB per Soul, 128 MiB for one
 gateway, each word for 24 hours. No word is ever logged or counted in a metric. A world placed before 8 Dec 2026 has
 no `--inbox-dir`; nothing is done by hand: every release's move adds it (`release.sh inbox apply`) before the gateways
 restart, and `release.sh inbox plan` (the release workflow's plan step) names each gateway file that lacks it. To empty
@@ -195,7 +196,8 @@ A slow or stalled store never stops the directory or refuses an approval. Each r
 world's owner record, then uses the owner last read (after a restart, the one in that world's tokens file) and says so
 in the journal (`degraded: world-owner-unavailable <world>`). Only a store out of reach or too slow is covered that
 way: a world the store answers is missing, or whose record differs from the map, is refused by name
-(`world-authority-missing`, `world-authority-mismatch`, `world-authority-invalid`). A tokens file is never written with
+(`world-authority-missing`, `world-authority-mismatch`, `world-authority-invalid`), and so is one whose read the store
+fails (`store-error`; a client waiting for its pairing asks again). A tokens file is never written with
 an owner older than the one it names, so a handoff is never undone by a slow read. A revoke or retire rewrites the
 world's tokens file at once with the owner it already names, reading no owner. A write that fails is tried twice more
 within about 150 ms; if it still fails, the world is retried in the background as below, a revoke is refused
@@ -228,7 +230,9 @@ the release workflow shows it on every run, dry runs included. So `register-worl
 
    Add the sign-in provider to `/etc/souls/directory.args` (`--issuer <https origin> --parties <origin,...>`). Only
    the configured origin mounts sign-in (`docs/operations/auth.md`), so the preview lives on the public name.
-2. Put any secrets in `/etc/souls/secrets.env`.
+2. Put any secrets in `/etc/souls/secrets.env`. Name the store there as `DIRECTORY_STORE_URL`: worlds read only that
+   form (or their own `WORLDD_STORE`), so with `DIRECTORY_STORE_ENDPOINT` alone the directory has a store and its worlds
+   have none. They then ship no history, and write their backup without a claim (restore-stores.md).
 3. Place the preview's proxy site file once, by hand; a release never writes the proxy's configuration. The shape,
    for a path under the public name (the path is the owner's choice; `<origin>` is the origin's loopback address
    and port 7320):

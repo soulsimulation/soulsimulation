@@ -100,6 +100,7 @@ impl Host for Strip<'_> {
                             id: *i,
                             position: w.at,
                             velocity: w.velocity,
+                            end: false,
                         })
                         .collect(),
                 ))

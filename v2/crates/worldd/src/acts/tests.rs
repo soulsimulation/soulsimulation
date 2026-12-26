@@ -4,6 +4,61 @@ use replica::pose::{Frame, Quat};
 use sim::links::Doors;
 use sim::walk::town::Town;
 
+/// The closed kinds of `kinds`, for as long as the test runs.
+fn closed_of(kinds: &Json) -> &'static Closed {
+    Box::leak(Box::new(Closed::of(kinds.obj().unwrap_or(&[]))))
+}
+
+/// #9767: of places whose things are as far from the anchor as the first's, the one nearest the body, then the lowest
+/// id, then the lowest slot, whatever order they come in; and it is said when another was as near.
+#[test]
+fn i9767_the_first_of_equally_near_places_is_the_same_in_any_order() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let place = |far, n, slot, near| (Some(far), id(n), slot, Some(near));
+    let four = [
+        place(9, 7, 1, 4),
+        place(9, 5, 2, 4),
+        place(9, 5, 1, 4),
+        place(9, 3, 1, 6),
+    ];
+    for turn in 0..four.len() {
+        let mut open = four;
+        open.rotate_left(turn);
+        assert_eq!(nearest_even(&open, 0), (&place(9, 5, 1, 4), true));
+    }
+    // The nearest of them alone; one nearer the anchor alone; one with no distance to compare.
+    let two = [place(9, 7, 1, 3), place(9, 5, 1, 4)];
+    assert_eq!(nearest_even(&two, 0), (&two[0], false));
+    let ranked = [place(8, 7, 1, 4), place(9, 5, 1, 4)];
+    assert_eq!(nearest_even(&ranked, 0), (&ranked[0], false));
+    let unknown = [(None, id(7), 1, Some(4)), (None, id(5), 1, Some(4))];
+    assert_eq!(nearest_even(&unknown, 0), (&unknown[0], false));
+}
+
+/// #10498: a slot none of whose places is free is passed over for another; where there is no other it counts as taken,
+/// with nothing said to lie in the way.
+#[test]
+fn i10498_a_slot_with_no_free_place_is_passed_over() {
+    let of = |text: &str| replica::rules::json::parse(text).unwrap();
+    let entry = of(
+        r#"{ "slots": { "near": { "admits": "thing", "at_mm": [0, 0, 0], "most": 100 },
+        "far": { "admits": "thing", "at_mm": [2000, 0, 0] } } }"#,
+    );
+    let take = of(
+        r#"{ "type": "slot", "select": { "of": "free_slots", "in": "this", "order": "nearest", "rank": 1 } }"#,
+    );
+    let id = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let tree = Tree::start(id, Name::new("souls:zone").unwrap());
+    let pick = |shut: &[(u64, Shut)]| {
+        let refuses = |s: u64| shut.iter().find(|(n, _)| *n == s).map(|(_, why)| *why);
+        free_place_of(&tree, id, &entry, &take, (None, 0), &refuses)
+    };
+    assert_eq!(pick(&[]), Ok("near".to_owned()));
+    assert_eq!(pick(&[(1, Shut::Full)]), Ok("far".to_owned()));
+    let no = pick(&[(1, Shut::Full), (2, Shut::Unfit)]).unwrap_err();
+    assert_eq!((no.taken, no.unfit, no.blocked), (true, true, None));
+}
+
 fn seating_entry(kind: &str) -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../content/kinds/seating")
@@ -374,6 +429,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
             door: None,
             ring: None,
             aim: None,
+            taken: None,
         },
     };
     let line = FormQuestion {
@@ -406,6 +462,7 @@ fn same_ground_form_walk_keeps_the_planned_doorway_links() {
         builds: Arc::new(BTreeMap::from([(id, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::from([(id, (intent, 0, 0))]),
@@ -528,6 +585,7 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     planning.ask(key, body, question(Vec3::ZERO), &map);
     let old = FormAnswer {
@@ -579,6 +637,77 @@ fn form_answers_reject_old_generation_map_and_cancelled_order() {
     );
 }
 
+/// #10418: a way whose answer was lost to [`WAY_LOST_MOST`] maps in a row is one the next map waits for, until it is
+/// found; a way asked for anew is not, nor one asked for again on the same map.
+#[test]
+fn i10418_a_way_lost_to_many_maps_is_waited_for() {
+    let generated = testworld::generate(1, 0).unwrap();
+    let imported = import_eden::load(&generated.text).unwrap();
+    let ground = imported.nodes["ground"];
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let town = Town::new(imported.tree, ground, Doors::new(header, imported.rules, 0)).unwrap();
+    let id = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let at = Vec3::new(0, 0, 40_000_000);
+    let body = town.surfaces[&ground]
+        .place(id, frame, at, Quat::IDENTITY)
+        .unwrap();
+    let key = FormKey {
+        body: id,
+        intent: Id::new(Scope([0xc9; 16]), 2).unwrap(),
+        stage: 1,
+        step: 2,
+        kind: FormKind::Walk,
+    };
+    let walk = |x| FormQuery::Walk {
+        node: ground,
+        at: Vec3::new(x, 0, 0),
+        reach: 0,
+        door: None,
+        ring: None,
+        aim: None,
+        taken: None,
+    };
+    let most = WAY_LOST_MOST;
+    let maps: Vec<_> = (0..2 * most + 2)
+        .map(|_| Arc::new(town.versions.clone()))
+        .collect();
+    let mut planning = Planning::default();
+    let asks = |planning: &mut Planning, map: usize, x: i64| {
+        let found = planning.ask(key, body, walk(x), &maps[map]).is_some();
+        (found, planning.asked(&maps[map]).len())
+    };
+    assert_eq!(asks(&mut planning, 0, 0), (false, 0), "asked anew");
+    assert_eq!(asks(&mut planning, 0, 1), (false, 0), "on the same map");
+    for lost in 1..most {
+        assert_eq!(asks(&mut planning, lost, 1), (false, 0), "{lost} lost");
+    }
+    assert_eq!(asks(&mut planning, most, 1), (false, 1), "{most} lost");
+    let way = planning.asked(&maps[most])[0];
+    assert!(planning.waits(&way));
+    // Its time is over and it isn't found: the maps after it do not wait each, only the one after as many again.
+    planning.late(&[way]);
+    assert_eq!(planning.asked(&maps[most]).len(), 0);
+    for lost in 1..most {
+        let map = most + lost;
+        assert_eq!(asks(&mut planning, map, 1), (false, 0), "{lost} lost again");
+    }
+    assert_eq!(asks(&mut planning, 2 * most, 1), (false, 1));
+    let way = planning.asked(&maps[2 * most])[0];
+    let answer = FormAnswer {
+        generation: way.1,
+        map: Arc::clone(&maps[2 * most]),
+        result: FormResult::Walk(Ok(Vec::new())),
+    };
+    planning.receive(BTreeMap::from([(key, answer)]));
+    assert!(!planning.waits(&way), "found");
+    assert_eq!(asks(&mut planning, 2 * most, 1), (true, 0));
+    assert_eq!(asks(&mut planning, 2 * most + 1, 1), (false, 0), "anew");
+}
+
 /// S8: a form's walk question ("where to stand near this thing", C7's 95 % of the planner at 750 agents) is queued
 /// by its form every tick until answered, and sent to the planner once while that request is out: counted over ten
 /// ticks with the batches not taken, once more after its batch was taken without the answer; a new generation (the
@@ -617,6 +746,7 @@ fn s8_a_form_walk_question_is_sent_once_while_it_is_out() {
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     let mut planning = Planning::default();
     let mut out = BTreeMap::new();
@@ -689,6 +819,7 @@ fn s8_an_answered_form_walk_question_is_not_sent_again_before_its_form_reads_it(
         door: None,
         ring: None,
         aim: None,
+        taken: None,
     };
     let mut planning = Planning::default();
     let (mut out, mut answers, mut sent) = (BTreeMap::new(), BTreeMap::new(), 0);
@@ -849,6 +980,7 @@ fn c34_a_named_area_resolves_onto_its_rooms_floor_not_by_nearness() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -965,6 +1097,7 @@ fn a_point_on_a_drawn_things_outline_is_not_fitted_again() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1034,6 +1167,7 @@ fn a_point_upstairs_is_on_the_upper_floor() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1234,6 +1368,7 @@ fn a_walk_to_a_world_drawn_things_point_is_laid_on_its_outline() {
         builds: Arc::new(BTreeMap::new()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1704,6 +1839,7 @@ fn a_thing_directly_above_or_below_is_out_of_reach() {
         ),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -1866,6 +2002,7 @@ fn i8300_an_outer_door_swings_through_a_soul_on_either_floor_and_none_a_storey_u
             builds: Arc::new(all.iter().map(|b| (b.0, Build::STANDARD)).collect()),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -1964,6 +2101,7 @@ fn i8354_the_place_clear_of_a_walled_doors_swing_has_room_and_is_reached() {
         builds: Arc::new(BTreeMap::from([(opener, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2100,6 +2238,7 @@ fn i8563_a_reach_through_the_root_never_goes_through_a_shut_wall() {
         builds: Arc::new(BTreeMap::from([(body, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2201,6 +2340,7 @@ fn i8563_a_door_at_the_root_with_its_point_in_its_doorway_is_approached_clear_of
         builds: Arc::new(BTreeMap::from([(opener, Build::STANDARD)])),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2315,6 +2455,7 @@ fn an_aimed_move_names_a_visible_thing_and_never_a_hidden_one() {
             builds: Arc::new(BTreeMap::new()),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -2443,6 +2584,7 @@ fn e13_a_seated_body_reaches_from_its_seat_wherever_the_thing_is() {
         builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -2597,6 +2739,7 @@ fn e21_reach_to_a_seated_body_is_from_its_seat() {
         builds: Arc::new(bodies.keys().map(|b| (*b, Build::STANDARD)).collect()),
         kind: Name::new("souls:body").unwrap(),
         kinds: &kinds,
+        closed: closed_of(&kinds),
         toward: &toward,
         asked: RefCell::new(BTreeMap::new()),
         context: BTreeMap::new(),
@@ -3179,6 +3322,11 @@ fn an_away_member_leaves_only_where_its_things_own_leave_does_more_than_take_lin
 /// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
 /// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
 fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
+    story_circle_with(false)
+}
+
+/// [`story_circle_held`], the first body `private` or open.
+fn story_circle_with(private: bool) -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -3206,8 +3354,12 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
             kind_ns = kind.split(':').next().unwrap()
         )
     };
+    let marks = match private {
+        true => format!(", 6: {{{}: 2}}", replica::who_may::F_ACCESS),
+        false => String::new(),
+    };
     let world = format!(
-        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
+        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1{marks}}}, \
          {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"{kind}\", 3: 1}}], 4: [{}, {}, {}]}}",
         link(300, "member", 51),
         link(301, "member", 52),
@@ -3302,6 +3454,22 @@ fn i7028_an_away_pass_the_world_cannot_mint_takes_the_turn_down_and_names_why() 
         !changes.iter().any(|c| matches!(c, Change::Link { .. })),
         "nobody is linked: {changes:?}"
     );
+}
+
+/// #9552: who is taken out of a round for being away is named to those there by the rule of a crew's own word: by id, or
+/// as "somebody" when its body is private.
+#[test]
+fn i9552_an_away_member_of_a_round_is_somebody_when_its_body_may_not_be_seen() {
+    use replica::encode::Value;
+    for private in [false, true] {
+        let (tree, mut acts, [s51, _], body, _) = story_circle_with(private);
+        let (fields, _) = member_gone(&acts.away_leaves(&tree, s51, body, 0, 1_000));
+        let said = [body, s51].map(|id| match private {
+            true => Value::Text(Name::new("souls:somebody").unwrap()),
+            false => id.to_value(),
+        });
+        assert_eq!([&fields[&2], &fields[&3]], [&said[0], &said[1]]);
+    }
 }
 
 /// #7028: a refused write of an away member's leave is asked again shortly (`away.again`), counted; after
@@ -3913,6 +4081,7 @@ fn i8187_on_ground_at(raise_mm: i64) {
             split: Some(RefCell::new(split)),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -4131,6 +4300,20 @@ fn i8187_on_ground_at(raise_mm: i64) {
     assert!(storeys.iter().all(|s| s.0 > reach), "out of reach of both");
     assert!(storeys[0].1.is_some(), "a place on its own floor");
     assert_eq!(storeys[1].1, None, "none on the floor above");
+    // #8746: a seat's stand point upstairs is told on the ground's plan, not in its floor's frame, and only to a body a
+    // walk to that point of the plan takes to that floor.
+    let to = Vec3::new(2_400_000, 0, 3_000_000);
+    let plan = super::on_ground(&town.tree, floor1, ground, to).expect("in the ground's frame");
+    let mut told = Vec::new();
+    let bodies = vec![
+        on_node(&town, floor1, 12, 3_000_000, 3_000_000),
+        on_node(&town, floor0, 13, 5_500_000, 4_000_000),
+    ];
+    sighted(&mut town, Build::STANDARD, bodies.clone(), &mut |sight| {
+        told.extend(bodies.iter().map(|b| sight.on_plan(b.0, floor1, to)));
+    });
+    println!("#8746 upstairs at {raise_mm}: {to:?} is {plan:?}, told {told:?}");
+    assert_eq!(told, [Some([plan.x, plan.z]), None]);
 }
 
 /// #8185: a selector that finds nothing is told by the kind ids it looked for and where, with the next step; a `here`
@@ -4142,7 +4325,8 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
         "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
     );
-    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, far, None);
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None, None).0;
+    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None, None).0;
     let s = |kind: &str, set: &str| {
         format!(
             r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
@@ -4155,6 +4339,20 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
     assert_eq!(
         at(&s(r#""kind": "t:sink","#, "here"), false),
         "k: no t:sink within 20 m; next: stand within 20 m of one"
+    );
+    // #8122: none out anywhere in the world: never the step that cannot be done. Only a set read near (`here`), and
+    // never to one too far to be told what is there.
+    assert_eq!(
+        nowhere(&s(r#""kind": "t:sink","#, "here"), false),
+        "k: no t:sink is out anywhere in this world now, so walking finds none; next: choose another act"
+    );
+    assert_eq!(
+        nowhere(&s(r#""kind": "t:letter","#, "held"), false),
+        at(&s(r#""kind": "t:letter","#, "held"), false)
+    );
+    assert_eq!(
+        nowhere(&s(r#""kind": "t:sink","#, "here"), true),
+        at(&s(r#""kind": "t:sink","#, "here"), true)
     );
     assert_eq!(
         at(&s(r#""kind": ["t:sink", "t:letter"],"#, "held"), false),
@@ -4190,6 +4388,281 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         at(&from_it("t:letter"), false),
         "k: no t:letter within 20 m of it; next: bring one within 20 m of it"
     );
+}
+
+/// #10067: every refusal of the sweep of Eden's acts that asked for a thing to be found, by the act content ships: the
+/// words as they were, and beside them the kinds to look for and where the act takes one from, exactly where the words
+/// name a kind to look for. None where they say that none is out anywhere, or name no kind; nor where they say another
+/// step (too far off to be told, or one of the two to be brought to the other).
+#[test]
+fn i10067_what_to_look_for_first_is_told_beside_the_words_that_name_a_kind() {
+    use replica::intents::{FindIn, NextStep};
+    let select = |path: &str, form: &str, arg: &str| {
+        let entry = content_entry(path);
+        let take = entry
+            .get("forms")
+            .and_then(|f| f.get(form)?.get("takes")?.get(arg));
+        take.and_then(|t| t.get("select"))
+            .expect("a selector")
+            .clone()
+    };
+    let listed = |s: &Json| -> Vec<replica::encode::Name> {
+        let ids: Vec<&str> = match s.get("kind") {
+            Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
+            k => k.and_then(Json::str).into_iter().collect(),
+        };
+        ids.into_iter()
+            .filter_map(replica::encode::Name::new)
+            .collect()
+    };
+    // The entries of the things looked for: whether one can be taken, and what it holds, is in the words.
+    let (kinds, _) = content_kinds();
+    let poured = listed(&select("kitchen/kettle", "pour", "into")).remove(0);
+    let poured = poured.as_str();
+    // (entry, its act, the argument, whether none is out anywhere, the words after the argument, the set)
+    let near = Some(FindIn::Here);
+    let hold = Some(FindIn::Held);
+    let inside = Some(FindIn::This);
+    let take = "next: take one, or stand within 20 m of one";
+    let other =
+        "is out anywhere in this world now, so walking finds none; next: choose another act";
+    let cases = [
+        (
+            "kitchen/pot",
+            "serve",
+            "bowl",
+            false,
+            format!("no eden:bowl in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "storage/bookshelf",
+            "put_back",
+            "book",
+            false,
+            format!("no eden:book in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "kitchen/kettle",
+            "pour",
+            "into",
+            false,
+            format!("no {poured} in hand or within 20 m; {take}"),
+            near,
+        ),
+        (
+            "storage/bin",
+            "put_in",
+            "thing",
+            false,
+            "no eden:wrapper or eden:litter in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "fibre/drying_line",
+            "hang",
+            "linen",
+            false,
+            "no eden:camp_linen in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/guitar_stand",
+            "put_back",
+            "guitar",
+            false,
+            "no eden:guitar in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/bass_stand",
+            "put_back",
+            "bass_guitar",
+            false,
+            "no eden:bass_guitar in hand; next: take one first".into(),
+            hold,
+        ),
+        (
+            "music/guitar_stand",
+            "take",
+            "guitar",
+            false,
+            "no eden:guitar in it; next: put one in it first".into(),
+            inside,
+        ),
+        (
+            "music/bass_stand",
+            "take",
+            "bass_guitar",
+            false,
+            "no eden:bass_guitar in it; next: put one in it first".into(),
+            inside,
+        ),
+        (
+            "camp/campfire",
+            "add_fuel",
+            "log",
+            true,
+            format!("no eden:firewood_log {other}"),
+            None,
+        ),
+        (
+            "signage/postbox",
+            "post",
+            "letter",
+            true,
+            format!("no eden:letter {other}"),
+            None,
+        ),
+        (
+            "garden/compost_bin",
+            "fill",
+            "waste",
+            true,
+            format!("no eden:weed_bundle {other}"),
+            None,
+        ),
+        (
+            "garden/planter",
+            "pick",
+            "basket",
+            true,
+            format!("no eden:basket or eden:harvest_basket {other}"),
+            None,
+        ),
+        (
+            "water/rain_collector",
+            "draw",
+            "into",
+            true,
+            format!("no eden:pitcher {other}"),
+            None,
+        ),
+        (
+            "storage/chest",
+            "take_out",
+            "thing",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+        (
+            "storage/chest",
+            "put_in",
+            "thing",
+            false,
+            "nothing in hand; next: take something first".into(),
+            None,
+        ),
+        (
+            "fibre/drying_line",
+            "take_down",
+            "linen",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+        (
+            "garden/wheelbarrow",
+            "load",
+            "load",
+            false,
+            "nothing in hand; next: take something first".into(),
+            None,
+        ),
+        (
+            "garden/wheelbarrow",
+            "unload",
+            "load",
+            false,
+            "nothing in it; next: put something in it first".into(),
+            None,
+        ),
+    ];
+    for (path, form, arg, nowhere, words, set) in cases {
+        let s = select(path, form, arg);
+        let (said, step) = sought(arg, &s, &kinds, (false, nowhere), None, None);
+        println!("#10067 {path} {form}: {said} {step:?}");
+        assert_eq!(said, format!("{arg}: {words}"), "{path} {form}");
+        let want = set.map(|set| {
+            Box::new(NextStep::Find {
+                kinds: listed(&s),
+                set,
+            })
+        });
+        assert_eq!(step, want, "{path} {form}");
+        // Asked from too far off, nothing is told of what was sought.
+        let (said, step) = sought(arg, &s, &kinds, (true, nowhere), None, None);
+        assert!(
+            said.ends_with("; next: walk to it, then ask again"),
+            "{said}"
+        );
+        assert_eq!(step, None, "{path} {form} from afar");
+    }
+    // Water to fill from: taps and basins, none of which is taken.
+    let s = select("kitchen/kettle", "fill", "from");
+    let (said, step) = sought("from", &s, &kinds, (false, false), None, None);
+    assert!(
+        said.ends_with(" within 20 m; next: stand within 20 m of one"),
+        "{said}"
+    );
+    let (kinds_sought, set) = (listed(&s), FindIn::Here);
+    assert!(kinds_sought.contains(&name("eden:sink")));
+    assert_eq!(
+        step,
+        Some(Box::new(NextStep::Find {
+            kinds: kinds_sought,
+            set
+        }))
+    );
+    // Of the kinds a pour may go into, those that hold water, as the act asks of the thing: all of them, by the entries
+    // content ships, and one whose entry has nothing to hold it in is not told.
+    let s = select("water/pitcher", "pour", "into");
+    let mut may = listed(&s);
+    assert_eq!(s.get("has").and_then(Json::str), Some("water"));
+    let told = |kinds: &Json| match sought("into", &s, kinds, (false, false), None, None).1 {
+        Some(step) => match *step {
+            NextStep::Find { kinds, set } => (kinds, set),
+            step => panic!("{step:?}"),
+        },
+        None => panic!("no step"),
+    };
+    assert_eq!(told(&kinds), (may.clone(), FindIn::Here));
+    let dry = may.pop().expect("a kind");
+    let mut without = kinds.clone();
+    if let Json::Obj(all) = &mut without
+        && let Some((_, Json::Obj(entry))) = all.iter_mut().find(|(k, _)| k == dry.as_str())
+    {
+        entry.retain(|(k, _)| k != "state");
+    }
+    assert_eq!(told(&without), (may, FindIn::Here), "{dry:?} holds none");
+    // A place on a thing is another matter: a full board is of the kind too.
+    let s = select("collage/collage_paper", "mount", "patch");
+    let (said, step) = sought("patch", &s, &kinds, (false, false), None, None);
+    assert!(said.contains(" with a place free to you "), "{said}");
+    assert_eq!(step, None, "{said}");
+    // A list is told whole or not at all.
+    let many = |n: usize| {
+        let ids: Vec<String> = (0..n).map(|k| format!("\"t:k{k}\"")).collect();
+        let s = format!(
+            r#"{{"of": "things", "kind": [{}], "in": "held", "anchor": "me"}}"#,
+            ids.join(", ")
+        );
+        let s = replica::rules::json::parse(&s).unwrap();
+        sought("k", &s, &kinds, (false, false), None, None).1
+    };
+    let most = replica::intents::FIND_MOST;
+    let named = many(most).map(|s| match *s {
+        NextStep::Find { kinds, .. } => kinds.len(),
+        s => panic!("{s:?}"),
+    });
+    assert_eq!((named, many(most + 1)), (Some(most), None));
+    // One of the two brought to the other is no search: standing near one is no help.
+    let s = select("water/water_filter", "filter", "carafe");
+    let (said, step) = sought("carafe", &s, &kinds, (false, false), None, None);
+    assert!(said.contains(" within 20 m of it; next: bring "), "{said}");
+    assert_eq!(step, None, "{said}");
 }
 
 /// #8297: a cloakroom, a thing that is not a game: `hand_in` links a `guest` and gives it a ticket in its free hand;
@@ -4313,6 +4786,57 @@ fn table_of(pack: u64, cloak_ticket: bool) -> TableHeld {
             ("guest51", a(305)),
         ]),
     }
+}
+
+/// #9990: a creator's kind with two parts, where each of ten acts for one gives the other, and the other way round: every
+/// act leads to ten more. However many there are, one refusal asks about a fixed number of them and says to choose
+/// another act. (Without that number it asks about 10 + 100 + 1,000 + 10,000.)
+#[test]
+fn i9990_one_refusal_asks_about_a_fixed_number_of_acts() {
+    let w = table_held(false);
+    let forms: Vec<String> = (0..10)
+        .flat_map(|n| [("a", n, "right", "left"), ("b", n, "left", "right")])
+        .map(|(name, n, has, gives)| {
+            format!(
+                r#""{name}{n}": {{"who": {{"link": "{has}"}}, "starts": "act", "steps": [], "needs": [],
+                    "effects": [{{"change": "link", "link": "{gives}", "from": "actor", "event": "e"}}]}}"#
+            )
+        })
+        .collect();
+    let entry = replica::rules::json::parse(&format!(
+        r#"{{"kind": "test:relay", "forms": {{{}}}}}"#,
+        forms.join(", ")
+    ))
+    .expect("JSON");
+    let asked = std::cell::Cell::new(0);
+    let on = ways::On {
+        tree: &w.tree,
+        bodies: None,
+        near: &Default::default(),
+        now: 0,
+        out: &Default::default(),
+        asked: &asked,
+        deep: 0,
+    };
+    let act = ways::Act {
+        body: w.bodies[0],
+        node: w.table,
+        entry: &entry,
+        form: "a0",
+        args: &Default::default(),
+    };
+    let who = "who may: its right, and it has none now";
+    let told = w
+        .acts
+        .with_a_way(on, act, Told::from(refusal("not-permitted", who)));
+    let words = told.refusal.detail;
+    println!("#9990 {} acts asked about: {words}", asked.get());
+    assert_eq!(asked.get(), ways::ASKS);
+    assert!(
+        words.starts_with(who) && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert_eq!(told.next, None);
 }
 
 /// Every change `out` writes.
@@ -4730,7 +5254,7 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "a has that is not a name is not read"
     );
     // The refusal's words name the field.
-    let words = sought("into", &has, &kinds, false, None);
+    let (words, _) = sought("into", &has, &kinds, (false, false), None, None);
     assert!(
         words.starts_with("into: nothing that holds water "),
         "{words}"
@@ -4819,6 +5343,7 @@ fn a_ride_carrying(yaw: i64, on_a_box: bool) -> (replica::tree::Tree, Json, Id, 
         speed: 1_000_000,
         t0: 0,
         within: 1_000 * S,
+        going: Default::default(),
     };
     let runs = Value::Map(BTreeMap::from([(1, course.to_value())]));
     let effect = Effect {
@@ -4897,6 +5422,7 @@ fn i9048_a_can_on_a_box_on_a_turned_ride_is_read_where_the_run_has_it() {
             builds: Arc::new(BTreeMap::new()),
             kind: Name::new("souls:body").unwrap(),
             kinds: &kinds,
+            closed: closed_of(&kinds),
             toward: &toward,
             asked: RefCell::new(BTreeMap::new()),
             context: BTreeMap::new(),
@@ -4992,4 +5518,644 @@ fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
     out.sent(&BTreeSet::from([a, b]));
     out.back(true);
     assert!(!out.judging(a) && !out.judging(b), "the checker gone");
+}
+
+/// A thing the asker names is held to the conditions of one the world picks: for every thing of a world, in rooms on two
+/// floors and out on the ground, in a closed container and in the open, and for selectors of every set, the one may be
+/// named exactly when the other may be picked. Where the form walks to the thing, how far off it is is not asked. One
+/// of a kind the selector does not list may be named where the form's use of it tells what it has to be: every one that
+/// declares the field an amount is moved into, every one put into a place or taken out of this thing. An amount is
+/// drawn out of the kinds it lists alone.
+#[test]
+fn a_thing_may_be_named_when_it_may_be_picked() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let tree = &imported.tree;
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let node = |id: Id| tree.node(tree.handle(id).unwrap()).unwrap();
+    let all: Vec<Id> = imported.nodes.values().copied().collect();
+    let things: Vec<Id> = all
+        .iter()
+        .copied()
+        .filter(|id| *id != tree.node(tree.root()).unwrap().id() && node(*id).place().is_some())
+        .collect();
+    // The kind of the first thing that holds another is closed; the kind of the first one with water holds some.
+    let holds = |id: &Id| {
+        let below = tree.children(tree.handle(*id).unwrap()).unwrap_or(&[]);
+        !below.is_empty() && replica::arrival::middle(node(*id).fields()).is_none()
+    };
+    let shut = plain(node(*things.iter().rev().find(|t| holds(t)).unwrap()).kind()).to_owned();
+    let wet = plain(node(things[0]).kind()).to_owned();
+    // Another kind declares water too, and no selector lists it.
+    let sort = |t: &Id| plain(node(*t).kind()).to_owned();
+    let sorts: BTreeSet<String> = things.iter().map(sort).collect();
+    let damp = (sorts.iter().find(|k| **k != shut && **k != wet)).expect("a third kind");
+    let kinds = replica::rules::json::parse(&format!(
+        r#"{{"{shut}": {{"closed": {{"audience": {{"rule": "everyone"}}, "fields": []}}}},
+            "{damp}": {{"state": {{"water": {{"n": 1}}}}}},
+            "{wet}": {{"state": {{"water": {{"n": 1}}}}}}}}"#
+    ))
+    .unwrap();
+    let closed = closed_of(&kinds);
+    let used = |select: &str, steps: &str, effect: &str| {
+        replica::rules::json::parse(&format!(
+            r#"{{"forms": {{"use": {{
+              "takes": {{"x": {{"type": "thing", "select": {{"of": "things", "anchor": "this", "order": "nearest",
+                "rank": 1, {select}}}}}}},
+              "steps": [{steps}],
+              "effects": [{effect}]}}}}}}"#
+        ))
+        .unwrap()
+    };
+    let gone = r#"{"change": "remove", "what": {"arg": "x"}}"#;
+    let poured = r#"{"change": "transfer", "field": "water", "from": "this", "into": {"arg": "x"}, "amount": 1}"#;
+    let renamed = r#"{"change": "transfer", "field": "air", "into_field": "water", "from": "this", "into": {"arg": "x"},
+      "amount": 1}"#;
+    let drawn = r#"{"change": "transfer", "field": "water", "from": {"arg": "x"}, "into": "this", "amount": 1}"#;
+    let put = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "top"}"#;
+    let taken = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "actor_hand"}"#;
+    let form = |select: &str, steps: &str| used(select, steps, gone);
+    let named = |entry: &Json, this: Id, x: Id| {
+        let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(x))]);
+        let who = (this, nobody);
+        named_right(
+            (tree, Entries::of(&kinds, closed), &[]),
+            entry,
+            "use",
+            &args,
+            who,
+            (None, None),
+            AskedAt::Start(&BTreeMap::from([("x".to_owned(), x)])),
+            0,
+        )
+    };
+    let (mut yes, mut no, mut other_floor) = (0, 0, 0);
+    let mut beyond = 0;
+    let of_wet = |set: &str| format!(r#""in": "{set}", "kind": "{wet}""#);
+    let has_water = |set: &str| format!(r#""in": "{set}", "has": "water""#);
+    let any = |set: &str| format!(r#""in": "{set}""#);
+    // The selector, what the form does with the thing, and the selector whose picks are what may be named.
+    for (select, effect, named_of) in [
+        (any("this"), gone, any("this")),
+        (any("parent"), gone, any("parent")),
+        (any("held"), gone, any("held")),
+        (any("here"), gone, any("here")),
+        (of_wet("here"), gone, of_wet("here")),
+        (has_water("here"), gone, has_water("here")),
+        (has_water("parent"), gone, has_water("parent")),
+        (of_wet("here"), poured, has_water("here")),
+        (of_wet("here"), renamed, has_water("here")),
+        (of_wet("here"), drawn, of_wet("here")),
+        (has_water("here"), drawn, has_water("here")),
+        (of_wet("parent"), put, any("parent")),
+        (of_wet("this"), taken, any("this")),
+        (of_wet("here"), taken, of_wet("here")),
+    ] {
+        if named_of != select {
+            beyond += 1;
+        }
+        let entry = used(&select, "", effect);
+        let picks = form(&named_of, "");
+        let takes = picks
+            .get("forms")
+            .and_then(|f| f.get("use")?.get("takes")?.get("x"));
+        let select_of = takes.and_then(|t| t.get("select")).unwrap();
+        for this in &things {
+            let near = OnceLock::new();
+            let (ranked, _) =
+                ranked_things(tree, &kinds, &near, select_of, *this, nobody, None).expect("read");
+            let picked: BTreeSet<Id> = ranked.iter().map(|(_, id)| *id).collect();
+            for x in &all {
+                let may = named(&entry, *this, *x);
+                // (a thing private to a Soul is never picked; none is here)
+                assert_eq!(
+                    may.is_ok(),
+                    picked.contains(x),
+                    "{select} {effect}: {this:?} {x:?} {may:?}"
+                );
+                match may {
+                    Ok(()) => yes += 1,
+                    Err(r) => {
+                        no += 1;
+                        assert_eq!(r.name, NONE_SELECTED, "{r:?}");
+                        assert!(r.detail.starts_with("x: "), "{r:?}");
+                        assert!(r.detail.contains("; next: "), "{r:?}");
+                    }
+                }
+            }
+        }
+    }
+    println!("named as picked: {yes} may be, {no} may not; {beyond} forms take kinds not listed");
+    assert!(yes > 50 && no > 50, "{yes} and {no}");
+    // A thing on another floor, within 20 m, is another place's: neither picked nor named, but walked to.
+    let floor = |id: Id| replica::select::standing(tree, id).ok().map(|f| f.0);
+    let walks = form(
+        r#""in": "here""#,
+        r#"{"step": "walk_to", "point": {"arg": "x"}}"#,
+    );
+    let stays = form(r#""in": "here""#, "");
+    let one = [
+        imported.nodes["building/floor-0"],
+        imported.nodes["building/floor-1"],
+    ];
+    for this in things.iter().filter(|t| floor(**t) == Some(one[0])) {
+        for x in things.iter().filter(|t| floor(**t) == Some(one[1])) {
+            let (Some(a), Some(p)) = (world_at(tree, *this), world_at(tree, *x)) else {
+                continue;
+            };
+            if !within_here(a, p) || named(&walks, *this, *x).is_err() {
+                continue;
+            }
+            other_floor += 1;
+            let r = named(&stays, *this, *x).expect_err("another floor");
+            assert!(r.detail.contains("not on this floor or ground"), "{r:?}");
+            // (neither is carried here, so going to it would end in this refusal again)
+            assert!(!r.detail.contains("next: go to it"), "{r:?}");
+        }
+    }
+    assert!(other_floor > 0, "a thing on another floor");
+    // #8122: of those, a refusal that found none on this floor names the nearest the selector would pick were it here;
+    // and not that one once what holds it is a closed container.
+    let mut told = 0;
+    for this in things.iter().filter(|t| floor(**t) == Some(one[0])) {
+        let kinds_there: BTreeSet<String> = things
+            .iter()
+            .map(|x| plain(node(*x).kind()).to_owned())
+            .collect();
+        for kind in &kinds_there {
+            let select = replica::rules::json::parse(&format!(
+                r#"{{"of": "things", "in": "here", "kind": "{kind}", "anchor": "this", "order": "nearest", "rank": 1}}"#
+            ))
+            .unwrap();
+            let near = OnceLock::new();
+            let _ = ranked_things(tree, &kinds, &near, &select, *this, nobody, None).expect("read");
+            let nearest = |kinds: &Json| {
+                let ours = (tree, kinds, None);
+                let closed = crate::closed::Closed::of(kinds.obj().unwrap());
+                let told = |id: Id| closed.tells_of(tree, id, Some(nobody));
+                let near = (near.get(), &told as &dyn Fn(Id) -> bool);
+                off_this_floor(ours, near, &select, *this, nobody, (None, None), 0)
+            };
+            let elsewhere: Vec<Id> = things
+                .iter()
+                .copied()
+                .filter(|x| plain(node(*x).kind()) == kind && floor(*x) != floor(*this))
+                .filter(|x| {
+                    within_here(world_at(tree, *this).unwrap(), world_at(tree, *x).unwrap())
+                })
+                .collect();
+            let Some(off) = nearest(&kinds) else {
+                continue;
+            };
+            told += 1;
+            assert!(elsewhere.contains(&off.thing), "{kind}");
+            let (words, step) = sought("x", &select, &kinds, (false, false), None, Some(&off));
+            assert_eq!(step, None, "{words}");
+            let it = replica::world_model::show(off.thing);
+            assert!(
+                words.contains(&format!(
+                    "on this floor or ground; the nearest, {it}, is {} m away but not on it; next: ",
+                    off.metres
+                )),
+                "{words}"
+            );
+            let mine = OffFloor {
+                carried: true,
+                ..off
+            };
+            let (words, step) = sought("x", &select, &kinds, (false, false), None, Some(&mine));
+            assert_eq!(step, None, "{words}");
+            assert!(
+                words.starts_with(&format!("x: {it}, which you carry, is not on this floor")),
+                "{words}"
+            );
+            let holder = plain(node(node(off.thing).parent().unwrap()).kind()).to_owned();
+            let closed = replica::rules::json::parse(&format!(
+                r#"{{"{holder}": {{"closed": {{"audience": {{"rule": "everyone"}}, "fields": []}}}}}}"#
+            ))
+            .unwrap();
+            let other = nearest(&closed).map(|o| o.thing);
+            assert_ne!(other, Some(off.thing), "{kind}: in a closed {holder}");
+        }
+    }
+    println!("near on another floor: {told} told of, each untold in a closed container");
+    assert!(told > 0, "none told of");
+}
+
+/// A thing in a place closed to the one who asks: what the world picks there by itself is taken, as the act is asked and
+/// as it lands; named, it is a thing that never was. One the world picked that is by then in another closed place is told
+/// as no longer there, without its id and with nothing of where it is.
+#[test]
+fn what_the_world_picks_in_a_closed_place_is_taken_unseen() {
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let tree = &imported.tree;
+    let nobody = Id::new(Scope([0xc9; 16]), 1).unwrap();
+    let node = |id: Id| tree.node(tree.handle(id).unwrap()).unwrap();
+    let first_in = |id: Id| {
+        let below = tree.children(tree.handle(id).unwrap()).unwrap_or(&[]);
+        below.first().map(|h| tree.node(*h).unwrap().id())
+    };
+    let (shut, inside) = imported
+        .nodes
+        .values()
+        .filter(|id| node(**id).place().is_some())
+        .find_map(|id| Some((*id, first_in(*id)?)))
+        .expect("a thing that holds another");
+    let kind = plain(node(shut).kind()).to_owned();
+    let other =
+        imported.nodes.values().copied().find(|id| {
+            node(*id).place().is_some() && plain(node(*id).kind()) != kind && *id != inside
+        });
+    let other = other.expect("a thing of another kind");
+    let kinds = replica::rules::json::parse(&format!(
+        r#"{{"{kind}": {{"closed": {{"audience": {{"rule": "creator"}}, "fields": []}}}}}}"#
+    ))
+    .unwrap();
+    let closed = closed_of(&kinds);
+    assert!(hidden_from(tree, closed, inside, nobody), "out of sight");
+    let entry = replica::rules::json::parse(
+        r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "this",
+          "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
+    )
+    .unwrap();
+    let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(inside))]);
+    let ask = |this: Id, when: AskedAt<'_>| {
+        let world = (tree, Entries::of(&kinds, closed), &[][..]);
+        let who = (this, nobody);
+        named_right(world, &entry, "use", &args, who, (None, None), when, 0)
+    };
+    let (none, named) = (BTreeMap::new(), BTreeMap::from([("x".to_owned(), inside)]));
+    let since = BTreeSet::from([inside]);
+    let missing = Err(refusal("thing-missing", gone_words(inside)));
+    assert_eq!(ask(shut, AskedAt::Start(&none)), Ok(()), "picked");
+    assert_eq!(ask(shut, AskedAt::Since(&since)), Ok(()), "still there");
+    assert_eq!(ask(shut, AskedAt::Start(&named)), missing, "named");
+    for when in [AskedAt::Start(&none), AskedAt::Since(&since)] {
+        let gone = ask(other, when).expect_err("gone out of sight");
+        assert_eq!(gone.name, "thing-missing");
+        assert!(gone.detail.starts_with("x: the thing meant is"));
+        let its = replica::world_model::show(inside);
+        assert!(!gone.detail.contains(&its), "its id: {gone:?}");
+    }
+}
+
+/// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in
+/// the world, in the words of a thing that never was, also once an act is under way; nor is a place at it told. What
+/// stands on such a thing, itself for everyone, is picked for that Soul and named by it, and by nobody else.
+#[test]
+fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
+    use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, Rest};
+    use replica::encode::{Value, encode};
+    use replica::pose::{Frame, Pose, Quat, Support};
+    use replica::world_model::Audience;
+    let generated = testworld::generate(1, 0).expect("the synthetic world");
+    let imported = import_eden::load(&generated.text).expect("the imported world");
+    let header = import_eden::header(imported.nodes["world"], &imported.rules).unwrap();
+    let mut tree = imported.tree;
+    let ground = imported.nodes["ground"];
+    let first = |tree: &replica::tree::Tree| {
+        let all = tree.children(tree.handle(ground).unwrap()).unwrap();
+        let n = all.iter().filter_map(|h| tree.node(*h));
+        n.filter(|n| n.place().is_some())
+            .map(|n| (n.id(), n.kind().clone()))
+            .next()
+            .unwrap()
+    };
+    let (this, kind) = first(&tree);
+    let id = |n| Id::new(Scope([0xc8; 16]), n).unwrap();
+    let (its, other, thing) = (id(1), id(2), id(3));
+    let (letter, open) = (id(5), id(6));
+    let audience = Audience::Of(its);
+    // `node` in `on`, which writes it, for `audience`.
+    let made = |sequence: u64, node: Id, on: Id, audience: Audience| Effect {
+        envelope: Envelope {
+            sequence,
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience,
+            // (an entry writes its own node, and what it makes under it)
+            node: on,
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Create {
+                node,
+                kind: kind.clone(),
+                pose: Pose {
+                    frame: Frame {
+                        node: on,
+                        slot: None,
+                    },
+                    position: Vec3::ZERO,
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: on,
+                        height: 0,
+                    },
+                },
+                audience,
+                fields: BTreeMap::new(),
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let next = tree.to_state().next;
+    // On the thing shown to one Soul stands one that is itself for everyone; another of those stands in the open.
+    let effects = [
+        made(next, thing, this, audience),
+        made(next + 1, letter, thing, Audience::Everyone),
+        made(next + 2, open, this, Audience::Everyone),
+    ];
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(header.hash().to_bytes())),
+        (
+            2,
+            Value::Array(effects.iter().map(Effect::to_value).collect()),
+        ),
+    ])))
+    .unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&part).unwrap())
+        .expect("the things made");
+    let entry = replica::rules::json::parse(
+        r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "this", "anchor": "this",
+          "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
+    )
+    .unwrap();
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get("use")?.get("takes")?.get("x"));
+    let select = takes.and_then(|t| t.get("select")).unwrap();
+    let ask = |who: Id| {
+        let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(thing))]);
+        let world = (
+            &tree,
+            Entries::of(&Json::Null, closed_of(&Json::Null)),
+            &[][..],
+        );
+        named_right(
+            world,
+            &entry,
+            "use",
+            &args,
+            (this, who),
+            (None, None),
+            AskedAt::Start(&BTreeMap::from([("x".to_owned(), thing)])),
+            0,
+        )
+    };
+    assert_eq!(ask(its), Ok(()), "its own");
+    let said = ask(other).expect_err("another's");
+    assert_eq!(said, refusal("thing-missing", gone_words(thing)));
+    let (closed, never) = (closed_of(&Json::Null), id(4));
+    let under_way =
+        |who: Id, t: Id| not_in_sight((&tree, closed, &[]), who, &BTreeSet::from([this, t]));
+    let at = |on: Id, about: Id| replica::effects::Place {
+        stand: replica::intents::Stand {
+            on,
+            at: [0, 0, 0],
+            again: true,
+            carried: false,
+        },
+        about: Some(about),
+        bare: String::new(),
+    };
+    for (who, sees) in [(its, true), (other, false)] {
+        assert_eq!(hidden_from(&tree, closed, thing, who), !sees);
+        let missing = refusal("thing-missing", gone_words(thing));
+        assert_eq!(under_way(who, thing), (!sees).then_some(missing));
+        assert_eq!(tells_stand(&tree, closed, &at(this, thing), who), sees);
+        assert_eq!(tells_stand(&tree, closed, &at(thing, this), who), sees);
+        let gone = refusal("thing-missing", gone_words(never));
+        assert_eq!(under_way(who, never), Some(gone), "one that never was");
+        assert_eq!(under_way(who, this), None);
+    }
+    // What goes to everyone names only what everyone may see: an act, and where a body sits or lies.
+    let sits = replica::rules::json::parse(
+        r#"{"forms": {"sit": {"effects": [{"change": "reparent", "what": "actor"}]}}}"#,
+    )
+    .unwrap();
+    for (at, open) in [(this, true), (thing, false), (letter, false)] {
+        let told = |node: Id, with: Vec<Id>| ToldAct {
+            verb: "test:use".to_owned(),
+            node,
+            with,
+        };
+        assert_eq!(told(at, Vec::new()).open(&tree, closed), open);
+        assert_eq!(told(this, vec![at]).open(&tree, closed), open);
+        let none = skills::form_runner::Args::new();
+        let hidden = into_out_of_sight(&tree, closed, &sits, "sit", at, &none);
+        assert_eq!(hidden, (!open).then_some(at));
+    }
+    let why = out_of_sight(&tree, closed, thing).expect("refused");
+    assert_eq!(why.name, "place-out-of-sight");
+    assert!(why.detail.contains("not shown to everyone"), "{why:?}");
+    assert_eq!(out_of_sight(&tree, closed, this), None);
+    for who in [its, other] {
+        let near = OnceLock::new();
+        let (ranked, _) =
+            ranked_things(&tree, &Json::Null, &near, select, this, who, None).expect("read");
+        assert!(
+            ranked.iter().all(|(_, id)| *id != thing),
+            "picked for nobody"
+        );
+    }
+
+    // Near by, whatever holds it: the letter on that thing is picked for its Soul alone, and named by it alone.
+    let entry = replica::rules::json::parse(
+        r#"{"forms": {"use": {"takes": {"x": {"type": "thing", "select": {"of": "things", "in": "here", "anchor": "this",
+          "order": "nearest", "rank": 1}}}, "effects": [{"change": "remove", "what": {"arg": "x"}}]}}}"#,
+    )
+    .unwrap();
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get("use")?.get("takes")?.get("x"));
+    let select = takes.and_then(|t| t.get("select")).unwrap();
+    for (who, sees) in [(its, true), (other, false)] {
+        let near = OnceLock::new();
+        let (ranked, _) =
+            ranked_things(&tree, &Json::Null, &near, select, this, who, None).expect("read");
+        let has = |t: Id| ranked.iter().any(|(_, id)| *id == t);
+        assert_eq!([open, letter, thing].map(has), [true, sees, false]);
+        for (t, right) in [(open, true), (letter, sees)] {
+            let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(t))]);
+            let named = named_right(
+                (&tree, Entries::of(&Json::Null, closed), &[][..]),
+                &entry,
+                "use",
+                &args,
+                (this, who),
+                (None, None),
+                AskedAt::Start(&BTreeMap::from([("x".to_owned(), t)])),
+                0,
+            );
+            let missing = refusal("thing-missing", gone_words(t));
+            assert_eq!(named, if right { Ok(()) } else { Err(missing) });
+        }
+    }
+}
+
+/// #10179: a thing the world moves by itself is where its walk has it: an act on it is measured there ([`node_where`]),
+/// a walk to it goes there ([`running_step`]), and what is near is indexed there ([`Here::of`]); without a time, and for
+/// everything else, nothing changes.
+#[test]
+fn a_thing_the_world_moves_is_found_where_its_walk_has_it() {
+    use replica::effects::Cause;
+    use replica::roam::{F_ROAM, Moved, Walk};
+    const M: i64 = 1_000_000;
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let ground = im.nodes["ground"];
+    let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
+    let mut tree = im.tree;
+    let thing = {
+        let on = tree.children(tree.handle(ground).unwrap()).unwrap();
+        let placed =
+            |h: &&replica::tree::Handle| tree.node(**h).is_some_and(|n| n.place().is_some());
+        tree.node(*on.iter().find(placed).unwrap()).unwrap().id()
+    };
+    let kinds = Json::Obj(Vec::new());
+    let still = world_at(&tree, thing).unwrap();
+    let at = tree
+        .node(tree.handle(thing).unwrap())
+        .unwrap()
+        .place()
+        .unwrap()
+        .position;
+    let off = |x: i64, z: i64| Vec3::new(at.x + x * M, at.y, at.z + z * M);
+    let walk = Walk {
+        places: vec![at, off(3, 0), off(3, 3), off(0, 3)],
+        speed: 250_000,
+        rest: [3 * M, 9 * M],
+        bow: 150_000,
+        seed: 7,
+    };
+    let set = crate::carrier::set(thing, F_ROAM, walk.to_value());
+    let mut effect =
+        crate::carrier::entry(&tree, thing, vec![set], M, Cause::World, Actor::World).unwrap();
+    effect.envelope.sequence = tree.next();
+    let part = replica::encode::Value::Map(BTreeMap::from([
+        (1, replica::encode::Value::Bytes(header.hash().to_bytes())),
+        (2, replica::encode::Value::Array(vec![effect.to_value()])),
+    ]));
+    let bytes = replica::encode::encode(&part).unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&bytes).unwrap())
+        .unwrap();
+    let fields = tree
+        .node(tree.handle(thing).unwrap())
+        .unwrap()
+        .fields()
+        .clone();
+    let moved = Moved::of(&fields).expect("the walk reads");
+    let mut far = 0;
+    for now in (0..600).map(|s| 1_000 * M + s * M) {
+        let on = moved.at(now).at;
+        let want = still.plus(on.minus(at).unwrap()).unwrap();
+        assert_eq!(node_where(&tree, &kinds, thing, now), Some(want));
+        assert_eq!(
+            running_step(&tree, &kinds, thing, now),
+            want.minus(still).ok()
+        );
+        if now % (50 * M) == 0 {
+            let here = Here::of(&tree, &kinds, now);
+            let h = tree.handle(thing).unwrap();
+            assert!(here.near(want).any(|(n, p)| *n == h && *p == want));
+        }
+        far = far.max((on.x - at.x).abs() + (on.z - at.z).abs());
+    }
+    assert!(far > 2 * M, "it goes somewhere: {far}");
+    assert_eq!(world_at(&tree, thing), Some(still));
+}
+
+/// #10179: and one that lives upstairs in a building that stands turned: its walk is kept in its floor's frame, and an act on
+/// it, a walk to it and what is near have it where that is in the world.
+#[test]
+fn a_thing_the_world_moves_upstairs_is_found_where_its_walk_has_it() {
+    use replica::effects::Cause;
+    use replica::roam::{F_ROAM, Moved, Walk};
+    const M: i64 = 1_000_000;
+    let im = import_eden::load(&testworld::generate(1, 0).expect("the test world").text)
+        .expect("the test world loads");
+    let header = import_eden::header(im.nodes["world"], &im.rules).expect("a header");
+    let mut tree = im.tree;
+    let (floor, room) = (im.nodes["building/floor-1"], im.nodes["building/r1b"]);
+    let of = |tree: &Tree, id: Id| tree.handle(id).expect("a node");
+    let lies = xform_to(&tree, of(&tree, floor), tree.root()).expect("in the world");
+    let at = (tree.node(of(&tree, room)).unwrap().place())
+        .unwrap()
+        .position;
+    let walk = Walk {
+        places: vec![at, Vec3::new(at.x + 2 * M, at.y, at.z + M)],
+        speed: 250_000,
+        rest: [3 * M, 9 * M],
+        bow: 150_000,
+        seed: 7,
+    };
+    let set = crate::carrier::set(room, F_ROAM, walk.to_value());
+    let mut effect =
+        crate::carrier::entry(&tree, room, vec![set], M, Cause::World, Actor::World).unwrap();
+    effect.envelope.sequence = tree.next();
+    let part = replica::encode::Value::Map(BTreeMap::from([
+        (1, replica::encode::Value::Bytes(header.hash().to_bytes())),
+        (2, replica::encode::Value::Array(vec![effect.to_value()])),
+    ]));
+    let bytes = replica::encode::encode(&part).unwrap();
+    tree.apply(&header, &replica::effects::Part::read(&bytes).unwrap())
+        .unwrap();
+    let moved = Moved::of(tree.node(of(&tree, room)).unwrap().fields()).expect("the walk reads");
+    let kinds = Json::Obj(Vec::new());
+    let still = world_at(&tree, room).unwrap();
+    // To the rounding of two turns, um.
+    let same = |a: Vec3, b: Vec3| {
+        let d = a.minus(b).unwrap();
+        d.x.abs().max(d.y.abs()).max(d.z.abs()) <= 3
+    };
+    let mut far = 0;
+    for now in (0..300).map(|s| 1_000 * M + s * M) {
+        let want = lies.point(moved.at(now).at).unwrap();
+        let is = node_where(&tree, &kinds, room, now).unwrap();
+        assert!(same(is, want), "{is:?} {want:?}");
+        let step = running_step(&tree, &kinds, room, now).unwrap_or(Vec3::ZERO);
+        assert!(
+            same(still.plus(step).unwrap(), want),
+            "{step:?} to {want:?}"
+        );
+        if now % (50 * M) == 0 {
+            let here = Here::of(&tree, &kinds, now);
+            let h = of(&tree, room);
+            assert!(here.near(want).any(|(n, p)| *n == h && same(*p, want)));
+        }
+        far = far.max((want.x - still.x).abs() + (want.z - still.z).abs());
+    }
+    assert!(far > M, "it goes somewhere: {far}");
+}
+
+/// #10423: a walk ended with nobody in its way who could step aside names a next step, whoever or whatever stopped it.
+#[test]
+fn i10423_a_walk_stopped_by_no_walker_says_what_to_do_next() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (a, b) = (id(5), id(6));
+    let show = replica::world_model::show;
+    let one = stopped_by(&[Some(a)], "a post");
+    assert!(
+        one.starts_with(&format!("{} is in the way, in its place", show(a))),
+        "{one}"
+    );
+    let two = stopped_by(&[Some(a), Some(b)], "a post");
+    assert!(
+        two.starts_with(&format!("{} and {} are in the way", show(a), show(b))),
+        "{two}"
+    );
+    let hidden = stopped_by(&[None], "a post");
+    assert!(hidden.starts_with("somebody is in the way"), "{hidden}");
+    let thing = stopped_by(&[], "a post");
+    assert!(thing.starts_with("a post; "), "{thing}");
+    for words in [one, two, hidden, thing] {
+        assert!(
+            words.contains("; next: walk to another point first"),
+            "{words}"
+        );
+    }
 }

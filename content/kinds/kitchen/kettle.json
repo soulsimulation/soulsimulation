@@ -26,7 +26,7 @@
       "who": "holder",
       "starts": "act",
       "takes": {
-        "from": { "type": "thing", "select": { "of": "things", "kind": "eden:sink", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
+        "from": { "type": "thing", "select": { "of": "things", "kind": ["eden:sink", "eden:tap", "eden:washbasin", "eden:rain_collector", "eden:drinking_fountain"], "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
       },
       "needs": [
         { "need": "held_by_actor" },
@@ -48,6 +48,19 @@
         { "change": "set", "field": "heating", "to": true, "event": "switched_on" },
         { "change": "set", "field": "heat", "rate": 500, "event": "warming" },
         { "change": "timer", "form": "boiled", "after_us": 150000000, "event": "will_boil" }
+      ]
+    },
+    "switch_off": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "heating", "is": true },
+        { "need": "within_reach", "point": "button" }
+      ],
+      "steps": [{ "step": "move", "move": "press", "at": "button" }],
+      "effects": [
+        { "change": "set", "field": "heating", "to": false, "event": "switched_off" },
+        { "change": "set", "field": "heat", "rate": -50, "event": "cooling" }
       ]
     },
     "boiled": {

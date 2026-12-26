@@ -23,12 +23,16 @@
 // into state, a hash or the log.
 #![allow(clippy::disallowed_types)]
 
+pub(crate) mod blocks;
 mod check;
 #[cfg(test)]
 mod orphan_tests;
+mod rowed;
 mod seal;
 
-pub use check::{F_BORROWS, Rules, lent_by, lent_takes};
+pub(crate) use blocks::number;
+pub use blocks::{field_of, in_blocks, is_index};
+pub use check::{F_BORROWS, F_SCALE, Rules, Sizes, lent_by, lent_takes};
 pub use seal::{BIG_FIELD, CHUNK, CHUNK_KEY, CHUNKED, FIELD_APART, FIELDS_APART, Sealed};
 
 use crate::effects::{
@@ -258,6 +262,12 @@ impl<'a> NodeRef<'a> {
         &self.rec.fields
     }
 
+    /// The node's fields as the tree and its frozen copies share them ([`Tree::frozen`]): while a reader holds them, a
+    /// change to the node goes to a copy, so the same `Arc` is the same fields.
+    pub fn shared_fields(&self) -> &'a Arc<BTreeMap<u64, Value>> {
+        &self.rec.fields
+    }
+
     /// Where it is in its frame; none for the zone's root.
     pub fn place(&self) -> Option<Place> {
         self.tree.place_of(self.rec)
@@ -327,6 +337,13 @@ pub struct Tree {
     /// The records of a node's big fields (`seal`, #4713), by slot and field: each one's hash, and whether a seal has
     /// given its bytes yet. Kept while the node itself is unchanged, let go when it changes, as `heads` are.
     bigs: HashMap<u32, BTreeMap<u64, Big>>,
+    /// The records of a node's fields cut into blocks (`blocks`), by slot and field. Each stands until that field
+    /// changes, and then only the blocks it changed in go.
+    cuts: HashMap<u32, BTreeMap<u64, blocks::Kept>>,
+    /// The places of blocks that hold none any more, for the next seal ([`Sealed`]'s `gone`).
+    gone: Vec<(Id, u64)>,
+    /// Whether a field of tiles is cut into blocks (`blocks`): as the world's header says ([`Tree::cut_fields`]).
+    cut: bool,
     /// Whether its child lists past [`CHUNK`] are chunked (`seal`, #6675): [`CHUNKED`] at the start.
     chunked: bool,
     /// Whether a node's fields of [`FIELD_APART`] bytes or more are records of their own (`seal`, #6687):
@@ -388,6 +405,9 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            cuts: HashMap::new(),
+            gone: Vec::new(),
+            cut: false,
             chunked: CHUNKED,
             apart: FIELDS_APART,
             held_fields: [0; 4],
@@ -523,6 +543,9 @@ impl Tree {
             rehashed: 0,
             heads: HashMap::new(),
             bigs: HashMap::new(),
+            cuts: HashMap::new(),
+            gone: Vec::new(),
+            cut: self.cut,
             chunked: self.chunked,
             apart: self.apart,
             held_fields: self.held_fields,
@@ -874,16 +897,61 @@ impl Tree {
     }
 
     fn set_field(&mut self, slot: u32, field: u64, to: Value) {
+        self.set_rows(slot, field, to, None);
+    }
+
+    /// [`Tree::set_field`] for a field that changes only in rows of these squares (none: anywhere): what is kept of its
+    /// other blocks stands (`blocks`).
+    fn set_rows(
+        &mut self,
+        slot: u32,
+        field: u64,
+        to: Value,
+        squares: Option<BTreeSet<blocks::At>>,
+    ) {
+        // Fields a copy of the tree holds too are written to a copy, without the value this one replaces.
+        let fields = &self.nodes[slot as usize].fields;
+        if Arc::strong_count(fields) > 1 {
+            let to = Arc::new(rowed::but(fields, field, to));
+            return self.set_fields(slot, field, to, squares);
+        }
         self.touch(slot);
         self.holds_field(field);
+        self.recut(slot, field, squares.as_ref());
         let old = Arc::make_mut(&mut self.nodes[slot as usize].fields).insert(field, to);
         self.log(move |t| {
+            t.recut(slot, field, squares.as_ref());
             let f = Arc::make_mut(&mut t.nodes[slot as usize].fields);
             match old {
                 Some(v) => f.insert(field, v),
                 None => f.remove(&field),
             };
         });
+    }
+
+    /// [`Tree::set_rows`] with all the node's fields as they then are, `to`: `field` alone is another.
+    fn set_fields(
+        &mut self,
+        slot: u32,
+        field: u64,
+        to: Arc<BTreeMap<u64, Value>>,
+        squares: Option<BTreeSet<blocks::At>>,
+    ) {
+        self.touch(slot);
+        self.holds_field(field);
+        self.recut(slot, field, squares.as_ref());
+        let was = std::mem::replace(&mut self.nodes[slot as usize].fields, to);
+        self.log(move |t| {
+            t.recut(slot, field, squares.as_ref());
+            t.nodes[slot as usize].fields = was;
+        });
+    }
+
+    /// The blocks kept of a field that changes in these squares are cut again (none: all of them).
+    fn recut(&mut self, slot: u32, field: u64, squares: Option<&BTreeSet<blocks::At>>) {
+        if let Some(kept) = self.cuts.get_mut(&slot).and_then(|c| c.get_mut(&field)) {
+            kept.changed(squares);
+        }
     }
 
     /// Where a node is: still at `place`, or moving with `moved` (in the dense array).
@@ -954,6 +1022,7 @@ impl Tree {
             Some(s) => {
                 self.heads.remove(&s);
                 self.bigs.remove(&s);
+                self.cuts.remove(&s);
                 let generation = self.nodes[s as usize].generation;
                 self.nodes[s as usize] = NodeRec { generation, ..rec };
                 s
@@ -985,6 +1054,7 @@ impl Tree {
         }
         self.heads.remove(&slot);
         self.bigs.remove(&slot);
+        self.cuts.remove(&slot);
         self.free.push(slot);
     }
 
@@ -1148,6 +1218,7 @@ impl Tree {
         then: impl FnOnce() -> R<T>,
     ) -> R<T> {
         debug_assert!(self.undo.is_empty() && self.dead.is_empty());
+        self.cut_fields(header.tiles_in_blocks());
         self.changes += 1;
         let mut result = Ok(());
         for (k, e) in effects.iter().enumerate() {
@@ -1445,13 +1516,23 @@ impl Tree {
                 own.audience(self.nodes[slot as usize].audience, *node)?;
                 self.set_field(slot, *field, to.clone());
             }
-            Change::Rows { node, field, rows } => {
+            Change::Rows {
+                node,
+                field,
+                rows,
+                len,
+            } => {
                 own.check(*node)?;
                 let slot = self.live(*node)?;
                 own.audience(self.nodes[slot as usize].audience, *node)?;
-                let to =
-                    crate::effects::rows_into(self.nodes[slot as usize].fields.get(field), rows)?;
-                self.set_field(slot, *field, to);
+                let fields = &self.nodes[slot as usize].fields;
+                match rowed::fields_with(fields, *field, rows, *len)? {
+                    Some(to) => self.set_fields(slot, *field, to, blocks::touched(rows)),
+                    None => {
+                        let to = crate::effects::rows_into(fields.get(field), rows, *len)?;
+                        self.set_rows(slot, *field, to, blocks::touched(rows));
+                    }
+                }
             }
             Change::Link {
                 link,
@@ -1916,12 +1997,28 @@ impl Tree {
     // --- The fixtures' form --------------------------------------------------------------------------------------
 
     fn node_state(&self, rec: &NodeRec) -> NodeState {
+        self.node_state_with(rec, &BTreeMap::new())
+    }
+
+    /// As [`Tree::node_state`], with `instead` in place of the fields it names, which are not copied.
+    fn node_state_with(&self, rec: &NodeRec, instead: &BTreeMap<(Id, u64), Value>) -> NodeState {
+        let replaced = instead
+            .range((rec.id, 0)..=(rec.id, u64::MAX))
+            .next()
+            .is_some();
         NodeState {
             kind: self.names[rec.kind as usize].clone(),
             parent: (rec.parent != NONE).then(|| self.nodes[rec.parent as usize].id),
             slot: rec.slot,
             audience: rec.audience,
-            fields: (*rec.fields).clone(),
+            fields: if replaced {
+                rec.fields
+                    .iter()
+                    .map(|(n, v)| (*n, instead.get(&(rec.id, *n)).unwrap_or(v).clone()))
+                    .collect()
+            } else {
+                (*rec.fields).clone()
+            },
             place: self.place_of(rec).map(|p| {
                 let frame = Frame {
                     node: rec.id,
@@ -1994,20 +2091,40 @@ impl Tree {
         }
     }
 
+    /// Whether `id` is a node this zone holds, here or in flight. A link's end may be no node at all: a Soul's own id
+    /// is none, only its body is.
+    pub fn holds_node(&self, id: Id) -> bool {
+        self.by_id.contains_key(&id)
+    }
+
     /// The tree in T6's fixture form, so that its `souls/fixture/1` hash can be compared with the harness's
     /// (`effects.md` rule 11). Links are written once; the indexes are derived and appear nowhere.
     /// One live node as [`Tree::to_state`] holds it (#3799): what a reader of one row needs, without the whole state.
     pub fn node_state_of(&self, id: Id) -> Option<NodeState> {
+        self.node_state_of_with(id, &BTreeMap::new())
+    }
+
+    /// As [`Tree::node_state_of`], with `instead` in place of the fields it names, which are not copied.
+    pub fn node_state_of_with(
+        &self,
+        id: Id,
+        instead: &BTreeMap<(Id, u64), Value>,
+    ) -> Option<NodeState> {
         let slot = self.live(id).ok()?;
-        Some(self.node_state(&self.nodes[slot as usize]))
+        Some(self.node_state_with(&self.nodes[slot as usize], instead))
     }
 
     pub fn to_state(&self) -> State {
+        self.to_state_with(&BTreeMap::new())
+    }
+
+    /// The state with `instead` in place of the nodes' fields it names, which are not copied.
+    pub fn to_state_with(&self, instead: &BTreeMap<(Id, u64), Value>) -> State {
         let nodes = self
             .nodes
             .iter()
             .filter(|r| r.life == Life::Live)
-            .map(|r| (r.id, self.node_state(r)))
+            .map(|r| (r.id, self.node_state_with(r, instead)))
             .collect();
         let links = self
             .links

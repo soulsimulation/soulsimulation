@@ -20,6 +20,11 @@ function nearest(fs:Face[],o:THREE.Vector3,d:THREE.Vector3){
  for(const f of fs){if(o.y<f.lo-1e-7||o.y>f.hi+1e-7)continue;if(!ray.intersectTriangle(f.a,f.b,f.c,false,point))continue;const r=point.distanceTo(o);if(r>.001&&r<.14&&r<distance){distance=r;face=f;at=point.clone();}}
  return {distance,face,at};
 }
+/** Whether `nearest` would find a face: the same test, ended by the first one met. */
+function meets(fs:Face[],o:THREE.Vector3,d:THREE.Vector3){
+ ray.set(o,d);for(const f of fs){if(!ray.intersectTriangle(f.a,f.b,f.c,false,point))continue;const r=point.distanceTo(o);if(r>.001&&r<.14)return true;}return false;
+}
+const ROUND=Array.from({length:N},(_,n)=>V().set(Math.cos(n*Math.PI*2/N),0,Math.sin(n*Math.PI*2/N)));
 function weights(g:THREE.BufferGeometry,f:Face,p:THREE.Vector3){
  THREE.Triangle.getBarycoord(p,f.a,f.b,f.c,bary);const sum=new Map<number,number>(),j=g.attributes.skinIndex,w=g.attributes.skinWeight;
  f.ids.forEach((id,k)=>{for(let n=0;n<4;n++){const bone=j.getComponent(id,n),value=w.getComponent(id,n)*bary.getComponent(k);sum.set(bone,(sum.get(bone)??0)+value);}});
@@ -30,12 +35,15 @@ function weights(g:THREE.BufferGeometry,f:Face,p:THREE.Vector3){
 /** Sixteen radial samples at every source vertex interval (plus regular 1 cm planes).
  * A distant opposite leg is excluded by the 14 cm radial bound. Cold assembly only. */
 export function calfMissing(bottom:THREE.BufferGeometry,shoes:THREE.BufferGeometry,rig:Rig){
- const fs=[...triangles(bottom).all,...triangles(shoes).all];
+ const fs=[...triangles(bottom).all,...triangles(shoes).all].sort((a,b)=>a.lo-b.lo);
  for(const side of SIDES){const ankle=rig.joints[rig.names.indexOf('Foot'+side)],knee=rig.joints[rig.names.indexOf('LowerLeg'+side)],lo=ankle.y+(knee.y-ankle.y)*LEVELS[0],hi=ankle.y+(knee.y-ankle.y)*LEVELS.at(-1)!;
   const planes=new Set<number>([lo,hi]);for(let y=lo;y<hi;y+=.01)planes.add(y);
   for(const f of fs)for(const p of [f.a,f.b,f.c])if(p.y>lo&&p.y<hi)planes.add(p.y);
-  const ys=[...planes].sort((a,b)=>a-b);
-  for(let i=1;i<ys.length;i++){const y=(ys[i-1]+ys[i])/2,o=centre(rig,side,y);for(let n=0;n<N;n++){const d=V().set(Math.cos(n*Math.PI*2/N),0,Math.sin(n*Math.PI*2/N));if(!Number.isFinite(nearest(fs,o,d).distance))return true;}}
+  const ys=[...planes].sort((a,b)=>a-b);let next=0,here:Face[]=[];
+  for(let i=1;i<ys.length;i++){const y=(ys[i-1]+ys[i])/2,o=centre(rig,side,y);
+   // only the faces that this height crosses, taken in from below and let go above
+   while(next<fs.length&&fs[next].lo-1e-7<=o.y)here.push(fs[next++]);here=here.filter(f=>o.y<=f.hi+1e-7);
+   for(const d of ROUND)if(!meets(here,o,d))return true;}
  }return false;
 }
 /** At most 224 vertices / 384 triangles, merged into the existing bottom draw.

@@ -413,10 +413,10 @@ fn x6_a_create_only_write_the_store_applied_is_applied() {
 /// still `store-unreachable`, and nothing is decided: a world's first pin is refused.
 #[test]
 fn x6_a_store_truly_out_of_reach_is_still_unreachable() {
-    let port = {
-        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        l.local_addr().expect("its address").port()
-    };
+    // Nothing listens on the near end of an open connection, and no test beside this one that asks for a free port is given it (#9548).
+    let far = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let near = std::net::TcpStream::connect(far.local_addr().expect("its address")).expect("open");
+    let port = near.local_addr().expect("its address").port();
     let store = S3::new(
         &format!("http://127.0.0.1:{port}"),
         "souls",

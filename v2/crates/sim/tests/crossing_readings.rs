@@ -1,6 +1,8 @@
 //! The two readings of a crossing compared (#8412): by its ends alone (every building's reading before) and with a
 //! whole body's room all along its line (`sim::links::swept`).
 //!
+//! The reading with room is the strict one (`Building::read_strictly`) but where a floor's last way is meant (#9126).
+//!
 //! - **No crossing refused before is offered now.** On the two small surfaces of `crossing_room.rs`, with each thing
 //!   in the way and with none, a flight the reading by ends refuses is refused by the reading with room, for the
 //!   same reason; one both offer has the same ends and the same line.
@@ -28,7 +30,8 @@ use import_eden::Import;
 use replica::pose::Vec3;
 use sim::ground::scene::Solid;
 use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
-use sim::links::swept::{carries, in_the_way, met};
+use sim::links::last_way::KEPT;
+use sim::links::swept::{carries, in_the_way, met, no_room};
 use sim::links::{Building, Kind};
 
 /// `crossing_room.rs`'s pair of floors and their flight, with `solids` rows.
@@ -55,12 +58,14 @@ fn pair(solids: &str) -> Import {
     import_eden::load(&text).expect("loads")
 }
 
-/// Every crossing of a town's buildings: whose it is, why it is refused, and its line.
+/// Every crossing of a town's buildings: whose it is, why it is refused or that it is kept as a floor's last way, and
+/// its line.
 fn crossings(t: &sim::walk::town::Town) -> Vec<(String, Option<&'static str>, Vec<Vec3>)> {
     t.buildings
         .iter()
         .flat_map(|b| &b.links)
-        .map(|l| (format!("{:?}", l.id), l.blocked, l.line.clone()))
+        .map(|l| (l, l.blocked.or(l.kept.map(|_| KEPT))))
+        .map(|(l, why)| (format!("{:?}", l.id), why, l.line.clone()))
         .collect()
 }
 
@@ -68,8 +73,9 @@ fn crossings(t: &sim::walk::town::Town) -> Vec<(String, Option<&'static str>, Ve
 fn a_town_reads_its_buildings_as_the_switch_says_and_with_room_only_when_asked() {
     // While `links::WHOLE_BODY` is off a town reads every building by its crossings' ends, as before #8412: the
     // town built with no word about the reading has the crossings of the one built by ends, link for link, on the
-    // test world and on the pair with a table across its flight. Asked for room, the pair's flight is refused and
-    // nothing else changes; the test world, whose stair and ladder keep a body's room, reads the same either way.
+    // test world and on the pair with a table across its flight. Asked for room, the pair's flight has none: as its upper
+    // floor's last way it is offered all the same, marked (#9126), and nothing else changes; the test world, whose stair
+    // and ladder keep a body's room, reads the same either way.
     let table = "[1000, 0, 100, 600, 0, 1000, 1950]";
     let test_world = || {
         let w = testworld::generate(1, 0).expect("the test world");
@@ -95,12 +101,19 @@ fn a_town_reads_its_buildings_as_the_switch_says_and_with_room_only_when_asked()
             "{what}: a town reads as the switch says"
         );
         let no_room = |c: &[(String, Option<&'static str>, Vec<Vec3>)]| {
-            c.iter().filter(|l| l.1 == Some("link-no-room")).count()
+            let short: Vec<_> = (c.iter())
+                .filter(|l| l.1.is_some_and(|w| w.starts_with("link-no-room")))
+                .collect();
+            assert!(
+                short.iter().all(|l| l.1 == Some(KEPT)),
+                "{what}: a last way"
+            );
+            short.len()
         };
         assert_eq!(
             no_room(&ends),
             0,
-            "{what}: read by ends, none is refused for room"
+            "{what}: read by ends, none is told to have no room"
         );
         assert_eq!(
             no_room(&room),
@@ -116,11 +129,11 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
     let cases = [
         // Nothing; things clear of the body; things in its way (crossing_room.rs).
         ("", false),
-        ("[1000, 0, 200, 600, 0, 3108, 3200]", false),
-        ("[1000, 392, 50, 50, 0, 1000, 3500]", false),
+        ("[1000, 0, 200, 600, 0, 3096, 3200]", false),
+        ("[1000, 332, 50, 50, 0, 1000, 3500]", false),
         ("[1000, 0, 20, 600, 0, 1000, 1424]", false),
         ("[1000, 0, 200, 600, 0, 2900, 3000]", true),
-        ("[1000, 388, 50, 50, 0, 1000, 3500]", true),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", true),
         ("[1000, 0, 100, 600, 0, 1000, 1950]", true),
         ("[1000, 0, 20, 600, 0, 1000, 1428]", true),
         // A block over the whole upper floor: the flight's upper end has nowhere to stand, by either reading.
@@ -142,16 +155,29 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
                 .expect("the flight")
         };
         let ends = flight(Building::read_by_ends(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
-        let room = flight(Building::read_with_room(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
+        let room = flight(Building::read_strictly(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
+        let kept = flight(Building::read_with_room(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
         let default = flight(Building::read_sized(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
         assert_eq!(
             (default.blocked, &default.line),
             if sim::links::WHOLE_BODY {
-                (room.blocked, &room.line)
+                (kept.blocked, &kept.line)
             } else {
                 (ends.blocked, &ends.line)
             },
             "every reader reads as the switch says"
+        );
+        // The flight is the only way between the two floors: what is refused for room is kept, as its ends read it, and
+        // nothing else is (#9126).
+        assert_eq!(
+            (kept.blocked, kept.ends, &kept.line, kept.kept.is_some()),
+            (
+                ends.blocked,
+                ends.ends,
+                &ends.line,
+                room.blocked == Some("link-no-room")
+            ),
+            "{solids}: the last way"
         );
         match ends.blocked {
             Some(why) => {
@@ -180,16 +206,17 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
 
 #[test]
 fn each_size_of_body_is_checked_by_its_own_reach() {
-    // A post beside the flight's middle, its near face 392 mm from the line, then one 300 mm from it. Both ends stand
-    // clear for every size, so the ends alone offer the flight to each; with room, each size is measured by its own
-    // radius and clearance (small 260 mm, standard 340, medium 450).
+    // A post beside the flight's middle, its near face 388 mm from the line, then one 278 mm from it, and each 4 mm
+    // further off. Both ends stand clear for every size, so the ends alone offer the flight to each; with room, each
+    // size is measured by its own radius, without the clearance its floors are cut with (#9127).
     for (solids, radius, refused) in [
-        ("[1000, 442, 50, 50, 0, 1000, 3500]", 200, false),
-        ("[1000, 442, 50, 50, 0, 1000, 3500]", 280, false),
-        ("[1000, 442, 50, 50, 0, 1000, 3500]", 390, true),
-        ("[1000, 350, 50, 50, 0, 1000, 3500]", 200, false),
-        ("[1000, 350, 50, 50, 0, 1000, 3500]", 280, true),
-        ("[1000, 350, 50, 50, 0, 1000, 3500]", 390, true),
+        ("[1000, 442, 50, 50, 0, 1000, 3500]", 390, false),
+        ("[1000, 438, 50, 50, 0, 1000, 3500]", 280, false),
+        ("[1000, 438, 50, 50, 0, 1000, 3500]", 390, true),
+        ("[1000, 332, 50, 50, 0, 1000, 3500]", 280, false),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", 200, false),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", 280, true),
+        ("[1000, 328, 50, 50, 0, 1000, 3500]", 390, true),
     ] {
         let im = pair(solids);
         let thing = im.nodes["e_pair"];
@@ -200,7 +227,7 @@ fn each_size_of_body_is_checked_by_its_own_reach() {
                 .expect("the flight")
         };
         let ends = flight(Building::read_by_ends(&im.tree, thing, None, radius).unwrap());
-        let room = flight(Building::read_with_room(&im.tree, thing, None, radius).unwrap());
+        let room = flight(Building::read_strictly(&im.tree, thing, None, radius).unwrap());
         assert_eq!(ends.blocked, None, "{solids}, {radius} mm: both ends clear");
         assert_eq!(
             room.blocked,
@@ -648,6 +675,43 @@ fn differential(seed: u64, n: usize, spacing: f64) -> [usize; 4] {
     counts
 }
 
+/// #9127: a crossing is held against the body without the clearance the floors are cut with, and that never costs it one
+/// that has room for the wider disc: [`carries`] alone does, for it forgives the wider of the two some boxes it does not
+/// forgive the other. And no box the body meets is let by that neither of the two is carried by.
+#[test]
+fn a_crossing_with_room_for_a_body_and_its_clearance_has_room_for_the_body() {
+    let mut rng = Rng(0x9127_0001);
+    let [mut freed, mut refused, mut saved] = [0; 3];
+    for k in 0..20_000 {
+        let (line, solid, _) = case(&mut rng, k % 2 == 1);
+        let radius = [200, 280, 390, 500][rng.range(0, 3) as usize];
+        let one = [solid];
+        let (body, wide) = (radius * 1000, (radius + sim::ground::MARGIN) * 1000);
+        let way = |reach| !in_the_way(&line, &one, reach).is_empty();
+        let no = no_room(&line, &one, radius).is_some();
+        assert!(
+            !no || way(wide),
+            "case {k}: refused the body alone: {line:?} {:?} {radius}",
+            one[0]
+        );
+        assert!(
+            !no || way(body),
+            "case {k}: refused, and it has room: {line:?} {:?} {radius}",
+            one[0]
+        );
+        let by = carries(&line, &one[0], body) || carries(&line, &one[0], wide);
+        let met = !met(&line, &one, body).is_empty();
+        assert_eq!(no, met && !by, "case {k}: {line:?} {:?} {radius}", one[0]);
+        freed += usize::from(way(wide) && !no);
+        refused += usize::from(no);
+        saved += usize::from(way(body) && !no);
+    }
+    println!(
+        "{refused} refused; {freed} with room for the body alone; {saved} the body's own disc would have lost"
+    );
+    assert!(freed > 100 && refused > 1000 && saved > 10);
+}
+
 #[test]
 fn the_exact_test_passes_nothing_a_sampled_test_refuses() {
     let n = 10_000;
@@ -841,7 +905,6 @@ fn the_room_check_costs_a_small_part_of_reading_a_building() {
     };
     let (mut ends_ns, mut room_ns, mut worst) = (0u128, 0u128, (0i128, 0u128, 0u128));
     let (mut lines, mut stretches, mut boxes, mut check_ns) = (0usize, 0usize, 0usize, 0u128);
-    let reach = (HUMAN_RADIUS + sim::ground::MARGIN) * 1000;
     for &thing in &things {
         let a = best(&|| {
             let _ = Building::read_by_ends(&t.tree, thing, None, HUMAN_RADIUS);
@@ -870,7 +933,7 @@ fn the_room_check_costs_a_small_part_of_reading_a_building() {
         boxes += walked.len() * solids.len();
         check_ns += best(&|| {
             for l in &walked {
-                std::hint::black_box(in_the_way(&l.line, &solids, reach));
+                std::hint::black_box(no_room(&l.line, &solids, HUMAN_RADIUS));
             }
         });
     }

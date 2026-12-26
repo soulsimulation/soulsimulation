@@ -88,3 +88,40 @@ test('a put starts and a take ends without the holding arm dropping to the side:
     }
   } finally {setHumanGround(null);}
 });
+
+test('#10373: a bite or a sip takes the thing to the mouth in the hand its record names, by its phases; the other hand does not', async t => {
+  setHumanGround(()=>0);
+  try {
+    for(const name of Object.keys(CHARACTER_WIRE)){
+      const source=await template(name);
+      await t.test(name,()=>{
+        const views=new HumanViews();views.setTemplates([source]);
+        views.setHeldPictureFactory(()=>{const object=new THREE.Mesh(new THREE.BoxGeometry(.08,.1,.08),new THREE.MeshBasicMaterial());return {object,grip:[0,0,0],bounds:{min:[-.04,-.05,-.04],max:[.04,.05,.04]},dispose(){object.geometry.dispose();}};});
+        // (each body sways about 1 cm of its own) both palms over 4 s, a thing in `hand`; the move begins at 1 s (0.8 s up, 1.2 s at the mouth, 0.6 s down)
+        const run=(id:string,hand:'left'|'right',extra:Partial<SampledHuman>,move:object|null)=>{
+          const slot=hand==='left'?1:2, held={nativeHands,heldEntries:{observedAt:1,entries:[{...cup.heldEntries.entries[0],slot}]}};
+          return Array.from({length:80},(_,n)=>{const s=40+n*.05;
+            views.setFrame([{id,p:[1,0,-1],yaw:.4,walk:0,walkDist:0,baseActivity:'idle',restAge:10,activity:'idle',heldArmKnown:true,...held,...extra,
+              ...(move?{consumeMove:{name:'souls:consume@1',body:'native-body',target:'cup',start:41e6,ends:[41.8e6,43e6,43.6e6],limbs:[`souls:hand-${hand}`,'souls:voice'],...move}}:{})}],s);views.render(1);
+            const b=views.bones()[id],arms=b.arms as {side:'left'|'right';palm:number[]}[],of=(side:string)=>new THREE.Vector3(...arms.find(a=>a.side===side)!.palm);
+            return {s:s-40,hand:of(hand),other:of(hand==='left'?'right':'left')};});
+        };
+        const at=(frames:ReturnType<typeof run>,s:number)=>frames.find(f=>f.s>s-1e-6)!;
+        try {
+          for(const hand of ['left','right'] as const)for(const [pose,extra] of [['standing',{}],['seated',{activity:'sit',baseActivity:'sit',seatHeight:.46}]] as const){
+            const say=`${name}, ${pose}, ${hand}`, rest=run(`rest-${pose}-${hand}`,hand,extra,null), bite=run(`bite-${pose}-${hand}`,hand,extra,{}), cut=run(`cut-${pose}-${hand}`,hand,extra,{ended:{at:41.4e6,how:'cancelled'}});
+            for(const s of [0,.9,3.8])assert(at(bite,s).hand.distanceTo(at(rest,s).hand)<.02,`${say}: before and after the move it holds the thing as it did (${s} s)`);
+            for(const s of [1.9,2.4,2.95])assert(at(bite,s).hand.y-at(rest,s).hand.y>.15,`${say}: at the mouth at ${s} s: ${at(bite,s).hand.y.toFixed(2)} m, held at ${at(rest,s).hand.y.toFixed(2)} m`);
+            assert(Math.max(...bite.map((f,i)=>f.other.distanceTo(rest[i].other)))<.02,`${say}: the other hand does nothing of it`);
+            const step=Math.max(...bite.slice(1).map((f,i)=>f.hand.distanceTo(bite[i].hand)));
+            assert(step<.1,`${say}: it goes there and back without a jump (${step.toFixed(3)} m in a frame)`);
+            const high=Math.max(...cut.map((f,i)=>f.hand.y-rest[i].hand.y)),full=at(bite,2.4).hand.y-at(rest,2.4).hand.y;
+            assert(high<full*.8&&at(cut,2.2).hand.distanceTo(at(rest,2.2).hand)<.02,`${say}: a move that is ended on the way up goes down from there (${high.toFixed(2)} of ${full.toFixed(2)} m; then ${at(cut,2.2).hand.distanceTo(at(rest,2.2).hand)} m off)`);
+          }
+          const none=run('none','left',{},{limbs:['souls:voice']}),rest=run('none-rest','left',{},null);
+          assert(none.every((f,i)=>f.hand.distanceTo(rest[i].hand)<.02),`${name}: a record that names no hand moves none`);
+        } finally {views.clear();}
+      });
+    }
+  } finally {setHumanGround(null);}
+});

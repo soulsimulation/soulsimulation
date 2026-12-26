@@ -752,6 +752,12 @@ impl Bay {
         Bay::serve_with(tag, souls, true)
     }
 
+    /// [`Bay::serve_fed`] on the test clock ([`super::serve_clocked`]): what happens in it lands on the same ticks
+    /// however busy the machine is.
+    fn serve_fed_clocked(tag: &str, souls: u64) -> Bay {
+        Bay::serve_by(tag, souls, (true, false), &[], super::serve_clocked_env)
+    }
+
     fn serve_with(tag: &str, souls: u64, fed: bool) -> Bay {
         Bay::serve_env(tag, souls, fed, &[])
     }
@@ -762,11 +768,18 @@ impl Bay {
     }
 
     /// [`Bay::serve_env`] on [`bay_world_with`]'s world: `(fed, helped)`.
-    fn serve_world(
+    fn serve_world(tag: &str, souls: u64, fed_helped: (bool, bool), envs: &[(&str, &str)]) -> Bay {
+        let serve = |w: &Seeded, s: &Path, e: &[(&str, &str)]| super::serve_env(w, s, None, e);
+        Bay::serve_by(tag, souls, fed_helped, envs, serve)
+    }
+
+    /// [`Bay::serve_world`], served by `serve`.
+    fn serve_by(
         tag: &str,
         souls: u64,
         (fed, helped): (bool, bool),
         envs: &[(&str, &str)],
+        serve: impl Fn(&Seeded, &Path, &[(&str, &str)]) -> Served,
     ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed, helped);
@@ -779,7 +792,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = serve(&w, &socket, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1246,7 +1259,26 @@ fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_the
 /// #9306: the world stopped while two feed a 2x4 into the bay, its middle not yet over the near beam, and served again.
 #[test]
 fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone() {
-    let mut k = Bay::serve_fed("deck-in-restart", 4);
+    cut_off_on_its_way_in("deck-in-restart", 1_000, 0);
+}
+
+/// #9719: 20 mm farther in, where no ring round the 2x4 has a place for it: the room there is, some 80 mm by 130 mm of
+/// floor, lies between them. Its crew sets it down there, and does not hold it for good.
+#[test]
+fn i9719_a_part_cut_off_where_no_ring_has_room_comes_down_between_them() {
+    cut_off_on_its_way_in("deck-in-between", 980, 0);
+}
+
+/// #9719: the same with the 2x4 held 0.8 degrees askew, one end 30 mm north of the other.
+#[test]
+fn i9719_a_part_cut_off_askew_comes_down_too() {
+    cut_off_on_its_way_in("deck-in-askew", 980, 30);
+}
+
+/// Two feed a 2x4 into the bay, its ends `askew` mm apart across its way, and the world is stopped once the 2x4's middle is
+/// `stop` mm from the bay's, and served again ([`restart_over_one_support`]).
+fn cut_off_on_its_way_in(tag: &str, stop: i64, askew: i64) {
+    let mut k = Bay::serve_fed_clocked(tag, 4);
     k.frame();
     const PLACE: i64 = 1_082;
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
@@ -1267,8 +1299,8 @@ fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
     const FROM: i64 = 2_300;
     k.walk(
         &[
-            (3, Bay::at(FROM - PLACE, dz)),
-            (2, Bay::at(FROM + PLACE, dz)),
+            (3, Bay::at(FROM - PLACE, dz + askew / 2)),
+            (2, Bay::at(FROM + PLACE, dz - askew / 2)),
         ],
         "the 2x4 carried to where it is fed from",
     );
@@ -1279,27 +1311,31 @@ fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
     ]);
     k.hands[2].send("part:put", c, put);
     let site = testworld::SITE_X * 1000;
-    restart_over_one_support(k, c, j, site);
+    restart_over_one_support(k, c, j, site, stop);
 }
 
 #[test]
 fn i9306_a_holder_apart_does_not_leave_a_part_hanging_after_a_restart() {
-    let (mut k, c, j) = one_apart("deck-apart-restart");
+    let (mut k, c, j) = one_apart_in(Bay::serve_fed_clocked("deck-apart-restart", 4));
     held_by_one_apart(&mut k, c);
-    restart_over_one_support(k, c, j, testworld::SITE_X * 1000);
+    restart_over_one_support(k, c, j, testworld::SITE_X * 1000, 1_000);
 }
 
-fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
-    let until = std::time::Instant::now() + Duration::from_secs(40);
+/// Bay `k`'s world, on the test clock ([`Bay::serve_fed_clocked`]), is killed once crew `c`'s 2x4 `j` is part way over
+/// the near beam, its middle `within` mm of the bay's, and served again: the 2x4 comes down where it is borne. The clock
+/// stands still between two reads, so the kill lands where it is meant to on a busy machine too.
+fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64, within: i64) {
+    let mut polls = 0;
     let before = loop {
         let at = *node_samples(&k.w, c).last().unwrap();
-        if at.x - site <= 1_000_000 {
+        if at.x - site <= within * 1000 {
             break at;
         }
-        assert!(std::time::Instant::now() < until, "never half-way: {at:?}");
-        std::thread::sleep(Duration::from_millis(50));
+        polls += 1;
+        assert!(polls <= 800, "never half-way in 40 s of its time: {at:?}");
+        pass(&k.w, Duration::from_millis(50));
     };
-    let socket = k.w.dir.with_file_name("r");
+    let tick = world_tick(&k.w);
     k.hands.clear();
     let _ = k._s.child.kill();
     let _ = k._s.child.wait();
@@ -1333,9 +1369,25 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
         stop.x - site > 650_000 && stop.y >= 1_900_000,
         "interrupted over one support: {stop:?}"
     );
-    k._s = super::serve_env(&k.w, &socket, None, &[]);
+    CLOCKS.lock().unwrap().remove(&k.w.dir);
+    k._s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
     k._s.line("listening ", 120);
-    std::thread::sleep(Duration::from_secs(8));
+    // The crew keeps holding it until its landing is judged, off the clock and with no limit of its own: the landing
+    // is waited for, however late the answer. The bound only ends a run whose load never comes down.
+    let served = std::time::Instant::now();
+    while where_is(&k.w, j).0 != Some(k.w.ground) {
+        if served.elapsed() >= Duration::from_secs(120) {
+            let said: Vec<String> = k._s.lines.try_iter().collect();
+            panic!("still held 120 s after the restart; the world said {said:?}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!(
+        "down {} ms after it was served",
+        served.elapsed().as_millis()
+    );
+    // Read once it has had time to move again, if it would.
+    std::thread::sleep(Duration::from_secs(2));
     let (parent, slot, at) = where_is(&k.w, j);
     println!(
         "the crew's node was at x {} y {} mm; served again the 2x4 is under {parent:?} (ground {:?}, crew {c:?}) slot {slot:?} at x {} y {} mm from the bay's middle",
@@ -1428,7 +1480,11 @@ fn holders_said(w: &Seeded, crew: Id) -> Vec<Vec<Id>> {
 /// Souls 3 and 4 hold a 2x4 where it is fed into the standing bay from, Soul 4 by the bay, and Soul 1 stands in the bay
 /// beside the 2x4's line, joined apart from their crew; Soul 2 is off west. Returns the bay, the crew and the 2x4.
 fn one_apart(tag: &str) -> (Bay, Id, Id) {
-    let mut k = Bay::serve_fed(tag, 4);
+    one_apart_in(Bay::serve_fed(tag, 4))
+}
+
+/// [`one_apart`] in the bay `k`, just served.
+fn one_apart_in(mut k: Bay) -> (Bay, Id, Id) {
     k.frame();
     const PLACE: i64 = 1_082;
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
@@ -1470,16 +1526,18 @@ fn held_by_one_apart(k: &mut Bay, c: Id) {
     ]);
     k.hands[2].send("part:put", c, put);
     let apart = body_of(&k.w, k.w.souls[0]);
-    let until = std::time::Instant::now() + Duration::from_secs(30);
+    let mut polls = 0;
     while !holders_said(&k.w, c).iter().any(|h| h.contains(&apart)) {
-        if std::time::Instant::now() >= until {
+        polls += 1;
+        // Thirty seconds of the world's own time.
+        if polls > 300 {
             let said = holders_said(&k.w, c);
             panic!(
                 "Soul 1 never held it: {said:?}; the put: {:?}",
                 socket_end(&mut k.hands[2].s)
             );
         }
-        std::thread::sleep(Duration::from_millis(100));
+        pass(&k.w, Duration::from_millis(100));
     }
 }
 
@@ -1534,12 +1592,17 @@ fn a_spare_holder_apart_leaves_mid_way_and_the_part_is_seated() {
 }
 
 /// #9131: a part that comes back is held by its carriers alone. Soul 2, apart from the crew, stands beside the 2x4 where
-/// it is held and takes its third grip as the way in starts. Soul 1, no member, then steps where Soul 3 walks the 2x4 in: the way
-/// is stopped and the 2x4 comes back. Soul 2 is a member still, and no holder: before, it was said to hold the 2x4 from then
-/// on, and the next put read it as a carrier.
+/// it is held and takes its third grip as the way in starts. Soul 1, no member, sets out once Soul 2 is said to hold it,
+/// and steps where Soul 3 walks the 2x4 in: the way is stopped and the 2x4 comes back. Soul 2 is a member still, and no
+/// holder: before, it was said to hold the 2x4 from then on, and the next put read it as a carrier.
+///
+/// On the test clock, each wait for a word of the world's (#9252): a second of the machine's own time put Soul 1 beside
+/// the 2x4 on one run and under it, raised, on another, where it cannot come down.
 #[test]
 fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
-    let mut k = Bay::serve_world("deck-back-alone", 4, (true, true), &[]);
+    use sim::activity::carry::grips::CARRY;
+    let clocked = super::serve_clocked_env;
+    let mut k = Bay::serve_by("deck-back-alone", 4, (true, true), &[], clocked);
     k.frame();
     const PLACE: i64 = 1_082;
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
@@ -1578,19 +1641,21 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
         (2, Value::Uint(k.slots["j2"])),
         (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
     ]);
+    let [stepper, helper, a, b] = [0, 1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     k.hands[2].send("part:put", c, put);
-    std::thread::sleep(Duration::from_secs(1));
+    grips_said(&k.w, c, |_, h| h.contains(&helper));
     k.walk(
         &[(0, Bay::at(1_700, dz))],
         "Soul 1 steps in the walker's way",
     );
+    let stood = body_at(&k.w, stepper);
     let got = socket_end(&mut k.hands[2].s);
     println!("the put ends {got:?}");
     assert_eq!(got.kind, 2, "Soul 1 stands in the walker's way");
-    // The way back takes as long as the way there.
-    std::thread::sleep(Duration::from_secs(10));
+    // The way back takes as long as the way there. It ends when the crew is said to carry the 2x4 again, without Soul 2.
+    grips_said(&k.w, c, |phase, h| phase == CARRY && !h.contains(&helper));
+    assert_eq!(body_at(&k.w, stepper), stood, "nobody moved Soul 1");
     assert_eq!(where_is(&k.w, j).0, Some(c), "it rides its crew");
-    let [helper, a, b] = [1, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     let said = holders_said(&k.w, c);
     println!("held by, word by word: {said:?}");
     assert!(
@@ -1602,9 +1667,19 @@ fn a_part_that_comes_back_is_held_by_its_carriers_alone() {
     let mut crew = [a, b];
     crew.sort();
     assert_eq!(last, crew, "its carriers hold it again, and nobody else");
+    // #9142: it holds nothing, so the two carry on without it. Soul 1 makes room for them to let the 2x4 down.
     k.leave(1, c);
-    k.walk(&[(1, Bay::at(2_600, dz + 1_500))], "Soul 2 walks off");
+    assert_eq!(where_is(&k.w, j).0, Some(c), "it still rides its crew");
+    k.walk(
+        &[
+            (0, Bay::at(1_700, dz + 1_500)),
+            (1, Bay::at(2_600, dz + 1_500)),
+        ],
+        "Souls 1 and 2 walk off",
+    );
+    // The first of the two to leave stands where the 2x4 would lie: it goes down once that one has stepped aside.
     k.leave(3, c);
+    k.walk(&[(3, Bay::at(1_100, dz + 1_500))], "Soul 4 steps aside");
     k.leave(2, c);
 }
 

@@ -19,7 +19,10 @@
  * WebP q80 ≤ 2048 px → Draco), plus one necessary step: prune(), so the accessors of the stripped
  * morph targets are dropped instead of being written out unreferenced.
  *
- * Usage: node build-assets.mjs [--archive <path>] [--out <dir>] [--force]
+ * Last, every model's roughness map is low-passed (roughness.mjs, #9609): the scans' is camera noise at full size.
+ * `--roughness 0` leaves it as the archive has it, which gives the files the world served before #9609.
+ *
+ * Usage: node build-assets.mjs [--archive <path>] [--out <dir>] [--force] [--roughness <texels>]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,6 +35,7 @@ import { weld, simplify, textureCompress, draco, unpartition, prune, getBounds }
 import { MeshoptSimplifier } from 'meshoptimizer';
 import draco3d from 'draco3dgltf';
 import sharp from 'sharp';
+import { ROUGHNESS_BLUR, smoothRoughness } from './roughness.mjs';
 import { CHARACTERS, KIN, LICENSE } from './sources.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -42,6 +46,7 @@ const OUT = argv.includes('--out') ? path.resolve(argv[argv.indexOf('--out') + 1
 // The Little Martians 3d-models archive (not in the repo): --archive <dir>, or LM_3D.
 const ARCHIVE = argv.includes('--archive') ? argv[argv.indexOf('--archive') + 1] : process.env.LM_3D;
 const FORCE = argv.includes('--force');
+const ROUGHNESS = argv.includes('--roughness') ? Number(argv[argv.indexOf('--roughness') + 1]) : ROUGHNESS_BLUR;
 
 // optimize.mjs constants, verbatim
 const SIZE_THRESHOLD = 30 * 1024 * 1024; // 30 MB
@@ -239,7 +244,8 @@ async function main() {
         console.log(`${src.id}: copied web/${src.archiveId}.glb (${mb(buf.length)} MB)`);
         process_ = { kind: 'copy', from: `3d-models/web/${src.archiveId}.glb`, note: 'byte-exact copy of the archive web-ready variant (archive tools/optimize.mjs output)' };
       }
-      const bytes = fs.readFileSync(out);
+      const { glb: bytes, maps, width } = await smoothRoughness(fs.readFileSync(out), ROUGHNESS);
+      if (maps.length) { fs.writeFileSync(out, bytes); console.log(`${src.id}: roughness low-passed at ${ROUGHNESS} → ${mb(bytes.length)} MB`); }
       entries.push({
         id: src.id,
         group,
@@ -255,6 +261,7 @@ async function main() {
           aka: meta.aka ?? [],
           archiveNotes: meta.notes ?? null,
           process: process_,
+          ...(width ? { roughness: { step: 'after the process above, roughness.mjs: roughness channel low-passed, everything else byte for byte', width } } : {}),
         },
         license: LICENSE,
         facing: src.facing,

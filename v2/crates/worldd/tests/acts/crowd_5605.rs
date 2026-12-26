@@ -179,6 +179,53 @@ fn last_rows(run: &Run) -> BTreeMap<Id, (Vec3, i64)> {
     at
 }
 
+/// Of each walker's walk to `target` up to tick `until`, how many whole seconds brought it no nearer than ever by a
+/// quarter of a second's walk (the ladder's measure of no progress, `Clock::second`), read from the log.
+fn seconds_without_gain(run: &Run, start: &[Vec3], target: Vec3, until: i64) -> Vec<usize> {
+    const SECOND: usize = 20;
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    let mut best: Vec<Vec<i64>> = (start.iter()).map(|p| vec![dist(*p, target)]).collect();
+    for rec in recover(&log).unwrap().records {
+        if sim::recorder::is_input(&rec) {
+            continue;
+        }
+        let p = Part::read(&rec).unwrap();
+        let (Some(Value::Uint(t)), Some(Value::Array(rows))) =
+            (p.rest.get(&answers::TICK), p.rest.get(&answers::BODIES))
+        else {
+            continue;
+        };
+        let t = usize::try_from((*t).min(until as u64)).unwrap();
+        if *p.rest.get(&answers::TICK).unwrap() != Value::Uint(t as u64) {
+            continue;
+        }
+        for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            let Some(b) = (0..start.len())
+                .position(|k| walker(k) == b)
+                .map(|k| &mut best[k])
+            else {
+                continue;
+            };
+            let least = *b.last().unwrap();
+            b.resize(b.len().max(t + 1), least);
+            b[t] = least.min(dist(pose.position, target));
+        }
+    }
+    best.into_iter()
+        .map(|mut b| {
+            let least = *b.last().unwrap();
+            b.resize(until as usize + 1, least);
+            let (mut t, mut n) = (0, 0);
+            while t + SECOND < b.len() {
+                let gained = b[t] - b[t + SECOND] >= 350_000;
+                t += if gained { 1 } else { SECOND };
+                n += usize::from(!gained);
+            }
+            n
+        })
+        .collect()
+}
+
 /// The closest any two bodies came, pair by pair, over the whole log (positions carried from row to row), and the
 /// tick: pairs nearer than two radii only.
 fn closest_pairs(run: &Run, start: &[Vec3]) -> Vec<(usize, usize, i64, i64)> {
@@ -333,7 +380,12 @@ fn long_intent(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>) -> Vec
 }
 
 /// [`long_intent`]'s walk expiring at `expiry`, µs of world time (a lockstep world's time starts at 0).
-fn intent_until(soul: Id, sequence: u64, parameters: BTreeMap<u64, Value>, expiry: i64) -> Vec<u8> {
+pub(super) fn intent_until(
+    soul: Id,
+    sequence: u64,
+    parameters: BTreeMap<u64, Value>,
+    expiry: i64,
+) -> Vec<u8> {
     let i = Intent {
         actor: Actor::Soul(soul),
         verb: name("test:walk"),
@@ -997,19 +1049,33 @@ fn c6040_walks_timed_out_in_a_crowd_name_a_next_step_and_keep_a_body_s_room() {
     }
     // A minute of world time: every walk answered and every step back landed.
     run_to(&run, 1_200);
-    let mut timed_out = 0;
-    for r in &rx {
+    let (mut timed_out, mut named) = (0, 0);
+    let still = seconds_without_gain(&run, &at, target, 160);
+    for (k, r) in rx.iter().enumerate() {
         for f in r.try_iter().filter(|f| answers::progress_of(f).is_none()) {
             if answer_in(&f).1 == Err(answers::TIMED_OUT.to_owned()) {
                 timed_out += 1;
-                assert_eq!(
-                    detail_in(&f).as_deref(),
-                    Some(answers::TIMED_OUT_NEXT),
-                    "names a next step"
+                let words = detail_in(&f).unwrap_or_default();
+                if words == answers::TIMED_OUT_NEXT {
+                    continue;
+                }
+                // #9344: one that stood still with somebody on its line says who, and what to do about it.
+                named += 1;
+                assert!(
+                    words.starts_with("its walk had not arrived by the act's deadline: ")
+                        && words.contains(" in the way")
+                        && words.contains("; next: "),
+                    "names a next step: {words}"
+                );
+                assert!(
+                    still[k] >= 3,
+                    "walker {k} gained but for {} s: {words}",
+                    still[k]
                 );
             }
         }
     }
+    println!("C6040 named who was in the way: {named}; seconds without gain {still:?}");
     let closest = closest_at_rest(&last_rows(&run), &at, None);
     println!(
         "C6040 timed out {timed_out} of {}; closest at rest {closest} µm",

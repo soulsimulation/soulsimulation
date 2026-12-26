@@ -24,11 +24,11 @@ class Clock {
   }
 }
 function runtime(fetcher: Fetcher, onMessage?: (m: Reply) => void, extras: Record<string, unknown> = {}) {
-  const clock = new Clock(), reports: Reply[] = [], requests: { url: string; signal: AbortSignal }[] = [];
+  const clock = new Clock(), reports: Reply[] = [], requests: { url: string; signal: AbortSignal; cache?: string }[] = [];
   const self = { onmessage: null as unknown as (ev: { data: Message }) => Promise<void>, postMessage: (m: Reply) => { reports.push(m); onMessage?.(m); } };
   const context = vm.createContext({ self, AbortController, DOMException, Response, ReadableStream, Uint8Array, DataView, TextDecoder, Blob, crypto,
     Date: { now: () => clock.now }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
-    fetch: (url: string, init: RequestInit) => { requests.push({ url, signal: init.signal! }); return fetcher(url, init, clock); }, ...extras });
+    fetch: (url: string, init: RequestInit) => { requests.push({ url, signal: init.signal!, cache: init.cache }); return fetcher(url, init, clock); }, ...extras });
   vm.runInContext(SRC, context);
   return { clock, reports, requests, send: (data: Message) => self.onmessage({ data }), pending: () => vm.runInContext('running.size', context) as number };
 }
@@ -198,4 +198,91 @@ test('page bridge: timeout releases queue slot; predispatch/active cancellation 
   const p3 = fetchInWorker(origin + '?c')!; const rejected = [p2, p3].map(p => assert.rejects(p, (e: Error & { unavailable?: boolean }) => e.unavailable === true));
   await flush(); w.onerror!(); await Promise.all(rejected); assert.equal(w.terminated, 1);
   assert.equal(fetchInWorker(origin + '?after-failure'), null, 'subsequent requests use ordinary FileLoader');
+});
+
+// #10314: the CDN sends the head and then no bytes (a stuck host), or is only slow.
+const other = 'https://fixture.invalid/assets/other.glb', cdnOther = { ...cdn, url: 'https://cdn.invalid/other.glb' };
+const sends = (clock: Clock, at: number | null, until: () => void = () => {}) => new Response(new ReadableStream<Uint8Array>({ start(c) { if (at !== null) clock.setTimeout(() => { c.enqueue(bytes.slice()); c.close(); }, at); }, cancel: until }));
+const asked = (w: ReturnType<typeof runtime>) => w.requests.map((r) => r.url);
+
+test('a CDN that sends heads and no byte at all: every own copy is asked for after 4 s', async () => {
+  const w = runtime((url, _init, clock) => Promise.resolve(url.startsWith('https://cdn.') ? sends(clock, null) : response()));
+  void w.send({ id: 1, url: origin, cdn }); void w.send({ id: 2, url: other, cdn: cdnOther }); await flush();
+  await w.clock.tick(3999); assert.deepEqual(asked(w), [cdnUrl, cdnOther.url]);
+  await w.clock.tick(1); assert.deepEqual(asked(w), [cdnUrl, cdnOther.url, origin, other]);
+  assert.deepEqual(terminal(w).map((m) => [m.id, m.error, m.cdn, m.buffer?.byteLength]), [[1, undefined, undefined, 4], [2, undefined, undefined, 4]]);
+  assert.ok(w.requests.slice(0, 2).every((r) => r.signal.aborted)); clean(w);
+});
+
+test('a slow line: one file came from the CDN, the next waits 6 s for its first byte and nothing is asked for twice', async () => {
+  for (const heard of ['another file of the worker', 'a file of the page', 'a file that came while this one waited']) {
+    const late = heard.startsWith('a file that');
+    const w = runtime((url, _init, clock) => Promise.resolve(sends(clock, url === cdnOther.url ? (late ? 3000 : 0) : 6000)), undefined, { crypto: slowDigest });
+    const files = heard === 'a file of the page' ? [cdnUrl] : [cdnOther.url, cdnUrl];
+    if (heard === 'a file of the page') void w.send({ cdnSends: true } as unknown as Message); else void w.send({ id: 2, url: other, cdn: cdnOther });
+    if (heard.startsWith('another')) { await flush(); await w.clock.tick(0); }
+    void w.send({ id: 1, url: origin, cdn }); await flush(); await w.clock.tick(6000);
+    for (const end = Date.now() + 5000; terminal(w).length < files.length && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 1));
+    assert.deepEqual(asked(w), files, heard); assert.ok(terminal(w).every((m) => m.cdn === true && !m.error), heard); clean(w);
+  }
+});
+
+test('a CDN file whose bytes flow and stop, or that never starts after another came, is given up after 12 s as before', async () => {
+  const flows = runtime((url, _init, clock) => Promise.resolve(url === cdnUrl ? new Response(new ReadableStream<Uint8Array>({ start(c) { clock.setTimeout(() => c.enqueue(bytes.slice(0, 1)), 1000); } })) : response()));
+  void flows.send({ id: 1, url: origin, cdn }); await flush();
+  await flows.clock.tick(12_999); assert.deepEqual(asked(flows), [cdnUrl]);
+  await flows.clock.tick(1); assert.deepEqual(asked(flows), [cdnUrl, origin]); assert.equal(terminal(flows)[0].buffer?.byteLength, 4); clean(flows);
+  const never = runtime((url, _init, clock) => Promise.resolve(url === cdnUrl ? sends(clock, null) : response()));
+  void never.send({ cdnSends: true } as unknown as Message); void never.send({ id: 1, url: origin, cdn }); await flush();
+  await never.clock.tick(11_999); assert.deepEqual(asked(never), [cdnUrl]);
+  await never.clock.tick(1); assert.deepEqual(asked(never), [cdnUrl, origin]); clean(never);
+});
+
+// #10596: one copy is kept. The browser keeps a file when the request that went through its cache runs to its end, and
+// drops it when another request for the same address, also through the cache, is cut off meanwhile.
+const kept = (w: ReturnType<typeof runtime>, url: string) => { const through = w.requests.filter((r) => r.url === url && r.cache !== 'no-store'); return through.length === 1 && !through[0].signal.aborted; };
+const after = (clock: Clock, ms: number) => new Promise<Response>((resolve) => clock.setTimeout(() => resolve(response()), ms));
+/** An answer that sends a little every second until `ms`. */
+const flowing = (clock: Clock, ms: number) => new Response(new ReadableStream<Uint8Array>({ start(c) { c.enqueue(bytes.slice(0, 1)); for (let t = 1000; t < ms; t += 1000) clock.setTimeout(() => c.enqueue(bytes.slice(0, 1)), t); clock.setTimeout(() => { c.enqueue(bytes.slice(0, 1)); c.close(); }, ms); } }));
+
+test('one copy kept: an answer that begins after 5 s is used and kept, though a silent host was asked again after 4 s', async () => {
+  const w = runtime((_url, _init, clock) => after(clock, 5000));
+  void w.send({ id: 1, url: origin }); await flush(); await w.clock.tick(5000);
+  assert.deepEqual(w.requests.map((r) => [r.url, r.cache]), [[origin, undefined], [origin, 'no-store']], 'the second goes past the cache');
+  assert.equal(terminal(w)[0].buffer?.byteLength, 4); assert.ok(kept(w, origin)); assert.equal(w.requests[1].signal.aborted, true);
+  await w.clock.tick(5000); clean(w);
+});
+
+test('one copy kept: while the host sends other files, a file that waits 15 s for its turn is asked for once', async () => {
+  const w = runtime((url, _init, clock) => url === other ? Promise.resolve(flowing(clock, 15_000)) : after(clock, 15_000));
+  void w.send({ id: 2, url: other }); void w.send({ id: 1, url: origin }); await flush(); await w.clock.tick(15_000);
+  assert.deepEqual(asked(w), [other, origin]); assert.equal(terminal(w).length, 2); assert.ok(kept(w, origin) && kept(w, other)); clean(w);
+});
+
+test('a request that hangs is asked for again 4 s after the host fell silent, and after 20 s in any case', async () => {
+  for (const [until, at] of [[6000, 10_000], [40_000, 20_000]]) {
+    const w = runtime((url, init, clock) => url === other ? Promise.resolve(flowing(clock, until)) : init.cache === 'no-store' ? Promise.resolve(response()) : new Promise(() => {}));
+    void w.send({ id: 2, url: other }); void w.send({ id: 1, url: origin }); await flush();
+    await w.clock.tick(at - 1); assert.deepEqual(asked(w), [other, origin]);
+    await w.clock.tick(1); assert.deepEqual(asked(w), [other, origin, origin]);
+    assert.equal(terminal(w).find((m) => m.id === 1)?.buffer?.byteLength, 4); await w.clock.tick(40_000); clean(w);
+  }
+});
+
+test('two hosts: the own copy is asked for after 4 s, though the shared host sends other files, and through the cache', async () => {
+  const w = runtime((url, _init, clock) => url === cdnUrl ? new Promise(() => {}) : Promise.resolve(url === cdnOther.url ? sends(clock, 3000) : response()), undefined, { crypto: slowDigest });
+  void w.send({ id: 2, url: other, cdn: cdnOther }); void w.send({ id: 1, url: origin, cdn }); await flush();
+  await w.clock.tick(3999); assert.deepEqual(asked(w), [cdnOther.url, cdnUrl]);
+  await w.clock.tick(1); assert.deepEqual(asked(w), [cdnOther.url, cdnUrl, origin]); assert.equal(w.requests[2].cache, undefined);
+  for (const end = Date.now() + 5000; terminal(w).length < 2 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 1));
+  assert.ok(terminal(w).every((m) => !m.error)); clean(w);
+});
+test('two hosts: a file the shared host sent wrong is asked for once from the world, while the line is busy with other files', async () => {
+  const w = runtime((url, _init, clock) => url === cdnUrl ? Promise.resolve(new Response(new Uint8Array([9, 9, 9, 9]))) : url === cdnOther.url ? Promise.resolve(flowing(clock, 15_000)) : new Promise(() => {}), undefined, { crypto: slowDigest });
+  void w.send({ id: 2, url: other, cdn: { ...cdnOther, bytes: 100 } }); void w.send({ id: 1, url: origin, cdn });
+  const own = () => asked(w).filter((u) => u === origin).length;
+  for (const end = Date.now() + 5000; own() < 1 && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 1));
+  await w.clock.tick(14_000); assert.equal(own(), 1, 'the world is silent, the line is not');
+  await w.clock.tick(6000); assert.equal(own(), 2, 'after 20 s in any case'); assert.equal(w.requests.at(-1)!.cache, 'no-store');
+  void w.send({ id: 1, cancel: true }); void w.send({ id: 2, cancel: true }); await flush();
 });

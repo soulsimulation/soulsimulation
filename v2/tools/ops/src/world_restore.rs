@@ -24,7 +24,8 @@
 //!    compactor would have kept it: a fork's from the checkpoint's place (its archive numbers by record and fills what
 //!    it lacks from the pieces); any other world's from the part its archive's closed objects reach in the store (read
 //!    as its archiver opens it), or the checkpoint if that is earlier, so the archive resumes with no gap; an archive
-//!    that reaches past the pieces' last part is refused (`restore-archive-ahead`), never numbered over. That reads
+//!    that reaches past the pieces' last part, or a fork's past their last record, is refused
+//!    (`restore-archive-ahead`), never numbered over. That reads
 //!    the pieces from record 0, the one read beyond O12's: the place of every record is worked out as the writer made
 //!    it, and the checkpoint's must come out exactly. A world with no checkpoint shipped gets its whole log from
 //!    record 0, written by the log's own writer, with no cut.
@@ -37,21 +38,41 @@
 //!    [`SUPPORT`]. Its `world.json` must name this instance. The world's own `facts.json` and `world.json` are among
 //!    its stores (#7797), shipped when it is placed or reseeded: step 4 brings them back, and the support folder's are
 //!    used only when the bucket holds none, so an imported world needs nothing from the lost machine.
+//!    The rest of a world's support is one of its stores too (#9580: `boot`, `entries/` and the others as one copy,
+//!    `support`, shipped at the world's start and when a file of it has changed). When the bucket holds it, the
+//!    support is the world's own and nothing is copied from `--from`; a fork's is first checked as its start checks
+//!    it ([`worldd::boot::fork_fits`]), and one that does not fit is not used at all. Beside the newest the bucket
+//!    keeps every one the world has had, each from the record of the log on from which it was in force: the one taken is
+//!    the newest that is not past the end of the log restored, that opens and that fits ([`backup::supports_for`]). A
+//!    line names it, and one each that was passed over and why. A world whose support never
+//!    shipped gets `--from`'s as before, and a fork's is then checked the same way: a template a release changed
+//!    since the world was made is refused (`restore-support-mismatch`), as is a fork with no `facts.json` of its own
+//!    in the bucket (`restore-no-facts`), never restored to a folder its start refuses. `--from-only` leaves the
+//!    bucket's support where it is and takes `--from`'s: the operator's own choice of support. For a world that is not
+//!    a fork a given `--from` is always taken so, as before.
+//!    Such a world's own support comes back with no `--from`; the folder that run writes is the `--from` of the restore
+//!    (its start checks no `boot`, and the bucket keeps one copy: `restore.md`, "An imported world").
 //!
-//! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
-//! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
+//! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store and no
+//! `$SOULS_BACKUP_URL` runs a drill copy that claims and ships nothing (with that one set it ships its stores, claim or
+//! not: `restore.md`); with the store it takes the next epoch as any restart does
 //! ([`shipping::take_over`]), and the store then refuses the old writer (`claim-taken`). The folder must not exist or
-//! be empty: a restore never writes over a world.
+//! be empty: a restore never writes over a world. A mark ([`backup::UNFINISHED`]) lies in it from before the first file
+//! until the last is on the disk, so one that was cut off is not taken for a restored world: not by this command as
+//! `--from`, not by `worldd serve`, not by the backup's shipper. A restore takes away only the mark it wrote itself: one
+//! whose folder was moved aside while it ran is refused at its end (`restore-folder-moved`) and leaves the folder that
+//! lies there now as it is.
 //!
 //! Prints the fetch's lines, then `world-restore: <instance> records <first> to <end>, checkpoint <record|none>,
 //! <n> stores, header <hash>, build <the build the directory pins>`.
 
 use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use archive::{R, refuse};
 use directoryd::directory::store::{Object, Store, When};
-use replica::encode::{Name, to_hex};
+use replica::encode::to_hex;
 use sim::log::{At, FileStore, Log};
 use supervisor::bucket::{Bucket, Generation, Under};
 use worldd::shipping::{self, Piece};
@@ -63,7 +84,7 @@ const EPOCH: u64 = 1;
 
 /// What the release's bundle gives a placed world's folder (a seed's or a fork's), copied from `--from`. Everything else
 /// in a folder is the bucket's, rebuilt by the world at its start, or allowed to be lost (`restore.md`).
-pub const SUPPORT: [&str; 13] = [
+pub const SUPPORT: [&str; 16] = [
     "world.json",
     "facts.json",
     "facts.courses",
@@ -78,6 +99,9 @@ pub const SUPPORT: [&str; 13] = [
     "stock.json",
     "library",
     "entries",
+    backup::ENTRIES_HELD,
+    backup::ENTRIES_MADE,
+    backup::ENTRIES_SHOWN,
 ];
 
 /// Folders of support beside [`SUPPORT`]'s, copied whole.
@@ -112,8 +136,8 @@ fn say(line: &str) {
     println!("{line}");
 }
 
-const USAGE: &str = "ops world-restore <instance> --to <new folder> [--from <support folder>] [--store <store>] \
-                     [--generation <label>]";
+const USAGE: &str = "ops world-restore <instance> --to <new folder> [--from <support folder> [--from-only]] \
+                     [--store <store>] [--generation <label>]";
 
 /// `ops world-restore ...`. A refusal after the folder is begun takes away what it wrote (the folder was empty or
 /// absent), so the restore can be run again.
@@ -123,29 +147,100 @@ pub fn run(args: &[String]) -> R<()> {
         .position(|a| a == "--to")
         .and_then(|k| args.get(k + 1))
         .map(PathBuf::from);
-    // Only a folder that was absent or empty is ever cleaned: a world's folder is never touched.
-    let blank = to.as_ref().map(|t| match std::fs::read_dir(t) {
-        Ok(mut d) => d.next().is_none().then_some(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
-        Err(_) => None,
-    });
-    let out = restore(args);
+    let existed = to.as_ref().is_some_and(|t| t.exists());
+    // Only a folder this run has begun, which was absent or empty, is ever cleaned: a world's is never touched.
+    let mut began = None;
+    let out = restore(args, &mut began);
     if out.is_err()
-        && let (Some(to), Some(Some(existed))) = (&to, blank)
+        && let (Some(to), Some(mark)) = (&to, &began)
     {
-        if existed {
-            for e in std::fs::read_dir(to).into_iter().flatten().flatten() {
-                let p = e.path();
-                let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
-            }
-        } else {
-            let _ = std::fs::remove_dir_all(to);
-        }
+        clear(to, existed, mark);
     }
     out
 }
 
-fn restore(args: &[String]) -> R<()> {
+/// Whether the mark in `to` is the one this restore wrote. Its folder may have been moved aside while it ran, and
+/// another restore begun in one of the same name: that one's mark and files are never this one's to take away.
+fn ours(to: &Path, mark: &std::fs::File) -> bool {
+    let there = std::fs::symlink_metadata(to.join(backup::UNFINISHED));
+    match (there, mark.metadata()) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
+}
+
+/// Takes away what a refused restore wrote: only while its own mark is there, so never from a folder it had finished,
+/// nor from another's. The mark goes last, once nothing else is left: this may be cut off too.
+fn clear(to: &Path, existed: bool, mark: &std::fs::File) {
+    if !ours(to, mark) {
+        return;
+    }
+    let mark = to.join(backup::UNFINISHED);
+    let rest = || {
+        std::fs::read_dir(to)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+    };
+    for p in rest().filter(|p| *p != mark) {
+        let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+    }
+    if rest().all(|p| p == mark) {
+        let _ = std::fs::remove_file(&mark);
+    }
+    if !existed {
+        let _ = std::fs::remove_dir(to);
+    }
+}
+
+/// Makes the folder with the mark that it is not finished ([`backup::UNFINISHED`]), on the disk before anything else is.
+/// The mark's lock is held while the file returned is open, which says that this restore still runs.
+fn begin(to: &Path) -> R<std::fs::File> {
+    io(to, std::fs::create_dir_all(to))?;
+    let mark = to.join(backup::UNFINISHED);
+    let text = "A restore into this folder has begun and not ended. If none is running, it was cut off: restore again \
+                into a new, empty folder. Keep this one: if a world has run in it since, it may hold hours that are \
+                nowhere else.\n";
+    let written = std::fs::File::create_new(&mark).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        Ok(f)
+    });
+    let mark = io(&mark, written)?;
+    // A file system without locks only cannot say that the restore runs.
+    let _ = mark.try_lock();
+    io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))?;
+    Ok(mark)
+}
+
+/// Takes the restore's own mark away, once every file and folder is on the disk.
+fn finish(to: &Path, mark: &std::fs::File) -> R<()> {
+    fn synced(at: &Path) -> std::io::Result<()> {
+        if std::fs::symlink_metadata(at)?.is_dir() {
+            for e in std::fs::read_dir(at)? {
+                synced(&e?.path())?;
+            }
+        }
+        std::fs::File::open(at)?.sync_all()
+    }
+    io(to, synced(to))?;
+    if !ours(to, mark) {
+        return refuse(
+            "restore-folder-moved",
+            format!(
+                "{}: the folder this restore began was moved or replaced while it ran, so it is not finished: restore \
+                 again into a new, empty folder",
+                to.display()
+            ),
+        );
+    }
+    let mark = to.join(backup::UNFINISHED);
+    io(&mark, std::fs::remove_file(&mark))?;
+    io(to, std::fs::File::open(to).and_then(|d| d.sync_all()))
+}
+
+fn restore(args: &[String], began: &mut Option<std::fs::File>) -> R<()> {
     let arg = |name: &str| {
         args.iter()
             .position(|a| a == name)
@@ -158,6 +253,10 @@ fn restore(args: &[String]) -> R<()> {
     let world = supervisor::World::parse(instance).map_err(|e| err("usage", &e))?;
     let to = PathBuf::from(to);
     let from = arg("--from").map(PathBuf::from);
+    let from_only = args.iter().any(|a| a == "--from-only");
+    if from_only && from.is_none() {
+        return refuse("usage", format!("{USAGE}: --from-only needs --from"));
+    }
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let Some(spec) = arg("--store")
         .or_else(|| env("WORLDD_STORE"))
@@ -168,6 +267,10 @@ fn restore(args: &[String]) -> R<()> {
             format!("{USAGE}: no store (--store, $WORLDD_STORE or $DIRECTORY_STORE_URL)"),
         );
     };
+    // Neither from a folder whose restore was cut off, nor into one.
+    for d in from.iter().chain([&to]) {
+        backup::finished(d)?;
+    }
     let generation = match (arg("--generation"), &from) {
         (Some(g), _) => Some(g),
         (None, Some(f)) => supervisor::generation(f).map_err(|e| err("generation-bad", &e))?,
@@ -179,6 +282,7 @@ fn restore(args: &[String]) -> R<()> {
             format!("{}: a restore never writes over a world", to.display()),
         );
     }
+    let mark = &*began.insert(begin(&to)?);
     // #6752: else the label the world's stores last shipped. Its copy is keyed outside every generation, so it is read
     // before the world's objects, from the backup's bucket or the world's store as the other stores are (step 4).
     let generation = match generation {
@@ -226,11 +330,17 @@ fn restore(args: &[String]) -> R<()> {
             got.is_some() && support_world(&to, instance)?
         }
     };
+    // A world that is not a fork (an imported one) is restored as before: a support that is given is the one used.
+    // Its start checks no `boot`, so nothing here could tell a copy from the bucket from the one the operator means.
+    let from_only = from_only || (from.is_some() && !fork);
     let store = ReadOnly(Generation::new(
         Bucket::from_spec(&spec)?.for_world(),
         world,
         generation.as_deref(),
     ));
+    // Before the pieces: a world that still runs ships and archives meanwhile, and its archive is not to look ahead of
+    // the pieces for that.
+    let archived = Archived::read(&store, instance, &world)?;
     let f = shipping::fetch(&store, &world.lineage, world.zone)?;
     for line in &f.log {
         say(line);
@@ -241,6 +351,11 @@ fn restore(args: &[String]) -> R<()> {
         .last()
         .map_or(0, |p| p.first + p.records.len() as u64);
     io(&to, std::fs::create_dir_all(&to))?;
+    let reach = archived.next(fork, &header)?;
+    // Any other world's is held against its parts as its log is rebuilt ([`kept_log`]).
+    if fork {
+        fork_not_ahead(reach, end)?;
+    }
     let first = rebuild_log(
         &to,
         &world,
@@ -248,14 +363,18 @@ fn restore(args: &[String]) -> R<()> {
         fork,
         &f.pieces,
         |at| Ok(shipping::piece_at(&store, &f.record, at)?.map(|p| p.1)),
-        |kind| archived(&store, instance, &world, &header, kind),
+        reach,
     )?;
     io(&to, std::fs::write(to.join("header"), &header))?;
     // O20: the world's own stores, keyed by its lineage, from the backup's bucket (read only too).
     let lineage = to_hex(&world.lineage);
-    let restored = match Bucket::from_env().transpose()?.map(Bucket::for_world) {
-        Some(b) => backup::restore_world(&ReadOnly(b), &lineage, &to)?,
-        None => backup::restore_world(&store, &lineage, &to)?,
+    // Its support is chosen among those the bucket keeps, once its facts are there to check it by.
+    let backups = Bucket::from_env()
+        .transpose()?
+        .map(|b| ReadOnly(b.for_world()));
+    let mut restored = match &backups {
+        Some(b) => backup::restore_world_but(b, &lineage, &to, &["support"])?,
+        None => backup::restore_world_but(&store, &lineage, &to, &["support"])?,
     };
     // The label the log was fetched under, written after the world's stores: a shipped label never overrides it.
     if let Some(g) = &generation {
@@ -264,14 +383,55 @@ fn restore(args: &[String]) -> R<()> {
             std::fs::write(to.join(supervisor::GENERATION_FILE), format!("{g}\n")),
         )?;
     }
+    // `--from-only`: the bucket's copies of the world's support stay there, and `--from`'s is the one used.
+    let label = generation.as_deref();
+    let (support, unfit) = match &backups {
+        _ if from_only => (None, false),
+        Some(b) => own_support(b, &lineage, label, end, fork, &to)?,
+        None => own_support(&store, &lineage, label, end, fork, &to)?,
+    };
+    let own = support.is_some();
+    restored.extend(support);
     for r in &restored {
         say(&format!(
             "store {}: {} files, {} bytes",
             r.name, r.files, r.bytes
         ));
     }
-    if let Some(f) = &from {
+    if unfit && from.is_none() {
+        return refuse(
+            "restore-support-mismatch",
+            "no copy of the world's support in the bucket fits its facts and header, and no --from is given",
+        );
+    }
+    let has = |name: &str| restored.iter().any(|r| r.name == name && r.files > 0);
+    let pinned = to_hex(&f.record.build);
+    if own {
+        // Its own ([`own_support`] named it); nothing is taken from `--from`.
+    } else if let Some(f) = &from {
+        // Nothing of the world's own says which facts it was made from: a fork's facts would then be the support's,
+        // which fit themselves. Only a support the operator forces is taken so.
+        if fork && !from_only && !has("facts") {
+            return refuse(
+                "restore-no-facts",
+                "the bucket holds no facts.json of the world's own, so nothing says whether this support is the one it \
+                 was made with: give its support by hand (--from <folder> --from-only)",
+            );
+        }
         copy_support(f, &to)?;
+        // What the world's start checks first, before this says it is restored: a template a release has changed
+        // since the world was made gives a `boot` that names other facts or kinds.
+        if fork && let Err(why) = worldd::boot::fork_fits(&to) {
+            return refuse(
+                "restore-support-mismatch",
+                format!(
+                    "the support in {} is not the one this world was made with ({why}), and the bucket holds no \
+                     support of the world's own that fits: nothing is restored; the directory pins build {}",
+                    f.display(),
+                    pinned
+                ),
+            );
+        }
     } else {
         say(
             "support: none copied (no --from): the folder has the world's own world.json and facts.json when its stores \
@@ -279,6 +439,7 @@ fn restore(args: &[String]) -> R<()> {
         );
     }
     let hash = replica::effects::Header::read(&header)?.hash().to_bytes();
+    finish(&to, mark)?;
     say(&format!(
         "world-restore: {instance} records {first} to {end}, checkpoint {}, {} stores, header {}, build {}",
         f.checkpoint
@@ -291,12 +452,81 @@ fn restore(args: &[String]) -> R<()> {
     Ok(())
 }
 
+/// The world's own support from the bucket (#9580), laid into `to`: the first that opens and fits of those
+/// [`backup::supports_for`] names for a log up to record `end`, each one copy that was read together. A fork's is
+/// checked as its start checks it. One that does not fit is taken away whole, never mixed with another. Says which it
+/// took, and of each it passed over why. Second: whether there were any and none was taken.
+fn own_support(
+    bucket: &impl Store,
+    lineage: &str,
+    generation: Option<&str>,
+    end: u64,
+    fork: bool,
+    to: &Path,
+) -> R<(Option<backup::Restored>, bool)> {
+    let key = backup::Key::from_env().transpose()?;
+    let all = backup::supports_for(bucket, key.as_ref(), lineage, generation, end)?;
+    let Some(key) = key else {
+        return Ok((None, false));
+    };
+    let not_used = |why: &str, what: &str| {
+        say(&format!(
+            "support: the bucket's copy of the world's own {why}: not used: {what}"
+        ))
+    };
+    for (i, f) in all.iter().enumerate() {
+        let files = match backup::found(bucket, &key, f) {
+            Err(e) if e.name == "store-unreachable" => return Err(e),
+            Err(e) => {
+                not_used(
+                    &format!("does not open ({}: {})", e.name, e.detail),
+                    &f.what,
+                );
+                continue;
+            }
+            Ok(files) => files,
+        };
+        let bytes = backup::lay_support(&files, to)?;
+        if fork && let Err(why) = worldd::boot::fork_fits(to) {
+            for name in backup::SUPPORT {
+                let p = to.join(name);
+                let _ = std::fs::remove_dir_all(&p).or_else(|_| std::fs::remove_file(&p));
+            }
+            let why = format!("does not fit its facts and header ({why})");
+            not_used(&why, &f.what);
+            continue;
+        }
+        let past = format!("is in force only past the end of the log restored ({end} records)");
+        for late in all[i + 1..].iter().filter(|l| l.late && !f.late) {
+            not_used(&past, &late.what);
+        }
+        let late = match f.late {
+            true => ", from past the end of the log restored: no earlier one fits",
+            false => "",
+        };
+        say(&format!(
+            "support: the world's own, from its stores: {}{late}; none taken from --from",
+            f.what
+        ));
+        return Ok((
+            Some(backup::Restored {
+                name: "support".into(),
+                path: to.to_path_buf(),
+                files: files.len(),
+                bytes,
+            }),
+            false,
+        ));
+    }
+    Ok((None, !all.is_empty()))
+}
+
 /// The folder's `checkpoints/` and `log` from the shipped checkpoint (`record` and its bytes) and the pieces through
 /// their end (`pieces` as fetched, `piece(at)` a piece starting at `at` read from the store); the record the log starts at.
 /// The log is kept from the checkpoint's place, which is at or before its record (`sim::checkpoint` rule 7: the log's
 /// durable place when it was sealed), or from earlier as [`kept_log`] says: for a world that is not a fork, from the
-/// part `reach(kind)` gives, its archive's closed objects' reach for the checkpoint's root kind, if that is earlier
-/// (#6761). A world with no checkpoint is kept from record 0.
+/// part `archived`, which its archive's closed objects reach, if that is earlier (#6761). A world with no checkpoint is
+/// kept from record 0.
 fn rebuild_log(
     to: &Path,
     world: &supervisor::World,
@@ -304,7 +534,7 @@ fn rebuild_log(
     fork: bool,
     pieces: &[Piece],
     piece: impl FnMut(u64) -> R<Option<Piece>>,
-    reach: impl FnOnce(Name) -> R<u64>,
+    archived: u64,
 ) -> R<u64> {
     let end = pieces
         .last()
@@ -313,7 +543,7 @@ fn rebuild_log(
         // A fork's archive numbers by record and fills what it lacks from the pieces: the log from the checkpoint's
         // place.
         Some((record, bytes)) if fork => {
-            let (place, _) = checked_checkpoint(to, world, record, bytes)?;
+            let place = checked_checkpoint(to, world, record, bytes)?;
             write_cut_log(
                 &to.join("log"),
                 place,
@@ -327,8 +557,7 @@ fn rebuild_log(
         // its start the world brings its public history to that part from the archive's closed objects (#6761).
         // Every record's place is worked out as the writer made it, and the checkpoint's must come out exactly.
         Some((record, bytes)) => {
-            let (place, kind) = checked_checkpoint(to, world, record, bytes)?;
-            let archived = reach(kind)?;
+            let place = checked_checkpoint(to, world, record, bytes)?;
             let (cut, note, records) = kept_log(piece, place, end, archived)?;
             say(&format!(
                 "log: kept from record {} (part {note}; the archive's closed objects reach part {archived})",
@@ -338,14 +567,19 @@ fn rebuild_log(
             cut.record
         }
         None => {
-            write_whole_log(&to.join("log"), &records_from(pieces, 0, end)?)?;
+            let records = records_from(pieces, 0, end)?;
+            if !fork {
+                let parts = records.iter().filter(|r| !sim::recorder::is_input(r));
+                parts_not_ahead(archived, parts.count() as u64, end)?;
+            }
+            write_whole_log(&to.join("log"), &records)?;
             0
         }
     })
 }
 
 /// Whether the support folder's `world.json` is a fork's, once it is checked to name `instance`.
-fn support_world(from: &Path, instance: &str) -> R<bool> {
+pub(crate) fn support_world(from: &Path, instance: &str) -> R<bool> {
     let path = from.join("world.json");
     let text = io(&path, std::fs::read_to_string(&path))?;
     let meta =
@@ -393,12 +627,7 @@ fn records_from(pieces: &[Piece], from: u64, end: u64) -> R<Vec<Vec<u8>>> {
 /// Writes the shipped checkpoint to `<to>/checkpoints/` and reads it as a served world's start does: it must verify,
 /// be this world's, hold `record` records and name its place in the log, at or before `record` (the log's durable
 /// place when it was sealed, often a few records behind: #7041). That place is where the log is opened from.
-fn checked_checkpoint(
-    to: &Path,
-    world: &supervisor::World,
-    record: u64,
-    bytes: &[u8],
-) -> R<(At, Name)> {
+fn checked_checkpoint(to: &Path, world: &supervisor::World, record: u64, bytes: &[u8]) -> R<At> {
     let dir = to.join("checkpoints");
     io(&dir, std::fs::create_dir_all(&dir))?;
     let path = dir.join(format!("ckpt-{record:020}"));
@@ -418,13 +647,11 @@ fn checked_checkpoint(
             "the checkpoint is another world's",
         );
     }
-    let kind = r
-        .tree
-        .node(r.tree.root())
-        .map(|n| n.kind().clone())
-        .ok_or_else(|| err("restore-checkpoint-bad", "the checkpoint has no root"))?;
+    if r.tree.node(r.tree.root()).is_none() {
+        return refuse("restore-checkpoint-bad", "the checkpoint has no root");
+    }
     match r.root.log {
-        Some(at) if at.record <= record => Ok((at, kind)),
+        Some(at) if at.record <= record => Ok(at),
         Some(at) => refuse(
             "restore-checkpoint-no-place",
             format!(
@@ -439,20 +666,74 @@ fn checked_checkpoint(
     }
 }
 
-/// How far the world's archive in the store reaches: the part its last closed object ends at (0 with none). Read as
-/// `worldd serve`'s archiver opens it (its keys under the world's history folder), through the read-only store.
-fn archived<S: Store>(
-    store: &S,
-    instance: &str,
-    world: &supervisor::World,
-    header: &[u8],
-    kind: Name,
-) -> R<u64> {
-    let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
-    let header = replica::effects::Header::read(header)?;
-    let history = Under { store, prefix };
-    let archiver = archive::Archiver::open(history, "", &header, world.zone, kind)?;
-    Ok(archiver.durable_cursor())
+/// How far a world's archive in the store reaches, by its head and the newest manifest, as its archiver resumes from
+/// them. No object is read.
+struct Archived {
+    based: bool,
+    /// The newest manifest's, the oldest first; none with nothing closed.
+    rows: Vec<archive::Row>,
+}
+
+impl Archived {
+    fn read<S: Store>(store: &S, instance: &str, world: &supervisor::World) -> R<Archived> {
+        let prefix = format!("h/{instance}/{}/", to_hex(&world.lineage));
+        let history = Under { store, prefix };
+        let mut out = Archived {
+            based: false,
+            rows: Vec::new(),
+        };
+        let Some(head) = history.get("archive/head")? else {
+            return Ok(out);
+        };
+        let head = archive::Head::read(&head.bytes)?;
+        out.based = head.base.is_some();
+        if !head.newest.is_empty() {
+            let Some(manifest) = history.get(&head.newest)? else {
+                return refuse("archive-missing", head.newest);
+            };
+            out.rows = archive::Manifest::read(&manifest.bytes)?.rows;
+            if out.rows.is_empty() {
+                return refuse("archive-gap", "the newest manifest names no range");
+            }
+        }
+        Ok(out)
+    }
+
+    /// The number after its last closed record: a fork's record; any other world's part, of the epoch its log's
+    /// `header` names. 0 with none.
+    fn next(&self, fork: bool, header: &[u8]) -> R<u64> {
+        let last = if fork {
+            self.rows.last()
+        } else if self.based {
+            return refuse(
+                "archive-based-head",
+                "a fork's archive, and the world is none",
+            );
+        } else {
+            let epoch = replica::effects::Header::read(header)?.epoch;
+            self.rows.iter().rev().find(|r| r.epoch == epoch)
+        };
+        let Some(last) = last else {
+            return Ok(0);
+        };
+        let end = last.first.checked_add(last.count);
+        end.ok_or_else(|| err("archive-gap", "range overflow"))
+    }
+}
+
+/// A fork's archive whose next record, `next`, is past the end of the shipped pieces is refused, as any other world's is
+/// in [`kept_log`].
+fn fork_not_ahead(next: u64, end: u64) -> R<()> {
+    if next > end {
+        return refuse(
+            "restore-archive-ahead",
+            format!(
+                "the archive's next record is {next}, but the shipped pieces end at record {end}: the restored world \
+                 would number new records the archive already holds"
+            ),
+        );
+    }
+    Ok(())
 }
 
 /// The log a restart keeps, from record 0 through `end` as `piece(at)` gives the pieces (each starting at `at`): its
@@ -530,6 +811,12 @@ fn kept_log(
             crc,
         };
     }
+    parts_not_ahead(archived, parts, end)?;
+    Ok((from.0, from.1, kept))
+}
+
+/// An archive whose next part, `archived`, is past the `parts` the shipped pieces hold is refused.
+fn parts_not_ahead(archived: u64, parts: u64, end: u64) -> R<()> {
     if archived > parts {
         return refuse(
             "restore-archive-ahead",
@@ -539,7 +826,7 @@ fn kept_log(
             ),
         );
     }
-    Ok((from.0, from.1, kept))
+    Ok(())
 }
 
 /// The log as the compactor leaves it: the header, a hole to `place`, the records from there chained from its
@@ -691,6 +978,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("a folder");
         d
+    }
+
+    #[test]
+    fn a_refused_restore_takes_away_its_own_files_and_nothing_from_a_folder_it_had_finished() {
+        let d = scratch("clear");
+        let files = |d: &Path| std::fs::read_dir(d).map_or(0, |d| d.count());
+        let mark = begin(&d).expect("begun");
+        assert_eq!(
+            backup::finished(&d).unwrap_err().name,
+            backup::UNFINISHED,
+            "marked before anything else"
+        );
+        assert!(begin(&d).is_err(), "a second restore does not begin in it");
+        std::fs::write(d.join("facts.json"), "{}").unwrap();
+        clear(&d, true, &mark);
+        assert_eq!(files(&d), 0, "what it wrote, and the mark last");
+        // Finished, and the last sync refused after that: whole, so nothing is taken away.
+        let mark = begin(&d).expect("begun again");
+        std::fs::write(d.join("facts.json"), "{}").unwrap();
+        finish(&d, &mark).expect("finished");
+        backup::finished(&d).expect("no mark");
+        clear(&d, true, &mark);
+        assert_eq!(files(&d), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_restore_whose_folder_was_moved_aside_leaves_the_next_ones_alone() {
+        let d = scratch("moved");
+        let (to, aside) = (d.join("w"), d.join("w.cut-off"));
+        let first = begin(&to).expect("begun");
+        std::fs::rename(&to, &aside).unwrap();
+        // Nothing at its place, and then another restore's folder.
+        assert_eq!(finish(&to, &first).unwrap_err().name, "io");
+        clear(&to, false, &first);
+        let second = begin(&to).expect("the next one begins");
+        std::fs::write(to.join("facts.json"), "{}").unwrap();
+        assert_eq!(
+            finish(&to, &first).unwrap_err().name,
+            "restore-folder-moved"
+        );
+        clear(&to, false, &first);
+        assert!(to.join("facts.json").exists(), "its files stay");
+        assert!(backup::finished(&to).is_err(), "and its mark");
+        assert!(
+            backup::finished(&aside).is_err(),
+            "the one moved aside is marked too"
+        );
+        finish(&to, &second).expect("the next one ends as ever");
+        backup::finished(&to).expect("whole");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// An input record (`sim::recorder::is_input`): not an archive part.
@@ -880,7 +1218,7 @@ mod tests {
                         fork,
                         &pieces,
                         piece,
-                        |_| Ok(0),
+                        0,
                     )
                     .unwrap_or_else(|e| panic!("record {record}, place {p}, fork {fork}: {e}"));
                     assert!(first <= p as u64, "kept from {first}, after the place {p}");
@@ -909,7 +1247,7 @@ mod tests {
                         fork,
                         &pieces,
                         piece,
-                        |_| Ok(0),
+                        0,
                     );
                     assert_eq!(
                         refused.err().map(|e| e.name),
@@ -919,6 +1257,88 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// With no checkpoint shipped the log is kept whole, and an archive past its last part is refused all the same.
+    #[test]
+    fn a_whole_log_is_refused_when_the_archive_is_ahead_of_it() {
+        let (records, _, _) = world();
+        let world_ = supervisor::World::parse(&format!("{0}-{0}-0", "11".repeat(16))).unwrap();
+        let pieces = [Piece {
+            header: vec![1],
+            first: 0,
+            records,
+        }];
+        let rebuilt = |archived: u64| {
+            let (to, (_, _, piece)) = (scratch("whole"), world());
+            let first = rebuild_log(&to, &world_, None, false, &pieces, piece, archived);
+            let _ = std::fs::remove_dir_all(&to);
+            first.map_err(|e| e.name)
+        };
+        // Ten records, two of them inputs.
+        assert_eq!(rebuilt(8), Ok(0));
+        assert_eq!(rebuilt(9), Err("restore-archive-ahead"));
+    }
+
+    /// How far an archive reaches is read from its head and its newest manifest; one that names a manifest the store does
+    /// not have is refused, and a fork's for a world that is none.
+    #[test]
+    fn a_forks_archive_reaches_its_last_objects_end() {
+        use archive::{Head, Manifest, Row};
+        use supervisor::folder::Folder;
+        let d = scratch("reach");
+        let store = Folder::new(d.join("bucket"));
+        let instance = format!("{0}-{0}-0", "11".repeat(16));
+        let world = supervisor::World::parse(&instance).unwrap();
+        let header = replica::effects::fixture_bytes(replica::effects::FIXTURE_HEADER).unwrap();
+        let read = || Archived::read(&store, &instance, &world).map_err(|e| e.name);
+        let reach = || read()?.next(true, &header).map_err(|e| e.name);
+        let at = |key: &str| format!("h/{instance}/{}/{key}", "11".repeat(16));
+        let head = |newest: &str| {
+            let head = Head {
+                root: world.zone,
+                kind: replica::encode::Name::new("souls:place@1").unwrap(),
+                newest: newest.into(),
+                base: Some([7; 32]),
+            };
+            let _ = store.delete(&at("archive/head"));
+            let bytes = head.to_bytes().unwrap();
+            store
+                .put(&at("archive/head"), &bytes, When::Absent)
+                .unwrap();
+        };
+        assert_eq!(reach(), Ok(0), "no archive");
+        head("");
+        assert_eq!(reach(), Ok(0), "its base alone");
+        head("archive/range/b");
+        assert_eq!(reach(), Err("archive-missing"));
+        let range = Manifest {
+            day: 3,
+            rows: vec![Row {
+                key: "archive/obj/b".into(),
+                epoch: 1,
+                first: 40,
+                count: 7,
+                sha256: [0; 32],
+            }],
+            previous: Some("archive/range/a".into()),
+        };
+        let bytes = range.to_bytes().unwrap();
+        store
+            .put(&at("archive/range/b"), &bytes, When::Absent)
+            .unwrap();
+        assert_eq!(reach(), Ok(47));
+        let other = read().unwrap().next(false, &header).unwrap_err();
+        assert_eq!(other.name, "archive-based-head");
+        fork_not_ahead(47, 47).expect("the pieces hold all of it");
+        let ahead = fork_not_ahead(47, 46).expect_err("refused");
+        assert_eq!(ahead.name, "restore-archive-ahead");
+        assert!(
+            ahead.detail.contains("next record is 47") && ahead.detail.contains("end at record 46"),
+            "{}",
+            ahead.detail
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The records a log needs from a record on, and a gap refused.

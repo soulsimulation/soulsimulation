@@ -160,11 +160,12 @@ impl Pairing {
     /// How many Souls of other people live in the world that `keys` name (its name, instance and aliases: #5006, a
     /// creator archives a world only while no one else's Souls live there): unretired Souls paired for it and held by an
     /// account other than `account`, and Souls brought over for it (`imported`: grant and owning account) that have
-    /// neither paired nor retired. The creator's own Souls and the operator's test Souls do not count.
+    /// neither paired nor retired. The creator's own Souls and the operator's test Souls do not count. With no `account`
+    /// (its creator has none here) every Soul is another's, one that has no account either included.
     pub fn others_living(
         &self,
         keys: &[String],
-        account: &str,
+        account: Option<&str>,
         imported: &[(String, String)],
     ) -> Result<u64, &'static str> {
         let db = self.db.lock().expect("the store");
@@ -173,7 +174,7 @@ impl Pairing {
             let here = store(db.query_row(
                 "SELECT COUNT(*) FROM soul_profiles_v1 p JOIN paired_souls_v1 ps ON ps.grant_text = p.grant_text
                   WHERE p.world = ?1 AND p.retired_at IS NULL AND p.grant_text LIKE 'soul-%'
-                    AND ps.account <> ?2 AND ps.account <> ?3",
+                    AND (?2 IS NULL OR ps.account <> ?2) AND ps.account <> ?3",
                 params![key, account, super::operator::OWNER],
                 |r| r.get::<_, i64>(0),
             ))?;
@@ -181,7 +182,7 @@ impl Pairing {
         }
         let waiting: std::collections::BTreeSet<&str> = imported
             .iter()
-            .filter(|(_, owner)| owner != account)
+            .filter(|(_, owner)| account.is_none_or(|a| owner != a))
             .map(|(grant, _)| grant.as_str())
             .collect();
         for grant in waiting {
@@ -214,7 +215,7 @@ impl Pairing {
     }
 
     /// The creator grant a paired creator's `token` is for (`creator-<scope hex>-<n>`), or none.
-    pub fn creator_by_token(&self, token: &str) -> Option<String> {
+    pub fn creator_by_token(&self, token: &str) -> Result<Option<String>, &'static str> {
         let hash = to_hex(&sha256(token.as_bytes()));
         let db = self.db.lock().expect("the store");
         let grant = db
@@ -225,13 +226,12 @@ impl Pairing {
                 |r| r.get::<_, String>(0),
             )
             .optional()
-            .ok()
-            .flatten()
+            .map_err(|_| "store")?
             .filter(|g: &String| g.starts_with("creator-"));
         if grant.is_some() {
             Pairing::token_used(&db, &hash);
         }
-        grant
+        Ok(grant)
     }
 
     /// Notes the address a pending request (by its code) was asked from (first day, 25 Nov: the approval card comes
@@ -530,7 +530,7 @@ impl Pairing {
     }
 
     /// The former id a request names, by the secret its daemon polls with: the poll says it back (R18).
-    pub fn former_by_secret(&self, secret: &str) -> Option<String> {
+    pub fn former_by_secret(&self, secret: &str) -> Result<Option<String>, &'static str> {
         let hash = to_hex(&sha256(secret.as_bytes()));
         self.db
             .lock()
@@ -542,8 +542,7 @@ impl Pairing {
                 |r| r.get(0),
             )
             .optional()
-            .ok()
-            .flatten()
+            .map_err(|_| "store")
     }
 
     /// At an approval: the Soul `grant` is now paired for the world its request named, if it named one.

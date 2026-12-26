@@ -14,7 +14,7 @@ exporter writes, how many rows a Soul's copy held, and the id scope.
 
 | World | Template | Rows | Queries |
 | --- | --- | --- | --- |
-| `eden` | `worlds/templates/eden-2026.json` | 10,414 | 116 |
+| `eden` | `worlds/templates/eden-2026.json` | 10,412 | 116 |
 | `mars` | `worlds/templates/mars-two.json` (the Mars campus: Chiba, Mimos, the kitchen, the camps) | 210 | 108 |
 | `hamlet` | `worlds/templates/hello-hamlet.json` (the small world: a cottage, three halls, a pond) | 66 | 42 |
 

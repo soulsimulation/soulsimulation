@@ -176,6 +176,19 @@
           "event": "dosed"
         }
       ]
+    },
+    "fill_beans": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "beans", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "beans", "to": 6, "event": "beans_filled" }]
     }
   },
   "motion": { "how": "one_hand" },
@@ -191,7 +204,8 @@
     "grinder": "grinder",
     "grind_first": "Grind at least one supplied bean portion before dosing a mug.",
     "wash_first": "Wash and empty the selected coffee mug first; do not replace existing grounds or drink.",
-    "put_down_first": "Put down held objects before using this supported coffee grinder."
+    "put_down_first": "Put down held objects before using this supported coffee grinder.",
+    "still_enough": "There are beans left: grind them first."
   },
   "card": {
     "text": "card",

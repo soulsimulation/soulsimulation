@@ -160,7 +160,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-coffee-counter@2",
+     "def": "core/mars-coffee-counter@3",
      "name": "coffee-counter-1",
      "in": {
       "parent": "mimos",
@@ -188,7 +188,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-tea-table@2",
+     "def": "core/mars-tea-table@3",
      "name": "tea-table-2",
      "in": {
       "parent": "mimos",
@@ -202,7 +202,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-study-table@2",
+     "def": "core/mars-study-table@3",
      "name": "study-table-3",
      "in": {
       "parent": "mimos",
@@ -376,7 +376,7 @@
    "ops": [
     {
      "op": "place",
-     "def": "core/mars-prep-table@2",
+     "def": "core/mars-prep-table@3",
      "name": "prep-table-15",
      "in": {
       "parent": "kitchen",
@@ -401,7 +401,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-sink-counter-lip-2@2",
+     "def": "core/mars-sink-counter-lip-2@3",
      "name": "sink-counter-lip-2",
      "in": {
       "parent": "kitchen",
@@ -583,7 +583,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-dry-goods-long-shelf@2",
+     "def": "core/mars-dry-goods-long-shelf@3",
      "name": "dry-goods-long-shelf",
      "p": [
       -8.83,
@@ -713,7 +713,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-projector-table@1",
+     "def": "core/mars-projector-table@2",
      "name": "projector-table",
      "p": [
       -14.92,
@@ -746,7 +746,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-marzipan-desk-laptop@2",
+     "def": "core/mars-marzipan-desk-laptop@3",
      "name": "marzipan-desk-laptop",
      "p": [
       -10,
@@ -829,7 +829,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-tool-library-low-table@2",
+     "def": "core/mars-tool-library-low-table@3",
      "name": "tool-library-low-table",
      "p": [
       55.687,
@@ -1115,7 +1115,7 @@
     },
     {
      "op": "place",
-     "def": "core/mars-og-worktop@2",
+     "def": "core/mars-og-worktop@3",
      "name": "og-worktop",
      "p": [
       -59.824,
@@ -13170,6 +13170,68 @@
       -24.062
      ],
      "r": -1.431
+    }
+   ]
+  },
+  {
+   "group": "chiba",
+   "note": "#8503: what stands on Chiba's projector table, as things of their own: the projector and the presenter's laptop, where the table's model had them.",
+   "ops": [
+    {
+     "op": "place",
+     "def": "core/mars-projector@1",
+     "name": "projector",
+     "in": {
+      "parent": "projector-table",
+      "slot": "top"
+     },
+     "p": [
+      0.107,
+      0.016,
+      -0.24
+     ]
+    },
+    {
+     "op": "place",
+     "def": "core/mars-presenter-laptop@1",
+     "name": "presenter-laptop",
+     "in": {
+      "parent": "projector-table",
+      "slot": "top"
+     },
+     "p": [
+      -0.113,
+      0,
+      0.345
+     ]
+    },
+    {
+     "op": "set",
+     "id": "projector-table/projector",
+     "about": {
+      "title": "Projector",
+      "what": "The white projector on the projector table in Chiba.",
+      "aliases": [],
+      "kind": "projector",
+      "role": "part",
+      "in": "chiba",
+      "salience": 0
+     }
+    },
+    {
+     "op": "set",
+     "id": "projector-table/presenter-laptop",
+     "about": {
+      "title": "Presenter's Laptop",
+      "what": "The presenter's laptop on the projector table in Chiba.",
+      "aliases": [
+       "laptop"
+      ],
+      "kind": "laptop",
+      "role": "part",
+      "in": "chiba",
+      "salience": 0
+     }
     }
    ]
   }

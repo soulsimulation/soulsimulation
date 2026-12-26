@@ -687,12 +687,12 @@ pub(crate) mod support_tests {
 
     const ACTIVITY: &str =
         "souls:carry@12200000000000000000000000000000000000000000000000000000000000000b91";
-    const BOARD: &str =
+    pub(in crate::engine) const BOARD: &str =
         "souls:board@12200000000000000000000000000000000000000000000000000000000000000b92";
     const WALKER: &str =
         "souls:walker@12200000000000000000000000000000000000000000000000000000000000000b93";
 
-    fn n(s: &str) -> Name {
+    pub(in crate::engine) fn n(s: &str) -> Name {
         Name::new(s).expect("a name")
     }
 
@@ -761,7 +761,7 @@ pub(crate) mod support_tests {
         Header::read(&encode(&v).expect("bytes")).expect("a header")
     }
 
-    fn part(header: &Header, effects: &[Effect]) -> Part {
+    pub(in crate::engine) fn part(header: &Header, effects: &[Effect]) -> Part {
         let v = Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
             (
@@ -831,13 +831,32 @@ pub(crate) mod support_tests {
         entry: Option<&replica::rules::json::Value>,
         turn: Option<Quat>,
     ) -> (Engine, Tree, Controller, Act) {
+        let zs = [z];
+        let (e, tree, c, mut acts) =
+            crews_fixture(stranger, reach, hover_mm, &zs, solid, receiver, entry, turn);
+        (e, tree, c, acts.remove(0))
+    }
+
+    /// As [`board_fixture`], with a crew, its load and a third body at each of `zs`; `stranger` is where the first's is.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::engine) fn crews_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        zs: &[i64],
+        solid: bool,
+        receiver: bool,
+        entry: Option<&replica::rules::json::Value>,
+        turn: Option<Quat>,
+    ) -> (Engine, Tree, Controller, Vec<Act>) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
         let mut mint = Minter::new(Scope([0x71; 16]));
-        let bodies: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
-        let souls: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
-        let board = mint.mint().unwrap();
+        let three = 0..3 * zs.len();
+        let bodies: Vec<_> = three.clone().map(|_| mint.mint().unwrap()).collect();
+        let souls: Vec<_> = three.map(|_| mint.mint().unwrap()).collect();
+        let boards: Vec<_> = zs.iter().map(|_| mint.mint().unwrap()).collect();
         let gk = tree
             .node(tree.handle(ground).unwrap())
             .unwrap()
@@ -866,11 +885,16 @@ pub(crate) mod support_tests {
         rules.kinds.insert(WALKER.into(), kind("family"));
         rules.souls.extend(souls.iter().copied());
         let header = header(root, &gk);
-        let feet = [
-            Vec3::new(1_500_000, 0, z),
-            Vec3::new(-1_500_000, 0, z),
-            stranger.unwrap_or(Vec3::new(8_000_000, 0, 0)),
-        ];
+        let third = stranger.unwrap_or(Vec3::new(8_000_000, 0, 0));
+        let feet: Vec<_> = (zs.iter())
+            .flat_map(|&z| {
+                [
+                    Vec3::new(1_500_000, 0, z),
+                    Vec3::new(-1_500_000, 0, z),
+                    Vec3::new(third.x, third.y, third.z + z - zs[0]),
+                ]
+            })
+            .collect();
         let pose = |at| Pose {
             frame: Frame {
                 node: ground,
@@ -885,21 +909,21 @@ pub(crate) mod support_tests {
         };
         let creates = bodies
             .iter()
-            .zip(feet)
-            .map(|(b, at)| (*b, WALKER, at))
-            .chain([(board, BOARD, Vec3::new(0, 0, z))])
+            .zip(feet.iter())
+            .map(|(b, at)| (*b, WALKER, *at))
+            .chain((boards.iter().zip(zs)).map(|(b, z)| (*b, BOARD, Vec3::new(0, 0, *z))))
             .map(|(node, kind, at)| ChangeRec {
                 change: Change::Create {
                     node,
                     kind: n(kind),
                     pose: pose(at),
                     audience: Audience::Everyone,
-                    fields: if let Some(entry) = entry.filter(|_| node == board) {
+                    fields: if let Some(entry) = entry.filter(|_| kind == BOARD) {
                         let solids = sim::ground::scene::solids_for_entry(entry)
                             .unwrap()
                             .unwrap();
                         BTreeMap::from([(sim::ground::scene::F_SOLIDS, solids)])
-                    } else if solid && node == board {
+                    } else if solid && kind == BOARD {
                         let row =
                             Value::Array([0, 0, 1200, 100, 0, 0, 40].map(Value::Uint).to_vec());
                         BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
@@ -924,6 +948,7 @@ pub(crate) mod support_tests {
             rest: Rest::new(),
         };
         tree.commit(&header, &part(&header, &[e]), &rules).unwrap();
+        let z = zs.iter().max().unwrap();
         let corners = vec![
             [-20_000, 0, -20_000],
             [20_000, 0, -20_000],
@@ -940,7 +965,7 @@ pub(crate) mod support_tests {
             }],
         );
         let mut c = Controller::new();
-        for (b, at) in bodies.iter().zip(feet) {
+        for (b, &at) in bodies.iter().zip(&feet) {
             use replica::kinds::sizes::Build;
             let build = Build {
                 hover_mm: if *b == bodies[0] { hover_mm } else { 0 },
@@ -961,6 +986,31 @@ pub(crate) mod support_tests {
             vec![carry_kind(receiver)],
             Scope([0x72; 16]),
         );
+        let acts = (zs.iter().enumerate())
+            .map(|(k, &z)| {
+                let (of, first) = (3 * k..3 * k + 3, 100 + 10 * k as u64);
+                let crew = (
+                    &bodies[of.clone()],
+                    &souls[of.clone()],
+                    boards[k],
+                    &feet[of],
+                );
+                let made = (&mut engine, &mut tree, &mut mint, &mut c);
+                let with = (header.clone(), rules.clone(), ground);
+                one_crew(made, with, crew, (z, reach, receiver, first), (entry, turn))
+            })
+            .collect();
+        (engine, tree, c, acts)
+    }
+
+    /// One crew of two of [`crews_fixture`] with its load up: `(bodies, souls, load, feet)`, its intents from `first` on.
+    fn one_crew(
+        (engine, tree, mint, c): (&mut Engine, &mut Tree, &mut Minter, &mut Controller),
+        (header, rules, ground): (Header, replica::tree::Rules, Id),
+        (bodies, souls, board, feet): (&[Id], &[Id], Id, &[Vec3]),
+        (z, reach, receiver, first): (i64, i64, bool, u64),
+        (entry, turn): (Option<&replica::rules::json::Value>, Option<Quat>),
+    ) -> Act {
         let ask = |who: usize, intent| Ask {
             soul: souls[who],
             intent,
@@ -969,13 +1019,7 @@ pub(crate) mod support_tests {
         engine.activities.next = tree.next();
         let a = engine
             .activities
-            .propose(
-                &mut tree,
-                &mut mint,
-                ask(0, mint_id(100)),
-                &n(ACTIVITY),
-                ground,
-            )
+            .propose(tree, mint, ask(0, mint_id(first)), &n(ACTIVITY), ground)
             .unwrap();
         let mut roles = vec!["souls:carry-front", "souls:carry-back"];
         if receiver {
@@ -988,10 +1032,10 @@ pub(crate) mod support_tests {
             engine
                 .activities
                 .join(
-                    &mut tree,
-                    &mut mint,
-                    &mut c,
-                    ask(who, mint_id(101 + who as u64)),
+                    tree,
+                    mint,
+                    c,
+                    ask(who, mint_id(first + 1 + who as u64)),
                     bodies[who],
                     a,
                     &n(role),
@@ -1009,7 +1053,7 @@ pub(crate) mod support_tests {
         }
         carry
             .lift(
-                &mut tree,
+                tree,
                 0,
                 feet[0],
                 feet[1],
@@ -1018,7 +1062,7 @@ pub(crate) mod support_tests {
             )
             .unwrap();
         carry
-            .step(&mut tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
+            .step(tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
             .unwrap();
         let held = carry.load.held().unwrap();
         let mut holds = Holds {
@@ -1055,16 +1099,11 @@ pub(crate) mod support_tests {
         engine.activities.next = tree.next();
         engine
             .activities
-            .carry_grips(
-                &mut tree,
-                a,
-                &holds,
-                (5_000_000, Actor::World, Cause::World),
-            )
+            .carry_grips(tree, a, &holds, (5_000_000, Actor::World, Cause::World))
             .unwrap();
         engine.carries.insert(a, carry);
         engine.out.clear();
-        let act = Act {
+        Act {
             id: mint.mint().unwrap(),
             soul: souls[0],
             body: bodies[0],
@@ -1074,8 +1113,7 @@ pub(crate) mod support_tests {
                 3,
                 Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(1_000_000)]),
             )]),
-        };
-        (engine, tree, c, act)
+        }
     }
     #[test]
     fn i9386_a_moved_ancestor_displaces_the_material_of_its_child() {
@@ -1279,7 +1317,7 @@ pub(crate) mod support_tests {
         );
     }
 
-    fn mint_id(n: u64) -> Id {
+    pub(in crate::engine) fn mint_id(n: u64) -> Id {
         Id::new(Scope([0x73; 16]), n).unwrap()
     }
 
@@ -2685,10 +2723,10 @@ pub(crate) mod support_tests {
             // low beam in the open and only the tilt prevents landing.
             assert!(
                 e.retirement_rest(&Controller::new(), &tree, &mut carry, 6_050_000, None, true)
-                    .is_none()
+                    .is_err()
             );
             let rest = e.retirement_rest(&c, &tree, &mut carry, 6_050_000, None, true);
-            assert_eq!(rest.map(|r| r.0), can_land.then_some([0, 0]));
+            assert_eq!(rest.ok().map(|r| r.0), can_land.then_some([0, 0]));
             if !can_land {
                 assert_eq!(carry.hoist.unwrap().at, h.at);
                 e.retirement_reply(&tree, &carry, Some(h), false);
@@ -2764,6 +2802,222 @@ pub(crate) mod support_tests {
         }
     }
 
+    /// #9464: the load a run ended itself on is left held at the next start, and said on its crew's node at the first
+    /// tick. A replay given the recorded input does the same with neither the note nor the build's name; with no such
+    /// input it leaves nothing held. A note of another build, or one already taken, changes nothing.
+    #[test]
+    fn i9464_a_load_left_held_is_on_the_log_and_replays_without_the_note() {
+        use crate::stalled::{Left, Note};
+        type Given = Option<BTreeMap<Id, Left>>;
+        let run = |build: &str, note: Option<&str>, given: Given| {
+            let (mut e, tree, mut c, act) = fixture(None, 400_000);
+            let town = town(&e, &tree, &act);
+            let key = act.target.unwrap();
+            let load = e.carries.remove(&key).unwrap().board;
+            e.activities.next = tree.next();
+            e.riding.push((key, load));
+            let note = note.map(|build| Note {
+                build: build.into(),
+                crew: key,
+                load,
+                at: 7,
+            });
+            let mut e = e.with_note(build.into(), note, given, Default::default());
+            e.tick(
+                &tree,
+                &mut c,
+                &mut sim::slots::Slots::new(),
+                &town,
+                6_000_000,
+            );
+            let held = e.kept.contains_key(&key);
+            (e.out.clone(), std::mem::take(&mut e.left_now), held)
+        };
+        let (live, recorded, held) = run("b1", Some("b1"), None);
+        assert!(held, "it is not tried again unasked");
+        assert_eq!(recorded.len(), 1);
+        use replica::effects::{Body, Change};
+        let written = live.iter().any(|e| match &e.body {
+            Body::Changes(cs) => cs.iter().any(|c| match &c.change {
+                Change::Set {
+                    node, field, to, ..
+                } => {
+                    *field == sim::activity::carry::F_LEFT_HELD
+                        && (*node, to) == (recorded[0].0, &recorded[0].1)
+                }
+                _ => false,
+            }),
+            _ => false,
+        });
+        assert!(written, "the fact is on the crew's node");
+        let given: BTreeMap<Id, Left> = recorded
+            .iter()
+            .map(|(crew, v)| (*crew, Left::read(v).expect("what the node says")))
+            .collect();
+        let (replayed, again, _) = run("another", None, Some(given));
+        assert_eq!(replayed, live, "the same effects without the note");
+        assert_eq!(again, recorded);
+        let (plain, none, held) = run("b1", None, None);
+        assert!(!held && none.is_empty() && plain != live);
+        assert_eq!(
+            run("b1", Some("b0"), None),
+            (plain.clone(), Vec::new(), false)
+        );
+        assert_eq!(run("b1", None, Some(BTreeMap::new())).0, plain);
+    }
+
+    /// #9464, #5665: no walk of a crew is taken while a restart still holds its load, and its answer says why.
+    #[test]
+    fn i9464_no_walk_is_taken_with_a_load_the_restart_still_holds() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let load = e.carries.remove(&key).unwrap().board;
+        let first = e.activities.members(key).unwrap()[0].clone();
+        let front = first.body;
+        let ask = sim::activity::Ask {
+            soul: first.soul,
+            intent: act.id,
+            at: 5_000_000,
+        };
+        e.activities.next = tree.next();
+        e.activities.start(&mut tree, &mut c, ask, key).unwrap();
+        e.activities.next = tree.next();
+        assert!(e.rider_held(
+            &mut tree,
+            &c,
+            (key, load),
+            6_000_000,
+            None,
+            super::super::RESTARTED
+        ));
+        let walk = |e: &Engine, tree: &Tree| {
+            let named = BTreeMap::from([(super::super::CREW_WALK, key.to_value())]);
+            e.bound(tree, front, "eden:walk", None, &named)
+                .map(|r| (r.name, r.detail.to_string()))
+        };
+        let refused = |said: Option<(&'static str, String)>, why: &str| {
+            let (name, detail) = said.expect("refused");
+            assert_eq!(name, "in-a-crew");
+            assert!(detail.contains(why), "{detail}");
+        };
+        refused(walk(&e, &tree), "in its turn, so this walk");
+        // Its turn came, and its landing is judged off the clock, or found no room.
+        e.owed.clear();
+        refused(walk(&e, &tree), "once it can rest there");
+        // #9719: as long as places between the rings are still to be looked at, too. Once none near takes it, only its
+        // crew can bring it to one, and the walk is taken.
+        e.between.insert(key, super::super::SHIFTS - 1);
+        assert!(e.looks_on(key));
+        refused(walk(&e, &tree), "once it can rest there");
+        e.between.insert(key, super::super::SHIFTS);
+        assert!(!e.looks_on(key));
+        e.no_ground.insert(key);
+        // Not known to hold it as they must, they would leave it behind: refused, with what they can do.
+        refused(walk(&e, &tree), "cannot carry it on");
+        refused(walk(&e, &tree), "try: activity:leave");
+        e.carries.get_mut(&key).unwrap().span = 3_000_000;
+        assert_eq!(walk(&e, &tree), None);
+        // Nor can too few of them.
+        let takes = std::mem::replace(&mut e.carries.get_mut(&key).unwrap().load.crew, 3);
+        refused(walk(&e, &tree), "cannot carry it on");
+        e.carries.get_mut(&key).unwrap().load.crew = takes;
+        // Nor with one of its sides in the place of an end that left.
+        let back = e.activities.members(key).unwrap()[1].body;
+        e.carries.get_mut(&key).unwrap().sides = vec![(back, [0, 0])];
+        refused(walk(&e, &tree), "cannot carry it on");
+        e.carries.get_mut(&key).unwrap().sides.clear();
+        // The walk takes the load along: it is kept no more, though no landing of it is being judged.
+        let (kept, said, judged) = (
+            e.kept.clone(),
+            e.waiting_said.clone(),
+            e.kept_judged.clone(),
+        );
+        e.no_break_off(key);
+        e.walked(&tree, &mut c, front, act.id, 6_000_000, true, None, None);
+        assert!(!e.kept.contains_key(&key));
+        (e.kept, e.waiting_said, e.kept_judged) = (kept, said, judged);
+        e.led.clear();
+        e.carries.get_mut(&key).unwrap().span = 0;
+        e.no_ground.clear();
+        e.between.clear();
+        use crate::stalled::Tried;
+        for (tried, next) in [
+            (Tried::No, "carry:set-down tries"),
+            (Tried::Asked, "when its last holder leaves"),
+            (Tried::Ended, "only another build"),
+        ] {
+            let left = crate::stalled::Left {
+                load: Some(load),
+                build: "b".into(),
+                tried,
+                at: 1,
+            };
+            e.left.insert(key, left);
+            refused(walk(&e, &tree), next);
+        }
+        // Owed again, it is set down in its turn.
+        e.left.clear();
+        e.owed.insert(key);
+        assert!(e.restart_owes());
+        let town = town(&e, &tree, &act);
+        let mut slots = sim::slots::Slots::new();
+        e.tick(&tree, &mut c, &mut slots, &town, 6_050_000);
+        assert!(!e.restart_owes());
+        assert!(e.carries.get(&key).is_none_or(Carry::lowering));
+    }
+
+    /// #9464: of loads held one above another the lowest is set down first; the one above waits while that one is still
+    /// to come down, and is never set down through one that stays held.
+    #[test]
+    fn i9464_a_load_held_above_another_waits_for_it() {
+        let (mut e, mut tree, c, act) = fixture(None, 400_000);
+        let upper = act.target.unwrap();
+        let high = e.carries.remove(&upper).unwrap();
+        let mut low = high.planning_copy();
+        let (lower, apart) = (mint_id(400), mint_id(402));
+        low.activity = lower;
+        low.board = mint_id(401);
+        let mut far = high.planning_copy();
+        far.activity = apart;
+        far.board = mint_id(403);
+        let at = |x: i64, y: i64| Some(((Vec3::new(x, y, 0), Quat::IDENTITY), None));
+        for (a, k, here) in [
+            (upper, high, at(0, 1_200_000)),
+            (lower, low, at(100_000, 700_000)),
+            (apart, far, at(20_000_000, 1_500_000)),
+        ] {
+            let mut k = k;
+            k.track.clear();
+            k.hoist = None;
+            e.carries.insert(a, k);
+            e.kept.insert(a, (super::super::RESTARTED, here));
+            e.owed.insert(a);
+        }
+        e.activities.next = tree.next();
+        assert_eq!(e.held_below(upper), Some(lower));
+        assert_eq!((e.held_below(lower), e.held_below(apart)), (None, None));
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), Some(lower));
+        // The lower one is left held: the one beside goes on, and the one above is held too, never tried.
+        e.owed.remove(&lower);
+        let left = crate::stalled::Left {
+            load: None,
+            build: String::new(),
+            tried: crate::stalled::Tried::No,
+            at: 1,
+        };
+        e.left.insert(lower, left);
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), Some(apart));
+        e.owed.remove(&apart);
+        e.carries.remove(&apart);
+        e.kept.remove(&apart);
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), None);
+        assert!(!e.owed.contains(&upper));
+        // Once it is gone the one above is tried.
+        e.carries.remove(&lower);
+        e.kept.remove(&lower);
+        assert_eq!(e.kept_turn(&mut tree, &c, 6_000_000), Some(upper));
+    }
+
     #[test]
     fn i9372_expiry_over_a_bystander_keeps_the_ordinary_restart_clearance() {
         let run = |early: bool| {
@@ -2831,7 +3085,6 @@ pub(crate) mod support_tests {
                 .set_apart([all[1].role.clone()].into_iter().collect());
             let carry = e.carries.remove(&key).unwrap();
             let board = carry.board;
-            let ground = carry.ground;
             // Sentinels for the riders on either side in the restore list.
             let mut ids = Minter::new(Scope([0x72; 16]));
             let mut pair = || (ids.mint().unwrap(), ids.mint().unwrap());
@@ -2839,7 +3092,8 @@ pub(crate) mod support_tests {
             e.riding = vec![kept[0], (key, board), kept[1]];
             for (step, index) in order.into_iter().enumerate() {
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000));
+                let gone = e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000);
+                assert_eq!(gone, step == 0);
                 assert_eq!(e.riding, kept);
                 let n = tree.node(tree.handle(board).unwrap()).unwrap();
                 if step == 0 {
@@ -2849,15 +3103,281 @@ pub(crate) mod support_tests {
                     assert!(holds.of(all[1 - index].body).is_some());
                     assert!(e.carries.contains_key(&key));
                 } else {
-                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
-                    assert!(tree.handle(key).is_none());
-                    assert!(!e.carries.contains_key(&key));
+                    // #9493: nobody has judged a landing here, so the last one's body holds on.
+                    assert_eq!(n.parent(), Some(key));
+                    let holds = super::super::holds_on(&tree, key).unwrap();
+                    assert!(holds.of(all[index].body).is_some());
+                    assert!(e.carries.contains_key(&key));
                 }
                 for m in &all {
                     assert!(c.body(m.body).is_some());
                 }
             }
         }
+    }
+
+    /// #9493: the last holder of a load nobody can set down yet. Its client lost, its body holds on, also where this
+    /// build must not work the load out (#9464). Its kind withdrawn, it is let go and the activity ends, as before.
+    #[test]
+    fn i9493_only_a_lost_client_holds_on() {
+        use super::super::{Left, WorldLeave};
+        use crate::stalled::Tried;
+        for (why, left_out) in [
+            (WorldLeave::Gone(5_000_000), None),
+            (WorldLeave::Gone(5_000_000), Some(Tried::No)),
+            (WorldLeave::Gone(5_000_000), Some(Tried::Ended)),
+            (WorldLeave::Withdrawn("souls:kind-withdrawn"), None),
+        ] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            // Its landing is judged beside the clock: with nobody to judge it, it would be on its way down at once.
+            e.judges = matches!(why, WorldLeave::Gone(_)) && left_out.is_none();
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            let board = e.carries[&key].board;
+            e.activities.next = tree.next();
+            assert!(e.gone_one(&mut tree, &mut c, all[0].soul, 5_000_000, 6_000_000));
+            e.no_ground.insert(key);
+            if let Some(tried) = left_out {
+                let left = crate::stalled::Left {
+                    load: Some(board),
+                    build: String::new(),
+                    tried,
+                    at: 1,
+                };
+                e.left.insert(key, left);
+            }
+            e.activities.next = tree.next();
+            let holds_on = matches!(why, WorldLeave::Gone(_));
+            let left = e.leave_for_world(&mut tree, &mut c, key, all[1].soul, why, 6_050_000);
+            // Asked about again when something changes, not every so often: that would keep the world awake.
+            assert!(left != Left::Again, "left out {left_out:?}");
+            assert_eq!(e.activities.members(key).is_some(), holds_on);
+            let n = tree.node(tree.handle(board).unwrap()).unwrap();
+            assert_eq!(n.parent() == Some(key), holds_on);
+            assert_eq!(e.held_on.len(), usize::from(holds_on));
+            if !holds_on {
+                continue;
+            }
+            assert!(e.kept_changed().is_empty(), "nothing changed");
+            assert!(!e.landing_judged(), "and the world may sleep");
+            // Its load lies: it is asked again, once.
+            let carry = e.carries.remove(&key).unwrap();
+            assert_eq!(e.kept_changed(), [(all[1].soul, 5_000_000)]);
+            assert!(e.kept_changed().is_empty());
+            // So it is when another takes hold, and never once its client is back.
+            e.carries.insert(key, carry);
+            e.held_on.insert((key, all[1].soul), (5_000_000, 0));
+            assert_eq!(e.kept_changed(), [(all[1].soul, 5_000_000)]);
+            e.held_on.insert((key, all[1].soul), (5_000_000, 0));
+            e.kept_retain(|_| None);
+            assert!(e.held_on.is_empty());
+        }
+    }
+
+    /// #9493: a load only a lost client's body holds, and nothing takes, is judged at once, then after 1, 2, 4 s and so
+    /// on to 60 s; at once again when a body in its way moves or its crew changes.
+    #[test]
+    fn i9493_a_load_nothing_takes_is_judged_at_a_slowing_pace() {
+        const S: i64 = 1_000_000;
+        let (mut e, tree, c, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let due = |e: &Engine, now| e.slow_due(&tree, &c, key, now, &Default::default());
+        assert!(due(&e, 0), "one not asked slowly always is");
+        e.slow_down(key, 0);
+        let mut now = 0;
+        for wait in [1, 2, 4, 8, 16, 32, 60, 60] {
+            assert!(due(&e, now));
+            e.slow_judged(&tree, &c, key, None, now);
+            assert!(!due(&e, now + wait * S - 1));
+            now += wait * S;
+        }
+        // One in its way who has gone since.
+        e.waiting_said.insert(key, [mint_id(900)].into());
+        e.slow_judged(&tree, &c, key, None, now);
+        assert!(!due(&e, now + S));
+        let slow = e.slow.get_mut(&key).unwrap();
+        slow.near.insert(mint_id(900), (Some(Vec3::ZERO), false));
+        assert!(due(&e, now + S));
+        e.slow_judged(&tree, &c, key, None, now + S);
+        assert!(due(&e, now + 2 * S), "and starts anew");
+        e.slow_judged(&tree, &c, key, None, now + 2 * S);
+        e.slow.get_mut(&key).unwrap().crew += 1;
+        assert!(due(&e, now + 2 * S));
+    }
+
+    /// #10083: what the clock does not watch can end unseen. Met at any one look of a round, it has the load judged every
+    /// second until something watched changes; not one whose client is lost.
+    #[test]
+    fn i10083_what_is_not_watched_is_asked_again_every_second() {
+        use super::super::lowering::Barred;
+        const S: i64 = 1_000_000;
+        let round = i64::from(super::super::SHIFTS) + 1;
+        let there = Vec3::new(0, 0, 1_000_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(there), 400_000);
+        let key = act.target.unwrap();
+        let who = |id: &Id| c.body(*id).unwrap().pose.position == there;
+        let who = c.ids().find(who).unwrap();
+        e.kept.insert(key, ("souls:partner-left", None));
+        e.between.insert(key, super::super::SHIFTS);
+        e.no_ground.insert(key);
+        // Whether it is judged at `now`: it finds no place, and `more` says that a guard refused one.
+        let mut judged = |e: &mut Engine, c: &Controller, more: bool, now: i64| {
+            let turn = e.kept_turn(&mut tree, c, now) == Some(key);
+            if turn {
+                let by = c.body(who).map(|_| who).into_iter().collect();
+                e.slow_judged(&tree, c, key, Some(Barred { by, more }), now);
+            }
+            turn
+        };
+        for n in 0..round {
+            assert!(judged(&mut e, &c, n == 2, n * HOIST_TICK), "look {n}");
+        }
+        let mut last = (round - 1) * HOIST_TICK;
+        for n in 0..20 {
+            assert!(!judged(&mut e, &c, false, last + S - 1), "{n}");
+            last += S;
+            assert!(judged(&mut e, &c, false, last), "{n}");
+        }
+        // The one in the way has gone: a round anew, and nothing unseen in it.
+        c.remove(who);
+        for n in 1..=round {
+            assert!(
+                judged(&mut e, &c, false, last + n * HOIST_TICK),
+                "again {n}"
+            );
+        }
+        last += round * HOIST_TICK;
+        for wait in [1, 2, 4] {
+            assert!(!judged(&mut e, &c, false, last + wait * S - 1), "{wait} s");
+            last += wait * S;
+            assert!(judged(&mut e, &c, false, last), "{wait} s");
+        }
+        // One whose client is lost is judged ever more seldom all the same.
+        e.slow_down(key, last);
+        for wait in [8, 16, 32, 60] {
+            assert!(
+                !judged(&mut e, &c, true, last + wait * S - 1),
+                "lost, {wait} s"
+            );
+            last += wait * S;
+            assert!(judged(&mut e, &c, true, last), "lost, {wait} s");
+        }
+    }
+
+    /// #10083: a crew's load that no place near takes is judged at every tick until every place was looked at, then after
+    /// 1, 2, 4 s and so on to 16 s. As soon as one who barred a place stands otherwise, a thing near it comes or goes or
+    /// one of its crew asks to leave, it is judged at every tick again until every place was looked at anew.
+    #[test]
+    fn i10083_a_load_nothing_takes_is_judged_again_once_what_bars_it_changes() {
+        use super::super::lowering::Barred;
+        const S: i64 = 1_000_000;
+        let round = i64::from(super::super::SHIFTS) + 1;
+        let there = Vec3::new(0, 0, 1_000_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(there), 400_000);
+        let key = act.target.unwrap();
+        let who = |id: &Id| c.body(*id).unwrap().pose.position == there;
+        let who = c.ids().find(who).unwrap();
+        e.kept.insert(key, ("souls:partner-left", None));
+        e.between.insert(key, super::super::SHIFTS);
+        e.no_ground.insert(key);
+        // One tick at `now`: whether the load is judged. It finds no place, `by` in the way.
+        let judged = |e: &mut Engine, tree: &mut Tree, c: &Controller, by: &[Id], now| {
+            let turn = e.kept_turn(tree, c, now) == Some(key);
+            if turn {
+                let barred = Barred {
+                    by: by.iter().copied().collect(),
+                    more: false,
+                };
+                e.slow_judged(tree, c, key, Some(barred), now);
+            }
+            turn
+        };
+        // At how many ticks in a row from `now` on it is judged, and the last of them.
+        let row = |e: &mut Engine, tree: &mut Tree, c: &Controller, by: &[Id], now: i64| {
+            let n = (0..100).take_while(|n| judged(e, tree, c, by, now + n * HOIST_TICK));
+            let n = i64::try_from(n.count()).unwrap();
+            (n, now + (n - 1) * HOIST_TICK)
+        };
+        let (times, mut last) = row(&mut e, &mut tree, &c, &[who], 0);
+        assert_eq!(times, round, "every place is looked at first");
+        for wait in [1, 2, 4, 8, 16, 16] {
+            assert!(!judged(&mut e, &mut tree, &c, &[who], last + wait * S - 1));
+            last += wait * S;
+            assert!(judged(&mut e, &mut tree, &c, &[who], last), "{wait} s");
+        }
+        // The one in the way has gone.
+        c.remove(who);
+        let (times, last) = row(&mut e, &mut tree, &c, &[], last + HOIST_TICK);
+        assert_eq!(times, round, "gone");
+        assert!(!judged(&mut e, &mut tree, &c, &[], last + S - 1));
+        // A thing far off changes nothing, one near does, and so does its going.
+        let ground = e.carries[&key].ground;
+        let set = |tree: &Tree, change: Change, node: Id| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: 5_500_000,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            let (header, mut next) = (e.header.clone(), tree.frozen());
+            let rules = e.rules.clone();
+            next.commit(&header, &part(&header, &[effect]), &rules)
+                .unwrap();
+            next
+        };
+        let post = |node: Id, x: i64| {
+            let row = Value::Array([0, 0, 100, 100, 0, 0, 3000].map(Value::Uint).to_vec());
+            Change::Create {
+                node,
+                kind: n(BOARD),
+                pose: Pose {
+                    frame: Frame {
+                        node: ground,
+                        slot: None,
+                    },
+                    position: Vec3::new(x, 0, 2_000_000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: ground,
+                        height: 0,
+                    },
+                },
+                audience: Audience::Everyone,
+                fields: BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))]),
+            }
+        };
+        let mut far = set(&tree, post(mint_id(910), 15_000_000), ground);
+        let mut near = set(&far, post(mint_id(911), 500_000), ground);
+        let gone = Change::Remove { node: mint_id(911) };
+        let mut gone = set(&near, gone, mint_id(911));
+        let now = last + HOIST_TICK;
+        assert!(!judged(&mut e, &mut far, &c, &[], now), "far off");
+        let (times, last) = row(&mut e, &mut near, &c, &[], now);
+        assert_eq!(times, round, "a post beside it");
+        let (times, last) = row(&mut e, &mut gone, &c, &[], last + HOIST_TICK);
+        assert_eq!(times, round, "and gone again");
+        // A leave is not kept waiting for the next time, nor does it have the load judged at every tick while it waits.
+        let first = e.activities.everyone(key).unwrap()[0].clone();
+        let mut leave = act.clone();
+        (leave.id, leave.verb) = (mint_id(912), super::super::Verb::Leave);
+        (leave.body, leave.soul) = (first.body, first.soul);
+        e.held.insert(key, vec![leave]);
+        let (times, last) = row(&mut e, &mut gone, &c, &[], last + HOIST_TICK);
+        assert_eq!(times, round, "a leave");
+        assert!(!judged(&mut e, &mut gone, &c, &[], last + S - 1));
+        assert!(judged(&mut e, &mut gone, &c, &[], last + S));
+        // The world does not sleep over one whose client is there.
+        assert!(!e.slow[&key].lost);
     }
 
     #[test]
@@ -2884,15 +3404,16 @@ pub(crate) mod support_tests {
                 e.prepare_landing(&tree, key, held, now).unwrap();
                 let ready = e.assembled().0.pop().unwrap();
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now));
-                assert!(e.landing_changed(&tree, &ready, None));
+                let gone = e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now);
+                assert_eq!(gone, k == 0);
+                // #9493: the last one's body holds on, so the landing prepared for it stands.
+                assert_eq!(e.landing_changed(&tree, &ready, None), k == 0);
                 let n = tree
                     .node(tree.handle(board).expect("the load survives its crew"))
                     .unwrap();
                 if k == 1 {
-                    assert!(tree.handle(key).is_none());
-                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
-                    assert!(!e.carries.contains_key(&key));
+                    assert_eq!(n.parent(), Some(key));
+                    assert!(e.carry_landings.contains_key(&key));
                     break;
                 }
                 assert_eq!(e.activities.everyone(key).unwrap().len(), 1);
@@ -3110,6 +3631,39 @@ pub(crate) mod support_tests {
         e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
             .expect("clear turn with actual duration");
         assert!(c.carried(act.body));
+    }
+
+    /// #7773, the read of cut 2h: a crew restored without its claims, its bodies in the world, is not refused a turn
+    /// for want of them: the turn reads a body's family from the body itself. Only a body the controller does not have
+    /// has none, and that one is refused before (`body is missing`).
+    #[test]
+    fn i7773_a_crew_that_holds_no_claims_turns_its_load() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        e.controller_tick = Some(125_000);
+        let town = town(&e, &tree, &act);
+        let crew: Vec<Id> = e
+            .activities
+            .members(act.target.unwrap())
+            .unwrap()
+            .iter()
+            .map(|m| m.body)
+            .collect();
+        for &b in &crew {
+            let held: Vec<_> = c.claims(b).unwrap().running().keys().copied().collect();
+            println!("i7773: {} held {} claim(s)", show(b), held.len());
+            for d in held {
+                c.release(b, d).unwrap();
+            }
+            assert!(c.claims(b).unwrap().running().is_empty());
+        }
+        e.turn_act(&mut tree, &mut c, &town, &act, 5_000_000)
+            .expect("a crew with no claims turns");
+        assert!(crew.iter().all(|b| c.carried(*b)));
+        let gone = mint_id(9_999);
+        assert!(c.body(gone).is_none() && c.claims(gone).is_none());
+        let track = track(vec![Vec3::new(1, 0, 1)], crew[0], 1_000);
+        let r = check_track_support(&c, gone, &track, &town, 125_000, 0).unwrap_err();
+        assert!(r.detail.contains("body is missing"), "{r:?}");
     }
 
     fn rectangle(x0: i32, z0: i32, x1: i32, z1: i32) -> Piece {

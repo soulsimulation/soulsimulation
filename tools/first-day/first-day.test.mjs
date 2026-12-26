@@ -14,7 +14,7 @@ import { targetsOf, PLAYBOOK, SOUL_NAME, farPlace, WORLD_FIRST_KIND, placedExpec
 import { worldSkipped, liveChecks, LIVE_BOUND_SEC, endStep, stepSeven, stopAll } from './first-day.mjs';
 import { company, COMPANY_NAME, HEARING_M } from './company.mjs';
 import { archiveMadeSince, allArchived, OWN_WORLDS } from '../release/made-worlds.mjs';
-import { thingIds, cameraOnThings, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
+import { thingIds, cameraOnThings, clearSide, settingsMissing, thingsOnPage, openGod, closeGod, godCheck, GOD_PANEL, GOD_BUTTON } from './page.mjs';
 
 const init = (extra = {}) => ({ type: 'system', subtype: 'init', cwd: '/tmp/first-day-agent-x', skills: ['debug'], slash_commands: ['debug'], mcp_servers: [], memory_paths: { auto: '/nowhere/memory/' }, ...extra });
 
@@ -615,6 +615,69 @@ test('#8304: over Broadcast, W3 asks the page to fly its own camera to the place
   const b = stage(false);
   assert.equal((await cameraOnThings(page(b.w), ['bench-1'])).looking, false, 'a camera the page took back is said so');
   b.stop();
+});
+
+// #9562: 0.197's W3: a bench at 0, 0, 0, the camera 12 m off, and a birch's crown on the line between them
+const inPage = (w) => ({ evaluate: async (fn, arg) => { globalThis.window = w; try { return await fn(arg); } finally { delete globalThis.window; } } });
+function benchStage({ at = [0, 0, 0], blocks = [] }) {
+  class V {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    clone() { return new V(this.x, this.y, this.z); }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(o) { return this.set(o.x, o.y, o.z); }
+    sub(o) { return this.set(this.x - o.x, this.y - o.y, this.z - o.z); }
+    lengthSq() { return this.x ** 2 + this.y ** 2 + this.z ** 2; }
+    normalize() { const l = Math.sqrt(this.lengthSq()) || 1; return this.set(this.x / l, this.y / l, this.z / l); }
+    addScaledVector(o, k) { return this.set(this.x + o.x * k, this.y + o.y * k, this.z + o.z * k); }
+    project() { return this.set(0, 0, 0.5); }
+  }
+  const camera = { position: new V(9.6, 5.4, 7.2), lookAt() {}, getWorldDirection() {} }, controls = { target: new V(at[0], at[1] + 0.5, at[2]), update() {} };
+  // a ball (a tree's crown) answers a line as a mesh does: where the line first meets it
+  const ball = ({ name, c, r }) => ({ name, visible: true, isMesh: true, children: [], raycast({ ray: { origin: o, direction: d } }, hits) {
+    const v = [c[0] - o.x, c[1] - o.y, c[2] - o.z], t = v[0] * d.x + v[1] * d.y + v[2] * d.z, off = v[0] ** 2 + v[1] ** 2 + v[2] ** 2 - t * t;
+    if (off > r * r) return;
+    const distance = t - Math.sqrt(r * r - off);
+    if (distance > 0) hits.push({ distance, point: { x: o.x + d.x * distance, y: o.y + d.y * distance, z: o.z + d.z * distance } });
+  } });
+  const scene = { visible: true, children: [] }, group = { parent: scene, visible: true, children: [ball({ name: 'benches', c: [at[0], at[1] + 0.4, at[2]], r: 0.3 }), ...blocks.map(ball)] };
+  scene.children.push(group);
+  const model = { entities: new Map([['b', { def: 'core-bench@1' }]]), worldPose: () => ({ x: at[0], y: at[1], z: at[2], yaw: 0 }), resolvedDef: (d) => d, bake: () => ({ box: [1.6, 0.9, 0.6] }) };
+  const w = Object.assign(new EventTarget(), { __soulsEntity: { layer: { model, group, keptView: () => ({ visible: true }) }, camera, controls, transportFrame: () => ({ entities: {} }) } });
+  // the page's own flight keeps the side it starts from
+  w.addEventListener('sim:fly-to', (e) => { e.detail.taken = true; });
+  return { w, camera };
+}
+const BIRCH = { name: 'scatter pool: birch', c: [4.8, 2.95, 3.6], r: 1.5 };
+
+test('#9562: W3: a tree in front of the placed bench: the camera goes round to a side the bench is seen from', async () => {
+  const { w, camera } = benchStage({ blocks: [BIRCH] });
+  const [before] = await thingsOnPage(inPage(w), ['b']);
+  assert.deepEqual(before.sight, { seen: 0, by: 'scatter pool: birch' });
+  assert.deepEqual(placedChecks([before], WORLD_FIRST_KIND).checks.filter((c) => !c.ok).map((c) => [c.check, c.detail]), [['placed-in-sight', '0 % of it seen, the rest behind scatter pool: birch']], 'in the middle of the picture, and hidden');
+  const side = await clearSide(inPage(w), 'b');
+  assert.deepEqual([side.turned, side.seen, side.before.by], [45, 1, 'scatter pool: birch']);
+  assert.ok(Math.abs(Math.hypot(camera.position.x, camera.position.z) - 12) < 1e-9 && camera.position.y === 5.4, 'as far off and as high as before');
+  assert.deepEqual(placedChecks(await thingsOnPage(inPage(w), ['b']), WORLD_FIRST_KIND).checks.filter((c) => !c.ok), []);
+});
+
+test('#9562: W3: a bench in plain view keeps the camera; one hidden from every side still fails', async () => {
+  const open = benchStage({}), was = { ...open.camera.position };
+  assert.deepEqual(await clearSide(inPage(open.w), 'b'), { turned: 0, seen: 1, before: { seen: 1, by: null } });
+  assert.deepEqual({ ...open.camera.position }, was);
+  // under the ground, or inside something: what covers it is there from every side
+  const buried = benchStage({ at: [0, -3, 0], blocks: [{ name: 'entity-terrain 0,0', c: [0, -3, 0], r: 2.9 }] });
+  assert.deepEqual([(await clearSide(inPage(buried.w), 'b')).turned, (await clearSide(inPage(buried.w), 'b')).seen], [0, 0]);
+  assert.deepEqual(placedChecks(await thingsOnPage(inPage(buried.w), ['b']), WORLD_FIRST_KIND).checks.filter((c) => !c.ok).map((c) => c.check), ['placed-in-sight']);
+  assert.equal(await clearSide({ evaluate: async () => { throw new Error('page closed'); } }, 'b'), null);
+});
+
+test('#9562: W1 names a new world drawn without its things\' settings', async () => {
+  const page = (plain) => inPage({ __soulsStreamScene: plain && { plain } });
+  assert.match(await settingsMissing(page(['eden:x: its solids as boxes', "params this world's import does not carry (before W3: colours, roofs, a door's size): the def's defaults"])), /^params this world's import does not carry/);
+  assert.equal(await settingsMissing(page(['eden:x: its solids as boxes'])), null);
+  assert.equal(await settingsMissing(page(null)), null);
+  // the words are the page's own
+  assert.match(readFileSync(new URL('../../apps/web/src/v2-engine/source/stream-scene.ts', import.meta.url), 'utf8'), /params this world's import does not carry/);
 });
 
 test('#8054: the run\'s end (retire, archive, report) is awaited before the finally closes the browser', () => {

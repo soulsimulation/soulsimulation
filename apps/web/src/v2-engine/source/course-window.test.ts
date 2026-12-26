@@ -50,7 +50,7 @@ export class StreamPlayer {
   verify() {}
   query() { return new Uint8Array([0x80]); }
   snapshot() { return globalThis.__snapshot; }
-  samples() { return '[]'; }
+  samples() { return JSON.stringify(globalThis.__samples?.() ?? []); }
   events() { return globalThis.__events?.() ?? new Uint8Array([0x80]); }
   publicHash() { return ''; }
   free() {}
@@ -65,14 +65,14 @@ const world = [new Uint8Array(16).fill(7), 1], balloon = [new Uint8Array(16).fil
 ]);
 const balloonId = `${'09'.repeat(16)}.1`;
 
-type Posted = { t: string; message?: string; p?: { number: number; from: number; to: number; courses?: Record<string, number[]>; leaves?: Record<string, number> } };
+type Posted = { t: string; message?: string; p?: { stands?: boolean; number: number; from: number; to: number; courses?: Record<string, number[]>; leaves?: Record<string, number> } };
 /** Starts a worker on a stream of `newest + 1` parts; `delay(path)` is how long each read takes, `edge()` how it answers. */
-async function start(name: string, o: { newest: () => number; delay?: (path: string) => number; edge?: () => 'ok' | 'parts' }) {
+async function start(name: string, o: { newest: () => number; delay?: (path: string) => number; edge?: () => 'ok' | 'parts'; quiet?: () => number | null }) {
   const baseline = encode(new Map([[3, new Map([[1, 0]])]]));
   const generation = createHash('sha256').update(baseline).digest('hex');
   const g = `/a/b/c/d/g/${generation}/`;
   const posted: Posted[] = [], polls: (() => Promise<void>)[] = [], reads: string[] = [];
-  const pointer = () => JSON.stringify({ newest: o.newest(), newestTo: span(o.newest())[1], period: PERIOD_US, anchorWorld: span(o.newest())[1], anchorWallMs: Date.now(), header: 'h', baseline: generation, generation });
+  const pointer = () => JSON.stringify({ newest: o.newest(), newestTo: span(o.newest())[1], period: PERIOD_US, anchorWorld: span(o.newest())[1], anchorWallMs: Date.now(), header: 'h', baseline: generation, generation, ...(o.quiet?.() ? { quietUntil: o.quiet() } : {}) });
   globalThis.fetch = (async (input: string | URL) => {
     const path = new URL(String(input)).pathname;
     reads.push(path);
@@ -188,4 +188,41 @@ test('N8: the words of the parts played one by one come through the read ahead, 
     assert.equal(Math.max(...asked.values()), 1, 'each once: the read ahead\'s is the one used');
     assert.ok(took < (far * 100) / 2, `caught up in ${took} ms, not a 100 ms words read after each of the ${far} parts`);
   } finally { delete (globalThis as { __events?: unknown }).__events; }
+});
+
+test('#9657 a still world: the balloon\'s places go on 2.5 s past its word, once the world stands, and every time is given once', async () => {
+  // the last part ends at 11 s, a walker's last step is at 10.9; the pointer then says up to when nothing has happened
+  let quiet: number | null = null, newest = 21;
+  span = (k) => [k * PERIOD_US, (k + 1) * PERIOD_US];
+  const g = globalThis as { __samples?: () => unknown[] };
+  g.__samples = () => [['0'.repeat(32) + '.1', null, null, 10_900_000, 0, 0, 0, 0]];
+  const { posted, polls } = await start('still', { newest: () => newest, quiet: () => quiet });
+  const said = () => posted.splice(0).filter((m) => m.t === 'pointer' || m.t === 'part').map((m) => ({ part: m.t === 'part', stands: !!m.p!.stands, times: Object.values(m.p!.courses ?? {}).flatMap((c) => c.filter((_, i) => i % 4 === 0)) }));
+  const poll = async () => { await polls[0](); return said(); };
+  said();
+  quiet = 11_100_000;
+  const early = (await poll()).at(-1)!;
+  assert.equal(early.stands, false, '0.2 s after the step the walker may be between two');
+  assert.equal(Math.max(...early.times), 11_100_000, 'no further than the word');
+  quiet = 11_200_000;
+  const first = (await poll()).at(-1)!;
+  assert.equal(first.stands, true);
+  assert.equal(Math.max(...first.times), 11_200_000 + 2_500_000, 'as far as the page draws on');
+  quiet = 12_200_000;
+  const second = (await poll()).at(-1)!;
+  assert.ok(Math.min(...second.times) >= 13_600_000 && Math.max(...second.times) === 14_700_000, `only what is new: ${Math.min(...second.times)} to ${Math.max(...second.times)}`);
+  // it wakes: the part's own places over its time, which the page had only as the balloon would have flown
+  newest = 22; quiet = null; span = (k) => (k < 22 ? [k * PERIOD_US, (k + 1) * PERIOD_US] : [11 * S, 13 * S]);
+  const part = (await poll()).find((m) => m.part)!;
+  assert.ok(Math.min(...part.times) <= 11_100_000, `from ${Math.min(...part.times)}`);
+  // the picture may be past the part's end already: what was posted ahead is said again as far as it went, not dropped
+  assert.equal(Math.max(...part.times), 14_700_000);
+  // and the part after it too, until the parts are past it
+  newest = 24; span = (k) => (k < 22 ? [k * PERIOD_US, (k + 1) * PERIOD_US] : k === 22 ? [11 * S, 13 * S] : [(k - 10) * S, (k - 9) * S]);
+  const next = (await poll()).filter((m) => m.part).map((m) => Math.max(...m.times));
+  assert.deepEqual(next, [14_700_000, 15 * S]);
+  // a world set back to an earlier time (restored) is not said up to where it once was
+  newest = 25; span = () => [4 * S, 5 * S];
+  assert.ok(Math.max(...(await poll()).find((m) => m.part)!.times) <= 7_500_000);
+  delete g.__samples;
 });

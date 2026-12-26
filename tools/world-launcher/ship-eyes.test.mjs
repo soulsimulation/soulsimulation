@@ -171,6 +171,12 @@ test('A6: a failing bar fails eyes, which posts failure naming it; a probe miss 
   f = fakeGh([WAITING], RUN, st(CONTEXT.ship, 'success', 'run=77.1 released')); d = fakeDeploy(f.t);
   r = f.run(['--sha', SHA], { EYES_DEPLOY_DIR: d.EYES_DEPLOY_DIR, FAKE_PROBE_RC: '1', FAKE_PROBE_BAR: JSON.stringify({ pass: false, lost: 1, reconnectMaxMs: 5194, reconnectBarMs: 6500 }) });
   assert.equal(posted(f)[1], 'failure release/eyes run=77.1 fail: probe(lost=1)');
+  // #9551: edits that were never placed fail by name, and the summary says why; "lost 0" of none passed four releases
+  f = fakeGh([WAITING], RUN, st(CONTEXT.ship, 'success', 'run=77.1 released')); d = fakeDeploy(f.t);
+  r = f.run(['--sha', SHA], { EYES_DEPLOY_DIR: d.EYES_DEPLOY_DIR, FAKE_PROBE_RC: '1', FAKE_PROBE_BAR: JSON.stringify({ pass: false, cliCalls: 92, cliPlaced: 0, lost: 0, duplicates: 0, editsNotMeasured: ['no edit was placed; 92 of 92 calls answered http-404'] }) });
+  assert.equal(r.status, 1);
+  assert.equal(posted(f)[1], 'failure release/eyes run=77.1 fail: probe(editsNotMeasured=1)');
+  assert.match(f.summary(), /- edits not measured: no edit was placed; 92 of 92 calls answered http-404\n- edits: 0 placed in 92 calls, lost 0, duplicates 0/);
 });
 
 test('A4: a ship that stops before the release fails eyes without walks, and the probe is told to stop', () => {

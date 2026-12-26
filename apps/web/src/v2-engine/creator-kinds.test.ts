@@ -75,6 +75,18 @@ test('#8653: a thing made in a place of a thing the layer already draws says so;
   assert.deepEqual(next().inPlace, [entityId('aa11.5')], 'in its place at once; the one on the ground drops in');
 });
 
+test('what the world carries is named as gliding to its next place; a thing\'s first record, and one a creator moves, is not', () => {
+  const k = new CreatorKinds((h) => `/v2/uploads/${h}`), layer = { seq: 7, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const next = () => { const d = k.next(layer, 2)! as unknown as { seq: number; glides?: string[]; diff: { upserts: { id: string }[] } }; for (const e of d.diff.upserts) layer.model.entities.set(e.id, e); layer.seq = d.seq; return d.glides; };
+  const crew = (x: number) => node('cc.1', 'mars:crew@aa', [x, 0, 0], { slots: [[1, 0, 900, 0, 0, 1]] }), bath = (pos: [number, number, number], extra = {}) => node('aa11.3', 'atelier:birdbath@aa', pos, extra);
+  k.apply([root, node('kb', 'souls:kind', [0, 0, 0], { defines: 'atelier:birdbath@aa', entry: bytes(KIT) }), bath([0, 0, 0])], []);
+  k.borne = new Set(['cc.1']);
+  assert.equal(next(), undefined);
+  k.apply([crew(0), bath([0, 0, 0], { parent: 'cc.1', slot: 1 })], []); next();
+  k.apply([crew(1_000_000)], []); assert.deepEqual(next(), [entityId('aa11.3')], 'on the crew');
+  k.apply([bath([5_000_000, 0, 0])], []); assert.equal(next(), undefined, 'off it');
+});
+
 test('V2: a creator\'s thing of a kind the world has is drawn with that kind\'s old def; one of the world\'s own it removes goes', () => {
   const k = new CreatorKinds();
   const bench = { id: 'e_bench1', def: 'core/bench@1', in: { parent: 'world' }, p: [1, 0, 1] };
@@ -164,6 +176,17 @@ test('#7242: a thing of a kind the page has no entry for is drawn as the box its
   k.apply([node('entry:eden:tray_set@1220ab', 'souls:kind', [0, 0, 0], { defines: 'eden:tray_set@1220ab', entry: bytes(look) })], []);
   const then = (k.next(layer, 2)!.diff.upserts as { def: string }[])[0];
   assert.doesNotMatch(then.def, /-box@/, 'drawn from its shape once the page has it');
+});
+
+test('a part moved by a field the kind keeps to some is drawn as built', async () => {
+  const { readFileSync } = await import('node:fs');
+  const hand = JSON.parse(readFileSync(new URL('../../../../content/kinds/games/card_hand.json', import.meta.url), 'utf8'));
+  assert.equal(hand.looks.table.length, 1, 'the entry moves its cards by their count');
+  const table = (e: unknown) => (kindDef('eden:card_hand@1220abcdef012345', bytes(e))!.def.make as unknown as { args: { shapes: unknown[]; looks_table?: unknown[] } }).args;
+  assert.deepEqual(table(hand).looks_table, [], 'no row reads the count');
+  assert.equal(table(hand).shapes.length, 5, 'the fan of five cards');
+  const open = structuredClone(hand); open.state.cards.audience = { rule: 'everyone' };
+  assert.equal(table(open).looks_table?.length, 1, 'a field for everyone moves its part as before');
 });
 
 test('a content kind with its own shape (looks.shape) draws as it, in its state; one arriving later replaces its box', async () => {
@@ -420,6 +443,28 @@ test('#7092: a live-placed apple and carry weight in the hand are drawn from the
     assert.equal(heldKindOf(held('a.2', APPLE.replace(/.$/, '0'))), null);
     assert.equal(heldKindOf(held('a.3', 'eden:apple')), null);
   } finally { release(); }
+});
+
+test('#10528: every kind that can be taken by its one grip is drawn in its own shape in the hand, whatever state is recorded of it', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs'), at = new URL('../../../../content/kinds/', import.meta.url);
+  const all = readdirSync(at, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(new URL(f, at), 'utf8')));
+  type Field = { n: number; type: string; default?: unknown; min?: number; values?: string[] };
+  const taken = all.filter((e) => e.looks?.shape?.shapes?.length && Object.values(e.points ?? {}).filter((p) => (p as { role: string }).role === 'grip').length === 1
+    && Object.values(e.forms ?? {}).some((f) => ((f as { effects?: { into?: string }[] }).effects ?? []).some((x) => x.into === 'actor_hand')));
+  const kinds = new CreatorKinds(), hash = 'a'.repeat(64);
+  const rows = taken.map((e) => ({ kind: `${e.kind}@1220${hash}`, sourceEntry: { kind: e.kind, sha256: hash }, entry: { format: 'souls-entry/1', kind: e.kind, owner: 'thing', state: e.state ?? {}, points: e.points, geometry: e.geometry ?? {}, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } }, entrySHA256: hash }));
+  kinds.appearances(rows);
+  const stored = (f: Field) => f.type === 'timed' ? { value: 1, per_s: 500, set_us: 1_798_000_000_000_000 } : f.type === 'enum' ? f.values![0] : f.type === 'text' ? 'words' : f.min ?? 1;
+  const held = (kind: string, fields?: Record<string, unknown>) => kinds.held({ id: 'w.1', kind, parent: 'b.1', slot: 7, pos: [0, 0, 0], rot: [Q, 0, 0, 0], ...(fields ? { fields } : {}) } as Parameters<typeof kinds.held>[0]);
+  const plain = (e: { state?: Record<string, Field> }) => Object.values(e.state ?? {}).filter((f) => ['int', 'bool', 'enum', 'text', 'timed'].includes(f.type));
+  const lost = taken.filter((e, i) => !held(rows[i].kind) || !held(rows[i].kind, Object.fromEntries(plain(e).map((f) => [f.n, stored(f)])))).map((e) => e.kind);
+  assert.deepEqual(lost, [], 'drawn as the stand-in');
+  assert.ok(taken.length >= 78, `${taken.length} kinds`);
+  assert.ok(taken.some((e) => plain(e).some((f) => f.type === 'timed')), 'one of them has a value that changes with time');
+  // the plain values are read beside it, and one the page cannot read is still refused
+  const kettle = taken.findIndex((e) => plain(e).some((f) => f.type === 'timed')), n = Object.fromEntries(Object.entries(taken[kettle].state as Record<string, Field>).map(([k, f]) => [k, f.n]));
+  assert.equal(held(rows[kettle].kind, { [n.water]: 1700, [n.heat]: { value: 1, per_s: 500, set_us: 1 } })!.state.water, 1700);
+  assert.equal(held(rows[kettle].kind, { [n.water]: { big: '9007199254740993' } }), null);
 });
 
 test('#9130: a face that follows a thing draws that thing\'s words as the stream holds them: a talk\'s slide on a display, both off once cleared', async () => {

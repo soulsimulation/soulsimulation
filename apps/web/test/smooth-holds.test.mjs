@@ -18,14 +18,16 @@ test('edge: parts learned of two or three at a time freeze the page at each', ()
   assert.deepEqual(pins(measure(TRACES.edge(), { runs: 4, timerOnly: true, delay: 12 })), { freezesPer10s: 8.07, runsWithFreezes: 4, shorterPer10s: 0, longestMs: 383, heldFrames: 15693, latencyMs: 2093 });
 });
 
-test('#8093 a page that follows its connection: fewer freezes on a poor line, nothing changed on a good one, and back where a longer delay does not help', () => {
+test('#8093 a page that follows its connection: fewer freezes on a poor line, nothing changed on a good one, and kept where the freezes are as many but shorter', () => {
   const [poor, fixed] = [measure(TRACES.poor(), { runs: 4 }), measure(TRACES.poor(), { runs: 4, delay: 12 })];
   assert.ok(poor.freezesPer10s < fixed.freezesPer10s / 2, `${poor.freezesPer10s} freezes per 10 s, ${fixed.freezesPer10s} at the fixed delay`);
   assert.ok(poor.longestDelay <= 18 && poor.latencyMs - fixed.latencyMs <= 300);
   for (const name of ['on-time', 'lab', 'jitter']) assert.equal(measure(TRACES[name](), { runs: 2 }).longestDelay, 12, name);
-  const edge = measure(TRACES.edge(), { runs: 2 });
+  // parts by the pointer alone: a longer delay leaves as many freezes and takes a third of the time off them, so it is kept (#9644)
+  const [edge, short] = [measure(TRACES.edge(), { runs: 2 }), measure(TRACES.edge(), { runs: 2, delay: 12 })];
   assert.equal(edge.longestDelay, 18);
-  assert.ok(edge.delay < 13, `${edge.delay} ticks on average`);
+  assert.ok(edge.delay > 17, `${edge.delay} ticks on average`);
+  assert.ok(edge.freezeMsPerMinute < short.freezeMsPerMinute * 2 / 3, `${edge.freezeMsPerMinute} ms a minute, ${short.freezeMsPerMinute} at the shortest`);
 });
 
 test('#8093 the picture never plays below 0.9 of its rate, on any line, and on a good line as at 12 ticks', () => {
@@ -98,7 +100,9 @@ test('a recorded trace is read as it was written, and a still world\'s lines mov
   const same = recorded(lines(parts));
   assert.deepEqual(same.parts, parts);
   assert.equal(measure(same, { runs: 1 }).heldFrames, measure(TRACES.stall(), { runs: 1 }).heldFrames);
-  // the world still for its second half: the same times, told by the pointer
+  // the world still for its second half: the same times, told by the pointer. Two of the five late arrivals are parts, and
+  // stop the picture as they do above; the other three are words of a still world, and the page goes on past them (#9657)
   const still = measure(recorded(lines(parts.map((p) => (p.n < 300 ? p : { ...p, n: null })))), { runs: 1 });
-  assert.equal(still.heldFrames, measure(TRACES.stall(), { runs: 1 }).heldFrames);
+  assert.ok(still.heldFrames > 0);
+  assert.equal(still.heldFrames, measure(TRACES.stall(), { runs: 1 }).heldFrames * 2 / 5);
 });

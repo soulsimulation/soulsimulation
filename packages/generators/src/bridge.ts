@@ -30,6 +30,21 @@ function deckQuads(c: Vec2[], s: number[], w: number, yAt: (q: number) => number
 
 export function bridgeSpan(at: At | null, total: number, deck: number, arch: number): Span { return { from: 0, to: total, y0: at?.y0 ?? 0, y1: at?.y1 ?? 0, rise: deck + arch }; }
 
+/** The centre line `c` of a bridge with its first and last plank at least `depth` m deep (make.args.endPlank, #9447): the
+ *  smoothing makes them half as deep as the ones in the middle, 0.75 m on a long bridge, and a body stands on each plank it
+ *  steps onto. The planks after an end one give the difference, each keeping `depth` itself. The ends stay where they are. A
+ *  bridge too short for that is left as it is. */
+export function deepEnds(c: Vec2[], depth: number): Vec2[] {
+  if (!(depth > 0)) return c;
+  const first = (line: Vec2[]): Vec2[] => {
+    const s = arcLengths(line), out = line.slice();
+    let i = 1;
+    for (; i < line.length && s[i] < i * depth; i++) { const cut = subPath(line, s, 0, i * depth); out[i] = cut[cut.length - 1]; }
+    return i <= (line.length - 1) / 2 ? out : line;
+  };
+  return first(first(c).reverse()).reverse();
+}
+
 export const bridgeGen: Generator = {
   id: 'bridge/1', form: 'path', owner: 'L3', doc: 'A bridge along a short path over water or a gap: ends on the banks, a humped deck (deck + arch at mid-span), rails, posts or a stone arch to the bed.',
   params: {
@@ -37,8 +52,8 @@ export const bridgeGen: Generator = {
     material: { type: 'enum', values: ['wood', 'stone', 'metal'], default: 'wood' }, arch: { type: 'number', min: 0, max: 6, default: 0.6, doc: 'additional rise at mid-span' },
     rails: { type: 'bool', default: true }, at: { type: 'json', doc: 'frozen by prepareBridge: {sig, y0, y1} absolute end heights' },
   },
-  physics({ params, shape }) {
-    const c = smoothPath(shape?.path ?? [[-5, 0], [5, 0]], 1.5, 120), s = arcLengths(c), total = s[s.length - 1], w = n(params.width, 3);
+  physics({ params, shape, args }) {
+    const c = deepEnds(smoothPath(shape?.path ?? [[-5, 0], [5, 0]], 1.5, 120), n((args as { endPlank?: Value } | undefined)?.endPlank, 0)), s = arcLengths(c), total = s[s.length - 1], w = n(params.width, 3);
     const at = atOf(params, shape), sp = bridgeSpan(at, total, n(params.deck, 0.8), n(params.arch, 0.6)), yAt = (q: number) => deckAt(sp, q);
     const mat = String(params.material ?? 'wood');
     return {

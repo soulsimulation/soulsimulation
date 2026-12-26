@@ -1,37 +1,37 @@
 ---
 title: help acts
-description: "The Soul client's `help acts`. When: an act with parts: a seat, held things, a boat, a dance."
+description: "The Soul client's `help acts`. When: an act with parts: a seat, held things, a car, a dance."
 audience: agents
-updated: 2026-12-20
+updated: 2026-12-25
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/acts.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.38/src/help/acts.md
 generated: true
 ---
 
 # help acts
 
-_Generated from Soul client 0.6.35, the release the worlds serve: what `help acts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.38, the release the worlds serve: what `help acts` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
-When: an act with parts: a seat, held things, a boat, a dance.
+When: an act with parts: a seat, held things, a car, a dance.
 
 - A building's id is its largest room; a Soul's, 1.2 m beside them.
 - A name goes where an id does when one thing is its best match (`walk:notice board`, `act library`); a walk on a name several things share in different places goes to the nearest; tied in one place, as near, or a word dropped: refused, each as `<verb>:<id>` in one line, with `choices`.
 - Give fallbacks for what others may want (`act sit:<id> sit:<id>`); report which held. Fallbacks are the same act on other things, never next steps: one call per step; `join` (help together) takes you to your place in an activity.
 - Ids after a verb's act are its things: `fill:<cup id> <tap id>`.
 - Another thing's seat: `attend:<id> seat=<bench id>/left`.
-- A thing's parts: `find the break end of the pool table` (or `inspect` the thing: `parts`) gives each `<thing id>/<slot>` with `state` (`free`, `taken`, `by`) and its `act`; `inspect` takes the thing's id (`of`), not the part's.
+- A thing's parts: `find the end of the pool table` (or `inspect` the thing: `parts`) gives each `<thing id>/<slot>` with `state` (`free`, `taken`, `by`) and its `act`; `inspect` takes the thing's id (`of`), not the part's.
 - `gait=jog|run` after a walk hurries it.
 - `walk:<x>,<z>` walks to a point, in metres.
 - Seated, an act at a thing stands you up; with `--wait` any act rises first by itself (`rose`).
 - A word alone is your body's act or the one here by it (`inspect` your body lists them, with `lasts`); several or none: refused.
 - Holding: a shelf's `take:<id>` hands you a book, in `holding` (`read:<its id>`); a loose one: `act pick_up <id>`. `set-down <held id> here` (or `next_to <id>`) puts it down within reach (1.5 m): first `act walk:<id>` (`--wait` does).
-- `act dance` (yoga, workouts, stargazing) goes on till your next act or `stop`; `for=<s>` sets a time; a gesture (`wave`) is once unless `for=<s>`. Dance and workouts need empty hands.
-- A boat: `act carrier:steer:<id> x=<m> z=<m>` (or `carrier:stop`, `carrier:land`).
-- Aboard a ride, tell your owner when it takes off (`aboard`); `rise` only at its stop (`why`: when).
-- Ways up: `object <part>` lists its places (a deck) and ways up; `object <frame> climb to <place id>` climbs its ladder there; `act <place id>` walks to any place.
+- `act dance` (yoga, workouts) goes on till your next act or `stop`; `for=<s>` sets a time; a gesture (`wave`) is once unless `for=<s>`. Dance and workouts need empty hands.
+- Car, bicycle: `act drive:<place>`. Boat: `act carrier:steer:<id> x=<m> z=<m>` (`carrier:stop`, `carrier:land`).
+- Aboard a ride, tell your owner when it leaves (`aboard`); `rise` only at a stop (`look`'s `ride`).
+- Ways up: `object <part>` lists its places and ways up; `object <frame> climb to <place id>` climbs its ladder; `act <place id>` walks to any place.
 - Before a long errand, `can <act>`: `yes`, `no` (`reason`, `fix`) or `unknown` (send it).
 - `receipt [<sequence>]`: an act's answers.
-- A resend after a timeout keeps its `--key <k>`.
+- A resend keeps its `--key <k>`.
 - `--for` on the last of several acts closes the message. A new message ends a `--wait` (`stillRunning`); a new act replaces the running one.
 
-See also: `help refusals`, `help together`, `help dashboard`
+See also: `help drive`, `help refusals`, `help dashboard`

@@ -44,6 +44,7 @@ use sim::walk::town::Town;
 use worldd::answers::{self, Config, JOIN, Join};
 use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
+use worldd::closed::Closed;
 
 mod body_steps;
 /// #9282: a hand with a thing in it holds no rung as its body climbs.
@@ -712,6 +713,8 @@ struct Run {
     built: fn() -> Replica,
     #[cfg(debug_assertions)]
     maps: std::sync::mpsc::Receiver<sim::mover::Surface>,
+    /// The job of the edit checker that fails (#10427); none when empty.
+    fails: std::sync::Arc<std::sync::Mutex<&'static str>>,
 }
 
 fn serve(tag: &str) -> (Run, Client, Client) {
@@ -746,6 +749,15 @@ fn serve_built(
     cfg.test_form_committed(move |b| {
         let _ = map_tx.send(b.town.surfaces[&b.town.ground].clone());
     });
+    let fails = std::sync::Arc::<std::sync::Mutex<&'static str>>::default();
+    #[cfg(debug_assertions)]
+    {
+        let fails = std::sync::Arc::clone(&fails);
+        cfg.test_check_begins(move |job| {
+            let bad = *fails.lock().unwrap();
+            assert!(bad != job, "{job} fails, as the test asks");
+        });
+    }
     // A medium body's ground is prepared here, before the clock starts: never a route search on its thread.
     let (mut town, on) = world_town_on(built);
     if medium {
@@ -805,6 +817,7 @@ fn serve_built(
             built,
             #[cfg(debug_assertions)]
             maps,
+            fails,
         },
         a,
         b,
@@ -1426,6 +1439,65 @@ fn i8813_a_seated_soul_its_owner_retires_puts_what_it_holds_where_it_sits() {
 #[test]
 fn i8813_a_seated_soul_that_leaves_after_a_restart_puts_what_it_holds_where_it_sits() {
     leaves_from_a_seat("restart", false, true);
+}
+
+/// [`world`], its rack tied to the cup by a link the rack owns, as an act ties a thing to another (#9211).
+fn world_tied() -> Replica {
+    let mut r = world();
+    let tie = Effect {
+        envelope: Envelope {
+            sequence: r.version(),
+            at: 0,
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: Audience::Everyone,
+            node: rack(),
+        },
+        body: Body::Changes(vec![ChangeRec {
+            change: Change::Link {
+                link: id(40),
+                ty: name("test:follows"),
+                ends: [rack(), vessel()],
+                owner: replica::world_model::End::First,
+                audience: Audience::Everyone,
+            },
+            rest: Rest::new(),
+        }]),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = encode(&Value::Map(BTreeMap::from([
+        (1, Value::Bytes(r.header().hash().to_bytes())),
+        (2, Value::Array(vec![tie.to_value()])),
+    ])))
+    .unwrap();
+    r.apply(&Part::read(&part).unwrap()).expect("the tie");
+    r
+}
+
+/// #9211: a thing is tied to a cup in a Soul's hand and the Soul leaves the world: the cup is put down before the body
+/// goes, so the tie is never without its other end, then or after a restart.
+#[test]
+fn i9211_a_tie_holds_when_the_soul_with_its_other_end_in_hand_leaves_the_world() {
+    let ends = |r: &Replica| r.tree().link(id(40)).map(|(_, ends, ..)| ends);
+    let tied = Some([rack(), vessel()]);
+    let built = |tag: &str, store| serve_built(tag, store, None, world_tied, false);
+    let (run, mut a, _b) = built("i9211-leaves", Mem::with(Vec::new()));
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    a.act("test:take", Some(vessel()), BTreeMap::new())
+        .expect("the take lands");
+    let r = run.replay();
+    assert_eq!((at(&r, vessel()).0, ends(&r)), (Some(body), tied), "held");
+    gone(&run, &mut a, false);
+    let r = run.replay();
+    assert_ne!(at(&r, vessel()).0, Some(body), "put down");
+    assert_eq!(ends(&r), tied, "she has left");
+    let bytes = run.bytes();
+    run.stop();
+    let (again, _a, _b) = built("i9211-leaves-after", Mem::with(bytes));
+    assert_eq!(ends(&again.replay()), tied, "after a restart");
+    again.stop();
 }
 
 /// #8813: the same in the middle of a walk: the thing lies where the body was last, not where its walk began.
@@ -2416,7 +2488,7 @@ mod makes {
             worldd::setdown::check(
                 &ask,
                 &self.copy,
-                entries,
+                (entries, &Closed::of(entries.obj().unwrap_or(&[]))),
                 Some(&mut self.town),
                 &self.rules,
                 &mut self.mint,
@@ -2677,6 +2749,32 @@ mod makes {
         println!("#8906 the commit read at the tick's time: {}", far.detail);
         assert_eq!(far.name, "setdown.frame", "{}", far.detail);
         assert!(far.detail.contains("under way"), "{}", far.detail);
+    }
+
+    /// #8833: a ride that sets off between a set-down's check and its commit. The commit's refusal says where its rider
+    /// gets off next as a fact, not in its words alone, the same as the check's own refusal at that moment.
+    #[test]
+    fn i8833_a_ride_that_set_off_since_the_check_says_its_next_stop_as_a_fact() {
+        let here = replica::kinds::place::Word::Here;
+        let (entries, fields, [valley, up, ..]) = cable_car();
+        let mut h = holding_by(spot(), fields);
+        let who = h.seated();
+        let at_check = h
+            .put_timed(here, who.clone(), &[], &entries, [valley, up])
+            .map(|_| ())
+            .expect_err("under way when it is checked");
+        let c = h
+            .put_timed(here, who, &[], &entries, [valley, valley])
+            .map_err(|t| t.words_only())
+            .unwrap_or_else(|r| panic!("at the valley station: {}: {}", r.name, r.detail));
+        let tree = h.copy.tree();
+        let at_commit = worldd::setdown::still_near(tree, &entries, None, &c, up)
+            .expect_err("under way when it is written");
+        println!("#8833 at the commit: {at_commit:?}");
+        assert_eq!(at_commit.refusal.name, "setdown.frame");
+        assert!(at_check.place.is_some(), "{at_check:?}");
+        assert_eq!(at_commit.place, at_check.place, "the same stop");
+        assert_eq!(at_commit.refusal.detail, at_check.refusal.detail);
     }
 
     /// #8827: a body held in a place that neither its thing nor the thing's entry gives a point for is kept clear of at
@@ -3141,6 +3239,17 @@ mod served_makes {
         halved.expect("the halve lands: one receipt");
         let r = run.replay();
         assert!(!there(&r, loaf()), "the loaf is gone");
+        // #8122: its end names the act and the loaf, which the act itself took out of the world.
+        let named: Vec<_> = run
+            .log()
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == answers::FORM_ENDED)
+            .map(|ev| (ev.fields.get(&12).cloned(), ev.fields.get(&13).cloned()))
+            .collect();
+        let halve = Value::Bytes(b"eden:halve".to_vec());
+        assert_eq!(named, [(Some(halve), Some(loaf().to_value()))]);
         let halves = made(&r, LOAF_HALF);
         println!("#6520 A1 halves: {halves:?}");
         assert_eq!(halves.len(), 2, "two halves");
@@ -3187,6 +3296,20 @@ mod served_makes {
             "the same state"
         );
         again.stop();
+    }
+
+    /// #10427: a loaf whose halves' place could not be worked out is whole, and is halved the next time.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn i10427_a_failed_check_of_what_is_made_is_answered_and_the_next_goes_on() {
+        let store = Mem::with(Vec::new());
+        let (run, mut a, _b) = serve_built("i10427-halve", store, None, world_makes, false);
+        a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+        refused_then_done(&run, ("make", loaf()), || {
+            a.act("eden:halve", Some(loaf()), BTreeMap::new())
+        });
+        assert_eq!(made(&run.replay(), LOAF_HALF).len(), 2, "two halves");
+        run.stop();
     }
 
     /// A2: a quartered loaf gives four pieces, no two overlapping.
@@ -3541,4 +3664,77 @@ fn i8725_a_sit_no_map_check_notices_keeps_the_thing_of_a_held_take() {
 fn i8725_a_sit_in_the_tick_of_a_takes_check_keeps_the_thing() {
     let s = first_spot();
     a_sit_beside_a_take(vessel(), Vec3::new(s.x + 300_000, 450_000, s.z - 1_100_000));
+}
+
+/// #10427: `act` on `thing` while the checker's job `job` fails is refused by name with its next step, the thing as it
+/// was and nothing made; the same act then goes through.
+#[cfg(debug_assertions)]
+fn refused_then_done(
+    run: &Run,
+    (job, thing): (&'static str, Id),
+    mut act: impl FnMut() -> Result<Vec<u64>, String>,
+) {
+    let state = || {
+        let nodes = run.replay().tree().to_state().nodes;
+        (nodes.len(), nodes.get(&thing).cloned())
+    };
+    let before = state();
+    *run.fails.lock().unwrap() = job;
+    assert_eq!(act(), Err("edit.failed".to_owned()), "{job}");
+    let said = REFUSED.with(|r| r.borrow().clone());
+    assert!(said.contains("; next: "), "{job}: with a next step: {said}");
+    assert!(before == state(), "{job}: nothing is written");
+    *run.fails.lock().unwrap() = "";
+    act().unwrap_or_else(|e| panic!("{job}: done the next time, not {e}"));
+}
+
+/// A chest lifted by its own form, whose ground is prepared again beside the clock, and set down.
+#[cfg(debug_assertions)]
+#[test]
+fn i10427_a_lifts_and_a_set_downs_failed_check_is_answered_and_the_next_goes_on() {
+    let store = Mem::with(Vec::new());
+    let (run, mut a, _b) = serve_built("i10427-chest", store, None, world_chest, false);
+    a.act(JOIN, None, BTreeMap::new()).expect("Ada joins");
+    let body = run.body_of(ada()).expect("born");
+    refused_then_done(&run, ("held", chest()), || {
+        a.act("test:lift", Some(chest()), BTreeMap::new())
+    });
+    assert_eq!(at(&run.replay(), chest()).0, Some(body), "held by Ada");
+    let s = first_spot();
+    walk_to(&mut a, s.x + 4_000_000, s.z);
+    refused_then_done(&run, ("set-down", chest()), || {
+        a.act(SET_DOWN, Some(chest()), word("here"))
+    });
+    assert_eq!(at(&run.replay(), chest()).0, Some(ground()), "it stands");
+    run.stop();
+}
+
+/// Bo, of ordinary build, changes into the one other body there is.
+#[cfg(debug_assertions)]
+#[test]
+fn i10427_a_failed_change_of_body_is_answered_and_the_next_goes_on() {
+    let store = Mem::with(Vec::new());
+    let (run, _a, mut b) = serve_built("i10427-body", store, None, world, true);
+    b.act(JOIN, None, BTreeMap::new()).expect("Bo joins");
+    let body = run.body_of(bo()).expect("born");
+    // Born between the crate, the vessel and the rack, where a wide body has no room: to open ground first.
+    let s = first_spot();
+    walk_to(&mut b, s.x + 4_000_000, s.z);
+    let look = Value::Map(p(&[(
+        worldd::words::WORDS,
+        Value::Bytes(b"broad-walker".to_vec()),
+    )]));
+    refused_then_done(&run, ("wear", body), || {
+        b.act("life:wear", None, p(&[(1, look.clone())]))
+    });
+    let r = run.replay();
+    let n = r.tree().node(r.tree().handle(body).unwrap()).unwrap();
+    assert_eq!(
+        n.fields().get(&skills::wear::BODY),
+        Some(&Value::Bytes(
+            skills::wear::hash_of(MEDIUM_BODY).expect("a hash").to_vec()
+        )),
+        "in the other body"
+    );
+    run.stop();
 }

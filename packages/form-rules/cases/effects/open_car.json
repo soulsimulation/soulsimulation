@@ -1,0 +1,165 @@
+{
+ "format": "souls-effect-cases/1",
+ "about": "eden:open_car (core/open-car@1): four seats; whoever sits at the wheel steers, the others board.",
+ "cases": [
+  {
+   "name": "open_car_a_driver_and_a_passenger",
+   "state": {
+    "actor": "b1",
+    "now_us": 0,
+    "nodes": {
+     "room": {
+      "loose": [
+       "b1",
+       "t1",
+       "b2",
+       "b3"
+      ]
+     },
+     "t1": {
+      "kind": "eden:open_car"
+     },
+     "b1": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       1000,
+       0
+      ]
+     },
+     "b2": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     },
+     "b3": {
+      "kind": "eden:humanoid",
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     },
+     "steer": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "do": [
+    {
+     "act": {
+      "this": "t1",
+      "form": "ride"
+     },
+     "receipt": "rcar_0",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b1",
+        "to": {
+         "node": "t1",
+         "slot": "driver"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:took_the_wheel",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "ride"
+     },
+     "actor": "b2",
+     "receipt": "rcar_1",
+     "expect": {
+      "verdict": "no",
+      "reason": "slot_taken",
+      "need": 0
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "board",
+      "args": {
+       "seat": "back_left"
+      }
+     },
+     "actor": "b2",
+     "receipt": "rcar_2",
+     "expect": {
+      "verdict": "yes",
+      "changes": [
+       {
+        "change": "reparent",
+        "node": "b2",
+        "to": {
+         "node": "t1",
+         "slot": "back_left"
+        }
+       }
+      ],
+      "events": [
+       {
+        "event": "eden:boarded",
+        "node": "t1",
+        "changes": [
+         0
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "act": {
+      "this": "t1",
+      "form": "steer",
+      "args": {
+       "toward": "b3"
+      }
+     },
+     "receipt": "rcar_3",
+     "expect": {
+      "verdict": "yes",
+      "changes": [],
+      "events": []
+     }
+    }
+   ],
+   "after": {
+    "t1": {
+     "kind": "eden:open_car",
+     "slots": {
+      "driver": [
+       "b1"
+      ],
+      "back_left": [
+       "b2"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

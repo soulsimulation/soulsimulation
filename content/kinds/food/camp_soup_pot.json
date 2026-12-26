@@ -102,7 +102,8 @@
         {
           "need": "state",
           "field": "cooked",
-          "is": false
+          "is": false,
+          "says": "cooked_already"
         },
         {
           "need": "state",
@@ -165,6 +166,19 @@
           "to": 6,
           "event": "soup_made"
         }
+      ]
+    },
+    "clean_and_refill": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "soup", "at_most": 1, "says": "soup_left" }, { "need": "hand", "free": true }],
+      "steps": [{ "step": "walk_to", "point": "stand" }, { "step": "wait", "us": 4000000 }],
+      "effects": [
+        { "change": "set", "field": "cooked", "to": false, "event": "pot_cleaned" },
+        { "change": "set", "field": "soup", "to": 0, "event": "pot_emptied" },
+        { "change": "set", "field": "vegetables", "to": 3, "event": "vegetables_put_in" },
+        { "change": "set", "field": "water", "to": 1500, "event": "water_poured_in" },
+        { "change": "set", "field": "fuel", "to": 1, "event": "fuel_laid" }
       ]
     },
     "ladle": {
@@ -235,6 +249,8 @@
     "camp": "camp",
     "soup": "soup",
     "stew": "stew",
+    "cooked_already": "This pot is cooked: ladle its soup; once it is served, clean_and_refill it to cook again.",
+    "soup_left": "There is soup left in it: ladle that first.",
     "howto_soup": "Cook the pot once for ten seconds; then put an empty bowl on its shelf and ladle a serving into it."
   },
   "card": {

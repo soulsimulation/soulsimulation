@@ -42,7 +42,7 @@ const checksOnly = argv.includes('--checks-only'), gpu = flag('gpu', null);
 if (gpu !== null && gpu !== 'hardware') { console.error('eyes: --gpu takes hardware'); process.exit(2); }
 if (!checksOnly && !isSha(sha)) { console.error('eyes: --sha must be the full 40-hex commit the dispatched run ships'); process.exit(2); }
 if (!checksOnly && wantRun != null && !isRun(wantRun)) { console.error('eyes: --run is the Actions run id (digits, optionally .<attempt>)'); process.exit(2); }
-if (!checksOnly && !existsSync(join(cli, '.eden-god.json'))) { console.error(`eyes: no release-probe god folder at ${cli} (--cli; docs/release.md "The release-probe world")`); process.exit(2); }
+if (!checksOnly && !existsSync(cli)) { console.error(`eyes: no release-probe god folder at ${cli} (--cli; tools/release/probe-creator.mjs makes it)`); process.exit(2); }
 
 // the served page's healthz; EYES_HEALTHZ: tests only, its text (so no test reads a real origin)
 const healthz = () => (process.env.EYES_HEALTHZ !== undefined
@@ -180,10 +180,12 @@ const rc = await probeExit; post.push(`probe ${rc}`);
 // the bar alone (counts, page paths, build ids): what failed, readable without the workstation's files
 let bar = null; try { bar = JSON.parse(readFileSync(join(PDIR, 'report.json'), 'utf8')).bar; writeFileSync(join(OUT, 'probe-bar.json'), JSON.stringify(bar, null, 1) + '\n'); } catch {}
 const missed = !bar ? ['no-report'] : [['errorPages', bar.errorPages], ['notLoaded', bar.notLoaded?.length], ['noBuild', bar.noBuild?.length], ['arrivalsNotLoaded', bar.arrivalsNotLoaded?.length],
-  ['lost', bar.lost], ['unclean', bar.unclean], ['notResumed', bar.notResumed], ['streamStuck', bar.streamStuck?.length], ['reloaded', bar.reloaded?.length], ['rolledBack', bar.rolledBack?.length]].filter(([, n]) => n > 0).map(([k, n]) => `${k}=${n}`)
+  ['editsNotMeasured', bar.editsNotMeasured?.length], ['lost', bar.lost], ['unclean', bar.unclean], ['notResumed', bar.notResumed], ['streamStuck', bar.streamStuck?.length], ['reloaded', bar.reloaded?.length], ['rolledBack', bar.rolledBack?.length]].filter(([, n]) => n > 0).map(([k, n]) => `${k}=${n}`)
   .concat(bar.reconnectMaxMs > (bar.reconnectBarMs ?? 5000) ? [`reconnectMaxMs=${bar.reconnectMaxMs}`] : []);
 if (rc !== 0) failed.push(`probe(${missed.join(',') || `exit=${rc}`})`);
 lines.push(verdictLine('probe', rc, served, candidate)); say(lines.at(-1));
+// #9551: said in the log and the job's summary, never passed over: edits that were not placed prove nothing of the release
+if (bar) { lines.push(...(bar.editsNotMeasured ?? []).map((why) => `edits not measured: ${why}`), `edits: ${bar.cliPlaced} placed in ${bar.cliCalls} calls, lost ${bar.lost}, duplicates ${bar.duplicates}`); for (const l of lines.slice(1)) say(l); }
 }
 const live = async (name, log, cmd, args, more = {}) => { const c = await tool(join(OUT, log), cmd, args, { ...env, ...more }); post.push(`${name} ${c}`); if (c) failed.push(name); lines.push(verdictLine(name, c, served, candidate)); say(lines.at(-1)); };
 const N = process.execPath, SHIPD = join(DEPLOY, 'ship'), URLS = SLUGS.map((s) => `${origin}/w/${s}/`);

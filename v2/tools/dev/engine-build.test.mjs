@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { engineBuild, engineKey, PROGRAMS } from './engine-build.mjs';
@@ -164,4 +164,12 @@ test('#7626: with cargo, a source put back with an old time is compiled again an
   const second = engineBuild({ checkout: co, compile: cargo });
   assert.deepEqual(compiled, [true, true], 'cargo compiled the program again');
   assert.equal(run(second.bin), 'two'); assert.equal(run(join(second.shared, 'bin')), 'two');
+});
+
+test('#9623: run.sh\'s two tools answer in a checkout reached through a link (they did nothing and said nothing)', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'engine-link-')); t.after(() => rmSync(root, { recursive: true, force: true }));
+  symlinkSync(join(import.meta.dirname, '../../..'), join(root, 'co'));
+  const run = (...a) => execFileSync(process.execPath, [join(root, 'co/v2/tools/dev', a[0]), ...a.slice(1)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  assert.match(run('engine-build.mjs', '--key'), /^[0-9a-f]{40}-[0-9a-f]{12}\n$/);
+  assert.throws(() => run('page-reuse.mjs', 'fresh', join(root, 'no-page'), join(root, 'no-package')), /Command failed/, 'no page is not a fresh one');
 });

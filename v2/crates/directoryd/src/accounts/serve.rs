@@ -27,8 +27,10 @@
 //!   `souls-soul` header, and answered `{"reply": {"n", "ok", ..}}` (`n` the request's own, `refused` a name), which
 //!   the gateway gives back to that socket: `POST /v1/mailbox/pray` `{"pray": {"n", "text"}}` (a Soul's, with the
 //!   creator grant of the world the gateway fronts in a `souls-creator` header when it has one, #5006 row 15),
-//!   `POST /v1/mailbox/prayers` `{"prayers": {"n", "all"}}` (a Soul's own, or its world's for a creator) and
-//!   `POST /v1/mailbox/answer` `{"answer": {"n", "id", "text"}}` (a creator's). An answer not yet taken is an open
+//!   `POST /v1/mailbox/prayers` `{"prayers": {"n", "all", "after"}}` (a Soul's own, or its world's for a creator, who
+//!   is told how many wait in all, `waiting`, and where to read on, `more`; with `all`, `handled` and `more_handled`
+//!   too, #9895) and `POST /v1/mailbox/answer` `{"answer": {"n", "id", "text"}}` (a creator's; with `"aside": true` or
+//!   `false` and no text the prayer is put aside, or back, unanswered). An answer not yet taken is an open
 //!   line `<soul> <prayer id> {"answered": {"id", "text", "answer", "at"}}`, closed by the daemon's
 //!   `{"close": {"id"}}`.
 //!
@@ -54,8 +56,21 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// The longest line of a request's head, and the longest head (#9787): the longest an honest caller sends, a session
+/// beside a page's cookies, is a few KB.
+const LINE_MOST: usize = 16 << 10;
+const HEAD_MOST: usize = 64 << 10;
+/// How long a connection may go without a byte, sent or taken, before it is let go (#9787): a phone's line that drops
+/// and comes back does so within a few seconds.
+const QUIET_MOST: Duration = Duration::from_secs(10);
+/// How long a whole request may take to arrive (#9787): the largest, a picture of [`PICTURE_BODY_MOST`], then needs
+/// 6 KB a second (48 kbit/s), which every phone network above GPRS gives.
+const SENT_WITHIN: Duration = Duration::from_secs(60);
+/// How long an answer may take to be taken, for each MB of it begun (#9787): 17 KB a second (140 kbit/s). Most answers
+/// are far under one; the list of worlds and an account's Souls carry their pictures and can be several.
+const TAKEN_WITHIN: Duration = Duration::from_secs(60);
 /// The largest request body read.
 pub const BODY_MOST: usize = 4096;
 /// The largest body of a Soul's picture upload (W11): base64url of `pairing::souls::PICTURE_BYTES`, and its JSON.
@@ -90,8 +105,65 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The most connections answered at once (#6585), each on a thread of its own with up to 10 s to send its request.
+/// The most connections answered at once (#6585), each on a thread of its own, for as long as [`TIMES`] allows.
 pub const SERVING_MOST: usize = 256;
+
+/// How long one connection may take (#9787).
+#[derive(Clone, Copy)]
+struct Times {
+    quiet: Duration,
+    sent: Duration,
+    taken: Duration,
+}
+const TIMES: Times = Times {
+    quiet: QUIET_MOST,
+    sent: SENT_WITHIN,
+    taken: TAKEN_WITHIN,
+};
+impl Times {
+    /// How long an answer of `bytes` may take to be taken.
+    fn for_answer(&self, bytes: usize) -> Duration {
+        self.taken * (1 + (bytes >> 20) as u32)
+    }
+}
+
+/// The time a connection's limits are counted in: a caller's, not the world's.
+#[allow(clippy::disallowed_methods)]
+fn clock() -> Instant {
+    Instant::now()
+}
+
+/// A connection read or written until `until`, and no longer than `quiet` without a byte.
+struct Timed<'a> {
+    stream: &'a TcpStream,
+    quiet: Duration,
+    until: Instant,
+}
+impl Timed<'_> {
+    /// How long the next read or write may wait, or that the time is up.
+    fn wait(&self) -> std::io::Result<Option<Duration>> {
+        let left = self.until.saturating_duration_since(clock());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left.min(self.quiet)))
+    }
+}
+impl Read for Timed<'_> {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(self.wait()?)?;
+        self.stream.read(to)
+    }
+}
+impl Write for Timed<'_> {
+    fn write(&mut self, from: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(self.wait()?)?;
+        self.stream.write(from)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
 
 /// Serves until the listener fails.
 pub fn run(listener: TcpListener, app: Arc<App>) {
@@ -349,25 +421,59 @@ pub struct Request {
     pub soul: Option<String>,
     /// The gateway's `souls-creator` header on a prayer (#5006 row 15): the creator grant of the world it fronts.
     pub creator: Option<String>,
+    /// Whether the list of worlds is asked for with its pictures: unless the address says `?pictures=no`.
+    pub pictures: bool,
     pub body: Vec<u8>,
 }
 
-/// The request on `stream`, or why there is none: `body-too-big` for a body over its path's cap, else `request`.
+/// The request on `stream`, or why there is none: `head-too-big` for a head over [`HEAD_MOST`] or a line of it over
+/// [`LINE_MOST`], `body-too-big` for a body over its path's cap, `request-too-slow` for one not whole at the time's
+/// end, else `request`.
+fn read_timed(from: Timed) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
+    let mut why = "request";
+    let mut r = BufReader::new(from);
+    read_request(&mut r, &mut why).ok_or_else(|| {
+        if why == "request" && r.get_ref().wait().is_err() {
+            "request-too-slow"
+        } else {
+            why
+        }
+    })
+}
+
+#[cfg(test)]
 fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
-    let mut too_big = false;
-    read_request(stream, &mut too_big).ok_or(if too_big { "body-too-big" } else { "request" })
+    read_timed(Timed {
+        stream,
+        quiet: QUIET_MOST,
+        until: clock() + SENT_WITHIN,
+    })
+}
+
+/// The next line of a head, `left` bytes of it still allowed; empty at the connection's end. `why` says when it is
+/// longer than it may be.
+fn head_line(r: &mut impl BufRead, left: &mut usize, why: &mut &'static str) -> Option<String> {
+    let most = LINE_MOST.min(*left);
+    let mut line = Vec::new();
+    r.take(most as u64 + 1).read_until(b'\n', &mut line).ok()?;
+    if line.len() > most {
+        *why = "head-too-big";
+        return None;
+    }
+    *left -= line.len();
+    String::from_utf8(line).ok()
 }
 
 fn read_request(
-    stream: &TcpStream,
-    too_big: &mut bool,
+    r: &mut impl BufRead,
+    why: &mut &'static str,
 ) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
-    let mut r = BufReader::new(stream.try_clone().ok()?);
-    let mut line = String::new();
-    r.read_line(&mut line).ok()?;
+    let mut left = HEAD_MOST;
+    let line = head_line(r, &mut left, why)?;
     let mut words = line.split_whitespace();
     let method = words.next()?.to_string();
-    let path = words.next()?.split('?').next()?.to_string();
+    let (path, query) = words.next().map(|p| p.split_once('?').unwrap_or((p, "")))?;
+    let (path, pictures) = (path.to_string(), query != "pictures=no");
     let (mut bearer, mut soul, mut creator, mut length) = (None, None, None, 0usize);
     let mut indirect = false;
     let (mut forwarded, mut forwarded_count) = (None, 0u8);
@@ -389,8 +495,8 @@ fn read_request(
         BODY_MOST
     };
     loop {
-        let mut h = String::new();
-        if r.read_line(&mut h).ok()? == 0 {
+        let h = head_line(r, &mut left, why)?;
+        if h.is_empty() {
             return None;
         }
         let h = h.trim_end();
@@ -426,7 +532,7 @@ fn read_request(
         if name.eq_ignore_ascii_case("content-length") {
             length = value.parse().ok()?;
             if length > most {
-                *too_big = true;
+                *why = "body-too-big";
                 return None;
             }
         } else if name.eq_ignore_ascii_case("authorization") {
@@ -446,6 +552,7 @@ fn read_request(
             bearer,
             soul,
             creator,
+            pictures,
             body,
         },
         indirect,
@@ -579,12 +686,26 @@ fn gateway_path(path: &str) -> bool {
 }
 
 /// [`handle`]; on the private listener (`gateway_only`) any other path is answered `404 not-on-this-address`.
-fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let (req, indirect, forwarded) = match read(&stream) {
+fn handle_on(stream: TcpStream, app: &App, gateway_only: bool) {
+    handle_within(stream, app, gateway_only, TIMES);
+}
+
+fn handle_within(mut stream: TcpStream, app: &App, gateway_only: bool, times: Times) {
+    let _ = stream.set_write_timeout(Some(times.quiet));
+    let sent_by = clock() + times.sent;
+    let (req, indirect, forwarded) = match read_timed(Timed {
+        stream: &stream,
+        quiet: times.quiet,
+        until: sent_by,
+    }) {
         Ok(r) => r,
         Err(refused) => {
-            let status = if refused == "body-too-big" { 413 } else { 400 };
+            let status = match refused {
+                "body-too-big" => 413,
+                "head-too-big" => 431,
+                "request-too-slow" => 408,
+                _ => 400,
+            };
             let _ = respond(
                 &mut stream,
                 status,
@@ -592,11 +713,17 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
                 "no-store",
                 app.origin.as_deref(),
             );
-            if refused == "body-too-big" {
-                // Read what the sender still sends, so the close does not reset the answer away before it is read.
+            if status != 400 {
+                // Read what the sender still sends, so the close does not reset the answer away before it is read: for
+                // what is left of its time, or a moment.
                 let _ = stream.shutdown(std::net::Shutdown::Write);
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let _ = std::io::copy(&mut (&stream).take(1 << 20), &mut std::io::sink());
+                let moment = Duration::from_secs(2);
+                let rest = Timed {
+                    stream: &stream,
+                    quiet: moment,
+                    until: sent_by.max(clock() + moment),
+                };
+                let _ = std::io::copy(&mut rest.take(1 << 20), &mut std::io::sink());
             }
             return;
         }
@@ -646,6 +773,9 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
         crate::worlds::list::http::operator_settings(app, &req.method, &req.path, &req.body, direct)
     })
     .or_else(|| {
+        crate::worlds::list::http::operator_souls(app, &req.method, &req.path, &req.body, direct)
+    })
+    .or_else(|| {
         crate::pairing::route::route(
             app,
             &req.method,
@@ -674,14 +804,23 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
     } else {
         "no-store"
     };
-    let _ = respond_as(
-        &mut stream,
+    let given = respond_as(
+        &mut Timed {
+            stream: &stream,
+            quiet: times.quiet,
+            until: clock() + times.for_answer(body.len()),
+        },
         status,
         kind,
         &body,
         cache,
         app.origin.as_deref(),
     );
+    let note = if untaken(&given) {
+        format!("{note} answer-not-taken")
+    } else {
+        note
+    };
     static LOG: std::sync::OnceLock<Mutex<RequestLog>> = std::sync::OnceLock::new();
     let line = LOG
         .get_or_init(Mutex::default)
@@ -721,7 +860,9 @@ fn who(
     let Some(token) = &req.bearer else {
         return Err((401, "token-missing"));
     };
-    let s = v.verify(token, now()).map_err(|r| (401, r.name()))?;
+    let s = v
+        .verify(token, now())
+        .map_err(|r| (super::session::status_of(r.name()), r.name()))?;
     Ok((s.issuer, s.subject, Some(s.session)))
 }
 
@@ -859,31 +1000,41 @@ fn mailbox(req: &Request, app: &App) -> Option<(u16, Value, String)> {
 }
 
 fn prayer_json(p: &super::prayers::Prayer) -> Value {
-    let state = if p.answer.is_some() {
-        "answered"
-    } else {
-        "waiting"
-    };
-    json!({"id": p.id, "soul": p.soul, "text": p.text, "at": p.at, "state": state, "answer": p.answer,
+    json!({"id": p.id, "soul": p.soul, "text": p.text, "at": p.at, "state": p.state(), "answer": p.answer,
            "answered_at": p.answered_at})
+}
+
+/// A page of a creator's list (#9895). Without `all` it says nothing of those answered or put aside.
+fn letters_json(l: &super::prayers::Letters) -> Value {
+    let mut v = json!({"prayers": l.prayers.iter().map(prayer_json).collect::<Vec<_>>(),
+                       "waiting": l.waiting, "more": l.more});
+    if let Some(handled) = l.handled {
+        v["handled"] = json!(handled);
+        v["more_handled"] = json!(l.more_handled);
+    }
+    v
 }
 
 /// What a creator grant lists and answers the prayers under: the worlds it is the creator of, by the list of worlds when
 /// there is one ([`super::prayers::creator_worlds`]), and its principal, which the gateway names as its world's creator
 /// on each prayer ([`super::prayers::addressed`], #5006 row 15), while it is the creator of a world (W16: a creator who
-/// handed its world on lists none).
-fn creator_worlds_of(grant: &str, app: &App) -> Option<Vec<String>> {
-    let principal = super::prayers::addressed(grant)?;
-    let mut worlds = match &app.worlds {
-        None => super::prayers::creator_worlds(grant, &[])?,
-        Some(worlds) => worlds
-            .created_by(super::principal_from_text(&principal)?)
-            .ok()?,
+/// handed its world on lists none). `None` for a grant that is no creator's; an error when the list of worlds could not
+/// be read, which says nothing about the grant.
+fn creator_worlds_of(grant: &str, app: &App) -> Result<Option<Vec<String>>, ()> {
+    let Some(principal) = super::prayers::addressed(grant) else {
+        return Ok(None);
     };
-    if app.worlds.is_none() || !worlds.is_empty() {
-        worlds.push(principal);
-    }
-    Some(worlds)
+    let worlds = match (&app.worlds, super::principal_from_text(&principal)) {
+        (None, _) => super::prayers::creator_worlds(grant, &[]),
+        (Some(_), None) => None,
+        (Some(worlds), Some(p)) => Some(worlds.created_by(p).map_err(|_| ())?),
+    };
+    Ok(worlds.map(|mut worlds| {
+        if app.worlds.is_none() || !worlds.is_empty() {
+            worlds.push(principal);
+        }
+        worlds
+    }))
 }
 
 /// A prayer request from the gateway (G11): the socket's own frame and grant. Always a 200 whose body is the reply the
@@ -905,17 +1056,25 @@ fn prayers(req: &Request, app: &App) -> (u16, Value, String) {
             .prayers_of(&grant)
             .map(|v| Ok(json!({"prayers": v.iter().map(prayer_json).collect::<Vec<_>>()}))),
         _ => match creator_worlds_of(&grant, app) {
-            None => Ok(Err("prayer.not-the-creator")),
-            Some(worlds) if kind == "prayers" => {
+            Err(()) => Ok(Err("store")),
+            Ok(None) => Ok(Err("prayer.not-the-creator")),
+            Ok(Some(worlds)) if kind == "prayers" => {
                 let all = b.get("all").and_then(Value::as_bool).unwrap_or(false);
                 app.store
-                    .prayers_to(&worlds, all)
-                    .map(|v| Ok(json!({"prayers": v.iter().map(prayer_json).collect::<Vec<_>>()})))
+                    .prayers_to(&worlds, all, b.get("after").and_then(Value::as_str))
+                    .map(|r| r.map(|l| letters_json(&l)))
             }
-            Some(worlds) => app
-                .store
-                .answer(&worlds, &text("id"), &text("text"), now())
-                .map(|r| r.map(|p| json!({"prayer": prayer_json(&p)}))),
+            Ok(Some(worlds)) => {
+                let (id, words) = (text("id"), text("text"));
+                // words are an answer, whatever else the frame says
+                match b.get("aside").and_then(Value::as_bool) {
+                    Some(aside) if words.trim().is_empty() => {
+                        app.store.put_aside(&worlds, &id, aside, now())
+                    }
+                    _ => app.store.answer(&worlds, &id, &words, now()),
+                }
+                .map(|r| r.map(|p| json!({"prayer": prayer_json(&p)})))
+            }
         },
     };
     let (mut reply, note) = match answer {
@@ -1102,7 +1261,7 @@ fn route(req: &Request, app: &App) -> (u16, Value, String) {
                             Some(Err(_)) => false,
                             // without the list (one gateway, no registry) its worlds have no names: kept for any
                             None => creator_worlds_of(grant, app)
-                                .is_some_and(|worlds| !worlds.is_empty()),
+                                .is_ok_and(|w| w.is_some_and(|w| !w.is_empty())),
                         }
                 })
                 .collect::<Vec<_>>()
@@ -1190,8 +1349,18 @@ fn text(body: &Value) -> String {
     }
 }
 
+/// Whether an answer was given up because its caller took nothing of it for [`QUIET_MOST`], or not all in its time.
+fn untaken(given: &std::io::Result<()>) -> bool {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    given
+        .as_ref()
+        .is_err_and(|e| matches!(e.kind(), TimedOut | WouldBlock))
+}
+
+/// Writes the whole answer at once. A connection closed with its request unread ([`not_listed`], [`busy`]) throws away
+/// what the system has not sent yet, and written piece by piece the answer could be cut short there.
 fn respond_as(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     status: u16,
     kind: &str,
     body: &str,
@@ -1211,19 +1380,21 @@ fn respond_as(
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
+        408 => "Request Timeout",
         409 => "Conflict",
         413 => "Content Too Large",
         429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
         503 => "Service Unavailable",
         404 => "Not Found",
         _ => "Error",
     };
-    write!(
-        stream,
+    let answer = format!(
         "HTTP/1.1 {status} {reason}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\
          cache-control: {cache}\r\n{cors}connection: close\r\n\r\n{body}",
         body.len()
-    )
+    );
+    stream.write_all(answer.as_bytes())
 }
 
 #[cfg(test)]
@@ -1412,6 +1583,20 @@ mod operator_transport_tests {
 mod body_cap_tests {
     use super::*;
 
+    fn quiet() -> App {
+        App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: None,
+        }
+    }
+
     fn sent(path: &str, length: usize, body: Vec<u8>) -> (TcpStream, TcpStream) {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
@@ -1444,22 +1629,206 @@ mod body_cap_tests {
         assert_eq!(read(&server).err(), Some("body-too-big"));
         let (mut client, server) =
             sent("/v1/pair/profile", PICTURE_BODY_MOST + 1, vec![b'a'; 1000]);
-        let app = App {
-            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
-            verifier: None,
-            test_sign_in: false,
-            view_key: None,
-            origin: None,
-            mailbox_key: None,
-            pairing: None,
-            log: Mutex::new(Box::new(std::io::sink())),
-            worlds: None,
-        };
-        handle(server, &app);
+        handle(server, &quiet());
         let mut answer = String::new();
         client.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
         assert!(answer.contains(r#"{"refused":"body-too-big"}"#), "{answer}");
+    }
+
+    /// A connection that sends `head` and stays open.
+    fn asks(head: Vec<u8>) -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let mut writer = client.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let _ = writer.write_all(&head);
+        });
+        (client, server)
+    }
+
+    /// #9787: a head up to its limits is read; a line over its limit, or a head over its own in short lines, is refused
+    /// by name while the sender is still sending, and the refusal reaches it.
+    #[test]
+    fn i9787_a_head_over_its_limit_is_refused_by_name() {
+        let first = "GET /v1/worlds HTTP/1.1\r\n";
+        let line = |most: usize| format!("cookie: {}\r\n", "c".repeat(most - 10));
+        let whole = format!("{first}{}souls-soul: s\r\n\r\n", line(LINE_MOST));
+        let (_client, server) = asks(whole.into_bytes());
+        let (req, _, _) = read(&server).unwrap();
+        assert_eq!(req.soul.as_deref(), Some("s"));
+        for (says, head) in [
+            ("a first line with no end", "G".repeat(LINE_MOST + 1)),
+            ("a long line", format!("{first}{}", line(LINE_MOST + 1))),
+            (
+                "cut in a letter",
+                format!("{first}c{}", "é".repeat(LINE_MOST)),
+            ),
+            ("many lines", format!("{first}{}", line(1000).repeat(66))),
+        ] {
+            let (mut client, server) = asks(head.into_bytes());
+            let served = std::thread::spawn(move || handle(server, &quiet()));
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            drop(client);
+            served.join().unwrap();
+            assert!(answer.starts_with("HTTP/1.1 431 "), "{says}: {answer}");
+            let named = answer.ends_with(r#"{"refused":"head-too-big"}"#);
+            assert!(named, "{says}: {answer}");
+        }
+    }
+
+    /// #9787: a served connection's answer is given up once nothing of it is taken for [`QUIET_MOST`], and said so.
+    #[test]
+    fn i9787_an_answer_nobody_takes_is_given_up() {
+        let (_client, server) = asks(b"GET /v1/nothing HTTP/1.1\r\n\r\n".to_vec());
+        let same = server.try_clone().unwrap();
+        handle(server, &quiet());
+        assert_eq!(same.write_timeout().unwrap(), Some(QUIET_MOST));
+        // The same write with a shorter wait: more than two sockets hold, to a caller that reads nothing.
+        let (client, mut server) = asks(Vec::new());
+        let soon = Some(Duration::from_millis(200));
+        server.set_write_timeout(soon).unwrap();
+        let long = "a".repeat(64 << 20);
+        let given = respond_as(&mut server, 200, "text/plain", &long, "no-store", None);
+        assert!(untaken(&given), "{given:?}");
+        drop(client);
+        assert!(!untaken(&Ok(())) && !untaken(&Err(std::io::ErrorKind::BrokenPipe.into())));
+    }
+
+    /// #9787: while the provider's keys are not to be had, no sign-in is called bad: each way in answers 503 by name.
+    #[test]
+    fn i9787_a_sign_in_that_cannot_be_checked_is_not_refused_as_bad() {
+        use super::super::session::{KeySource, PublicKey};
+        struct Down;
+        impl KeySource for Down {
+            fn fetch(&self) -> Result<std::collections::BTreeMap<String, PublicKey>, String> {
+                Err("down".into())
+            }
+        }
+        let pairing = crate::pairing::Pairing::open(
+            std::path::Path::new(":memory:"),
+            None,
+            "https://example.invalid",
+        );
+        let memory: &'static (dyn crate::directory::store::Store + Send + Sync) =
+            Box::leak(Box::new(crate::directory::store::Memory::default()));
+        let app = App {
+            verifier: Some(Verifier::new("https://i.invalid", &[], Box::new(Down))),
+            pairing: Some(pairing.unwrap()),
+            worlds: Some(crate::worlds::list::Worlds::new(
+                crate::directory::Directory::new(memory, replica::encode::Name::new("n").unwrap()),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+            ..quiet()
+        };
+        let b64 = super::super::b64url;
+        let token = format!("{}.{}.AA", b64(br#"{"alg":"RS256","kid":"k"}"#), b64(b"{}"));
+        // The first asks the provider; the others come within its minute.
+        for path in [
+            "/v1/account/session",
+            "/v1/account/view-token",
+            "/v1/worlds/mine",
+            "/v1/pair/waiting",
+            "/v1/agent/feedback/list",
+            "/v1/account/agents",
+            "/v1/account/requests/r/approve",
+        ] {
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nauthorization: Bearer {token}\r\ncontent-length: 2\r\n\r\n{{}}"
+            );
+            let (mut client, server) = asks(head.into_bytes());
+            handle(server, &app);
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 503 "), "{path}: {answer}");
+            let named = answer.ends_with(r#""refused":"keys-unavailable"}"#);
+            assert!(named, "{path}: {answer}");
+        }
+    }
+
+    /// Sends `piece` every `each`, `times` times or until the connection is closed.
+    fn drips(mut to: TcpStream, piece: Vec<u8>, each: Duration, times: usize) {
+        std::thread::spawn(move || {
+            for _ in 0..times {
+                std::thread::sleep(each);
+                if to.write_all(&piece).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// #9787: the largest picture, sent slowly for longer than a connection may be quiet, is read whole; a request that
+    /// is not whole at its time's end is refused by name though a byte came all along, in its head or in its body.
+    #[test]
+    fn i9787_a_slow_request_is_read_and_one_without_end_is_not() {
+        let tenth = Duration::from_millis(100);
+        let (client, server) = sent("/v1/pair/profile", PICTURE_BODY_MOST, Vec::new());
+        drips(client, vec![b'a'; PICTURE_BODY_MOST / 30], tenth, 30);
+        let began = clock();
+        let (req, _, _) = read_timed(Timed {
+            stream: &server,
+            quiet: Duration::from_secs(2),
+            until: began + Duration::from_secs(60),
+        })
+        .unwrap();
+        assert_eq!(req.body, vec![b'a'; PICTURE_BODY_MOST]);
+        assert!(clock() - began > Duration::from_secs(2), "slower than that");
+
+        let short = Times {
+            sent: Duration::from_secs(1),
+            ..TIMES
+        };
+        let head = b"GET /v1/worlds HTTP/1.1\r\ncookie: ".to_vec();
+        for (says, (mut client, server)) in [
+            ("in its head", asks(head)),
+            ("in its body", sent("/v1/pair/profile", 1000, Vec::new())),
+        ] {
+            drips(client.try_clone().unwrap(), b"a".to_vec(), tenth, 100);
+            let served = std::thread::spawn(move || handle_within(server, &quiet(), false, short));
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            served.join().unwrap();
+            assert!(answer.starts_with("HTTP/1.1 408 "), "{says}: {answer}");
+            let named = answer.ends_with(r#"{"refused":"request-too-slow"}"#);
+            assert!(named, "{says}: {answer}");
+        }
+    }
+
+    /// #9787: an answer taken slowly is given whole within its time and given up at its end, though a part was taken
+    /// all along; the time grows with the answer, and a served connection's answer has it.
+    #[test]
+    fn i9787_a_slowly_taken_answer_has_an_end() {
+        let gives = |bytes: usize, within: u64| {
+            let (mut client, server) = asks(Vec::new());
+            std::thread::spawn(move || {
+                let mut some = vec![0; 64 << 10];
+                while client.read(&mut some).is_ok_and(|n| n > 0) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let mut to = Timed {
+                stream: &server,
+                quiet: QUIET_MOST,
+                until: clock() + Duration::from_secs(within),
+            };
+            let long = "a".repeat(bytes);
+            respond_as(&mut to, 200, "text/plain", &long, "no-store", None)
+        };
+        assert!(gives(8 << 20, 60).is_ok());
+        let given = gives(64 << 20, 1);
+        assert!(untaken(&given), "{given:?}");
+
+        assert_eq!(TIMES.for_answer(1000), TAKEN_WITHIN);
+        assert_eq!(TIMES.for_answer(5 << 20), TAKEN_WITHIN * 6);
+        let (_client, server) = asks(b"GET /v1/nothing HTTP/1.1\r\n\r\n".to_vec());
+        let same = server.try_clone().unwrap();
+        let taken = Duration::from_secs(5);
+        handle_within(server, &quiet(), false, Times { taken, ..TIMES });
+        assert!(same.write_timeout().unwrap().unwrap() <= taken);
     }
 }
 
@@ -1665,6 +2034,50 @@ mod pairing_rate_tests {
 #[cfg(test)]
 mod w16_current_account_tests {
     use super::*;
+
+    #[test]
+    fn i9895_a_list_of_worlds_that_cannot_be_read_is_the_stores_fault_not_the_creators() {
+        use crate::directory::store::{Memory, Store as ObjectStore, When};
+        use crate::worlds::list::Worlds;
+        let memory: &'static (dyn ObjectStore + Send + Sync) =
+            Box::leak(Box::new(Memory::default()));
+        memory
+            .put(crate::worlds::list::KEY, b"torn", When::Absent)
+            .unwrap();
+        let app = App {
+            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            verifier: None,
+            test_sign_in: false,
+            view_key: None,
+            origin: None,
+            mailbox_key: None,
+            pairing: None,
+            log: Mutex::new(Box::new(std::io::sink())),
+            worlds: Some(Worlds::new(
+                crate::directory::Directory::new(
+                    memory,
+                    replica::encode::Name::new("fixture").unwrap(),
+                ),
+                std::collections::BTreeMap::new(),
+                Box::new(|_| Ok(())),
+            )),
+        };
+        let ask = |grant: String| {
+            let req = Request {
+                method: "POST".into(),
+                path: "/v1/mailbox/prayers".into(),
+                bearer: None,
+                soul: Some(grant),
+                creator: None,
+                pictures: true,
+                body: json!({"prayers": {"n": 1}}).to_string().into_bytes(),
+            };
+            prayers(&req, &app).1["reply"]["refused"].clone()
+        };
+        assert_eq!(ask(format!("creator-{}-1", "4d".repeat(16))), "store");
+        assert_eq!(ask("nobody".into()), "prayer.not-the-creator");
+    }
+
     #[test]
     fn w16_view_and_prayers_use_current_owner_preserving_ordinary_soul() {
         use crate::directory::store::{Memory, Store as ObjectStore, When};
@@ -1720,6 +2133,7 @@ mod w16_current_account_tests {
             bearer: None,
             soul: None,
             creator: None,
+            pictures: true,
             body: json!({"name":who}).to_string().into_bytes(),
         };
         assert_eq!(
@@ -1736,6 +2150,7 @@ mod w16_current_account_tests {
             bearer: Some("test:first".into()),
             soul: None,
             creator: None,
+            pictures: true,
             body: json!({"world":"eden"}).to_string().into_bytes(),
         };
         let (status, code, _) = route(&offer_request, &app);
@@ -1754,20 +2169,20 @@ mod w16_current_account_tests {
                 11,
             )
             .unwrap();
-        assert!(creator_worlds_of(&old, &app).unwrap().is_empty());
-        assert!(creator_worlds_of(&new, &app).unwrap().is_empty());
+        assert_eq!(creator_worlds_of(&old, &app), Ok(Some(vec![])));
+        assert_eq!(creator_worlds_of(&new, &app), Ok(Some(vec![])));
         let pending = route(&request("first"), &app);
         assert_eq!(pending.0, 200);
         assert_eq!(pending.1["owned"], json!([{"grant":soul,"follow":null}]));
         worlds.finish_handoff(&p).unwrap();
-        assert!(creator_worlds_of(&old, &app).unwrap().is_empty());
+        assert_eq!(creator_worlds_of(&old, &app), Ok(Some(vec![])));
         // the new creator's world, and its principal, under which its world's gateway keeps the prayers (#5006 row 15)
         assert_eq!(
-            creator_worlds_of(&new, &app).unwrap(),
-            vec![
+            creator_worlds_of(&new, &app),
+            Ok(Some(vec![
                 to_hex(&name.lineage),
                 super::super::prayers::addressed(&new).unwrap()
-            ]
+            ]))
         );
         assert_eq!(
             route(&request("first"), &app).1["owned"],
@@ -1835,6 +2250,7 @@ mod w16_current_account_tests {
             bearer: Some(format!("test:{who}")),
             soul: None,
             creator: None,
+            pictures: true,
             body: body.to_string().into_bytes(),
         };
         let worlds = app.worlds.as_ref().unwrap();
@@ -2010,6 +2426,7 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
+            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let started = Instant::now();
@@ -2108,6 +2525,7 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
+            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let exchange = |which: &str| {
@@ -2213,6 +2631,7 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
+            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let (status, body, _) = route(&request, &app);
@@ -2297,6 +2716,7 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
+            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let (status, body, _) = route(&request, &app);
@@ -2383,6 +2803,7 @@ mod own_worlds_tests {
                     bearer: bearer.map(str::to_string),
                     soul: None,
                     creator: None,
+                    pictures: true,
                     body: Vec::new(),
                 },
                 &app,
@@ -2432,6 +2853,30 @@ mod serving_tests {
         let mut out = String::new();
         let _ = c.read_to_string(&mut out);
         out
+    }
+
+    /// An answer is one write: a refusal's connection is closed with its request unread, and what was not sent by then
+    /// is lost, so an answer written in pieces reached some callers as a dropped line.
+    #[test]
+    fn an_answer_is_written_at_once() {
+        struct Pieces(Vec<String>);
+        impl Write for Pieces {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.push(String::from_utf8(b.to_vec()).unwrap());
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        for origin in [None, Some("https://example.com")] {
+            let mut out = Pieces(Vec::new());
+            let body = r#"{"refused":"not-a-listed-machine"}"#;
+            respond_as(&mut out, 403, "application/json", body, "no-store", origin).unwrap();
+            assert_eq!(out.0.len(), 1, "{:?}", out.0);
+            assert!(out.0[0].starts_with("HTTP/1.1 403 Forbidden\r\n"));
+            assert!(out.0[0].ends_with(&format!("\r\n\r\n{body}")));
+        }
     }
 
     fn ask(c: &mut TcpStream) {

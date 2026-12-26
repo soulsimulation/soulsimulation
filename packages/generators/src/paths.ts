@@ -7,7 +7,7 @@ import { bounds2, boxOfBounds, n, segmentColliders } from './geom.ts';
 import { BRIDGE_GENERATORS } from './bridge.ts';
 import { LANDFORM_GENERATORS } from './landforms.ts';
 import { RIVER_GENERATORS } from './river.ts';
-import { footpathGen, roadGen } from './road.ts';
+import { footpathGen, railwayGen, roadGen } from './road.ts';
 import { pointAlong } from './geom.ts';
 import type { Generator, Opening, Shape, Vec2 } from './types.ts';
 
@@ -53,4 +53,4 @@ export const powerLineGen: Generator = {
   physics({ params, shape }) { const path = pathOf(shape); return { box: boxOfBounds(bounds2(path, 0.3), n(params.height, 8)), colliders: [], slots: [], tris: path.length * 30 }; },
 };
 
-export const PATH_GENERATORS = [roadGen, footpathGen, wallGen, fenceGen, hedgeGen, powerLineGen, ...RIVER_GENERATORS, ...BRIDGE_GENERATORS, ...LANDFORM_GENERATORS];
+export const PATH_GENERATORS = [roadGen, footpathGen, railwayGen, wallGen, fenceGen, hedgeGen, powerLineGen, ...RIVER_GENERATORS, ...BRIDGE_GENERATORS, ...LANDFORM_GENERATORS];

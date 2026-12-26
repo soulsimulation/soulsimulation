@@ -248,18 +248,25 @@ async function repeat(r) {
   log(`repeat ${r}: seeding Eden with ${SOULS} Souls`);
   const s = await serve(dir);
   log(`served: gateway ${s.gatewayAt}, origin ${s.base}, stream ${s.stream}`);
-  let p0 = null;
-  // Wait for the first part too: it holds the import, and before it the world has no places to walk to.
-  const ready = () => p0?.generation && (p0.newest ?? -1) >= 0;
-  for (let i = 0; i < 120 && !ready(); i++) { try { p0 = JSON.parse(wire.readPointer(new Uint8Array(await (await fetch(new URL('pointer', new URL(s.stream, s.base)))).arrayBuffer()))); } catch { /* not yet */ } if (!ready()) await sleep(500); }
-  if (!ready()) throw new Error('the stream has no first part: no world to start from');
-  // The world as a viewer sees it (the first generation's parts hold the import): its places to walk to.
-  const file = async (f) => new Uint8Array(await (await fetch(new URL(f, new URL(s.stream, s.base)))).arrayBuffer());
-  const baseline = await file(`g/${p0.generation}/baseline`);
-  const player = wire.StreamPlayer.fromBaseline(await file(`../../../headers/${p0.header}`), baseline);
-  for (let n = 0; n <= (p0.newest ?? -1); n++) player.playDeferred(await file(`g/${p0.generation}/${n}`));
-  const targets = walkTargets(player.snapshot());
-  player.free();
+  // The world as a viewer sees it: its generation's baseline and its parts. A new world has nothing in it before its import,
+  // which is in the first part, or, for a large world as Eden, in the next generation's baseline: until then there are no
+  // places to walk to.
+  const file = async (f) => { const r = await fetch(new URL(f, new URL(s.stream, s.base))); if (!r.ok) throw new Error(`${f}: ${r.status}`); return new Uint8Array(await r.arrayBuffer()); };
+  const look = async () => {
+    const p = JSON.parse(wire.readPointer(await file('pointer')));
+    if (!p.generation) return null;
+    const baseline = await file(`g/${p.generation}/baseline`);
+    const player = wire.StreamPlayer.fromBaseline(await file(`../../../headers/${p.header}`), baseline);
+    try {
+      for (let n = 0; n <= (p.newest ?? -1); n++) player.playDeferred(await file(`g/${p.generation}/${n}`));
+      const targets = walkTargets(player.snapshot());
+      return targets.length ? { p0: p, baseline, targets } : null;
+    } finally { player.free(); }
+  };
+  let seen = null, why = 'it is empty';
+  for (let i = 0; i < 120 && !seen; i++) { seen = await look().catch((e) => { why = e.message; return null; }); if (!seen) await sleep(500); }
+  if (!seen) throw new Error(`the stream shows no world to start from: ${why}`);
+  const { p0, baseline, targets } = seen;
   log(`baseline ${baseline.length} bytes, ${(p0.newest ?? -1) + 1} parts; ${targets.length} places to walk to`);
   const walk = walkers(s, targets);
   const agents = AGENTS ? agentRun(s, dir) : null;

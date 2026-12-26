@@ -230,6 +230,12 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
     let mut all = envs.to_vec();
     all.push(("WORLDD_TEST_CLOCK", "1"));
     let s = serve_env(w, socket, None, &all);
+    on_test_clock(w, socket);
+    s
+}
+
+/// The world of `w`, served on `socket` with the test clock, is run by the test from here.
+fn on_test_clock(w: &Seeded, socket: &Path) {
     CLOCKED.lock().unwrap().insert(socket.to_owned());
     CLOCKS.lock().unwrap().insert(
         w.dir.clone(),
@@ -241,7 +247,6 @@ fn serve_clocked_env(w: &Seeded, socket: &Path, envs: &[(&str, &str)]) -> Served
             answered: Default::default(),
         })),
     );
-    s
 }
 
 /// `d` of world time: on the test clock the world runs that many ticks on; on the wall clock, a sleep.
@@ -286,15 +291,7 @@ struct Served {
 impl Served {
     /// The first line starting with `prefix`, within `secs`.
     fn line(&self, prefix: &str, secs: u64) -> String {
-        let end = Instant::now() + Duration::from_secs(secs);
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            match self.lines.recv_timeout(left) {
-                Ok(l) if l.starts_with(prefix) => return l,
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        panic!("no line {prefix:?}");
+        world_child::line(&self.lines, self.child.id(), prefix, secs)
     }
 }
 
@@ -329,6 +326,23 @@ fn seed_entries(
     at: (i64, i64),
     entries: Option<&Path>,
 ) -> Seeded {
+    seed_by(this_build(), d, text, souls, at, entries)
+}
+
+/// The build under test.
+fn this_build() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_worldd"))
+}
+
+/// [`seed_entries`], by the build `worldd`.
+fn seed_by(
+    worldd: &Path,
+    d: &Path,
+    text: &str,
+    souls: u64,
+    at: (i64, i64),
+    entries: Option<&Path>,
+) -> Seeded {
     let facts = d.join("facts.json");
     std::fs::write(&facts, text).expect("facts");
     let im = import_eden::load(text).expect("loads");
@@ -345,7 +359,7 @@ fn seed_entries(
         .map(|n| n.kind().clone())
         .expect("a thing with solids on the open ground");
     let dir = d.join("w");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    let mut command = Command::new(worldd);
     command
         .args(["seed", "--facts"])
         .arg(&facts)
@@ -469,7 +483,30 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
 
 /// [`serve_env`], with the store as `worldd serve` is told it.
 fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &str)]) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    serve_args(w, socket, store, &[], envs)
+}
+
+/// [`serve_store`], with `args` more.
+fn serve_args(
+    w: &Seeded,
+    socket: &Path,
+    store: Option<&str>,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Served {
+    serve_by(this_build(), w, socket, store, args, envs)
+}
+
+/// [`serve_args`], by the build `worldd`.
+fn serve_by(
+    worldd: &Path,
+    w: &Seeded,
+    socket: &Path,
+    store: Option<&str>,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Served {
+    let mut command = Command::new(worldd);
     command.envs(envs.iter().copied());
     command
         .args(["serve", "--dir"])
@@ -481,6 +518,7 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
     }
     let mut child = command
         .args(["--machine", "test-machine"])
+        .args(args)
         .env_remove("WORLDD_STORE")
         .env_remove("DIRECTORY_STORE_URL")
         .env_remove("SOULS_BACKUP_URL")
@@ -489,35 +527,54 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
         .stderr(Stdio::piped())
         .spawn_world()
         .expect("worldd serve starts");
-    let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
     let err = child.stderr.take().expect("stderr");
-    for pipe in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for l in BufReader::new(pipe).lines().map_while(Result::ok) {
-                // #6502: each turn's farthest hand from its feet as it begins, measured.
-                if l.contains("farthest hand from its feet") {
-                    println!("served: {l}");
-                }
-                // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
-                // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
-                // says nothing of why.
-                // #8511: each part moved with no clear way, as the world says it.
-                if l.starts_with("worldd: no clear way") {
-                    println!("served: {l}");
-                }
-                if l.starts_with("worldd: k18d-edit-stage ")
-                    || l.starts_with("worldd: the public stream ")
-                    || std::env::var_os("SERVED_ECHO").is_some()
-                {
-                    eprintln!("{l}");
-                }
-                let _ = tx.send(l);
-            }
-        });
-    }
+    let lines = world_child::lines(out, err, |l| {
+        // #6502: each turn's farthest hand from its feet as it begins, measured.
+        if l.contains("farthest hand from its feet") {
+            println!("served: {l}");
+        }
+        // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
+        // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
+        // says nothing of why.
+        // #8511: each part moved with no clear way, as the world says it.
+        if l.starts_with("worldd: no clear way") {
+            println!("served: {l}");
+        }
+        if l.starts_with("worldd: k18d-edit-stage ")
+            || l.starts_with("worldd: the public stream ")
+            || std::env::var_os("SERVED_ECHO").is_some()
+        {
+            eprintln!("{l}");
+        }
+    });
     Served { child, lines }
+}
+
+/// #9548: what a program says on stderr before a line of stdout is read before it, each time.
+#[test]
+fn a_served_worlds_lines_are_read_in_the_order_it_wrote_them() {
+    let each = "i=0; while [ $i -lt 500 ]; do echo \"err $i\" >&2; echo \"out $i\"; i=$((i+1)); done; printf end";
+    let mut child = Command::new("sh")
+        .args(["-c", each])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn_world()
+        .expect("a shell");
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let said: Vec<String> = world_child::lines(out, err, |_| {}).iter().collect();
+    child.wait().unwrap();
+    assert_eq!(said.len(), 1001);
+    assert_eq!(said[1000], "end");
+    let at = |l: String| said.iter().position(|s| *s == l).expect("the line is read");
+    let late: Vec<i32> = (0..500)
+        .filter(|i| at(format!("err {i}")) > at(format!("out {i}")))
+        .collect();
+    assert_eq!(
+        late,
+        Vec::<i32>::new(),
+        "told after the line that followed them"
+    );
 }
 
 fn int(v: i64) -> Value {
@@ -623,6 +680,14 @@ fn thing_slots(
 }
 
 fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
+    served_copy_by(w, &mut |_, _| {})
+}
+
+/// [`served_copy`], `each` told every part of the log before it is applied, with the world as it was until then.
+fn served_copy_by(
+    w: &Seeded,
+    each: &mut dyn FnMut(&replica::apply::Replica, &replica::effects::Part),
+) -> (replica::apply::Replica, replica::tree::Rules) {
     let mut rules = replica::tree::Rules::default();
     let text = std::fs::read_to_string(w.dir.join("world.kinds")).unwrap();
     for line in text.lines() {
@@ -755,11 +820,99 @@ fn served_copy(w: &Seeded) -> (replica::apply::Replica, replica::tree::Rules) {
             continue;
         }
         let part = replica::effects::Part::read(&record).expect("a non-input log record is a part");
+        each(&copy, &part);
         if !part.effects.is_empty() {
             copy.apply(&part).unwrap();
         }
     }
     (copy, rules)
+}
+
+/// The last point the world told `body`, a member of `crew` holding nothing, to stand at to hold its part, and who it
+/// said stands in its way there, as it said it (`souls:hold-out-of-reach`).
+fn told_to_stand(w: &Seeded, crew: Id, body: Id) -> (Vec3, Option<Value>) {
+    let of = |ev: &replica::effects::Event| {
+        ev.name.as_str() == "souls:hold-out-of-reach"
+            && ev.fields[&1] == crew.to_value()
+            && ev.fields[&3] == body.to_value()
+    };
+    let parts = logged(w);
+    let mut events = parts
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten());
+    let ev = events.rfind(|ev| of(ev)).expect("it is told");
+    let Value::Array(p) = &ev.fields[&5] else {
+        panic!("its point: {ev:?}")
+    };
+    let n = |v: &Value| match v {
+        Value::Uint(i) => i64::try_from(*i).unwrap(),
+        Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+        _ => panic!("a point's number: {v:?}"),
+    };
+    (v3(n(&p[0]), n(&p[1]), n(&p[2])), ev.fields.get(&8).cloned())
+}
+
+/// #9470: at the end of every tick of the world's log, each body the holds of a part standing in its place name is
+/// within a grip's reach of that part.
+fn holders_were_there(w: &Seeded) {
+    use sim::activity::carry::{GRIP_REACH, grips};
+    let mut crews = std::collections::BTreeSet::new();
+    let mut feet: BTreeMap<Id, replica::pose::Pose> = BTreeMap::new();
+    let (mut tick, mut looked, mut wrong) = (0, 0, Vec::new());
+    served_copy_by(w, &mut |copy, part| {
+        if let Some(Value::Uint(n)) = part.rest.get(&answers::TICK)
+            && *n != tick
+        {
+            let t = copy.tree();
+            for crew in &crews {
+                let Some(h) = worldd::engine::holds_on(t, *crew).filter(|h| {
+                    let on = t.handle(h.load).and_then(|n| t.node(n));
+                    h.phase == grips::HELD
+                        && on.is_some_and(|n| n.slot().is_some() && n.parent() != Some(*crew))
+                }) else {
+                    continue;
+                };
+                for (k, at) in h.holds.iter().filter_map(|k| Some((k, feet.get(&k.body)?))) {
+                    if at.frame.slot.is_some() {
+                        continue;
+                    }
+                    let (part, on) = (t.handle(h.load).unwrap(), t.handle(at.frame.node).unwrap());
+                    let x = sim::ground::scene::xform_to(t, part, on).unwrap();
+                    looked += 1;
+                    for hand in k.hands {
+                        let p = x.point(hand).unwrap();
+                        let (dx, dz) = (p.x - at.position.x, p.z - at.position.z);
+                        let off = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
+                        if off > i128::from(GRIP_REACH) {
+                            wrong.push(format!(
+                                "tick {tick}: {:?} is {off} um from {:?}, which it holds",
+                                k.body, h.load
+                            ));
+                        }
+                    }
+                }
+            }
+            tick = *n;
+        }
+        for e in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if e.name.as_str() == grips::GRIPS {
+                crews.insert(replica::effects::read_id(&e.fields[&1]).unwrap());
+            }
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            let read = rows.iter().filter_map(worldd::bodies::read_row);
+            feet.extend(read.map(|(b, pose, _)| (b, pose)));
+        }
+    });
+    println!("holders: {looked} looks at a holder of a standing part");
+    assert!(looked > 0, "SETUP: somebody held a standing part");
+    assert!(
+        wrong.is_empty(),
+        "{} times: {:?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(6)]
+    );
 }
 
 fn committed_town(
@@ -1245,9 +1398,30 @@ struct Got {
     detail: String,
     /// Where a refusal says to stand (its field 9).
     stand: Option<replica::intents::Stand>,
+    /// What an undo left as it is (its field 12).
+    left: Vec<LeftAsIs>,
     version: u64,
     names: BTreeMap<u64, Id>,
     entries: Vec<u64>,
+}
+
+/// A thing, its fact, the fact's field, why it was left, and who or what.
+type LeftAsIs = (Id, String, Option<u64>, String, Option<Id>);
+
+fn read_left(v: &Value) -> LeftAsIs {
+    let Value::Map(m) = v else {
+        panic!("a fact left")
+    };
+    let id = |k| m.get(&k).map(|v| replica::effects::read_id(v).unwrap());
+    let text = |k| match m.get(&k) {
+        Some(Value::Text(t)) => t.as_str().to_owned(),
+        _ => panic!("a text"),
+    };
+    let field = m.get(&3).map(|v| match v {
+        Value::Uint(n) => *n,
+        _ => panic!("a field"),
+    });
+    (id(1).expect("a thing"), text(2), field, text(4), id(5))
 }
 
 fn read_answer(v: &Value) -> Got {
@@ -1280,6 +1454,10 @@ fn read_answer(v: &Value) -> Got {
             _ => String::new(),
         },
         stand: a.get(&9).and_then(replica::intents::Stand::from_value),
+        left: match a.get(&12) {
+            Some(Value::Array(all)) => all.iter().map(read_left).collect(),
+            _ => Vec::new(),
+        },
         version,
         names: match a.get(&6) {
             Some(Value::Map(names)) => names
@@ -1850,11 +2028,12 @@ async fn row14_what_is_put_in_a_closed_chest_stays_out_of_the_public_event_index
 
 /// #8862: the creator is told of an edit in a closed chest, on its own signed-in connection, while the world keeps it
 /// for undo, with what the undo took back; another creator and a Soul are refused, a connection that signs in as nobody
-/// is given no answer, and the question leaves nothing behind: the world's version, the public index and the whole
-/// public history stay as they were without it.
+/// is given no answer, and the question leaves nothing behind: no entry of the world's log is any question's, and the
+/// public index and the whole public history stay as they were without it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hidden_edit_is_told_to_its_creator_alone() {
     use replica::edit::kept::{Did, Edit, State};
+    use replica::effects::Cause;
     let d = scratch("own-edits");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -1917,10 +2096,12 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
     let (got, _) = send(&mut ws, edit_intent(&w, creator, 1, 0, placed)).await;
     assert_eq!(got.kind, 1, "a chest on the ground: {got:?}");
     let chest = got.names[&1];
+    let mut edits_wrote = got.entries;
     let placed = op(&mug, chest, in_the_slot);
     let (got, _) = send(&mut ws, edit_intent(&w, creator, 2, got.version, placed)).await;
     assert_eq!(got.kind, 1, "a mug in the chest: {got:?}");
     let hidden = got.names[&1];
+    edits_wrote.extend(&got.entries);
 
     let ask = |actor: Actor, sequence: u64| {
         asked_intent(&w, actor, sequence, got.version, &Asked::Kept(None))
@@ -2010,7 +2191,25 @@ async fn a_hidden_edit_is_told_to_its_creator_alone() {
         "the receipt says which edit"
     );
     assert_eq!((now[0].by, now[0].turned_by), (Some(c), Some(c)));
-    assert_eq!(answer.version, undone.version, "a question writes nothing");
+    // No question wrote anything, those refused included. The world writes entries of its own meanwhile (its light, its
+    // weather), so its version may have moved on: up to the last answer, the entries written by another than the world,
+    // or caused by an intent, are those the three edits' receipts name, and no other.
+    edits_wrote.extend(&undone.entries);
+    let mut written: Vec<_> = logged(&w).into_iter().flat_map(|p| p.effects).collect();
+    written.retain(|e| e.envelope.sequence < answer.version);
+    let sequences = written.iter().map(|e| e.envelope.sequence);
+    assert!(
+        sequences.eq(0..answer.version),
+        "the log holds every entry up to the answer"
+    );
+    written.retain(|e| {
+        e.envelope.actor != Actor::World || matches!(e.envelope.cause, Cause::Intent(_))
+    });
+    let sequences: Vec<u64> = written.iter().map(|e| e.envelope.sequence).collect();
+    assert_eq!(
+        sequences, edits_wrote,
+        "a question writes nothing: {written:?}"
+    );
 
     // The public history, once the last edit's row is there: no word of the mug in any file it serves.
     let gone = Op::Remove {
@@ -4096,8 +4295,8 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     );
     let seat = replica::world_model::show(chair);
     assert!(
-        jumped.detail.contains(&format!("held sitting by {seat}"))
-            && jumped.detail.contains("a rise ends it"),
+        jumped.detail.contains(&format!("sitting in {seat}"))
+            && jumped.detail.contains("next: rise, then ask again"),
         "the refusal names the seat and the rise: {}",
         jumped.detail
     );
@@ -4108,12 +4307,18 @@ async fn a_seated_soul_stretches_and_slumps_from_its_seat_and_its_jump_is_refuse
     assert_eq!(rose.kind, 1, "still seated, so it rises: {rose:?}");
 }
 
+#[path = "edit_served/added_kind_made.rs"]
+mod added_kind_made;
+#[path = "edit_served/added_place.rs"]
+mod added_place;
 #[path = "edit_served/arrival_point.rs"]
 mod arrival_point;
 #[path = "edit_served/asked_places.rs"]
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
+#[path = "edit_served/clear_place.rs"]
+mod clear_place;
 #[path = "edit_served/closed_followed.rs"]
 mod closed_followed;
 #[path = "edit_served/closed_links.rs"]
@@ -4126,8 +4331,20 @@ mod closed_public;
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
 mod ground_palette;
+#[path = "edit_served/hand_up.rs"]
+mod hand_up;
+#[path = "edit_served/heard.rs"]
+mod heard;
+#[path = "edit_served/held_entries.rs"]
+mod held_entries;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
+#[path = "edit_served/named_things.rs"]
+mod named_things;
+#[path = "edit_served/room_in_a_place.rs"]
+mod room_in_a_place;
+#[path = "edit_served/tied_to_hidden.rs"]
+mod tied_to_hidden;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;
@@ -4135,6 +4352,8 @@ mod deck_kinds;
 #[path = "edit_served/k18d.rs"]
 mod k18d;
 
+#[path = "edit_served/second_cup.rs"]
+mod second_cup;
 #[path = "edit_served/shade.rs"]
 mod shade;
 
@@ -4154,6 +4373,8 @@ mod slow_edit;
 
 #[path = "edit_served/held_unstuck.rs"]
 mod held_unstuck;
+#[path = "edit_served/last_way_shut.rs"]
+mod last_way_shut;
 #[path = "edit_served/teardown.rs"]
 mod teardown;
 
@@ -4163,48 +4384,94 @@ mod rest;
 #[path = "edit_served/put_holders.rs"]
 mod put_holders;
 
+#[path = "edit_served/build_kept.rs"]
+mod build_kept;
+#[path = "edit_served/busy_edits.rs"]
+mod busy_edits;
 #[path = "edit_served/carry_blocked.rs"]
 mod carry_blocked;
 #[path = "edit_served/carry_round.rs"]
 mod carry_round;
 #[path = "edit_served/defined_assembly.rs"]
 mod defined_assembly;
+#[path = "edit_served/driven_ground.rs"]
+mod driven_ground;
 #[path = "edit_served/edge_walk.rs"]
 mod edge_walk;
 #[path = "edit_served/edit_order.rs"]
 mod edit_order;
+#[path = "edit_served/entries_back.rs"]
+mod entries_back;
+#[path = "edit_served/far_ground.rs"]
+mod far_ground;
+#[path = "edit_served/field_audience.rs"]
+mod field_audience;
+#[path = "edit_served/kinds_shown.rs"]
+mod kinds_shown;
+#[path = "edit_served/lines.rs"]
+mod lines;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]
 mod live_ground;
 #[path = "edit_served/member_bay.rs"]
 mod member_bay;
+#[path = "edit_served/member_choice.rs"]
+mod member_choice;
 #[path = "edit_served/member_crew.rs"]
 mod member_crew;
 #[path = "edit_served/member_frame.rs"]
 mod member_frame;
 #[path = "edit_served/member_join.rs"]
 mod member_join;
+#[path = "edit_served/member_onlooker.rs"]
+mod member_onlooker;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
+#[path = "edit_served/member_sheets.rs"]
+mod member_sheets;
 #[path = "edit_served/member_steps.rs"]
 mod member_steps;
+#[path = "edit_served/member_storeys.rs"]
+mod member_storeys;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
 #[path = "edit_served/member_variants.rs"]
 mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
+#[path = "edit_served/mended_fork.rs"]
+mod mended_fork;
+#[path = "edit_served/panel_stage.rs"]
+mod panel_stage;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/reopened.rs"]
 mod reopened;
 #[path = "edit_served/restart_overlap.rs"]
 mod restart_overlap;
+#[path = "edit_served/roams.rs"]
+mod roams;
+#[path = "edit_served/state_values.rs"]
+mod state_values;
 #[path = "edit_served/step_out.rs"]
 mod step_out;
+#[path = "edit_served/take_apart.rs"]
+mod take_apart;
+#[path = "edit_served/take_entry.rs"]
+mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
+#[path = "edit_served/undo_after.rs"]
+mod undo_after;
+#[path = "edit_served/undo_first.rs"]
+mod undo_first;
+#[path = "edit_served/undo_named.rs"]
+mod undo_named;
+#[path = "edit_served/undo_places.rs"]
+mod undo_places;
+#[path = "edit_served/undo_shaped.rs"]
+mod undo_shaped;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {
@@ -4785,23 +5052,6 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         for _ in 0..4 {
             bytes.extend((raise_mm as i32).to_le_bytes());
         }
-        let b64 = |b: &[u8]| -> String {
-            const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            let mut out = String::new();
-            for c in b.chunks(3) {
-                let n = (u32::from(c[0]) << 16)
-                    | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
-                    | u32::from(*c.get(2).unwrap_or(&0));
-                for k in 0..4 {
-                    if k <= c.len() {
-                        out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
-                    } else {
-                        out.push('=');
-                    }
-                }
-            }
-            out
-        };
         let mut tiles = Vec::new();
         for tx in -6..=6 {
             for tz in -6..=6 {
@@ -4822,6 +5072,25 @@ fn yard_world_raised(d: &Path, raise_mm: i64) -> (String, BTreeMap<String, u64>)
         ));
     }
     (f.to_json(), numbers)
+}
+
+/// Standard base64, as the facts carry terrain.
+fn b64(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// An upright, as a creator places it: into the bay's slot `slot`, or on the open ground at (x, z) µm.
@@ -5836,6 +6105,12 @@ fn a2_parts_rest_at_the_grounds_height() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+    // #9552: a word on a hold says whom it is for and never who acted: here the one that left.
+    let word = heard::in_log(&w, "souls:hold-kept");
+    assert!(
+        word.iter().all(|h| h.actor == Actor::World),
+        "acted by the world: {word:?}"
+    );
     assert_eq!(where_is(&w, fb).0, Some(bay), "frame B still in its slot");
     assert_eq!(
         waits_of(&w, bay),
@@ -5960,10 +6235,11 @@ async fn b20_a_running_world_refuses_a_part_left_hanging() {
     assert_eq!((got.kind, got.reason.as_str()), (2, "support.none"));
 }
 
-/// #3956: a batch whose fields would outgrow what one log record holds is refused by name (`edit.too-large`) before
-/// it reaches the world, and the world keeps answering: the edit after it commits. The field is set to 7 MB (under
-/// the bulk limit, sent on the world's socket as the gateway hands on a bulk edit); each rows operation writes the
-/// whole field again, so three of them in one batch come to 21 MB, over `replica::edit::WRITTEN_MOST`.
+/// #3956, #10197: a batch counts what it writes against `replica::edit::WRITTEN_MOST`. Three small rows into a field of
+/// 7 MB (set under the bulk limit, sent on the world's socket as the gateway hands on a bulk edit) count the first's row
+/// and the field for each of the next two, so they are taken, and the log gains the rows alone. Into a field that holds
+/// one row twice, each writes the whole field: three of them come to 18 MB and are refused by name (`edit.too-large`)
+/// before they reach the world, which keeps answering: the edit after it commits.
 #[test]
 fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     let d = scratch("rows-big");
@@ -6010,12 +6286,12 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     assert_eq!(got.kind, 1, "a 7 MB field of rows: {got:?}");
     let got = edit(vec![rows(Vec::new())]);
     assert_eq!((got.kind, got.reason.as_str()), (2, "edit.rows"), "no rows");
+    let log = std::fs::metadata(w.dir.join("log")).unwrap().len();
     let got = edit((1..4).map(|k| rows(vec![row(k, 64)])).collect());
-    assert_eq!(
-        (got.kind, got.reason.as_str()),
-        (2, "edit.too-large"),
-        "three writes of a 7 MB field in one batch"
-    );
+    assert_eq!(got.kind, 1, "three rows into a 7 MB field: {got:?}");
+    std::thread::sleep(Duration::from_secs(2));
+    let grew = std::fs::metadata(w.dir.join("log")).unwrap().len() - log;
+    assert!(grew < 1 << 20, "three rows of 64 bytes: log +{grew} bytes");
     // #8380: a row the field already holds changes nothing: done, with no entry. The log still gains the intent as
     // it was sent; what it gains is printed.
     std::thread::sleep(Duration::from_secs(2));
@@ -6028,12 +6304,234 @@ fn an_oversize_rows_edit_is_refused_by_name_and_the_world_keeps_answering() {
     println!(
         "i8380 served: rows that change nothing of a 7 MB field: answer {got:?}, log +{grew} bytes"
     );
+    let got = edit(vec![Op::Set {
+        node: Ref::Node(w.ground),
+        field: FIELD,
+        to: Value::Array(vec![row(0, 3 << 20), row(0, 3 << 20)]),
+    }]);
+    assert_eq!(got.kind, 1, "a 6 MB field with a row twice: {got:?}");
+    let got = edit((1..4).map(|k| rows(vec![row(k, 64)])).collect());
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "edit.too-large"),
+        "three writes of a 6 MB field in one batch"
+    );
     let got = edit(vec![wall(&w, -30 * M, 30 * M)]);
     assert_eq!(got.kind, 1, "the world still answers and edits: {got:?}");
 }
 
+/// #10197: a world an older build made, with a field of tiles over 64 KiB, runs here through two checkpoints and through
+/// a row added, taken off and put back after them, and begins generations of its public stream here. The rollback's check
+/// lets it go back, and the older build itself reads the checkpoint, the log and the stream this one wrote: it starts in
+/// the state this build starts a copy in, takes an edit and its undo, and its page stream goes on to them. A world made
+/// here, the same way, is refused by name; what the older build does with it is printed.
+///
+/// `OLDER_WORLDD=$(v2/tools/older-worldd.sh <folder>) cargo test -p worldd --test edit_served i10197 -- --ignored
+/// --nocapture`, nightly on the worldd-nightly leg (`v2/tools/ci.sh`).
+#[test]
+#[ignore = "needs OLDER_WORLDD, a released build from before checkpoint format 2"]
+fn i10197_a_world_an_older_build_made_runs_here_and_goes_back_to_it() {
+    use supervisor::deploy::{as_kept, rollback_check, schemas};
+    const FIELD: u64 = 90;
+    let older = PathBuf::from(std::env::var_os("OLDER_WORLDD").expect("OLDER_WORLDD"));
+    let row = |k: u64, b: u8| {
+        let bytes = Value::Bytes(vec![b; 4096]);
+        Value::Array(vec![Value::Uint(k), Value::Uint(0), bytes])
+    };
+    for (name, by) in [("back-old", older.as_path()), ("back-new", this_build())] {
+        let made_before = by == older;
+        let d = scratch(name);
+        let text = testworld::generate(1, 0).unwrap().text;
+        let w = seed_by(by, &d, &text, 1, (-40, 30), None);
+        let (id, actor) = creator(0xc3);
+        static_creator(&w, id);
+        let socket = d.join("s");
+        let (mut sequence, mut planned) = (0, 0);
+        let mut ask = |world: &mut UnixStream, asked: Asked| loop {
+            sequence += 1;
+            let bytes = asked_intent(&w, actor, sequence, planned, &asked);
+            world
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            planned = planned.max(got.version);
+            if got.reason != "edit.stale" {
+                return got;
+            }
+        };
+        let done = |got: Got| {
+            assert_eq!(got.kind, 1, "{name}: {got:?}");
+            got.version
+        };
+        // The page's stream reaches the version an answer names.
+        let shown = |version: u64| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while public_version(&w).is_none_or(|v| v < version) {
+                assert!(
+                    Instant::now() < end,
+                    "{name}: the public stream stands at {:?}, not {version}",
+                    public_version(&w)
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            public_generation(&w)
+        };
+        let set = |n: u64| {
+            let to = Value::Array((0..n).map(|k| row(k, 1)).collect());
+            let node = Ref::Node(w.ground);
+            Asked::Batch(
+                vec![Op::Set {
+                    node,
+                    field: FIELD,
+                    to,
+                }],
+                None,
+            )
+        };
+        let rows = |rows: Vec<Value>| {
+            let node = Ref::Node(w.ground);
+            Asked::Batch(
+                vec![Op::Rows {
+                    node,
+                    field: FIELD,
+                    rows,
+                }],
+                None,
+            )
+        };
+        let up = |by: &Path, args: &[&str]| {
+            // This build begins a generation of the stream every second part, the older build goes on in it.
+            let few = [("SOULS_STREAM_GENERATION_PARTS", "2")];
+            let envs: &[(&str, &str)] = if by == older { &[] } else { &few };
+            let s = serve_by(by, &w, &socket, None, args, envs);
+            s.line("listening ", 60);
+            let world = connect_socket(&socket);
+            world
+                .set_read_timeout(Some(Duration::from_secs(60)))
+                .unwrap();
+            (s, world)
+        };
+        let newest = || {
+            let kept = std::fs::read_dir(w.dir.join("checkpoints"))
+                .into_iter()
+                .flatten();
+            let names = kept
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok());
+            names
+                .filter(|n| n.starts_with("ckpt-") && n.len() == 25)
+                .max()
+        };
+        // The build that made it lays the tiles, 256 KiB.
+        let (s, mut world) = up(by, &["--checkpoint-every", "4096"]);
+        let laid = done(ask(&mut world, set(64)));
+        let first = shown(laid);
+        drop((s, world));
+        // This build: rows changed until two checkpoints of its own are kept.
+        let (s, mut world) = up(this_build(), &["--checkpoint-every", "4096"]);
+        // An undo reaches only what was edited since the start: no build ever compares what another kept for its own.
+        let got = ask(&mut world, Asked::Undo);
+        assert_eq!((got.kind, got.reason.as_str()), (2, "undo.before-start"));
+        for b in 2..4 {
+            let was = newest();
+            done(ask(&mut world, rows(vec![row(5, b)])));
+            let end = Instant::now() + Duration::from_secs(60);
+            while newest() == was {
+                assert!(Instant::now() < end, "{name}: a checkpoint after {was:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        drop((s, world));
+        // And none after a row added, taken off and put back: the older build replays those from the log.
+        let (s, mut world) = up(this_build(), &["--checkpoint-every", "67108864"]);
+        let last = newest();
+        done(ask(&mut world, rows(vec![row(64, 9)])));
+        done(ask(&mut world, Asked::Undo));
+        let redone = done(ask(&mut world, Asked::Redo));
+        let begun = shown(redone);
+        println!("{name}: the public stream's generation {first} then, {begun} now");
+        assert_ne!(begun, first, "{name}: a generation begun here");
+        drop((s, world));
+        assert_eq!(newest(), last, "{name}");
+
+        let (this, old) = (schemas(this_build()).unwrap(), schemas(&older).unwrap());
+        let said = rollback_check(&old, &as_kept(this, &old, &w.dir), true);
+        println!("{name}: going back: {said:?}");
+        let started = |s: &Served| s.line("worldd: started at tick", 60);
+        if made_before {
+            assert_eq!(said, Ok(()));
+            // A copy of it started by each.
+            let twin = |by: &Path, name: &str| {
+                let dir = d.join(name);
+                let copied = Command::new("cp").arg("-R").arg(&w.dir).arg(&dir).status();
+                assert!(copied.expect("cp").success());
+                let (souls, wall) = (w.souls.clone(), w.wall.clone());
+                let twin = Seeded {
+                    dir,
+                    souls,
+                    wall,
+                    ..w
+                };
+                started(&serve_by(
+                    by,
+                    &twin,
+                    &d.join(format!("{name}.s")),
+                    None,
+                    &[],
+                    &[],
+                ))
+            };
+            let (here, there) = (twin(this_build(), "a"), twin(&older, "b"));
+            println!("{name}: this build: {here}\n{name}: the older: {there}");
+            assert_eq!(here, there, "the same world on both");
+            // And the world itself goes on there, on its page too.
+            let (_s, mut world) = up(&older, &[]);
+            done(ask(&mut world, rows(vec![row(64, 4)])));
+            let undone = done(ask(&mut world, Asked::Undo));
+            let on = shown(undone);
+            println!("{name}: the older build's page reaches {undone} in generation {on}");
+            assert_eq!(on, begun, "{name}: in the generation begun here");
+        } else {
+            let why = said.unwrap_err();
+            assert!(why.starts_with("rollback.kept-unread"), "{why}");
+            assert!(why.contains("checkpoint 2"), "{why}");
+            let mut s = serve_by(&older, &w, &socket, None, &[], &[]);
+            let end = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < end && s.child.try_wait().unwrap().is_none() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            println!("{name}: the older build ended {:?}", s.child.try_wait());
+            for l in s.lines.try_iter().filter(|l| !l.starts_with("start-up")) {
+                println!(
+                    "{name}: it said {}",
+                    l.chars().take(400).collect::<String>()
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// The generation the public stream's pointer names: its baseline's hash.
+fn public_generation(w: &Seeded) -> String {
+    let text = std::fs::read_to_string(w.dir.join("views/world.json")).unwrap();
+    let stream = json::parse(&text).unwrap();
+    let stream = w
+        .dir
+        .join(stream.get("stream").and_then(|v| v.str()).unwrap());
+    let pointer = decode(&std::fs::read(stream.join("pointer")).unwrap()).unwrap();
+    match pointer.value {
+        Value::Map(m) => match &m[&8] {
+            Value::Bytes(h) => replica::encode::to_hex(h),
+            _ => panic!("a public stream's pointer names its baseline"),
+        },
+        _ => panic!("the pointer is a map"),
+    }
+}
+
 /// The newest state of the public stream the world writes under `views/`, read by the normal public reader from its
-/// newest baseline through every part after it: the version it stands at. None while no part is published.
+/// newest baseline through every part after it: the version it stands at. None while no generation is published.
 fn public_version(w: &Seeded) -> Option<u64> {
     use replica::stream::{Pointer, public::PublicPlayer};
     let text = std::fs::read_to_string(w.dir.join("views/world.json")).ok()?;
@@ -6052,7 +6550,7 @@ fn public_version(w: &Seeded) -> Option<u64> {
     let parts = stream.join("g").join(replica::encode::to_hex(generation));
     let baseline = std::fs::read(parts.join("baseline")).unwrap();
     let mut player = PublicPlayer::start(&header, &baseline).expect("the public reader");
-    for n in 0..=pointer.newest? {
+    for n in 0..pointer.newest.map_or(0, |n| n + 1) {
         let bytes = std::fs::read(parts.join(n.to_string())).expect("a published part");
         player
             .play(&bytes)
@@ -7178,8 +7676,11 @@ fn left_the_world(w: &Seeded, body: Id, what: &str) {
 
 /// The crews on part `id` (its children of the crew's kind) and how many of them are kept holds (B18's `F_KEPT`).
 fn crews_on(w: &Seeded, id: Id) -> (usize, usize) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
+    crews_in(served_copy(w).0.tree(), id)
+}
+
+/// [`crews_on`] in `t`, a copy of the world.
+fn crews_in(t: &replica::tree::Tree, id: Id) -> (usize, usize) {
     let crews: Vec<_> = t
         .children(t.handle(id).unwrap())
         .unwrap_or(&[])
@@ -9254,6 +9755,25 @@ fn a_frame_is_raised_into_its_bays_upright_slot_and_held_from_outside_the_bay() 
             (5, Value::Uint(k)),
         ])
     };
+    // Into a bay that is private to a Soul outside the crew: refused by whose it is, the frame still lying there.
+    let mut marked = |field: u64, to: Value| {
+        let node = Ref::Node(bay);
+        let got = creator_edit(Op::Set { node, field, to });
+        assert_eq!(got.kind, 1, "the bay marked: {got:?}");
+    };
+    marked(replica::who_may::F_OWNER, w.souls[3].to_value());
+    marked(replica::who_may::F_ACCESS, Value::Uint(2));
+    let got = hands[0].act("part:raise", crew, into(slots["upright_a"]));
+    println!("raised into a private bay: {got:?}");
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "object.private"),
+        "{got:?}"
+    );
+    let (parent, _, at) = where_is(&w, frame);
+    assert_eq!(parent, Some(g), "lying still");
+    assert!(apart_mm(at, foot) <= 1, "where it lay: {at:?} {foot:?}");
+    marked(replica::who_may::F_ACCESS, Value::Uint(1));
     // Its foot 2.9 m from upright_b: refused by name, nothing moves.
     let far = hands[0].act("part:raise", crew, into(slots["upright_b"]));
     println!(
@@ -12067,8 +12587,8 @@ fn an_old_humanoid_brought_up_to_the_release_takes_dance_for_60() {
 
 /// A change the world's state may no longer fit is kept out by name, and that entry of the world stays as it is: the
 /// release's humanoid without its `posture` state, which every body holds (#7412: held, not a refusal of the world); a
-/// world that keeps no header is refused, and a fork keeps its own. Staged and swapped in on two copies of one world,
-/// the upgrade gives the same bytes, and each copy starts at the same state.
+/// world that keeps no header is refused, and a fork gets it as well (#10234). Staged and swapped in on two copies of
+/// one world, the upgrade gives the same bytes, and each copy starts at the same state.
 #[test]
 fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
     let d = scratch("entries-no");
@@ -12134,16 +12654,20 @@ fn an_entries_upgrade_is_refused_by_name_and_is_the_same_on_two_copies() {
         format!("{fields}, \"fork\": true}}"),
     )
     .unwrap();
-    // A fork's entries are pinned by its `boot` (#6802): the release's other revision of one is kept out, never changed.
+    let header =
+        replica::effects::Header::read(&std::fs::read(fork.join("header")).unwrap()).unwrap();
+    let names = ["eden.humanoid.json".to_owned()];
+    let boot = worldd::boot::boot_of(&fork, &header.kinds, &names).unwrap();
+    std::fs::write(fork.join("boot"), boot).unwrap();
+    // The body's kind keeps its hash, so a fork takes the release's entry of it (#10234).
     let (status, out) = entries_cmd("stage", &fork, &release);
     assert_eq!(status, 0, "{out}");
     assert!(
-        out.contains("entries: fork: a fork's boot pins them, kept as they are: eden:humanoid")
-            && out.contains("nothing to stage")
-            && !out.contains(" change "),
+        out.contains("entries: fork: change eden:humanoid ")
+            && out.contains("1 changed and 0 added staged")
+            && !out.contains("kept: "),
         "{out}"
     );
-    assert!(!fork.join("entries.next").exists(), "{out}");
     // Two copies, one upgrade each: the same bytes, and the same state at their starts.
     let mut starts = Vec::new();
     let mut bytes = Vec::new();
@@ -13488,14 +14012,34 @@ fn a_holder_who_retires_leaves_its_crew_and_the_part_is_laid_down_and_the_crew_e
 /// says one member) with its share of the hold kept, so frame A stays standing in its slot, never laid down; the world
 /// says the hold is kept, naming Soul 1 (`souls:hold-kept`, why `souls:member-gone`), and tells the crew
 /// (`souls:member-gone`). Then Soul 2's client goes: it is frame A's only holder left, so it stays in the crew holding
-/// it, and the world names it missing too. Nobody is moved.
+/// it, and the world names it missing too. Nobody is moved. Each time the one that holds is told, in its own view, and
+/// nobody else is; so it is once Soul 1's client is back (`souls:member-back`, #9552).
 #[test]
 fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
-    let d = scratch("gonecrew");
+    gone_holders("gonecrew", false, false);
+}
+
+/// #9552: the same, Soul 1's body private to its own Soul: once out of the crew it is somebody to the one that holds,
+/// in both words.
+#[test]
+fn i9552_a_hold_kept_for_one_its_holder_may_not_see_says_somebody() {
+    gone_holders("gonekept", true, false);
+}
+
+/// #9552: the same, and the one left lays the part down before the other's client is back: it holds nothing that the
+/// other is missing from, and is told nothing.
+#[test]
+fn i9552_one_back_once_the_part_was_laid_down_is_not_said_to_be_back() {
+    gone_holders("goneback", false, true);
+}
+
+fn gone_holders(tag: &str, kept: bool, laid: bool) {
+    let d = scratch(tag);
     let (facts, slots) = yard_world(&d);
     let w = seed_entries(&d, &facts, 4, (36, -20), Some(&d.join("entries")));
-    let socket = d.join("s");
-    let s = serve_env(&w, &socket, None, &[("WORLDD_GONE_AFTER_MS", "1500")]);
+    let mut socket = d.join("s");
+    let soon_gone = [("WORLDD_GONE_AFTER_MS", "1500")];
+    let mut s = serve_env(&w, &socket, None, &soon_gone);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let (bay, fa) = (im.nodes["site-bay"], im.nodes["yard-frame-1"]);
@@ -13532,6 +14076,25 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
             .1
     };
     both(&mut hands, frame_ends_of(&w, fa), "to frame A");
+    let first = body_of(&w, w.souls[0]);
+    if kept {
+        s.child.kill().unwrap();
+        s.child.wait().unwrap();
+        for (field, to) in [
+            (replica::who_may::F_OWNER, w.souls[0].to_value()),
+            (replica::who_may::F_ACCESS, Value::Uint(2)),
+        ] {
+            plant(&w, &[first], field, to);
+        }
+        socket = d.join("s2");
+        s = serve_env(&w, &socket, None, &soon_gone);
+        s.line("listening ", 120);
+        for h in &mut hands {
+            let mut again = Hand::new(&socket, &w, h.soul);
+            again.sequence = h.sequence;
+            *h = again;
+        }
+    }
     let got = hands[0].act(
         "activity:offer",
         g,
@@ -13546,7 +14109,8 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     assert_eq!(hands[1].act("activity:accept", c, BTreeMap::new()).kind, 1);
     let got = hands[0].act("part:take", c, BTreeMap::from([(1, fa.to_value())]));
     assert_eq!(got.kind, 1, "taken: {got:?}");
-    both(&mut hands, frame_ends(slot_at("upright_a")), "to upright_a");
+    let ends = frame_ends(slot_at("upright_a"));
+    both(&mut hands, ends, "to upright_a");
     let got = hands[0].act(
         "part:put",
         c,
@@ -13554,6 +14118,12 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     );
     assert_eq!(got.kind, 1, "put in upright_a: {got:?}");
     assert_eq!(tree_members(&w, c), Some(2), "two hold frame A");
+    // Soul 3 stands beside them, in no crew.
+    let beside = |dz: i64| v3(ends.0.x + 1_500_000, 0, ends.0.z + dz);
+    hands[2].walk_to(g, beside(0));
+    let got = socket_end(&mut hands[2].s);
+    assert_eq!(got.kind, 1, "Soul 3 beside them: {got:?}");
+    let views = heard::Views::of(&w, &socket, &[0, 1, 2]);
     let stood: Vec<Vec3> = (0..2)
         .map(|k| where_is(&w, body_of(&w, w.souls[k])).2)
         .collect();
@@ -13574,21 +14144,28 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     };
     tell(&mut gw, &[(0, true), (1, true), (2, true), (3, true)], true);
     tell(&mut gw, &[(0, false)], false);
-    let kept_naming = |soul: Id| {
-        logged(&w)
-            .iter()
-            .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .any(|ev| {
-                ev.name.as_str() == "souls:hold-kept"
-                    && ev.fields.get(&3)
-                        == Some(&Value::Text(Name::new("souls:member-gone").unwrap()))
-                    && ev
-                        .fields
-                        .get(&4)
-                        .and_then(|v| replica::effects::read_id(v).ok())
-                        == Some(soul)
-            })
+    let word = "souls:hold-kept";
+    // The `n`th word of it: heard by the one that holds alone, `why` naming `who`.
+    let holder = body_of(&w, w.souls[1]);
+    let mut told = |n: usize, why: &str, who: Value| {
+        let written = heard::in_log(&w, word);
+        let last = written.last().unwrap();
+        hands[2].walk_to(g, beside(n as i64 * 400_000));
+        let got = socket_end(&mut hands[2].s);
+        assert_eq!(got.kind, 1, "Soul 3 steps aside: {got:?}");
+        let got = views.heard(last.at, word);
+        println!("K9552 {tag}: written {written:?}, heard {got:?}");
+        let count: Vec<usize> = got.iter().map(Vec::len).collect();
+        assert_eq!(
+            count,
+            [0, n, 0],
+            "told to the one that holds, not to the one gone nor to one beside"
+        );
+        assert_eq!(written.len(), n, "said once each time");
+        let why = Value::Text(Name::new(why).unwrap());
+        let all = [c.to_value(), fa.to_value(), why, who, holder.to_value()];
+        let fields: BTreeMap<u64, Value> = (1..).zip(all).collect();
+        assert_eq!(got[1][n - 1].fields, fields, "as the one that holds has it");
     };
     let wait = |what: &str, done: &dyn Fn() -> bool| {
         let end = Instant::now() + Duration::from_secs(30);
@@ -13597,26 +14174,76 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
             std::thread::sleep(Duration::from_millis(200));
         }
     };
-    wait("the hold kept, naming Soul 1", &|| kept_naming(w.souls[0]));
+    wait("the hold kept, Soul 1 missing", &|| {
+        heard::in_log(&w, word).len() == 1
+    });
+    let hidden = [first, w.souls[0]];
+    let [body, soul] = hidden.map(|id| match kept {
+        true => Value::Text(Name::new("souls:somebody").unwrap()),
+        false => id.to_value(),
+    });
+    let left = replica::activity::MEMBER_GONE;
+    told(1, left, soul.clone());
+    if laid {
+        let got = hands[1].act("part:unseat", c, BTreeMap::from([(1, fa.to_value())]));
+        assert_eq!(got.kind, 1, "Soul 2 lays frame A down: {got:?}");
+        assert_eq!(where_is(&w, fa).0, Some(g), "frame A lies on the ground");
+        assert_eq!(tree_members(&w, c), Some(1), "SETUP: the crew is there");
+        tell(&mut gw, &[(0, true)], false);
+        std::thread::sleep(Duration::from_secs(3));
+        let said = heard::in_log(&w, word);
+        assert_eq!(said.len(), 1, "nobody is said to be back: {said:?}");
+        return;
+    }
+    // Soul 1's client is back, and goes and comes once more: the one that holds is told once that it is back.
+    for here in [true, false, true] {
+        tell(&mut gw, &[(0, here)], false);
+    }
+    wait("Soul 1 said to be back", &|| {
+        heard::in_log(&w, word).len() == 2
+    });
+    told(2, replica::activity::MEMBER_BACK, soul.clone());
+    // That its mate is out of the crew it is told by the same rule.
+    let written = heard::in_log(&w, left);
+    let got = views.heard(written[0].at, left);
+    println!("K9552 {tag}: written {written:?}, heard {got:?}");
+    assert_eq!(
+        [written.len(), got[1].len()],
+        [1, 1],
+        "the one that holds is told once that its mate is gone"
+    );
+    for h in written.iter().chain(&got[1]) {
+        let said = [1, 2, 3].map(|k| h.fields[&k].clone());
+        assert_eq!(said, [c.to_value(), body.clone(), soul.clone()], "who left");
+    }
+    for name in [word, left].into_iter().filter(|_| kept) {
+        let written = heard::in_log(&w, name);
+        let last = written.last().unwrap().at;
+        let public = heard::in_public(&w, last, name);
+        assert_eq!(
+            public.len(),
+            written.len(),
+            "SETUP: the public is shown {name}"
+        );
+        let views = views.heard(last, name).concat();
+        for h in written.iter().chain(&public).chain(&views) {
+            assert!(!h.names(&hidden), "{name} holds the hidden one's id: {h:?}");
+        }
+    }
     assert_eq!(tree_members(&w, c), Some(1), "Soul 1 is out of the crew");
     assert_eq!(
         where_is(&w, fa).0,
         Some(bay),
         "frame A still stands in its bay"
     );
-    let gone: Vec<Id> = logged(&w)
-        .iter()
-        .flat_map(|p| p.effects.iter())
-        .flat_map(|e| e.events.iter().flatten())
-        .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
-        .filter_map(|ev| replica::effects::read_id(&ev.fields[&3]).ok())
-        .collect();
-    assert_eq!(gone, vec![w.souls[0]], "the crew is told Soul 1 is gone");
     println!("t8.4: Soul 1 out of the crew, frame A held on by Soul 2 and the kept share");
 
     // Soul 2, the only holder left, goes too: it stays holding, named missing; frame A stays.
     tell(&mut gw, &[(1, false)], false);
-    wait("the hold kept, naming Soul 2", &|| kept_naming(w.souls[1]));
+    wait("the hold kept, Soul 2 missing", &|| {
+        heard::in_log(&w, word).len() == 3
+    });
+    told(3, left, w.souls[1].to_value());
     assert_eq!(tree_members(&w, c), Some(1), "Soul 2 still holds frame A");
     assert_eq!(
         where_is(&w, fa).0,
@@ -13634,6 +14261,122 @@ fn t8_4_a_part_that_would_fall_stays_held_and_the_world_names_who_is_missing() {
     println!("t8.4: Soul 2 stays holding frame A, named missing");
     drop(gw);
     drop(s);
+}
+
+/// #9552: the last member of an activity goes, and the activity with it. No mate is left to be told, but the log and
+/// the public stream hold the word: it names who went, and a body private to its own Soul nowhere, as "somebody".
+#[test]
+fn i9552_the_last_member_gone_is_somebody_when_its_body_may_not_be_seen() {
+    for kept in [false, true] {
+        let d = scratch(if kept { "gonelast-k" } else { "gonelast" });
+        let (facts, _) = yard_world(&d);
+        let w = seed_entries(&d, &facts, 2, (36, -20), Some(&d.join("entries")));
+        let im = import_eden::load(&facts).unwrap();
+        let soon_gone = [("WORLDD_GONE_AFTER_MS", "1500")];
+        let mut socket = d.join("s");
+        let mut s = serve_env(&w, &socket, None, &soon_gone);
+        s.line("listening ", 120);
+        let (at, beside) = frame_ends_of(&w, im.nodes["yard-frame-1"]);
+        let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+        let walk = |h: &mut Hand, to: Vec3| {
+            h.walk_to(w.ground, to);
+            let got = socket_end(&mut h.s);
+            assert_eq!(got.kind, 1, "a walk: {got:?}");
+        };
+        walk(&mut hands[0], at);
+        walk(&mut hands[1], beside);
+        let bodies = [0, 1].map(|k| body_of(&w, w.souls[k]));
+        if kept {
+            s.child.kill().unwrap();
+            s.child.wait().unwrap();
+            plant(
+                &w,
+                &bodies[..1],
+                replica::who_may::F_OWNER,
+                w.souls[0].to_value(),
+            );
+            plant(&w, &bodies[..1], replica::who_may::F_ACCESS, Value::Uint(2));
+            socket = d.join("s2");
+            s = serve_env(&w, &socket, None, &soon_gone);
+            s.line("listening ", 120);
+            for h in &mut hands {
+                let mut again = Hand::new(&socket, &w, h.soul);
+                again.sequence = h.sequence;
+                *h = again;
+            }
+        }
+        let got = hands[0].act(
+            "activity:offer",
+            w.ground,
+            BTreeMap::from([
+                (1, pinned_activity(&w, "mars:carry_activity")),
+                (2, Value::Text(Name::new("mars:front").unwrap())),
+                (3, Value::Array(vec![bodies[1].to_value()])),
+            ]),
+        );
+        assert_eq!(got.kind, 1, "offered: {got:?}");
+        let c = created_by(&w, &got.entries, "mars:carry_activity@");
+        assert_eq!(tree_members(&w, c), Some(1), "SETUP: one member alone");
+        if !kept {
+            // Where an activity was names no body: one is never made at a body, whose kind takes things in its hands
+            // and nothing else.
+            let got = hands[1].act(
+                "activity:offer",
+                bodies[0],
+                BTreeMap::from([
+                    (1, pinned_activity(&w, "souls:conversation")),
+                    (2, Value::Text(Name::new("souls:opener").unwrap())),
+                    (3, Value::Array(vec![bodies[0].to_value()])),
+                ]),
+            );
+            let no = (got.kind, got.reason.as_str());
+            assert_eq!(no, (2, "child-not-admitted"), "offered at a body: {got:?}");
+        }
+        let mut gw = connect_socket(&socket);
+        for (rows, whole) in [
+            (&[(0, true), (1, true)][..], true),
+            (&[(0, false)][..], false),
+        ] {
+            let grant = |k: usize| {
+                let scope = replica::encode::to_hex(&w.souls[k].scope().0);
+                format!("soul-{scope}-{}", w.souls[k].counter())
+            };
+            let rows: Vec<(String, bool)> = rows.iter().map(|(k, h)| (grant(*k), *h)).collect();
+            let f = worldd::away::frame(&rows, whole);
+            gw.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+                .unwrap();
+            gw.write_all(&f).unwrap();
+        }
+        let name = replica::activity::MEMBER_GONE;
+        let end = Instant::now() + Duration::from_secs(60);
+        while heard::in_log(&w, name).is_empty() {
+            assert!(Instant::now() < end, "it is taken out");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let (copy, _) = served_copy(&w);
+        assert!(copy.tree().handle(c).is_none(), "SETUP: the activity went");
+        let written = heard::in_log(&w, name);
+        // Somebody moves on: the public stream shows the world past the word.
+        walk(&mut hands[1], v3(beside.x, 0, beside.z + 500_000));
+        let public = heard::in_public(&w, written[0].at, name);
+        println!("K9552 last, private {kept}: written {written:?}, public {public:?}");
+        assert_eq!([written.len(), public.len()], [1, 1], "said once");
+        let who = [bodies[0], w.souls[0]];
+        for h in written.iter().chain(&public) {
+            let said = who.map(|id| match kept {
+                true => Value::Text(Name::new("souls:somebody").unwrap()),
+                false => id.to_value(),
+            });
+            assert_eq!(
+                [2, 3].map(|k| h.fields[&k].clone()),
+                said,
+                "the last one gone"
+            );
+            assert_eq!(h.names(&who), !kept, "its id in the entry: {h:?}");
+        }
+        drop(gw);
+        drop(s);
+    }
 }
 
 /// FOR-FABLE 10, a raise into a slot that declares a turn: the deck bay's `upright_b` declares a quarter turn (this
@@ -13853,46 +14596,9 @@ fn pin_in(line: &str, plain: &str) -> Name {
     Name::new(&line[start..end]).unwrap()
 }
 
-/// #6802: a world made from a template (a fork) gets the release's new kinds. The `empty` template is published on a
-/// library of the body and `eden:railing`; the release's adds `eden:part`, a group gesture and a new thing kind,
-/// `eden:trial_railing` (the railing's entry under another name: a thing kind that is no rack part), and changes the
-/// railing's entry. The fork's creator places a railing; then the release's move: `entries plan` lists the three as
-/// added and no change
-/// (the fork's railing is kept, its `boot` pins it), `entries stage` and the deploy's swap put them in the fork's
-/// entries, and the next start defines them in its history. The creator's place of the new thing kind and of a part
-/// (`label`'s place of `eden:part`, without its words) commit; before the move both are refused `edit.kind-unknown`.
-/// The railing placed before keeps its pin and its bytes, `header` and `boot` are the same bytes, the log before the
-/// move is unchanged record for record and the whole log applies; a second start defines nothing again.
-#[test]
-fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start() {
-    let d = scratch("fk6802");
-    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let (old, release) = (d.join("old"), d.join("release"));
-    for f in [&old, &release] {
-        std::fs::create_dir_all(f).unwrap();
-        std::fs::copy(content.join("body/humanoid.json"), f.join("humanoid.json")).unwrap();
-    }
-    let railing = std::fs::read_to_string(content.join("street/railing.json")).unwrap();
-    std::fs::write(old.join("railing.json"), &railing).unwrap();
-    std::fs::write(
-        release.join("railing.json"),
-        railing.replacen("never leaned on.", "never leaned on, changed.", 1),
-    )
-    .unwrap();
-    std::fs::write(
-        release.join("trial_railing.json"),
-        railing.replacen("\"eden:railing\"", "\"eden:trial_railing\"", 1),
-    )
-    .unwrap();
-    std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
-    // A group Soul Action too: a child of the open ground's kind, which changes no pin the fork's header holds.
-    std::fs::create_dir_all(release.join("greetings")).unwrap();
-    std::fs::copy(
-        content.join("greetings/wave_together.json"),
-        release.join("greetings/wave_together.json"),
-    )
-    .unwrap();
-    // New world, as the placement makes one: the template seeded and published on the earlier library, then forked.
+/// New world, as the placement makes one: the `empty` template seeded and published with the entries under `old`, then
+/// forked for the creator `ab..:1`. The world's folder and its ground.
+fn made_from_empty(d: &Path, old: &Path) -> (PathBuf, Id) {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let facts = format!("{root}/worlds/templates/empty/facts.json");
     let text = std::fs::read_to_string(&facts).unwrap();
@@ -13947,6 +14653,48 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
         "--scope".as_ref(),
         "cd".repeat(16).as_ref(),
     ]);
+    (dir, ground)
+}
+
+/// #6802: a world made from a template (a fork) gets the release's new kinds. The `empty` template is published on a
+/// library of the body and `eden:railing`; the release's adds `eden:part`, a group gesture and a new thing kind,
+/// `eden:trial_railing` (the railing's entry under another name: a thing kind that is no rack part), and changes the
+/// railing's words. The fork's creator places a railing; then the release's move: `entries plan` lists the three as
+/// added and the railing as changed (its kind keeps its hash, #10234), `entries stage` and the deploy's swap put them in
+/// the fork's entries, and the next start defines them in its history. The creator's place of the new thing kind and of a part
+/// (`label`'s place of `eden:part`, without its words) commit; before the move both are refused `edit.kind-unknown`.
+/// The railing placed before keeps its pin and its bytes, `header` and `boot` are the same bytes, the log before the
+/// move is unchanged record for record and the whole log applies; a second start defines nothing again.
+#[test]
+fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start() {
+    let d = scratch("fk6802");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (old, release) = (d.join("old"), d.join("release"));
+    for f in [&old, &release] {
+        std::fs::create_dir_all(f).unwrap();
+        std::fs::copy(content.join("body/humanoid.json"), f.join("humanoid.json")).unwrap();
+    }
+    let railing = std::fs::read_to_string(content.join("street/railing.json")).unwrap();
+    std::fs::write(old.join("railing.json"), &railing).unwrap();
+    std::fs::write(
+        release.join("railing.json"),
+        railing.replacen("never leaned on.", "never leaned on, changed.", 1),
+    )
+    .unwrap();
+    std::fs::write(
+        release.join("trial_railing.json"),
+        railing.replacen("\"eden:railing\"", "\"eden:trial_railing\"", 1),
+    )
+    .unwrap();
+    std::fs::copy(content.join("places/part.json"), release.join("part.json")).unwrap();
+    // A group Soul Action too: a child of the open ground's kind, which changes no pin the fork's header holds.
+    std::fs::create_dir_all(release.join("greetings")).unwrap();
+    std::fs::copy(
+        content.join("greetings/wave_together.json"),
+        release.join("greetings/wave_together.json"),
+    )
+    .unwrap();
+    let (dir, ground) = made_from_empty(&d, &old);
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
     let pinned = |plain: &str| {
@@ -14030,7 +14778,7 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
             .success()
     );
 
-    // The release's move (A6): the added kinds listed and no change, though the release changed the fork's railing.
+    // The release's move (A6): the added kinds listed, and the railing's words as a change.
     let (status, said) = entries_cmd("plan", &dir, &release);
     println!("plan: {said}");
     assert_eq!(status, 0, "{said}");
@@ -14038,8 +14786,8 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
         said.contains("entries: w: add eden:part ")
             && said.contains("entries: w: add eden:trial_railing ")
             && said.contains("entries: w: add eden:wave_together ")
-            && !said.contains(" change ")
-            && said.contains("a fork's boot pins them, kept as they are: eden:railing"),
+            && said.contains("entries: w: change eden:railing ")
+            && said.contains("1 would change, 3 would be added"),
         "{said}"
     );
     let (status, said) = entries_cmd("stage", &dir, &release);
@@ -14108,6 +14856,225 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
             "before the move: {got:?}"
         );
     }
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The newest checkpoint of `dir` holds every one of `nodes`, within 60 s.
+fn checkpoint_holds(dir: &Path, nodes: &[Id]) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let r = sim::checkpoint::restore(&dir.join("checkpoints")).unwrap();
+        if r.is_some_and(|r| nodes.iter().all(|n| r.tree.handle(*n).is_some())) {
+            return;
+        }
+        assert!(Instant::now() < end, "no checkpoint holds {nodes:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The world of `dir` keeps its history in its store, within 60 s.
+fn archives(dir: &Path) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let health = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+        if health.contains(r#""archive":{"state":"current""#) {
+            return;
+        }
+        assert!(Instant::now() < end, "no history kept: {health}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// #9805: a fork of a world whose creator defined kinds of its own (two revisions of one with a thing of each, another
+/// with nothing placed) starts, and so does a fork of that fork. Its header pins what its parent's pins, so `boot`, copied
+/// as it is, still names it, and the kinds stay the creator's: there as they were, to be placed again, and with their
+/// names free for the next revision. An entry changed in it is still refused, or put back by its hash (#10024).
+#[test]
+fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
+    use replica::kinds::defined;
+    let d = scratch("fk9805");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for (from, to) in [
+        ("body/humanoid.json", "humanoid.json"),
+        ("street/railing.json", "railing.json"),
+    ] {
+        std::fs::copy(content.join(from), entries.join(to)).unwrap();
+    }
+    // With no Soul, as a world others are made from is: only such a one has a `boot`.
+    let mut w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).expect("the test world").text,
+        0,
+        (-40, 30),
+        Some(&entries),
+    );
+    let (c, by) = creator(0xab);
+    static_creator(&w, c);
+    // A kind of the creator's, `height` mm high: its record and its full name.
+    let own = |kind: &str, height: u64| {
+        let record = format!(
+            r#"{{"format":"souls-entry/1","kind":"garden:{kind}","owner":"thing","geometry":{{"bounds_mm":[400,{height},400]}},"text":{{"name":"{kind}"}}}}"#
+        );
+        let full = defined::read(record.as_bytes(), &|_| false).unwrap().full;
+        (record, full)
+    };
+    let mut sequence = 0;
+    let mut edit = |w: &Seeded, world: &mut UnixStream, op: &dyn Fn() -> Op| {
+        let mut planned = 0;
+        loop {
+            sequence += 1;
+            let bytes = edit_intent(w, by, sequence, planned, op());
+            world
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            planned = planned.max(got.version);
+            if got.reason != "edit.stale" {
+                assert_eq!(got.kind, 1, "{got:?}");
+                return got;
+            }
+        }
+    };
+    let define = |w: &Seeded, record: &str| Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.zone),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    };
+    let place = |w: &Seeded, full: &str, x: i64, z: i64| Op::Place {
+        name: 1,
+        kind: Name::new(full).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x * M, 0, z * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let header = |dir: &Path| {
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap()
+    };
+
+    let mut kinds = vec![own("stool", 450), own("stool", 460), own("lamp", 900)];
+    let mut placed = Vec::new();
+    {
+        let s = serve_args(&w, &d.join("s"), None, &["--checkpoint-every", "1"], &[]);
+        s.line("listening ", 300);
+        let mut world = connect_socket(&d.join("s"));
+        for (record, _) in &kinds {
+            edit(&w, &mut world, &|| define(&w, record));
+        }
+        for (k, (_, full)) in (0i64..).zip(&kinds[..2]) {
+            let got = edit(&w, &mut world, &|| place(&w, full, -30 + k, 30));
+            placed.push(got.names[&1]);
+        }
+        checkpoint_holds(&w.dir, &placed);
+    }
+    let pins = header(&w.dir).kinds;
+    for (round, scope) in (0i64..).zip([0xcd, 0xce]) {
+        let was: Vec<_> = placed.iter().map(|n| fork_node(&w.dir, *n)).collect();
+        // The world, stopped, given as a template is: its checkpoints under a template's name for them.
+        let (parent, dir) = (d.join(format!("p{round}")), d.join(format!("f{round}")));
+        std::fs::rename(&w.dir, &parent).unwrap();
+        std::fs::rename(parent.join("checkpoints"), parent.join("ckpt")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_worldd"))
+            .args(["fork", "--from"])
+            .arg(parent.join("ckpt"))
+            .arg("--template")
+            .arg(&parent)
+            .arg("--to")
+            .arg(&dir)
+            .args(["--through", &format!("{}:1", "ab".repeat(16))])
+            .args(["--scope", &replica::encode::to_hex(&[scope; 16])])
+            .output()
+            .expect("worldd runs");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        w = Seeded {
+            dir,
+            root: Id::new(Scope([scope; 16]), 0).unwrap(),
+            ..w
+        };
+        println!("fork {round} pins {:?}", header(&w.dir).kinds);
+        // With a store, where its first start publishes the checkpoint it was made with (`archive::Base::initial_fork`).
+        let bucket = d.join(format!("store{round}"));
+        record(&bucket, &w, c);
+        let store = format!("folder:{}", bucket.display());
+        for start in 0..2 {
+            let args = ["--checkpoint-every", "1"];
+            let s = serve_args(&w, &d.join("s"), Some(&store), &args, &[]);
+            s.line("listening ", 300);
+            let is: Vec<_> = placed.iter().map(|n| fork_node(&w.dir, *n)).collect();
+            assert_eq!(is[..was.len()], was, "the things placed before the fork");
+            let mut world = connect_socket(&d.join("s"));
+            // The next revision, under a name that is still the creator's.
+            kinds.push(own("stool", 470 + kinds.len() as u64));
+            let next = kinds.last().unwrap();
+            edit(&w, &mut world, &|| define(&w, &next.0));
+            let z = 32 + 4 * round + 2 * start;
+            for (k, (_, full)) in (0i64..).zip(&kinds) {
+                let got = edit(&w, &mut world, &|| place(&w, full, -30 + k, z));
+                placed.push(got.names[&1]);
+            }
+            checkpoint_holds(&w.dir, &placed);
+            archives(&w.dir);
+        }
+        assert_eq!(
+            header(&w.dir).kinds,
+            pins,
+            "the fork pins what its parent pins"
+        );
+    }
+    // An entry of the fork that its `boot` does not name as it is.
+    let railing = w.dir.join("entries/eden.railing.json");
+    let text = std::fs::read_to_string(&railing).unwrap();
+    let changed = text.replacen("never leaned on.", "never leaned on, changed.", 1);
+    assert_ne!(changed, text);
+    std::fs::write(&railing, &changed).unwrap();
+    // No template of this test's: the machine it runs on may have some.
+    let none = d.join("none").display().to_string();
+    let s = serve_args(
+        &w,
+        &d.join("s"),
+        None,
+        &[],
+        &[("WORLDD_TEMPLATES", none.as_str())],
+    );
+    let why = s.line("worldd serve: served-fork-support-mismatch: ", 300);
+    assert!(why.contains("entries/eden.railing.json"), "{why}");
+    drop(s);
+    assert_eq!(std::fs::read_to_string(&railing).unwrap(), changed);
+    // #10024: with the world it was made from there as a template, the file is put back by its hash, the changed one is
+    // kept, and the world is served with its things.
+    let templates = d.display().to_string();
+    let env = [("WORLDD_TEMPLATES", templates.as_str())];
+    let store = format!("folder:{}", d.join("store1").display());
+    let s = serve_args(&w, &d.join("s"), Some(&store), &[], &env);
+    let said = s.line("worldd: entries.mended: eden.railing.json: ", 300);
+    println!("{said}");
+    s.line("listening ", 300);
+    assert_eq!(std::fs::read_to_string(&railing).unwrap(), text);
+    let mut kept = std::fs::read_dir(w.dir.join("entries.damaged")).unwrap();
+    let kept = kept.next().expect("the changed file").unwrap().path();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), changed);
+    assert!(said.contains(&kept.display().to_string()), "{said}");
+    checkpoint_holds(&w.dir, &placed);
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }

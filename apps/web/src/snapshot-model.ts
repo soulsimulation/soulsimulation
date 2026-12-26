@@ -3,7 +3,7 @@ import { WorldModel } from '@souls/world-compiler';
 type Snapshot = Parameters<typeof WorldModel.fromSnapshot>[0];
 /** Build the same lazy-index model as fromSnapshot, yielding between entity batches. The model stays private until
  * complete, so a renderer or socket diff can never observe missing parents/names. The lazy index uses the final set. */
-export async function snapshotModel(snapshot: Snapshot, signal: AbortSignal, yieldTask: () => Promise<void>): Promise<WorldModel> {
+export async function snapshotModel(snapshot: Snapshot, signal: AbortSignal, yieldTask: () => Promise<unknown>): Promise<WorldModel> {
   signal.throwIfAborted();
   const model = WorldModel.fromSnapshot({ ...snapshot, entities: [] }, undefined, undefined, { lazyIndex: true });
   let until = performance.now() + 6;

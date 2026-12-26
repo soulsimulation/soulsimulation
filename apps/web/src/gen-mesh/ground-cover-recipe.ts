@@ -14,6 +14,7 @@
 // instances are sorted by a random rank: the renderer keeps a prefix per cell and thins the rest with distance.
 import * as THREE from 'three';
 import { levelAmong, watersNear } from '@souls/ground';
+import { eachCell } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import { blockTest, inPoly, shapeBox, shapeHits, type BlockCells, type BlockShape } from './block-test.ts';
 import { terrainColorFor, groundRealismFor } from './ground-palette.ts';
@@ -44,7 +45,7 @@ export type CoverIndex = {
   colour: (c: THREE.Color, y: number, slope: number, base: number, x?: number, z?: number) => void;
 };
 
-const AREA_CELL = 32;
+export const AREA_CELL = 32;
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 export function h01(a: number, b = 0, c = 0): number { let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263) + Math.imul(c | 0, 2147483647)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); h = (h ^ (h >>> 16)) >>> 0; return h / 4294967296; }
 /** Smooth value noise, lattice 1, 0..1. */
@@ -72,7 +73,7 @@ export const coverPalette = (palette: string | undefined) => !!PALETTE[palette ?
 export function coverIndex(model: WorldModel, blockedCells: BlockCells, blockCell: number): CoverIndex {
   const palette = (model.state as { ground?: { palette?: string } }).ground?.palette ?? 'grass';
   const areas = new Map<string, Area[]>();
-  const put = (a: Area) => { for (let gz = Math.floor(a.bb[1] / AREA_CELL); gz <= Math.floor(a.bb[3] / AREA_CELL); gz++) for (let gx = Math.floor(a.bb[0] / AREA_CELL); gx <= Math.floor(a.bb[2] / AREA_CELL); gx++) { const k = `${gx},${gz}`; const l = areas.get(k); if (l) l.push(a); else areas.set(k, [a]); } };
+  const world = model.ground().extent, put = (a: Area) => eachCell(a.bb, AREA_CELL, world, (gx, gz) => { const k = `${gx},${gz}`; const l = areas.get(k); if (l) l.push(a); else areas.set(k, [a]); });
   for (const e of model.entities.values()) {
     const poly = coverOutline(e); if (!poly) continue;
     const def = model.resolvedDef(e.def); if (!def) continue;

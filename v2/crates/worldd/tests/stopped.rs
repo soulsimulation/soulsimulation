@@ -1,5 +1,5 @@
 //! D6 (0.132): a served world stopped by SIGTERM or SIGINT leaves one line naming the signal, and still ends by that
-//! signal, as before. #5731: it writes its history's open window before it ends.
+//! signal, as before. #5731: it writes its history's open window before it ends. #9732: and ships what waits of its log.
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::ExitStatusExt;
@@ -722,6 +722,134 @@ fn h5731_a_store_that_never_answers_does_not_hold_the_stop() {
         said.iter()
             .any(|l| l == "worldd: the history's last window is not written before the stop"),
         "{said:?}"
+    );
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some("worldd: stopped by SIGTERM")
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// How many records `dir`'s log holds, how many of them a restore finds in the store `spec` names, and how many are under
+/// the mark there.
+fn records_and_shipped(
+    dir: &Path,
+    store: &impl directoryd::directory::store::Store,
+) -> (u64, u64, u64) {
+    let log = sim::log::recover(&std::fs::read(dir.join("log")).expect("the log")).expect("reads");
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).expect("the header"))
+            .expect("a header");
+    let there = worldd::shipping::fetch(store, &header.lineage.0, header.zone).expect("fetches");
+    let end = there.pieces.last();
+    (
+        log.records.len() as u64,
+        end.map_or(0, |p| p.first + p.records.len() as u64),
+        there.record.mark.map_or(0, |m| m + 1),
+    )
+}
+
+/// #9732: a world stopped by SIGTERM a moment after its Soul walked, long before the ten seconds a record may wait for
+/// its piece: every record its log held then is in its store when it has ended. Before, the walk was in its folder alone
+/// until the world started again.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9732_a_stopped_worlds_last_records_are_in_its_store() {
+    let d = scratch("9732");
+    let (dir, body, ground) = seeded_with_a_soul(&d);
+    let spec = d.join("bucket").display().to_string();
+    let store = supervisor::bucket::Bucket::parse(&spec, |_| String::new()).expect("the store");
+    let socket = d.join("w.sock");
+    let (mut world, lines) = served_with_a_store(&dir, &socket, &spec, &[]);
+    let mut s = std::os::unix::net::UnixStream::connect(&socket).expect("the socket");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let from = Instant::now();
+    assert_eq!(
+        walked(&mut s, body, ground, 1, -38),
+        1,
+        "the walk ends done"
+    );
+    let (had, before, _) = records_and_shipped(&dir, &store);
+    let walked_for = from.elapsed();
+    let sent = Instant::now();
+    world.signal(libc::SIGTERM);
+    let (status, took) = world.ended(sent).expect("it ends within STOP_WITHIN");
+    let said: Vec<String> = lines.try_iter().collect();
+    let (has, shipped, marked) = records_and_shipped(&dir, &store);
+    println!(
+        "#9732 measure: {} ms after the walk began the log had {had} records, {before} of them in the store; stopped in \
+         {} ms it has {has}, {shipped} in the store and {marked} under its mark; {said:?}",
+        walked_for.as_millis(),
+        took.as_millis()
+    );
+    assert_eq!(status.signal(), Some(libc::SIGTERM));
+    assert!(before < had, "something waited when the stop came");
+    assert!(
+        shipped >= had,
+        "every record from before the stop is in the store"
+    );
+    assert!(
+        marked >= had,
+        "the next start sends none of them again (#10474): {marked} of {had}"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l == "worldd: the log's last records are in the store before the stop"),
+        "{said:?}"
+    );
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some("worldd: stopped by SIGTERM")
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9732: a store that takes the log's pieces and never answers (each stalled 60 s) does not hold the stop: its wait is
+/// cut at its 3 s, the line says how many records wait, and the process ends by the signal.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9732_a_store_that_never_takes_the_last_records_does_not_hold_the_stop() {
+    let d = scratch("9732-stall");
+    let (dir, body, ground) = seeded_with_a_soul(&d);
+    let store = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/i9732", store.url("souls"));
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let socket = d.join("w.sock");
+    let (mut world, lines) = served_with_a_store(&dir, &socket, &spec, &env);
+    let mut s = std::os::unix::net::UnixStream::connect(&socket).expect("the socket");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    // From here every call on the log's pieces waits 60 s before it is answered.
+    store.stall_calls(usize::MAX, Duration::from_secs(60), "/part/");
+    assert_eq!(
+        walked(&mut s, body, ground, 1, -38),
+        1,
+        "the walk ends done"
+    );
+    let sent = Instant::now();
+    world.signal(libc::SIGTERM);
+    let (status, took) = world.ended(sent).expect("it ends within STOP_WITHIN");
+    let said: Vec<String> = lines.try_iter().collect();
+    println!("ended {status} after {} ms; {said:?}", took.as_millis());
+    assert_eq!(status.signal(), Some(libc::SIGTERM));
+    assert!(
+        took < Duration::from_millis(5_000),
+        "the wait for the log is cut at its 3 s: {took:?}"
+    );
+    let waits = "worldd: the log's last records are not in the store before the stop: ";
+    assert!(
+        said.iter()
+            .any(|l| l.starts_with(waits) && l.contains(" wait, from record ")),
+        "{said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l == "worldd: the history's last window is written before the stop"),
+        "the history's own store calls answer: {said:?}"
     );
     assert_eq!(
         said.last().map(String::as_str),

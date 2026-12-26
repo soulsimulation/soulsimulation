@@ -45,6 +45,29 @@ export function ringTurn(rests: readonly V3[], now: readonly V3[]): SeatTurn | n
   return { axis: AXES[i], angle: Math.atan2(s, c) };
 }
 
+/** What a kind's entry says of its ride that this page asks (`ride`, docs/soul-actions/entry-format.md); `apart`: how far its two
+ *  furthest stops are from each other, mm. */
+export type RideFacts = { ground?: unknown; returns?: unknown; apart: number };
+/** That, read from an entry; null when it has no ride. */
+export function rideFacts(e: { ride?: { ground?: unknown; returns?: unknown; stops?: unknown }; points?: Record<string, { at_mm?: unknown }> } | null): RideFacts | null {
+  if (!e?.ride) return null;
+  const at = (Array.isArray(e.ride.stops) ? e.ride.stops : []).map((s) => e.points?.[String(s)]?.at_mm).filter(Array.isArray) as [number, number, number][];
+  return { ground: e.ride.ground, returns: e.ride.returns, apart: Math.max(0, ...at.flatMap((a) => at.map((b) => Math.hypot(...sub(a, b))))) };
+}
+/** How far apart the heights of a ring's seats may be, mm, for it to lie level. */
+const LEVEL_MM = 1000;
+/** How far apart the stops of a ride there and back may be, mm, for its riders to be in the thing all the way: a cab is no wider.
+ *  Not the thing's own box, which an entry makes as long as its line (its stops lie in it). */
+const CAB_MM = 5000;
+/** #10093: whether the page draws a car under each rider of a ride whose seats the world moves: only where what the thing
+ *  itself draws at the seat can't have them in it. That is a ride through the air (its cabins leave the station the thing was
+ *  built with) and a ring that turns over (its riders would tip out; one whose thing has hanging cars of its own is left out by
+ *  LiveWorld), and one that goes there and back between stops further apart than a cab is wide, for only its seats go (a tram). On
+ *  level ground, from side to side of a cab or round a level ring, the rider sits in or on the thing: an engine, a wooden horse.
+ *  `heights`: the seats' declared heights, mm. A ride whose entry the page does not have gets the car. */
+export const needsCar = (ride: RideFacts | null, heights: readonly number[]): boolean =>
+  ride?.ground !== 'level' || (ride.returns === true ? ride.apart > CAB_MM : Math.max(...heights) - Math.min(...heights) > LEVEL_MM);
+
 let source: { at: (entity: string, t: number) => SeatTurn | null; entities: () => readonly string[] } | null = null;
 /** The live bridge registers its answer (null when it stops). */
 export function setSeatTurns(s: typeof source): void { source = s; }

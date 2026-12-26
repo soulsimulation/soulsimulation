@@ -2,7 +2,7 @@
 // build is kit.yml's; the same `check` runs there on the real kit.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -59,7 +59,8 @@ test('the pack names the library, the programs and the shared files in kit.json,
     assert.ok(names.includes(f), f);
   }
   assert.ok(!names.some(n => /\.test\./.test(n)), 'no test files');
-  assert.equal(names.filter(n => n.startsWith('share/packages/ground/src/')).length, 9);
+  const ground = readdirSync(new URL('../../packages/ground/src/', import.meta.url)).filter(f => !/\.test\./.test(f)).map(f => `share/packages/ground/src/${f}`);
+  assert.deepEqual(names.filter(n => n.startsWith('share/packages/ground/src/')).sort(), ground.sort(), 'every file of the ground package that is no test');
   assert.ok(names.includes('share/content/ground/palettes.json'), 'the one list of ground palettes palettes.ts reads (#8148)');
   assert.equal(readFileSync(join(dir, 'out', `souls-kit-${version}.sha256`), 'utf8'), `${sha256}  souls-kit-${version}.tar.gz\n`);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'out', 'kit.json'), 'utf8')), kit);

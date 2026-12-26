@@ -143,3 +143,37 @@ test('#8060: while the directory cannot be asked, the owned list is the last thi
     assert.equal(box.textContent, id);
   } finally { await act(async () => root.unmount()); mock.timers.reset(); globalThis.fetch = saved; }
 });
+
+test('#9885: a message whose sending the connection broke is never asked for again: not in the outage, nor after it', async () => {
+  const { SoulMessageBox } = await import('./AgentMessageBox.tsx');
+  const { MailBox, V2OwnerMailbox, OUTAGE_MS } = await import('./v2-engine/owner-mailbox.ts');
+  let now = 1_900_000_000_000, answers = false;
+  const sock = { onText: null as ((t: string) => void) | null, onOpen: null as ((o: boolean) => void) | null, start() {}, stop() {}, refresh() {},
+    sendText(f: string) { if (answers && f.startsWith('put ')) queueMicrotask(() => sock.onText!('{"sent":{"id":"m_2"}}')); return true; } };
+  const mb = new V2OwnerMailbox(async (self) => self.attach(new MailBox() as never, sock as never, grant), () => now);
+  await mb.ready; sock.onOpen!(true);
+  const box = create('div'), root = createRoot(box as unknown as Element);
+
+  const show = async () => { const inbox = await mb.read(); await act(async () => { root.render(<SoulMessageBox name="Fern" inbox={inbox} send={(t) => mb.send(t)} draftKey="t9885" />); }); };
+  const find = (n: Node_, name: string): Node_ => { const seek = (x: Node_): Node_ | null => x.nodeName === name ? x : x.childNodes.map(seek).find(Boolean) ?? null; return seek(n)!; };
+  const props = (n: Node_) => Object.entries(n).find(([k]) => k.startsWith('__reactProps'))![1] as Record<string, (e: unknown) => void>;
+  const submit = () => act(async () => { props(find(box, 'FORM')).onSubmit({ preventDefault() {} }); await new Promise((ok) => setTimeout(ok, 5)); });
+  try {
+    await show();
+    await act(async () => { props(find(box, 'INPUT')).onChange({ target: { value: 'walk to the library' } }); });
+    await submit();
+    await act(async () => { sock.onOpen!(false); await new Promise((ok) => setTimeout(ok, 5)); });
+    await show();
+    const may = /it may have arrived\. Check before you send it again\./;
+    assert.match(box.textContent, may);
+    now += OUTAGE_MS + 500; await show();
+    assert.match(box.textContent, /The world is unavailable right now/);
+    assert.match(box.textContent, may, 'still said in the outage');
+    assert.doesNotMatch(box.textContent, /send it when the world is back/);
+    sock.onOpen!(true); await show();
+    assert.match(box.textContent, may, 'and after it: the words are still in the field');
+    assert.doesNotMatch(box.textContent, /unavailable/);
+    answers = true; await submit(); await show();
+    assert.doesNotMatch(box.textContent, may, 'until the next send');
+  } finally { await act(async () => root.unmount()); }
+});

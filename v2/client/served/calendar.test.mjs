@@ -15,7 +15,6 @@
 import { strict as assert } from 'node:assert';
 import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer as netServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
@@ -61,7 +60,6 @@ async function waitFor(what, f, ms = 30_000) {
     await pause(100);
   }
 }
-const freePort = () => new Promise((ok) => { const s = netServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 after(async () => {
   for (const d of daemons) await request(d.socket, { op: 'stop' }).catch(() => {});
   await stopThenRemove(procs, dir, { signal: 'SIGKILL', keep: process.env.SERVED_KEEP === '1' });
@@ -100,13 +98,12 @@ test('#3703: a Soul announces from the notice board; another reads it in whatson
   assert.equal(seeded.code, 0, seeded.out);
   const served = run(bin('worldd'), ['serve', '--dir', folder], /listening /);
   await served;
-  const gwPort = await freePort(), gateway = `ws://127.0.0.1:${gwPort}/v2/ws`;
-  await run(bin('gatewayd'), ['--listen', `127.0.0.1:${gwPort}`, '--world', join(folder, 'gateway.sock'), '--tokens', join(folder, 'tokens'),
+  const gw = await run(bin('gatewayd'), ['--listen', '127.0.0.1:0', '--world', join(folder, 'gateway.sock'), '--tokens', join(folder, 'tokens'),
     '--build', `1220${'ab'.repeat(32)}`, '--entries', join(folder, 'entries')], /listening (\S+)\n/);
   const { m } = await run(bin('directoryd'), ['--listen', '127.0.0.1:0', '--public-url', 'http://127.0.0.1:1',
     '--store', join(dir, 'accounts.sqlite'), '--test-sign-in', '--pairing', join(dir, 'pairing.sqlite'),
     '--gateway-tokens', join(folder, 'tokens')], /listening on (\S+)\n/);
-  const directory = `http://${m[1]}`;
+  const directory = `http://${m[1]}`, gateway = `ws://${gw.m[1]}/v2/ws`;
   stage('world served');
 
   async function pairOne(label) {
@@ -114,7 +111,7 @@ test('#3703: a Soul announces from the notice board; another reads it in whatson
     mkdirSync(at);
     const home = join(at, '.souls');
     const asking = run(process.execPath, [join(client.src, 'pair/pair.mjs'), '--directory', directory, '--world', 'local',
-      '--gateway', gateway, '--device', 'calendar machine', '--label', label], null, { cwd: at, env: { SOULS_HOME: home } });
+      '--gateway', gateway, '--device', 'calendar machine', '--label', label, '--name', `Wren ${label}`], null, { cwd: at, env: { SOULS_HOME: home } });
     const asked = await waitFor(`${label}'s pairing code`, () => asking.text().split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve'));
     const approve = await fetch(new URL('/v1/pair/approve', directory), { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: asked.code, confirm: true, test_person: label }) });

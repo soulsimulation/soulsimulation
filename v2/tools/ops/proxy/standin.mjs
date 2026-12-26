@@ -75,7 +75,7 @@ const listed = { worlds: [{ name: 'eden', label: 'standin', template: 'eden', li
   { name: 'new-town', label: 'standin', template: 'eden', lineage: '11'.repeat(16), zone: 'z', creator: 'c', made: 0, awake: false, picture: null }], templates: ['eden'] };
 const refused = (res, status = 404, why = 'not-found') => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ refused: why }));
 const directory = createServer((req, res) => {
-  if (req.method === 'GET' && req.url === '/v1/worlds') return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=5' }).end(JSON.stringify(listed));
+  if (req.method === 'GET' && req.url.split('?')[0] === '/v1/worlds') return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=5' }).end(JSON.stringify(listed));
   if (req.method === 'GET' && req.url === '/pair') return res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>pairing card</title>');
   if (/^\/v1\/agent\/(feedback|reports)$/.test(req.url) && req.method !== 'POST') return refused(res, 405, 'method');   // as directoryd's
   refused(res);
@@ -201,6 +201,7 @@ try {
   const lineless = relayed.pass && relayed.seen.some((s) => s.startsWith('agents: relayed, the front door has no line for later'));
   console.log(relayed.seen.filter((s) => s.startsWith('agents: relayed')).map((s) => `  ${s}`).join('\n'));
   await L.close();
+  rmSync(join(dataDir, 'cutover-binding.json.kept'), { force: true });   // #9991: else the last good binding stays in force
   L = await openLauncher({ ...launcherCfg, cutoverBindingFile: undefined });
   const noRelay = await run("the same with the launcher's relay off (must fail by name)", { points: ['agents'], worlds: ['eden', 'later'] }, true);
   const named = lineless && !noRelay.pass && noRelay.problems.length === 8 && noRelay.problems.every((p) => p.startsWith('agents: /w/later/v2/'));

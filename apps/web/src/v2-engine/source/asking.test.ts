@@ -41,7 +41,7 @@ export class StreamPlayer {
   verify() {}
   query() { return new Uint8Array([0x80]); }
   snapshot() { globalThis.__shown?.(this.v); return new Uint8Array([0x80]); }
-  samples() { return '[]'; }
+  samples() { return JSON.stringify(globalThis.__samples?.(this.last) ?? []); }
   events() { return globalThis.__events?.(this.last) ?? new Uint8Array([0x80]); }
   publicHash() { return (globalThis.__drifted?.(this.copy) ? 'x' : 'd') + this.v; }
   cross(g, d) { if (d !== 'd' + this.v) throw new Error('stream-handoff-state'); this.n = 0; }
@@ -69,6 +69,9 @@ type Plan = {
   still?: (end: number) => boolean;
   /** Few Souls: the pointer says it is quiet up to 100 ms past the newest part, the world moving all the same. */
   sparse?: boolean;
+  /** #9657: the pointer says how long the world has been still as worldd writes it (view_out `quiet_now`): up to now, every
+   *  100 ms, until something happens in the half second the next part holds. */
+  says?: boolean;
   /** Ms a part is later than usual, by when its half second ends; and its words than it (Infinity: lost, and the pointer
    *  names the part all the same). */
   late?: (end: number) => number;
@@ -98,14 +101,22 @@ type Plan = {
   /** How long the site's own origin takes to answer with its pointer (180 ms on 18 Dec, #8085); Infinity: it never does. */
   origin?: number;
   /** What each answer takes more or less, ms, and a time before which none comes (a gap in the viewer's line). */
-  vary?: () => number;
+  vary?: (file: string) => number;
   gap?: (t: number) => number;
   /** Ms from a generation's last part to the pointer that names the next one. */
   rollover?: number;
   /** Generations that end sooner or later than `generation` parts, by their place. */
   counts?: number[];
+  /** #9657: what the origin's "not there" for a part carries besides: its pointer, by the header or the body; a page of the
+   *  edge's own in its place; or, by an edge that keeps the answer all the same, the pointer of `old` ms before. */
+  tells?: 'header' | 'body' | 'page' | { old: number };
+  /** #9657: how much longer a pointer asked for at `t` takes. */
+  pointerSlow?: (t: number) => number;
   /** How long any answer takes (50 ms), a pointer the edge must fetch again 100 ms more. */
   line?: number;
+  /** Ms more that the answer to a pointer read asked for at `t` takes, saying what it would have said without them;
+   *  Infinity: it never comes. */
+  slow?: (t: number) => number;
   /** How long a part's answer takes, by its number. */
   trip?: (n: number) => number;
   /** What happens to the page, at a world ms. */
@@ -131,6 +142,10 @@ async function watch(plan: Plan) {
     const last = parts.at(-1), at = Math.max(end + NAMED + (plan.late?.(end) ?? 0), last ? (last.words === Infinity ? last.at : last.words) : -Infinity);
     parts.push({ gen, n: n++, v: ++v, end, at, words: at + (plan.words?.(end) ?? 2) });
   }
+  const saidStill = (p: Part, t: number) => {
+    const next = parts.find((x) => x.end > p.end), upTo = Math.floor((Math.min(t - 30, next ? next.end - PERIOD : Infinity) - p.end) / 100) * 100;
+    return upTo > 0 ? p.end + upTo : null;
+  };
   const pointerAt = (t: number) => {
     const there = parts.filter((p) => (p.words === Infinity ? p.at : p.words) + 3 <= t), full = there.at(-1)!, after = parts[parts.indexOf(full) + 1];
     // a generation's last part is named by no pointer: the next one after it names the new generation, which has no part
@@ -142,7 +157,9 @@ async function watch(plan: Plan) {
     }
     const p = turns && there.length > 1 ? there.at(-2)! : full, h = handoffs.get(p.gen.id);
     // the world says it is quiet up to a half second it has ended with nothing in it
-    const ended = Math.floor((t - NAMED) / PERIOD) * PERIOD, quiet = ended > p.end && plan.still?.(ended) ? ended : plan.sparse && t >= p.at + 100 ? p.end + 100 : null;
+    const ended = Math.floor((t - NAMED) / PERIOD) * PERIOD;
+    let quiet = ended > p.end && plan.still?.(ended) ? ended : plan.sparse && t >= p.at + 100 ? p.end + 100 : null;
+    if (plan.says) quiet = saidStill(p, t);
     return JSON.stringify({ newest: p.n, newestTo: p.end * 1000, period: PERIOD_US, anchorWorld: 0, anchorWallMs: ZERO, quietUntil: quiet === null ? null : quiet * 1000, header: 'h', baseline: p.gen.id, generation: p.gen.id,
       ...(h ? { legacyVersion: h.v, legacyNext: h.count, legacyHash: `d${h.v}`, handoffFrom: h.from.id } : {}) });
   };
@@ -161,14 +178,17 @@ async function watch(plan: Plan) {
   let snapshots = 0, edge: { body: string; until: number } | null = null, out = 0, most = 0;
   const bridge = new V2Bridge({ rulesVersion: 'test/1' });
   bridge.reloadFor = () => true;
-  const looks: number[] = [];
-  const answer = (path: string, own = false): Promise<{ status: number; body: Uint8Array | string | null }> => new Promise((ok) => {
-    const reply = (ms: number, status: number, body: Uint8Array | string | null) => { const at = now + Math.max(0, ms + (plan.vary?.() ?? 0)); later((plan.gap?.(at) ?? at) - now, () => ok({ status, body })); };
+  const looks: number[] = [], stills: { t: number; to: number }[] = [];
+  const answer = (path: string, own = false): Promise<{ status: number; body: Uint8Array | string | null; pointer?: string }> => new Promise((ok) => {
+    const file = path.split('/').pop()!;
+    const reply = (ms: number, status: number, body: Uint8Array | string | null, pointer?: string) => { const at = now + Math.max(0, ms + (plan.vary?.(file) ?? 0)); later((plan.gap?.(at) ?? at) - now, () => ok({ status, body, pointer })); };
     reads.push({ t: now, file: path.split('/').slice(-3).join('/') });
-    const file = path.split('/').pop()!, g = /\/g\/([0-9a-f]{64})\//.exec(path)?.[1];
-    if (own && file === 'pointer') { looks.push(now); const trip = plan.origin ?? TRIP + 130; return void later(trip / 2, () => reply(trip / 2, 200, pointerAt(now))); }
+    const g = /\/g\/([0-9a-f]{64})\//.exec(path)?.[1];
+    if (own && file === 'pointer') { looks.push(now); const trip = (plan.origin ?? TRIP + 130) + (plan.pointerSlow?.(now) ?? 0); return void later(trip / 2, () => reply(trip / 2, 200, pointerAt(now))); }
     if (file === 'pointer') {
       pointers.push(now);
+      const more = plan.slow?.(now) ?? 0;
+      if (more) return more === Infinity ? undefined : void reply(TRIP + more, 200, pointerAt(now));
       if (plan.disagree && pointers.length % 2) return void reply(TRIP, 200, JSON.stringify({ ...JSON.parse(pointerAt(now)), quietUntil: null }));
       if (edge && edge.until > now + TRIP / 2) return void reply(TRIP, 200, edge.body);
       return void later(REFRESH / 2, () => { const body = pointerAt(now); edge = { body, until: now + REFRESH / 2 + KEPT }; reply(REFRESH / 2, 200, body); });
@@ -181,7 +201,9 @@ async function watch(plan: Plan) {
       if (isPart && !there && k === plan.keeps404) kept404.add(path);
       if (/^\d/.test(file)) (isPart ? asks : words).push({ t: now - trip / 2, gen: g!, n: k, status: there ? 200 : 404 });
       const body = !there ? null : isPart ? JSON.stringify({ n: p.n, to: p.end * 1000, v: p.v }) : encode([[[new Uint8Array(16).fill(3), p.v], new TextEncoder().encode(`line ${p.v}`)]]);
-      reply(trip / 2, there ? 200 : 404, body);
+      if (there || !isPart || !plan.tells) return reply(trip / 2, there ? 200 : 404, body);
+      const said = plan.tells === 'page' ? '<html>Not found</html>' : pointerAt(typeof plan.tells === 'object' ? Math.max(0, now - plan.tells.old) : now), head = plan.tells !== 'page' && plan.tells !== 'body';
+      reply(trip / 2, 404, head ? null : said, head ? said : undefined);
     });
   });
   try {
@@ -199,14 +221,14 @@ async function watch(plan: Plan) {
       fetch: async (input: string | URL, init?: RequestInit) => {
         most = Math.max(most, ++out);
         const late = new Promise<never>((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason as Error)));
-        const { status, body } = await Promise.race([answer(new URL(String(input)).pathname, new URL(String(input)).origin === SITE), late]).finally(() => { out--; });
+        const { status, body, pointer } = await Promise.race([answer(new URL(String(input)).pathname, new URL(String(input)).origin === SITE), late]).finally(() => { out--; });
         const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body ?? new Uint8Array();
         const isBaseline = String(input).endsWith('/baseline'), ranged = !!init?.headers;
         if (isBaseline && ranged) baselineBytes += 16;
         let sent = 0;
         // a baseline comes a kilobyte at a time, counted as it is taken
         const body1 = isBaseline && !ranged ? new ReadableStream<Uint8Array>({ pull: (c) => { if (sent >= bytes.length) return c.close(); const b = bytes.slice(sent, sent += 1024); baselineBytes += b.length; c.enqueue(b); } }, { highWaterMark: 0 }) : undefined;
-        return { ok: status === 200, status, body: body1, arrayBuffer: async () => { if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
+        return { ok: status === 200, status, headers: new Headers(pointer ? { 'x-souls-pointer': btoa(pointer) } : {}), body: body1, arrayBuffer: async () => { if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
       },
       self: { location: { origin: SITE }, onmessage: null, postMessage: (m: { t: string; waits?: boolean; p: PartRec & { asks?: typeof told[0] }; message: string }) => {
         if (m.t === 'error') errors.push(m.message);
@@ -214,6 +236,7 @@ async function watch(plan: Plan) {
         if (m.t === 'format') formats.push(now);
         if (m.t === 'out-of-step' && m.waits) steps.push(now);
         if (m.t === 'pointer' && m.p.asks) told.push(m.p.asks);
+        if (m.t === 'pointer') { const q = (m.p as unknown as { quietUntil: number | null }).quietUntil; if (q !== null) stills.push({ t: now, to: q / 1000 }); }
         if (m.t === 'part') played.push({ t: now, part: m.p, written: parts.find((p) => p.end * 1000 === m.p.to)!.at });
         bridge.receive(m as unknown as Parameters<V2Bridge['receive']>[0]);
       } },
@@ -236,7 +259,7 @@ async function watch(plan: Plan) {
     Date.now = real.dateNow; performance.now = real.perf; Math.random = real.random; AbortSignal.timeout = real.limit;
     if (real.crypto) Object.defineProperty(globalThis, 'crypto', real.crypto);
   }
-  return { looks, reads, shown, formats, steps, baselineBytes, asks, words, pointers, played, errors, told, snapshots, parts, view: bridge.view, most };
+  return { looks, stills, reads, shown, formats, steps, baselineBytes, asks, words, pointers, played, errors, told, snapshots, parts, view: bridge.view, most };
 }
 type Run = Awaited<ReturnType<typeof watch>>;
 
@@ -638,9 +661,10 @@ test('#8096 parts that are late away from a change never wait for the origin, ho
   // one part in thirty is late, in the part of a first generation before its likely end
   for (const line of ['steady', 'jitter']) for (const by of [150, 300]) {
     const run = async (origin: number) => {
-      let k = 3;
-      const chance = () => (k = (k * 16807) % 2147483647) / 2147483647;
-      const r = await watch({ seconds: 110, origin, late: (end) => (end % 15_000 === 0 ? by : 0), ...(line === 'jitter' ? { line: 90, vary: () => (2 * chance() - 1) * 80 } : {}) });
+      // the pointer's answers have chances of their own (#9657): one read more of it moves no part's answer
+      const k = { pointer: 3, other: 3 };
+      const chance = (of: 'pointer' | 'other') => (k[of] = (k[of] * 16807) % 2147483647) / 2147483647;
+      const r = await watch({ seconds: 110, origin, late: (end) => (end % 15_000 === 0 ? by : 0), ...(line === 'jitter' ? { line: 90, vary: (file) => (2 * chance(file === 'pointer' ? 'pointer' : 'other') - 1) * 80 } : {}) });
       whole(r, 110);
       return r;
     };
@@ -665,4 +689,174 @@ test('#8096 a world\'s first change of generation is on time too, though no poin
   whole(on, 150);
   assert.equal(on.looks.length, 1);
   assert.ok(Math.max(...gaps(on, SETTLED)) < EVEN);
+});
+
+/** Ms from the part that ends at `end` to the first part or word of stillness that lets the page draw on: a stretch of
+ *  picture is made once the world is known 300 ms past its end (bridge.ts BEHIND_US). */
+function silence(r: Run, end: number): number {
+  const last = r.played.find((p) => p.part.to === end * 1000)!.t;
+  return Math.min(...r.played.filter((p) => p.t > last).map((p) => p.t), ...r.stills.filter((s) => s.t > last && s.to >= end + 300).map((s) => s.t)) - last;
+}
+/** The page holds 0.6 s of picture; longer than this without a word is a stop of over 100 ms. */
+const HOLDS = 700;
+/** A world read from its own origin, each part up to 40 ms late and each answer up to 8: from the first part that an ask by
+ *  its number finds before the pointer does, the page asks for them all so. With everything on time it never begins to. */
+const local = (seed: number, plan: Plan): Plan => {
+  let r = seed * 31;
+  return { own: true, line: 12, origin: 12, says: true, seed, late: (end) => ((end * 7919 + seed * 104_729) % 1009) / 1009 * 40, vary: () => (r = r * 16807 % 2147483647) / 2147483647 * 8, ...plan };
+};
+
+test('#9657 a busy world that goes still, 48 times: the page is told before its picture runs out', async () => {
+  // still for 1 to 3 s after 2.5 to 6 s in which something happens
+  const stills = new Set<number>(), ends: number[] = [];
+  let end = SETTLED, r = 5;
+  const some = (n: number) => (r = r * 16807 % 2147483647) % n;
+  for (let k = 0; k < 48; k++) { end += PERIOD * (5 + some(8)); ends.push(end); for (let n = 2 + some(5); n > 0; n--) stills.add(end += PERIOD); }
+  const seconds = end / 1000 + 5, run = await watch(local(3, { seconds, still: (e) => stills.has(e) }));
+  whole(run, seconds);
+  assert.ok(run.view.directAsks! > 200, 'parts are asked for by number');
+  const long = ends.map((e) => silence(run, e)).filter((ms) => ms > HOLDS);
+  assert.equal(long.length, 0, `${long.length} of 48 times nothing came for ${long.map(Math.round).join(', ')} ms`);
+});
+
+test('#9657 the two films: after part 209, and after part 3 of a new generation, the next part ends 1.5 s later', async () => {
+  for (let seed = 1; seed <= 6; seed++) {
+    for (const [name, end, generation] of [['A', 102_500, undefined], ['B', 30_000, 61]] as const) {
+      const run = await watch(local(seed, { seconds: end / 1000 + 8, generation, still: (e) => e > end && e <= end + 1000 }));
+      whole(run, end / 1000 + 8);
+      assert.equal(run.played.find((p) => p.part.to === end * 1000)!.part.number, name === 'A' ? 209 : 3);
+      assert.ok(run.view.directAsks! > 20, 'parts are asked for by number');
+      assert.ok(silence(run, end) <= HOLDS, `film ${name}, chances ${seed}: nothing came for ${Math.round(silence(run, end))} ms`);
+    }
+  }
+});
+
+test('#9657 a part that is only late is asked for as before, however long the pointer takes', async () => {
+  // the part that ends at 30 s is late; its second ask is answered "not there" at about 30.22 s, and the pointer read then
+  const then = (t: number) => t > 30_180 && t < 30_300;
+  for (const seed of [1, 3, 4]) for (const late of [250, 400]) {
+    const asked = async (slow: number) => {
+      const plan = local(seed, { seconds: 45, pointerSlow: (t) => (then(t) ? slow : 0) });
+      const run = await watch({ ...plan, late: (e) => (e === 30_000 ? late : plan.late!(e)) });
+      whole(run, 45);
+      const p = run.parts.find((x) => x.end === 30_000)!;
+      assert.equal(run.looks.filter(then).length, 1, 'the pointer is read while the part is late');
+      return { asks: run.asks.filter((a) => a.n === p.n).map((a) => a.t), after: run.played.find((x) => x.part.number === p.n)!.t - p.at };
+    };
+    const quick = await asked(0), slow = await asked(900);
+    assert.equal(slow.asks.length, quick.asks.length);
+    assert.ok(slow.asks.every((t, k) => Math.abs(t - quick.asks[k]!) <= 20), `${late} ms late: asked for at ${slow.asks.map(Math.round)}, and at ${quick.asks.map(Math.round)} with a quick pointer`);
+    assert.ok(slow.after <= 350, `${late} ms late: got ${slow.after} ms after it was there`);
+  }
+});
+
+test('#9657 through an edge a world that goes still sends no pointer read past it, and few to it', async () => {
+  for (let seed = 1; seed <= 6; seed++) {
+    const run = await watch({ seconds: 45, says: true, seed, still: (e) => e > 30_000 && e <= 35_000 });
+    whole(run, 45);
+    assert.deepEqual(run.looks, [], 'the origin is asked for no pointer: every viewer of the world is here at once');
+    const from = run.played.find((p) => p.part.to === 30_000_000)!.t, reads = run.pointers.filter((t) => t > from && t < from + 1500);
+    assert.ok(reads.length <= 5, `${reads.length} reads of the edge's pointer in the first 1.5 s, no more than in any still time`);
+    assert.ok(run.asks.filter((a) => a.status === 404 && a.t > from && a.t < from + 4000).length <= 5);
+  }
+});
+
+test('#9657 through an edge, 48 times: "not there" carries the pointer, and the page knows at once that the world is still', async () => {
+  const stills = new Set<number>(), ends: number[] = [];
+  let end = SETTLED, r = 5;
+  const some = (n: number) => (r = r * 16807 % 2147483647) % n;
+  for (let k = 0; k < 48; k++) { end += PERIOD * (5 + some(8)); ends.push(end); for (let n = 2 + some(5); n > 0; n--) stills.add(end += PERIOD); }
+  const seconds = end / 1000 + 5, plan: Plan = { ...local(3, { seconds, still: (e) => stills.has(e) }), own: false, line: 50 };
+  const long = (run: Run) => ends.map((e) => silence(run, e)).filter((ms) => ms > HOLDS).length, misses = (run: Run) => run.asks.filter((a) => a.status === 404).length;
+  const before = await watch(plan);
+  assert.ok(long(before) > 24, `without it ${long(before)} of 48 are heard of too late`);
+  for (const tells of ['header', 'body'] as const) {
+    const run = await watch({ ...plan, tells });
+    whole(run, seconds);
+    assert.equal(long(run), 0, `${tells}: ${long(run)} of 48 heard of too late`);
+    assert.ok(misses(run) < misses(before) / 2, `${tells}: ${misses(run)} asks for a part that is not there, ${misses(before)} without it`);
+    assert.ok(run.pointers.length <= before.pointers.length * 1.2, `${run.pointers.length} reads of the pointer, ${before.pointers.length} without it`);
+  }
+});
+
+test('#9657 a "not there" that carries nothing the page can read is what it was: the same asks and reads, at the same times', async () => {
+  const plan: Plan = { seconds: 60, says: true, seed: 4, generation: 50, still: (e) => e > 30_000 && e <= 35_000 };
+  const plain = await watch(plan), page = await watch({ ...plan, tells: 'page' });
+  whole(page, 60);
+  assert.deepEqual([page.reads, page.stills, page.errors], [plain.reads, plain.stills, plain.errors]);
+});
+
+test('#9657 an old pointer in a "not there", as an edge that keeps the answer hands it on, changes nothing', async () => {
+  // older than what the page has: of parts before, of the last still time, of the generation it has left
+  for (const old of [600, 1500, 4000, 30_000]) for (const seed of [1, 2, 3]) {
+    const plan: Plan = { seconds: 70, says: true, seed, generation: 40, still: (e) => (e > 30_000 && e <= 33_000) || (e > 45_000 && e <= 46_000), late: (e) => (e % 7000 === 0 ? 300 : 0) };
+    const run = await watch({ ...plan, tells: { old } }), plain = await watch(plan), what = `${old} ms old, chances ${seed}`;
+    whole(run, 70);
+    assert.deepEqual([run.errors, run.snapshots, run.baselineBytes, run.view.askFallbacks ?? 0], [plain.errors, plain.snapshots, plain.baselineBytes, plain.view.askFallbacks ?? 0], what);
+    assert.ok(run.stills.every((x, i) => !i || x.to >= run.stills[i - 1]!.to), `${what}: the time the world is still to never goes back`);
+    if (old >= 4000) assert.deepEqual([run.asks, run.pointers], [plain.asks, plain.pointers], `${what}: the same asks and reads`);
+  }
+});
+
+test('#9657 a new generation is followed by the pointer in a "not there" as by any other, also where the page does not look for it', async () => {
+  // the third generation ends 7 parts sooner than the page takes it to: the part it asks for then will never be there
+  const plan = (seed: number): Plan => ({ seconds: 90, says: true, seed, generation: 40, counts: [40, 40, 33, 47] });
+  const wait = (r: Run) => { const first = r.played.findIndex((p, i) => i > 90 && p.part.number === 0); return r.played[first]!.t - r.played[first]!.written; };
+  for (const seed of [1, 2, 3]) {
+    const run = await watch({ ...plan(seed), tells: 'header' }), before = await watch(plan(seed));
+    assert.ok(wait(before) > 300 && wait(run) <= 150, `its first part came ${wait(run)} ms after it was written, ${wait(before)} ms without the pointer`);
+    whole(run, 90);
+    assert.ok(forward(run));
+    assert.deepEqual([run.errors, run.snapshots], [[], 1]);
+    assert.equal(run.view.askFallbacks ?? 0, 0);
+  }
+});
+
+/** Ms from each part's being there to the page's having it, for the parts written from `from` to `to`. */
+const waits = (r: Run, from: number, to = Infinity) => r.played.filter((p) => p.written > from && p.written < to).map((p) => p.t - p.written);
+/** Each part once and in order, by the world's time. */
+const forward = (r: Run) => r.played.every((p, i) => !i || p.part.to === r.played[i - 1]!.part.to + PERIOD_US);
+
+test('#9710 a bad part met while the pointer\'s answer is on its way: the pages still take its baseline one by one', async () => {
+  // the read waits for the part, and must not then undo the random wait that the part set (#8808). These two come under a
+  // read that takes 0.6 s more
+  for (const v of [50, 62]) {
+    const asked: number[] = [];
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = await watch({ seconds: 37, seed, slow: (t) => (t >= 20_000 ? 600 : 0), refuses: (x, copy) => x === v && copy === 1 }), p = r.parts.find((x) => x.v === v)!;
+      assert.ok(r.pointers.some((t) => t < p.at + 150 && t + 650 > p.at), 'a read of the pointer is on its way');
+      asked.push(r.reads.filter((x) => x.t > p.at && x.file.endsWith(`${p.gen.id}/baseline`)).at(-1)!.t - p.at);
+    }
+    const most = Math.max(...asked.map((t) => asked.filter((x) => x >= t && x < t + 250).length));
+    assert.ok(most <= 12, `part ${v}: ${most} of 60 pages ask within one 250 ms`);
+    assert.ok(Math.max(...asked) < 6000 && Math.max(...asked) - Math.min(...asked) > 3000, `part ${v}: from ${Math.min(...asked)} to ${Math.max(...asked)} ms`);
+  }
+});
+
+test('#9710 a pointer whose answer hangs keeps no part waiting', async () => {
+  // one read of the pointer never answers: it is given up after 5 s, and ten parts are due meanwhile
+  const from = 30_000, hang = await watch({ seconds: 80, slow: (t) => (t >= from && t < from + 1300 ? Infinity : 0) });
+  const hung = hang.pointers.filter((t) => t >= from)[0]!;
+  assert.deepEqual(hang.pointers.filter((t) => t > hung && t < hung + 4900), [], 'one read of the pointer at a time');
+  const waited = Math.max(...waits(hang, hung, hung + 4700));
+  assert.ok(waited <= 250, `a part waited ${waited} ms`);
+  assert.equal(hang.errors.length, 1, 'the read that was given up is said, as before');
+  assert.ok(forward(hang) && hang.played.at(-1)!.part.to >= 78_000_000, 'and the parts go on');
+  // one read in five answers 0.6 s late, longer than a part lasts
+  const slow = await watch({ seconds: 80, slow: (t) => (Math.floor(t / 1000) % 5 === 0 ? 565 : 0) });
+  whole(slow, 80);
+  assert.ok(Math.max(...gaps(slow, SETTLED)) < EVEN, `two parts are ${Math.max(...gaps(slow, SETTLED))} ms apart`);
+  assert.ok(Math.max(...waits(slow, SETTLED)) <= 250, `a part waited ${Math.max(...waits(slow, SETTLED))} ms`);
+});
+
+test('#9710 a pointer that comes late never sets the page back: not to an older part, not to the generation it has left', async () => {
+  // what it says is what it would have said when it was asked for: up to nine parts ago, or in the generation before
+  for (const by of [600, 1500, 4500]) for (const often of [1, 5]) {
+    const r = await watch({ seconds: 100, generation: 60, slow: (t) => (Math.floor(t / 1000) % often === 0 ? by : 0) }), what = `one read in ${often} ${by} ms late`;
+    whole(r, 90);
+    assert.ok(forward(r), `${what}: each part once, in order`);
+    assert.equal(r.snapshots, 1, `${what}: nothing is shown whole again`);
+    assert.deepEqual([r.steps, r.formats, r.view.askFallbacks], [[], [], 0], what);
+    assert.ok(turns(r).length >= 2, `${what}: the page crossed into new generations`);
+  }
 });

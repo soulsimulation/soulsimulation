@@ -14,6 +14,7 @@
 //     a watermill also runs, a windmill also catches the wind). Birds sing from the world's trees, wind rises on open and
 //     high ground, frogs sing at ponds by night and gulls call over the sea by day.
 // Everything is quiet by default (MASTER_DEFAULT) and ambient music is opt-in.
+import type { Struck } from './struck.ts';
 import type { Entity, StoredDef, WorldModel } from '@souls/world-compiler';
 import { looks as lookTable, type Heard, type LookRow } from '../../../../packages/form-rules/src/looks.ts';
 
@@ -78,7 +79,7 @@ export const falloff = (d: number, radius: number, volume: number) => (d >= radi
 /** The looks table a kind carries in its def (`make.args.looks_table`, as the picture reads it). */
 export const tableOf = (def: unknown): LookRow[] => { const t = (def as { make?: { args?: { looks_table?: unknown } } } | undefined)?.make?.args?.looks_table; return Array.isArray(t) ? (t as LookRow[]) : []; };
 /** Sound specs from the sound rows of a looks table: what is heard, how far (`reach_mm`), driven by a field. A tune row is a music spec
- *  that sound.ts plays from the tunes list; another sound follows a boolean field (`when`). Event rows are played from the record (V21). */
+ *  that sound.ts plays from the tunes list; another sound follows a boolean field (`when`). Event rows are played once, when their event comes (struck.ts). */
 function tableSpecs(def: unknown): SoundSpec[] {
   const out: SoundSpec[] = [];
   for (const r of tableOf(def)) {
@@ -114,6 +115,8 @@ export function pieceOf<T extends { id: string }>(row: { tune?: string; mood?: s
  *  state and enum values as its kind's entry and its node publish them (null when not known: the page's def is read). */
 export type LinkEnds = { ends(thing: string, link: string): readonly string[] | null; holders(thing: string): readonly string[]; at(body: string): readonly [number, number, number] | null;
   sounders?(): readonly string[]; looks?(thing: string): Published | null;
+  /** #10095: what struck lately (a rung chime), oldest first, with when and where. */
+  struck?(): readonly Struck[];
   /** #8134: the page's entity id for a body node the other answers name. */
   entity?(body: string): string };
 export type Published = { table: readonly LookRow[]; state: Record<string, boolean | number | string>; values(field: string): readonly string[] | undefined; at: readonly [number, number, number] | null };

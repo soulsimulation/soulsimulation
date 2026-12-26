@@ -30,6 +30,11 @@
       "reason": "expanded children/shared surfaces require a world gallery fixture"
     },
     {
+      "def": "core-bridge@2",
+      "kind": "world-fixture",
+      "reason": "expanded children/shared surfaces require a world gallery fixture"
+    },
+    {
       "def": "core-brush@1",
       "kind": "ground",
       "reason": "terrain mutation is drawn by shared ground, not standalone gallery geometry"
@@ -221,6 +226,11 @@
     },
     {
       "def": "core-power-line@1",
+      "kind": "world-fixture",
+      "reason": "expanded children/shared surfaces require a world gallery fixture"
+    },
+    {
+      "def": "core-railway@1",
       "kind": "world-fixture",
       "reason": "expanded children/shared surfaces require a world gallery fixture"
     },
@@ -1300,6 +1310,11 @@
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
     {
+      "def": "core-mars-coffee-counter@3",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
       "def": "core-mars-coffee-table-ceramic-cup@2",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
@@ -1356,6 +1371,11 @@
     },
     {
       "def": "core-mars-dry-goods-long-shelf@2",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
+      "def": "core-mars-dry-goods-long-shelf@3",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
@@ -1485,6 +1505,11 @@
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
     {
+      "def": "core-mars-marzipan-desk-laptop@3",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
       "def": "core-mars-mimos-coffee-table@2",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
@@ -1560,6 +1585,11 @@
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
     {
+      "def": "core-mars-og-worktop@3",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
       "def": "core-mars-papasan@3",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
@@ -1581,6 +1611,11 @@
     },
     {
       "def": "core-mars-prep-table@2",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
+      "def": "core-mars-prep-table@3",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
@@ -1655,6 +1690,11 @@
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
     {
+      "def": "core-mars-sink-counter-lip-2@3",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
       "def": "core-mars-sink-counter-lip@2",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
@@ -1695,6 +1735,11 @@
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
     {
+      "def": "core-mars-study-table@3",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
       "def": "core-mars-table-cup@2",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
@@ -1721,6 +1766,11 @@
     },
     {
       "def": "core-mars-tea-table@2",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
+      "def": "core-mars-tea-table@3",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },
@@ -1791,6 +1841,11 @@
     },
     {
       "def": "core-mars-tool-library-low-table@2",
+      "kind": "mesh",
+      "reason": "GPU/async asset rendering requires lead browser qualification"
+    },
+    {
+      "def": "core-mars-tool-library-low-table@3",
       "kind": "mesh",
       "reason": "GPU/async asset rendering requires lead browser qualification"
     },

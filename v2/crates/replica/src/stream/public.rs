@@ -15,6 +15,10 @@ type R<T> = Result<T, Refusal>;
 /// digests ([`digest`], #8923). A page whose bundle does not read it reloads at the baseline
 /// (`apps/web/src/v2-engine/stream-format.ts`, #4535), so it never meets a digest it cannot work out.
 pub const FORMAT: u64 = 3;
+/// The baseline format of a generation that gives a large ground as sheets ([`super::far`], #10197): all else as
+/// [`FORMAT`], and written for no other world. Its state's tiles are `{1: 1, 2: [[sx, sz, hash, bytes], ...]}`, its
+/// entries leave them out.
+pub const FAR_FORMAT: u64 = 4;
 /// The baseline format of packed contexts and whole-projection digests ([`whole_digest`]), before #8923: a generation
 /// begun with it keeps them to its end (a world restarted onto this build goes on in its generation), and the next
 /// one is [`FORMAT`]'s, with no hand-off.
@@ -22,6 +26,10 @@ pub const PACKED_FORMAT: u64 = 2;
 /// The baseline format before packed contexts: a generation begun with it keeps plain contexts and whole-projection
 /// digests to its end, so a page that reads only this format plays it through.
 pub const PLAIN_FORMAT: u64 = 1;
+/// The refusal of a baseline whose format this build does not read (#9486): a reader built before that format. A world
+/// served by such a build has no viewers until it runs one that reads it (its stream stays degraded, by this name); a
+/// page reloads for its new bundle before it gets here (`stream-format.ts`).
+pub const UNREAD_FORMAT: &str = "public-stream-format";
 /// A context record's own format, its field 1, whether it travels plain or packed.
 const CONTEXT: u64 = 1;
 /// A packed context's field 1: `{1: PACKED, 2: the plain context's bytes, lz-packed}`.
@@ -148,9 +156,15 @@ pub fn whole_digest(v: &Value) -> R<Vec<u8>> {
     Ok(sha256(&encoded(v)?).to_vec())
 }
 
-/// The digest a generation whose baseline names `format` uses: [`digest`] for [`FORMAT`], else [`whole_digest`].
+/// Whether a generation whose baseline names `format` has the bucketed digest ([`digest`]).
+fn bucketed(format: Option<u64>) -> bool {
+    matches!(format, Some(FORMAT | FAR_FORMAT))
+}
+
+/// The digest a generation whose baseline names `format` uses: [`digest`] for [`FORMAT`] and [`FAR_FORMAT`], else
+/// [`whole_digest`].
 pub fn digest_in(format: Option<u64>, v: &Value) -> R<Vec<u8>> {
-    if format == Some(FORMAT) {
+    if bucketed(format) {
         digest(v)
     } else {
         whole_digest(v)
@@ -762,16 +776,31 @@ fn validate_times(v: &Value) -> R<()> {
 }
 
 pub fn baseline(header: &Header, state: &State, record: u64) -> R<Vec<u8>> {
-    baseline_from_projection(header, project(header, state)?, record)
+    baseline_from_projection(header, &project(header, state)?, record)
 }
-pub fn baseline_from_projection(header: &Header, state: Value, record: u64) -> R<Vec<u8>> {
-    validate(header, &state)?;
-    encoded(&Value::Map(BTreeMap::from([
-        (1, Value::Uint(FORMAT)),
-        (2, Value::Bytes(header.hash().to_bytes())),
+/// The baseline `{1: format, 2: header hash, 3: state, 4: record}` of `state`, which is read in place, never copied;
+/// refused unless a reader takes it.
+pub fn baseline_from_projection(header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
+    baseline_in(FORMAT, header, state, record)
+}
+/// [`baseline_from_projection`] in a format of its own: [`FAR_FORMAT`] for a state that holds sheets.
+pub fn baseline_in(format: u64, header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
+    use crate::encode::{encode_into, head};
+    validate(header, state)?;
+    let mut out = head(5, 4);
+    for (k, v) in [
+        (1, &Value::Uint(format)),
+        (2, &Value::Bytes(header.hash().to_bytes())),
         (3, state),
-        (4, Value::Uint(record)),
-    ])))
+        (4, &Value::Uint(record)),
+    ] {
+        out.extend(head(0, k));
+        encode_into(&mut out, v, 1).map_err(|e| Refusal {
+            name: "encoding",
+            detail: e.to_string(),
+        })?;
+    }
+    Ok(out)
 }
 /// Integrity-bound observation, computed only after the producer canonically applied a whole source part.
 /// The delta replaces only changed top-level projection fields; no historical effects are manufactured.
@@ -1408,12 +1437,14 @@ impl Projection {
     }
 
     /// [`observation_delta`] from the projection last observed to this one, read from the rows changed since, which
-    /// it then observes.
+    /// it then observes. A node's row larger than [`WHOLE_MOST`] that changed only in some rows of one field is told as
+    /// those rows ([`FIELD_ROWS`]): a creator digs one tile, and the megabytes of ground round it aren't told again.
     pub fn observe(&mut self) -> R<Value> {
         let mut delta = BTreeMap::new();
         if self.next != self.seen_next {
             delta.insert(1, Value::Uint(self.next));
         }
+        let mut alone = Vec::new();
         for ((k, id), was) in std::mem::take(&mut self.seen_rows) {
             let now = self.rows[&k].get(&id);
             if now == was.as_ref() {
@@ -1423,10 +1454,19 @@ impl Projection {
                 Some(b) => decoded(b)?,
                 None => Value::Array(vec![id.to_value()]),
             };
+            if let Some(was) = was.filter(|w| k == 2 && now.is_some() && w.len() > WHOLE_MOST)
+                && let Some(rows) = field_rows(&[decoded(&was)?], &row, false)?
+            {
+                alone.push(rows);
+                continue;
+            }
             match delta.entry(k).or_insert_with(|| Value::Array(Vec::new())) {
                 Value::Array(rows) => rows.push(row),
                 _ => unreachable!("a keyed field's rows"),
             }
+        }
+        if !alone.is_empty() {
+            delta.insert(FIELD_ROWS, Value::Array(alone));
         }
         if self.seen_time.take().is_some_and(|t| t != self.time) {
             delta.insert(7, decoded(&self.time)?);
@@ -1646,8 +1686,8 @@ pub fn context_of(
         duplicates,
         changed,
     )?;
-    // Packed only where the baseline names PACKED_FORMAT or FORMAT; any other keeps the form every reader reads.
-    if format != Some(FORMAT) && format != Some(PACKED_FORMAT) {
+    // Packed from PACKED_FORMAT on; any other keeps the form every reader reads.
+    if !bucketed(format) && format != Some(PACKED_FORMAT) {
         return Ok(plain);
     }
     encoded(&Value::Map(BTreeMap::from([
@@ -1700,6 +1740,10 @@ fn plain_context(
 /// the node's whole row ([`expanded`]) before anything else reads the delta, so every path plays what it always did.
 pub const FIELD_ROWS: u64 = 10;
 
+/// The largest row of a node that a history's observation always tells whole ([`Projection::observe`]). A saved minute
+/// keeps every observation in it, so a larger one told whole at each small change was more than a minute may hold.
+const WHOLE_MOST: usize = 64 << 10;
+
 /// The node's fields in a projection row's value (`NodeState::to_value`, key 5).
 const NODE_FIELDS: u64 = 5;
 
@@ -1716,7 +1760,7 @@ pub fn compacted(before: &Value, delta: Value) -> R<Value> {
     let mut kept = Vec::with_capacity(rows.len());
     let mut moved = Vec::new();
     for row in rows {
-        match field_rows(old, &row)? {
+        match field_rows(old, &row, crate::edit::cells::writing())? {
             Some(f) => moved.push(f),
             None => kept.push(row),
         }
@@ -1729,8 +1773,8 @@ pub fn compacted(before: &Value, delta: Value) -> R<Value> {
 }
 
 /// `[id, field, rows]` for `row`, a delta's `[id, value]`, when the node's row in `old` differs from `value` only in
-/// some rows of one field, and those rows are under half the field's bytes.
-fn field_rows(old: &[Value], row: &Value) -> R<Option<Value>> {
+/// some rows of one field, and those rows are under half the field's bytes. `cells`: a row may go as its cells row.
+fn field_rows(old: &[Value], row: &Value, cells: bool) -> R<Option<Value>> {
     let [id, new] = arr(row)? else {
         return Ok(None);
     };
@@ -1759,7 +1803,7 @@ fn field_rows(old: &[Value], row: &Value) -> R<Option<Value>> {
         return Ok(None);
     };
     let vb = &fb[f];
-    let Some(rows) = crate::edit::changed_rows(va, vb) else {
+    let Some(rows) = crate::edit::changed_rows_as(va, vb, cells) else {
         return Ok(None);
     };
     let rows = Value::Array(rows);
@@ -2352,7 +2396,7 @@ fn streamed_digest_in(
     enc: &[Vec<u8>],
     plan: Option<&Plan>,
 ) -> R<Vec<u8>> {
-    if format == Some(FORMAT) {
+    if bucketed(format) {
         streamed_bucketed(state, enc, plan)
     } else {
         streamed_whole(state, enc, plan)
@@ -2690,10 +2734,17 @@ impl PublicPlayer {
         let header = Header::read(header)?;
         let mut m = read_map(baseline, "public baseline")?;
         let format = uint(field(&m, 1)?)?;
-        if m.len() != 4
-            || ![PLAIN_FORMAT, PACKED_FORMAT, FORMAT].contains(&format)
-            || bytes(field(&m, 2)?)? != header.hash().to_bytes()
-        {
+        // #9486: a format this build does not read is said by its number, before anything else of the baseline is
+        // looked at: a later format may hold other fields.
+        if ![PLAIN_FORMAT, PACKED_FORMAT, FORMAT, FAR_FORMAT].contains(&format) {
+            return refuse(
+                UNREAD_FORMAT,
+                format!(
+                    "baseline format {format}: this build reads {PLAIN_FORMAT} to {FAR_FORMAT}"
+                ),
+            );
+        }
+        if m.len() != 4 || bytes(field(&m, 2)?)? != header.hash().to_bytes() {
             return bad("baseline identity");
         }
         // The state is taken out of the decoded baseline, not copied (#6011).
@@ -2887,6 +2938,27 @@ impl PublicPlayer {
         }
         self.baseline = generation.to_vec();
         self.next = 0;
+        Ok(())
+    }
+    /// Goes on as [`PublicPlayer::start`] would from the baseline a writer has just made of this very state (#8092):
+    /// `generation` is that baseline's SHA-256 and `record` its record. The state and its digest stay, neither decoded
+    /// nor worked out again; all else is as a start leaves it, so the next part is cut and checked as a new viewer
+    /// plays it: every node last changed at the baseline's version (a viewer that crosses knows more), nothing sampled
+    /// yet, and nothing worked out from the state kept.
+    pub fn go_on(&mut self, generation: &[u8], digest: &[u8], record: u64) -> R<()> {
+        let version = self.version();
+        let changed = arr(field(map(&self.state)?, 2)?)?
+            .iter()
+            .map(|row| Ok((read_id(&arr(row)?[0])?, version)))
+            .collect::<R<_>>()?;
+        self.cross(generation, digest)?;
+        self.changed = changed;
+        self.samples = Vec::new();
+        self.events = Vec::new();
+        self.record = record;
+        self.enc = None;
+        self.incident.replace(None);
+        self.frames.replace(None);
         Ok(())
     }
     /// Works out the state's digest when parts were played deferred since it was last worked out, and refuses the
@@ -3528,6 +3600,39 @@ mod w16_snapshot_tests {
     use crate::effects::{FIXTURE_HEADER, fixture_bytes};
     use crate::ids::Scope;
     use crate::pose::{Frame, Quat, Support, Vec3};
+
+    /// #9486: a baseline of a later format is refused by its number, whatever else it holds, and under a name of its
+    /// own, so a world's health tells it from a damaged baseline of a format it reads.
+    #[test]
+    fn a_baseline_of_a_format_this_build_does_not_read_is_refused_by_its_number() {
+        let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let state = State::start(header.zone, header.kinds[0].clone());
+        let good = baseline(&header, &state, 0).unwrap();
+        let mut later = read_map(&good, "public baseline").unwrap();
+        later.insert(1, Value::Uint(FAR_FORMAT + 1));
+        later.insert(9, Value::Uint(0)); // a field this build has never heard of
+        let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(later)).unwrap())
+            .err()
+            .expect("a later format is refused");
+        assert_eq!(e.name, UNREAD_FORMAT);
+        assert_eq!(
+            e.detail,
+            format!(
+                "baseline format {}: this build reads 1 to {FAR_FORMAT}",
+                FAR_FORMAT + 1
+            )
+        );
+        // A baseline of a format it reads, with another header's hash, is still the old refusal.
+        let mut other = read_map(&good, "public baseline").unwrap();
+        other.insert(2, Value::Bytes(vec![0; 34]));
+        let e = PublicPlayer::start(header.stored(), &encoded(&Value::Map(other)).unwrap())
+            .err()
+            .expect("another header's baseline is refused");
+        assert_eq!(
+            (e.name, e.detail.as_str()),
+            ("public-stream-record", "baseline identity")
+        );
+    }
 
     #[test]
     fn w16_snapshot_matches_exact_node_queries_with_opaque_frames_and_ordered_self_links() {

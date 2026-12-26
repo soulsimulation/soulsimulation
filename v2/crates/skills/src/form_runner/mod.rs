@@ -43,7 +43,8 @@
 //! - **Links** (F15, #3385). A `link` effect is a K5 link of the kind's link type from the actor (its Soul when the
 //!   kind's link is `from: soul`, else its body) to the node, seen by everyone ([`Effect::Link`]); an `unlink` takes down the node's own
 //!   links of that type, the actor's or every one ([`Effect::Unlink`]). They land at the effect's instant with the
-//!   form's other effects, all or none.
+//!   form's other effects, all or none. A `link` whose `from` is a thing argument ties the node to that thing (#9211,
+//!   [`Effect::Tie`]).
 //!
 //! - **Arguments, names and declared points** (F14, #3384). [`bind_with`] and [`bind_effects_args`] bind a form with
 //!   its act's arguments ([`Args`]): a step may aim at a name argument (a point, slot or area of the kind) or at a
@@ -69,6 +70,11 @@
 //!   inside the thing, a bed's side against a wall) is walked to from the nearest place within [`REACH`] of it where a
 //!   body may stand, as the world chooses it (`Host::stand_near`, N9's spot tables); with none, the walk to the point
 //!   itself ends `souls:no-way`.
+//!
+//! - **Somebody at rest on the point.** A form's own walk right before a move, to a point another body rests on, ends on
+//!   the nearest free place on the same side that move reaches from (the world's, `sim::spots::past_taken`), or is
+//!   refused `place.none-free` by who stands there. One whose point somebody came to rest on while it walked, and that
+//!   ended out of the move's reach, is planned so once more ([`Host::kept_off`]).
 //!
 //! - **Seats and indoors** (C17, #3453). A `sit` step (or a `lie`, or a `sit` into a slot whose posture is `lie`)
 //!   asks the world to take the node's seat by B2's sit or lie move ([`Next::Sit`]), the gateway's own path; its
@@ -408,9 +414,13 @@ fn aim(
 /// declares ([`point`]: a point, a slot or a placed area), whether written as a name or as a name argument whose
 /// choices (`of`) the form lists. Run when a kind is imported, so a form that names an undeclared point is refused
 /// there, by name, rather than when a Soul does it: `point-unknown` with `<form>: <name>`. A thing argument is the
-/// world's to place and is not checked here.
+/// world's to place and is not checked here. What a form says of ties (#9211) is checked with it ([`check_ties`]).
 pub fn check(entry: &Value) -> Result<(), Refusal> {
     for (form, f) in entry.get("forms").and_then(Value::obj).unwrap_or(&[]) {
+        check_ties(entry, f).map_err(|r| Refusal {
+            name: r.name,
+            detail: format!("{form}: {}", r.detail),
+        })?;
         let stages = f.get("stages").and_then(Value::arr).unwrap_or(&[]);
         let steps = std::iter::once(f)
             .chain(stages)
@@ -974,6 +984,16 @@ pub enum Effect {
         most: Option<u64>,
         next: Option<Name>,
     },
+    /// A link of type `ty` from the node to the thing `to` an argument names (`from: {"arg": <name>}`, #9211), owned by the
+    /// node and seen by everyone: the node is tied to that thing. At most `most` of that type the node made itself, and
+    /// never to itself. In the same entry each field of `clears` (by number, with its default) that holds anything else
+    /// goes back to it: what the node says of itself and what it is tied to are never both there.
+    Tie {
+        ty: Name,
+        to: Id,
+        most: Option<u64>,
+        clears: Vec<(u64, encode::Value)>,
+    },
     /// The node's own links of type `ty` taken down (F15): the actor's (its Soul's when `soul`, else its body's), or
     /// every one when `all`. With `to` (a role's link type, `"to": {"next": <role>}`, the actor's own only) the link
     /// the actor held passes on: it goes to the holder of that role who joined next after the actor, wrapping, and
@@ -1327,6 +1347,25 @@ pub fn args_in(
     Ok(args)
 }
 
+/// The arguments `form` of `entry` states a value for that `args` does not give, each at that value (#10154): so an act
+/// that leaves one out runs as if it had given it ([`replica::rules::stated_value`]). One given is kept as it is.
+pub fn fill_stated(entry: &Value, form: &str, args: &mut Args) {
+    let takes = entry
+        .get("forms")
+        .and_then(|f| f.get(form)?.get("takes")?.obj())
+        .unwrap_or(&[]);
+    for (k, take) in takes {
+        let stated = match replica::rules::stated_value(take) {
+            Some(Value::Int(n)) => i64::try_from(*n).ok().map(Arg::Int),
+            Some(Value::Str(t)) => Some(Arg::Name(t.clone())),
+            _ => None,
+        };
+        if let Some(v) = stated {
+            args.entry(k.clone()).or_insert(v);
+        }
+    }
+}
+
 /// [`bind_with`], with the form's thing arguments by id and its slot arguments by number (C12): a `walk_to` naming a
 /// slot argument walks to that slot's `stand` point, or to the slot itself when it names none; one naming a thing
 /// argument walks to that thing (C25, #3496).
@@ -1524,6 +1563,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
                     what: of(e.get("what"), args)?,
                 },
             },
+            ("link", _) if e.get("from").and_then(|f| f.get("arg")).is_some() => tie(entry, e, args)?,
             ("link" | "unlink", _) => link(entry, change, e)?,
             ("timer", _) => {
                 let form = text(e.get("form"), "timer.form")?;
@@ -1784,6 +1824,123 @@ fn reparent_alone(entry: &Value, e: &Value, args: &Args) -> Result<Effect, Refus
     }
 }
 
+/// A `link` effect `e` whose `from` is an argument (#9211): the thing the act names, which this one is tied to
+/// ([`tie_type`]).
+fn tie(entry: &Value, e: &Value, args: &Args) -> Result<Effect, Refusal> {
+    let (ty, most, clears) = tie_type(entry, e)?;
+    let Of::Node(to) = of(e.get("from"), args)? else {
+        return refuse("effect-malformed", "link.from: {\"arg\": name}");
+    };
+    Ok(Effect::Tie {
+        ty,
+        to,
+        most,
+        clears,
+    })
+}
+
+/// What a tie is by: its type, how many the thing may make, and the fields it clears, each with its default.
+type TieType = (Name, Option<u64>, Vec<(u64, encode::Value)>);
+
+/// The link a tie `e` is by: from a thing and seen by everyone; `effect-malformed` for one from any other end, for a `to`,
+/// and for a field to clear that this kind does not hold plain ([`cleared`]).
+fn tie_type(entry: &Value, e: &Value) -> Result<TieType, Refusal> {
+    let t = text(e.get("link"), "link.link")?;
+    let Some(def) = entry.get("links").and_then(|l| l.get(t)) else {
+        return refuse("link-unknown", t);
+    };
+    if def.get("from").and_then(Value::str) != Some("thing") {
+        return refuse(
+            "effect-malformed",
+            format!("link.from: {t} is not from a thing, so no argument names its end"),
+        );
+    }
+    if e.get("to").is_some() {
+        return refuse("effect-malformed", "link.to: an unlink's");
+    }
+    let rule = def
+        .get("audience")
+        .and_then(|a| a.get("rule"))
+        .and_then(Value::str)
+        .unwrap_or_default();
+    if rule != "everyone" {
+        return refuse("effect-not-built", format!("a {t} link seen by {rule}"));
+    }
+    let clears = def
+        .get("clears")
+        .and_then(Value::arr)
+        .unwrap_or(&[])
+        .iter()
+        .map(|f| cleared(entry, text(Some(f), "link.clears")?))
+        .collect::<Result<_, _>>()?;
+    let most = match def.get("most") {
+        Some(Value::Int(n)) => u64::try_from(*n).ok(),
+        _ => None,
+    };
+    let kind = text(entry.get("kind"), "kind")?;
+    let ty = a_name(&replica::audience::link_type(kind, t))?;
+    Ok((ty, most, clears))
+}
+
+/// What form `f` of `entry` says of ties (#9211), checked at the import, where no argument is given yet: each `link` effect
+/// from an argument is one the act takes as a thing and is by a link a tie may be by ([`tie_type`]), and each need's
+/// `side` is `own` or `other`, of a link from a thing, and never beside `end`.
+fn check_ties(entry: &Value, f: &Value) -> Result<(), Refusal> {
+    let list = |k: &str| f.get(k).and_then(Value::arr).unwrap_or(&[]);
+    for e in list("effects") {
+        let Some(arg) = replica::rules::ties_to(e) else {
+            continue;
+        };
+        let takes = f.get("takes").and_then(|t| t.get(arg));
+        if takes.and_then(|t| t.get("type")).and_then(Value::str) != Some("thing") {
+            return refuse(
+                "effect-malformed",
+                format!("link.from: argument {arg} is not a thing the form takes"),
+            );
+        }
+        tie_type(entry, e)?;
+    }
+    for n in list("needs") {
+        let Some(side) = n.get("side") else { continue };
+        let link = n.get("link").and_then(Value::str).unwrap_or_default();
+        let from = entry.get("links").and_then(|l| l.get(link));
+        let from = from.and_then(|l| l.get("from")).and_then(Value::str);
+        if !matches!(side.str(), Some("own" | "other"))
+            || from != Some("thing")
+            || n.get("end").is_some()
+        {
+            return refuse(
+                "need-malformed",
+                format!("side: own or other, of a link from a thing, with no end ({link})"),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Field `field` of the kind `entry` as a tie clears it (#9211): its number and its default. Only a field that holds one
+/// plain value goes back so: a list is written whole and a timed field settled, each by a `set` of its own.
+fn cleared(entry: &Value, field: &str) -> Result<(u64, encode::Value), Refusal> {
+    let n = field_n(entry, field)?;
+    let def = entry.get("state").and_then(|s| s.get(field));
+    let ty = def.and_then(|d| d.get("type")).and_then(Value::str);
+    if !matches!(ty, Some("bool" | "enum" | "int" | "duration" | "text")) {
+        return refuse(
+            "effect-malformed",
+            format!("link.clears: {field} is no flag, name, whole number or words"),
+        );
+    }
+    let audience = def.and_then(|d| d.get("audience")?.get("rule")?.str());
+    if audience != Some("everyone") {
+        return refuse(
+            "effect-malformed",
+            format!("link.clears: {field} is not for everyone, as the tie is"),
+        );
+    }
+    let default = def.and_then(|d| d.get("default")).unwrap_or(&Value::Null);
+    Ok((n, set_to(entry, field, default, &Args::new())?))
+}
+
 /// A `link` or `unlink` effect `e` of the kind `entry` (F15): its link `link` read from the kind's `links`.
 fn link(entry: &Value, change: &str, e: &Value) -> Result<Effect, Refusal> {
     let t = text(e.get("link"), "link.link")?;
@@ -1848,7 +2005,7 @@ fn link(entry: &Value, change: &str, e: &Value) -> Result<Effect, Refusal> {
         }),
         _ => refuse(
             "effect-malformed",
-            "link.from: \"actor\", {\"next\": <role>} to link, or \"all\" to unlink",
+            "link.from: \"actor\", {\"next\": <role>} or {\"arg\": <name>} to link, or \"all\" to unlink",
         ),
     }
 }
@@ -2057,7 +2214,7 @@ fn int_value(n: i64) -> encode::Value {
 
 /// A field's default, from its definition in the entry, as the value it would hold: a whole number or bool, an
 /// enum's value by name, a list's records. Anything else is `hatch-read-not-a-number`.
-fn default_value(entry: &Value, def: &Value, d: &Value) -> Result<encode::Value, Refusal> {
+pub fn default_value(entry: &Value, def: &Value, d: &Value) -> Result<encode::Value, Refusal> {
     let not = || Refusal {
         name: "hatch-read-not-a-number",
         detail: "a hatch reads whole numbers, enums, lists and records of them".into(),
@@ -2201,7 +2358,7 @@ fn field_value(entry: &Value, n: u64, w: &[i64]) -> Result<encode::Value, Refusa
 }
 
 /// A hatch's verdict, the steps it took and, with a yes, the fields it answered with their new values, in its
-/// declared order. A no refuses the act with the hatch's `why` (`hatch-said-no`).
+/// declared order. A no refuses the act with the words of the hatch's `why` (`hatch-said-no`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub yes: bool,
@@ -2256,11 +2413,14 @@ pub fn run_hatch(
     })
 }
 
-/// The refusal a hatch's no gives the act: `hatch-said-no`, with its `why`.
-pub fn hatch_no(hatch: &Hatch) -> Refusal {
+/// The refusal a hatch's no gives the act: `hatch-said-no`, with the words its `why` names in the text table of `entry`,
+/// as a need's `says` is told; the key itself where the entry has none.
+pub fn hatch_no(entry: &Value, hatch: &Hatch) -> Refusal {
+    let why = hatch.why.as_str();
+    let words = entry.get("text").and_then(|t| t.get(why)?.str());
     Refusal {
         name: "hatch-said-no",
-        detail: hatch.why.as_str().to_owned(),
+        detail: words.unwrap_or(why).to_owned(),
     }
 }
 
@@ -2324,6 +2484,9 @@ pub enum Woke {
     Moved(Name),
     /// The move the runner asked for reached its contact instant (B2: the end of its first phase).
     Contact,
+    /// Others keep the body from the place it walks to (#10315): that walk is planned again from where it stands
+    /// ([`Runner::place_walk`]).
+    Crowded,
     /// The Soul leaves the run.
     Leave,
 }
@@ -2384,6 +2547,12 @@ pub struct Runner {
     /// The approach walk in progress crossed a link (into a building, #3688): when it ends, the body approaches the
     /// point again from the floor it came onto.
     again: bool,
+    /// The stand point the walk in progress goes to and the node it is in, when a move follows a form's own walk: one
+    /// ended off it, out of that move's reach, by a body that came to rest on it meanwhile is planned once more, past
+    /// that body ([`Host::kept_off`]).
+    goal: Option<(Id, Vec3)>,
+    /// That second plan was asked for: there is no third.
+    past: bool,
     /// When the step in progress began, µs: a repeated move ([`Step::Move`]'s `repeat`) goes on until its length
     /// has passed since then.
     since: Micros,
@@ -2416,6 +2585,8 @@ pub struct Runner {
     /// The place the world's plan of that approach ended at, from which an arm of this body reaches the thing (µm,
     /// the frame of the floor the body stood on): what a take refused short of it names.
     stand: Option<Vec3>,
+    /// The form is a leave ([`Runner::leave`], #9728).
+    leave: bool,
 }
 
 /// The plans of an approach before a take, in the order they are asked for (#8860): within the distance the arm
@@ -2533,6 +2704,8 @@ impl Runner {
             effected: false,
             leaving: false,
             again: false,
+            goal: None,
+            past: false,
             since: 0,
             again_move: false,
             recorded: 0,
@@ -2545,6 +2718,7 @@ impl Runner {
             arm: ArmPlan::Here,
             held: replica::host::Held::default(),
             stand: None,
+            leave: false,
         }
     }
 
@@ -2554,6 +2728,12 @@ impl Runner {
     /// while it is still there.
     pub fn held(&mut self, held: replica::host::Held) {
         self.held = held;
+    }
+
+    /// Says whether the form is a leave (#9728): one whose thing is gone goes on, its walks to that thing and its moves
+    /// at it left out.
+    pub fn leave(&mut self, leave: bool) {
+        self.leave = leave;
     }
 
     pub fn puts(&mut self, effects: &[Effect]) {
@@ -2595,6 +2775,11 @@ impl Runner {
         !self.ended && !self.leaving && !self.effected && self.hand == Some(self.at)
     }
 
+    /// Whether the effect's instant has come: from then on what the act was asked with may be where the act put it.
+    pub fn landed(&self) -> bool {
+        self.effected
+    }
+
     fn effect_now(&mut self) {
         if !self.effected {
             self.effected = true;
@@ -2627,12 +2812,33 @@ impl Runner {
             && matches!(self.ahead(), [Step::WalkTo { point, .. }] if point.as_str() == TO_THING)
     }
 
+    /// The walk to the place the run takes (#10315): the step in progress, or the one just ended before the step in
+    /// progress, which takes the place. None anywhere else in the run, and once the Soul leaves.
+    pub fn place_walk(&self) -> Option<usize> {
+        let walk = match self.step()? {
+            Step::WalkTo { .. } => self.at,
+            _ => self.at.checked_sub(1)?,
+        };
+        let steps = (self.steps.get(walk), self.steps.get(walk + 1));
+        (!self.leaving && matches!(steps, (Some(Step::WalkTo { .. }), Some(Step::Sit { .. }))))
+            .then_some(walk)
+    }
+
     /// The steps still to come, the one in progress first; none once the run has ended.
     pub fn ahead(&self) -> &[Step] {
         if self.ended {
             &[]
         } else {
             &self.steps[self.at.min(self.steps.len())..]
+        }
+    }
+
+    /// The steps begun, the one in progress last; none once the run has ended.
+    pub fn begun(&self) -> &[Step] {
+        if self.ended {
+            &[]
+        } else {
+            &self.steps[..(self.at + 1).min(self.steps.len())]
         }
     }
 
@@ -2763,14 +2969,20 @@ impl Runner {
                 if arm_reach.is_none() {
                     self.arm = ArmPlan::Wide;
                 }
-                // A thing argument's place is read now, at the step's start (F14).
-                let Some(node) = host.read(on.unwrap_or(self.node)) else {
+                // A thing argument's place is read now, at the step's start (F14): where it stands, not the whole of
+                // it (#10197).
+                let Some((stands_in, place)) = host.placed(on.unwrap_or(self.node)) else {
+                    // #9728: a leave has nothing to walk to once its thing is gone: the body stays where it is.
+                    if self.leave {
+                        self.planning = false;
+                        return self.advance(host);
+                    }
                     return self.end(host, name("node-gone"));
                 };
                 let to = Vec3::new(
-                    node.position.x.saturating_add(at.x),
-                    node.position.y.saturating_add(at.y),
-                    node.position.z.saturating_add(at.z),
+                    place.x.saturating_add(at.x),
+                    place.y.saturating_add(at.y),
+                    place.z.saturating_add(at.z),
                 );
                 // The world's legs to the point, or to the nearest place within reach where a body may stand, across
                 // the links on the way (C17), the point in its node's parent's frame. A world that does not say: from
@@ -2786,9 +2998,15 @@ impl Runner {
                 .saturating_add(host.reach_more().max(0));
                 // An arm reaches from the shoulder: the body's class adds nothing to it (as for a hand's place).
                 let reach = arm_reach.unwrap_or(reach);
-                let plan = node.parent.map_or(replica::host::WalkPlan::Unplanned, |p| {
+                let plan = stands_in.map_or(replica::host::WalkPlan::Unplanned, |p| {
                     host.plan_walk(self.at, p, to, reach)
                 });
+                if !approach && !self.past {
+                    let next = self.steps.get(self.at + 1);
+                    self.goal = stands_in
+                        .filter(|_| matches!(next, Some(Step::Move { .. })))
+                        .map(|p| (p, to));
+                }
                 if self.timer.is_none() {
                     self.timer =
                         Some(host.set_timer(self.limits.walk, name("souls:form-deadline")));
@@ -2899,6 +3117,15 @@ impl Runner {
                 }
                 Next::Walk(Box::new(walk))
             }
+            // #9728: nor has it anything to make a move at; the effect the move would land comes with the steps' end.
+            Step::Move { on, .. }
+                if self.leave && host.placed(on.unwrap_or(self.node)).is_none() =>
+            {
+                if self.hand == Some(self.at) {
+                    self.hand = None;
+                }
+                self.advance(host)
+            }
             Step::Move {
                 name: mv, at, on, ..
             } => {
@@ -2994,7 +3221,7 @@ impl Runner {
             // The thing is in the body's hand: its parent in the tree is the body (B4's take).
             Step::UseHeld => {
                 let body = host.body();
-                if host.read(self.node).and_then(|n| n.parent) != Some(body) {
+                if host.placed(self.node).and_then(|(stands_in, _)| stands_in) != Some(body) {
                     return self.end(host, name("not-held"));
                 }
                 if self.hand == Some(self.at) {
@@ -3007,7 +3234,7 @@ impl Runner {
 
     fn advance(&mut self, host: &mut dyn Host) -> Next {
         self.at += 1;
-        self.again = false;
+        (self.again, self.goal, self.past) = (false, None, false);
         self.arm = ArmPlan::Here;
         self.begin(host)
     }
@@ -3071,6 +3298,18 @@ impl Runner {
         match (why, step) {
             (Woke::Planning, Some(Step::WalkTo { .. }) | None) if self.planning => self.begin(host),
             (Woke::Start, _) if self.at == 0 && self.timer.is_none() => self.begin(host),
+            // The walk again, a whole one: its plan is asked at the next wake, once the world aims it at the place.
+            (Woke::Crowded, _) => {
+                let Some(walk) = self.place_walk() else {
+                    return Next::Sleep;
+                };
+                if let Some(t) = self.timer.take() {
+                    host.clear_timer(t);
+                }
+                self.at = walk;
+                (self.again, self.arm, self.planning) = (false, ArmPlan::Here, true);
+                Next::Planning
+            }
             // The places for what the run makes were not given in time (#6520).
             (Woke::Timer(id), None) if self.timer == Some(id) => {
                 self.timer = None;
@@ -3086,7 +3325,13 @@ impl Runner {
             (Woke::Walked(p), Some(Step::WalkTo { .. })) => match p {
                 // In through a link: the approach again, from the floor the body came onto (#3688).
                 Progress::Done if self.again => self.begin(host),
-                Progress::Done => self.advance(host),
+                Progress::Done => match self.goal.take() {
+                    Some((node, at)) if host.kept_off(self.at, node, at) => {
+                        self.past = true;
+                        self.begin(host)
+                    }
+                    _ => self.advance(host),
+                },
                 Progress::Failed(n) => self.end(host, n),
                 Progress::Going => Next::Sleep,
             },

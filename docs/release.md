@@ -9,7 +9,8 @@ pass: [v2/docs/release.md](../v2/docs/release.md). How the version lines relate:
 
 ## Release owner
 
-The development coordinator is the release owner (maintainer decision, 2026-11-06). It dispatches each release, reads
+The development coordinator is the release owner. Each release requires direct maintainer approval
+in the active session. The coordinator dispatches the approved release, reads
 its summary, rolls back on failure and makes the [post-checks](#post-checks). Production deletes still need the
 maintainer's explicit yes. If a permission classifier refuses a step, the coordinator reports the exact step, the
 workaround it tried and the exact command for the maintainer to run; it never hands back silently. One owner holds an
@@ -17,8 +18,8 @@ active release head; lanes and the repo steward don't deploy.
 
 ## When to release
 
-Releases go in the trains that the plan ([#6385](https://github.com/soulsimulation/soulsimulation/issues/6385)) names,
-plus critical fixes: a core path broken live ships its proven fix at once. At most two releases a day. The release's
+Batch releases under [#6385](https://github.com/soulsimulation/soulsimulation/issues/6385).
+An urgent core fix warrants a prompt release decision with proof. At most two releases a day. The release's
 own checks and the look on the real address are the gate; a release that breaks a core path is switched back and
 fixed the same hour. What a train must show on soul.game is the list of boxes on its proof issue. See
 [release cadence](process/development-coordinator.md#release-cadence).
@@ -124,12 +125,16 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
      runs; once our file answers, a wrong answer from it is a problem. The warning is retired when #4972 closes.
 5. **ship** and **eyes**, side by side, once v2-move has passed, so the new page is walked against the origin, gateway
    and worlds it was built for. **ship** (the `production` environment) pulls media, builds the Mars web overlay and
-   the changelog page with this release's section, writes the probe world's god folder, waits up to 20 minutes for
+   the changelog page with this release's section, waits up to 20 minutes for
    the eyes' probe, then runs [ship.sh](#shipsh) with `--no-eyes` (and `--no-switch` in a dry run). After the
    activation and healthz the release is live; its `release` item, naming the client the worlds serve (#6352), goes
    to the site feed only once publish has tagged it (the job `feed`, #6353), and the feed serves no release item whose changelog entry the served page lacks.
    **eyes** (a `souls-timed` runner with a hardware GPU, never SwiftShader) runs `ship/eyes.mjs --gpu hardware`: the
-   probe, walks, poster and stall. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
+   probe, walks, poster and stall. Before the probe, `tools/release/probe-creator.mjs` signs the look's test person in
+   by ticket and pairs the client the site serves as the creator of `release-look`, the checks' own standing world; the
+   probe places a barrel there about once a second across the activation, reads the world back (lost, duplicates) and
+   takes them away. Edits that were not placed measure nothing (#9551): the verdict says `edits not measured`, with the
+   reason, and eyes fails, as for any failed check. The two meet by commit status on the sha (`release/ship`, `release/eyes`);
    ship waits up to 45 minutes for the verdict and fails closed without a pass.
 6. **eden-check**, **controls** and **look**, once ship has passed. eden-check reads `/w/eden/`: it answers and names
    the build it should. controls clicks every main header control on every moved world's page on the GPU runner, and
@@ -140,7 +145,8 @@ GitHub Release and changelog (`-f target=production -f dry_run=false`; [v2/docs/
 
 The job `feed` runs after publish, and alone for `feed_only` (the retry). **Built by the release run:** the engine in `release-v2.yml`'s job
 `release`, the page in `release.yml`'s job `ship` (`tools/world-launcher/deploy/release.sh`, inside ship.sh's stage).
-A re-run of either builds again.
+A re-run of either builds again; the page's second build of one commit, version and date is the same bytes, so stage
+reuses the folder the first one left on the host and refuses one that differs.
 
 **A dry run** builds and stages both, runs the reseed's pre-check and the plans, stages the page with `--no-switch`
 and walks the live page. It moves nothing, takes no backup and publishes nothing, so it never sees the
@@ -314,6 +320,14 @@ dispatch. Start only when `gh run list --workflow release.yml --status in_progre
    `SOULS_HOME=$G node tools/playtest/rack-bay/site.mjs place --god '["node","<that folder>/soul.mjs","god"]' --list tools/playtest/rack-bay/fixtures/single-bay-east-final-sheet.json --plan mars:deck_single --at 4,8.5`
    Site B: the same with `--at 4,48.5`. The shade: `node tools/playtest/rack-bay/site.mjs list --plan mars:shade_site > .local/sitting/shade.json`,
    then the same with `--list .local/sitting/shade.json --plan mars:shade_site --at -36,8.5`.
+   **The film** (a graphics card, and a checkout of the release the world runs) starts before the build is opened, by
+   itself, from the page and the public stream alone: `node tools/playtest/rack-bay/film.mjs --world "$W" --out .local/sitting/film.mp4`.
+   Open the build when it prints `open now`, about a minute later, and only once all four agents have answered and their
+   Souls stand at their stations: the crew lifts the first part a few seconds after the third has joined. A fourth who
+   joins 30 s late costs nothing; without a fourth the three put up one frame and one of them cannot leave it. Nobody is
+   told to leave before the last part is in, and then only after about eight seconds, so that the film shows them step back
+   and look at it. The film ends ten seconds after the last has left, or by itself after a minute in which no part is
+   placed and nobody comes or leaves; then the take is over: nothing is taken out by force, and step 10 follows.
 10. Afterwards **O** ends the clients (`SOULS_HOME=$G node soul.mjs god quit`; `SOULS_HOME=$S node soul.mjs quit --soul <Name>`
     for each of the five), then **C** retires the world's Souls, for good, and archives the world (all its data is kept):
     `gh workflow run first-day.yml --ref main -f what=stage-archive -f world=<WORLD>`
@@ -359,8 +373,7 @@ Configuration lives in GitHub, never in the repository; preflight names whatever
 |---|---|---|
 | `SIM_DEPLOY_HOST`, `SIM_DEPLOY_USER` | variables (or secrets) | SSH target of the production host, masked in every log |
 | `DEPLOY_SSH_KEY`, `SIM_DEPLOY_KNOWN_HOSTS` | `production` environment secrets | SSH key and the host's known-hosts entry |
-| `SIM_PROBE_GOD_JSON` | `production` environment secret | God folder of the release-probe world; ship and eyes refuse to run without it |
-| `CLERK_SECRET_KEY` | `production` environment secret | Mints the look's one-time sign-in token for the test person; without it the scripted first day is `not set up` |
+| `CLERK_SECRET_KEY` | `production` environment secret | Mints the one-time sign-in token of the look's test person, and of the eyes' probe's creator; without it the scripted first day is `not set up` and the probe fails, its edits not measured |
 | `SIM_FIRST_DAY_USER` | `production` environment variable (or secret) | The marked test person's provider user id, for [the look](#the-look)'s first day |
 | `SOUL_READ_TOKEN` | secret | Reads the pinned client's release while `soulsimulation/soul` is internal |
 | `MERGE_TRAIN_TOKEN` | secret | Opens the changelog pull request so `ci` runs on it |

@@ -31,7 +31,30 @@ pub enum Class {
     Voice,
 }
 
+/// A skill's name as a refusal's words say it: without its namespace, its words apart (`souls:seated`: "seated").
+fn plain(skill: &Name) -> String {
+    let s = skill.as_str();
+    s.rsplit(':').next().unwrap_or(s).replace(['-', '_'], " ")
+}
+
+/// How a refusal says that a running skill of the body's own, `skill`, holds or blocks what was asked for (#8122): in
+/// the world's plain words, with no resource's name and no instance number, which no asker can act on. The world, which
+/// knows what the hold is (a seat), reads these words to say it by its thing.
+pub fn by_own(skill: &Name) -> String {
+    format!("by its own {}", plain(skill))
+}
+
 impl Class {
+    /// The class in a refusal's words, and its verb: what of the body a skill holds.
+    fn part(self) -> (&'static str, &'static str) {
+        match self {
+            Class::Locomotion => ("legs", "are"),
+            Class::Manipulator => ("hand", "is"),
+            Class::Gaze => ("gaze", "is"),
+            Class::Voice => ("voice", "is"),
+        }
+    }
+
     pub fn from_number(n: u64) -> R<Class> {
         match n {
             1 => Ok(Class::Locomotion),
@@ -230,8 +253,10 @@ impl Body {
     /// holding a resource of that class is cancelled the same way, or refuses it (`resource-blocked`). Also
     /// `resource-missing` (the family has none) and `instance-duplicate`.
     pub fn plan(&self, n: u64, shape: &SkillShape) -> R<Started> {
-        /// What would work, after a refusal's words for what holds or blocks the resource (#7192).
-        const HELD_TRY: &str = "try again once that ends: a stop, a leave or a rise ends it";
+        /// What would work, after a refusal's words for what holds or blocks the resource (#7192, #8122): a step the
+        /// asker can take, for each way such a hold ends.
+        const HELD_TRY: &str = "next: end that first, then ask again: a rise ends a sit or a lie, a stop or a leave ends \
+                                another act";
         if self.running.contains_key(&n) {
             return refuse("instance-duplicate", format!("instance {n}"));
         }
@@ -246,13 +271,7 @@ impl Body {
                     }
                     Ok(())
                 } else {
-                    refuse(
-                        why,
-                        format!(
-                            "{what} by {} (instance {m}); {HELD_TRY}",
-                            i.shape.name.as_str()
-                        ),
-                    )
+                    refuse(why, format!("{what} {}; {HELD_TRY}", by_own(&i.shape.name)))
                 }
             };
         for want in &shape.claims {
@@ -279,11 +298,12 @@ impl Body {
             }
             for r in candidates {
                 for (m, i) in &self.running {
-                    let what = format!("{} is", r.name.as_str());
+                    let (part, is) = r.class.part();
+                    let what = format!("this body's {part} {is}");
                     if i.holds.contains(&r.name) {
                         give_way(*m, i, r.class, "resource-held", &(what + " held"))?;
                     } else if i.shape.blocks.contains(&r.class) {
-                        give_way(*m, i, r.class, "resource-blocked", &(what + " blocked"))?;
+                        give_way(*m, i, r.class, "resource-blocked", &(what + " kept free"))?;
                     }
                 }
                 if !holds.contains(&r.name) {
@@ -298,11 +318,11 @@ impl Body {
                     .resources
                     .iter()
                     .find(|r| r.class == *class && i.holds.contains(&r.name));
-                if let Some(r) = held {
+                if held.is_some() {
+                    let (part, is) = class.part();
                     let what = format!(
-                        "{} is held, and {} blocks it,",
-                        r.name.as_str(),
-                        shape.name.as_str()
+                        "{} cannot start while this body's {part} {is} held",
+                        plain(&shape.name),
                     );
                     give_way(*m, i, *class, "resource-blocked", &what)?;
                 }

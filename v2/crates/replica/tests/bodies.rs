@@ -83,6 +83,21 @@ fn a2_two_skills_run_at_once_and_a_third_on_a_held_resource_is_refused_by_name()
     let refused = body.start(4, &walk()).map_err(|r| (r.name, r.detail));
     println!("a second walk: {refused:?}");
     assert_eq!(refused.as_ref().map_err(|r| r.0), Err("resource-held"));
+    // #8122: in words an asker can act on: the part by its class, the hold by its plain name and how each such hold
+    // ends; no resource's name and no instance number.
+    let said = refused.as_ref().unwrap_err().1.clone();
+    let walk_name = walk().name;
+    assert!(
+        said.starts_with(&format!(
+            "this body's legs are held {}; next: end that first, then ask again",
+            replica::bodies::by_own(&walk_name)
+        )),
+        "{said}"
+    );
+    assert!(
+        !said.contains("instance") && !said.contains("souls:"),
+        "{said}"
+    );
     assert_eq!(body.running().len(), 3, "a refusal changes nothing");
     // A second carry takes the other hand; a third finds both held.
     assert!(body.start(5, &carry()).is_ok());
@@ -109,18 +124,30 @@ fn a2_two_skills_run_at_once_and_a_third_on_a_held_resource_is_refused_by_name()
         vec![],
     );
     dog.start(2, &sit).expect("sit");
+    let blocked = dog.start(3, &walk()).map_err(|r| (r.name, r.detail));
     assert_eq!(
-        dog.start(3, &walk()).map_err(|r| r.name),
-        Err("resource-blocked")
+        blocked,
+        Err((
+            "resource-blocked",
+            "this body's legs are kept free by its own sit; next: end that first, then ask again: a rise ends a sit or a \
+             lie, a stop or a leave ends another act"
+                .to_owned()
+        ))
     );
     dog.end(2);
     // A sit cannot start while a walk holds what it blocks, unless the walk gives way to it; and a new walk
     // cancels a sit that gives way to walking: cancelling beats blocking.
     let w = dog.start(5, &walk()).expect("walk");
     let _ = w;
+    let held = dog.start(6, &sit).map_err(|r| (r.name, r.detail));
     assert_eq!(
-        dog.start(6, &sit).map_err(|r| r.name),
-        Err("resource-blocked")
+        held,
+        Err((
+            "resource-blocked",
+            "sit cannot start while this body's legs are held by its own walk; next: end that first, then ask again: a \
+             rise ends a sit or a lie, a stop or a leave ends another act"
+                .to_owned()
+        ))
     );
     dog.end(5);
     let yielding = shape(

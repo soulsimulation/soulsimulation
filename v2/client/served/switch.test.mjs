@@ -8,13 +8,13 @@
 import { strict as assert } from 'node:assert';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve, sep } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { siteRoutes } from '../../tools/origin/site.mjs';
-import { fetchRelease, previousRelease, readPin } from '../pin.mjs';
+import { CACHE, fetchRelease, previousRelease, readPin } from '../pin.mjs';
 import { answer } from './serve.mjs';
 import { switchRelease } from './switch.mjs';
 
@@ -23,9 +23,20 @@ const scratch = join(resolve(here, '../../..'), '.local', `switch-${randomBytes(
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const lib = join(scratch, 'lib'), served = join(lib, 'client'), releases = join(scratch, 'releases');
 const re = (v) => v.replaceAll('.', '\\.');
+/** `previousRelease`, asked of GitHub once and kept beside the releases: which one came before a pinned one never
+ *  changes, and `fetchRelease` checks its file by the hash kept here. */
+function releaseBefore(pin) {
+  const kept = join(CACHE, `before-${pin.version}.json`);
+  if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));
+  const r = previousRelease(pin), part = `${kept}.${process.pid}.part`;
+  mkdirSync(CACHE, { recursive: true });
+  writeFileSync(part, JSON.stringify(r));
+  renameSync(part, kept);
+  return r;
+}
 // The release the machine served before (soul's release before the pinned one), the pinned one, and the first again as
 // a third switch.
-const PIN = readPin(), BEFORE = previousRelease(PIN), SOULS_RELEASE = BEFORE.version, R1 = PIN.version, R2 = SOULS_RELEASE;
+const PIN = readPin(), BEFORE = releaseBefore(PIN), SOULS_RELEASE = BEFORE.version, R1 = PIN.version, R2 = SOULS_RELEASE;
 const pins = {}, clients = {}, commits = {};
 let server, origin, site;
 const untar = (tar, out) => {

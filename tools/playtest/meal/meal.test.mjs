@@ -220,7 +220,7 @@ test('give or accept refusal remains authoritative even after successful meeting
 test('meeting points validate as existing parts, change the entry meaning and clear conservative fixture bounds', () => {
   const pot = entries.find(e => e.kind === 'eden:camp_soup_pot');
   assert.deepEqual(validateEntry(pot), []);
-  assert.deepEqual(pot.forms.meet.takes, { position: { type: 'part' } });
+  assert.deepEqual(pot.forms.meet.takes, { position: { type: 'part', of: ['stand', 'serving_side', 'diner_side'] } });
   assert.deepEqual(pot.forms.meet.steps, [{ step: 'walk_to', point: { arg: 'position' } }]);
   assert.deepEqual(pot.forms.meet.effects, []);
   assert.deepEqual(pot.points.serving_side.at_mm, [-600, 0, 2000]);

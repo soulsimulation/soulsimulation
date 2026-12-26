@@ -8,7 +8,8 @@
 //! - **Hours** are a field on the thing or place they belong to ([`F_HOURS`]): at most [`HOURS_MOST`] rows, each
 //!   one-off, `[1, from, to]` in world µs, or weekly, `[2, weekdays, from, to]`: a mask of ISO weekdays (bit 0
 //!   Monday to bit 6 Sunday) and µs after local midnight, `to` at most a day after `from`. [`hours`] gives the spans
-//!   that overlap a window, in world µs, through the world's calendar (`crate::sky::Calendar`, on the root).
+//!   that overlap a window, in world µs, through the world's calendar (`crate::sky::Calendar`, on the root). No rows
+//!   is a place always closed; 0 is no hours, as no field is (#9876: a field is never taken away).
 //! - **The calendar** is a node whose children are its entries. An entry is a node with its place ([`F_PLACE`]), a
 //!   start and an end in world µs ([`F_START`], [`F_END`]), its text by reference ([`F_TEXT`], `{21: id}`, T8) and
 //!   who posted it ([`F_POSTED_BY`]). [`calendar`] lists the entries that overlap a window, by start. A live world
@@ -20,6 +21,7 @@
 //! Not here: reminders (the world never schedules for a mind), posting and interest (`sim::calendar`), the
 //! calendar's page, any start time or condition on an intent.
 
+pub mod calls;
 pub mod course;
 #[cfg(test)]
 mod tests;
@@ -187,7 +189,10 @@ fn world_calendar(r: &impl Read, node: Id) -> R<Calendar> {
 /// The spans of `node`'s hours that overlap world times `[from, to)`, as `(from, to)` in world µs, by start. The rows
 /// are the field's; the spans are what they mean in this world's calendar.
 pub fn hours(r: &impl Read, node: Id, from: Micros, to: Micros) -> R<Vec<(Micros, Micros)>> {
-    let f = fields(r, node)?;
+    let mut f = fields(r, node)?;
+    if f.get(&F_HOURS) == Some(&Value::Uint(0)) {
+        f.remove(&F_HOURS);
+    }
     let Value::Array(rows) = field(&f, F_HOURS, node)? else {
         return malformed(node, "its hours");
     };

@@ -47,7 +47,7 @@ export { setupMissing, mintTicket, askProvider, approveAt };
 const secs = (t0) => Math.round((Date.now() - t0) / 100) / 10;
 
 /** How long each step may take, in seconds. */
-export const LIMITS = { home: 30, start: 180, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, climb: 150, climbDrawn: 30, god: 60 };
+export const LIMITS = { home: 30, start: 180, world: 120, soulMoves: 30, signIn: 20, pair: 60, approve: 60, see: 120, instruct: 90, remove: 30, look: 60, toLadder: 300, climb: 60, climbDrawn: 30, god: 60 };
 /** #8040: how far (s) a world's public stream may lag now and the world still be up: it publishes its pointer every
  *  half second and the address keeps one a second; a world stopped or starting left its last one behind. */
 export const STREAM_BEHIND_S = 10;
@@ -94,6 +94,23 @@ export const LOOK_FROM_WORDS = { height: 1.9, hair: 'bob', hair1: 'auburn', faci
 
 /** #7454: Eden's ladder, climbed to its top (its entry's form `climb`). */
 export const CLIMB = 'climb:barn-ladder';
+/** #8061: first the walk to a thing in the same barn, on its own clock (LIMITS.toLadder): from the quad, where Eden's
+ *  Souls are born, it is 180 m and takes 150 s with nothing wrong, so one clock for the walk and the climb said nothing
+ *  of the ladder. From there the climb takes about 10 s. */
+export const CLIMB_FROM = 'walk:barn-craft-table';
+
+/** How the world ended an act, from the client's answer to `receipt`: null while it goes on, else {done, s, why}: whether
+ *  it was done, how long after it was sent the world said so (null when a time is missing), and a refusal's reason. */
+export function endOf(r) {
+  const of = r?.receipt ?? r;
+  const last = of?.answers?.find((a) => a.answer === 'receipt' || a.answer === 'refused');
+  if (!last) return null;
+  const ms = Date.parse(last.at) - Date.parse(of.sentAt);
+  return { done: last.answer === 'receipt', s: Number.isFinite(ms) ? Math.round(ms / 100) / 10 : null, why: last.answer === 'refused' ? last.reason ?? last.code ?? 'refused' : null };
+}
+
+/** Where a drawn Soul stands, for a public line: metres on the ground plane, or null when it is not drawn. */
+export const standsAt = (p) => (typeof p?.[0] === 'number' && typeof p?.[2] === 'number' ? `(${Math.round(p[0])}, ${Math.round(p[2])}) m` : null);
 
 /** #7516, #8017: the world the God Mode row opens, from the directory's answer to the test person's own worlds (`mine`:
  *  {status, body}): the standing world kept for the look, by its name. Without it, the look's world when the test person
@@ -366,11 +383,19 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
   try {
     if (!rows.some((r) => r.issue === 7548)) rows.push({ part: 'first day', step: 'a look from words, drawn on the page', result: 'skipped', s: null, note: 'the first day stopped before it', issue: 7548 });
     await check(7454, 'climb Eden\'s ladder, seen on the holds', stood, async () => {
-      const drawnY = async () => (await souls(page)).find((x) => x.name === SOUL_NAME)?.p?.[1] ?? null;
+      const drawnAt = async () => (await souls(page)).find((x) => x.name === SOUL_NAME)?.p ?? null;
+      const drawnY = async () => (await drawnAt())?.[1] ?? null;
+      const ended = async (sequence) => (sequence === undefined ? null : endOf(await home.cli('receipt', String(sequence)).catch(() => null)));
+      // where it stood and when the world refused it: a refusal with neither said nothing of what shut the way (#8061)
+      const refusal = async (e) => `refused ${e.why}${e.s === null ? '' : ` after ${e.s} s`}, ${SOUL_NAME} drawn at ${standsAt(await drawnAt()) ?? 'no place'}`;
+      const way = await actFollowing(home, CLIMB_FROM);
+      if (!way.sent) return ['fail', `the walk to the ladder's barn was refused: ${way.why}`];
+      const came = await until(() => ended(way.sequence), LIMITS.toLadder * 1000, 2000);
+      if (!came?.done) return ['fail', `the walk to the ladder's barn: ${came ? await refusal(came) : `not there in ${LIMITS.toLadder} s, ${SOUL_NAME} drawn at ${standsAt(await drawnAt()) ?? 'no place'}`}`];
       const a = await actFollowing(home, CLIMB);
       if (!a.sent) return ['fail', `the climb was refused: ${a.why}`];
-      // the walk to the ladder has its own time (LIMITS.climb); once the takes have the Soul on the holds, the drawing
-      // has its own (LIMITS.climbDrawn): with one clock for both, a long walk left the drawing a second or none
+      // the climb has its own time from beside the ladder (LIMITS.climb); once the takes have the Soul on the holds, the
+      // drawing has its own (LIMITS.climbDrawn): with one clock for both, a long walk left the drawing a second or none
       const t0 = Date.now();
       const on = await until(async () => { const d = await drawnSoul(page, SOUL_NAME); return d?.holds ? d : null; }, LIMITS.climb * 1000, 1000);
       const walked = secs(t0);
@@ -384,11 +409,10 @@ export async function firstDay({ origin, world, browser, signIn, out, log = cons
       await shot('first-day-ladder');
       const cm = (y) => `${Math.round((y - on.firstHold) * 100)} cm`;
       if (on && up === null) return ['fail', `${a.sent.split(':')[0]} sent; the takes have ${SOUL_NAME} on the ladder's holds (${on.holds} contacts) after ${walked} s, the page never drew it at a hold's height in ${LIMITS.climbDrawn} s${best === null || on.firstHold === null ? ' (no drawn height)' : ` (highest drawn: ${cm(best)} from the first hold)`}`];
-      // not on the holds: how the world ended the climb, from its receipt (its last answer and reason)
-      const end = on || a.sequence === undefined ? null : await home.cli('receipt', String(a.sequence)).catch(() => null);
-      const last = end?.receipt?.answers?.at(-1) ?? end?.answers?.at(-1) ?? null;
-      const why = last ? `; its receipt: ${[last.answer, last.reason ?? last.code ?? last.refused].filter(Boolean).join(' ')}` : '';
-      return on ? ['pass', `${a.sent.split(':')[0]} sent; the page draws ${SOUL_NAME} on the ladder's holds (${on.holds} contacts) after ${walked} s, its feet at a hold's height`]
+      // not on the holds: how the world ended the climb, from its receipt
+      const end = on ? null : await ended(a.sequence);
+      const why = on ? '' : `; its receipt: ${!end ? 'no end yet' : end.done ? 'done' : await refusal(end)}`;
+      return on ? ['pass', `${a.sent.split(':')[0]} sent; the page draws ${SOUL_NAME} on the ladder's holds (${on.holds} contacts) ${walked} s after the climb was sent, its feet at a hold's height; the walk there took ${came.s ?? '?'} s`]
         : ['fail', `${a.sent.split(':')[0]} sent; the page never had ${SOUL_NAME} on the holds in ${LIMITS.climb} s${why}`];
     });
     await check(7516, 'God Mode opens: click to usable, timed', signedIn, async () => {

@@ -1,13 +1,15 @@
 //! Exact-time public history output, differential against the existing seek API.
+use replica::edit::replaced_rows;
 use replica::effects::{
     Actor, Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, Header, Rest, State,
     TransferRec, fixture_bytes,
 };
 use replica::encode::{Value, encode};
-use replica::history::{Bundle, public_snapshot, seek::state_at, timeline::Timeline};
+use replica::history::timeline::{Timeline, Transition};
+use replica::history::{Bundle, public_snapshot, seek::state_at};
 use replica::ids::Id;
 use replica::pose::{Frame, HandOff, Owner, Pose, Quat, Support, Vec3};
-use replica::stream::public::{digest, observation_delta, project};
+use replica::stream::public::{Projection, digest, observation_delta, project};
 use replica::views::Redactions;
 use replica::world_model::Audience;
 use std::collections::BTreeMap;
@@ -73,13 +75,16 @@ fn set(node: Id, n: u64) -> Change {
     }
 }
 fn bundle(h: &Header, state: &State, es: &[Effect], observed: bool) -> Bundle {
+    bundle_from(0, h, state, es, observed)
+}
+fn bundle_from(start: i64, h: &Header, state: &State, es: &[Effect], observed: bool) -> Bundle {
     let snapshot = public_snapshot(state, &Redactions::default());
     let view = Value::Map(BTreeMap::from([(
         8,
         Value::Array(es.iter().map(Effect::to_value).collect()),
     )]));
     if !observed {
-        return Bundle::new(h.hash().to_bytes(), 0, 60_000_000, snapshot, view).unwrap();
+        return Bundle::new(h.hash().to_bytes(), start, 60_000_000, snapshot, view).unwrap();
     }
     let mut s = state.clone();
     let base = project(h, &s).unwrap();
@@ -114,10 +119,10 @@ fn bundle(h: &Header, state: &State, es: &[Effect], observed: bool) -> Bundle {
         ),
         (8, Value::Bytes(vec![0; 32])),
     ]));
-    Bundle::new_based(h.hash().to_bytes(), 0, 60_000_000, snapshot, view, obs).unwrap()
+    Bundle::new_based(h.hash().to_bytes(), start, 60_000_000, snapshot, view, obs).unwrap()
 }
 fn read(h: &Header, b: &Bundle, from: i64) -> Timeline {
-    Timeline::read(h.stored(), b.bytes(), &b.hash(), from, 60_000_000).unwrap()
+    Timeline::read(h.stored(), b.bytes(), &b.hash(), from, from + 60_000_000).unwrap()
 }
 fn parity(h: &Header, b: &Bundle, from: i64, times: &[i64]) {
     let t = read(h, b, from);
@@ -129,6 +134,10 @@ fn parity(h: &Header, b: &Bundle, from: i64, times: &[i64]) {
                 nodes.remove(id);
             }
             nodes.extend(t.transitions[i].nodes.clone());
+            for (id, (field, rows)) in &t.transitions[i].rows {
+                let was = nodes.get_mut(id).unwrap().fields.get_mut(field).unwrap();
+                *was = replaced_rows(Some(was), rows).unwrap();
+            }
             i += 1;
         }
         assert_eq!(nodes, state_at(b, h, *at).unwrap().nodes, "at {at}");
@@ -175,6 +184,169 @@ fn birth_updates_equal_time_pose_removal_and_after_birth_control() {
         assert!(t.transitions[0].nodes.contains_key(&a));
         assert_eq!(t.transitions.last().unwrap().removed.len(), 2);
     }
+}
+/// The bundle of `es` as a copied world's archiver writes it, each observation as [`Projection::observe`] tells it.
+fn archived(h: &Header, state: &State, es: &[Effect]) -> Bundle {
+    let b = bundle(h, state, es, true);
+    let Some(Value::Map(mut chain)) = b.observation.clone() else {
+        panic!("a chain")
+    };
+    let Some(Value::Array(rows)) = chain.get_mut(&5) else {
+        panic!("its observations")
+    };
+    let mut s = state.clone();
+    let mut p = Projection::new(h, &s, project(h, &s).unwrap()).unwrap();
+    for (row, e) in rows.iter_mut().zip(es) {
+        s.next = e.envelope.sequence;
+        s.apply_entry(h, e).unwrap();
+        let now = p.whole(h, &s, project(h, &s).unwrap()).unwrap();
+        p.commit(now);
+        let Value::Array(row) = row else {
+            panic!("an observation")
+        };
+        row[6] = p.observe().unwrap();
+    }
+    Bundle::new_based(
+        b.header.clone(),
+        b.start,
+        b.length,
+        b.snapshot.clone(),
+        b.view.clone(),
+        Value::Map(chain),
+    )
+    .unwrap()
+}
+/// A large ground dug in a tile is told as that tile, and every moment of the minute, in whatever order it is asked for
+/// and wherever a page begins in it, is the world's own: a tile dug twice, two in one moment, a dig undone. A ground
+/// that grew, or changed with something else, is told whole.
+#[test]
+fn a_large_ground_dug_in_a_tile_is_told_as_that_tile() {
+    const GROUND: u64 = 25;
+    const TILES: u64 = 200;
+    let h = header();
+    let land = id(&h, 1);
+    let tile = |x: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(x),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 1024]),
+        ])
+    };
+    let dig = |tiles: &[(u64, u8)], len| Change::Rows {
+        node: land,
+        field: GROUND,
+        rows: tiles.iter().map(|(x, b)| tile(*x, *b)).collect(),
+        len,
+    };
+    let laid = Change::Set {
+        node: land,
+        field: GROUND,
+        to: Value::Array((0..TILES).map(|x| tile(x, 0)).collect()),
+        by: None,
+    };
+    let mut s = State::start(h.zone, h.kinds[0].clone());
+    for (n, node, change) in [(0, h.zone, create(&h, land, h.zone)), (1, land, laid)] {
+        s.apply_entry(&h, &effect(n, 0, node, vec![change]))
+            .unwrap();
+    }
+    let told = [
+        (1, vec![dig(&[(3, 1)], None)]),
+        (2, vec![dig(&[(3, 2)], None)]),
+        (2, vec![dig(&[(9, 1), (10, 1)], None)]),
+        (4, vec![dig(&[(3, 0)], None)]),
+        (5, vec![dig(&[(9, 0), (10, 0)], None)]),
+        (6, vec![dig(&[(7, 5)], None), set(land, 1)]),
+        (7, vec![dig(&[(TILES, 1)], Some(TILES + 1))]),
+        (8, vec![dig(&[(TILES, 2)], None)]),
+    ];
+    let es: Vec<Effect> = told
+        .into_iter()
+        .zip(2..)
+        .map(|((at, changes), n)| effect(n, at * 1_000_000, land, changes))
+        .collect();
+    let mut own = vec![(0, s.nodes.clone())];
+    let mut now = s.clone();
+    for e in &es {
+        now.next = e.envelope.sequence;
+        now.apply_entry(&h, e).unwrap();
+        own.push((e.envelope.at, now.nodes.clone()));
+    }
+    assert_eq!(own[5].1, own[0].1, "every dig undone");
+    let (alone, whole) = (archived(&h, &s, &es), bundle(&h, &s, &es, true));
+    let times: Vec<i64> = (0..20).map(|n| n * 500_000).collect();
+    for b in [&alone, &whole] {
+        for at in times.iter().chain(times.iter().rev()) {
+            let (_, there) = own.iter().rev().find(|(from, _)| from <= at).unwrap();
+            assert!(state_at(b, &h, *at).unwrap().nodes == *there, "at {at}");
+        }
+        for from in [0, 1_500_000, 2_000_000, 4_500_000, 7_500_000] {
+            let later: Vec<i64> = times.iter().copied().filter(|t| *t >= from).collect();
+            parity(&h, b, from, &later);
+        }
+    }
+    let t = read(&h, &alone, 0);
+    let rows = |t: &Transition| t.rows.get(&land).map_or(0, |(_, rows)| rows.len());
+    let told: Vec<_> = t.transitions.iter().map(rows).collect();
+    assert_eq!(told, [1, 1, 2, 1, 2, 0, 0, 1]);
+    for t in &t.transitions {
+        assert_eq!(
+            t.nodes.contains_key(&land),
+            rows(t) == 0,
+            "one or the other"
+        );
+    }
+    assert!(alone.bytes().len() * 2 < whole.bytes().len());
+    let Value::Map(out) = t.to_value() else {
+        panic!("a map")
+    };
+    let Value::Array(told) = &out[&3] else {
+        panic!("the moments")
+    };
+    let Value::Map(first) = &told[0] else {
+        panic!("a moment")
+    };
+    let one = vec![
+        land.to_value(),
+        Value::Uint(GROUND),
+        Value::Array(vec![tile(3, 1)]),
+    ];
+    assert_eq!(first[&4], Value::Array(vec![Value::Array(one)]));
+}
+/// A node with a small row is told whole at each change, a small ground too: a page takes rows alone for a large ground's
+/// tiles, and for nothing else.
+#[test]
+fn a_small_ground_dug_in_a_tile_is_told_whole() {
+    let h = header();
+    let land = id(&h, 1);
+    let tile = |x: u64, b: u8| {
+        Value::Array(vec![
+            Value::Uint(x),
+            Value::Uint(0),
+            Value::Bytes(vec![b; 1024]),
+        ])
+    };
+    let laid = Change::Set {
+        node: land,
+        field: 25,
+        to: Value::Array((0..40).map(|x| tile(x, 0)).collect()),
+        by: None,
+    };
+    let dig = Change::Rows {
+        node: land,
+        field: 25,
+        rows: vec![tile(3, 1)],
+        len: None,
+    };
+    let mut s = State::start(h.zone, h.kinds[0].clone());
+    for (n, node, change) in [(0, h.zone, create(&h, land, h.zone)), (1, land, laid)] {
+        s.apply_entry(&h, &effect(n, 0, node, vec![change]))
+            .unwrap();
+    }
+    let es = [effect(2, 1_000_000, land, vec![dig])];
+    let t = read(&h, &archived(&h, &s, &es), 0);
+    assert_eq!(t.transitions.len(), 1);
+    assert!(t.transitions[0].rows.is_empty());
+    assert!(t.transitions[0].nodes.contains_key(&land));
 }
 #[test]
 fn cross_parent_reparent_is_refused_not_an_omitted_descendant() {
@@ -257,12 +429,73 @@ fn rejects_corruption_and_malformed_input() {
             &h,
             &s,
             &[
-                effect(0, 2, h.zone, vec![set(h.zone, 1)]),
-                effect(1, 1, h.zone, vec![set(h.zone, 2)]),
+                effect(0, 2_000_000, h.zone, vec![set(h.zone, 1)]),
+                effect(1, 999_999, h.zone, vec![set(h.zone, 2)]),
             ],
             observed,
         );
-        assert!(Timeline::read(h.stored(), b.bytes(), &b.hash(), 0, 3).is_err());
+        let read = Timeline::read(h.stored(), b.bytes(), &b.hash(), 0, 3_000_000);
+        assert!(read.is_err(), "more than a second back");
+    }
+}
+/// #10251: worlds hold minutes in which a record is a tick older than the one before it. It is played at that one's
+/// time, what it changed kept, and counted; a second back is the most.
+#[test]
+fn a_record_up_to_a_second_older_plays_at_the_time_of_the_one_before() {
+    let h = header();
+    let a = id(&h, 1);
+    let s = State::start(h.zone, h.kinds[0].clone());
+    let es = [
+        effect(0, 1_000_000, h.zone, vec![create(&h, a, h.zone)]),
+        effect(1, 5_000_000, h.zone, vec![set(h.zone, 1)]),
+        effect(2, 4_950_000, a, vec![set(a, 7)]),
+        effect(3, 4_000_000, h.zone, vec![set(h.zone, 2)]),
+        effect(4, 6_000_000, a, vec![Change::Remove { node: a }]),
+    ];
+    for observed in [false, true] {
+        let b = bundle(&h, &s, &es, observed);
+        let t = read(&h, &b, 0);
+        let at: Vec<_> = t.transitions.iter().map(|t| t.at).collect();
+        assert_eq!(at, [1_000_000, 5_000_000, 5_000_000, 5_000_000, 6_000_000]);
+        assert_eq!((t.stats.late.count, t.stats.late.first), (2, Some(2)));
+        let Value::Map(out) = t.to_value() else {
+            panic!("a map")
+        };
+        let said = Value::Array(vec![Value::Uint(2), Value::Uint(2)]);
+        assert_eq!(out.get(&8), Some(&said));
+        parity(&h, &b, 0, &[4_960_000, 5_000_000, 5_500_000, 6_000_000]);
+        let in_order = bundle(&h, &s, &es[..2], observed);
+        let Value::Map(out) = read(&h, &in_order, 0).to_value() else {
+            panic!("a map")
+        };
+        assert_eq!(out.get(&8), None, "nothing to say");
+    }
+}
+/// #10267: a minute, once begun, is never opened again, so the first record of the next may be a tick older than its
+/// start. It is played at the start and counted like any other late one, and a second is the most here too.
+#[test]
+fn a_first_record_from_before_the_minute_plays_at_its_start() {
+    const START: i64 = 60_000_000;
+    let h = header();
+    let a = id(&h, 1);
+    let s = State::start(h.zone, h.kinds[0].clone());
+    let es = |first| {
+        [
+            effect(0, first, h.zone, vec![create(&h, a, h.zone)]),
+            effect(1, START + 1_000_000, a, vec![set(a, 7)]),
+        ]
+    };
+    for observed in [false, true] {
+        let b = bundle_from(START, &h, &s, &es(START - 50_000), observed);
+        let t = read(&h, &b, START);
+        assert!(t.initial.contains_key(&a), "there from the start on");
+        let at: Vec<_> = t.transitions.iter().map(|t| t.at).collect();
+        assert_eq!(at, [START + 1_000_000]);
+        assert_eq!((t.stats.late.count, t.stats.late.first), (1, Some(0)));
+        parity(&h, &b, START, &[START, START + 1_000_000]);
+        let b = bundle_from(START, &h, &s, &es(START - 1_000_001), observed);
+        let read = Timeline::read(h.stored(), b.bytes(), &b.hash(), START, 2 * START);
+        assert!(read.is_err(), "more than a second before the start");
     }
 }
 #[test]

@@ -50,6 +50,8 @@ thread_local! {
     /// Whether the world built on this test's thread has the rack's `round` with Ada from the start, in an audience of
     /// its own (#8297): the rack's leave passes it on in an entry for everyone, which the world refuses.
     static ROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the world built on this test's thread has a chest (#9526).
+    static CHEST_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether `frame` is an act's progress answer (C20, W11 #4087), which the answer helpers read past. An act has at
@@ -78,12 +80,15 @@ const PLACE: &str = "souls:place";
 const VESSEL: &str = "test:vessel";
 const RACK: &str = "test:rack";
 const PAIR: &str = "test:pair";
+const CHEST: &str = "eden:chest";
 /// K10's body kind, as a birth writes it.
 const BODY: &str = "souls:body";
 
 fn kinds() -> Vec<(&'static str, String)> {
+    let chest = CHEST_HERE.with(std::cell::Cell::get).then_some(CHEST);
     [PLACE, VESSEL, RACK, PAIR, BODY]
         .iter()
+        .chain(chest.iter())
         .enumerate()
         .map(|(i, k)| (*k, full(k, i as u8 + 1)))
         .collect()
@@ -160,6 +165,9 @@ fn rack() -> Id {
 fn chair() -> Id {
     id(5)
 }
+fn chest() -> Id {
+    id(6)
+}
 
 /// The world's entry on the open ground, west of the square, µm: the first birth stands 1 m east of it (K10's ring).
 fn entry() -> Vec3 {
@@ -205,8 +213,10 @@ fn tree_rules() -> TreeRules {
         hands,
         fields: Default::default(),
     };
+    let chest = CHEST_HERE.with(std::cell::Cell::get);
+    let chest = chest.then(|| (fullname(CHEST), k("thing", &[], &[1], None)));
     TreeRules {
-        kinds: BTreeMap::from([
+        kinds: [
             (
                 fullname(PLACE),
                 k("place", &["body", "thing", PAIR], &[], None),
@@ -215,11 +225,15 @@ fn tree_rules() -> TreeRules {
             (fullname(VESSEL), k("thing", &[], &[], Some(1))),
             (fullname(RACK), k("thing", &[], &[1], None)),
             (fullname(PAIR), k("activity", &[], &[], None)),
-        ]),
+        ]
+        .into_iter()
+        .chain(chest)
+        .collect(),
         souls: BTreeSet::new(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
         lends: Default::default(),
+        sizes: Default::default(),
     }
 }
 
@@ -283,7 +297,12 @@ fn entries() -> Json {
         "stray": { "who": "anyone", "steps": [{ "step": "walk_to", "point": "off" }] } } }"#,
     )
     .unwrap();
-    Json::Obj(vec![(VESSEL.into(), vessel), (RACK.into(), rack)])
+    let mut all = vec![(VESSEL.into(), vessel), (RACK.into(), rack)];
+    if CHEST_HERE.with(std::cell::Cell::get) {
+        let chest = include_str!("../../../../content/kinds/storage/chest.json");
+        all.push((CHEST.into(), parse(chest).unwrap()));
+    }
+    Json::Obj(all)
 }
 
 fn create(sequence: u64, node: Id, kind: &str, parent: Id, at: Vec3) -> Value {
@@ -333,6 +352,10 @@ fn world() -> Replica {
         create(0, vessel(), VESSEL, g, Vec3::new(s.x + 300_000, 0, s.z)),
         create(1, rack(), RACK, g, Vec3::new(s.x, 0, s.z + 400_000)),
     ];
+    if CHEST_HERE.with(std::cell::Cell::get) {
+        let at = Vec3::new(s.x + 3_000_000, 0, s.z + 3_000_000);
+        effects.push(create(2, chest(), CHEST, g, at));
+    }
     if ROUND.with(std::cell::Cell::get) {
         let audience = Audience::Of(id(90));
         let round = Effect {
@@ -987,6 +1010,44 @@ fn w11b_a1_an_owners_retire_ends_the_body_by_k10_and_it_never_comes_back() {
     run.stop();
 }
 
+/// #9526: a chest never stays locked for good. Its lock is its keeper's alone; once the keeper's owner removes that
+/// Soul, the chest has no keeper and anybody unlocks it. (A keeper whose client is only away keeps it:
+/// `acts::attend::chest_keeper`.)
+#[test]
+fn i9526_a_chest_whose_keeper_was_removed_is_unlocked_by_anybody() {
+    CHEST_HERE.with(|c| c.set(true));
+    let (run, mut a, mut b) = serve("i9526");
+    a.act(JOIN, None, p(&[(1, words("Ada"))]))
+        .expect("Ada joins");
+    b.act(JOIN, None, p(&[(1, words("Bo"))])).expect("Bo joins");
+    a.act("eden:lock", Some(chest()), BTreeMap::new())
+        .expect("Ada locks it");
+    let keeper = |run: &Run| run.replay().tree().links_at(chest()).len();
+    assert_eq!(keeper(&run), 1, "its keeper");
+    for (act, why) in [
+        ("eden:unlock", "not_linked"),
+        ("eden:unlock_unkept", "already_linked"),
+    ] {
+        let no = b.act(act, Some(chest()), BTreeMap::new());
+        assert_eq!(no, Err(why.to_owned()), "{act}");
+    }
+
+    let rx = tell(&run, &format!("retired {}\n", grant(ada())));
+    let receipt = told(&rx);
+    assert!(receipt.starts_with("receipt"), "{receipt}");
+    assert_eq!(keeper(&run), 0, "a removed Soul keeps nothing");
+    assert_eq!(
+        b.act("eden:open", Some(chest()), BTreeMap::new()),
+        Err("field_differs".to_owned()),
+        "it is still locked"
+    );
+    b.act("eden:unlock_unkept", Some(chest()), BTreeMap::new())
+        .expect("anybody unlocks it");
+    b.act("eden:open", Some(chest()), BTreeMap::new())
+        .expect("and opens it");
+    run.stop();
+}
+
 #[test]
 fn w11b_a2_saved_words_reach_the_body_as_its_own_describe() {
     let text = std::sync::Arc::new(
@@ -1416,12 +1477,31 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
     assert!(motions > 500, "the run wrote motion: {motions}");
     // #9310: a sit can start after the mover has stepped. The restart row and the handoff
     // must already face the unturned chair's +z, even though this body walked up at an angle.
-    let start = Part::read(&records[951]).unwrap();
-    assert_eq!(start.rest.get(&answers::TICK), Some(&Value::Uint(945)));
+    // The first record a sit starts in, and the one before it: the tick the sit starts at.
+    let sit_of = |k: usize| {
+        if sim::recorder::is_input(&records[k]) {
+            return None;
+        }
+        let part = Part::read(&records[k]).unwrap();
+        let mut events = part.effects.iter().flat_map(|e| e.events.iter().flatten());
+        let event = events.find(|ev| ev.name.as_str() == "souls:form-move")?;
+        match event.fields.get(&3) {
+            Some(Value::Map(f)) if f.get(&2) == Some(&Value::Bytes(b"souls:sit".to_vec())) => {
+                Some((k, f.clone()))
+            }
+            _ => None,
+        }
+    };
+    let (sat, form) = (0..records.len()).find_map(sit_of).expect("a sit starts");
+    let start = Part::read(&records[sat - 1]).unwrap();
+    let Some(Value::Uint(tick)) = start.rest.get(&answers::TICK) else {
+        panic!("no tick at the start of the sit");
+    };
+    let began = tick * 50_000;
     let Some(Value::Array(rows)) = start.rest.get(&answers::BODIES) else {
         panic!("no restart poses at the start of the sit");
     };
-    let handoff = Part::read(&records[952]).unwrap();
+    let handoff = Part::read(&records[sat]).unwrap();
     let changes: Vec<_> = handoff
         .effects
         .iter()
@@ -1433,18 +1513,8 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         .map(|c| &c.change)
         .collect();
     // The sit starts on the floor. The form names both the sitter and its chair.
-    let event = handoff
-        .effects
-        .iter()
-        .flat_map(|e| e.events.iter().flatten())
-        .find(|ev| ev.name.as_str() == "souls:form-move")
-        .expect("a form starts");
-    let Some(Value::Map(form)) = event.fields.get(&3) else {
-        panic!("no form record")
-    };
-    assert_eq!(form.get(&2), Some(&Value::Bytes(b"souls:sit".to_vec())));
     assert_eq!(form.get(&5), Some(&chair().to_value()));
-    assert_eq!(form.get(&7), Some(&Value::Uint(47_250_000)));
+    assert_eq!(form.get(&7), Some(&Value::Uint(began)));
     let (sitter, pose, _) = rows
         .iter()
         .filter_map(worldd::bodies::read_row)
@@ -1452,7 +1522,7 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
         .expect("the sitter's turn is in the restart row");
     assert_eq!(pose.frame.node, ground());
     assert_eq!(pose.orientation, Quat::from_yaw_mdeg(-90_000).unwrap());
-    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == 47_250_000 && h.pose == pose)),
+    assert!(changes.iter().any(|c| matches!(c, Change::Motion(h) if h.node == sitter && h.at == began as i64 && h.pose == pose)),
         "the handoff keeps that pose at the start of the sit");
     assert!(
         changes.iter().any(
@@ -1541,8 +1611,24 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// Re-pinned by #9310. Of 982 records and 1,703 motion samples, only records 951 and 952 (zero-based) change.
 /// The sit turns body 4 toward the chair's +z at tick 945. Its restart row and the handoff carry that heading.
 /// Reverting only the immediate turn at the start of a sit restores all 982 records byte for byte (93936a2f...).
+/// Re-pinned by #10188: a body beside the asker, when it alone shuts the straight way in to a place, is walked round, so
+/// it keeps no place by the point from the asker. Of the 44 moves' ends, 33 are the same, tick, place and answer. The
+/// second walks of Souls 0, 9, 21 and 24 end 2.12, 0.72, 0.70 and 0.75 m from their points (2.82, 2.83, 2.81 and
+/// 2.83 m before), 16 to 55 ticks later; those of Souls 6, 18 and 27 end 0.70, 0.71 and 0.70 m short (0.73, 0.70 and
+/// 0.70 m before). Soul 1's last walk ends 23 ticks later at its point, and Soul 2 sits 24 ticks sooner. No answer
+/// changes its name: 990 records, 1,761 motion samples. With only that rule switched off the run writes the previous pin
+/// (d2633c53...), so the rule is the whole difference.
+/// Re-pinned by #9252: a walker goes round a body at rest that closes its way and keeps to that way. One walk differs,
+/// Soul 1's last: from tick 815 it passes a body that stands 0.26 m off its straight way up to 0.09 m farther out, and
+/// ends `done` one tick sooner, 33 mm from its point (0 before). Every other body's motion is the same, tick for tick:
+/// 990 records, 1,760 motion samples. With main's `skills/src/route.rs` the run writes the previous pin (97b14835...),
+/// so the rule is the whole difference.
+/// Re-pinned by #9535: a body that walked stops facing the way it came. Only bodies' turns differ (and the state hashes
+/// over them), and there are 51 more restart rows, one where a walk stops, so that a restart keeps the new turn: the
+/// same 990 records and 1,760 motion samples, 0.8 % more bytes. With only that rule switched off the run writes the
+/// previous pin (1d9adce9...), so the rule is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "d2633c53c7645bb0e9d596c0cb6144bfab2a24416908a076d5c09ef301d645ec";
+    "7e2ba192ef33edab3b42bddc3432c8054247a4077a002dc45126214a3be31879";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]

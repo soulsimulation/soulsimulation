@@ -616,6 +616,149 @@ pub fn stand_words(at: [i64; 3], on: Option<Id>) -> String {
     }
 }
 
+/// A refusal's next step as a fact (its field 10, #9480), written by the code that refuses beside its words, from the
+/// one value its `; next:` is made of: an act the asker sends, a wait, or a thing to look for first. As `{1: act, 2:
+/// this, 3: [[argument, value], ...]}`, 3 left out when it takes none, or `{4: seconds}`, or the kinds to look for and
+/// where the act takes one from, `{5: [kind, ...], 6: set}` (#10067). It names only the thing asked of, one the act
+/// was decided with (given, or chosen by the world for an argument left out), or the asker's own body, never one a
+/// closed container keeps from the asker, and only an act the refusing rules found nothing against as they refused. No
+/// step is no answer about steps: the words may still name one (what is not one act of the asker's, or was not
+/// judged).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NextStep {
+    /// Form `act`, by its plain name, of node `this`.
+    Act {
+        act: Name,
+        this: Id,
+        args: BTreeMap<Name, StepArg>,
+    },
+    /// Whole seconds until the world itself has made what was asked possible: then the same act again.
+    Wait { s: u64 },
+    /// A thing of any one of `kinds`, by their plain names in the entry's order, to look for first (#10067), and where the
+    /// act then takes it from: then the same act again. Never which thing, nor whether there is one: a client names one
+    /// its own copy shows. Made by [`NextStep::find`].
+    Find { kinds: Vec<Name>, set: FindIn },
+}
+
+/// The most facts that a receipt says an undo or a redo left ([`Stayed`]); its words count the rest.
+pub const STAYED_MOST: usize = 32;
+
+/// A fact that an undo or a redo left as it is now, beside the words that say it: `{1: thing, 2: fact, 3: field, 4: why,
+/// 5: other}`, 3 and 5 left out when there is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stayed {
+    pub thing: Id,
+    /// `place`, where it is; `field`, the one numbered `field`; `there`, that it is there or is not; `join`, what joins it
+    /// to another thing.
+    pub fact: Name,
+    pub field: Option<u64>,
+    /// `changed`: somebody has changed it since, `other` when everyone may see who. `holds`: `other` was put in it since.
+    /// `in-use`: things are of the kind it defines. `gone`: it is gone itself. `nowhere`: what it was in, or was joined
+    /// to, is gone. `with`: it only makes sense with `other`, which stays, `thing` itself where that is another fact of
+    /// it. `gone-on`: it went behind `other` on a line, which is elsewhere by now: of a `place`, it stays where it is; of
+    /// `there`, it is back, by itself. `behind`, of a `place`: it goes behind `other` on a line again. `no-undo`:
+    /// the world has no way back from it. `stopped`, of a `place`: it was in motion when it was taken away, and is back
+    /// at rest where it was. `beside`, of a `place`: `other` stands there by now, so the thing is put beside it. `taken`:
+    /// `other` stands there by now and there is no other spot for the thing, so its `place` or the `field` that gives it
+    /// its shape stays, or it is not `there` again.
+    pub why: Name,
+    pub other: Option<Id>,
+}
+
+impl Stayed {
+    fn to_value(&self) -> Value {
+        let mut m = vec![
+            (1, self.thing.to_value()),
+            (2, Value::Text(self.fact.clone())),
+            (4, Value::Text(self.why.clone())),
+        ];
+        m.extend(self.field.map(|n| (3, Value::Uint(n))));
+        m.extend(self.other.map(|id| (5, id.to_value())));
+        Value::Map(m.into_iter().collect())
+    }
+}
+
+/// Where an act takes a thing to look for ([`NextStep::Find`]) from, by the words an entry's selector has for it (`in`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindIn {
+    /// `held`: the asker's own hand.
+    Held,
+    /// `here`: near, in its hand or within the 20 m a thing is chosen from by itself.
+    Here,
+    /// `this`: in the thing the act was asked of.
+    This,
+}
+
+impl FindIn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FindIn::Held => "held",
+            FindIn::Here => "here",
+            FindIn::This => "this",
+        }
+    }
+}
+
+/// The most kinds a [`NextStep::Find`] names.
+pub const FIND_MOST: usize = 16;
+
+/// An argument of a [`NextStep::Act`]: a choice or a place of the thing's own by its name, a number, or a thing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepArg {
+    Name(Name),
+    Int(i64),
+    Thing(Id),
+}
+
+impl NextStep {
+    /// To look for a thing of one of `kinds` first: none with no kind to name, or more than [`FIND_MOST`], so a list told
+    /// is always whole.
+    pub fn find<'a>(kinds: impl IntoIterator<Item = &'a str>, set: FindIn) -> Option<NextStep> {
+        let kinds: Vec<Name> = kinds.into_iter().map(Name::new).collect::<Option<_>>()?;
+        (1..=FIND_MOST)
+            .contains(&kinds.len())
+            .then_some(NextStep::Find { kinds, set })
+    }
+
+    pub fn to_value(&self) -> Value {
+        let (act, this, args) = match self {
+            NextStep::Wait { s } => return map(vec![(4, Value::Uint(*s))]),
+            NextStep::Find { kinds, set } => {
+                let kinds = kinds.iter().cloned().map(Value::Text).collect();
+                let set = Name::new(set.as_str()).expect("a plain word");
+                return map(vec![(5, Value::Array(kinds)), (6, Value::Text(set))]);
+            }
+            NextStep::Act { act, this, args } => (act, this, args),
+        };
+        let mut m = vec![(1, Value::Text(act.clone())), (2, this.to_value())];
+        if !args.is_empty() {
+            let args = args.iter().map(|(k, v)| {
+                let v = match v {
+                    StepArg::Name(n) => Value::Text(n.clone()),
+                    StepArg::Int(n) => int(*n),
+                    StepArg::Thing(id) => id.to_value(),
+                };
+                Value::Array(vec![Value::Text(k.clone()), v])
+            });
+            m.push((3, Value::Array(args.collect())));
+        }
+        map(m)
+    }
+
+    /// Every id it names.
+    pub fn ids(&self) -> impl Iterator<Item = Id> + '_ {
+        let (this, args) = match self {
+            NextStep::Act { this, args, .. } => (Some(*this), Some(args)),
+            NextStep::Wait { .. } | NextStep::Find { .. } => (None, None),
+        };
+        let given = args.into_iter().flatten().filter_map(|(_, v)| match v {
+            StepArg::Thing(id) => Some(*id),
+            _ => None,
+        });
+        this.into_iter().chain(given)
+    }
+}
+
 /// How an intent is answered (rules 8 and 9). The zone's writer mints an id for each intent it reads (T3, from its
 /// own scope), which every effect it causes names as its cause (T6 rule 6). A checked act gets a receipt, naming that
 /// id and the entries that carried it out, or a refusal naming its reason and what changed since its basis. A move
@@ -632,13 +775,32 @@ pub enum Answer {
         entries: Vec<u64>,
         names: BTreeMap<u64, Id>,
     },
+    /// A receipt of something that went otherwise than it was asked: `{.., 8: words, 11: [name, ...]}` beside a
+    /// receipt's own fields. 11 names what, 8 says it in words, UTF-8 bytes. An undo or a redo left something the edit
+    /// had set as it is now, since the world has changed it by itself (`souls:weather`, #9771); an edit's state values
+    /// were brought to ones that their fields take (`souls:state-value`, #9928); nobody can board something an edit or an
+    /// undo put down where it lies (`souls:no-ground`, #10384); an undo or a redo left what somebody has changed since as
+    /// it is now (`souls:changed-since`), or what went behind another on a line goes with it no more (`souls:gone-on`),
+    /// and `12: [...]` says each as a fact ([`Stayed`]), left out when there is none; a thing set down counts as somebody
+    /// else's now (`souls:counts-as`). A reader that knows none of these reads a receipt.
+    ReceiptLeft {
+        actor: Actor,
+        sequence: u64,
+        intent: Id,
+        entries: Vec<u64>,
+        names: BTreeMap<u64, Id>,
+        left: Vec<Name>,
+        words: String,
+        stays: Vec<Stayed>,
+    },
     /// `{1: actor, 2: sequence, 3: 2, 4: reason, 5: version now, 6: [node, ...] changed since the basis, 7: the
     /// failing operation, 8: detail}`: 6 left out when empty; 7, an edit's operation by its place in the batch (rule
     /// 15), left out when none; 8, the refusal's own words for a person or an agent (`together.too-far`'s distances),
     /// UTF-8 bytes (a text is a name), at most [`DETAIL_MOST`], left out when it has none. A client acts on the
     /// reason; the detail is for reading. `9: stand`, the place to stand that is the refusal's next step ([`Stand`],
-    /// #8833), left out when it has none: a fact, so no client reads a point out of the words. An answer goes to the
-    /// asker alone.
+    /// #8833), left out when it has none: a fact, so no client reads a point out of the words. `10: next`, the
+    /// refusal's next step ([`NextStep`], #9480), left out when the code that refused states none. An answer goes to
+    /// the asker alone.
     Refused {
         actor: Actor,
         sequence: u64,
@@ -648,6 +810,7 @@ pub enum Answer {
         op: Option<u64>,
         detail: Option<String>,
         stand: Option<Stand>,
+        next: Option<Box<NextStep>>,
     },
     /// `{1: actor, 2: sequence, 3: 3, 4: intent id}`: a move accepted, to be resolved.
     Accepted {
@@ -701,6 +864,35 @@ impl Answer {
                 }
                 map(m)
             }
+            Answer::ReceiptLeft {
+                actor: a,
+                sequence,
+                intent,
+                entries,
+                names,
+                left,
+                words,
+                stays,
+            } => {
+                let mut m = head(a, sequence, 1);
+                let entries = entries.iter().map(|e| Value::Uint(*e));
+                let left = left.iter().map(|n| Value::Text(n.clone()));
+                m.push((4, intent.to_value()));
+                m.push((5, Value::Array(entries.collect())));
+                if !names.is_empty() {
+                    let names = names.iter().map(|(n, id)| (*n, id.to_value()));
+                    m.push((6, Value::Map(names.collect())));
+                }
+                m.push((8, Value::Bytes(words.as_bytes().to_vec())));
+                m.push((11, Value::Array(left.collect())));
+                if !stays.is_empty() {
+                    m.push((
+                        12,
+                        Value::Array(stays.iter().map(Stayed::to_value).collect()),
+                    ));
+                }
+                map(m)
+            }
             Answer::Refused {
                 actor: a,
                 sequence,
@@ -710,6 +902,7 @@ impl Answer {
                 op,
                 detail,
                 stand,
+                next,
             } => {
                 let mut m = head(a, sequence, 2);
                 m.push((4, Value::Text(reason.clone())));
@@ -727,6 +920,7 @@ impl Answer {
                         .map(|d| (8, Value::Bytes(d.as_bytes().to_vec()))),
                 );
                 m.extend(stand.map(|s| (9, s.to_value())));
+                m.extend(next.as_ref().map(|n| (10, n.to_value())));
                 map(m)
             }
             Answer::Accepted {

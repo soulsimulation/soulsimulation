@@ -44,7 +44,14 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
    8. rows `{2: node, 3: field number, 4: [row, ...]}` (#8380): each row in place of the field's row whose first two
       values are its own; every row it names is already in the field, so the field keeps its length and order, and a
       row that names none is `rows-not-in-field`. A land edit writes the terrain tiles it changes this way, never the
-      whole field again; a row added is a set of the whole field.
+      whole field again.
+
+      With `5: n` the field may grow and shrink: a row that names none is added after the last, and then the field keeps
+      its first `n` rows (fewer than `n` is `rows-not-in-field`). Land laid on writes only the new tiles this way, its
+      undo takes them off again, and a new world's ground past 12 MiB comes in several parts
+      (`worldd/src/seed_parts.rs`). A build from before key 5
+      refuses such a change by name, so it is written only into a field kept in blocks (rule 7), which that build does not
+      read either: a world from before blocks sets the whole field, as it always did.
 
       A row is an array. A map in a row's place is a cells row (`replica/src/edit/cells.rs`): `{0: "souls:cells", 1: k0,
       2: k1, 3: at, 4: cols, 5: x, 6: y, 7: w, 8: h, 9: bytes, 10: was}`, the amounts added to a box of cells of
@@ -85,6 +92,10 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
    `schema()`: each change's and record's number, name, required fields and apply revision. A header naming any other
    schema is refused (`schema-unknown`). A part is `{1: header hash, 2: [entry, ...]}`; the hash is `souls/header/1`
    over the header's stored bytes. A part naming another header is `header-mismatch`.
+   A world made since blocks (`replica/src/tree/blocks.rs`) has `8: n` in its header: how many records its log began
+   with, and so also that its fields of tiles are kept in blocks. A header without it is one from before, its bytes as
+   they were, and its world keeps such a field in one record; a fork has it when its parent holds such a field in
+   blocks. A build from before reads nothing from key 8 and keeps it.
 8. **Records keep what they do not know, and hashes are over stored bytes.** A record read by this build keeps every
    field number it does not know, and an event's name is not looked up, so a part from a later build re-encodes to
    exactly the bytes it was read from. **A later field on a known change never changes how it applies;** a change

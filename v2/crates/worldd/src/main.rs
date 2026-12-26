@@ -2,15 +2,18 @@
 //! #2730), the fork request (K6, #2670), and `serve`, a world from its folder behind the gateway (C1, #3365).
 
 mod compactor;
+mod entries_mend;
 mod entries_upgrade;
 mod fork;
 mod gateway_link;
 // What a world's memory is, on a test box only (M12, #5511): built with `heap-count` or `heap-profile` alone.
 #[cfg(any(feature = "heap-count", feature = "heap-profile"))]
 mod heap;
+mod held_entries;
 // A disk that stops answering, on a test box only: built with `log-stall`.
 #[cfg(feature = "log-stall")]
 mod log_stall;
+mod missing_entries;
 mod serve;
 mod sleep;
 mod stopped;
@@ -50,7 +53,7 @@ fn main() {
         Some("gateway-link") => std::process::exit(gateway_link::run(&args)),
         Some("fork") => std::process::exit(fork::run(&args)),
         // A real world from its folder, behind the gateway (C1, #3365); `seed` makes the folder.
-        Some("serve") => std::process::exit(serve::run(&args)),
+        Some("serve") => worldd::said::exit(serve::run(&args), Vec::new()),
         Some("seed") => std::process::exit(serve::seed(&args)),
         // Where a world's joining Souls arrive: a place its facts name.
         Some("arrival") => std::process::exit(serve::set_arrival(&args)),
@@ -62,6 +65,26 @@ fn main() {
         Some("schemas") => {
             let h = replica::effects::schema_hash();
             println!("reads {h}\nwrites {h}");
+            // #9486: the public stream's baseline formats, which a rollback says aloud and never refuses on.
+            // The last only for a world of large ground (#10197), made since its own checkpoint format.
+            use replica::stream::public::{FAR_FORMAT, FORMAT, PACKED_FORMAT, PLAIN_FORMAT};
+            println!(
+                "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT} {FAR_FORMAT}\n\
+                 stream-writes {FORMAT} {FAR_FORMAT}"
+            );
+            // #9726: what a world's folder keeps beside its records, which a rollback asks too: one line a format.
+            for (part, format) in [
+                ("carry", worldd::answers::CARRY_FORMAT),
+                ("checkpoint", sim::checkpoint::FORMAT),
+                ("cut", sim::log::compact::FORMAT),
+                ("log", sim::log::FORMAT),
+            ] {
+                // Every format up to it is read: each so far only added to the one before.
+                for read in 1..=format {
+                    println!("kept-reads {part} {read}");
+                }
+                println!("kept-writes {part} {format}");
+            }
         }
         _ => std::process::exit(watchdog::run(&args)),
     }

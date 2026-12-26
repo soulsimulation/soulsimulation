@@ -1,0 +1,466 @@
+{
+ "schema": "core-assets/1",
+ "note": "The boxes of nine pieces of Mars furniture whose mesh stands higher than its top (#9806). Checked against the files by packages/world-compiler/src/core-kit/families/mars-tops.test.ts.",
+ "assets": {
+  "03a50f5c395816becd7ce1e10a0b95ac3a150b20bef90a2145ce4c565749d170": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/coffee-counter.footprint.json",
+   "tris": 0,
+   "bytes": 631,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    3.012,
+    1.83,
+    0.725
+   ],
+   "baked": {
+    "box": [
+     3.012,
+     1.83,
+     0.725
+    ],
+    "colliders": [
+     {
+      "c": [
+       0.154,
+       0
+      ],
+      "half": [
+       1.352,
+       0.3625
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.922,
+      "tag": "top-0"
+     },
+     {
+      "c": [
+       -1.352,
+       0
+      ],
+      "half": [
+       0.154,
+       0.3625
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.922,
+      "tag": "top-1"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-coffee-counter-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 2 wall/solid colliders"
+    ]
+   },
+   "name": "mars-coffee-counter-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-coffee-counter@3, measured on its mesh (#9806)"
+  },
+  "3a4cad0a5ae22858df2da2f4bea4396244f660a9534b36a3191b9f0bbe6aee08": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/sink-counter-lip-2.footprint.json",
+   "tris": 0,
+   "bytes": 452,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    2.125,
+    1.318,
+    1.962
+   ],
+   "baked": {
+    "box": [
+     2.125,
+     1.318,
+     1.962
+    ],
+    "colliders": [
+     {
+      "c": [
+       -0.843,
+       -0.086
+      ],
+      "half": [
+       0.05,
+       0.875
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.947,
+      "tag": "top-0"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-sink-counter-lip-2-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 1 wall/solid colliders"
+    ]
+   },
+   "name": "mars-sink-counter-lip-2-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-sink-counter-lip-2@3, measured on its mesh (#9806)"
+  },
+  "64832941209b16e840d8fe85fef26846a5a01ded2ef8fa561f3ee489cbaa3233": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/dry-goods-long-shelf.footprint.json",
+   "tris": 0,
+   "bytes": 638,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    5.45,
+    0.332,
+    0.37
+   ],
+   "baked": {
+    "box": [
+     5.45,
+     0.332,
+     0.37
+    ],
+    "colliders": [
+     {
+      "c": [
+       -0.0775,
+       0
+      ],
+      "half": [
+       2.6475,
+       0.185
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.045,
+      "tag": "top-0"
+     },
+     {
+      "c": [
+       2.6475,
+       0
+      ],
+      "half": [
+       0.0775,
+       0.185
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.045,
+      "tag": "top-1"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-dry-goods-long-shelf-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 2 wall/solid colliders"
+    ]
+   },
+   "name": "mars-dry-goods-long-shelf-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-dry-goods-long-shelf@3, measured on its mesh (#9806)"
+  },
+  "dfee7d5b923beb6d8039a8f0b8a34c3c18697513ad5cb80a975079f677ef5b8a": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/study-table.footprint.json",
+   "tris": 0,
+   "bytes": 425,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    0.7,
+    1.025,
+    1.8
+   ],
+   "baked": {
+    "box": [
+     0.7,
+     1.025,
+     1.8
+    ],
+    "colliders": [
+     {
+      "c": [
+       0,
+       0
+      ],
+      "half": [
+       0.35,
+       0.9
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.758,
+      "tag": "top-0"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-study-table-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 1 wall/solid colliders"
+    ]
+   },
+   "name": "mars-study-table-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-study-table@3, measured on its mesh (#9806)"
+  },
+  "df964eca18adccfb1820d2961816aa74706e4e396e3894e34932b3c593d83c98": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/prep-table.footprint.json",
+   "tris": 0,
+   "bytes": 432,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    2.3,
+    1.16,
+    1.185
+   ],
+   "baked": {
+    "box": [
+     2.3,
+     1.16,
+     1.185
+    ],
+    "colliders": [
+     {
+      "c": [
+       0,
+       0
+      ],
+      "half": [
+       1.15,
+       0.5925
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.927,
+      "tag": "top-0"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-prep-table-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 1 wall/solid colliders"
+    ]
+   },
+   "name": "mars-prep-table-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-prep-table@3, measured on its mesh (#9806)"
+  },
+  "86179af33e2631f0d210990ff230b9b5e4c2459f961d529653bf0a7071856a6d": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/marzipan-desk-laptop.footprint.json",
+   "tris": 0,
+   "bytes": 437,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    1.7,
+    1.008,
+    0.78
+   ],
+   "baked": {
+    "box": [
+     1.7,
+     1.008,
+     0.78
+    ],
+    "colliders": [
+     {
+      "c": [
+       0,
+       0
+      ],
+      "half": [
+       0.85,
+       0.39
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.778,
+      "tag": "top-0"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-marzipan-desk-laptop-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 1 wall/solid colliders"
+    ]
+   },
+   "name": "mars-marzipan-desk-laptop-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-marzipan-desk-laptop@3, measured on its mesh (#9806)"
+  },
+  "6fdf5fc23ee4a6721ecba3e361fbf47e707909c233b348f40dad47647c7d7638": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/tool-library-low-table.footprint.json",
+   "tris": 0,
+   "bytes": 443,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    2.77,
+    0.66,
+    1.324
+   ],
+   "baked": {
+    "box": [
+     2.77,
+     0.66,
+     1.324
+    ],
+    "colliders": [
+     {
+      "c": [
+       0,
+       0
+      ],
+      "half": [
+       1.385,
+       0.662
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.51,
+      "tag": "top-0"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-tool-library-low-table-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 1 wall/solid colliders"
+    ]
+   },
+   "name": "mars-tool-library-low-table-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-tool-library-low-table@3, measured on its mesh (#9806)"
+  },
+  "73608e7527ce3fb70706c6c15767529d0e065dd1a3aef246db18c97034de1800": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/tea-table.footprint.json",
+   "tris": 0,
+   "bytes": 431,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    0.79,
+    0.677,
+    1.29
+   ],
+   "baked": {
+    "box": [
+     0.79,
+     0.677,
+     1.29
+    ],
+    "colliders": [
+     {
+      "c": [
+       0,
+       0
+      ],
+      "half": [
+       0.395,
+       0.645
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.55,
+      "tag": "top-0"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-tea-table-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 1 wall/solid colliders"
+    ]
+   },
+   "name": "mars-tea-table-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-tea-table@3, measured on its mesh (#9806)"
+  },
+  "6462031bbbe3caf126304c174e1f843fafce3711ebcd4839c071fa276f8b7c04": {
+   "ext": "json",
+   "kind": "footprint",
+   "path": "worlds/core-assets/mars-tops/og-worktop.footprint.json",
+   "tris": 0,
+   "bytes": 436,
+   "textures": 0,
+   "texPx": 0,
+   "box": [
+    2.878,
+    1.055,
+    1.237
+   ],
+   "baked": {
+    "box": [
+     2.878,
+     1.055,
+     1.237
+    ],
+    "colliders": [
+     {
+      "c": [
+       0,
+       0
+      ],
+      "half": [
+       1.439,
+       0.6185
+      ],
+      "yaw": 0,
+      "y0": 0,
+      "y1": 0.935,
+      "tag": "top-0"
+     }
+    ],
+    "surfaces": [],
+    "openings": [],
+    "links": [],
+    "rooms": [],
+    "slots": [],
+    "notes": [
+     "footprint mars-og-worktop-3: 0 rooms, 0 openings, 0 links (0 shafts, float-only), 1 wall/solid colliders"
+    ]
+   },
+   "name": "mars-og-worktop-tops",
+   "license": "Mars College (Gene Kogan); private to this project",
+   "source": "the boxes of core-mars-og-worktop@3, measured on its mesh (#9806)"
+  }
+ }
+}

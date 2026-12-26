@@ -2591,7 +2591,7 @@ mod each_step {
 mod turning {
     use replica::rules::json::parse;
 
-    use super::super::turn::{BUDGET, Ends, STEP, search, turn_way};
+    use super::super::turn::{self, BUDGET, Ends, STEP, search, turn_way};
     use super::super::{Fixed, Load, Quad, len, outline, step_way, sweep_load};
 
     const M: i64 = 1_000_000;
@@ -2682,6 +2682,101 @@ mod turning {
             "R2: the beam turned through the 1.2 m door in {poses} poses, from 0 to {} degrees",
             heading(end)
         );
+    }
+
+    /// #7793: a crew with a beam on one side of two standing frames carries it to the other side, a body beside each
+    /// frame on its straight line there: a way round the frames, its last pose the one it lays the beam from (both
+    /// ends, turned as asked). With nothing between, none is needed.
+    #[test]
+    fn i7793_a_crew_carries_a_beam_round_the_frames_it_stood_between() {
+        let mut load = beam();
+        load.carried = M;
+        let post = |z: i64| wall(-610_000, z - 38_000, 610_000, z + 38_000);
+        let body = |z: i64| wall(-580_000, z - 230_000, -120_000, z + 230_000);
+        let quads = vec![
+            post(-1_448_000),
+            post(1_448_000),
+            body(-1_836_000),
+            body(1_836_000),
+        ];
+        let fixed = Fixed::with_heights(
+            quads,
+            vec![
+                [0, 3_658_000],
+                [0, 3_658_000],
+                [0, 1_800_000],
+                [0, 1_800_000],
+            ],
+        );
+        let at = |x: i64| ([x, 1_832_000], [x, -1_832_000]);
+        let (from, to) = (at(-972_000), at(2_400_000));
+        let way = turn::way_between(&load, &fixed, from, to, 20_000)
+            .expect("a way")
+            .expect("not straight");
+        let poses = walked(&fixed, &load, &way);
+        let end = *way.last().unwrap();
+        for (p, q) in [(end.0, to.0), (end.1, to.1)] {
+            assert!(len([p[0] - q[0], p[1] - q[1]]) <= STEP, "{end:?}");
+        }
+        println!(
+            "round the frames in {} walks, {poses} poses: {way:?}",
+            way.len()
+        );
+        let open = Fixed::new(Vec::new());
+        assert_eq!(turn::way_between(&load, &open, from, to, 1), Ok(None));
+        // #7794: a pose less than a step from where the crew stands, with a carrier in a frame, is no place to go to:
+        // refused at once. Straight away from the frame there is a way, and one from the other side ends where the rest
+        // of it is free.
+        let z = load.places()[1];
+        let at = |x: i64| ([x, z], [x, -z]);
+        let from = at(972_000);
+        let why = turn::way_between(&load, &fixed, from, at(800_000), 1).unwrap_err();
+        assert!(why.detail.starts_with("where it is to be laid"), "{why:?}");
+        assert_eq!(
+            turn::way_between(&load, &fixed, from, at(1_050_000), 1),
+            Ok(None)
+        );
+        // Held up at the frame's post, nearer to it than the search keeps a carrier: its first step leads out of there.
+        // With a carrier's own body in the post there is none.
+        let (from, to) = (at(900_000), at(1_050_000));
+        let way = turn::way_between(&load, &fixed, from, to, 100)
+            .expect("a way")
+            .expect("not straight from there");
+        assert_eq!(way[0], from);
+        assert_eq!(
+            turn::way_between(&load, &fixed, *way.last().unwrap(), to, 1),
+            Ok(None)
+        );
+        assert!(turn::way_between(&load, &fixed, at(850_000), to, 100).is_err());
+        let (from, to) = (at(-972_000), at(1_050_000));
+        let way = turn::way_between(&load, &fixed, from, to, 20_000)
+            .expect("a way")
+            .expect("not straight");
+        let end = *way.last().unwrap();
+        assert_eq!(turn::way_between(&load, &fixed, end, to, 1), Ok(None));
+    }
+
+    /// #7794: a part that rests on two posts is held between them by nobody who stands on its own line: only from as far
+    /// beside it as leaves room for the search to begin.
+    #[test]
+    fn i7794_a_crew_stands_beside_the_posts_its_part_rests_on() {
+        let mut load = beam();
+        load.carried = M;
+        let post = |z: i64| wall(-50_000, z - 50_000, 50_000, z + 50_000);
+        let quads = vec![post(-1_400_000), post(1_400_000)];
+        let fixed = Fixed::with_heights(quads, vec![[0, 1_800_000]; 2]);
+        let at = |x: i64| ([x, 1_940_000], [x, -1_940_000]);
+        let clear = |x| turn::stands_clear(&load, &fixed, at(x));
+        assert_eq!(
+            [0, 100_000, 300_000, -300_000].map(clear),
+            [false, false, true, true]
+        );
+        // One of them askew brings it back to a post.
+        assert!(!turn::stands_clear(
+            &load,
+            &fixed,
+            ([0, 1_940_000], [300_000, -1_940_000])
+        ));
     }
 
     /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
@@ -4048,7 +4143,7 @@ mod on_its_own_floor {
     use replica::pose::{Quat, Vec3};
     use replica::world_model::{Audience, plain};
 
-    use super::super::{Carry, Fixed, Quad};
+    use super::super::{Carry, Fixed, Quad, SHIFTS, shift_of};
     use crate::ground::scene::{FLOOR, Scene, Terrain};
 
     const UP: i64 = 3_000_000;
@@ -4151,10 +4246,91 @@ mod on_its_own_floor {
                 4,
                 &|_| true,
                 &mut |_, _, _, _| None,
+                None,
             )
             .unwrap();
         assert!(places.is_empty());
         assert_eq!(count, 16 * 20);
+    }
+
+    /// #9719: room of 25 mm by 25 mm anywhere beside a load is found by one of the looks between the rings, though the
+    /// rings pass most of it by; every place found is one that the checks let rest. One look costs less than two of
+    /// the rings.
+    #[test]
+    fn i9719_the_looks_between_the_rings_miss_no_room_as_wide_as_their_step() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let board = held(&im, HIGH, false, [0, UP, 0]);
+        let fixed = Fixed::new(Vec::new());
+        let nobody = |_: &Quad| BTreeSet::new();
+        let middle = |q: &Quad| [0, 1].map(|i| q[0][i].midpoint(q[2][i]));
+        let at = |shift: Option<[i64; 2]>, room: [i64; 2]| {
+            let mut asked = 0;
+            let found = board
+                .around_body(
+                    None,
+                    &fixed,
+                    nobody,
+                    |_, q, _| {
+                        asked += 1;
+                        // The step and the rounding of a place on its way.
+                        let m = middle(q);
+                        (0..2).all(|i| (room[i]..=room[i] + 25_004).contains(&m[i]))
+                    },
+                    4,
+                    &|_| true,
+                    &mut |_, _, _, _| None,
+                    shift,
+                )
+                .unwrap();
+            (found, asked)
+        };
+        let mut missed = 0;
+        for x in (-900_000..900_000).step_by(131_000) {
+            for z in (-900_000..900_000).step_by(137_000) {
+                missed += usize::from(at(None, [x, z]).0.is_empty());
+                let looks: Vec<_> = (0..SHIFTS).map(|n| at(Some(shift_of(n)), [x, z])).collect();
+                assert!(looks.iter().any(|l| !l.0.is_empty()), "room at {x}, {z}");
+                for (found, asked) in looks {
+                    assert!(asked < 2 * 16 * 20, "{asked} places in one look");
+                    for d in found {
+                        let on = |i: usize, r: i64| (r - 4..=r + 25_008).contains(&d[i]);
+                        assert!(on(0, x) && on(1, z), "{d:?} for {x}, {z}");
+                    }
+                }
+            }
+        }
+        assert!(missed > 100, "the rings find {missed} less");
+    }
+
+    /// #9719: the looks between are held to what a place on the rings is: never across a wall, by either search.
+    #[test]
+    fn i9719_a_look_between_the_rings_stays_on_its_side_of_a_wall() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let fixed = Fixed::of(&im.tree, im.nodes[HIGH]).unwrap();
+        for (z, across) in [(-3 * M, true), (3 * M, false)] {
+            let carry = held(&im, HIGH, false, [-600_000, UP, z]);
+            let mut over = 0;
+            for n in 0..SHIFTS {
+                let none = |_: &Quad| BTreeSet::new();
+                let by = shift_of(n);
+                let beside = carry.asides_between(None, &fixed, none, |_, _| true, 1_000, by);
+                let held = carry.around_body(
+                    None,
+                    &fixed,
+                    none,
+                    |_, _, _| true,
+                    1_000,
+                    &|_| true,
+                    &mut |_, _, _, _| None,
+                    Some(by),
+                );
+                for found in [beside.unwrap(), held.unwrap()] {
+                    assert!(!found.is_empty());
+                    over += found.iter().filter(|d| d[0] >= 600_000).count();
+                }
+            }
+            assert_eq!(over > 0, across, "z {z}: {over}");
+        }
     }
 
     #[test]

@@ -8,15 +8,16 @@ use super::{
 use crate::{Gateway, token::Grant};
 use replica::effects::Actor;
 use replica::encode::{Value, decode, encode, from_hex};
-use replica::ids::{Hash, Purpose};
+use replica::ids::{Hash, Purpose, sha256};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
+use replica::views::SAMPLE_US;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
@@ -29,14 +30,79 @@ enum Profile {
 
 /// What a proof that this Soul owns its body found (#7104). `Unanswered`: the world did not answer in time (its link
 /// down, an ask past its 3 s, the proof past its 5 s). That is not a "no": the capture keeps listening, and words said
-/// meanwhile wait for the next proof. `Refused`: the world answered, and its records do not prove the body.
+/// meanwhile wait for the next proof. `Refused`: the world answered, and its records do not prove the body. `Bodiless`: it
+/// answered that this Soul has none (#10063).
 enum Owner {
     /// The recipient, the stream it was proven on, and the sequence the world had sealed when it was.
     Proven(Recipient, Hash, u64),
     Refused,
+    Bodiless,
     Unanswered,
 }
+/// What a proof that found no recipient met: an ask the world did not answer, or its word that the Soul has no body.
+#[derive(Default)]
+struct Met {
+    unanswered: AtomicBool,
+    bodiless: AtomicBool,
+}
 
+/// How many times in turn a capture that gets no further asks for the same words again (#9515). A try that brings a
+/// word not had before starts the count anew.
+const TRIES: u32 = 5;
+/// A capture's tries to have what it missed (#9515).
+#[derive(Default)]
+struct Tries {
+    /// The second it last asked from.
+    asked: Option<u64>,
+    /// The newest word it had, by its sequence, and whether it had one since it last asked: that is getting further,
+    /// though a whole burst is said in one second.
+    newest: Option<u64>,
+    brought: bool,
+    /// How many times in turn it was let go and had got no further.
+    stuck: u32,
+}
+impl Tries {
+    fn ask(&mut self, from: Option<u64>) {
+        (self.asked, self.brought) = (from, false);
+    }
+    fn word(&mut self, sequence: u64) {
+        self.brought |= self.newest < Some(sequence);
+        self.newest = self.newest.max(Some(sequence));
+    }
+    /// Another body, another world, or a world back from an older state: its sequences are not those had.
+    fn anew(&mut self) {
+        self.newest = None;
+    }
+    /// The capture was let go while words were `owed` to it, having heard to `heard_to`. Whether it gives them up.
+    fn let_go(&mut self, owed: bool, heard_to: Option<u64>) -> bool {
+        let further = self.brought || heard_to != self.asked;
+        self.stuck = if owed && !further { self.stuck + 1 } else { 0 };
+        let up = self.stuck == TRIES;
+        if up {
+            self.stuck = 0;
+        }
+        up
+    }
+}
+/// #9515: how often, ms, it is written how far each Soul's words were heard. A gateway that ends leaves that much more
+/// to be asked again; what comes twice is told by its id and kept once.
+const REACHED_EVERY: i64 = 5_000;
+/// #9515: whom a capture hears for, and where: the world, the body, and the name it is called by. What was heard for one
+/// is not asked from for another.
+fn heard_for(world: &Hash, r: &Recipient) -> [u8; 32] {
+    let of = Value::Array(vec![
+        Value::Bytes(world.to_bytes()),
+        r.body.to_value(),
+        Value::Bytes(r.name.as_bytes().to_vec()),
+    ]);
+    sha256(&encode(&of).unwrap_or_default())
+}
+/// #10063: how long after its last client a Soul counts as gone, ms. A body is made only by an intent of the Soul's own,
+/// which waits at most 10 s for the world ([`crate::world_link::DEADLINE`]): past this no other body is made for it.
+pub(super) const GONE_AFTER: i64 = 30_000;
+/// #10063: how long the world's answer for a gone Soul stands, µs ([`Runtime::rests`]). Nothing is known that changes it
+/// and is not told in another way; it is asked now and then all the same.
+pub(super) const RESTS_FOR: u64 = 60_000_000;
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
 /// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
 /// gateway's gauge ([`Runtime::let_go`]).
@@ -78,11 +144,13 @@ pub fn held(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::WouldBlock && e.to_string() == HELD
 }
 
-/// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), or a
-/// reminder that an entry changed in memory waits to be written.
+/// What the kept-words writer is handed: a proven word (who it is for, and the runtime its bell rings on), a
+/// reminder that an entry changed in memory waits to be written, or how far each Soul's words were heard
+/// ([`Store::reached_now`]), to be written once the words handed before it are.
 enum Job {
     Word(Arc<Gateway>, Grant, super::Item, tokio::runtime::Handle),
     Flush,
+    Reached(Arc<Gateway>, super::store::Reached),
 }
 
 /// #7045: the kept-words writer's gauge: words handed to it and not yet taken, the largest burst and the slowest flush
@@ -95,6 +163,39 @@ struct Writing {
     stopped: AtomicBool,
     /// #7104: addressed words let go past [`WAITING`] while their proofs went unanswered.
     unproven: AtomicU64,
+}
+
+/// Tests: the capture's beats, given one by one by the test and not by the clock, so that what is asked in a beat is
+/// counted in beats, however busy the machine is.
+#[cfg(test)]
+pub(super) struct Beats {
+    given: Semaphore,
+    taken: AtomicU64,
+    /// How many of them the capture is done with.
+    done: watch::Sender<u64>,
+}
+#[cfg(test)]
+impl Beats {
+    pub(super) fn new() -> Self {
+        Self {
+            given: Semaphore::new(0),
+            taken: AtomicU64::new(0),
+            done: watch::channel(0).0,
+        }
+    }
+    /// The capture waits for its next one: it is done with those before.
+    async fn next(&self) {
+        self.done.send_replace(self.taken.load(Ordering::SeqCst));
+        self.given.acquire().await.unwrap().forget();
+        self.taken.fetch_add(1, Ordering::SeqCst);
+    }
+    /// Gives one, and waits until the capture is done with it.
+    pub(super) async fn give(&self) {
+        let nth = self.taken.load(Ordering::SeqCst) + 1;
+        self.given.add_permits(1);
+        let mut done = self.done.subscribe();
+        done.wait_for(|n| *n >= nth).await.unwrap();
+    }
 }
 
 pub struct Runtime {
@@ -113,6 +214,10 @@ pub struct Runtime {
     ringing: Mutex<BTreeSet<String>>,
     loopback: AtomicBool,
     grace_ms: AtomicU64,
+    /// #9515: when it was last handed over to be written how far each Soul's words were heard, Unix ms.
+    reached_at: AtomicI64,
+    #[cfg(test)]
+    pub(super) beats: std::sync::OnceLock<Beats>,
     /// #7147: the folder's lock, held for this runtime's life. The writer holds the runtime through each burst it
     /// writes, so the lock is let go only after the last file this runtime writes is on disk.
     _held: File,
@@ -137,6 +242,9 @@ impl Runtime {
             ringing: Mutex::new(BTreeSet::new()),
             loopback: AtomicBool::new(false),
             grace_ms: AtomicU64::new(30_000),
+            reached_at: AtomicI64::new(0),
+            #[cfg(test)]
+            beats: std::sync::OnceLock::new(),
             _held: held,
         });
         let weak = Arc::downgrade(&runtime);
@@ -180,6 +288,16 @@ impl Runtime {
                 Ok(runtime) => {
                     if refused > 0 {
                         log("kept inbox: the other gateway has ended; taken");
+                    }
+                    for name in runtime.store().set_aside_now() {
+                        log(&format!(
+                            "kept inbox: one Soul's file cannot be taken and is set aside as {name}: its inbox says that words may be missing"
+                        ));
+                    }
+                    if runtime.store().reached_unread() {
+                        log(
+                            "kept inbox: how far words were heard cannot be read, and counts as no record: words said while no gateway ran may be missing",
+                        );
                     }
                     return Ok(runtime);
                 }
@@ -322,6 +440,17 @@ impl Runtime {
         for grant in grants {
             self.start(gw, grant);
         }
+        // #9923: a file set aside holds a Soul's words, and goes when the last of them would have.
+        let runtime = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while let Some(next) = runtime
+                .upgrade()
+                .and_then(|r| r.store().let_unread_go(now()))
+            {
+                let left = u64::try_from(next.saturating_sub(now())).unwrap_or(0);
+                tokio::time::sleep(Duration::from_millis(left.max(1_000))).await;
+            }
+        });
     }
     fn start(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         if !self
@@ -596,10 +725,76 @@ impl Runtime {
         Profile::Available(name)
     }
     fn gap(&self, grant: Grant) {
-        let changed = self.store().gap(&grant.to_text()).unwrap_or(false);
+        let changed = self.store().gap(&grant.to_text(), now());
         if changed {
             self.notify();
         }
+    }
+    /// #9515: the capture has every word said to this Soul until now: whom it hears for ([`heard_for`]) and the second it
+    /// reached. Each was handed to the writer before, so what is written of it here never runs ahead of the words on
+    /// disk.
+    fn heard(&self, gw: &Arc<Gateway>, grant: Grant, reached: Option<([u8; 32], u64)>) {
+        let at = now();
+        let (changed, waits, reached) = {
+            let mut store = self.store();
+            if let Some((of, second)) = &reached {
+                store.reached(&grant.to_text(), of, *second);
+            }
+            let changed = store.heard(&grant.to_text(), at).unwrap_or(false);
+            let last = self.reached_at.load(Ordering::SeqCst);
+            let due = !(0..REACHED_EVERY).contains(&at.saturating_sub(last));
+            if due {
+                self.reached_at.store(at, Ordering::SeqCst);
+            }
+            (
+                changed,
+                changed && store.waits_for_writer(),
+                due.then(|| store.reached_now()),
+            )
+        };
+        if let Some(reached) = reached {
+            self.hand(gw, Job::Reached(gw.clone(), reached));
+        }
+        if waits {
+            self.hand(gw, Job::Flush);
+        }
+        if changed {
+            self.notify();
+        }
+    }
+    /// #10063: whether the Soul has gone: no client of its own nor a page is signed in for it, for [`GONE_AFTER`]. Every
+    /// sign-in and every leaving renews its entry ([`Store::register`]), but not a gateway that stops: after its restart
+    /// a Soul that was here until then may count as gone at once, and its answer rests only until its client is back.
+    fn gone(&self, gw: &Gateway, grant: Grant) -> bool {
+        let until = self
+            .store()
+            .entries()
+            .get(&grant.to_text())
+            .map(|e| e.until);
+        let left = until.map(|until| now().saturating_sub(until.saturating_sub(super::store::TTL)));
+        !gw.holds_socket(&grant.key()) && left.is_some_and(|ms| ms >= GONE_AFTER)
+    }
+    /// #10063: whether the world's answer of whose body this is, given `at` (the steady clock, µs) on `connection`, still
+    /// stands, so that it is not asked again: lately given, by the world connected now, for a Soul that has gone. A word
+    /// for it is proven by itself all the same ([`Runtime::prove`]).
+    pub(super) fn rests(&self, gw: &Gateway, grant: Grant, (at, connection): (u64, u64)) -> bool {
+        crate::times::stamp().saturating_sub(at) < RESTS_FOR
+            && connection == gw.link.asks_bodies().0
+            && self.gone(gw, grant)
+    }
+    /// Tests: as if the Soul's last client had left `ms` ago.
+    #[cfg(test)]
+    pub(super) fn left(&self, grant: Grant, ms: i64) {
+        let hash = self.store().entries()[&grant.to_text()].hash;
+        let _ = self.store().register(&grant.to_text(), hash, now() - ms);
+    }
+    /// The capture's next beat.
+    async fn beat(&self, every: &mut tokio::time::Interval) {
+        #[cfg(test)]
+        if let Some(beats) = self.beats.get() {
+            return beats.next().await;
+        }
+        every.tick().await;
     }
     async fn capture(self: &Arc<Self>, gw: &Arc<Gateway>, grant: Grant) {
         let mut subscription: Option<(u64, tokio::sync::mpsc::Receiver<Vec<u8>>)> = None;
@@ -607,6 +802,23 @@ impl Runtime {
         let mut subscribed_stream = None;
         // #7104: addressed words whose proof of ownership the world has not answered yet.
         let mut waiting: Vec<Vec<u8>> = Vec::new();
+        // #9515: the world second up to which every word reached the capture, and whether the world was asked for those
+        // from it on. It says that it sent them before it sends its next counts: one that does not (an older world)
+        // leaves a gap.
+        let mut heard_to: Option<u64> = None;
+        let mut owed = false;
+        // After [`TRIES`] in turn that got no further they are not asked for again.
+        let mut tries = Tries::default();
+        // Whether a capture has begun here: the first one goes on from where the gateway before this one had heard to.
+        let mut begun = false;
+        // Whom it hears for now.
+        let mut hears_for = None;
+        // #10063: when, and on which connection, the world gave the answer that may stand ([`Runtime::rests`]): a proof,
+        // or that the Soul has no body when it had none as it went. A body that disappears later may be back by an undo:
+        // that is asked every beat. (One a creator removed while the Soul's client was here, and brings back once it has
+        // gone, is found when the answer has stood its time: words said to it before are a gap.)
+        let mut answered: Option<(u64, u64)> = None;
+        let mut went_without = false;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -641,13 +853,33 @@ impl Runtime {
                     gw.views.end(n);
                 }
                 recipient = None;
+                answered = None;
                 waiting.clear();
+                heard_to = None;
+                owed = false;
                 self.gap(grant);
             }
             tokio::select! {
                 _ = closing.changed() => break,
-                _ = retry.tick() => {
-                    let owner = match self.profile(grant) { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => Owner::Refused };
+                _ = self.beat(&mut retry) => {
+                    let profile = self.profile(grant);
+                    let unchanged = match (&profile, &recipient) {
+                        (Profile::Available(name), Some(r)) => r.name == name.trim() && subscription.is_some(),
+                        (Profile::Available(_), None) => true,
+                        _ => false,
+                    };
+                    if unchanged && waiting.is_empty() && answered.is_some_and(|a| self.rests(gw, grant, a)) {
+                        continue;
+                    }
+                    let asked = (crate::times::stamp(), gw.link.asks_bodies().0);
+                    let owner = match profile { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => Owner::Refused };
+                    went_without = match owner {
+                        Owner::Proven(..) => false,
+                        Owner::Bodiless => went_without || !self.gone(gw, grant),
+                        _ => went_without,
+                    };
+                    let stands = matches!(owner, Owner::Proven(..)) || matches!(owner, Owner::Bodiless) && went_without;
+                    answered = stands.then_some(asked);
                     match owner {
                         Owner::Proven(r,stream,sealed) => {
                             let same = recipient.as_ref().is_some_and(|old| old.body == r.body && old.name == r.name) && subscribed_stream == Some(stream);
@@ -658,8 +890,23 @@ impl Runtime {
                             }
                             if !same || subscription.is_none() {
                                 if let Some((n,_)) = subscription.take() { gw.views.end(n); self.gap(grant); }
-                                if !same && !waiting.is_empty() { waiting.clear(); self.gap(grant); }
-                                subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant)));
+                                if !same {
+                                    if !waiting.is_empty() { waiting.clear(); self.gap(grant); }
+                                    // Another body, or another world's seconds: what was owed is not asked of it.
+                                    let owing = std::mem::take(&mut owed);
+                                    if heard_to.take().is_some() || owing { self.gap(grant); }
+                                    tries.anew();
+                                    let of = heard_for(&stream, &r);
+                                    hears_for = Some(of);
+                                    if !std::mem::replace(&mut begun, true) {
+                                        let from = self.store().resume(&grant.to_text(), &of, now());
+                                        if !matches!(from, Some((_, true))) { self.gap(grant); }
+                                        heard_to = from.map(|(second, _)| second);
+                                    }
+                                }
+                                subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant), heard_to));
+                                owed = heard_to.is_some();
+                                tries.ask(heard_to);
                                 recipient = Some(r);
                                 subscribed_stream = Some(stream);
                             }
@@ -667,9 +914,9 @@ impl Runtime {
                         // #7104: an ask the world did not answer is not a "no". The capture keeps its subscription;
                         // words said meanwhile wait for the next proof.
                         Owner::Unanswered => {}
-                        Owner::Refused => {
+                        Owner::Refused | Owner::Bodiless => {
                             if let Some((n,_)) = subscription.take() { gw.views.end(n); }
-                            recipient = None; waiting.clear(); self.gap(grant);
+                            recipient = None; waiting.clear(); heard_to = None; owed = false; self.gap(grant);
                         }
                     }
                 }
@@ -692,17 +939,60 @@ impl Runtime {
                         // One whose sequence cannot be read can never be proven at its version: it is a gap.
                         let dummy = Hash::of(Purpose::Header,b"candidate");
                         let before = waiting.len();
+                        let mut whole = false;
                         for frame in &frames {
                             let Some(item) = source_item(frame) else { self.gap(grant); continue };
+                            match sent_again(&item) {
+                                Some(Again::Asked) => {
+                                    (owed, whole) = (true, false);
+                                    self.store().behind(&grant.to_text());
+                                }
+                                // Kept at once: this capture may be let go before the end, and the next one asks only
+                                // for what came after. The rest of them are still owed.
+                                Some(Again::Lost) => self.gap(grant),
+                                Some(Again::Sent { whole }) => {
+                                    owed = false;
+                                    if !whole { self.gap(grant); }
+                                }
+                                None => {}
+                            }
+                            if let Some(second) = crate::views::counted(&item) {
+                                if std::mem::take(&mut owed) { self.gap(grant); }
+                                // A world back from an older state is before the second already heard: what it says until
+                                // then is new. An entry of the second before may follow the first of the next, no older.
+                                if heard_to.is_some_and(|to| second.saturating_add(1) < to) {
+                                    self.gap(grant);
+                                    tries.anew();
+                                }
+                                heard_to = Some(second);
+                                whole = true;
+                            }
                             if r.extract(&dummy,&item).is_some() {
-                                if source_sequence(&item).is_some() { waiting.push(item); } else { self.gap(grant); }
+                                // Words come in the order they were said: this one's second is reached.
+                                heard_to = heard_to.max(heard_to.and(source_second(&item)));
+                                match source_sequence(&item) {
+                                    Some(n) => {
+                                        tries.word(n);
+                                        waiting.push(item);
+                                    }
+                                    None => self.gap(grant),
+                                }
                             }
                         }
                         if waiting.len() > before {
                             self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
+                            answered = None; // whatever it found, the next beat asks
                         }
+                        // Not while a word still waits for its proof.
+                        if whole && waiting.is_empty() { self.heard(gw, grant, hears_for.zip(heard_to)); }
                     }
-                    if ended { subscription = None; recipient = None; waiting.clear(); self.gap(grant); }
+                    // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
+                    if ended {
+                        subscription = None;
+                        self.store().behind(&grant.to_text());
+                        if tries.let_go(owed, heard_to) { heard_to = None; }
+                        if heard_to.is_none() { self.gap(grant); }
+                    }
                 }
             }
         }
@@ -712,7 +1002,7 @@ impl Runtime {
     }
     /// Proves ownership once for every addressed word waiting, at the newest one's sequence, and hands them to the
     /// writer. #7104: when the world does not answer, they keep waiting for the next proof (this one's next word, or
-    /// the 2 s recheck); when it answers that this body is not the Soul's, they are a gap.
+    /// the next beat's); when it answers that this body is not the Soul's, they are a gap.
     async fn prove(
         &self,
         gw: &Arc<Gateway>,
@@ -753,7 +1043,7 @@ impl Runtime {
             .fetch_add(over as u64, Ordering::SeqCst);
         let waits = {
             let mut store = self.store();
-            let _ = store.let_go(&grant.to_text(), over as u64);
+            let _ = store.let_go(&grant.to_text(), over as u64, now());
             store.waits_for_writer()
         };
         if waits {
@@ -780,39 +1070,103 @@ impl Runtime {
             }
         }
     }
-    /// Bounded metadata descent under this grant. No public speech stream is read. Ownership must be proven at
-    /// least as recently as the candidate event before it can be retained; a stale seal fails closed.
+    /// Whose body, asked of the world under this grant ([`wire::BODIES`], #9509): one question, however large the world.
+    /// The world finds the records by its links and withholds as it does any; that one of them alone is this Soul's
+    /// public body is judged here. No public speech stream is read. Ownership must be proven at least as recently as the
+    /// candidate event before it can be retained; a stale seal fails closed.
     async fn resolve(&self, gw: &Gateway, grant: Grant, name: &str, minimum: u64) -> Owner {
-        let unanswered = AtomicBool::new(false);
+        let met = Met::default();
         match tokio::time::timeout(
             Duration::from_secs(5),
-            self.resolve_inner(gw, grant, name, minimum, &unanswered),
+            self.resolve_inner(gw, grant, name, minimum, &met),
         )
         .await
         {
             Ok(Some((r, stream, sealed))) => Owner::Proven(r, stream, sealed),
-            Ok(None) if !unanswered.load(Ordering::Relaxed) => Owner::Refused,
-            _ => Owner::Unanswered,
+            Ok(None) if met.unanswered.load(Ordering::Relaxed) => Owner::Unanswered,
+            Ok(None) if met.bodiless.load(Ordering::Relaxed) => Owner::Bodiless,
+            Ok(None) => Owner::Refused,
+            Err(_) => Owner::Unanswered,
         }
     }
-    /// `unanswered` is set when the world did not answer an ask: the `None` that follows is not a "no".
+    /// `met` says when the world did not answer an ask: the `None` that follows is not a "no".
     async fn resolve_inner(
         &self,
         gw: &Gateway,
         grant: Grant,
         name: &str,
         minimum: u64,
-        unanswered: &AtomicBool,
-    ) -> Option<(Recipient, Hash, u64)> {
+        met: &Met,
+    ) -> Option<Proof> {
+        let Ok(_permit) = self.reads.acquire().await else {
+            met.unanswered.store(true, Ordering::Relaxed);
+            return None;
+        };
+        let (connection, asks) = gw.link.asks_bodies();
+        if asks {
+            let asked = self.ask_bodies(gw, grant, name, minimum, met).await;
+            if let Ok(proof) = asked {
+                return proof;
+            }
+            gw.link.no_bodies(connection);
+        }
+        self.read_whole(gw, grant, name, minimum, met).await
+    }
+    /// The proof by [`wire::BODIES`] (#9509), or [`NoSuchAsk`] from an older world, which refuses the question as none it
+    /// knows. A refusal under any other name proves nothing.
+    async fn ask_bodies(
+        &self,
+        gw: &Gateway,
+        grant: Grant,
+        name: &str,
+        minimum: u64,
+        met: &Met,
+    ) -> Result<Option<Proof>, NoSuchAsk> {
+        let (cursor, records) = loop {
+            let ask = BTreeMap::from([(wire::BODIES, Value::Uint(1))]);
+            let Some(raw) = gw.link.passive(grant, ask).await else {
+                met.unanswered.store(true, Ordering::Relaxed);
+                return Ok(None);
+            };
+            let answer = decode(&raw).ok().map(|d| d.value);
+            let Some(answer) = answer.as_ref().and_then(map) else {
+                return Ok(None);
+            };
+            if matches!(answer.get(&wire::REFUSED), Some(Value::Text(why)) if why.as_str() == "sync-ask")
+            {
+                return Err(NoSuchAsk);
+            }
+            let at = answer.get(&1).and_then(crate::resume::Cursor::from_value);
+            let (Some(at), Some(records)) = (at, answer.get(&wire::BODIES).and_then(array)) else {
+                return Ok(None);
+            };
+            if at.sequence < minimum {
+                // As in [`Runtime::read_whole`]: the world's next seal is waited for, within the enclosing deadline.
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+            break (at, records.to_vec());
+        };
+        met.bodiless.store(records.is_empty(), Ordering::Relaxed);
+        let one = one_body(grant, name, &records);
+        Ok(one.and_then(|r| Some((r, stream_of(&cursor)?, cursor.sequence))))
+    }
+    /// The proof an older world can give, one that knows no [`wire::BODIES`]: every record it has, read down from its
+    /// root. A new gateway stands beside such a world while worlds are moved to a build, or back, one by one. To be
+    /// deleted once no such world can be switched to.
+    async fn read_whole(
+        &self,
+        gw: &Gateway,
+        grant: Grant,
+        name: &str,
+        minimum: u64,
+        met: &Met,
+    ) -> Option<Proof> {
         let asked = |raw: Option<Vec<u8>>| {
             if raw.is_none() {
-                unanswered.store(true, Ordering::Relaxed);
+                met.unanswered.store(true, Ordering::Relaxed);
             }
             raw
-        };
-        let Ok(_permit) = self.reads.acquire().await else {
-            unanswered.store(true, Ordering::Relaxed);
-            return None;
         };
         let (cursor, hashes) = loop {
             let raw = asked(
@@ -832,15 +1186,7 @@ impl Runtime {
             let (_, hashes) = replica::sync::read_hashes(root).ok()?;
             break (cursor, hashes);
         };
-        let stream = Hash::of(
-            Purpose::Header,
-            &encode(&Value::Array(vec![
-                cursor.place.0,
-                cursor.place.1,
-                Value::Uint(cursor.epoch),
-            ]))
-            .ok()?,
-        );
+        let stream = stream_of(&cursor)?;
         let mut queue: VecDeque<_> = hashes.into_iter().flatten().collect();
         let mut seen = BTreeSet::new();
         let mut bytes = 0usize;
@@ -914,6 +1260,40 @@ impl Runtime {
         found.map(|r| (r, stream, cursor.sequence))
     }
 }
+/// What a proof of ownership gives: the recipient, the stream it was proven on, and the sequence the world had sealed.
+type Proof = (Recipient, Hash, u64);
+/// The world knows no such question ([`wire::BODIES`]): an older build.
+struct NoSuchAsk;
+/// The one body of `records` that is public and tied to the grant's Soul alone; none when there are two, or a record
+/// does not read.
+fn one_body(grant: Grant, name: &str, records: &[Value]) -> Option<Recipient> {
+    let mut found = None;
+    for record in records {
+        let Value::Bytes(record) = record else {
+            return None;
+        };
+        let v = decode(record).ok()?.value;
+        // Only public body ownership can establish an inbox recipient.
+        let public =
+            matches!(map(&v)?.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
+        if public && let Some(r) = Recipient::from_record(grant, name, record) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(r);
+        }
+    }
+    found
+}
+/// The stream a cursor is of.
+fn stream_of(cursor: &crate::resume::Cursor) -> Option<Hash> {
+    let of = Value::Array(vec![
+        cursor.place.0.clone(),
+        cursor.place.1.clone(),
+        Value::Uint(cursor.epoch),
+    ]);
+    Some(Hash::of(Purpose::Header, &encode(&of).ok()?))
+}
 fn now() -> i64 {
     i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX)
 }
@@ -921,6 +1301,27 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
     let v = decode(frame).ok()?.value;
     match map(&v)?.get(&crate::views::ITEM)? {
         Value::Bytes(b) => Some(b.clone()),
+        _ => None,
+    }
+}
+/// #9515: what is said of the words addressed to a capture since a gap.
+enum Again {
+    /// The gateway asked the world for them (`{1: 12}`, its own item).
+    Asked,
+    /// The world no longer has some of them (`{1: 13}`). What it has comes first, and then [`Again::Sent`].
+    Lost,
+    /// The world has sent them again (`{1: 12, 3: 1}`), or those it still had (`{1: 12, 3: 0}`).
+    Sent { whole: bool },
+}
+fn sent_again(item: &[u8]) -> Option<Again> {
+    let v = decode(item).ok()?.value;
+    let m = map(&v)?;
+    match (m.get(&1)?, m.get(&3)) {
+        (Value::Uint(12), None) => Some(Again::Asked),
+        (Value::Uint(12), Some(all)) => Some(Again::Sent {
+            whole: all == &Value::Uint(1),
+        }),
+        (Value::Uint(13), _) => Some(Again::Lost),
         _ => None,
     }
 }
@@ -938,11 +1339,15 @@ fn write_kept(
             return;
         };
         let jobs_in_burst = burst.len() as u64;
-        let (mut kept, mut to) = (Vec::new(), Vec::new());
+        let (mut kept, mut to, mut reached) = (Vec::new(), Vec::new(), None);
         for job in burst {
-            if let Job::Word(gw, grant, item, handle) = job {
-                kept.push((grant.to_text(), item));
-                to.push((gw, grant, handle));
+            match job {
+                Job::Word(gw, grant, item, handle) => {
+                    kept.push((grant.to_text(), item));
+                    to.push((gw, grant, handle));
+                }
+                Job::Flush => {}
+                Job::Reached(gw, taken) => reached = Some((gw, taken)),
             }
         }
         let words = kept.len() as u64;
@@ -954,6 +1359,17 @@ fn write_kept(
         writing.slowest_us.fetch_max(took, Ordering::SeqCst);
         if !failed.is_empty() {
             runtime.store().unwritten(failed.iter().cloned());
+        }
+        if let Some((gw, reached)) = reached {
+            // #9515: every word before it is on disk now, but for a Soul whose word or file could not be kept.
+            let refused = stored.iter().filter(|(_, ok)| !ok).map(|(g, _)| g);
+            let behind = failed.iter().chain(refused).cloned().collect();
+            if let Err(e) = reached.write(&behind) {
+                (gw.log)(&format!(
+                    "error: how far each away Soul's words were heard is not written ({}): a gateway started now asks for more again, or counts a gap",
+                    e.kind()
+                ));
+            }
         }
         for ((gw, grant, handle), (recipient, ok)) in to.into_iter().zip(stored) {
             let _on = handle.enter();
@@ -971,15 +1387,27 @@ fn write_kept(
 }
 
 fn source_sequence(item: &[u8]) -> Option<u64> {
+    // The effect carries the envelope sequence directly in field 1.
+    match source_entry(item)?.remove(&1)? {
+        Value::Uint(n) => Some(n),
+        _ => None,
+    }
+}
+/// The world second before the one an entry was said in, all of which came before it (#9515).
+fn source_second(item: &[u8]) -> Option<u64> {
+    // The envelope's time, in microseconds, is the effect's field 2.
+    match source_entry(item)?.remove(&2)? {
+        Value::Uint(at) => (at / SAMPLE_US.unsigned_abs()).checked_sub(1),
+        _ => None,
+    }
+}
+fn source_entry(item: &[u8]) -> Option<BTreeMap<u64, Value>> {
     let v = decode(item).ok()?.value;
     let Value::Bytes(entry) = map(&v)?.get(&2)? else {
         return None;
     };
-    let entry = decode(entry).ok()?.value;
-    // The effect carries the envelope sequence directly in field 1.
-    let m = map(&entry)?;
-    match m.get(&1)? {
-        Value::Uint(n) => Some(*n),
+    match decode(entry).ok()?.value {
+        Value::Map(m) => Some(m),
         _ => None,
     }
 }
@@ -1037,6 +1465,317 @@ mod retention_tests {
                 .unwrap();
         }
         (path, runtime, gw, grant, token)
+    }
+    /// #9515: what was heard is noted for the world, the body and the name it was heard for.
+    #[test]
+    fn i9515_heard_for_one_is_not_heard_for_another() {
+        let id = |n| Id::new(Scope([4; 16]), n).unwrap();
+        let soul = |body, name: &str| Recipient {
+            principal: id(1),
+            body: id(body),
+            name: name.into(),
+        };
+        let world = |name: &[u8]| Hash::of(Purpose::Fixture, name);
+        let one = heard_for(&world(b"a"), &soul(2, "Ada"));
+        assert_eq!(one, heard_for(&world(b"a"), &soul(2, "Ada")));
+        for other in [
+            heard_for(&world(b"b"), &soul(2, "Ada")),
+            heard_for(&world(b"a"), &soul(3, "Ada")),
+            heard_for(&world(b"a"), &soul(2, "Eve")),
+        ] {
+            assert_ne!(one, other);
+        }
+    }
+    /// #9515: a capture let go again and again in one long second of words gives none of them up while each try brings
+    /// some; it gives up after [`TRIES`] in turn that brought nothing.
+    #[test]
+    fn i9515_a_try_that_brings_a_word_starts_the_count_anew() {
+        let mut tries = Tries::default();
+        let second = Some(7);
+        for n in 0..u64::from(TRIES) * 3 {
+            tries.ask(second);
+            // What it had is sent again first, then one it had not.
+            (0..=n).for_each(|had| tries.word(had));
+            assert!(!tries.let_go(true, second), "try {n} brought a word");
+        }
+        // The same words again, and nothing new.
+        for n in 1..=TRIES {
+            tries.ask(second);
+            tries.word(0);
+            assert_eq!(tries.let_go(true, second), n == TRIES, "try {n}");
+        }
+        // A later second is further too, and so is a word of a world whose sequences begin again.
+        for n in 0..u64::from(TRIES) * 2 {
+            tries.ask(Some(n));
+            assert!(!tries.let_go(true, Some(n + 1)));
+        }
+        for _ in 1..TRIES {
+            tries.ask(second);
+            assert!(!tries.let_go(true, second));
+        }
+        tries.anew();
+        tries.ask(second);
+        tries.word(0);
+        assert!(!tries.let_go(true, second));
+        // Nothing owed is nothing given up.
+        for _ in 0..TRIES * 2 {
+            tries.ask(second);
+            assert!(!tries.let_go(false, second));
+        }
+    }
+    /// #9509: a proof is one question, for the bodies of the Soul the token names, and proves only one clear answer:
+    /// one public body tied to that Soul alone. None, another's, two, one that is not public, one tied to two Souls, an
+    /// refusal and an answer of another shape prove nothing; one sealed before the word is asked again. An older world,
+    /// which refuses the question as none it knows, is read whole as before, up to its 16,384 records, and is asked anew
+    /// at the next connection.
+    #[tokio::test]
+    async fn a_body_is_proven_by_one_clear_answer_to_one_question() {
+        use replica::ids::Version;
+        use std::sync::atomic::AtomicU64;
+        let (path, runtime, gw, grant, _) = fixture("whose-body");
+        let Grant::Actor(Actor::Soul(me)) = grant else {
+            unreachable!()
+        };
+        let other = Id::new(Scope([5; 16]), 2).unwrap();
+        let body = |n, owners: &[Id], audience: Value| {
+            let body = Id::new(Scope([6; 16]), n).unwrap();
+            let links = (owners.iter().enumerate())
+                .map(|(k, owner)| {
+                    let link = replica::effects::LinkState {
+                        ty: replica::encode::Name::new("souls:body-of").unwrap(),
+                        ends: [body, *owner],
+                        owner: replica::world_model::End::First,
+                        audience: replica::world_model::Audience::Everyone,
+                    };
+                    let id = Id::new(Scope([8; 16]), n * 10 + k as u64).unwrap();
+                    Value::Array(vec![id.to_value(), link.to_value()])
+                })
+                .collect();
+            let record = Value::Map(BTreeMap::from([
+                (1, body.to_value()),
+                (
+                    2,
+                    Value::Text(replica::encode::Name::new("test:human").unwrap()),
+                ),
+                (5, Value::Map(BTreeMap::from([(1, audience)]))),
+                (6, Value::Map(BTreeMap::new())),
+                (9, Value::Array(links)),
+            ]));
+            Value::Bytes(encode(&record).unwrap())
+        };
+        let everyone = || Value::Uint(1);
+        let mine = |n| body(n, &[me], everyone());
+        let given = |records| BTreeMap::from([(wire::BODIES, Value::Array(records))]);
+        let refusal = |why| Value::Text(replica::encode::Name::new(why).unwrap());
+        let cases = [
+            ("its body", given(vec![mine(1)]), true),
+            (
+                "its body beside another's",
+                given(vec![mine(1), body(2, &[other], everyone())]),
+                true,
+            ),
+            ("none", given(vec![]), false),
+            (
+                "another's",
+                given(vec![body(1, &[other], everyone())]),
+                false,
+            ),
+            ("two of its own", given(vec![mine(1), mine(2)]), false),
+            (
+                "one tied to two Souls",
+                given(vec![body(1, &[me, other], everyone())]),
+                false,
+            ),
+            (
+                "one not public",
+                given(vec![body(1, &[me], Value::Uint(2))]),
+                false,
+            ),
+            (
+                "bytes that do not read",
+                given(vec![Value::Bytes(vec![0xff])]),
+                false,
+            ),
+            ("no records", given(vec![Value::Uint(3)]), false),
+            ("no list", BTreeMap::from([(wire::BODIES, mine(1))]), false),
+            (
+                "a refusal",
+                BTreeMap::from([(wire::REFUSED, refusal("sync-other"))]),
+                false,
+            ),
+        ];
+        let answer = Arc::new(Mutex::new(BTreeMap::new()));
+        let (asks, sealed) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(100)));
+        // An older world: its records by hash, the root's hash, and how many records were read.
+        type Older = (BTreeMap<Vec<u8>, Vec<u8>>, Vec<u8>);
+        let older: Arc<Mutex<Option<Older>>> = Arc::new(Mutex::new(None));
+        let (read, gone) = (
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        // #7515: the socket in the system's temporary folder, never under the checkout, whose path can be too long.
+        let socket = std::env::temp_dir().join(format!("souls-i9509-{}", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (says, counted, version) = (answer.clone(), asks.clone(), sealed.clone());
+        let (old, records_read, leaves) = (older.clone(), read.clone(), gone.clone());
+        let world = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            while let Ok((mut socket, _)) = listener.accept().await {
+                loop {
+                    let len = tokio::select! {
+                        len = socket.read_u32() => len,
+                        () = leaves.notified() => break,
+                    };
+                    let Ok(len) = len else { break };
+                    let mut raw = vec![0; len as usize];
+                    socket.read_exact(&mut raw).await.unwrap();
+                    let Value::Map(m) = decode(&raw).unwrap().value else {
+                        continue;
+                    };
+                    let Some(n) = m.get(&wire::ASK) else { continue };
+                    assert_eq!(
+                        m.get(&wire::ACTOR),
+                        Some(&Value::Bytes(grant.key())),
+                        "for the token's Soul"
+                    );
+                    let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
+                    let older = old.lock().unwrap().clone();
+                    if m.contains_key(&wire::BODIES) {
+                        assert_eq!(m.len(), 3, "and nothing else is asked");
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        let refused = BTreeMap::from([(wire::REFUSED, refusal("sync-ask"))]);
+                        reply.extend(match older {
+                            Some(_) => refused,
+                            None => says.lock().unwrap().clone(),
+                        });
+                    } else if let Some((records, root)) = older {
+                        if let Some(Value::Array(hashes)) = m.get(&wire::RECORDS) {
+                            records_read.fetch_add(hashes.len() as u64, Ordering::SeqCst);
+                            let given = |h: &Value| match h {
+                                Value::Bytes(h) => Value::Bytes(records[h].clone()),
+                                _ => panic!("a hash"),
+                            };
+                            let given = hashes.iter().map(given).collect();
+                            reply.insert(wire::RECORDS, Value::Array(given));
+                        } else {
+                            reply.insert(wire::SCOPE, Value::Array(vec![other.to_value()]));
+                            reply.insert(wire::IDS, Value::Array(vec![Value::Bytes(root)]));
+                        }
+                    } else {
+                        panic!("a world that answers whose body is not read whole")
+                    }
+                    if !reply.contains_key(&wire::REFUSED) {
+                        let at = Version {
+                            lineage: Scope([7; 16]),
+                            zone: other,
+                            epoch: 1,
+                            sequence: version.load(Ordering::SeqCst),
+                        };
+                        reply.insert(1, at.to_value());
+                    }
+                    let out = encode(&Value::Map(reply)).unwrap();
+                    socket.write_u32(out.len() as u32).await.unwrap();
+                    socket.write_all(&out).await.unwrap();
+                }
+            }
+        });
+        let link = tokio::spawn(crate::world_link::run(gw.clone(), socket.clone()));
+        *answer.lock().unwrap() = given(vec![mine(1)]);
+        for _ in 0..200 {
+            if let Owner::Proven(..) = runtime.resolve(&gw, grant, "words", 0).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        for (what, says, proven) in cases {
+            *answer.lock().unwrap() = says;
+            let before = asks.load(Ordering::SeqCst);
+            match runtime.resolve(&gw, grant, "words", 100).await {
+                Owner::Proven(r, _, at) => {
+                    assert!(proven, "{what} proves nothing");
+                    assert_eq!((r.principal, at), (me, 100), "{what}");
+                }
+                Owner::Refused => assert!(!proven && what != "none", "{what}"),
+                Owner::Bodiless => assert_eq!(what, "none"),
+                Owner::Unanswered => panic!("{what} was answered"),
+            }
+            assert_eq!(
+                asks.load(Ordering::SeqCst),
+                before + 1,
+                "{what}: one question"
+            );
+        }
+        // Sealed before the word: asked again until the world has sealed it.
+        *answer.lock().unwrap() = given(vec![mine(1)]);
+        let before = asks.load(Ordering::SeqCst);
+        let later = async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            sealed.store(101, Ordering::SeqCst);
+        };
+        let (owner, ()) = tokio::join!(runtime.resolve(&gw, grant, "words", 101), later);
+        assert!(matches!(owner, Owner::Proven(_, _, 101)));
+        assert!(asks.load(Ordering::SeqCst) > before + 1);
+        // Older worlds: the Soul's body under a root beside `beside` other things; one of them past what is read.
+        let whole = |beside: u64| {
+            let mut records = BTreeMap::new();
+            let mut under = |record: Value| {
+                let Value::Bytes(record) = record else {
+                    unreachable!()
+                };
+                let hash = Hash::of(Purpose::StatePublic, &record).to_bytes();
+                records.insert(hash.clone(), record);
+                Value::Bytes(hash)
+            };
+            let mut children = vec![under(mine(1))];
+            children.extend((0..beside).map(|n| under(body(10 + n, &[], everyone()))));
+            let Value::Bytes(root) = body(2, &[], everyone()) else {
+                unreachable!()
+            };
+            let Value::Map(mut root) = decode(&root).unwrap().value else {
+                unreachable!()
+            };
+            root.insert(10, Value::Array(children));
+            let Value::Bytes(root) = under(Value::Bytes(encode(&Value::Map(root)).unwrap())) else {
+                unreachable!()
+            };
+            (records, root)
+        };
+        let proof = async || runtime.resolve(&gw, grant, "words", 100).await;
+        let asked = || asks.load(Ordering::SeqCst);
+        // The world is another build after the next connection: when its first proof is made, and what it was.
+        let moved = async |to: Option<Older>, records: u64| {
+            let (connection, _) = gw.link.asks_bodies();
+            *older.lock().unwrap() = to;
+            gone.notify_one();
+            while gw.link.asks_bodies().0 == connection {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let (asks_before, read_before) = (asked(), read.load(Ordering::SeqCst));
+            let first = proof().await;
+            assert_eq!(asked(), asks_before + 1, "asked once at a connection");
+            assert_eq!(read.load(Ordering::SeqCst) - read_before, records);
+            first
+        };
+        assert!(
+            matches!(moved(Some(whole(3)), 5).await, Owner::Proven(r, ..) if r.principal == me)
+        );
+        let before = asked();
+        assert!(matches!(proof().await, Owner::Proven(..)));
+        assert_eq!(asked(), before, "an older world is not asked again");
+        assert!(matches!(
+            moved(Some(whole(16_500)), 16_385).await,
+            Owner::Refused
+        ));
+        assert!(
+            matches!(moved(None, 0).await, Owner::Proven(..)),
+            "a new world is asked anew"
+        );
+        gw.closing.send_replace(true);
+        link.abort();
+        world.abort();
+        let _ = std::fs::remove_file(socket);
+        let _ = std::fs::remove_dir_all(path);
     }
     /// #7147: one folder, two runtimes. The second is refused by name while the first holds it and waits; the first
     /// keeps writing words through its writer meanwhile; once it has gone, the second opens the folder and every word

@@ -319,7 +319,8 @@ for (const e of m.entities.values()) {
     if (/pier|bridge/.test(short)) { const bx = b.box, c = Math.cos(wp.yaw), s = Math.sin(wp.yaw), ss = scale.get(e.id)!, hw = bx[0] / 2, hd = bx[2] / 2;
       places.push({ id: `${e.id}.${short}`, of: 'outline', kind: short, entity: e.id, name, polygon: ([[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]] as V2[]).map(([x, z]) => [wp.x + (x * c + z * s) * ss, wp.z + (-x * s + z * c) * ss] as V2) }); continue; }
   }
-  if (d.form === 'area' && e.shape?.area && e.shape.area.length >= 3) {
+  // An area without a name of its own (a step of a flight, #10448) is no place: the place is the named one over it.
+  if (d.form === 'area' && e.name && e.shape?.area && e.shape.area.length >= 3) {
     const pk = (d.components as Record<string, { kind?: string } | undefined>).place?.kind;
     places.push({ id: `${e.id}.area`, of: 'area', kind: typeof pk === 'string' && pk ? pk : (lf ? short : 'outdoor'), entity: e.id, name, polygon: e.shape.area });
   }

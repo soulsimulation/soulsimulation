@@ -4,9 +4,11 @@
 //! ```text
 //! deploy <world> <build hash> [--window-s 60] [--records 200] [--leave-asleep]
 //! deploy <world> <build hash> --rehearse-only [--records 200]
-//! deploy rollback <world> <to hash> --from <hash> [--leave-asleep]
+//! deploy rollback <world> <to hash> --from <hash> [--leave-asleep] [--kinds <dir>] [--entries-within-s 300]
 //! deploy pinned <world>
 //! deploy archived <world>
+//! deploy logged <world>
+//! deploy reads <world> <build hash> --wrote <hash>[,<hash> ...]
 //! ```
 //!
 //! The release probe has its own unpaired operator identity (O18d #3575). It joins through K10/C3, commits an
@@ -22,6 +24,14 @@
 //! it ends `MovedAsleep`, and its next wake runs the new build. A rollback with it pins a sleeper back and starts
 //! nothing. An awake world is restarted and watched as without it.
 //!
+//! A rollback puts back the entries the old build cannot read (#9512, `supervisor::deploy::Deploy::roll_back_with`):
+//! `--kinds` is the library of the release that brought the old build, for a kind the world keeps no earlier entry
+//! of, and `--entries-within-s` the longest that may take before the code goes back without it.
+//!
+//! A rollback killed between its pin and its restart is finished by the same command again: the world is pinned to
+//! `<to hash>` already, and its folder says a rollback from `--from` was under way (`entries.rollback`). Any other
+//! world not pinned to `--from` is refused `rollback.wrong-from`.
+//!
 //! `--rehearse-only` runs the deploy's first step and stops: the build on a scratch copy of the world
 //! (`$WORLDS_ROOT/rehearsals/`), fed the recorded intents and probed by its own operator body there. It reads no pin,
 //! restarts nothing, takes no step lock and writes only under `rehearsals/`; exits 0 when the rehearsal passes.
@@ -30,9 +40,16 @@
 //! it): `archived <why>` when its start would be refused (its archive fence is set, or its directory row is archiving
 //! or archived), else `active`. A release's move leaves such a world as it is (#7677): the row changes before the
 //! host's archive runs, so a failed archive leaves a world serving with no fence that no restart can bring back.
+//!
+//! `logged` prints what a stopped world's log holds (`logged.rs`), and `reads` whether a build reads every schema the
+//! named builds write and every format they keep this world in (`rollback_check`, the rollback's own rule): `reads`, or
+//! `refused: rollback.schema-unread: ...` or `refused: rollback.kept-unread: ...` and exit 1. An archive's restore asks
+//! both (`archive-world.mjs`, #9704), and gives either refusal under the name `rollback.schema-unread`, the line whole
+//! in its detail. Neither reads the directory.
 // Operations, not the engine: the rollback's timeline is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
+mod logged;
 mod step;
 
 use std::path::PathBuf;
@@ -41,9 +58,12 @@ use std::time::Duration;
 use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
 use replica::encode::from_hex;
-use supervisor::World;
-use supervisor::deploy::{Canary, Deploy, Ended, Probe, Systemd, Timeline};
+use supervisor::deploy::{
+    Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, as_kept, log_path, rollback_check,
+    schemas, state_path,
+};
 use supervisor::folder::Folder;
+use supervisor::{World, build_path};
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("deploy: {msg}");
@@ -62,11 +82,37 @@ fn main() {
     let rollback = a.get(1).map(String::as_str) == Some("rollback");
     let pinned = a.get(1).map(String::as_str) == Some("pinned");
     let archived = a.get(1).map(String::as_str) == Some("archived");
-    let at = if rollback || pinned || archived { 2 } else { 1 };
+    let logged = a.get(1).map(String::as_str) == Some("logged");
+    let reads = a.get(1).map(String::as_str) == Some("reads");
+    let at = match rollback || pinned || archived || logged || reads {
+        true => 2,
+        false => 1,
+    };
     let world = World::parse(a.get(at).unwrap_or_else(|| fail("no world named")))
         .unwrap_or_else(|e| fail(e));
     let root = std::env::var_os("WORLDS_ROOT")
         .map_or_else(|| PathBuf::from("/var/lib/souls/worlds"), PathBuf::from);
+    if logged {
+        let log = log_path(&state_path(&root, &world));
+        let found = logged::logged(&log).unwrap_or_else(|e| fail(e));
+        println!("{}", found.json());
+        return;
+    }
+    if reads {
+        let hash = |h: &str| from_hex(h).unwrap_or_else(|e| fail(e));
+        let of = |h: &str| schemas(&build_path(&root, &hash(h))).unwrap_or_else(|e| fail(e));
+        let own = of(a.get(at + 1).unwrap_or_else(|| fail("no build named")));
+        let wrote = get("--wrote").unwrap_or_else(|| fail("no --wrote builds"));
+        let state = state_path(&root, &world);
+        for build in wrote.split(',') {
+            if let Err(why) = rollback_check(&own, &as_kept(of(build), &own, &state), true) {
+                println!("refused: {why}");
+                std::process::exit(1)
+            }
+        }
+        println!("reads");
+        return;
+    }
     let s3;
     let folder;
     let store: &dyn Store = match S3::from_env() {
@@ -145,8 +191,8 @@ fn main() {
         match d.rehearse(&build, &mut probe) {
             Ok(r) => {
                 println!(
-                    "{:>7} ms  rehearsed on {}: {} records copied, {} recorded intents fed, {} named ends \
-                     ({} receipts, refused {:?}); served log kept: {}",
+                    "{:>7} ms  rehearsed on {} (removed since): {} records copied, {} recorded intents fed, {} named \
+                     ends ({} receipts, refused {:?}); served log kept: {}",
                     t0.elapsed().as_millis(),
                     r.scratch.display(),
                     r.copied,
@@ -176,6 +222,24 @@ fn main() {
         // Only the live build is taken back (O18, #2811): the world's pin must be `--from`.
         let live = supervisor::pin(store, &root, &world).map_or_else(|e| fail(e), |(b, _)| b);
         if live != from {
+            // A rollback between these two builds that was killed after its pin is finished (#9512).
+            let (mut tl, t0) = (Timeline::default(), std::time::Instant::now());
+            let mut note = |s: String| tl.0.push((t0.elapsed().as_millis(), s));
+            let finished = match live == build {
+                true => d.finish_roll_back(&build, &from, &mut unit, &mut probe, &mut note),
+                false => None,
+            };
+            if let Some(r) = finished {
+                print(&tl);
+                match r {
+                    Ok(()) => println!("rolled back"),
+                    Err(e) => {
+                        println!("refused: {e}");
+                        std::process::exit(1)
+                    }
+                }
+                return;
+            }
             let live = replica::encode::to_hex(&live);
             println!("refused: rollback.wrong-from: the world is pinned to {live}, not --from");
             std::process::exit(1)
@@ -183,9 +247,21 @@ fn main() {
         // Whether the build being left wrote anything is not known here: assume it did, so the schemas are compared.
         let mut tl = Timeline::default();
         let t0 = std::time::Instant::now();
-        let r = d.roll_back(&build, &from, true, &mut unit, &mut probe, &mut |s| {
-            tl.0.push((t0.elapsed().as_millis(), s))
-        });
+        let kinds = get("--kinds").map(PathBuf::from);
+        let back = Back {
+            kinds: kinds.as_deref(),
+            within: Duration::from_secs(num("--entries-within-s", 300)),
+        };
+        let mut note = |s: String| tl.0.push((t0.elapsed().as_millis(), s));
+        let r = d.roll_back_with(
+            &build,
+            &from,
+            true,
+            Some(back),
+            &mut unit,
+            &mut probe,
+            &mut note,
+        );
         print(&tl);
         match r {
             Ok(()) => println!("rolled back"),

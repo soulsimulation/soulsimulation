@@ -91,9 +91,12 @@ node v2/tools/walk-gate/walk.mjs --write                    # accept a deliberat
 node --test v2/tools/walk-gate/walk-gate.test.mjs           # the gate, and the faults it plants (V3-walk, nightly)
 ```
 
-It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on the nightly's
-`facts-sim-1` leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
-worse, is in the same pull request as the change that moves it, with one line saying why.
+It needs cargo and the workspace's packages (the facts are the repository's own export). It runs on a pull
+request that changes a file under `worlds/templates/` (job `v2-walk`, about 7 minutes), on the nightly's `facts-sim-1`
+leg (`v2/tools/ci.sh`, step `walk-gate`) and as the release gate's V3-walk. A baseline change, better or
+worse, is in the same pull request as the change that moves it, with one line saying why. A change of Eden's own template
+also runs two of its facts tests (job `v2-eden-uses`, about 10 minutes): each water has its punt at its landing, and a medium body
+can use what a standard one can.
 
 ## Crowd gate
 
@@ -150,7 +153,7 @@ PR that causes it; and V3-bundle in the release gate. A PR that changes only the
 `tools/test-harness/e2e-controls/controls.mjs` opens every moved world's page (`/w/<slug>/` whose config carries
 `v2Stream`) in headless Chromium and clicks each main header control. Time: the header's one time control is the pill
 (it must read "Live", with no other time control beside it); every time control is pressed in the panel it opens: Pause
-(the pill reads "Recorded · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
+(the pill reads "Earlier · <clock>" and the clock holds), Play (it runs), Back 1 min (it must land about 60 s earlier
 on the same page, never "could not be loaded"), Back again, From the start, Link to this moment (the button says
 "Copied"; the link opened in a new tab must show that moment) and Return to live (the pill reads "Live"). Then the
 Broadcast menu, the sound switch, Explore, its places, following a Soul from
@@ -258,8 +261,8 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
   target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
   the daily full run and the remote gate are the net after merging.
-- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest` changes, and
-  in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
+- **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest`, a kind
+  (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
 - **`proof-ok` and `fragment` never block.** Both report success on every PR and merge group: no proof tier, journal
   entry, maintainer sign-off or changelog fragment is required. `fragment` logs a warning for a malformed fragment.
@@ -286,6 +289,11 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   form-rules tests over `packages/form-rules/cases`. Only a change under `content/kinds/`, `packages/form-rules/` or
   `tools/entry/` picks it; a full-scope diff (the lockfile, `.github/`, an unmapped path) does not (`pathsOnly` in
   `ci-scope.mjs`). The daily full run always runs it.
+- **A change in a folder whose readers are known runs only the v2 legs that read it** (#9723): `mars/`, worldd's own tests
+  and `v2/tools/ops/` (`KNOWN_READERS` in `ci-scope.mjs`). Any other file runs what it did, and one no rule names runs every
+  job. `ci-scope.test.mjs` looks for each reader in the code: when it names a new one, find the leg that runs it, then add
+  that leg to the folder's or take the file off the list. The sim leg also leaves out the sim crate's tests and the hatch
+  (`V2_SKIP`) when nothing they read changed (`NOT_SIM`). The daily full run runs every leg and step.
 - **The decoder tests run in the `decoder` leg.** It builds the replica WASM package, sets `SOULS_REPLICA_PKG` and runs
   the two tests that skip without it (`canonical-appearance.test.mjs`, `creator-build.test.ts`), failing if either skips;
   only a change to `v2/crates/replica/`, `v2/Cargo.lock` or those tests' files picks it, and the daily full run (#5744).
@@ -326,7 +334,9 @@ green full run; after a red one, one more full run goes ahead if main has moved 
 full run also builds a bay five times and the shade once through real clients (job `client-builds`,
 `tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
 `look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
-six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. The daily run on
+six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. It also runs one local
+world with ten Souls for 75 minutes and fails when a process's memory keeps climbing, naming it, or when the world's
+history archive was not running all through (job `memory-flat`, `tools/bench/memory-flat/run.mjs`, #8111, #9795). The daily run on
 main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
 the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
 (#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
@@ -356,11 +366,11 @@ the tools' folders that need no Rust, media, ffmpeg or browser (`TOOL_DIRS` in `
 `mars-engine` those beside the renderer's sources. The few too slow for a pull request (`SLOW`) run daily, in `packages`.
 What only a person starts is listed by name with its reason (`BY_HAND` in `.github/scripts/tests-not-run.mjs`).
 
-**Engine v2 (`v2/`).** Nine parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
+**Engine v2 (`v2/`).** Ten parallel CI legs build and test the Rust workspace under `v2/` with `v2/tools/ci.sh <leg>`,
 on the toolchain `v2/rust-toolchain.toml` pins, with a cargo cache keyed on that file and `v2/Cargo.lock` (every cargo build in `ci.yml` keeps line numbers only,
 `CARGO_PROFILE_DEV_DEBUG=line-tables-only`, which the key's `lt` names, so the target and the cache stay small, #8947; every leg
-restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs format, Clippy, the small checks
-and every package's tests but sim's and worldd's; `v2-sim` and `v2-worldd` run those two packages' tests, all but
+restores it; `v2-rust` saves it on main, on a miss: an entry saved from a pull request would evict main's); they skip the pnpm install. `v2-rust` runs the small Node checks
+and every package's tests but sim's and worldd's; `v2-sim` (with Clippy, the format check and the other rules that build nothing) and `v2-worldd` run those two packages' tests, all but
 worldd's `tests/edit_served.rs`, which runs in two halves, every second test of its list each, as `v2-worldd-edit-0` and
 `-1` (31 to 39 minutes in one job on 21 Dec, and past the 45-minute limit on a slow runner, #9266), and worldd's long test files (`v2/tools/ci.sh`
 `WORLDD_LONG`, about 16 minutes on 7 Dec), which run as `v2-worldd-long` (#6793), and its slow ones (`WORLDD_SLOW`,
@@ -521,6 +531,102 @@ tool refuses to run outside CI, because it installs a real OS job. Restart and l
 ```sh
 gh workflow run away-native.yml --ref main -f idle_minutes=60
 ```
+
+## Memory over hours (#8107)
+
+`node tools/bench/memory-flat/run.mjs --out <folder>` (Linux) runs one local world on Eden's template with everything
+that serves it, 20 scripted Souls, two real Soul clients, two hosted ones and one open page for two hours, with a world
+restart at minute 60, and reads each process's memory every 15 s: the world's own bytes in use less its archive's open
+object (kept until it makes 64 MiB, then written), proportional set size with swapped pages for the others. The table
+gives each process at minute 20 and at the end, and its slope: the least-squares line of the 5-minute medians; the
+world with that object too, not judged. A process passes under 5 MB an hour and within 10 % of minute 20. A run whose
+archive is not `current` from its first minutes on fails, for a world without an archiver is about 220 MB smaller, and
+so does one whose open object passes 64 MiB, for a buffer past its limit is a leak. `slope.mjs <folder>` makes the
+table again from a run's samples, also while it runs. Pin it to cores of its own (`taskset -c`): the
+file has the machine's load beside every reading.
+
+`--snapshots <minute>,<minute>` keeps heap snapshots, and `heap.mjs <snapshot>` names their largest holders. A run that is
+judged takes none: a Node process is two to three times its size from its first snapshot on.
+
+`client.mjs` measures one real Soul client, one after another for each client source named, idle or with `--busy <n>`
+scripted Souls around it.
+
+## The page with many Souls (#8116)
+
+`node tools/bench/capacity/page/page.mjs` measures the world's page in a real browser with 12, 50, 200 and 500 Souls
+walking in a local Eden, seeded and served as soul.game serves one (fake minds). It opens the page as a desktop, as a
+laptop (the processor slowed twice) and as a phone (slowed four times), with the free view and with the live director
+(`--cameras free,follow` adds one Soul's own link), and writes when the loading card lifts, how long bodies stand as
+plain figures after it, frame times, long tasks, draws, triangles, memory, the time until the first Soul moves and a processor
+profile by source file, with the owner's bars marked. It needs a graphics card: a software renderer ends the run.
+
+The Souls first walk in from where they are seeded, for up to `--gather-sec` (900). `--hour` (12:00) is the time of day
+the page shows: lamps cost at night. A page that does not arrive in five minutes is a result: its row says so, with a
+picture and a profile of the wait, and a page slowed as much or more is not waited for again at that size. `--out` is a
+fresh folder each time.
+
+```sh
+pnpm --filter @souls/web exec vite build --sourcemap   # names in the profile; a plain build works too
+CUDA_VISIBLE_DEVICES=0 node tools/bench/capacity/page/page.mjs --out .local/page-bench
+node tools/bench/capacity/page/page.mjs --souls 50 --repeats 4 --ab 'off=some=0;on=some=1'   # one change, before and after
+```
+
+## Look proof: matched frames and frame time (#9590)
+
+`node tools/look-proof/look-proof.mjs` takes a before and an after frame of a world from fixed cameras, with the look
+switch off and on, puts them side by side with labels, and prints what a frame costs on each side. It is run by hand on
+a machine with a graphics card; it is not part of `ci`.
+
+```sh
+export PLAYWRIGHT_BROWSERS_PATH=<folder>                       # only if Chromium is not in Playwright's usual place
+(cd apps/web && SIM_ASSETS_CDN_ENABLED=1 node node_modules/vite/bin/vite.js build)    # your branch's page, a few seconds
+node tools/look-proof/look-proof.mjs --dist apps/web/dist --set day,guard --out .local/look
+node tools/look-proof/look-proof.mjs --dist apps/web/dist --view glassclose --hour 16:40 \
+  --values 'soft={"glass":{}}' --values 'strong={"glass":{}}'     # before, soft and strong side by side
+node tools/look-proof/look-proof.mjs --set quick --before-only  # the page as released, one column
+node tools/look-proof/compare.mjs .local/look-a .local/look-b   # how far two runs are apart, frame by frame
+```
+
+`--set` is `quick`, `day`, `close`, `glass`, `dusk`, `night`, `dome` (its eight cameras), `all` (at 12:00, 16:40 and
+22:30) or `guard` (Eden's town and its library, which a look for another world must not change). `--view`, `--hour`,
+`--tier full|phone`, `--weather`, or `--eye x,y,z --at x,y,z --fov 45`, choose more exactly; `--help` lists the rest. `--out`
+gets one picture per frame, a sheet per view, `sheet-all` and `run.json`.
+
+**A branch before its release.** With `--dist` the tool opens the world's real address and answers for the page itself:
+the document and every file the build holds come from the local build, through the browser's request interception. The
+world's config and clock are taken from the page the site sent; the stream, the replica and the models come from the
+real servers, as for any visitor. There is no local world, server or port. Each page is a fresh browser context with no
+stored state, so nobody is signed in. `--dist-before` compares two builds.
+
+**One moment, many runs.** `--keep <dir>` saves what the page loads (its document, the world's state, kinds, models) into a
+folder while a run goes on as usual; `--kept <dir>` answers later runs from there. Every clock of the page and its workers
+then stands at the moment that was kept, so each run shows the same world, on any machine, and the live world is visited
+once. Model files that the folder lacks still come from their real address; anything else it lacks is answered "not
+there" and named. Nothing is sent and no socket is opened. It works with `--dist` as well as with the page as released.
+
+**One page, both sides.** Where the page can flip the look (`window.__soulsLookNext`), both frames and all timings come
+from one page load, off and on in turn. `--reload` loads a page for each side: slower, and the only way to see what the
+look does at a page's start.
+
+**What holds still.** The page's clock is held for every frame, landed on the same instant in every run, and the camera's
+position, direction and field of view are pinned at each draw. The canvas is read in the frame that drew it, never
+through the browser's screenshot. A frame is kept once two in a row are the same picture; one that never settles is
+named. Within one page the dome's frames are the same to the byte with an empty look; in Eden a speck of the live world
+can still change (26 pixels were seen once). Between two runs of one build the camera does not shift by a pixel; what
+differs is how far the clouds (and their shadows) have drifted, a fraction of a cloud, and what the live world itself
+moves: Souls, Eden's balloons and boats.
+
+**What the times show.** `frame` is one frame from start to drawn, with the frame limit off: the page's script and then
+the graphics card, one after the other, where a screen lets them overlap; it holds about a millisecond of the
+measurement's own. `GPU` is the graphics card's own time for that frame, the number to hold against a budget. `script`
+is the page's code. Each repeat times off, then on; the table gives the median of the repeats, the median change with its
+smallest and largest, and the machine's load average before and after. They are one machine and one run each. They do not
+show a first link of shaders, loading, memory, a hot laptop or a phone (`--tier phone` is the phone's page on this
+machine). When other work is running, trust the change more than the two numbers, and not even the change when its
+smallest and largest have different signs.
+
+`--lock <folder>` makes runs that share the folder take turns: one browser at a time. A lock whose run was killed goes
+stale after ten minutes. Read every frame before you publish it, and never commit one.
 
 ## Away at scale (#5888)
 

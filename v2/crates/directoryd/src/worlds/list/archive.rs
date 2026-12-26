@@ -2,6 +2,8 @@
 use super::*;
 
 pub const FIELD: &str = "_archive";
+/// The refusal of a world whose accepted handoff is not finished: it has no creator to read.
+pub const HANDOFF_PENDING: &str = "archive-handoff-pending";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Phase {
@@ -45,7 +47,7 @@ pub(super) fn active(row: &Json) -> R<()> {
 fn read<S: Store>(store: &S, row: &Json) -> R<Phase> {
     let owner = handoff::ownership(store, row)?;
     let creator = owner.creator.ok_or_else(|| Refusal {
-        name: "archive-handoff-pending",
+        name: HANDOFF_PENDING,
         detail: "finish the accepted handoff first".into(),
     })?;
     let mut phase = Phase {
@@ -122,14 +124,19 @@ pub fn list<S: Store>(store: &S) -> R<Vec<Phase>> {
         .collect()
 }
 
-/// The supervisor uses this only for the matching instance, never another world's failure.
+/// The supervisor uses this only for the matching instance, never another world's failure. While an accepted handoff
+/// is being finished the world has no creator to read a [`Phase`] for, but its row says all the same whether it is
+/// archived: blocked if so, else refused [`HANDOFF_PENDING`], which so says that the world is active.
 pub fn instance_blocked<S: Store>(store: &S, lineage: &[u8; 16], zone: Id) -> R<bool> {
     let (_, rows) = read_rows(store)?;
     for row in rows {
         if row.get("lineage").and_then(Json::as_str) == Some(to_hex(lineage).as_str())
             && row.get("zone").and_then(Json::as_str) == Some(principal_text(zone).as_str())
         {
-            let phase = read(store, &row)?;
+            let phase = match read(store, &row) {
+                Err(e) if e.name == HANDOFF_PENDING && active(&row).is_err() => return Ok(true),
+                phase => phase?,
+            };
             return Ok(matches!(phase.state.as_str(), "archiving" | "archived"));
         }
     }
@@ -142,6 +149,19 @@ pub fn begin<S: Store>(
     who: Option<Id>,
     confirmation: &str,
     restore: bool,
+) -> R<Phase> {
+    begin_if(store, world, who, confirmation, restore, || Ok(()))
+}
+
+/// [`begin`], asking `check` last, just before the row is marked (and again whenever the write is tried again): its
+/// refusal leaves the row as it was. An archive or restore already under way is given back without asking.
+fn begin_if<S: Store>(
+    store: &S,
+    world: &str,
+    who: Option<Id>,
+    confirmation: &str,
+    restore: bool,
+    check: impl Fn() -> R<()>,
 ) -> R<Phase> {
     let (etag, rows) = read_rows(store)?;
     let (_, phase) = write_rows(store, etag, rows, |rows| {
@@ -163,7 +183,7 @@ pub fn begin<S: Store>(
             if confirmation != world {
                 return refuse("archive-confirmation", "type the exact world name");
             }
-            if row.get("_handoff_offer").is_some() {
+            if offered(row) {
                 return refuse(
                     "archive-handoff-pending",
                     "cancel the offered handoff first",
@@ -183,6 +203,7 @@ pub fn begin<S: Store>(
                 return refuse("archive-not-archived", "archive must finish first");
             }
         }
+        check()?;
         phase.generation = phase.generation.checked_add(1).ok_or_else(|| Refusal {
             name: "archive-generation",
             detail: "archive generation exhausted".into(),
@@ -200,6 +221,113 @@ pub fn begin<S: Store>(
         Ok(phase)
     })?;
     Ok(phase)
+}
+
+/// Whether `row` holds a handoff offer that can still be accepted: one past its expiry stands in nobody's way (as
+/// `begin_handoff` refuses it, `handoff-expired`).
+fn offered(row: &Json) -> bool {
+    row.get("_handoff_offer")
+        .and_then(|offer| offer.get("expires"))
+        .and_then(Json::as_u64)
+        .is_some_and(|expires| crate::accounts::serve::now() < expires)
+}
+
+/// How many Souls live in a world ([`http::operator_souls`]): all of them, and those of other people than its creator.
+/// The operator's test Souls do not count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Living {
+    pub souls: u64,
+    pub others: u64,
+}
+
+/// The operator's archive of `world` (#8083), for root on the world's own machine: the same mark on the same row as the
+/// creator's, begun in the name of its current creator. With `asked` `None` it only looks: the row as it is and, for an
+/// active world, how many Souls live there. With the typed name and the number of Souls the operator was told, it marks
+/// the row; the Souls are counted again right before the mark, so one that came or left since is refused
+/// `archive-souls-changed` with the new number (its detail). An archive already begun is given back as it is, so the
+/// same command goes on from there.
+pub fn operator<S: Store>(
+    store: &S,
+    world: &str,
+    asked: Option<(&str, u64)>,
+    living: impl Fn() -> R<Living>,
+) -> R<(Phase, Option<Living>)> {
+    let (_, rows) = read_rows(store)?;
+    let mut named = rows
+        .iter()
+        .filter(|r| r.get("name").and_then(Json::as_str) == Some(world));
+    let row = named.next().ok_or_else(|| Refusal {
+        name: "world-missing",
+        detail: "world not found".into(),
+    })?;
+    if named.next().is_some() {
+        return refuse("archive-name-several", "more than one world has this name");
+    }
+    let phase = read(store, row)?;
+    if let Some((confirmation, told)) = asked {
+        let check = || {
+            let souls = living()?.souls;
+            if souls != told {
+                return refuse("archive-souls-changed", souls.to_string());
+            }
+            Ok(())
+        };
+        let who = Some(phase.creator);
+        let begun = begin_if(store, world, who, confirmation, false, check)?;
+        return Ok((begun, None));
+    }
+    if row.get("ready") == Some(&Json::Bool(false)) {
+        return refuse("archive-world-starting", "world creation must finish first");
+    }
+    if offered(row) {
+        return refuse(
+            "archive-handoff-pending",
+            "cancel the offered handoff first",
+        );
+    }
+    let souls = if phase.state == "active" {
+        Some(living()?)
+    } else {
+        None
+    };
+    Ok((phase, souls))
+}
+
+/// A refusal of [`operator`] as the supervisor prints it.
+pub fn refused(e: &Refusal) -> Json {
+    json!({"refused": e.name, "detail": e.detail})
+}
+
+/// How many Souls live in `world`, asked of the directory at `base` on this machine ([`http::operator_souls`]). It is
+/// asked, not read from the files: the directory holds its account store under SQLite's exclusive lock while it runs,
+/// and that store alone says which account the creator is and who owns the Souls brought over. `archive-souls-unknown`
+/// when there is no number to be had.
+pub fn living_at(base: &str, world: &str) -> R<Living> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .build()
+        .into();
+    let answer = agent
+        .post(&format!("{base}{}", http::OPERATOR_SOULS))
+        .header("content-type", "application/json")
+        .send(json!({ "world": world }).to_string().as_bytes());
+    let text = answer
+        .map_err(|e| e.to_string())
+        .and_then(|mut a| a.body_mut().read_to_string().map_err(|e| e.to_string()))
+        .or_else(|e| refuse("archive-souls-unknown", e))?;
+    let value: Json = serde_json::from_str(&text).unwrap_or(Json::Null);
+    let number = |key| value.get(key).and_then(Json::as_u64);
+    match (number("souls"), number("others")) {
+        (Some(souls), Some(others)) => Ok(Living { souls, others }),
+        _ => refuse(
+            "archive-souls-unknown",
+            value
+                .get("refused")
+                .and_then(Json::as_str)
+                .unwrap_or("no number in the directory's answer"),
+        ),
+    }
 }
 
 /// An operation's acknowledgement cannot commit over a changed owner, request or generation.
@@ -298,7 +426,7 @@ pub(super) fn would_begin<S: Store>(store: &S, world: &str) -> bool {
         return false;
     };
     row.get("ready") != Some(&Json::Bool(false))
-        && row.get("_handoff_offer").is_none()
+        && !offered(row)
         && read(store, row).is_ok_and(|p| p.state == "active")
 }
 

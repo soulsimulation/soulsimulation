@@ -106,8 +106,12 @@ mod tall_tests;
 mod tests;
 pub mod trail;
 pub mod turn;
+mod whole;
+
+pub use whole::Reading;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use replica::effects::{Body as EffectBody, Change, ChangeRec, Header, Refusal, Rest, TransferRec};
 use replica::group::{Belonging, Group, Leave, Member, Outline};
@@ -118,7 +122,8 @@ use replica::time::Micros;
 use replica::tree::{Handle, Tree};
 use replica::world_model::{Audience, plain};
 
-use crate::ground::scene::{FLOOR, GROUND, Scene, Terrain, Xform, Xz, carried, xform_to};
+use crate::ground::grid::{BoxGrid, CELL};
+use crate::ground::scene::{FLOOR, GROUND, Scene, Xform, Xz, carried, xform_to};
 use crate::ground::{BODY_HIGH, BODY_LOW};
 use crate::slots::hands::{Entry, Log};
 
@@ -192,6 +197,18 @@ pub const F_SET_DOWN: u64 = 151;
 /// which keeps no carry, sets a load still held down on that floor. Only on the node, so it survives a restart. 164:
 /// the next free after [`F_HELD`] (163).
 pub const F_FLOOR: u64 = 164;
+/// A crew's load a start leaves held (#9464), a field of its activity node: `[load id, why, build, tried, at]` while it
+/// is: an earlier start of the same `build` ended itself while it worked out where to set that load down (its tick
+/// passed the watchdog's limit), told by the note of unix ms `at`; `tried` is 1 once one ended so again when the crew
+/// asked or left, 2 once the work was seen to be quick beside the clock, 3 once one ended so even then. `[at]` once the load is out of the crew's slot, so the same note is never taken twice. Only on the
+/// node, so a restart reads it with no note, and it goes with its crew. 166: the next free after worldd's 165.
+pub const F_LEFT_HELD: u64 = 166;
+/// Where and when a load was let go in the air with nobody left at it (#9493), a field of the load's own node:
+/// `[pose, world time in µs]`, the pose as [`Pose::to_value`] writes it, set as the last carrier goes and no place near
+/// takes the load; `[]` once it is anywhere else: taken up, moved by a creator, or down. Only while the load is at that
+/// very pose is it one that hangs: where a thing is says nothing of why, and a creator may want one in the air. 167:
+/// the next free after [`F_LEFT_HELD`] (166).
+pub const F_LEFT_IN_AIR: u64 = 167;
 /// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
 /// before a crew first took it up from rest (its support and the slot of it it was in, if any, its position and turn
 /// there), as [`Pose::to_value`] writes a pose; `[]` once it is laid back there. Written in the same part as the take
@@ -297,11 +314,44 @@ pub const HOIST_PACE: i64 = 1_000_000;
 pub const HOIST_LEAST: i64 = 12;
 pub const HOIST_MOST: i64 = 24;
 
+/// How far apart the rings are on which a place beside is looked for, µm ([`Carry::clear_aside`]).
+const RING: i64 = 100_000;
+/// How far apart the places are that all the looks between those rings take together, µm, and how many looks that is
+/// ([`shift_of`]).
+const FINE: i64 = 25_000;
+pub const SHIFTS: u32 = ((RING / FINE) * (RING / FINE)) as u32;
+
+/// #9719: how far the places of the `n`th look between the rings lie from whole rings along each axis, µm. Always in
+/// this one order, so that which place is found first follows from what stands there alone.
+pub fn shift_of(n: u32) -> Xz {
+    let side = RING / FINE;
+    let n = i64::from(n % SHIFTS);
+    [n % side * FINE, n / side * FINE]
+}
+
+/// The places out to `far` that lie whole rings from `shift` along both axes, nearest first, each as its distance and
+/// its direction (ppm of a unit step).
+fn places_between(shift: Xz, far: i64) -> Vec<(i64, [i64; 2])> {
+    let n = far / RING + 1;
+    let mut all: Vec<(i64, [i64; 2])> = (-n..=n)
+        .flat_map(|i| (-n..=n).map(move |j| [i * RING + shift[0], j * RING + shift[1]]))
+        .filter_map(|d| {
+            let r = len(d);
+            (r > 0 && r <= far).then(|| (r, d.map(|v| v * 1_000_000 / r)))
+        })
+        .collect();
+    all.sort_unstable();
+    all
+}
+
 type Corner<'a> = dyn FnMut(Xz, Id, &Quad, [i64; 2]) -> Option<Xz> + 'a;
 struct Detour<'a> {
     reaches: &'a dyn Fn(Xz) -> bool,
     corner: &'a mut Corner<'a>,
 }
+
+/// How far beside to look, between which rings if not on them, and which places are wanted by where they are.
+type Among<'a> = (i64, Option<Xz>, Option<&'a dyn Fn(Xz) -> bool>);
 
 /// Longest path that can be timed on a single hoist leg without speeding it up.
 const LEG_LIMIT: i64 = HOIST_PACE * HOIST_TICK * HOIST_MOST / 1_000_000;
@@ -368,6 +418,10 @@ pub struct LiftClock {
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
     missing_origin: bool,
+    /// Its landing was refused for somebody in its way, and is asked again (#9665).
+    pub held_off: bool,
+    /// A lift undone: it goes back along its own track to where the load lay (#9665).
+    pub undoes_lift: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -410,6 +464,7 @@ impl Hoist {
         let paused = now.checked_sub(last)?.saturating_sub(HOIST_TICK).max(0);
         self.t1 = self.t1.checked_add(paused)?;
         self.clock = LiftClock {
+            undoes_lift: true,
             ground: Some(ground),
             last: Some(last.checked_add(paused)?),
             paused,
@@ -1517,8 +1572,8 @@ pub fn pair_sides(grips: &[i64], sides: &[i64]) -> Vec<Option<usize>> {
     out
 }
 
-/// A grip that lies within this of its load's centre line across the carry is on the line (a beam's): a side carrier
-/// on either side may hold it. One farther off lies at an edge (a sheet's side grip).
+/// A grip that lies within this of its load's centre line (its own long axis, however it lies between its carriers) is
+/// on the line (a beam's): a side carrier on either side may hold it. One farther off lies at an edge (a sheet's side grip).
 pub const ON_LINE: i64 = 10_000;
 
 /// [`pair_sides`] for a load whose grips between its ends may lie off its centre line (a sheet's, one on each long
@@ -1798,9 +1853,6 @@ fn bounds(q: &Quad) -> [i64; 4] {
         })
 }
 
-/// Cells of the index, µm.
-const CELL: i64 = 4_000_000;
-
 /// Preserve the surface used for body-height and overhead boxes. Only a box that
 /// was below every such span needs a new reference height. A nearby higher floor
 /// must never turn an existing lintel into a low support.
@@ -1824,10 +1876,9 @@ fn floor_band(y0: i64, y1: i64, levels: impl Iterator<Item = i64> + Clone) -> Op
 /// that rise above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
-    pub quads: Vec<Quad>,
-    /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
-    /// passes it).
-    pub heights: Vec<[i64; 2]>,
+    /// Shared with the copies of this geometry until one is written to: a ground's is read many times a tick and is
+    /// large (#9440).
+    boxes: Arc<FixedBoxes>,
     /// On a floor: the height in its frame (its building's, the same on every storey) its boxes are measured from, its
     /// own surface's; a reader standing at another height takes them from there ([`Fixed::seen_from`], #8766). None on
     /// the open ground, where each box is measured from the ground under it.
@@ -1835,7 +1886,30 @@ pub struct Fixed {
     /// On a floor: its building's boxes that do not rise above [`Fixed::level`] (a storey below, a footing), each with
     /// its span from that level. No reader at that level meets them; one standing lower may.
     under: Vec<(Quad, [i64; 2])>,
-    cells: BTreeMap<(i64, i64), Vec<u32>>,
+}
+
+/// The boxes of a [`Fixed`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FixedBoxes {
+    pub quads: Vec<Quad>,
+    /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
+    /// passes it).
+    pub heights: Vec<[i64; 2]>,
+    cells: BoxGrid,
+}
+
+impl std::ops::Deref for Fixed {
+    type Target = FixedBoxes;
+    fn deref(&self) -> &FixedBoxes {
+        &self.boxes
+    }
+}
+
+/// Writing takes a copy of its own first, where the boxes are shared.
+impl std::ops::DerefMut for Fixed {
+    fn deref_mut(&mut self) -> &mut FixedBoxes {
+        Arc::make_mut(&mut self.boxes)
+    }
 }
 
 impl Fixed {
@@ -1845,7 +1919,28 @@ impl Fixed {
     /// measured from the floor's own surface, never from the building's origin, so on any storey a box is as high as
     /// it stands over that storey, and one that stands on another is not on this one. Readers whose carriers stand at
     /// another height of that building (a stair, the next storey) take it from there ([`Fixed::seen_from`]).
+    ///
+    /// The open ground's is kept between readings and only what has changed is read again (#9440, [`whole`]): the
+    /// same boxes in the same order as [`Fixed::afresh`].
     pub fn of(tree: &Tree, ground: Id) -> Result<Fixed, String> {
+        if let Some(fixed) = whole::read_already(tree, ground) {
+            return Ok(fixed);
+        }
+        let fixed = whole::of(tree, ground).unwrap_or_else(|| Fixed::afresh(tree, ground))?;
+        whole::keep_for_now(tree, ground, &fixed);
+        Ok(fixed)
+    }
+
+    /// Runs `look`, in which [`Fixed::of`] reads each ground of `tree` once: a look at many places beside a load asks
+    /// for the same ground at each, and to see that nothing of it changed is to go over every node on it (#10083).
+    /// `tree` is borrowed all the while, so nothing can write to it. Another tree in it, a copy that is planned on, is
+    /// read as ever.
+    pub fn at_one_time<T>(tree: &Tree, look: impl FnOnce() -> T) -> T {
+        whole::at_one_time(tree, look)
+    }
+
+    /// [`Fixed::of`] read whole from `tree`, nothing kept.
+    pub fn afresh(tree: &Tree, ground: Id) -> Result<Fixed, String> {
         let gh = tree.handle(ground).ok_or("no such ground")?;
         // A node that is neither an open ground nor a floor has no ground of its own, so nothing on it is cut out of
         // a walk: it has no fixed geometry (0.135 C7: a carry over it is not stopped for want of a scene).
@@ -1868,15 +1963,9 @@ impl Fixed {
         let mut quads: Vec<Quad> = Vec::new();
         let mut heights = Vec::new();
         for s in &scene.solids {
-            let c = s
-                .ring
-                .iter()
-                .fold([0, 0], |a, p| [a[0] + p[0] / 4, a[1] + p[1] / 4]);
-            let g = Terrain::ground(t, c[0], c[1], s.y0);
-            // A load can hang below a walking step or extend above the workers.
-            if s.y1 > g {
-                quads.push(s.ring);
-                heights.push([s.y0 - g, s.y1 - g]);
+            if let Some((q, h)) = whole::over_ground(t, s) {
+                quads.push(q);
+                heights.push(h);
             }
         }
         // The lowest floor of each building: by parent, the floor whose frame stands lowest on the ground.
@@ -1903,23 +1992,9 @@ impl Fixed {
             }
         }
         for &(_, h) in lowest.values() {
-            let id = tree.node(h).ok_or("a node that is gone")?.id();
-            let x = xform_to(tree, h, gh)?;
-            // Ground cover (a footpath, a lawn) is walked as the open ground and has no scene of its own.
-            let Ok(s) = Scene::of(tree, id) else {
-                continue;
-            };
-            for b in &s.solids {
-                let Some(band) = floor_band(b.y0, b.y1, s.surfaces.iter().map(|f| f.y)) else {
-                    continue;
-                };
-                heights.push(band);
-                let mut q = [[0; 2]; 4];
-                for (k, v) in b.ring.iter().enumerate() {
-                    let p = x.point(Vec3::new(v[0], 0, v[1]))?;
-                    q[k] = [p.x, p.z];
-                }
+            for (q, band) in whole::on_lowest(tree, gh, h, None)? {
                 quads.push(q);
+                heights.push(band);
             }
         }
         Ok(Fixed::with_heights(quads, heights))
@@ -1964,15 +2039,9 @@ impl Fixed {
     /// This geometry with more outlines on its ground, each with its height span measured as its own are (from the
     /// floor's own surface on a floor, [`Fixed::level`]): they are read from another height with them.
     pub fn with(&self, quads: &[Quad], heights: &[[i64; 2]]) -> Fixed {
-        let mut q = self.quads.clone();
-        let mut h = self.heights.clone();
-        q.extend_from_slice(quads);
-        h.extend_from_slice(heights);
-        Fixed {
-            level: self.level,
-            under: self.under.clone(),
-            ..Fixed::with_heights(q, h)
-        }
+        let mut all = self.clone();
+        all.add(quads.iter().copied().zip(heights.iter().copied()));
+        all
     }
 
     /// Outlines of any height.
@@ -1983,21 +2052,30 @@ impl Fixed {
 
     /// Outlines, each with its height span above its floor (µm).
     pub fn with_heights(quads: Vec<Quad>, heights: Vec<[i64; 2]>) -> Fixed {
-        let mut cells: BTreeMap<(i64, i64), Vec<u32>> = BTreeMap::new();
-        for (k, q) in quads.iter().enumerate() {
-            let b = bounds(q);
-            for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-                for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                    cells.entry((i, j)).or_default().push(k as u32);
-                }
-            }
-        }
-        Fixed {
-            quads,
-            heights,
+        let mut all = Fixed {
+            boxes: Arc::default(),
             level: None,
             under: Vec::new(),
+        };
+        all.add(quads.into_iter().zip(heights));
+        all
+    }
+
+    /// More outlines, last. With none, what is shared stays shared.
+    fn add(&mut self, more: impl Iterator<Item = (Quad, [i64; 2])>) {
+        let mut more = more.peekable();
+        if more.peek().is_none() {
+            return;
+        }
+        let FixedBoxes {
+            quads,
+            heights,
             cells,
+        } = &mut **self;
+        for (q, height) in more {
+            cells.enter(quads.len() as u32, bounds(&q));
+            quads.push(q);
+            heights.push(height);
         }
     }
 
@@ -2064,25 +2142,18 @@ impl Fixed {
             }
             overlap(q, f)
         };
-        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                for &k in self.cells.get(&(i, j)).into_iter().flatten() {
-                    let f = &self.quads[k as usize];
-                    let [lo, hi] = self.heights[k as usize];
-                    let meets = lo < band[1] && hi > band[0];
-                    if !meets {
-                        continue;
-                    }
-                    let hit = meets_plan(f);
-                    #[cfg(test)]
-                    assert_eq!(hit, overlap(q, f));
-                    if hit && !but.contains(f) {
-                        return Some((f, [lo, hi]));
-                    }
-                }
+        let k = self.cells.first(b, |k| {
+            let f = &self.quads[k as usize];
+            let [lo, hi] = self.heights[k as usize];
+            if lo >= band[1] || hi <= band[0] {
+                return false;
             }
-        }
-        None
+            let hit = meets_plan(f);
+            #[cfg(test)]
+            assert_eq!(hit, overlap(q, f));
+            hit && !but.contains(f)
+        })?;
+        Some((&self.quads[k as usize], self.heights[k as usize]))
     }
 
     /// Every fixed outline `q` overlaps, each once.
@@ -2111,21 +2182,42 @@ impl Fixed {
             })
     }
 
+    /// The outlines that may meet the box `b` (`[x0, z0, x1, z1]`, µm: each one's own box does), with their heights, in
+    /// their order.
+    pub fn boxes_in(&self, b: [i64; 4]) -> Vec<(Quad, [i64; 2])> {
+        (self.near(b).into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .filter(|(q, _)| crate::ground::scene::meets(bounds(q), b))
+            .collect()
+    }
+
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
     fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
-        let mut seen = BTreeSet::new();
-        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                seen.extend(
-                    self.cells
-                        .get(&(i, j))
-                        .into_iter()
-                        .flatten()
-                        .map(|k| *k as usize),
-                );
-            }
-        }
-        seen
+        self.cells.near(b)
+    }
+
+    /// Whether this is the very reading `other` is, with nothing read anew between them.
+    pub fn same_reading(&self, other: &Fixed) -> bool {
+        Arc::ptr_eq(&self.boxes, &other.boxes)
+    }
+
+    /// The outlines within about `far` of `q` with their heights, in an order of their own: two readings that give the
+    /// same have the same standing there (#10083).
+    pub fn about(&self, q: &Quad, far: i64) -> Vec<(Quad, [i64; 2])> {
+        let [x0, z0, x1, z1] = bounds(q);
+        let [x0, z0, x1, z1] = [x0 - far, z0 - far, x1 + far, z1 + far];
+        let near = self.near([x0, z0, x1, z1]);
+        // Those under its floor too: a crew that stands lower meets them ([`Fixed::seen_from`]).
+        let under = self.under.iter().copied().filter(|(q, _)| {
+            let [a0, c0, a1, c1] = bounds(q);
+            a0 <= x1 && a1 >= x0 && c0 <= z1 && c1 >= z0
+        });
+        let mut all: Vec<_> = (near.into_iter())
+            .map(|k| (self.quads[k], self.heights[k]))
+            .chain(under)
+            .collect();
+        all.sort_unstable();
+        all
     }
 
     /// The fixed outlines a walking body meets that meet the box `b` (`[x0, z0, x1, z1]`, µm), each once: for
@@ -3254,6 +3346,7 @@ impl Carry {
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
                     clock: LiftClock {
+                        undoes_lift: true,
                         ground: Some(h.to.0.y - self.load.carried),
                         ..LiftClock::default()
                     },
@@ -3770,6 +3863,11 @@ impl Carry {
             .is_some_and(|h| h.phase != Phase::Lift && h.clock.waiting)
     }
 
+    /// Whether somebody keeps the load from coming down: on its way, or where only its landing's check saw them (#9665).
+    pub fn descent_stopped(&self) -> bool {
+        self.descent_waiting() || self.hoist.is_some_and(|h| h.clock.held_off)
+    }
+
     /// Continue the same vertical descent from its last written pose
     /// when a support was added or removed. Time already spent waiting
     /// cannot become motion. Preserve the original request and transfer.
@@ -3793,6 +3891,7 @@ impl Carry {
             self.bend = None;
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
             h.clock.changed_rest = true;
+            h.clock.held_off = false;
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;
@@ -4047,7 +4146,7 @@ impl Carry {
     }
 
     /// Holds the node at `node` off its carriers' pose `carriers` from now on (#6152, [`Carry::held`]).
-    fn hold_at(&mut self, carriers: (Vec3, Quat), node: (Vec3, Quat)) -> R<()> {
+    pub fn hold_at(&mut self, carriers: (Vec3, Quat), node: (Vec3, Quat)) -> R<()> {
         let back = inverse(carriers.1)?;
         let (c, p) = (carriers.0, node.0);
         let d = back
@@ -4588,12 +4687,19 @@ impl Carry {
         from.map(|p| self.outline(p)).transpose()
     }
 
+    /// The load's outline on the plan where a lift that goes back rests it: straight under its track, where it was taken up
+    /// (#9242). None for any other carry, which [`Carry::release_landing`] tells of.
+    pub fn back_landing(&self) -> R<Option<Quad>> {
+        let back = (self.hoist).filter(|h| h.phase == Phase::Lift && self.back);
+        back.map(|h| self.outline(h.at)).transpose()
+    }
+
     /// Where breaking the carry off now would set its load down, before any step aside ([`Carry::release`]): the point
     /// on its carriers' floor under the node, and the node's turn. Under its last sample, at the carry's height above
     /// that floor; with none, under `here` (the frame's pose, its second the carriers' floor when known); on a lift's
     /// track, under where the node is, on the floor its last sample or its track's end has. None when it is on a
     /// set-down's track already, goes back along its lift, or has no sample and no `here`.
-    fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
+    pub fn release_under(&self, here: Option<((Vec3, Quat), Option<i64>)>) -> Option<(Vec3, Quat)> {
         match self.hoist {
             Some(h) if h.phase == Phase::Lift && !self.back => {
                 let floor = match (self.track.last(), here) {
@@ -4624,6 +4730,18 @@ impl Carry {
             .or_else(|| self.track.last().map(|p| p.1))
             .or_else(|| here.map(|p| p.0.0));
         at.map_or(self.load, |p| self.load.at_height(p.y, floor))
+    }
+
+    /// How far above its carriers' floor the load comes to rest straight down ([`Carry::release_borne`]). None when that
+    /// is not known, or its landing is chosen already.
+    pub fn release_top(
+        &self,
+        fixed: &Fixed,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+    ) -> Option<i64> {
+        let (under, q) = self.release_under(here)?;
+        let load = self.releasing(here, under.y);
+        top_below(&fixed.seen_from(under.y), &load, (under, q), &[], true).ok()
     }
 
     /// A release straight down can balance on its highest contact. A lowering
@@ -4685,6 +4803,23 @@ impl Carry {
         self.accepted_asides(here, fixed, bodies, |_, q, band| rests(q, band), most)
     }
 
+    /// The places between those of [`Carry::clear_asides`] (#9719), by its rules, each a whole number of rings from
+    /// `shift` along both axes ([`shift_of`]).
+    pub fn asides_between(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        most: usize,
+        shift: Xz,
+    ) -> R<Vec<Xz>> {
+        let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+        let rests = |_, q: &Quad, band| rests(q, band);
+        let among = (far, Some(shift), None);
+        self.search_asides(here, fixed, bodies, rests, most, among, None)
+    }
+
     /// As [`Carry::clear_asides`], allowing a caller to check a
     /// candidate's actual transfer before looking for the next one.
     pub fn accepted_asides(
@@ -4733,11 +4868,29 @@ impl Carry {
         most: usize,
         far: i64,
     ) -> R<Vec<Xz>> {
-        self.search_asides(here, fixed, bodies, rests, most, far, None)
+        self.search_asides(here, fixed, bodies, rests, most, (far, None, None), None)
+    }
+
+    /// As [`Carry::accepted_asides`], out to `far` and among those places alone that `wanted` takes by where they are:
+    /// that is asked first, before anything of the way there is worked out (#9142).
+    #[allow(clippy::too_many_arguments)]
+    pub fn asides_where(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+        most: usize,
+        far: i64,
+        wanted: &dyn Fn(Xz) -> bool,
+    ) -> R<Vec<Xz>> {
+        let among = (far, None, Some(wanted));
+        self.search_asides(here, fixed, bodies, rests, most, among, None)
     }
 
     /// Same plan, with an active holder. Reject impossible offsets before testing
     /// their geometry, and allow a single corner when a person bars the direct slide.
+    /// With `shift`, the places between those instead ([`Carry::asides_between`]).
     #[allow(clippy::too_many_arguments)]
     pub fn around_body<'a>(
         &self,
@@ -4748,6 +4901,7 @@ impl Carry {
         most: usize,
         reaches: &'a dyn Fn(Xz) -> bool,
         corner: &'a mut Corner<'a>,
+        shift: Option<Xz>,
     ) -> R<Vec<Xz>> {
         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         self.search_asides(
@@ -4756,7 +4910,7 @@ impl Carry {
             bodies,
             rests,
             most,
-            far,
+            (far, shift, None),
             Some(Detour { reaches, corner }),
         )
     }
@@ -4769,7 +4923,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
-        far: i64,
+        (far, shift, wanted): Among<'_>,
         mut detour: Option<Detour<'_>>,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
@@ -4810,7 +4964,6 @@ impl Carry {
             [707_107, -707_107],
             [923_880, -382_683],
         ];
-        const RING: i64 = 100_000;
         let mut found = Vec::new();
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = load.as_held()?;
@@ -4825,138 +4978,149 @@ impl Carry {
         } else {
             far
         };
-        let mut rings = far / RING;
         let mut secondary = Vec::new();
-        for directions in [
-            ROUND,
-            [
-                [980785, 195090],
-                [831470, 555570],
-                [555570, 831470],
-                [195090, 980785],
-                [-195090, 980785],
-                [-555570, 831470],
-                [-831470, 555570],
-                [-980785, 195090],
-                [-980785, -195090],
-                [-831470, -555570],
-                [-555570, -831470],
-                [-195090, -980785],
-                [195090, -980785],
-                [555570, -831470],
-                [831470, -555570],
-                [980785, -195090],
+        let guided = detour.is_some();
+        let way = |r: i64, [cx, sz]: [i64; 2]| {
+            guided
+                || (1..=(r + RING - 1) / RING).all(|k| {
+                    let s = r.min(RING * k);
+                    free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
+                })
+        };
+        const HALF: [[i64; 2]; 16] = [
+            [980785, 195090],
+            [831470, 555570],
+            [555570, 831470],
+            [195090, 980785],
+            [-195090, 980785],
+            [-555570, 831470],
+            [-831470, 555570],
+            [-980785, 195090],
+            [-980785, -195090],
+            [-831470, -555570],
+            [-555570, -831470],
+            [-195090, -980785],
+            [195090, -980785],
+            [555570, -831470],
+            [831470, -555570],
+            [980785, -195090],
+        ];
+        // Each place as its distance and the direction it lies in, ppm of a unit step.
+        let rings = |n: i64, round: [[i64; 2]; 16]| -> Vec<(i64, [i64; 2])> {
+            let ring = |k: i64| round.map(|way| (RING * k, way));
+            (1..=n.min(primary / RING)).flat_map(ring).collect()
+        };
+        let looks = match shift {
+            None => [
+                rings(far / RING, ROUND),
+                rings(far / RING - primary / RING, HALF),
             ],
-        ] {
-            let mut r = RING;
-            while r <= primary && rings > 0 {
-                rings -= 1;
-                for [cx, sz] in directions {
-                    let d = [r * cx / 1_000_000, r * sz / 1_000_000];
-                    if let Some(extra) = detour.as_ref()
-                        && !(extra.reaches)(d)
-                    {
+            Some(by) => [places_between(by, primary), Vec::new()],
+        };
+        for look in looks {
+            for (r, toward) in look {
+                let d = toward.map(|v| r * v / 1_000_000);
+                if wanted.is_some_and(|wanted| !wanted(d)) {
+                    continue;
+                }
+                if let Some(extra) = detour.as_ref()
+                    && !(extra.reaches)(d)
+                {
+                    continue;
+                }
+                // Between the rings the place itself is asked first: most fall there, and it costs less.
+                if shift.is_none() && !way(r, toward) {
+                    continue;
+                }
+                let target = shifted(d);
+                let below = resting(d)?;
+                let top = below[0] - under.y;
+                let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+                if !borne_at_top(fixed, top, contact)
+                    || !self.box_borne(
+                        fixed,
+                        top,
+                        (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
+                    )
+                    || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
+                    || (shift.is_some() && !way(r, toward))
+                {
+                    continue;
+                }
+                if let Some(extra) = detour.as_mut() {
+                    if !rests(d, &target, below) {
                         continue;
                     }
-                    let way = detour.is_some()
-                        || (1..=r / RING).all(|k| {
-                            let s = RING * k;
-                            free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
-                        });
-                    if !way {
-                        continue;
-                    }
-                    let target = shifted(d);
-                    let below = resting(d)?;
-                    let top = below[0] - under.y;
-                    let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
-                    if !borne_at_top(fixed, top, contact)
-                        || !self.box_borne(
-                            fixed,
-                            top,
-                            (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
-                        )
-                        || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
-                    {
-                        continue;
-                    }
-                    if let Some(extra) = detour.as_mut() {
-                        if !rests(d, &target, below) {
-                            continue;
+                    let sweep = |a: Xz, b: Xz| -> Result<(), Option<Id>> {
+                        let q = shifted(a);
+                        let end = shifted(b);
+                        let dir = [b[0] - a[0], b[1] - a[1]];
+                        // A person already below can stay beneath a high leg.
+                        // After separation no later leg can cross that person.
+                        let allowed = bodies(&q);
+                        if !allowed.is_subset(&first) {
+                            return Err(None);
                         }
-                        let sweep = |a: Xz, b: Xz| -> Result<(), Option<Id>> {
-                            let q = shifted(a);
-                            let end = shifted(b);
-                            let dir = [b[0] - a[0], b[1] - a[1]];
-                            // A person already below can stay beneath a high leg.
-                            // After separation no later leg can cross that person.
-                            let allowed = bodies(&q);
-                            if !allowed.is_subset(&first) {
+                        let hit = |o: &Quad| {
+                            if !clear(o) {
                                 return Err(None);
                             }
-                            let hit = |o: &Quad| {
-                                if !clear(o) {
-                                    return Err(None);
-                                }
-                                if let Some(id) = bodies(o).difference(&allowed).next() {
-                                    return Err(Some(*id));
-                                }
-                                Ok(())
-                            };
-                            let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
-                            if n == 0 || n > (far + RING - 1) / RING {
-                                return Err(None);
-                            }
-                            for k in 1..=n {
-                                let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
-                                hit(&p)?;
-                            }
-                            for i in 0..4 {
-                                let j = (i + 1) % 4;
-                                if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
-                                    != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
-                                {
-                                    hit(&[q[i], q[j], end[j], end[i]])?;
-                                }
+                            if let Some(id) = bodies(o).difference(&allowed).next() {
+                                return Err(Some(*id));
                             }
                             Ok(())
                         };
-                        match sweep([0, 0], d) {
-                            Ok(()) => found.push(d),
-                            Err(None) => continue,
-                            Err(Some(id)) => {
-                                if secondary.len() < most
-                                    && let Some(m) = (extra.corner)(d, id, &landing, below)
-                                    && sweep([0, 0], m).is_ok()
-                                    && sweep(m, d).is_ok()
-                                {
-                                    secondary.push(d);
-                                }
+                        let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
+                        if n == 0 || n > (far + RING - 1) / RING {
+                            return Err(None);
+                        }
+                        for k in 1..=n {
+                            let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
+                            hit(&p)?;
+                        }
+                        for i in 0..4 {
+                            let j = (i + 1) % 4;
+                            if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
+                                != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
+                            {
+                                hit(&[q[i], q[j], end[j], end[i]])?;
                             }
                         }
-                    } else {
-                        // The track goes across at the held height before lowering.
-                        // The four strips swept by the edges close gaps between probes.
-                        let clear = (0..4).all(|i| {
-                            let j = (i + 1) % 4;
-                            let strip = [landing[i], landing[j], target[j], target[i]];
-                            let edge =
-                                [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
-                            i128::from(edge[0]) * i128::from(d[1])
-                                == i128::from(edge[1]) * i128::from(d[0])
-                                || free(&strip)
-                        });
-                        if clear && rests(d, &target, below) {
-                            found.push(d);
+                        Ok(())
+                    };
+                    match sweep([0, 0], d) {
+                        Ok(()) => found.push(d),
+                        Err(None) => continue,
+                        Err(Some(id)) => {
+                            if secondary.len() < most
+                                && let Some(m) = (extra.corner)(d, id, &landing, below)
+                                && sweep([0, 0], m).is_ok()
+                                && sweep(m, d).is_ok()
+                            {
+                                secondary.push(d);
+                            }
                         }
                     }
-                    if found.len() >= most {
-                        return Ok(found);
+                } else {
+                    // The track goes across at the held height before lowering.
+                    // The four strips swept by the edges close gaps between probes.
+                    let clear = (0..4).all(|i| {
+                        let j = (i + 1) % 4;
+                        let strip = [landing[i], landing[j], target[j], target[i]];
+                        let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
+                        i128::from(edge[0]) * i128::from(d[1])
+                            == i128::from(edge[1]) * i128::from(d[0])
+                            || free(&strip)
+                    });
+                    if clear && rests(d, &target, below) {
+                        found.push(d);
                     }
                 }
-                r += RING;
+                if found.len() >= most {
+                    return Ok(found);
+                }
             }
-            if !found.is_empty() || !secondary.is_empty() || rings == 0 {
+            if !found.is_empty() || !secondary.is_empty() {
                 break;
             }
         }

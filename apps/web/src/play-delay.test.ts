@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LiveClock } from './live-clock.ts';
 import { liveDelay, stepLive } from './live-target.ts';
-import { followsConnection, GOOD_MS, MOST, NO_HELP, PlayDelay, REST_MS, STEP } from './play-delay.ts';
+import { COMES_BACK, followsConnection, GOOD_MS, HELPS, MOST, NO_HELP, PlayDelay, REST_MS, STEP } from './play-delay.ts';
 
 const BASE = 12, FRAME = 1000 / 60, MIN = 60_000;
 /** Half-second chunks, the one that ends at `end` ms in hand 150 ms and `late(end)` after that, drawn at 60 frames a second. */
@@ -68,6 +68,44 @@ test('ten freezes in a minute at the raised delay: it does not help, so it goes 
   const top = seen.find((x) => x.ticks === MOST)!, back = seen.find((x) => x.at > top.at && x.ticks === BASE)!, again = seen.find((x) => x.at > back.at)!;
   assert.ok(back.at - top.at <= NO_HELP * 2000 + 10_000, `back after ${back.at - top.at} ms`);
   assert.ok(again.at - back.at >= REST_MS - 10_000 && again.at - back.at <= REST_MS + 5000, `tried again after ${again.at - back.at} ms`);
+});
+
+test('a line that needs a little more than the longest delay keeps the longest: as many freezes, each much shorter', () => {
+  // 0.45 s late every 4 s: 0.35 s of standing still at the shortest delay, 0.05 s at the longest
+  const r = run(400, (end) => (end > 20_000 && end % 4000 === 0 ? 450 : 0)), up = r.said.find((x) => x.ticks === MOST);
+  assert.ok(up && up.at < 45_000, `at the longest after ${up?.at} ms`);
+  assert.equal(r.d.ticks, MOST);
+  assert.deepEqual(r.steps.filter((s) => s < 0), [], 'and never back');
+});
+
+test('a bad minute on a fair line does not take the delay it needs away for five', () => {
+  const fair = (end: number) => (end % 5000 === 0 ? 200 : 0), bad = (end: number) => (end > 90_000 && end <= 150_000 ? (end % 4000 === 0 ? 700 : 0) : fair(end));
+  const r = run(400, bad), least = Math.min(...r.said.filter((x) => x.at > 90_000).map((x) => x.ticks));
+  assert.ok(least >= 15, `down to ${least} ticks`);
+});
+
+test('a freeze no delay could hide raises it when it keeps coming back, not alone, not twice in a minute, not once a generation', () => {
+  const at = (...ends: number[]) => (end: number) => (ends.includes(end) ? 700 : 0);
+  assert.deepEqual(run(120, at(30_000)).said, []);
+  assert.deepEqual(run(120, at(30_000, 50_000)).said, []);
+  assert.deepEqual(run(500, (end) => (end % 120_000 === 0 ? 1200 : 0)).said, [], 'every two minutes');
+  const r = run(75, at(30_000, 45_000, 60_000));
+  assert.equal(COMES_BACK, 3);
+  assert.ok(r.said[0]!.at > 60_000 && r.said[0]!.at < 62_000, `from ${r.said[0]?.at} ms`);
+  assert.equal(r.d.ticks, MOST);
+});
+
+test('ten freezes in which the raised delay takes off less than a tenth: back to the shortest', () => {
+  for (const [stood, back] of [[4, true], [0.3 / HELPS, true], [2, false], [0.1, false]] as const) {
+    const d = new PlayDelay(BASE);
+    d.start(0);
+    d.arrived(11_000, -0.25);
+    for (let now = 11_000; now < 20_000; now += 100) d.step(now, 100);
+    assert.equal(d.ticks, MOST);
+    for (let k = 0; k < NO_HELP; k++) d.arrived(20_000 + k * 5000, -stood, -stood - (MOST - BASE) / 20);
+    for (let now = 66_000; now < 84_000; now += 100) d.step(now, 100);
+    assert.equal(d.ticks, back ? BASE : MOST, `${stood} s each`);
+  }
 });
 
 test('a stop longer than the longest delay could hide, a hidden tab and a page still loading change nothing', () => {

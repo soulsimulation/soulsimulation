@@ -142,6 +142,10 @@ pub fn rows(e: &Effect, redactions: &Redactions) -> Vec<Row> {
 /// They are the world's kinds of now, for an index made again too: the log does not say which were closed then.
 pub type ClosedKinds = Arc<BTreeSet<String>>;
 
+/// The fields the public is not told, by plain kind (`namespace:name`) and field number: those a kind's entry gives
+/// an audience smaller than everyone.
+pub type KeptFields = Arc<BTreeMap<String, BTreeSet<u64>>>;
+
 /// The event a form's effect carries its key in: on a thing's own change of holder it says no more than the change.
 const EFFECT: &str = "souls:effect";
 /// Who holds which grip of a crew's load, said in the part that lifts it and the one that lets it go

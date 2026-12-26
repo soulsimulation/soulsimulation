@@ -33,18 +33,26 @@ function frozenPlainNodes(value:unknown,ancestors:Set<object>,depth:number):numb
  }}finally{ancestors.delete(value);}
  return nodes;
 }
-function detachedEntity(value:unknown,ancestors:Set<object>,budget:{nodes:number},depth:number):unknown{
+/** `own`: the copy is for a chunk this module keeps (ownLiveChunk). It is frozen as it is made, and a value that is frozen
+ *  all the way down is used as it is, as an entity is: nobody can change it, so it need not be copied (#9689). Anything
+ *  else, a frozen object with an open part in it too, is copied. */
+type Budget={nodes:number;own?:boolean};
+/** The value itself when it is plain data frozen all the way down (known from before, or checked now), else undefined. */
+function frozenAsIs(value:object,ancestors:Set<object>,budget:Budget,depth:number):object|undefined{
+ const hit=sharedEntity.get(value),nodes=hit?hit.nodes:frozenPlainNodes(value,ancestors,depth);
+ if(nodes<0)return undefined;
+ if((budget.nodes+=nodes)>LIVE_CHUNK_NODE_BUDGET)throw Error('Live chunk data budget');
+ if(!hit){cachedOwned.add(value);sharedEntity.set(value,{value,nodes});}
+ return value;
+}
+function detachedEntity(value:unknown,ancestors:Set<object>,budget:Budget,depth:number):unknown{
  if(!value||typeof value!=='object')return detachedData(value,ancestors,budget,depth);
- const hit=sharedEntity.get(value);
- if(hit){if((budget.nodes+=hit.nodes)>LIVE_CHUNK_NODE_BUDGET)throw Error('Live chunk data budget');return hit.value;}
- const nodes=frozenPlainNodes(value,ancestors,depth);
- if(nodes>=0){if((budget.nodes+=nodes)>LIVE_CHUNK_NODE_BUDGET)throw Error('Live chunk data budget');cachedOwned.add(value);sharedEntity.set(value,{value,nodes});return value;}
- return detachedData(value,ancestors,budget,depth);
+ return frozenAsIs(value,ancestors,budget,depth)??detachedData(value,ancestors,budget,depth);
 }
 /** The shared table itself (take-entities-ref/1): a frozen table whose every entity is reused as above is reused too, and
  *  cached, instead of being rebuilt key by key (~4,900 keys on Eden 2026) and frozen again for every live chunk. Returns
  *  null when any part needs copying; the caller then copies exactly as before. */
-function detachedTable(value:object,ancestors:Set<object>,budget:{nodes:number},depth:number):object|null{
+function detachedTable(value:object,ancestors:Set<object>,budget:Budget,depth:number):object|null{
  if(!Object.isFrozen(value)||Array.isArray(value))return null;
  const hit=sharedEntity.get(value);
  if(hit){if((budget.nodes+=hit.nodes)>LIVE_CHUNK_NODE_BUDGET)throw Error('Live chunk data budget');return hit.value as object;}
@@ -59,8 +67,9 @@ function detachedTable(value:object,ancestors:Set<object>,budget:{nodes:number},
  }}finally{ancestors.delete(value);}
  cachedOwned.add(value);sharedEntity.set(value,{value,nodes:budget.nodes-before});return value;
 }
-export function detachedData(value:unknown,ancestors=new Set<object>(),budget={nodes:0},depth=0,entities?:object):unknown{
+export function detachedData(value:unknown,ancestors=new Set<object>(),budget:Budget={nodes:0},depth=0,entities?:object):unknown{
  if(value===entities&&value&&typeof value==='object'){const table=detachedTable(value,ancestors,budget,depth);if(table)return table;}
+ if(budget.own&&value!==entities&&value&&typeof value==='object'&&Object.isFrozen(value)){const same=frozenAsIs(value,ancestors,budget,depth);if(same)return same;}
  if(++budget.nodes>LIVE_CHUNK_NODE_BUDGET||depth>64)throw Error('Live chunk data budget');
  if(value===null||value===undefined||typeof value==='string'||typeof value==='boolean')return value;
  if(typeof value==='number'){if(!Number.isFinite(value))throw Error('Nonfinite live chunk');return value;}
@@ -77,7 +86,7 @@ export function detachedData(value:unknown,ancestors=new Set<object>(),budget={n
   if(property.enumerable&&key!=='__proto__')(out as Record<string,unknown>)[key]=child;
   else Object.defineProperty(out,key,{value:child,enumerable:property.enumerable,writable:true,configurable:true});
  }}finally{ancestors.delete(value);}
- return out;
+ return budget.own?Object.freeze(out):out;
 }
 // Freezes this module's own copies (detachedData's and the schema's output: plain data properties only, so a direct read
 // is the value) bottom-up. A frozen node is already deeply frozen here (a checked source entity, or a node this froze), so
@@ -97,7 +106,7 @@ export function withoutStaticPhysics(raw:unknown):unknown{
 export function ownLiveChunk(raw:unknown):RecordedTakeChunk|null{
  if(raw&&typeof raw==='object'&&owned.has(raw))return raw as RecordedTakeChunk;
  try{const chunk=withoutStaticPhysics(raw),table=dataOf(dataOf(dataOf(chunk,'take'),'finalState'),'entities');
-  const copy=detachedData(chunk,undefined,undefined,0,table&&typeof table==='object'?table:undefined);
+  const copy=detachedData(chunk,undefined,{nodes:0,own:true},0,table&&typeof table==='object'?table:undefined);
   // A reused shared table (detachedTable: frozen, every key a string with a checked plain value) already is what the
   // schema's z.record(string, unknown) would accept; parsing it rebuilt a ~4,900-key object for every chunk. The schema
   // checks the rest of the chunk with an empty table, and the shared one is put back.
@@ -108,4 +117,24 @@ export function ownLiveChunk(raw:unknown):RecordedTakeChunk|null{
   if(reused)(result.data.take.finalState as Record<string,unknown>).entities=reused;
   freeze(result.data);owned.add(result.data);return result.data;}catch{return null;}
 }
+/** A chunk the page has just made itself (v2-engine/takes.ts chunkOf) and hands over here: nobody else has its lists and
+ *  records, so they are frozen where they stand and not copied, checked and copied again. What a change carries, a body's look
+ *  and an event may be somebody else's (a gesture's own record goes on changing in the bridge): those are taken as every chunk's
+ *  data is, as they are where frozen all the way down, else copied. A number that is none refuses the chunk, as ever. Its shape is
+ *  not asked again for each chunk: made-chunks.test.ts puts chunks of made-up bodies and of a recorded stream through the whole check.
+ *  A chunk from outside goes through ownLiveChunk. */
+export function ownMadeChunk(made:{fromTick:number;toTick:number;take:Record<string,unknown>}):RecordedTakeChunk|null{
+ try{
+  const budget:Budget={nodes:0,own:true},none=new Set<object>(),taken=(value:unknown)=>value&&typeof value==='object'?detachedData(value,none,budget,3):sound(value);
+  const {tracks,changes,finalState}=made.take as {tracks:Record<string,number[][]>;changes:unknown[][];finalState:Record<string,unknown>&{entities:Record<string,Record<string,unknown>>}};
+  for(const id in tracks){const track=tracks[id];for(const at of track){for(const n of at)if(!Number.isFinite(n))throw Error('Nonfinite live chunk');Object.freeze(at);}budget.nodes+=6*track.length;Object.freeze(track);}
+  for(const change of changes){sound(change[0]);change[3]=taken(change[3]);Object.freeze(change);}
+  if((budget.nodes+=5*changes.length)>LIVE_CHUNK_NODE_BUDGET)throw Error('Live chunk data budget');
+  for(const id in finalState.entities){const e=finalState.entities[id];for(const key in e)e[key]=taken(e[key]);Object.freeze(e);}
+  Object.freeze(tracks);Object.freeze(changes);Object.freeze(finalState.entities);
+  for(const [of,ours] of [[finalState,['entities']],[made.take,['tracks','changes','finalState']],[made,['take']]] as [Record<string,unknown>,string[]][]){for(const key in of)if(!ours.includes(key))of[key]=taken(of[key]);Object.freeze(of);}
+  owned.add(made);return made as unknown as RecordedTakeChunk;
+ }catch{return null;}
+}
+const sound=(value:unknown)=>{if(typeof value==='number'&&!Number.isFinite(value))throw Error('Nonfinite live chunk');return value;};
 export function ownedLiveChunk(raw:unknown):RecordedTakeChunk|null{return raw&&typeof raw==='object'&&owned.has(raw)?raw as RecordedTakeChunk:null;}

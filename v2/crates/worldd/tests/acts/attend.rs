@@ -7,8 +7,8 @@
 //! it leaves; a listener who rises instead stays in the audience while it stands near (#7943: the listener's places
 //! are `here`, within 12 m), and leaves it once it walks off beyond that. The gathering lecture's `attend` selects its seat
 //! from the free slots `in` its `parent`, never a private one: a Soul nearer one bench is given that bench's nearest
-//! free seat; one standing as near both is refused `arg-ambiguous`, by name. A private bench, another Soul's body and
-//! an undeclared slot are refused by name.
+//! free seat; one standing as near both is given the seat of the bench with the lower id (#9767). A private bench,
+//! another Soul's body and an undeclared slot are refused by name.
 use super::*;
 
 const HALL_LECTURE: &str = "eden:hall_lecture";
@@ -29,8 +29,10 @@ const NOTICE: &str = "test:timed_notice";
 /// #7911: a post held by a keeper, whose letting go is refused while it is shut (`entry_end.rs`).
 const HELD_POST: &str = "test:held_post";
 const QUESTION: &str = "eden:conference_question";
+const CHEST: &str = "eden:chest";
+const LOCKERS: &str = "eden:lockers";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 15] = [
+const KINDS: [&str; 17] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -46,6 +48,8 @@ const KINDS: [&str; 15] = [
     NOTICE,
     HELD_POST,
     QUESTION,
+    CHEST,
+    LOCKERS,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -238,6 +242,8 @@ fn pinned(kind: &str) -> String {
         NOTICE => 0x4d,
         HELD_POST => 0x4e,
         QUESTION => 0x4f,
+        CHEST => 0x50,
+        LOCKERS => 0x51,
         _ => 0x42,
     };
     full(kind, n)
@@ -269,6 +275,8 @@ fn entry(kind: &str) -> Json {
         QUESTION => {
             include_str!("../../../../../content/kinds/conference/conference_question.json")
         }
+        CHEST => include_str!("../../../../../content/kinds/storage/chest.json"),
+        LOCKERS => include_str!("../../../../../content/kinds/storage/lockers.json"),
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -436,6 +444,18 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             about_link::stand(),
             QUESTION,
             about_link::stand_at(),
+            BTreeMap::new(),
+        ),
+        (
+            chest_keeper::chest(),
+            CHEST,
+            chest_keeper::chest_at(),
+            BTreeMap::new(),
+        ),
+        (
+            chest_keeper::lockers(),
+            LOCKERS,
+            chest_keeper::lockers_at(),
             BTreeMap::new(),
         ),
     ]
@@ -707,6 +727,28 @@ fn hall_bodies(
             turns: Vec::new(),
             yaw: 0,
         })?;
+        // The piano's `treble` (slot 2) and `bass` (slot 3), 190 mm along its bench either way, where the entry puts
+        // them (#8122, #9535).
+        let at = piano_at();
+        for (n, (part, stand)) in [(2, slot_of(PIANO, "treble")), (3, slot_of(PIANO, "bass"))] {
+            b.add_place(sim::slots::PlaceAt {
+                thing: piano(),
+                place: replica::moves::Place::from_value(
+                    &decode(&replica::effects::fixture_bytes(&format!(
+                        "{{1: {n}, 2: {}, 3: {stand}}}",
+                        part.y / 1_000
+                    ))?)
+                    .unwrap()
+                    .value,
+                )?,
+                point: Vec3::new(at.x + part.x, part.y, at.z + part.z),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+                yaw: 0,
+            })?;
+        }
         // The pool table's `break_end` (slot 1) and `side` (slot 2), where the entry puts them, each stood off its
         // slot as the entry has it, and the piste's `circle`, six places a body's clearance apart along its width.
         let (p, c) = (pool_at(), circle_at());
@@ -838,8 +880,33 @@ fn hall_world_with(
     notice: Option<bool>,
     hall: bool,
 ) -> (answers::World, Mem, Replica, std::path::PathBuf) {
-    let old = world();
-    let header = hall_header(&old);
+    hall_world_on(
+        &world(),
+        tag,
+        lockstep,
+        store,
+        gone_after,
+        checkpoints,
+        standing,
+        notice,
+        hall,
+    )
+}
+
+/// [`hall_world_with`] on the test world `old`.
+#[allow(clippy::too_many_arguments)]
+fn hall_world_on(
+    old: &Replica,
+    tag: &str,
+    lockstep: bool,
+    store: Mem,
+    gone_after: replica::time::Micros,
+    checkpoints: Option<std::path::PathBuf>,
+    standing: bool,
+    notice: Option<bool>,
+    hall: bool,
+) -> (answers::World, Mem, Replica, std::path::PathBuf) {
+    let header = hall_header(old);
     let mut initial = Replica::restored(header.clone(), old.tree().frozen(), old.version());
     initial
         .apply(&furniture_part(
@@ -856,6 +923,7 @@ fn hall_world_with(
             || kind == DANCE_FLOOR
             || kind == AUDIENCE
             || kind == BED
+            || kind == PIANO
         {
             BTreeMap::from([
                 (1, BTreeSet::from(["body".to_owned()])),
@@ -971,12 +1039,8 @@ fn e14b_a_soul_attends_the_halls_lecture_on_a_bench_seat_through_the_gateway() {
     };
     let (mut a, mut b) = (client(w1()), client(w2()));
 
-    // The bench nearest the lecture is private to someone else, so never chosen: of the other two, standing as near
-    // one as the other, and the lecture as far from both, the world cannot choose.
-    let ambiguous = a.act("eden:attend", Some(lecture()), BTreeMap::new());
-    println!("E14b gathering attend, seat left out, on the axis: {ambiguous:?}");
-    assert_eq!(ambiguous, Err("arg-ambiguous".to_owned()));
-
+    // The bench nearest the lecture is private to someone else, so never chosen (nor by a Soul as near the other two:
+    // `i9767_…`).
     // Nearer the west bench: its nearest free seat, `left` (not the nearer private bench's).
     let picked = b.act("eden:attend", Some(lecture()), BTreeMap::new());
     println!("E14b gathering attend, seat left out, west of the axis: {picked:?}");
@@ -1029,6 +1093,69 @@ fn e14b_a_soul_attends_the_halls_lecture_on_a_bench_seat_through_the_gateway() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// #9767: a Soul as near a seat of the west bench as one of the east, both as far from the lecture, asks for a seat of the
+/// lecture with none named, and another asks in the same tick. Before, the first was refused `arg-ambiguous`, whatever
+/// it did until it had moved. The world takes the seat of the bench with the lower id, and the act's end says which;
+/// the other Soul gets a seat of its own, and its end says nothing of a choice, for its seat was the nearest.
+#[test]
+fn i9767_a_soul_as_near_two_free_seats_is_given_one_and_told_which() {
+    let (world, store, initial, _) = hall("even", true);
+    let ask = |soul| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: 1,
+                bytes: intent_bytes(soul, 1, "eden:attend", Some(lecture()), BTreeMap::new()),
+                reply: tx,
+            })
+            .unwrap();
+        rx
+    };
+    let asked = [ask(w1()), ask(w2())];
+    for tick in 1..=600 {
+        ran(&world, tick);
+    }
+    for (rx, who) in asked.iter().zip(["on the axis", "west of it"]) {
+        let answer = rx
+            .try_iter()
+            .filter(|f| answers::progress_of(f).is_none())
+            .map(|f| answer_in(&f).1)
+            .next();
+        println!("I9767 {who}: {answer:?}");
+        assert!(matches!(answer, Some(Ok(_))), "{who}: {answer:?}");
+    }
+    let r = replay(&initial, &store);
+    assert_eq!(parent(&r, w1()), (Some(west_bench()), Some(2)));
+    assert_eq!(parent(&r, w2()), (Some(west_bench()), Some(1)));
+    assert_eq!(listeners(&r, lecture()), 2);
+    let words = |body: Id| {
+        let mut out = Vec::new();
+        for rec in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            for e in Part::read(&rec).unwrap().effects {
+                for ev in e.events.iter().flatten() {
+                    if ev.name.as_str() == answers::FORM_ENDED
+                        && ev.fields.get(&1) == Some(&body.to_value())
+                    {
+                        out.push(ev.fields.get(&8).cloned());
+                    }
+                }
+            }
+        }
+        out
+    };
+    let said = format!(
+        "eden:bench {}, place right, one of several equally near",
+        replica::world_model::show(west_bench())
+    );
+    assert_eq!(words(w1()), vec![Some(Value::Bytes(said.into_bytes()))]);
+    assert_eq!(words(w2()), vec![None]);
+    world.stop();
+}
+
 /// Soul `soul`'s `souls:cancel` (#3705) of its own act `replaces`: how its agent stops what it is doing.
 fn cancel_bytes(soul: Id, sequence: u64, replaces: u64) -> Vec<u8> {
     let i = Intent {
@@ -1066,19 +1193,29 @@ type Lock = (
 );
 
 fn attend_in_lockstep(then: &[(i64, Vec<u8>)]) -> Lock {
+    attend_until(None, then)
+}
+
+/// [`attend_in_lockstep`], the attend's time out in tick `until` when one is given.
+fn attend_until(until: Option<i64>, then: &[(i64, Vec<u8>)]) -> Lock {
     let (world, store, initial, _) = hall("lockstep", true);
+    let asked = intent_bytes(
+        w1(),
+        1,
+        "eden:attend",
+        Some(hall_lecture()),
+        seat(east_bench(), 1),
+    );
+    let mut asked = Intent::read(&asked).unwrap();
+    if let Some(tick) = until {
+        asked.expiry = tick * 50_000;
+    }
     let attend = std::sync::mpsc::channel();
     world
         .events
         .send(answers::Event::ArrivalAt {
             tick: 1,
-            bytes: intent_bytes(
-                w1(),
-                1,
-                "eden:attend",
-                Some(hall_lecture()),
-                seat(east_bench(), 1),
-            ),
+            bytes: encode(&asked.to_value()).unwrap(),
             reply: attend.0,
         })
         .unwrap();
@@ -1227,12 +1364,51 @@ fn e14b_a_soul_that_leaves_mid_sit_is_free() {
     );
 }
 
+/// #9477: an attend whose time runs out as it sits down. Before the seat is the body's, the act ends by its deadline
+/// and the body stands free, not in the audience; from the tick it is seated and listening on, the act is answered as
+/// done. No body that is seated is told its act ran out of time.
+#[test]
+fn i9477_an_attend_that_has_seated_its_body_is_never_told_it_ran_out_of_time() {
+    let (done, _, seated_at, ..) = attend_in_lockstep(&[]);
+    done.expect("attended");
+    let seated_at = seated_at.expect("seated");
+    let mut ends = BTreeSet::new();
+    for off in [-12, -6, -3, -2, -1, 0, 1, 2, 3, 5, 8, 12, 20] {
+        let (attend, _, first, seated, r) = attend_until(Some(seated_at + off), &[]);
+        let there = seated == [(w1(), east_bench())];
+        println!(
+            "#9477 the attend's time out {off} ticks from its seat: {attend:?}, first seated {first:?}, seated {seated:?}, listeners {}",
+            listeners(&r, hall_lecture())
+        );
+        assert_eq!(listeners(&r, hall_lecture()), usize::from(there), "{off}");
+        match &attend {
+            Ok(_) => assert!(there, "{off}: done, so seated"),
+            Err(e) => {
+                assert_eq!(e, answers::TIMED_OUT, "{off}");
+                assert!(!there, "{off}: ended, so not seated");
+            }
+        }
+        ends.insert(attend.is_ok());
+    }
+    assert_eq!(ends.len(), 2, "both ends are seen");
+}
+
 /// A final answer, the tick a run stands at, and the bodies seated.
 type Ran = (Option<Result<Vec<u64>, String>>, i64, Vec<(Id, Id)>);
 
 /// Lockstep `world` run to `tick`, with `bytes` arriving at `at` first when given: its final answer, and the bodies
 /// seated at the end.
 fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> Ran {
+    let (frame, tick, seated) = run_for(world, tick, arrive);
+    (frame.map(|f| answer_in(&f).1), tick, seated)
+}
+
+/// [`run_to`], with the answer as it was sent.
+fn run_for(
+    world: &answers::World,
+    tick: i64,
+    arrive: Option<(i64, Vec<u8>)>,
+) -> (Option<Vec<u8>>, i64, Vec<(Id, Id)>) {
     let (tx, rx) = std::sync::mpsc::channel();
     if let Some((at, bytes)) = arrive {
         world
@@ -1250,11 +1426,7 @@ fn run_to(world: &answers::World, tick: i64, arrive: Option<(i64, Vec<u8>)>) -> 
         .send(answers::Event::RunTo { tick, done })
         .unwrap();
     let ran = ran.recv().unwrap();
-    let answer = rx
-        .try_iter()
-        .filter(|f| answers::progress_of(f).is_none())
-        .map(|f| answer_in(&f).1)
-        .next();
+    let answer = rx.try_iter().find(|f| answers::progress_of(f).is_none());
     (answer, ran.tick, ran.seated)
 }
 
@@ -2695,6 +2867,216 @@ fn i6608_a_played_thing_falls_silent_when_its_player_rises_and_the_next_soul_pla
     world.stop();
 }
 
+/// #9535: two Souls play one piano, a part each. Whoever leaves first, and whichever way (by its part's own leave, by its
+/// body's own rise), the piano plays on under the other; it falls silent when that one leaves too.
+#[test]
+fn i9535_a_piano_for_two_is_silent_only_when_nobody_plays_on() {
+    // Each Soul with the leave of the part it takes; how the first and then the last one go.
+    let (treble, bass) = ((w1(), "eden:leave_primo"), (w2(), "eden:leave_secondo"));
+    let mut wrong = Vec::new();
+    for (name, first, own, last, last_own, again) in [
+        ("the treble leaves", treble, true, bass, true, false),
+        ("the bass leaves", bass, true, treble, true, false),
+        ("the treble gets up", treble, false, bass, true, false),
+        (
+            "the treble leaves, the bass gets up",
+            treble,
+            true,
+            bass,
+            false,
+            false,
+        ),
+        (
+            "a restart, then the treble leaves",
+            treble,
+            true,
+            bass,
+            true,
+            true,
+        ),
+    ] {
+        let hall = |store| {
+            let tag = format!("piano-two-{}", name.replace([' ', ','], "-"));
+            hall_world(&tag, true, store, worldd::away::GONE_AFTER, None, true)
+        };
+        let (mut world, mut store, initial, _) = hall(Mem::default());
+        tell(&world, vec![(w1(), true), (w2(), true)], true);
+        let send = |who, n, verb: &str, on| intent_bytes(who, n, verb, on, BTreeMap::new());
+        let mut t = 0;
+        for (who, part) in [(w1(), "eden:play_primo"), (w2(), "eden:play_secondo")] {
+            let (done, at, _) = run_to(
+                &world,
+                t + 600,
+                Some((t + 1, send(who, 1, part, Some(piano())))),
+            );
+            assert!(matches!(done, Some(Ok(_))), "{name}: {part}: {done:?}");
+            t = at;
+        }
+        if again {
+            world.stop();
+            (world, store, ..) = hall(store);
+            tell(&world, vec![(w1(), true), (w2(), true)], true);
+            let (_, now, seated) = run_to(&world, 0, None);
+            assert_eq!(seated.len(), 2, "{name}: both seated again");
+            t = now;
+        }
+        let go = |(who, leave): (Id, &str), own: bool, t: i64| {
+            let act = match own {
+                true => send(who, 2, leave, Some(piano())),
+                false => send(who, 2, "eden:rise", None),
+            };
+            let (done, at, _) = run_to(&world, t + 600, Some((t + 1, act)));
+            assert!(matches!(done, Some(Ok(_))), "{name}: gone: {done:?}");
+            let r = replay(&initial, &store);
+            let (players, parts) = (linked(&r, piano(), "player"), ["primo", "secondo"]);
+            let held: usize = parts.iter().map(|p| linked(&r, piano(), p)).sum();
+            assert_eq!(held, players, "{name}: a part is held by its player only");
+            (at, players, music(&r))
+        };
+        let (at, one, on) = go(first, own, t);
+        // Who has left plays no more: `player` went with the seat.
+        let on_again = send(first.0, 3, "eden:play_on", Some(piano()));
+        let (said, at, _) = run_for(&world, at + 60, Some((at + 1, on_again)));
+        let said = said.unwrap_or_else(|| panic!("{name}: play_on is not answered"));
+        assert_eq!(
+            answer_in(&said).1,
+            Err("not-permitted".to_owned()),
+            "{name}"
+        );
+        let why = crate::place_on_another::detail_in(&said);
+        assert!(why.starts_with("who may: its player"), "{name}: {why}");
+        let (_, none, off) = go(last, last_own, at);
+        println!("#9535 {name}: {one} player, music {on}; then {none} players, music {off}");
+        assert_eq!((one, none), (1, 0), "{name}");
+        if (on.as_str(), off.as_str()) != ("eden:happy", "eden:silent") {
+            wrong.push(format!("{name}: {on}, then {off}"));
+        }
+        world.stop();
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The name and the words the act in `bytes`, sent at tick `at`, is refused with by tick `until`.
+fn refused_with(
+    world: &answers::World,
+    (at, until): (i64, i64),
+    bytes: Vec<u8>,
+) -> (String, String) {
+    let (reply, rx) = std::sync::mpsc::channel();
+    world
+        .events
+        .send(answers::Event::ArrivalAt {
+            tick: at,
+            bytes,
+            reply,
+        })
+        .unwrap();
+    let _ = run_to(world, until, None);
+    let f = rx
+        .try_iter()
+        .find(|f| answers::progress_of(f).is_none())
+        .expect("answered");
+    let name = answer_in(&f).1.expect_err("refused");
+    let Value::Map(m) = decode(&f).unwrap().value else {
+        panic!("an answer")
+    };
+    let Some(Value::Map(a)) = m.get(&2) else {
+        panic!("its body: {m:?}")
+    };
+    let Some(Value::Bytes(words)) = a.get(&8) else {
+        panic!("its words: {a:?}")
+    };
+    (name, String::from_utf8_lossy(words).into_owned())
+}
+
+/// #9990: `play_on` is for the piano's player. Asked by a Soul that is not, it names the act that makes it one, and that
+/// act is done, and then `play_on`. While the first plays, the second is told what stands in the way, and no act that
+/// would be refused in turn; `stop` gives up a part that is the first's, so it names no way to it.
+#[test]
+fn i9990_an_act_for_a_part_names_the_act_that_gives_the_part() {
+    let (world, ..) = hall_world(
+        "piano-part",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let send = |who, n, verb| intent_bytes(who, n, verb, Some(piano()), BTreeMap::new());
+    let (name, words) = refused_with(&world, (1, 20), send(w1(), 1, "eden:play_on"));
+    println!("#9990 nobody plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert_eq!(
+        words,
+        "who may: its player, and it has none now; next: play"
+    );
+    let (done, t, _) = run_to(&world, 600, Some((21, send(w1(), 2, "eden:play"))));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    let (done, t, _) = run_to(&world, t + 60, Some((t + 1, send(w1(), 3, "eden:play_on"))));
+    assert!(matches!(done, Some(Ok(_))), "played on: {done:?}");
+
+    let (name, words) = refused_with(&world, (t + 1, t + 20), send(w2(), 1, "eden:play_on"));
+    println!("#9990 another plays: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.contains("; play makes you that, but not now: its music is calm"),
+        "{words}"
+    );
+    assert!(words.ends_with("; next: choose another act"), "{words}");
+    let (name, words) = refused_with(&world, (t + 21, t + 40), send(w2(), 2, "eden:stop"));
+    println!("#9990 another's to stop: {name}: {words}");
+    assert_eq!(name, "not-permitted");
+    assert!(
+        words.starts_with("who may: its player") && words.ends_with("; next: choose another act"),
+        "{words}"
+    );
+    assert!(!words.contains("makes you that"), "{words}");
+    world.stop();
+}
+
+/// #8122: one Soul plays the piano from its bench, so another's `play_primo`, which needs the bench free too, is refused.
+/// The answer says the bench is taken, that no other place will do, and to wait until it is free, and never who is on
+/// it. The first gets up and goes, and the same act is done.
+#[test]
+fn i8122_a_taken_place_says_to_wait_until_it_is_free_and_then_the_act_is_done() {
+    let (world, store, initial, _) = hall_world(
+        "piano-primo",
+        true,
+        Mem::default(),
+        worldd::away::GONE_AFTER,
+        None,
+        true,
+    );
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let send = |who, n, verb, on, p| intent_bytes(who, n, verb, on, p);
+    let play = send(w1(), 1, "eden:play", Some(piano()), BTreeMap::new());
+    let (done, t, _) = run_to(&world, 600, Some((1, play)));
+    assert!(matches!(done, Some(Ok(_))), "playing: {done:?}");
+    let primo = |n| send(w2(), n, "eden:play_primo", Some(piano()), BTreeMap::new());
+    let (name, words) = refused_with(&world, (t + 1, t + 20), primo(1));
+    println!("#8122 {name}: {words}");
+    assert_eq!(name, "slot_taken");
+    assert_eq!(
+        words,
+        "its bench is taken, and this act can take no other place now; next: wait until it is free (look at it \
+         to see who is in it), then ask again"
+    );
+
+    let rise = send(w1(), 2, "eden:rise", None, BTreeMap::new());
+    let (done, t, _) = run_to(&world, t + 320, Some((t + 21, rise)));
+    assert!(matches!(done, Some(Ok(_))), "risen: {done:?}");
+    let walk = send(w1(), 3, "eden:walk", Some(ground()), point(at1()));
+    let (done, t, _) = run_to(&world, t + 600, Some((t + 1, walk)));
+    assert!(matches!(done, Some(Ok(_))), "walked away: {done:?}");
+    let (done, _, seated) = run_to(&world, t + 600, Some((t + 1, primo(2))));
+    let r = replay(&initial, &store);
+    println!("#8122 asked again: {done:?}, seated {seated:?}");
+    assert!(matches!(done, Some(Ok(_))), "done now: {done:?}");
+    assert_eq!(linked(&r, piano(), "primo"), 1, "it plays the treble");
+    world.stop();
+}
+
 /// Where `body` is held: its thing, slot, and its pose in the slot's frame.
 fn held_at(r: &Replica, body: Id) -> (Option<Id>, Option<u64>, Option<replica::tree::Place>) {
     let t = r.tree();
@@ -2939,6 +3321,10 @@ mod entry_end;
 /// #9221: a link held only while its body is about the thing.
 #[path = "about_link.rs"]
 mod about_link;
+
+/// #9526, #10069: the keeper of a locked chest or lockers, and who sees inside.
+#[path = "chest_keeper.rs"]
+mod chest_keeper;
 
 /// #7943: a near role's member off its seat.
 #[path = "near_member.rs"]

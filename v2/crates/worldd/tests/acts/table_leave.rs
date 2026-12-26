@@ -15,6 +15,16 @@ pub(super) fn member(k: usize) -> Id {
     id(720 + k as u64)
 }
 
+/// Who may edit the world of the table as shipped ([`Game::shipped`]).
+fn creator() -> Id {
+    id(99)
+}
+
+/// The Soul whose body member `k` is, in a world of Souls ([`Game::of_souls`]).
+fn soul(k: usize) -> Id {
+    id(830 + k as u64)
+}
+
 pub(super) fn table_at() -> Vec3 {
     Vec3::new(sofa_at().x, 0, sofa_at().z + 4_000_000)
 }
@@ -116,6 +126,51 @@ enum More {
     Stand,
     /// #9214: content's bed ([`Game::with_bed`]).
     Bed,
+    /// #8122: nothing, and the table is a ballot too ([`Game::ballot`]).
+    Ballot,
+    /// #9214: one thing of content's with places of its own ([`Game::with_one`]).
+    One(One),
+    /// #9211: one, and a second of its kind near it ([`Game::with_two`]).
+    Two(One),
+    /// #9211: one, of a kind the world's own log defines ([`Game::with_stored`]).
+    Stored(One),
+    /// Nothing, and each member is the body of a Soul of its own, which can leave the world ([`Game::of_souls`]).
+    Souls,
+}
+
+impl More {
+    /// The one the test names, read as `test:circle`.
+    fn one(self) -> Option<One> {
+        match self {
+            More::One(one) | More::Two(one) => Some(one),
+            _ => None,
+        }
+    }
+}
+
+/// #9214: an entry of content's, read as written but for the words swapped, and its places by slot: each at its point
+/// in the thing's frame, with the stand point it is taken from, all in mm.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct One {
+    pub(super) entry: &'static str,
+    pub(super) kind: &'static str,
+    pub(super) swaps: &'static [(&'static str, &'static str)],
+    /// The slot, its point and its stand point (x and z).
+    pub(super) places: &'static [(u64, [i64; 3], [i64; 2])],
+}
+
+impl One {
+    /// The entry as the test world reads it, as `test:circle`.
+    fn read(&self) -> Json {
+        let named = self
+            .entry
+            .replace(&format!("\"{}\"", self.kind), "\"test:circle\"");
+        let read = self.swaps.iter().fold(named, |e, (was, is)| {
+            assert!(e.contains(was), "{} says {was}", self.kind);
+            e.replace(was, is)
+        });
+        parse(&read).unwrap()
+    }
 }
 
 /// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its players' two
@@ -127,6 +182,38 @@ pub(super) fn band() -> Id {
 
 pub(super) fn band_at() -> Vec3 {
     Vec3::new(table_at().x - 6_000_000, 0, table_at().z - 1_500_000)
+}
+
+/// #9211: the second of the kind that stands in [`band`]'s place, 2 m from it ([`Game::with_two`]).
+pub(super) fn second_band() -> Id {
+    id(771)
+}
+
+/// #9211: [`band`] as a thing of `one`'s kind by the name `yard:<its own>`, and the definition of that kind as a world
+/// holds one a creator made: a node with the kind's record, which no check of a new definition is asked about.
+fn stored(one: One, on: Id) -> [(Id, Change); 2] {
+    use replica::kinds::defined;
+    let named = one.kind.replace("eden:", "yard:");
+    let entry = one.entry.replace(one.kind, &named);
+    let read = defined::read(entry.as_bytes(), &|_| false).expect("a record a world holds");
+    let mut made = [
+        create(id(772), CIRCLE, zone_place(), Vec3::ZERO),
+        create(band(), CIRCLE, on, band_at()),
+    ];
+    let [
+        (_, Change::Create { kind, fields, .. }),
+        (_, Change::Create { kind: its, .. }),
+    ] = &mut made
+    else {
+        unreachable!()
+    };
+    *kind = name(&defined::kind().0);
+    *fields = BTreeMap::from([
+        (defined::NAME, Value::Text(name(&read.full))),
+        (defined::ENTRY, Value::Bytes(read.bytes)),
+    ]);
+    *its = name(&read.full);
+    made
 }
 
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
@@ -147,6 +234,8 @@ pub(super) enum Shut {
     GroundIs(&'static [usize]),
     /// The sofa itself is a locker player `k` owns, on the open ground.
     SofaIs(usize),
+    /// #9344: nothing, and the ground is a private house of player `k`, its table and sofa open to all.
+    House(usize),
     /// #9143: the question stand stands in a locker those players own, on the open ground.
     StandIn(&'static [usize]),
 }
@@ -174,8 +263,8 @@ fn sit_and_count() -> String {
 
 /// #9214: forms only these tests' table has. `sit_if_clear` seats the actor and needs nobody's card on top;
 /// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
-/// the table out of the world; `tidy_up` ends the round after 15 s where the actor stands, and needs nobody's card on
-/// top; `leave_if_clear` is a leave with that need.
+/// the table out of the world; `tidy_up` sets the pile after 15 s where the actor stands, and needs nobody's card on
+/// top; `leave_if_clear` is a leave with that need. `keep_shuffling` is a move that repeats for a minute, as a dance does.
 fn walkers_forms() -> String {
     let sit = |name: &str, need: &str, link: &str| {
         format!(
@@ -202,7 +291,7 @@ fn walkers_forms() -> String {
         r#"    "tidy_up": {{
       "who": "anyone", "starts": "act", "needs": [{}],
       "steps": [{{ "step": "wait", "us": 15000000 }}],
-      "effects": [{{ "change": "set", "field": "phase", "to": "over", "event": "tidied_up" }}]
+      "effects": [{{ "change": "set", "field": "pile", "to": 1, "event": "tidied_up" }}]
     }},
     "leave_if_clear": {{
       "who": {{ "link": "player" }}, "starts": "act", "needs": [{}],
@@ -216,8 +305,14 @@ fn walkers_forms() -> String {
         clear.trim_end_matches(", "),
         clear.trim_end_matches(", ")
     );
+    let on = r#"    "keep_shuffling": {
+      "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "move", "move": "play_card", "for_s": 60 }],
+      "effects": [{ "change": "set", "field": "pile", "to": 1, "event": "shuffled" }]
+    },
+"#;
     [
         tidy,
+        on.to_owned(),
         sit("sit_if_clear", clear, "player"),
         sit("sit_on_top", "", "top"),
         away.to_owned(),
@@ -240,6 +335,13 @@ fn opened(
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     const BAND: &str = include_str!("../../../../../content/kinds/music/band.json");
     const BED: &str = include_str!("../../../../../content/kinds/rest/bed.json");
+    // #8122: the ballot's count, its owner's alone to read, and its vote.
+    const VOTES: &str = r#"  "state": {
+    "votes": {"n": 40, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {"rule": "owner"}},
+"#;
+    const VOTE: &str = r#"    "vote": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "set", "field": "votes", "by": 1, "event": "voted" }] },
+"#;
     let at = table_at();
     let hand = fullname(CAN);
     let table = parse(
@@ -251,11 +353,19 @@ fn opened(
             )
             .replace("\"eden:table_hand\"", "\"test:can\"")
             .replace(
+                "  \"state\": {\n",
+                match more {
+                    More::Ballot => VOTES,
+                    _ => "  \"state\": {\n",
+                },
+            )
+            .replace(
                 "    \"draw_a_hand\": {",
                 &match more {
                     More::Shipped => "    \"draw_a_hand\": {".to_owned(),
                     _ => format!(
-                        "{}{}    \"draw_a_hand\": {{",
+                        "{}{}{}    \"draw_a_hand\": {{",
+                        if more == More::Ballot { VOTE } else { "" },
                         sit_and_count(),
                         walkers_forms()
                     ),
@@ -292,21 +402,34 @@ fn opened(
             *e = parse(&BAND.replace("\"eden:band\"", "\"test:circle\"")).unwrap();
         } else if kind == CIRCLE && more == More::Bed {
             *e = parse(&BED.replace("\"eden:bed\"", "\"test:circle\"")).unwrap();
+        } else if kind == CIRCLE
+            && let Some(one) = more.one()
+        {
+            *e = one.read();
         }
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
     rules.push((hand, held));
+    // #10388: what the shared meal's cook and its diners take with their places.
+    const LADLE: &str = include_str!("../../../../../content/kinds/food/ladle.json");
+    rules.push((fullname("eden:ladle"), parse(LADLE).unwrap()));
+    const SPOON: &str = include_str!("../../../../../content/kinds/food/spoon.json");
+    rules.push((fullname("eden:spoon"), parse(SPOON).unwrap()));
     if locker {
-        rules.push((
-            LOCKER.to_owned(),
-            parse(
-                r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
+        const SHUT: &str = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
                   "closed": { "audience": { "rule": "owner" }, "fields": [] },
-                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#,
-            )
-            .unwrap(),
-        ));
+                  "geometry": { "bounds_mm": [1600, 1800, 1000] } }"#;
+        // #9211: with a shelf a thing is put on, where the test's own things are shut away.
+        const SHELF: &str = r#""points": { "front": { "role": "stand", "at_mm": [0, 0, 900], "yaw_mdeg": 180000 } },
+                  "slots": { "shelf": { "admits": "thing", "most": 1, "at_mm": [0, 1000, 0], "stand": "front" } },
+                  "closed""#;
+        let entry = match more {
+            More::Two(_) => SHUT.replacen("\"closed\"", SHELF, 1),
+            _ => SHUT.to_owned(),
+        };
+        rules.push((LOCKER.to_owned(), parse(&entry).unwrap()));
     }
+    let souls: Vec<Id> = (0..starts.len()).map(soul).collect();
     let starts = starts.to_vec();
     let mut cfg = Config::new(LINEAGE, 1);
     cfg.lockstep = true;
@@ -415,13 +538,61 @@ fn opened(
                 })?;
             }
         }
+        if let Some(one) = more.one() {
+            let at = band_at();
+            for &(slot, [x, y, z], stand) in one.places {
+                b.add_place(sim::slots::PlaceAt {
+                    thing: band(),
+                    place: replica::moves::Place {
+                        slot,
+                        height: y * 1_000,
+                        stand: [(stand[0] - x) * 1_000, (stand[1] - z) * 1_000],
+                    },
+                    point: Vec3::new(at.x + x * 1_000, y * 1_000, at.z + z * 1_000),
+                    facing: Quat::IDENTITY,
+                    floor: ground,
+                    more: Vec::new(),
+                    turns: Vec::new(),
+                    yaw: 0,
+                })?;
+            }
+        }
         // The sofa's two places, 4 m south of the table, for a bare sit (#8853).
         for p in sofa_places(ground) {
             b.add_place(p)?;
         }
+        // #9211: a Soul that does nothing for a minute here is asleep two or three minutes later.
+        if let More::Two(_) = more {
+            let s = replica::time::MICROS_PER_SECOND;
+            let soon = skills::wind_down::Knobs {
+                wander: 60 * s,
+                zombie: 20 * s,
+                leg_min: 4 * s,
+                leg_max: 6 * s,
+                bound: 90 * s,
+                ..skills::wind_down::KNOBS
+            };
+            b.wind.set_knobs(soon, 0);
+        }
         Ok(b)
     }));
-    cfg.engine = Some((tree_rules(), Vec::new()));
+    let mut trees = tree_rules();
+    if more == More::Souls {
+        trees.souls.extend(souls);
+        cfg.join = Some(answers::Join {
+            entry: (ground(), table_at()),
+            family: humanoid(),
+            kind: name(&fullname(WALKER)),
+            per_tick: 8,
+        });
+    }
+    if more == More::Shipped {
+        cfg.edits = Some(replica::edit::World {
+            creator: creator(),
+            kinds: tree_rules().kinds,
+        });
+    }
+    cfg.engine = Some((trees, Vec::new()));
     // #9143: the stand's world takes a Soul whose client is away 1 s as gone, once a test tells it who is here (a world
     // nobody tells takes nobody out).
     if more == More::Stand {
@@ -506,6 +677,12 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Nothing)
     }
 
+    /// #8122: [`Game::holding`], and anyone may `vote` at the table, counted where only its owner may read it.
+    pub(super) fn ballot() -> Game {
+        let starts = vec![start_of(0), start_of(1), start_of(2)];
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Ballot)
+    }
+
     /// #9298: [`Game::new`] at the table as shipped: content's entries under these tests' names, with no form added.
     pub(super) fn shipped() -> Game {
         let starts = vec![start_of(0), start_of(1), start_of(2)];
@@ -524,6 +701,54 @@ impl Game {
     /// #9214: [`Game::from`] with content's bed where the band would be, read as written, as `test:circle`.
     pub(super) fn with_bed(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Bed)
+    }
+
+    /// #9214: [`Game::from`] with `one` where the band would be ([`band`]).
+    pub(super) fn with_one(one: One, starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::One(one))
+    }
+
+    /// #9211: [`Game::with_one`], and a thing ([`question_stand`]) in a closed container the players `owners` own.
+    pub(super) fn with_one_shut(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
+        let shut = Shut::StandIn(owners);
+        Game::built(false, BTreeMap::new(), starts, shut, More::One(one))
+    }
+
+    /// #9211: [`Game::with_one`] with a second of its kind ([`second_band`]), and a closed container with a shelf the
+    /// players `owners` own; a Soul that does nothing for a minute winds down.
+    pub(super) fn with_two(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::StandIn(owners),
+            More::Two(one),
+        )
+    }
+
+    /// #9211: [`Game::with_one`], `one` of a kind the world's own log defines, as a creator's is ([`stored`]).
+    pub(super) fn with_stored(one: One, starts: Vec<Vec3>) -> Game {
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::Open,
+            More::Stored(one),
+        )
+    }
+
+    /// [`Game::from`], each member the body of a Soul of its own ([`soul`]), as a joined Soul's is: it can leave the world
+    /// for good (`life:leave`).
+    pub(super) fn of_souls(starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Souls)
+    }
+
+    /// Who acts for member `k`: its Soul, where it has one ([`Game::of_souls`]).
+    fn actor(&self, k: usize) -> Id {
+        match self.more {
+            More::Souls => soul(k),
+            _ => member(k),
+        }
     }
 
     /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).
@@ -554,6 +779,13 @@ impl Game {
         // The closed node and who owns it (an owner link each).
         let (mut built, closed): (Vec<(Id, Change)>, Closing) = match shut {
             Shut::Open => (vec![create(g, OPEN_GROUND, zone_place(), Vec3::ZERO)], None),
+            Shut::House(k) => {
+                let mut house = create(g, OPEN_GROUND, zone_place(), Vec3::ZERO);
+                if let Change::Create { fields, .. } = &mut house.1 {
+                    fields.extend(crate::marks(member(k), 2));
+                }
+                (vec![house], None)
+            }
             Shut::GroundIn(k) => (
                 vec![
                     create(locker(), LOCKER, zone_place(), Vec3::ZERO),
@@ -584,23 +816,51 @@ impl Game {
         // it, on the zone's place over the ground (both at the origin, so at the same point).
         let on = match shut {
             Shut::GroundIn(_) | Shut::GroundIs(_) => zone_place(),
-            Shut::Open | Shut::SofaIs(_) | Shut::StandIn(_) => g,
+            Shut::Open | Shut::House(_) | Shut::SofaIs(_) | Shut::StandIn(_) => g,
         };
         built.push(create(wheel(), WHEEL, on, at));
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
+            if let Shut::House(k) = shut {
+                f.extend(crate::marks(member(k), 1));
+            }
         }
         match more {
-            More::Nothing | More::Shipped => {}
+            More::Nothing | More::Shipped | More::Ballot | More::Souls => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
-            More::Band | More::Bed => built.push(create(band(), CIRCLE, on, band_at())),
+            More::Band | More::Bed | More::One(_) => {
+                built.push(create(band(), CIRCLE, on, band_at()));
+            }
+            More::Two(_) => {
+                let at = band_at();
+                built.push(create(band(), CIRCLE, on, at));
+                let near = Vec3::new(at.x, 0, at.z - 2_000_000);
+                built.push(create(second_band(), CIRCLE, on, near));
+            }
+            More::Stored(one) => built.extend(stored(one, on)),
             More::Stand => built.push(match shut {
                 Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
                 _ => create(question_stand(), PLANTER, on, stand_at()),
             }),
         }
+        // #9211: beside one thing of a test's own, a thing in the closed container.
+        if let (More::One(_), Shut::StandIn(_)) = (more, shut) {
+            built.push(create(question_stand(), PLANTER, locker(), Vec3::ZERO));
+        }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
+        }
+        if more == More::Souls {
+            built.extend((0..starts.len()).map(|k| {
+                let body_of = Change::Link {
+                    link: id(840 + k as u64),
+                    ty: name("souls:body-of"),
+                    ends: [member(k), soul(k)],
+                    owner: replica::world_model::End::First,
+                    audience: Audience::Everyone,
+                };
+                (member(k), body_of)
+            }));
         }
         for (n, (node, k)) in closed
             .iter()
@@ -719,7 +979,7 @@ impl Game {
                 .events
                 .send(answers::Event::ArrivalAt {
                     tick: self.t + 1,
-                    bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
+                    bytes: intent_bytes(self.actor(k), self.seq[k], verb, target, args),
                     reply: tx.clone(),
                 })
                 .unwrap();
@@ -771,7 +1031,7 @@ impl Game {
         }
         self.seq[k] += 1;
         let i = Intent {
-            actor: Actor::Soul(member(k)),
+            actor: Actor::Soul(self.actor(k)),
             verb: name("souls:queue"),
             target: Some(Target::Node(thing)),
             parameters,
@@ -820,7 +1080,8 @@ impl Game {
     }
 
     /// Each of `sent` arriving its own number of ticks after the next tick, the world then run `ticks` past the last:
-    /// each one's final answer, with who it answers, in the order they were sent.
+    /// each one's final answer, with who it answers, in the order they were sent. A `souls:cancel` stops the act its
+    /// sender sent last.
     pub(super) fn each_at(
         &mut self,
         sent: Vec<(i64, Sent)>,
@@ -832,11 +1093,16 @@ impl Game {
         for (gap, (k, verb, target, args)) in sent {
             let (tx, rx) = std::sync::mpsc::channel();
             self.seq[k] += 1;
+            let (who, n) = (self.actor(k), self.seq[k]);
+            let bytes = match verb {
+                "souls:cancel" => cancel_bytes(who, n, n - 1),
+                _ => intent_bytes(who, n, verb, target, args),
+            };
             self.world
                 .events
                 .send(answers::Event::ArrivalAt {
                     tick: self.t + 1 + gap,
-                    bytes: intent_bytes(member(k), self.seq[k], verb, target, args),
+                    bytes,
                     reply: tx,
                 })
                 .unwrap();
@@ -860,13 +1126,25 @@ impl Game {
         verb: &str,
         ticks: i64,
     ) -> impl Fn() -> Vec<Result<(), String>> + use<> {
+        self.sent_to(k, verb, Some(wheel()), BTreeMap::new(), ticks)
+    }
+
+    /// [`Game::sent`], at `target` with `args`.
+    pub(super) fn sent_to(
+        &mut self,
+        k: usize,
+        verb: &str,
+        target: Option<Id>,
+        args: BTreeMap<u64, Value>,
+        ticks: i64,
+    ) -> impl Fn() -> Vec<Result<(), String>> + use<> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.seq[k] += 1;
         self.world
             .events
             .send(answers::Event::ArrivalAt {
                 tick: self.t + 1,
-                bytes: intent_bytes(member(k), self.seq[k], verb, Some(wheel()), BTreeMap::new()),
+                bytes: intent_bytes(self.actor(k), self.seq[k], verb, target, args),
                 reply: tx,
             })
             .unwrap();
@@ -1084,6 +1362,11 @@ impl Game {
         assert!(a.iter().all(Result::is_ok), "stood up: {a:?}");
     }
 
+    /// The ticks the world has run.
+    pub(super) fn ticks(&self) -> i64 {
+        self.t
+    }
+
     pub(super) fn now(&self) -> Replica {
         replay(&self.initial, &self.store)
     }
@@ -1259,4 +1542,63 @@ fn i8297_a_leave_the_world_refuses_still_takes_every_link_down() {
     assert_eq!(held_by(&r, member(0)).len(), 1, "the leave was not written");
     g.ok(2, "test:deal", 20);
     g.world.stop();
+}
+
+/// #10068: a player leaves the table as shipped while a creator takes the table out of the world. While it is still in
+/// its seat the table is in use and stays, and its cards go back; once it is out of the seat and steps off, the table
+/// goes, its pack with it, and the hand it dealt goes too. Whenever the edit comes the leave is done and the player has
+/// its hands free. Before, the hand stayed: it still held cards, and there was no pack left for them.
+#[test]
+fn i10068_a_hand_of_cards_goes_with_the_table_it_is_from() {
+    let mut told = Vec::new();
+    // The leave ends 21 ticks in.
+    for after in (0..=21).step_by(3) {
+        let mut g = Game::shipped();
+        // The other two leave first, so that nobody else keeps the table in use.
+        g.ok(1, "test:leave", 200);
+        g.ok(2, "test:leave", 200);
+        let hand = held_by(&g.now(), member(0));
+        assert_eq!(hand.len(), 1, "{after}: it was dealt a hand");
+        g.seq[0] += 1;
+        let (seq, no) = (g.seq[0], BTreeMap::new());
+        let leave = intent_bytes(member(0), seq, "test:leave", Some(wheel()), no);
+        let sent = |g: &Game, tick, bytes| {
+            let (reply, rx) = std::sync::mpsc::channel();
+            let arrives = answers::Event::ArrivalAt { tick, bytes, reply };
+            g.world.events.send(arrives).unwrap();
+            rx
+        };
+        let leave = sent(&g, g.t + 1, leave);
+        g.t += 1 + after;
+        let _ = ran(&g.world, g.t);
+        let gone = replica::edit::Op::Remove {
+            node: replica::edit::Ref::Node(wheel()),
+        };
+        let gone = replica::edit::wire::parameters(&[gone]);
+        let at = g.now().version();
+        let edit = crate::place_on_another::edit_bytes((creator(), 1), gone, at);
+        let edit = sent(&g, g.t + 1, edit);
+        g.t += 300;
+        let _ = ran(&g.world, g.t);
+        let [left, edit] = [leave, edit].map(|rx| {
+            let f = rx.try_iter().find(|f| answers::progress_of(f).is_none());
+            let f = f.expect("a final answer");
+            answer_in(&f).1.map(|_| ()).map_err(|e| (e, words_of(&f)))
+        });
+        let r = g.now();
+        let there = |n: Id| r.tree().handle(n).is_some();
+        let (table, card) = (there(wheel()), there(hand[0]));
+        let holds = held_by(&r, member(0)).len();
+        g.world.stop();
+        println!(
+            "#10068 the table removed {after} ticks into the leave: {left:?}; the edit {edit:?}; table there {table}, hand there {card}"
+        );
+        told.push((after, left, edit, table, card, holds));
+    }
+    assert!(told.iter().any(|t| !t.3), "a removal gets in as it leaves");
+    for (after, left, edit, table, card, holds) in told {
+        assert_eq!(left, Ok(()), "{after}: the leave");
+        assert_eq!((card, holds), (false, 0), "{after}: its hands are free");
+        assert_eq!(edit.is_err(), table, "{after}: refused, or gone: {edit:?}");
+    }
 }

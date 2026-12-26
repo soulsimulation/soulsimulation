@@ -85,14 +85,15 @@ test('canonical held quantity, owner and arrival controls follow production palm
     assert.equal(builds.at(-1),unchanged,'same entry reuses the instance after resource mapping changes');
     const remappedPalm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='right')!.palm;
     assert(unchanged.localToWorld(new THREE.Vector3(.12,.06,0)).distanceTo(new THREE.Vector3(...remappedPalm))<.00009,'cached instance follows updated declared hand');
+    // (from 9037 s on the empty body looks round, a gesture whoever holds something keeps too; at 9000 s it folds its arms, #10436)
     for (const scenario of [{activity:'idle',hand:'left',yaw:.7,rot:[Q,0,0,0]}, {activity:'sit',hand:'right',yaw:-1.1,rot:[Q,0,0,0]},
       {activity:'idle',hand:'right',yaw:1.8,rot:[0,0,Q,0]}, {activity:'sit',hand:'left',yaw:.2,rot:[0,0,Q,0]}] as const) {
       views.clear();reference.clear();
       const f={...sample,activity:scenario.activity,baseActivity:scenario.activity,yaw:scenario.yaw};
       const observation={observedAt:12,entries:[{...held.entries[0],slot:scenario.hand==='left'?7:4,rot:scenario.rot}]};
-      views.setFrame([{...f,prop:'plate',heldEntries:observation}],9000);views.render(1);
-      views.setFrame([{...f,prop:'plate',heldEntries:observation}],9001);views.render(1);
-      reference.setFrame([f],9001);reference.render(1);
+      views.setFrame([{...f,prop:'plate',heldEntries:observation}],9037);views.render(1);
+      views.setFrame([{...f,prop:'plate',heldEntries:observation}],9038);views.render(1);
+      reference.setFrame([f],9038);reference.render(1);
       const holder=views.bodyObject(sample.id)!,baseHolder=reference.bodyObject(sample.id)!;
       const actual=bones(holder),base=bones(baseHolder),selected=new Set<string>();
       holder.getObjectByName(scenario.hand==='left'?'ShoulderL':'ShoulderR')!.traverse(o=>selected.add(o.name));
@@ -129,19 +130,25 @@ test('canonical held quantity, owner and arrival controls follow production palm
     assert(letterObject.localToWorld(new THREE.Vector3(0,.12,0)).distanceTo(new THREE.Vector3(...right))<.00009,'declared right hand, not legacy prop side');
     views.clear();reference.clear();
     const noLegacy={...sample,activity:'idle',baseActivity:'idle',heldEntries:letterHeld};
-    views.setFrame([noLegacy],9000);views.render(1);reference.setFrame([{...noLegacy,heldEntries:undefined}],9000);reference.render(1);
+    views.setFrame([noLegacy],9037);views.render(1);reference.setFrame([{...noLegacy,heldEntries:undefined}],9037);reference.render(1);
     assert.deepEqual(bones(views.bodyObject(sample.id)!),bones(reference.bodyObject(sample.id)!),'canonical kind without legacy prop begins at attained base arm pose');
     const firstPalm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='right')!.palm;
-    views.setFrame([noLegacy],9000.2);views.render(1);const midPalm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='right')!.palm;
-    views.setFrame([noLegacy],9001);views.render(1);const lastPalm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='right')!.palm;
+    views.setFrame([noLegacy],9037.2);views.render(1);const midPalm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='right')!.palm;
+    views.setFrame([noLegacy],9038);views.render(1);const lastPalm=views.bones(sample.id)[sample.id].arms.find(a=>a.side==='right')!.palm;
     assert(new THREE.Vector3(...midPalm).distanceTo(new THREE.Vector3(...firstPalm))>.001,'arrival progresses through carry ease');
     assert(new THREE.Vector3(...midPalm).distanceTo(new THREE.Vector3(...lastPalm))>.001,'arrival is not full weight at mid ease');
     const waving={...noLegacy,activity:'wave',since:1};
-    views.setFrame([waving],9002);views.render(1);reference.setFrame([{...waving,heldEntries:undefined}],9002);reference.render(1);
+    views.setFrame([waving],9039);views.render(1);reference.setFrame([{...waving,heldEntries:undefined}],9039);reference.render(1);
     assert.deepEqual(bones(views.bodyObject(sample.id)!),bones(reference.bodyObject(sample.id)!),'active wave keeps limb pose while canonical object follows its palm');
     assert(builds.at(-1)?.parent,'wave retains actual object rather than generic replacement');
-    views.setFrame([{...waving,heldArmKnown:true,heldArmOrigin:{at:1,age:.1,hands:['right'],sample:{...noLegacy,heldEntries:{observedAt:0,entries:[]}}}}],9002);views.render(1);
-    assert.deepEqual(bones(views.bodyObject(sample.id)!),bones(reference.bodyObject(sample.id)!),'active clip owner also wins over an observed held-arm origin');
+    // #10451: a hand known to hold keeps its thing through the wave of the other one; the clip has all the rest of the body
+    const taken={heldArmKnown:true,heldArmOrigin:{at:1,age:.1,hands:['right'],sample:{...noLegacy,heldEntries:{observedAt:0,entries:[]}}}} as const;
+    views.setFrame([{...waving,...taken}],9039);views.render(1);
+    const waved=bones(views.bodyObject(sample.id)!),empty=bones(reference.bodyObject(sample.id)!),holding=new Set<string>();views.bodyObject(sample.id)!.getObjectByName('ShoulderR')!.traverse(o=>holding.add(o.name));
+    for(const [name,matrix] of Object.entries(waved))if(!holding.has(name))assert.deepEqual(matrix,empty[name],name+' waves on beside the hand that holds');
+    assert.notDeepEqual(waved.WristR,empty.WristR,'the holding hand is on its way to its hold, not hanging as the clip has it');
+    views.setFrame([{...waving,...taken,gestureHand:'left',moveHand:'right'}],9039);views.render(1);reference.setFrame([{...waving,gestureHand:'left',heldEntries:undefined}],9039);reference.render(1);
+    assert.deepEqual(bones(views.bodyObject(sample.id)!),bones(reference.bodyObject(sample.id)!),'the hand the record names for the move goes with the clip, its thing in it');
     const priorDisposed=disposed.length,priorBuilds=builds.length;
     views.setFrame([{...sample,nativeHands:undefined,prop:'plate',heldEntries:held}],9000);views.render(1);assert.equal(disposed.length,priorDisposed+1,'unknown default metadata cannot attach');
     views.setFrame([{...sample,heldEntries:held,hands:{left:[2,1,3]}}],9000);views.render(1);assert.equal(builds.length,priorBuilds,'native hand owner wins');
@@ -196,7 +203,7 @@ test('canonical held quantity, owner and arrival controls follow production palm
         for(const t of [.2-1e-7,.2+1e-7]){
           const p=new TakePeople(take,{heldPicture:(entry,mode)=>layer.heldPicture(entry,mode)});
           p.setTemplates([template]);p.setBodyTemplates(new Map([['casual',template]]));
-          try{p.show(t,9000);poses.push(skin(p.bodyObject(sample.id)!));}finally{p.dispose();}
+          try{p.show(t,9037);poses.push(skin(p.bodyObject(sample.id)!));}finally{p.dispose();}
         }
         return Math.max(...poses[0].map((n,i)=>Math.abs(n-poses[1][i])));
       };
@@ -290,12 +297,14 @@ test('canonical held quantity, owner and arrival controls follow production palm
           warm.show(t,9000);const cold=make();try{cold.show(t,9000);assert(skinDistance(skin(warm.bodyObject(sample.id)!),skin(cold.bodyObject(sample.id)!))<1e-6,model+' '+hand+' cold/backward '+t);}finally{cold.dispose();}
         }
         for(const t of [.7,.85,1.6]){
-          warm.show(t,9000+t);plain.show(t,9000+t);const h=warm.bodyObject(sample.id)!,base=plain.bodyObject(sample.id)!,actual=bones(h),reference=bones(base),selected=new Set<string>();h.getObjectByName(hand==='left'?'UpperArmL':'UpperArmR')!.traverse(o=>selected.add(o.name));selected.add(hand==='left'?'WristL':'WristR');
+          warm.show(t,9037+t);plain.show(t,9037+t);const h=warm.bodyObject(sample.id)!,base=plain.bodyObject(sample.id)!,actual=bones(h),reference=bones(base),selected=new Set<string>();h.getObjectByName(hand==='left'?'UpperArmL':'UpperArmR')!.traverse(o=>selected.add(o.name));selected.add(hand==='left'?'WristL':'WristR');
           for(const[name,matrix]of Object.entries(actual))if(!selected.has(name))assert.deepEqual(matrix,reference[name],model+' '+hand+' '+name+' root/feet/opposite owner');
           const picture=((warm as unknown as {humans:{heldPictures:Map<string,Map<string,{picture:{object:THREE.Object3D;grip:readonly [number,number,number]}}> >}}).humans.heldPictures.get(sample.id)!.get('same-bowl')!.picture),palm=new THREE.Vector3();
           (warm as unknown as {humans:HumanViews}).humans.palmOf(sample.id,hand,palm);const bodyQ=h.getWorldQuaternion(new THREE.Quaternion());
           assert(picture.object.localToWorld(new THREE.Vector3(...picture.grip)).distanceTo(palm.add(new THREE.Vector3(...offset).multiplyScalar(1e-6).applyQuaternion(bodyQ)))<2e-5,'native grip/local translation unchanged');
-          const expected=bodyQ.multiply(new THREE.Quaternion(rotation[1],rotation[2],rotation[3],rotation[0]).normalize());assert(picture.object.getWorldQuaternion(new THREE.Quaternion()).normalize().angleTo(expected.normalize())<1e-7,'native orientation unchanged');
+          // #9658: a bowl held by its rim, which the world gives no turn of its own, has its body to the holder's middle; a turn the world gives stays
+          const own=hand==='left'?new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2):new THREE.Quaternion(rotation[1],rotation[2],rotation[3],rotation[0]).normalize();
+          const expected=bodyQ.multiply(own);assert(picture.object.getWorldQuaternion(new THREE.Quaternion()).normalize().angleTo(expected.normalize())<1e-7,'the world\'s turn, or the hold\'s where it gives none');
         }
         assert.equal(JSON.stringify(take),unchanged,'immutable historical take remains byte-identical');
       }finally{warm.dispose();plain.dispose();}

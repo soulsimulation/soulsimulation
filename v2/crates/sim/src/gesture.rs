@@ -267,6 +267,10 @@ impl<G: Reach> Reach for Own<'_, G> {
     ) -> Option<crate::moves::NoStand> {
         self.geo.no_stand(body, target, point, reach)
     }
+
+    fn on_plan(&self, body: Id, floor: Id, at: replica::pose::Vec3) -> Option<[i64; 2]> {
+        self.geo.on_plan(body, floor, at)
+    }
 }
 
 struct Said {

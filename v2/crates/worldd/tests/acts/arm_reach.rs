@@ -581,6 +581,18 @@ fn asked_with(
     tick: i64,
     to: i64,
 ) -> Option<(Result<Vec<u64>, String>, String)> {
+    let asked = (verb, target, params);
+    ended_with(run, (soul, sequence), asked, tick, to).map(|f| (answer_in(&f).1, words_in(&f)))
+}
+
+/// [`asked_with`], the final answer's frame as it is.
+fn ended_with(
+    run: &Run,
+    (soul, sequence): (Id, u64),
+    (verb, target, params): (&str, Id, BTreeMap<u64, Value>),
+    tick: i64,
+    to: i64,
+) -> Option<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::channel();
     let bytes = intent_bytes(soul, sequence, verb, Some(target), params);
     run.world
@@ -597,9 +609,24 @@ fn asked_with(
         .send(answers::Event::RunTo { tick: to, done })
         .unwrap();
     ran.recv().unwrap();
-    rx.try_iter()
-        .find(|f| answers::progress_of(f).is_none())
-        .map(|f| (answer_in(&f).1, words_in(&f)))
+    rx.try_iter().find(|f| answers::progress_of(f).is_none())
+}
+
+/// The seconds an answer frame's next step says to wait (its field 10, `{4: seconds}`), when it states a wait (#9480).
+fn wait_in(frame: &[u8]) -> Option<u64> {
+    let Value::Map(m) = decode(frame).ok()?.value else {
+        return None;
+    };
+    let Value::Map(a) = m.get(&2)? else {
+        return None;
+    };
+    match a.get(&10)? {
+        Value::Map(step) => match step.get(&4)? {
+            Value::Uint(s) => Some(*s),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// A Soul seated in the lift's cabin, back at its low stop after a lap, asks for a can 1.2 m from its seat: inside the old 1.5 m and
@@ -684,7 +711,8 @@ pub(crate) fn words_in(frame: &[u8]) -> String {
 
 /// Amendment 1: the walk ends short of the place that reaches, kept off it by a ring of bodies 1 m round the can,
 /// inside the old 1.5 m. Before, the can was handed over from there, a leap of over a metre. Now the take is refused
-/// `out-of-reach`, nothing is taken, and the words name the place a body of this size reaches it from.
+/// `out-of-reach`, nothing is taken, and the words name the place a body of this size reaches it from, and who stands in
+/// the way there (#9344): not to stand there, where the walk was just kept from.
 #[test]
 fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place() {
     let run = lockstep_with(ringed_close);
@@ -725,7 +753,9 @@ fn i8860_a_soul_kept_short_of_the_place_that_reaches_is_refused_with_that_place(
     assert_eq!(parent(&r, beyond_can()).0, Some(ground()), "not taken");
     assert!(
         words.contains("from the shoulder")
-            && words.contains("; next: stand there, then ask again"),
+            && words.contains(" in the way, ")
+            && words.contains("; next: ask ")
+            && !words.contains("next: stand there"),
         "{words}"
     );
     let (_, rest) = words
@@ -1365,6 +1395,7 @@ fn vessel_on_course(dwell: i64) -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     let mut all: Vec<_> = built()
         .into_iter()
@@ -1564,6 +1595,7 @@ fn vessel_from(placed: Vec3, to: Vec3) -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     vessel_from_course(placed, course)
 }
@@ -1667,6 +1699,7 @@ fn the_vessel_out_and_back() -> Replica {
         speed: 5_000_000,
         t0: 0,
         within: 20_000_000,
+        going: Default::default(),
     };
     vessel_from_course(placed, course)
 }
@@ -1692,7 +1725,7 @@ fn i9075_a_thing_on_a_vessel_away_that_comes_back_is_waited_for() {
     );
     assert!(
         words.contains("on a thing under way: at rest at a stop at ")
-            && words.ends_with("next: wait for it, then ask again")
+            && words.ends_with(" us, in 1 s; next: wait 1 s, then ask again")
             && !words.contains("walk to it first"),
         "{words}"
     );
@@ -1732,6 +1765,7 @@ fn a_planter_come_near() -> Replica {
                     speed: 5_000_000,
                     t0: 0,
                     within: 20_000_000,
+                    going: Default::default(),
                 };
                 fields.insert(replica::schedule::F_COURSE, course.to_value());
                 (
@@ -1801,10 +1835,44 @@ fn i9075_a_walking_take_of_a_thing_under_way_is_refused_as_away() {
         words.contains(&format!(
             "{} is under way; at rest at a stop at ",
             replica::world_model::show(vessel())
-        )) && words.ends_with("next: wait for it, then ask again"),
+        )) && words.ends_with(" us, in 1 s; next: wait 1 s, then ask again"),
         "{words}"
     );
     assert_eq!(after, (Some(vessel()), None), "still in the vessel");
+}
+
+/// #9480: the wait for a ride that is away is the answer's next step as a fact, the same number its words say: of an act
+/// that would walk to the ride, and of one done where the body stands. It is true: the vessel, on its way at 5 s, rests at
+/// its far stop from 6 s; asked again after the second it was told, the walking take is not refused as away.
+#[test]
+fn i9480_the_wait_for_a_ride_away_is_the_next_step_and_true() {
+    let run = lockstep_kinds(
+        the_vessel_out_and_back(),
+        bodies,
+        Mem::with(Vec::new()),
+        entries(),
+    );
+    let ask = |n, verb, tick, to| {
+        let asked = (verb, can_in_the_vessel(), BTreeMap::new());
+        ended_with(&run, (w1(), n), asked, tick, to)
+    };
+    let here = ask(1, "test:take_here", 98, 99).expect("refused as it is asked");
+    let walks = ask(2, "test:take", 100, 101).expect("refused as it is asked");
+    let again = ask(3, "test:take", 120, 122);
+    run.stop();
+    let told = [&here, &walks].map(|f| (answer_in(f).1, wait_in(f), words_in(f)));
+    let again = again.map(|f| (answer_in(&f).1, words_in(&f)));
+    println!("#9480 the vessel under way: {told:?}; asked again a second later: {again:?}");
+    for (_, wait, words) in &told {
+        let s = wait.expect("a wait, as a fact");
+        assert!(
+            words.ends_with(&format!("in {s} s; next: wait {s} s, then ask again")),
+            "{words}"
+        );
+    }
+    assert_eq!(told[1].1, Some(1), "at rest at 6 s, asked at 5 s");
+    let away = Err("boarding-frame-away".to_owned());
+    assert!(again.is_none_or(|(a, _)| a != away), "true when waited");
 }
 
 /// #9075: a body riding the thing under way is not refused for it: the rider, seated in the vessel as it goes out on

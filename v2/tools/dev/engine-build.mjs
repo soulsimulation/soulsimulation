@@ -22,6 +22,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMain } from '../../../tools/lib/is-main.mjs';
 
 export const PROGRAMS = ['worldd', 'gatewayd', 'directoryd', 'testworld', 'assets-check', 'register-world'];
 const PKG_FILES = ['replica.js', 'replica_bg.wasm'];
@@ -212,7 +213,7 @@ export function engineBuild({ checkout = HERE_CHECKOUT, waitMs = 2 * 3600_000, c
   return answer(false);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2), at = args.indexOf('--checkout');
   const checkout = at >= 0 ? resolve(args[at + 1]) : HERE_CHECKOUT;
   if (args.includes('--key')) console.log(engineKey(checkout));

@@ -17,7 +17,7 @@
         "knife": { "type": "thing", "select": { "of": "things", "kind": "eden:camp_knife", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
       },
       "needs": [
-        { "need": "enough" },
+        { "need": "enough", "says": "stone_dry" },
         { "need": "room" },
         { "need": "hand", "free": true },
         { "need": "within_reach", "point": { "arg": "knife" } }
@@ -29,6 +29,21 @@
       "effects": [
         { "change": "transfer", "field": "honings", "from": "this", "into": { "arg": "knife" }, "amount": 1, "event": "knife_honed" }
       ]
+    },
+    "wet_stone": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "honings", "at_most": 0, "says": "still_enough" },
+        { "need": "not_in_hand", "says": "set_stone_down" },
+        { "need": "hand", "free": true },
+        { "need": "within_reach", "point": "grip" }
+      ],
+      "steps": [
+        { "step": "move", "move": "press", "at": "grip" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "honings", "to": 3, "event": "stone_wetted" }]
     }
   },
   "motion": { "how": "one_hand" },
@@ -55,7 +70,10 @@
     "whetstone": "whetstone",
     "sharpen": "sharpen",
     "knife": "knife",
-    "howto_hone": "Set the stone by a camp knife and hone it: each honing uses one portion of water and abrasive and brings the same knife one level up, dull to fully maintained."
+    "howto_hone": "Set the stone by a camp knife and hone it: each honing uses one portion of water and abrasive and brings the same knife one level up, dull to fully maintained.",
+    "still_enough": "The stone is still wet: hone a knife on it first.",
+    "stone_dry": "The stone is dry: set it down, then wet it with wet_stone.",
+    "set_stone_down": "The stone is in a hand: set it down, then wet it."
   },
   "card": { "text": "card", "category": "knife", "synonyms": ["whetstone", "sharpen"] },
   "howtos": {

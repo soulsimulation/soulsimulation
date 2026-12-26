@@ -4,6 +4,10 @@
 Description=Souls viewers' origin
 After=network-online.target
 Wants=network-online.target
+# Never given up (as worldd@.service): a cause that passes by itself, a full disk or a file being replaced, must not
+# leave it down for good. The wait grows from RestartSec to 5 s, no more: systemd counts every end since the last start
+# by hand, so a longer one would be waited after each single end of a program that has run for weeks.
+StartLimitIntervalSec=0
 
 [Service]
 User=souls
@@ -24,6 +28,8 @@ KillMode=mixed
 OOMPolicy=continue
 Restart=always
 RestartSec=1s
+RestartSteps=10
+RestartMaxDelaySec=5s
 # For all of them: about 55 MB each idle (7 Node processes on 8 cores), 32 MB of held buffers each, and a join wave's
 # requests in flight, each holding a reference to the one shared copy of a file, never its own. 2G, as production has
 # held it since 24 Nov (a 256M origin that copied the 9 MB baseline per viewer was killed 24 times as 100 viewers

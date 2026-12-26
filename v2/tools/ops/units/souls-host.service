@@ -1,5 +1,5 @@
 # The host agent (#6538, worlds on more than one machine): the one service on a world machine the directory talks to,
-# six verbs over the placement's own code (v2/tools/ops/host-agent/host.mjs). It runs with the placement's rights
+# a few verbs over the placement's own code (v2/tools/ops/host-agent/host.mjs). It runs with the placement's rights
 # (souls-place.service's: root in the group souls, the same writable paths) and adds none. It listens on loopback and
 # on this machine's listed private address (SOULS_MACHINE in /etc/souls/machines.json), port 7340, and takes a call
 # only with /etc/souls/host.key from loopback or the address of the machine SOULS_HOST_DIRECTORY names. The install
@@ -9,6 +9,10 @@
 Description=Souls host agent
 After=network-online.target
 Wants=network-online.target
+# Never given up (as worldd@.service): a cause that passes by itself, a full disk or a file being replaced, must not
+# leave it down for good. The wait grows from RestartSec to 5 s, no more: systemd counts every end since the last start
+# by hand, so a longer one would be waited after each single end of a program that has run for weeks.
+StartLimitIntervalSec=0
 
 [Service]
 User=root
@@ -18,6 +22,8 @@ Environment=SOULS_HOST_PORT=7340
 ExecStart=/usr/bin/env node /usr/local/lib/souls/ops/host-agent/host.mjs
 Restart=always
 RestartSec=1s
+RestartSteps=10
+RestartMaxDelaySec=5s
 # A stop waits for a placement in flight (the agent drains on SIGTERM; its children are not signalled until it exits).
 KillMode=mixed
 TimeoutStopSec=300

@@ -1305,6 +1305,7 @@ fn cabin_config(open: i64, planned: BTreeMap<u64, u64>, late: BTreeMap<u64, u64>
             speed: 1_000_000,
             t0: 0,
             within: 3 * CABIN_DWELL,
+            going: Default::default(),
         };
         let there = PlaceAt {
             turns: Vec::new(),

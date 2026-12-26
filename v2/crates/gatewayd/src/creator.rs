@@ -7,7 +7,9 @@
 //! that is (`POST /v1/account/session`, or `/v1/account/test-sign-in`), so the directory alone checks a session. If
 //! the account's principal is this world's creator (`--creator`), the answer is `{"token", "grant", "expires_in"}`: a
 //! new token for the creator's grant, its hash alone stored, revoked after [`LIFETIME`]. Anyone else is refused
-//! `not-the-creator` (403); a session the directory refuses, `session-refused` (401). The answer also says whether the
+//! `not-the-creator` (403); a session the directory refuses, `session-refused` (401); a directory that cannot be asked,
+//! `directory-unreachable`, or that refuses this gateway or is busy, `directory-refused` (503 both: worth asking again,
+//! #9787). The answer also says whether the
 //! creator's agent is connected now (`"agent": {"grant", "connected", "listening"}`, the frame its box's socket is told
 //! on sign-in; left out while the gateway stops), so God Mode need not wait for that socket (#8060). A socket signed in
 //! with this token is the page's own and is never counted as that agent (#8335); the agent signs in with the token its
@@ -30,7 +32,7 @@ use axum::response::{IntoResponse, Response};
 use replica::effects::Actor;
 use replica::encode::to_hex;
 use replica::ids::Id;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 use crate::Gateway;
@@ -48,7 +50,7 @@ pub const HELPER_MINUTES_MOST: u64 = 720;
 /// The most helpers live at once (today's per-world limit).
 pub const HELPERS_MOST: usize = 64;
 /// The longest answer read from the directory.
-const ANSWER_MOST: u64 = 16 << 10;
+const ANSWER_MOST: usize = 16 << 10;
 
 /// The world's one creator, and the directory that checks sessions (`host:port`).
 pub struct Exchange {
@@ -106,23 +108,25 @@ async fn who(directory: &str, session: &str) -> Result<String, &'static str> {
          connection: close\r\n\r\n{body}",
         body.len()
     );
-    s.write_all(req.as_bytes()).await.map_err(|_| unreachable)?;
-    let mut out = Vec::new();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        s.take(ANSWER_MOST).read_to_end(&mut out),
-    )
-    .await
-    .map_err(|_| unreachable)?
-    .map_err(|_| unreachable)?;
-    let text = String::from_utf8(out).map_err(|_| unreachable)?;
-    let (head, body) = text.split_once("\r\n\r\n").ok_or(unreachable)?;
-    if !head.starts_with("HTTP/1.1 200") {
-        return Err("session-refused");
+    // A refusal may be here before the request is sent: a failed write is told by there being no answer.
+    let _ = s.write_all(req.as_bytes()).await;
+    let read = crate::directory::answer(s, ANSWER_MOST);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(unreachable)?;
+    match status {
+        200 => {}
+        // The session itself: not one the directory takes, or no sign-in of its kind there.
+        401 | 404 => return Err("session-refused"),
+        // This gateway or this moment (`not-a-listed-machine`, `busy`, `keys-unavailable`, a request it could not read):
+        // it says nothing about the session.
+        _ => return Err("directory-refused"),
     }
-    read_principal(body)
+    read_principal(&body)
         .map(str::to_owned)
-        .ok_or("session-refused")
+        .ok_or("directory-refused")
 }
 
 fn answer(status: StatusCode, body: String) -> Response {
@@ -206,7 +210,7 @@ pub async fn exchange(State(gw): State<Arc<Gateway>>, headers: HeaderMap) -> Res
     };
     let principal = match who(&ex.directory, session.trim()).await {
         Ok(p) => p,
-        Err(name @ "directory-unreachable") => {
+        Err(name @ ("directory-unreachable" | "directory-refused")) => {
             return refuse(StatusCode::SERVICE_UNAVAILABLE, name);
         }
         Err(name) => return refuse(StatusCode::UNAUTHORIZED, name),

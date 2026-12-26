@@ -169,7 +169,9 @@ test('the exact served-layout creator CLI restores a permitted cwd on long socke
     assert.deepEqual(requests(), [], 'restoring the forbidden cwd failed before the ordinary request');
     const answer = await ownedConferenceCommand(recipe, args, { ...options(), cwd: home, env: { ...options().env, SOULS_HOME: home } });
     assert.equal(answer.ok, true); assert.equal(answer.nodes[0].id, 'ground');
-    assert.deepEqual(requests(), [{ op: 'describe' }]);
+    // each request carries a name of its own since client 0.6.36 (`asked`), so an answer is matched to its question
+    const [{ asked, ...request }, ...rest] = requests();
+    assert.match(asked, /^a-[0-9a-f]{8}$/); assert.deepEqual([request, ...rest], [{ op: 'describe' }]);
   } finally { const closed = once(fixture, 'close'); fixture.kill('SIGTERM'); await closed; }
   const opts = { ...options(), cwd: home, env: { ...options().env, SOULS_HOME: home } };
   await assert.rejects(ownedConferenceCommand(recipe, args, opts), /command-exit:1/);
@@ -221,8 +223,9 @@ console.log(JSON.stringify({ok:true,soul:'c_${principal}'}));`,
       'src/daemon/daemon.mjs': `import {writeSync} from 'node:fs'; writeSync(3,${JSON.stringify(readyLine + '\n')}); setInterval(()=>{},1000);`,
       'src/cli/souls.mjs': '', 'src/creator/souls-god.mjs': '',
     };
-    // the daemon client and what it imports (src/away/owner.mjs since client 0.6.35)
-    for (const file of ['src/daemon/client.mjs', 'src/away/owner.mjs', 'src/home/home.mjs', 'src/home/lock.mjs', 'tools/lib/is-main.mjs'])
+    // the daemon client and what it imports (src/away/owner.mjs since client 0.6.35; held.mjs and fetch.mjs, by
+    // home.mjs, since 0.6.36)
+    for (const file of ['src/daemon/client.mjs', 'src/away/owner.mjs', 'src/home/home.mjs', 'src/home/held.mjs', 'src/home/fetch.mjs', 'src/home/lock.mjs', 'tools/lib/is-main.mjs'])
       files[file] = readFileSync(join(pinned, file), 'utf8');
     for (const [file, text] of Object.entries(files)) {
       const path = join(root, file); mkdirSync(resolve(path, '..'), { recursive: true }); writeFileSync(path, text);

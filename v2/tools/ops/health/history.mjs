@@ -14,8 +14,9 @@
 //
 //   node history.mjs collect --root <worlds root> --dir <store> [--every 30] [--once]
 //   node history.mjs report --dir <store> [--range 24h|7d|<n>h|<n>d] [--json]
+import { addLines } from '../../../../tools/lib/add-lines.mjs';
 import { isMain } from '../../../../tools/lib/is-main.mjs';
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readWorlds } from './read.mjs';
 
@@ -63,6 +64,14 @@ export function reduce(samples) {
   return [...by.values()].sort((a, b) => a.t - b.t || (a.w < b.w ? -1 : 1));
 }
 
+/** Writes `file` whole (#9989): beside it and on the disk first, then in its place. What is left of a cut one is no day's
+ *  file ([`files`]) and is written over the next time. */
+function writeWhole(file, text) {
+  const fd = openSync(`${file}.part`, 'w');
+  try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+  renameSync(`${file}.part`, file);
+}
+
 /** Keeps the store in its bounds at `now`: fine days past `fineDays` reduced, hourly days past `keepDays` dropped,
  *  then the oldest files dropped while it holds more than `maxBytes` less `room`. */
 export function compact(dir, now, { fineDays, keepDays, maxBytes } = DEFAULTS, room = 0) {
@@ -72,7 +81,8 @@ export function compact(dir, now, { fineDays, keepDays, maxBytes } = DEFAULTS, r
   for (const f of files(fine)) {
     if (f.slice(0, 10) > dayOf(now - fineDays * DAY_MS)) continue;
     const out = reduce(lines(join(fine, f)));
-    writeFileSync(join(hourly, f), out.map((x) => JSON.stringify(x)).join('\n') + (out.length ? '\n' : ''));
+    // Whole before the fine day it is made from goes.
+    writeWhole(join(hourly, f), out.map((x) => JSON.stringify(x)).join('\n') + (out.length ? '\n' : ''));
     rmSync(join(fine, f));
   }
   for (const f of files(hourly)) if (f.slice(0, 10) <= dayOf(now - keepDays * DAY_MS)) rmSync(join(hourly, f));
@@ -95,8 +105,7 @@ export function collector(dir, bounds = DEFAULTS) {
     add(rows, t) {
       const text = sampleLines(rows, t), day = dayOf(t);
       if (day !== lastDay || total + text.length > b.maxBytes) { total = compact(dir, t, b, Buffer.byteLength(text)); lastDay = day; }
-      appendFileSync(join(dir, 'fine', `${day}.jsonl`), text);
-      total += Buffer.byteLength(text);
+      total += addLines(join(dir, 'fine', `${day}.jsonl`), text);
       return total;
     },
     bytes: () => total,

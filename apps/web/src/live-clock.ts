@@ -11,6 +11,9 @@ export const MAX_RATE = 2;
 export const MIN_RATE = 0.9;
 /** The seconds of lag at which it plays at MAX_RATE; less lag, proportionally less fast. */
 export const CATCH_S = 2;
+/** While music made in the world is heard (#9657) the rate is its tempo: within 4 % of the world's, which an ear lets pass,
+ *  for a lag of at most a second. More than that would take minutes so, and is caught up as ever. */
+export const HEARD_RATE = 0.04, HEARD_LAG_S = 1;
 /** Further than this from its target, s: one cut to it. */
 export const CUT_S = 20;
 /** Real time a frame may stand for, s: a longer gap (a tab hidden, a debugger) is caught up or cut, not replayed. */
@@ -29,9 +32,10 @@ export class LiveClock {
 
   /**
    * Advances by `dtS` real seconds toward `target` (the server's tick now less the live delay), at `tps` ticks a
-   * second (0 while paused), within the chunks held (`first`, `last`; null when there are none).
+   * second (0 while paused), within the chunks held (`first`, `last`; null when there are none). `heard`: music made in
+   * the world is heard.
    */
-  step(dtS: number, target: number, tps: number, first: number | null, last: number | null): number {
+  step(dtS: number, target: number, tps: number, first: number | null, last: number | null, heard = false): number {
     const dt = Math.max(0, Math.min(MAX_FRAME_S, dtS));
     if (this.tick === null || tps <= 0 || Math.abs(target - this.tick) > CUT_S * tps) {
       if (this.tick !== null && tps > 0) this.cuts++;
@@ -40,7 +44,8 @@ export class LiveClock {
     } else {
       // how far it would be from the target after this frame at the world's own rate
       const lag = (target - (this.tick + dt * tps)) / tps;
-      this.rate = Math.max(MIN_RATE, Math.min(MAX_RATE, 1 + (lag / CATCH_S) * (MAX_RATE - 1)));
+      const soft = heard && Math.abs(lag) <= HEARD_LAG_S;
+      this.rate = Math.max(soft ? 1 - HEARD_RATE : MIN_RATE, Math.min(soft ? 1 + HEARD_RATE : MAX_RATE, 1 + (lag / CATCH_S) * (MAX_RATE - 1)));
       this.tick += dt * tps * this.rate;
     }
     if (first !== null && last !== null) this.tick = Math.max(first, Math.min(last, this.tick));

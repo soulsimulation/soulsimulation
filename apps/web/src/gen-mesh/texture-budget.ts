@@ -9,6 +9,8 @@
 //   - compile: the model's shader programs are compiled in the background before it is shown;
 //   - pace: textures are uploaded (renderer.initTexture) a few per frame within a small time budget, before the model is
 //     added, so no frame takes the whole batch.
+//   - larger maps for subjects a world's look names (#9609) are rendering/look/larger-maps.ts, which uses the worker, the
+//     queue and the record of files here.
 // `?tex=full` keeps the original sizes; the pacing still applies. Old worlds never come here (gen-mesh is the entity layer).
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -44,12 +46,15 @@ function releaseTexturePreparation(owner: TexturePreparation) {
   if (!queue.length && scheduled !== null) { cancelAnimationFrame(scheduled); scheduled = null; }
 }
 
+/** Asked before a model of its own is linked, while the look (rendering/look) is on, for it changes the programs: it dresses the model
+ *  first; or false, not now: nobody knows yet whether the first picture shows it. */
+export const beforeLink: { ask: ((root: THREE.Object3D) => boolean) | null } = { ask: null };
 /** Compile a model's shader programs in the background (KHR_parallel_shader_compile) before it is first drawn: a new
  *  material variant otherwise blocks the frame that first draws it (~0.3 s over LM's load). Not three's compileAsync: its
  *  readiness poll reads `properties.get(material).currentProgram.isReady()` in its own timer and threw an uncaught
  *  TypeError on production when LiveWorld re-mounted (the old renderer disposed, its properties gone) mid-compile. */
 export async function compileModel(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
-  const r = owner?.renderer; if (!r || !owner.scene || !owner.camera) return;
+  const r = owner?.renderer; if (!r || !owner.scene || !owner.camera || beforeLink.ask?.(g.scene) === false) return;
   try { r.compile(g.scene, owner.camera, owner.scene); } catch { return; /* compiled on first draw instead */ }
   const mats = new Set<THREE.Material>();
   g.scene.traverse((o) => { const m = (o as THREE.Mesh).material; if (m) for (const x of Array.isArray(m) ? m : [m]) mats.add(x); });
@@ -57,8 +62,13 @@ export async function compileModel(g: GLTF, owner = captureTexturePreparation())
 }
 /** Same for a loose object (not in the scene; compiled against the scene's lights), e.g. a new InstancedMesh pool whose
  *  USE_INSTANCING variant would otherwise compile on the frame that first draws it (lane PERF2). */
+/** Compile the programs of meshes that stand in no scene yet. Resolves when they are ready, or after 3 s. */
+export function compileMeshes(meshes: readonly THREE.Mesh[]): Promise<void> {
+  const all = new THREE.Object3D(); all.children = [...meshes]; // not add(): they stay nobody's children
+  return compileObject(all);
+}
 export async function compileObject(o: THREE.Object3D): Promise<void> {
-  const owner = current, r = owner?.renderer; if (!r || !owner.scene || !owner.camera) return;
+  const owner = current, r = owner?.renderer; if (!r || !owner.scene || !owner.camera || beforeLink.ask?.(o) === false) return;
   try { r.compile(o, owner.camera, owner.scene); } catch { return; }
   const mats = new Set<THREE.Material>();
   o.traverse((x) => { const m = (x as THREE.Mesh).material; if (m) for (const y of Array.isArray(m) ? m : [m]) mats.add(y); });
@@ -111,6 +121,7 @@ export async function fitTextures(g: GLTF): Promise<void> {
       const small = im instanceof ImageBitmap && worker() ? await resizeInWorker(im, rw, rh) : await createImageBitmap(im as ImageBitmap, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'high', premultiplyAlpha: 'none' });
       if (im !== small && typeof (im as ImageBitmap).close === 'function') { try { (im as ImageBitmap).close(); } catch { /* transferred */ } }
       t.image = small; t.needsUpdate = true;
+      remember(t, g);
     } catch { /* keep the original */ }
   }));
 }
@@ -122,18 +133,33 @@ const pending = new Map<number, (b: ImageBitmap | null) => void>(); let nextId =
 function worker(): Worker | null {
   if (w !== undefined) return w;
   try {
-    const src = `onmessage=async(e)=>{const{id,bmp,rw,rh}=e.data;try{const s=await createImageBitmap(bmp,{resizeWidth:rw,resizeHeight:rh,resizeQuality:'high',premultiplyAlpha:'none'});bmp.close();postMessage({id,bmp:s},[s]);}catch(err){postMessage({id,bmp:null});}}`;
+    const src = `onmessage=async(e)=>{const{id,file,cap}=e.data;let{bmp,rw,rh}=e.data;try{if(file){bmp=await createImageBitmap(file,{premultiplyAlpha:'none',colorSpaceConversion:'none'});const k=cap/Math.max(bmp.width,bmp.height);if(k>=1){postMessage({id,bmp},[bmp]);return;}rw=Math.max(1,Math.round(bmp.width*k));rh=Math.max(1,Math.round(bmp.height*k));}const s=await createImageBitmap(bmp,{resizeWidth:rw,resizeHeight:rh,resizeQuality:'high',premultiplyAlpha:'none'});bmp.close();postMessage({id,bmp:s},[s]);}catch(err){postMessage({id,bmp:null});}}`;
     w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
     w.onmessage = (e: MessageEvent<{ id: number; bmp: ImageBitmap | null }>) => { const f = pending.get(e.data.id); pending.delete(e.data.id); f?.(e.data.bmp); };
   } catch { w = null; }
   return w;
 }
-function resizeInWorker(bmp: ImageBitmap, rw: number, rh: number): Promise<ImageBitmap> {
+/** A bitmap resized, or a picture's file decoded and shrunk to `cap`, off the main thread. */
+export function inWorker(job: { bmp: ImageBitmap; rw: number; rh: number } | { file: Blob; cap: number }): Promise<ImageBitmap> {
   return new Promise((resolve, reject) => {
+    const to = worker(); if (!to) return reject(new Error('no worker'));
     const id = nextId++;
     pending.set(id, (b) => (b ? resolve(b) : reject(new Error('resize failed'))));
-    worker()!.postMessage({ id, bmp, rw, rh }, [bmp]);
+    to.postMessage({ id, ...job }, 'bmp' in job ? [job.bmp] : []);
   });
+}
+const resizeInWorker = (bmp: ImageBitmap, rw: number, rh: number) => inWorker({ bmp, rw, rh });
+
+/** The file a shrunk texture came from, to decode it again from. Held only while a view asks for larger maps; else the
+ *  page keeps no file alive for this, and a texture whose file is gone keeps its usual size. */
+const files = new WeakMap<THREE.Texture, { file: WeakRef<GLTF>; held: GLTF | null }>();
+let asking = 0;
+const remember = (t: THREE.Texture, g: GLTF) => { files.set(t, { file: new WeakRef(g), held: asking ? g : null }); };
+/** This view gives subjects larger maps: until the undo, files are kept with the textures shrunk from them. */
+export function keepMapFiles(): () => void { let mine = true; asking++; return () => { if (mine) { mine = false; asking--; } }; }
+/** The file `t` was shrunk from, kept with it from now on; null for a texture that was not shrunk or whose file is gone. */
+export function mapFile(t: THREE.Texture): GLTF | null {
+  const entry = files.get(t); return entry ? entry.held ??= entry.file.deref() ?? null : null;
 }
 
 // ---- paced upload ----
@@ -154,6 +180,11 @@ function pump() {
   }
   // Texture.onUpdate can synchronously replace this owner and schedule the new mount's work.
   if (queue.length && scheduled === null) scheduled = requestAnimationFrame(pump);
+}
+/** One texture through the queue; resolves when it is on the GPU (at once without a renderer). */
+export function uploadTexture(tex: THREE.Texture): Promise<void> {
+  const owner = current; if (!owner?.renderer) return Promise.resolve();
+  return new Promise((done) => { queue.push({ owner, tex, done }); if (scheduled === null) scheduled = requestAnimationFrame(pump); });
 }
 /** Upload a model's textures a few per frame; resolves when all are on the GPU (immediately without a renderer). */
 export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Promise<void> {
@@ -185,10 +216,14 @@ export function compileSceneAsync(r: THREE.WebGLRenderer, scene: THREE.Object3D,
 
 // Three's runtime WebGLProgram has isReady, but its declaration currently omits it.
 type MetadataProgram = NonNullable<THREE.WebGLRenderer['info']['programs']>[number] & { isReady?: () => boolean };
+const BUSY_MS = 20;
 /** Linking does not populate Three's uniform/attribute locations. Its first getUniforms call builds both caches;
  *  spread that work over separate tasks before the initial live draw. Only touch ready, still-owned programs: a
  *  compile timeout must not turn into a forced link. Without KHR, isReady is unconditionally true, so leave the
- *  ordinary first-use path alone. Native metadata creation for one program is atomic, not a millisecond guarantee. */
+ *  ordinary first-use path alone. Native metadata creation for one program is atomic, not a millisecond guarantee.
+ *  #8116: on a busy page each task waits its turn behind others, and with 200 Souls the arrival card waited a minute for
+ *  its few hundred programs: a task that waited over BUSY_MS goes on with the next programs for as long as it waited, at
+ *  most 100 ms. On a quiet page it is one program a task, as before. */
 export async function warmReadyProgramMetadata(r: THREE.WebGLRenderer, isCurrent: () => boolean, signal?: AbortSignal): Promise<void> {
   const active = () => !signal?.aborted && isCurrent();
   if (!active()) return;
@@ -197,9 +232,15 @@ export async function warmReadyProgramMetadata(r: THREE.WebGLRenderer, isCurrent
     if (!r.extensions.has('KHR_parallel_shader_compile') || !active()) return;
     programs = [...new Set(r.info.programs ?? [])];
   } catch { return; /* ordinary first use remains available */ }
+  let until = -Infinity;
   for (const program of programs) {
     if (!active()) return;
-    await metadataTask(signal);
+    if (performance.now() >= until) {
+      const from = performance.now();
+      await metadataTask(signal);
+      const now = performance.now(), waited = now - from;
+      until = waited > BUSY_MS ? now + Math.min(100, waited) : -Infinity;
+    }
     if (!active()) return;
     try {
       if (!r.info.programs?.includes(program) || !program.program || typeof program.isReady !== 'function' || !program.isReady()) continue;

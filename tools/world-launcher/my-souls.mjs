@@ -85,8 +85,10 @@ const lookBody = (look) => look && typeof look === 'object' && !Array.isArray(lo
  *  (`POST /v1/account/souls`, v2/crates/directoryd/src/pairing/route.rs: `[{soul, world, name, description, picture,
  *  portrait}]`). Its photo is the owner's own picture, else the portrait its world page drew and the directory keeps
  *  (#7074), else none: the home then draws one from its paired look (`body`, #7598) and keeps it, else shows initials.
- *  `moved` maps a new-engine world name to its launcher world; a Soul of any other world is not listed. Only public
- *  fields leave: never its device or the account. A new-engine Soul has no birth time here (`bornAt` null). */
+ *  `moved` maps a new-engine world name to its launcher world; a Soul of any other world is not listed. #9693: a world
+ *  with `archived` is given as `{slug, name, url: null, archived: true}`: the page says why its Soul is offline, and
+ *  links nowhere. Only public fields leave: never its device or the account. A new-engine Soul has no birth time here
+ *  (`bornAt` null). */
 export function directorySouls(listed, moved, url) {
   const out = [];
   for (const s of Array.isArray(listed) ? listed : []) {
@@ -94,7 +96,7 @@ export function directorySouls(listed, moved, url) {
     if (!w) continue;
     const id = v2SoulId(s.soul);
     out.push({ id, name: typeof s.name === 'string' && s.name ? s.name : 'Unnamed Soul', description: typeof s.description === 'string' ? s.description : '', bornAt: null,
-      photoUrl: [s.picture, s.portrait].find((p) => typeof p === 'string' && PICTURE.test(p)) ?? null, body: lookBody(s.look), worlds: [{ slug: w.slug, name: w.name, url: url(w) }] });
+      photoUrl: [s.picture, s.portrait].find((p) => typeof p === 'string' && PICTURE.test(p)) ?? null, body: lookBody(s.look), worlds: [w.archived ? { slug: w.slug, name: w.name, url: null, archived: true } : { slug: w.slug, name: w.name, url: url(w) }] });
   }
   return out;
 }

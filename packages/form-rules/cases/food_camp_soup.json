@@ -1,6 +1,6 @@
 {
   "format": "souls-form-cases/1",
-  "about": "Shared camp soup: cooking and serving refusals, bowl ownership and portions, plus both named meeting positions. These rule cases do not prove walking, body clearance or handover proximity.",
+  "about": "Shared camp soup: cooking and serving refusals, bowl ownership and portions, plus both named meeting positions. These rule cases do not prove walking, body clearance or handover proximity. Served, the pot is cleaned and filled anew (clean_and_refill).",
   "cases": [
     {
       "name": "camp_soup_pot_cook_every_need_met",
@@ -14,28 +14,28 @@
       "act": {"this": "p1", "form": "cook"},
       "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot", "fields": {"cooked": true}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "cooked", "found": true, "wanted": {"is": false}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "cooked", "found": true, "wanted": {"is": false}}, "fix": {"form": "clean_and_refill"}}
     },
     {
       "name": "camp_soup_pot_cook_vegetables_missing",
       "act": {"this": "p1", "form": "cook"},
       "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot", "fields": {"vegetables": 2}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "vegetables", "found": 2, "wanted": {"at_least": 3}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "vegetables", "found": 2, "wanted": {"at_least": 3}}, "fix": {"form": "clean_and_refill"}}
     },
     {
       "name": "camp_soup_pot_cook_water_short",
       "act": {"this": "p1", "form": "cook"},
       "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot", "fields": {"water": 1000}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "water", "found": 1000, "wanted": {"at_least": 1500}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 2, "detail": {"field": "water", "found": 1000, "wanted": {"at_least": 1500}}, "fix": {"form": "clean_and_refill"}}
     },
     {
       "name": "camp_soup_pot_cook_no_fuel",
       "act": {"this": "p1", "form": "cook"},
       "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot", "fields": {"fuel": 0}}, "b1": {"hands": {"left": null, "right": null}}}},
       "asker": {"sees": ["public"]},
-      "expect": {"verdict": "no", "reason": "field_differs", "need": 3, "detail": {"field": "fuel", "found": 0, "wanted": {"at_least": 1}}, "fix": null}
+      "expect": {"verdict": "no", "reason": "field_differs", "need": 3, "detail": {"field": "fuel", "found": 0, "wanted": {"at_least": 1}}, "fix": {"form": "clean_and_refill"}}
     },
     {
       "name": "camp_soup_pot_cook_hands_full",
@@ -115,6 +115,9 @@
       "expect": {"verdict": "no", "reason": "field_differs", "need": 1, "detail": {"field": "soup", "found": 0, "wanted": {"at_least": 1}}, "fix": null}
     },
     {"name": "camp_soup_pot_meet_serving_side", "act": {"this": "p1", "form": "meet", "args": {"position": "serving_side"}}, "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot"}, "b1": {"hands": {"left": "sb1", "right": null}}, "sb1": {"kind": "eden:soup_bowl"}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
-    {"name": "camp_soup_pot_meet_diner_side", "act": {"this": "p1", "form": "meet", "args": {"position": "diner_side"}}, "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot"}, "b1": {"hands": {"left": "sb1", "right": null}}, "sb1": {"kind": "eden:soup_bowl"}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}}
+    {"name": "camp_soup_pot_meet_diner_side", "act": {"this": "p1", "form": "meet", "args": {"position": "diner_side"}}, "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot"}, "b1": {"hands": {"left": "sb1", "right": null}}, "sb1": {"kind": "eden:soup_bowl"}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "camp_soup_pot_clean_and_refill_when_served", "act": {"this": "p1", "form": "clean_and_refill"}, "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot", "fields": {"vegetables": 0, "water": 0, "fuel": 0, "cooked": true, "soup": 0}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "yes"}},
+    {"name": "camp_soup_pot_clean_and_refill_soup_left", "act": {"this": "p1", "form": "clean_and_refill"}, "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot", "fields": {"vegetables": 0, "water": 0, "fuel": 0, "cooked": true, "soup": 2}}, "b1": {"hands": {"left": null, "right": null}}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "field_differs", "need": 0, "detail": {"field": "soup", "found": 2, "wanted": {"at_most": 1}}}},
+    {"name": "camp_soup_pot_clean_and_refill_hands_full", "act": {"this": "p1", "form": "clean_and_refill"}, "state": {"actor": "b1", "nodes": {"p1": {"kind": "eden:camp_soup_pot", "fields": {"vegetables": 0, "water": 0, "fuel": 0, "cooked": true, "soup": 0}}, "b1": {"hands": {"left": "x1", "right": "x2"}}, "x1": {"kind": "eden:soup_bowl"}, "x2": {"kind": "eden:soup_bowl"}}}, "asker": {"sees": ["public"]}, "expect": {"verdict": "no", "reason": "no_free_hand", "need": 1}}
   ]
 }

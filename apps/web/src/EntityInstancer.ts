@@ -2,13 +2,18 @@
 // `instanceKey` and that have no per-frame motion share one InstancedMesh per (key, part), so a
 // village of 300 benches, lamps and trees costs a few draws. Easing is per instance.
 import * as THREE from 'three';
+import { drawOrder } from './draw-order.ts';
+import type { InstanceOrder } from './InstanceOrder.ts';
 import { isShadowProxyMaterial, markShadowProxy } from './gen-mesh/shadow-proxy.ts';
 
-type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string };
-type Pool = { key: string; parts: Part[]; meshes: THREE.InstancedMesh[]; capacity: number; count: number; slots: Map<string, number>; free: number[]; radius: number; dirty: boolean };
+type Part = { geometry: THREE.BufferGeometry; material: THREE.Material | THREE.Material[]; local: THREE.Matrix4; castShadow: boolean; receiveShadow: boolean; windMode?: string; name: string };
+type Pool = { key: string; /** The published kind it draws, for a look that draws the kind in its own way (rendering/look/grown-plants.ts). */ def: unknown; parts: Part[]; meshes: THREE.InstancedMesh[]; capacity: number; count: number; slots: Map<string, number>; free: number[]; radius: number; dirty: boolean;
+  /** Per part, only while its material asks to be drawn back to front (InstanceOrder.ts). */ orders: (InstanceOrder | null)[] | null };
 
 const tmp = new THREE.Matrix4(), tmp2 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+/** Where a slot's matrix is in part k's mesh. */
+const at = (pool: Pool, k: number, slot: number) => pool.orders?.[k]?.at(slot) ?? slot;
 
 /** True when an object can be instanced: only plain meshes (no sprites, no skinning, no animated pivots). */
 export function instanceable(obj: THREE.Object3D): boolean {
@@ -25,25 +30,29 @@ export class EntityInstancer {
   private pools = new Map<string, Pool>();
   /** PERF-BAKED-SHADOWS: changes whenever an instance is placed, moved or removed (the cached sun shadow redraws). */
   revision = 0;
-  constructor() { this.group.name = 'entity-instances'; }
+  /** The kinds of the things to come, once the world is read and before any of them is made: work on a kind can begin then. */
+  coming: (() => unknown[]) | null = null;
+  constructor() { this.group.name = 'entity-instances'; this.group.userData.instancer = this; }
 
   /** Register a prototype object for a key (first time only); later calls reuse it. */
-  ensure(key: string, proto: THREE.Object3D) {
+  ensure(key: string, proto: THREE.Object3D, def: unknown = null) {
     if (this.pools.has(key)) return;
     proto.updateMatrixWorld(true);
     const inv = new THREE.Matrix4().copy(proto.matrixWorld).invert();
     const parts: Part[] = [];
     proto.traverse((o) => {
       const m = o as THREE.Mesh; if (!m.isMesh) return;
-      parts.push({ geometry: m.geometry, material: m.material, local: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld), castShadow: m.castShadow, receiveShadow: m.receiveShadow, windMode: m.userData.edenWindMode });
+      parts.push({ geometry: m.geometry, material: m.material, local: new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld), castShadow: m.castShadow, receiveShadow: m.receiveShadow, windMode: m.userData.edenWindMode, name: m.name });
     });
     // PERF-BATCH: the prototype's own radius; with every instance's position it bounds the pool (updateBounds)
     const box = new THREE.Box3().setFromObject(proto), radius = box.isEmpty() ? 1 : box.getBoundingSphere(new THREE.Sphere()).radius + box.getBoundingSphere(new THREE.Sphere()).center.length();
-    const pool: Pool = { key, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true };
+    const pool: Pool = { key, def, parts, meshes: [], capacity: 0, count: 0, slots: new Map(), free: [], radius, dirty: true, orders: null };
     this.pools.set(key, pool);
     this.grow(pool, 8);
   }
   has(key: string) { return this.pools.has(key); }
+  /** How far from its place an instance of `key` reaches, at scale 1. */
+  radius(key: string) { return this.pools.get(key)?.radius ?? 0; }
 
   /** Place or move an instance: position, yaw (+ optional pitch/roll), uniform scale. */
   set(key: string, id: string, p: THREE.Vector3, yaw: number, s: number, tilt?: [number, number]) {
@@ -52,30 +61,52 @@ export class EntityInstancer {
     if (i === undefined) { i = pool.free.pop() ?? pool.count++; if (i >= pool.capacity) this.grow(pool, pool.capacity * 2); pool.slots.set(id, i); }
     e.set(tilt?.[0] ?? 0, yaw, tilt?.[1] ?? 0, 'YXZ'); q.setFromEuler(e);
     tmp.compose(p, q, sc.set(s, s, s));
-    for (let k = 0; k < pool.parts.length; k++) { tmp2.multiplyMatrices(tmp, pool.parts[k].local); pool.meshes[k].setMatrixAt(i, tmp2); pool.meshes[k].instanceMatrix.needsUpdate = true; }
+    for (let k = 0; k < pool.parts.length; k++) { tmp2.multiplyMatrices(tmp, pool.parts[k].local); pool.meshes[k].setMatrixAt(at(pool, k, i), tmp2); pool.meshes[k].instanceMatrix.needsUpdate = true; }
     for (const m of pool.meshes) { m.count = pool.count; }
     pool.dirty = true; this.revision++;
   }
   remove(key: string, id: string) {
     const pool = this.pools.get(key); if (!pool) return;
     const i = pool.slots.get(id); if (i === undefined) return;
-    for (const m of pool.meshes) { m.setMatrixAt(i, ZERO); m.instanceMatrix.needsUpdate = true; }
+    pool.meshes.forEach((m, k) => { m.setMatrixAt(at(pool, k, i), ZERO); m.instanceMatrix.needsUpdate = true; });
     pool.slots.delete(id); pool.free.push(i); pool.dirty = true; this.revision++;
   }
   /** PERF-BATCH: each pool's meshes get one bounding sphere around its placed instances, so a pool whose things are all
    *  off screen costs no draws (they were drawn always: Eden 2026 spent ~220 draws a frame on pools out of view). Call
    *  before rendering; a pool is re-measured only after a set or remove. */
   updateBounds() {
+    if (drawOrder.materials.size || this.ordering) this.arrange();
     for (const pool of this.pools.values()) {
       if (!pool.dirty) continue; pool.dirty = false;
       const mesh0 = pool.meshes[0]; if (!mesh0) continue;
       let n = 0; v.set(0, 0, 0);
-      for (const i of pool.slots.values()) { mesh0.getMatrixAt(i, tmp); v.x += tmp.elements[12]; v.y += tmp.elements[13]; v.z += tmp.elements[14]; n++; }
+      for (const i of pool.slots.values()) { mesh0.getMatrixAt(at(pool, 0, i), tmp); v.x += tmp.elements[12]; v.y += tmp.elements[13]; v.z += tmp.elements[14]; n++; }
       if (!n) { for (const m of pool.meshes) { m.boundingSphere = null; m.frustumCulled = false; } continue; }
       v.divideScalar(n); let r = 0;
-      for (const i of pool.slots.values()) { mesh0.getMatrixAt(i, tmp); const s = Math.hypot(tmp.elements[0], tmp.elements[1], tmp.elements[2]); r = Math.max(r, Math.hypot(tmp.elements[12] - v.x, tmp.elements[13] - v.y, tmp.elements[14] - v.z) + pool.radius * s); }
+      for (const i of pool.slots.values()) { mesh0.getMatrixAt(at(pool, 0, i), tmp); const s = Math.hypot(tmp.elements[0], tmp.elements[1], tmp.elements[2]); r = Math.max(r, Math.hypot(tmp.elements[12] - v.x, tmp.elements[13] - v.y, tmp.elements[14] - v.z) + pool.radius * s); }
       for (const m of pool.meshes) { (m.boundingSphere ??= new THREE.Sphere()).set(v, r); m.frustumCulled = true; }
     }
+    if (this.ordering) for (const pool of this.pools.values()) pool.orders?.forEach((o, k) => o?.bounds(pool.meshes[k]));
+  }
+  private ordering = false;
+  /** Parts whose material asks for it draw back to front; the others keep their slots. */
+  private arrange() {
+    this.ordering = false;
+    for (const pool of this.pools.values()) for (let k = 0; k < pool.meshes.length; k++) {
+      const mesh = pool.meshes[k], material = pool.parts[k].material, order = pool.orders?.[k];
+      if (!Array.isArray(material) && drawOrder.materials.has(material)) {
+        this.ordering = true;
+        ((pool.orders ??= pool.parts.map(() => null))[k] ??= drawOrder.make!(pool.capacity)).update(mesh, pool.count);
+      } else if (order) { order.release(mesh, pool.count); pool.orders![k] = null; }
+    }
+  }
+  /** The pools as they stand: read only. A pool that grows has new meshes. */
+  placed(): Iterable<{ readonly key: string; readonly def: unknown; readonly meshes: readonly THREE.InstancedMesh[]; readonly slots: ReadonlyMap<string, number> }> { return this.pools.values(); }
+  /** Where a thing of `key` stands (its own frame, whatever part of it). False: it is not here. */
+  matrixOf(key: string, id: string, out: THREE.Matrix4): boolean {
+    const pool = this.pools.get(key), i = pool?.slots.get(id); if (!pool?.meshes.length || i === undefined) return false;
+    pool.meshes[0].getMatrixAt(at(pool, 0, i), out); out.multiply(tmp.copy(pool.parts[0].local).invert());
+    return true;
   }
   /** Draw calls this instancer adds (one per part per non-empty pool). */
   get draws() { let n = 0; for (const p of this.pools.values()) if (p.slots.size) n += p.parts.length; return n; }
@@ -85,7 +116,7 @@ export class EntityInstancer {
     const old = pool.meshes;
     pool.meshes = pool.parts.map((part, k) => {
       const m = new THREE.InstancedMesh(part.geometry, part.material, capacity);
-      m.castShadow = part.castShadow; m.receiveShadow = part.receiveShadow; m.name = `instances:${pool.key}:${k}`; if (part.windMode) m.userData.edenWindMode = part.windMode; // W2: plant parts sway
+      m.castShadow = part.castShadow; m.receiveShadow = part.receiveShadow; m.name = `instances:${pool.key}:${k}`; if (part.name) m.userData.part = `instances:${part.name}`; /* the key is a hash: this is what a look record can name */ if (part.windMode) m.userData.edenWindMode = part.windMode; // W2: plant parts sway
       m.frustumCulled = false;  // instances spread across the world; per-instance culling is not worth it at this scale
       if (isShadowProxyMaterial(part.material)) markShadowProxy(m);   // a prototype's shadow proxy: drawn only in the shadow pass
       for (let i = 0; i < capacity; i++) m.setMatrixAt(i, ZERO);
@@ -95,8 +126,8 @@ export class EntityInstancer {
       this.group.add(m);
       return m;
     });
-    pool.capacity = capacity;
+    pool.capacity = capacity; pool.orders?.forEach((o) => o?.grow(capacity));
   }
-  dispose() { for (const p of this.pools.values()) for (const m of p.meshes) m.dispose(); this.pools.clear(); this.group.clear(); }
+  dispose() { for (const p of this.pools.values()) { p.orders?.forEach((o) => o?.dispose()); for (const m of p.meshes) m.dispose(); } this.pools.clear(); this.group.clear(); }
 }
 export { v as _v };

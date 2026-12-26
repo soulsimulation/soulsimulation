@@ -99,9 +99,15 @@ const SHORT_MM: i64 = 700;
 /// The carried crate is 600 mm high, held at its middle 1,050 mm above
 /// the floor. Only the third walker is shorter than the 750 mm underside.
 /// A set-down would still bury this body. Use the ordinary body catalogue.
-fn short_walker(w: &Seeded) {
+/// `which` are the Souls so built, the first is 0.
+fn short_walkers(w: &Seeded, which: &[usize]) {
+    built_walkers(w, which, ("standard", SHORT_MM));
+}
+
+/// The Souls `which`, the first is 0, with a body of that size class and height, mm.
+fn built_walkers(w: &Seeded, which: &[usize], (size, height): (&str, i64)) {
     let bodies = format!(
-        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"built","hash":"{}","size":"{size}","height":{height},"hover":0}}]}}"#,
         "31".repeat(32)
     );
     std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
@@ -113,11 +119,13 @@ fn short_walker(w: &Seeded) {
     let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
         panic!("souls")
     };
-    let json::Value::Arr(third) = &mut rows[2] else {
-        panic!("third walker")
-    };
-    assert_eq!(third.len(), 3);
-    third.push(json::Value::s("short"));
+    for k in which {
+        let json::Value::Arr(row) = &mut rows[*k] else {
+            panic!("walker {k}")
+        };
+        assert_eq!(row.len(), 3);
+        row.push(json::Value::s("built"));
+    }
     std::fs::write(file, meta.to_json()).unwrap();
 }
 
@@ -155,6 +163,33 @@ impl Case {
         short: bool,
         options: &[&str],
     ) -> Self {
+        let which: &[usize] = if short { &[2] } else { &[] };
+        Self::setup_souls(tag, more, 3, which, options)
+    }
+
+    /// [`Case::setup_options`] with `souls` Souls, those in `short` built low ([`short_walkers`]).
+    fn setup_souls(
+        tag: &str,
+        more: impl FnOnce(&Path, String) -> String,
+        souls: usize,
+        short: &[usize],
+        options: &[&str],
+    ) -> Self {
+        Self::setup_built(tag, more, souls, options, |w| {
+            if !short.is_empty() {
+                short_walkers(w, short);
+            }
+        })
+    }
+
+    /// [`Case::setup_souls`] with the Souls' bodies as `build` makes them.
+    fn setup_built(
+        tag: &str,
+        more: impl FnOnce(&Path, String) -> String,
+        souls: usize,
+        options: &[&str],
+        build: impl FnOnce(&Seeded),
+    ) -> Self {
         let d = scratch(tag);
         let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
@@ -162,10 +197,9 @@ impl Case {
             .nodes
             .into_iter()
             .collect();
-        let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
-        if short {
-            short_walker(&w);
-        }
+        let entries = d.join("entries");
+        let w = seed_entries(&d, &text, souls as u64, (-42, 35), Some(&entries));
+        build(&w);
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
         let process = serve_options(&w, &socket, None, &[], options);
@@ -178,7 +212,7 @@ impl Case {
             hands,
             nodes,
         };
-        for i in 0..3 {
+        for i in 0..souls {
             c.walk(i, p(-6 * M + i as i64 * 2 * M, 5 * M));
         }
         c
@@ -292,7 +326,20 @@ impl Case {
     }
 }
 
+include!("landing_stranger/sitter.rs");
+include!("landing_stranger/early_answer.rs");
 include!("landing_stranger/positions.rs");
+include!("landing_stranger/released_map.rs");
+include!("landing_stranger/driven_round.rs");
+include!("landing_stranger/owed_landing.rs");
+include!("landing_stranger/left_in_air.rs");
+include!("landing_stranger/waiting_leave.rs");
+include!("landing_stranger/busy_square.rs");
+include!("landing_stranger/walk_while_held.rs");
+include!("landing_stranger/elsewhere.rs");
+include!("landing_stranger/not_worked_out.rs");
+include!("landing_stranger/told_in_the_way.rs");
+include!("landing_stranger/on_a_slope.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -451,7 +498,64 @@ fn restarts_after_a_set_down_move_nobody() {
 /// through at once and the load came down on the stranger.
 #[test]
 fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
-    let mut c = Case::under_load("clock-set-down");
+    set_down_over(Case::under_load("clock-set-down"), false);
+}
+
+/// #8109: its members are told why, so a stranger kept from them is said as `souls:somebody`: its id is nowhere in it.
+#[test]
+fn a_stranger_kept_from_the_crew_is_somebody_in_the_way() {
+    let mut c = Case::under_load("clock-set-down-kept");
+    c.process.take();
+    keep_private(&c.w, c.w.souls[2]);
+    c.restart();
+    set_down_over(c, true);
+}
+
+/// Appends to the stopped world `w`'s log that the body of `soul` is its own and private (`who_may`).
+fn keep_private(w: &Seeded, soul: Id) {
+    use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+    let body = body_of(w, soul);
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let parts = logged(w);
+    let last = parts.iter().flat_map(|p| p.effects.iter());
+    let mine = Effect {
+        envelope: Envelope {
+            sequence: copy.version(),
+            at: last.map(|e| e.envelope.at).max().unwrap(),
+            cause: Cause::World,
+            actor: Actor::World,
+            audience: t.node(t.handle(body).unwrap()).unwrap().audience(),
+            node: body,
+        },
+        body: Body::Changes(
+            [
+                (replica::who_may::F_OWNER, soul.to_value()),
+                (replica::who_may::F_ACCESS, Value::Uint(2)),
+            ]
+            .map(|(field, to)| ChangeRec {
+                change: Change::Set {
+                    node: body,
+                    field,
+                    to,
+                    by: None,
+                },
+                rest: Rest::new(),
+            })
+            .into(),
+        ),
+        events: None,
+        rest: Rest::new(),
+    };
+    let part = Part::of_effects(copy.header().hash().to_bytes().to_vec(), vec![mine]).unwrap();
+    let store = sim::log::FileStore::open(&w.dir.join("log")).unwrap();
+    let (mut log, _) = sim::log::Log::open(store, 1).unwrap();
+    let n = log.append(part.stored().to_vec()).unwrap();
+    log.wait_durable(n + 1).unwrap();
+    drop(log.close());
+}
+
+fn set_down_over(mut c: Case, private: bool) {
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let (a, b) = (c.at(0), c.at(1));
@@ -506,8 +610,15 @@ fn a_load_the_clock_sets_down_never_lands_on_a_stranger() {
     );
     assert_eq!(
         said.fields.get(&5),
-        Some(&Value::Array(vec![stranger.to_value()])),
-        "naming who stands in the way: {said:?}"
+        Some(&Value::Array(vec![match private {
+            true => Value::Text(Name::new("souls:somebody").unwrap()),
+            false => stranger.to_value(),
+        }])),
+        "naming who stands in the way, but for one kept from the crew: {said:?}"
+    );
+    assert_eq!(
+        format!("{said:?}").contains(&format!("{:?}", stranger.to_value())),
+        !private
     );
     std::thread::sleep(Duration::from_secs(1));
     // Said once while the same stranger stands there, not every tick the leave is asked again.
@@ -848,14 +959,9 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
     departure_rows(&c.w, crew, first, retired, true);
 }
 
-/// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
-/// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk
-/// answered. The crate lies in a walled pen 250 mm wider than it each side, closed past its carriers, with a gap a
-/// body and 400 mm wide where each carrier and the stranger come in; the crew lifts it and carries it 100 mm across,
-/// and the stranger stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it.
-/// Its last carrier gone too, it is left in the world where it was held, never taken with the crew.
-#[test]
-fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
+/// The crate held in a pen that leaves no place to put it down beside, the stranger standing under its middle, served
+/// with `envs`: the case, the crew and where the stranger stands.
+fn held_over_a_stranger(tag: &str, envs: &[(&str, &str)]) -> (Case, Id, Vec3) {
     let [back, front] = sim::activity::carry::Load::of(&crate_entry())
         .unwrap()
         .places();
@@ -880,7 +986,7 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         ("end_front", (p(0, at + hi + 50_000), [650, 50], 2000)),
     ];
     let mut c = Case::setup(
-        "no-clear",
+        tag,
         |d, text| {
             let boxes: Vec<_> = walls
                 .iter()
@@ -890,7 +996,10 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         },
         true,
     );
-    c.crew("crate", p(0, at), &crate_entry());
+    if !envs.is_empty() {
+        restart_with(&mut c, envs);
+    }
+    let crew = c.crew("crate", p(0, at), &crate_entry());
     c.carry(Vec3::new(100_000, 0, 0));
     let middle = middle_of(c.at(0), c.at(1));
     c.walk(2, Vec3::new(middle.x - 2 * M, 0, middle.z));
@@ -900,6 +1009,18 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         under(stood, middle),
         "the stranger stands under the held load: {stood:?}, middle {middle:?}"
     );
+    (c, crew, stood)
+}
+
+/// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
+/// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk
+/// answered. The crate lies in a walled pen 250 mm wider than it each side, closed past its carriers, with a gap a
+/// body and 400 mm wide where each carrier and the stranger come in; the crew lifts it and carries it 100 mm across,
+/// and the stranger stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it.
+/// Its last carrier gone too, it is left in the world where it was held, never taken with the crew.
+#[test]
+fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
+    let (mut c, _, stood) = held_over_a_stranger("no-clear", &[]);
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
     assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
@@ -940,6 +1061,26 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
     eprintln!("the stranger's walk out: {got:?}");
 }
 
+/// #10083: a load that hung for longer than the longest time between two looks is still down as soon as the one in its
+/// way has gone: the same pen, one carrier's leave taken, and the stranger walks out after 40 s.
+#[test]
+fn i10083_a_load_that_hung_long_comes_down_as_soon_as_its_place_is_free() {
+    let (mut c, _, stood) = held_over_a_stranger("hung-long", &[]);
+    c.hands[1].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[1].s);
+    assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
+    c.process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.no-clear-ground", 20);
+    std::thread::sleep(Duration::from_secs(40));
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_ne!(parent, Some(c.w.ground), "it hangs all the while");
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    c.walk(2, Vec3::new(stood.x - 2 * M, 0, stood.z));
+    comes_down(&c, "crate", 4);
+}
+
 /// #7353's pen: walls north, south and east of a place 4 m east of where the crew lifts its crate, open only to the
 /// west, where the crate held across its mouth would close it. The stranger stands inside; the crew carries the crate
 /// to the mouth. µm.
@@ -954,6 +1095,23 @@ fn pen_at(tag: &str, east: i64) -> (Case, Id, Vec3, Vec3) {
 
 /// [`pen_at`] with more boxes `more` (name, where, half sizes, height).
 fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Id, Vec3, Vec3) {
+    let (mut c, at, inside) = pen_walls(tag, more);
+    let crew = c.crew("crate", at, &crate_entry());
+    c.carry(Vec3::new(east, 0, 0));
+    (c, crew, at, inside)
+}
+
+/// The pen with Soul 2 inside, before the crew takes its crate up at the first point.
+fn pen_walls(tag: &str, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Vec3, Vec3) {
+    pen_walls_with(tag, more, |_| ())
+}
+
+/// [`pen_walls`], its folder made ready by `first` before the world is seeded.
+fn pen_walls_with(
+    tag: &str,
+    more: &[(&str, Vec3, [i64; 2], i64)],
+    first: impl FnOnce(&Path),
+) -> (Case, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
     let walls = [
@@ -975,13 +1133,12 @@ fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case
             .map(|(n, at, half)| (*n, *at, *half, 2000))
             .collect();
         boxes.extend_from_slice(more);
+        first(d);
         with_boxes(d, text, &boxes)
     });
     let inside = Vec3::new(x + 1_500_000, 0, at.z);
     c.walk(2, inside);
-    let crew = c.crew("crate", at, &crate_entry());
-    c.carry(Vec3::new(east, 0, 0));
-    (c, crew, at, inside)
+    (c, at, inside)
 }
 
 /// The crate's outline on the plan, held between carriers at `a` and `b` (it lies along the line between them, 600 ×
@@ -1073,6 +1230,12 @@ fn a_set_down_that_would_cut_a_soul_off_is_refused_and_the_crew_walks_off() {
             !under(c.at(hand), rest),
             "the crate came down on body {hand}"
         );
+    }
+    // #9568: how long its landing's check waited, took and was left unread is said, with what came of it.
+    let process = c.process.as_ref().unwrap();
+    let said = process.line("worldd: carry.check: judge ", 5);
+    for part in ["act ", ": waited ", " ms, checked ", " ms, read after "] {
+        assert!(said.contains(part), "`{part}` is said: {said}");
     }
 }
 
@@ -1998,6 +2161,167 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
     }
 }
 
+/// #9719: a rail 2 mm wide with walls on both sides: a crate held over it lies flat and balances nowhere near.
+fn no_room(d: &Path, text: String) -> String {
+    with_boxes(
+        d,
+        text,
+        &[
+            ("rail", p(4 * M, 8 * M + 162_000), [2_500, 1], 300),
+            ("north", p(4 * M, 8 * M + 1_800_000), [2_500, 50], 1_500),
+            ("south", p(4 * M, 8 * M - 1_800_000), [2_500, 50], 1_500),
+        ],
+    )
+}
+
+/// #9719: a restart finds a crate where there is [`no_room`]. Its crew is told so, once, and is not kept there for good.
+/// Returns the crew, still holding it.
+fn no_room_after_a_restart(tag: &str) -> (Case, Id) {
+    let mut c = Case::new_with(tag, no_room);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let first = logged(&c.w).len();
+    c.restart();
+    for hand in &mut c.hands[..2] {
+        hand.crew = Some(crew);
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    while waiting_words(&c, first).is_empty() {
+        assert!(Instant::now() < end, "its crew is told nothing");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew), "held");
+    let words = waiting_words(&c, first);
+    assert_eq!(words.len(), 1, "said once: {words:?}");
+    assert_eq!(
+        words[0].fields.get(&3),
+        Some(&Value::Bytes(b"carry.unbalanced".to_vec()))
+    );
+    (c, crew)
+}
+
+/// It carries the crate back to open ground and sets it down there.
+#[test]
+fn i9719_a_crew_a_restart_leaves_with_no_room_is_told_and_can_carry_its_load_on() {
+    let (mut c, crew) = no_room_after_a_restart("crate-no-room");
+    c.carry(Vec3::new(-4 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let (on, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!((on, at.y), (Some(c.w.ground), 0), "{at:?}");
+}
+
+/// One of the two leaves as they carry it back, past the rail's end: it comes down there, on open ground.
+#[test]
+fn i9719_a_load_carried_on_after_a_restart_comes_down_when_one_leaves_on_the_way() {
+    let (mut c, crew) = no_room_after_a_restart("crate-no-room-leaves");
+    let from = c.at(0);
+    c.hands[0].walk_to(c.w.ground, Vec3::new(from.x - 6 * M, 0, from.z));
+    let end = Instant::now() + Duration::from_secs(20);
+    while c.at(0).x > from.x - 3_200_000 {
+        assert!(Instant::now() < end, "the crew stands at {:?}", c.at(0));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    comes_down(&c, "crate", 20);
+    let (_, _, at) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(at.y, 0);
+    assert!(at.x < p(1_200_000, 0).x, "past the rail: {at:?}");
+}
+
+/// One of the two leaves with no room below: the one left cannot carry the crate on. Its walk is refused with the step
+/// it can take, its leave; that one is taken, the crate stays where it was held, and it walks where it likes.
+#[test]
+fn i9719_one_left_with_no_room_after_a_restart_is_told_to_leave_and_is_free() {
+    let (mut c, crew) = no_room_after_a_restart("crate-no-room-alone");
+    let load = c.nodes["crate"];
+    let from = c.at(0);
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the first leave: {got:?}");
+    assert_eq!(where_is(&c.w, load).0, Some(crew), "still held");
+    let away = Vec3::new(from.x - 4 * M, 0, from.z);
+    let got = c.aim(0, away);
+    assert_ne!(got.kind, 1, "a walk that leaves the crate behind: {got:?}");
+    let next = format!("try: activity:leave {}", replica::world_model::show(crew));
+    assert!(
+        got.why.contains("in-a-crew") && got.why.contains(&next),
+        "{got:?}"
+    );
+    assert!(distance(c.at(0), from) < 50_000, "it stood still");
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the step it was told: {got:?}");
+    assert_eq!(where_is(&c.w, load).0, Some(c.w.ground), "out of the crew");
+    c.hands[0].crew = None;
+    c.walk(0, away);
+    assert!(distance(c.at(0), away) < 50_000, "free: {:?}", c.at(0));
+}
+
+/// Three carry a crate that takes two, and its front leaves where there is no room: rails 2 mm wide on both sides of the
+/// one who walks beside it, one lower than the other, so it lies flat and balances nowhere near. The two left are
+/// enough by number, but one of them holds its side: a walk of theirs is refused with the step they can take, each
+/// one's leave is taken, and they are free.
+#[test]
+fn i9719_a_side_and_an_end_left_with_no_room_are_told_to_leave_and_are_free() {
+    let mut c = Case::new_with("crate-no-room-side", |d, text| {
+        with_boxes(
+            d,
+            text,
+            &[
+                ("high", p(4 * M, 8 * M + 587_000), [2_500, 1], 300),
+                ("low", p(4 * M, 8 * M - 587_000), [2_500, 1], 200),
+                ("north", p(4 * M, 8 * M + 1_800_000), [2_500, 50], 1_500),
+                ("south", p(4 * M, 8 * M - 1_800_000), [2_500, 50], 1_500),
+            ],
+        )
+    });
+    let crew = c.lift_with("crate", p(0, 8 * M), &crate_entry(), true);
+    let load = c.nodes["crate"];
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the front's leave: {got:?}");
+    assert_eq!(where_is(&c.w, load).0, Some(crew), "still held");
+    assert_eq!(members_of(&c.w, crew).len(), 2);
+    let from = c.at(1);
+    let away = Vec3::new(from.x - 4 * M, 0, from.z);
+    let got = c.aim(1, away);
+    let next = format!("try: activity:leave {}", replica::world_model::show(crew));
+    assert!(
+        got.kind != 1 && got.why.contains("in-a-crew") && got.why.contains(&next),
+        "{got:?}"
+    );
+    for hand in [2, 1] {
+        let got = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{hand}, the step they were told: {got:?}");
+    }
+    assert_eq!(where_is(&c.w, load).0, Some(c.w.ground), "out of the crew");
+    c.hands[1].crew = None;
+    c.walk(1, away);
+    assert!(distance(c.at(1), away) < 50_000, "free: {:?}", c.at(1));
+}
+
+/// Both leave where there is no room, one right after the other: the last one's leave is taken and waits, the crew told
+/// why, while places are looked at, and then it is free.
+#[test]
+fn i9719_the_last_ones_leave_waits_with_its_reason_while_places_are_looked_at() {
+    let mut c = Case::new_with("crate-no-room-both", no_room);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let first = logged(&c.w).len();
+    // One is gone before the other asks: sent together, either could be the last.
+    for hand in [1, 0] {
+        let got = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{hand}: {got:?}");
+    }
+    let words = waiting_words(&c, first);
+    assert!(!words.is_empty(), "no reason was said");
+    assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(c.w.ground));
+    c.hands[0].crew = None;
+    let away = Vec3::new(c.at(0).x - 4 * M, 0, c.at(0).z);
+    c.walk(0, away);
+    assert!(distance(c.at(0), away) < 50_000, "free: {:?}", c.at(0));
+}
+
 /// A crew asks to set down at the same unbalanced shelf. It stays put
 /// with its grips unchanged and can carry on and ask again.
 #[test]
@@ -2380,8 +2704,20 @@ fn i9354_the_last_carrier_of_a_rail_leaves_after_release() {
 
 /// A real checkpoint written after map admission and before the lift
 /// finishes. The served clock must read its own recovery extension.
+/// The lift takes 0.6 s, and on a slow machine it can be over before the world is stopped (#9548): then nothing was
+/// interrupted, the load is set down as after any restart, and the case is tried again in a new world.
 #[test]
 fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
+    let reached = (1..=6).any(|n| {
+        let reached = stopped_during_a_lift();
+        println!("#9548: try {n}, stopped during the lift: {reached}");
+        reached
+    });
+    assert!(reached, "the world was never stopped during the lift");
+}
+
+/// One try of the case above: false, with nothing checked, when the lift was over before the world was stopped.
+fn stopped_during_a_lift() -> bool {
     use worldd::answers::LiftHistory;
     let entry = include_str!("../../../../content/kinds/construction/rack_upright.json")
         .replace("mars:rack_upright", "test:crate");
@@ -2407,6 +2743,17 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
     let back = body_of(&c.w, c.w.souls[1]).to_value();
     let crew = c.lift_between("crate", vec![back], false);
     let path = c.w.dir.join("checkpoints");
+    let over = |c: &Case| {
+        logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|e| {
+                e.name.as_str() == "souls:carry-track"
+                    && e.fields.get(&1) == Some(&crew.to_value())
+                    && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:lifted").unwrap()))
+            })
+    };
     let start = Instant::now();
     loop {
         if let Some(r) = answers::restore(&path).unwrap()
@@ -2418,13 +2765,19 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
             );
             break;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(3),
-            "the admitted turn must reach the checkpoint writer"
-        );
+        if start.elapsed() > Duration::from_secs(3) {
+            assert!(
+                over(&c),
+                "the admitted turn must reach the checkpoint writer"
+            );
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     c.process.take();
+    if over(&c) {
+        return false;
+    }
     let saved = answers::restore(&path).unwrap().unwrap();
     assert!(saved.rejected.is_empty());
     assert_ne!(
@@ -2450,4 +2803,5 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&1) == Some(&crew.to_value())
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
+    true
 }

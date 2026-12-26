@@ -60,6 +60,22 @@ export function heldMeshBounds(object: THREE.Object3D): THREE.Box3 {
   return box;
 }
 
+/**
+ * #9658: a thing as its hand holds it. The world puts a taken thing in the hand with no turn of its own, so its right side pointed
+ * ahead, and one with its grip on that side (a handle) hung behind the hand, along the forearm. Such a thing is turned a quarter about
+ * the vertical, its body to the holder's middle. By its shape alone: all of it where the thing reaches nine times as far back from the
+ * grip as ahead, none up to three times, and none for one 0.3 m wide or more, which a wrist does not turn. A listed stand-in: a turn
+ * the world gives is kept, and the grip is in the palm either way. `share`: how much of it, 0 where the thing is taken or laid down,
+ * so that it does not turn there.
+ */
+export function asHeld(picture: HeldPicture, entry: HeldEntry, hand: 'left' | 'right', share = 1): HeldEntry {
+  const [, x, y, z] = entry.rot, b = picture.bounds, part = (n: number) => Math.max(0, Math.min(1, n));
+  if (!b || x || y || z) return entry;
+  const back = picture.grip[0] - b.min[0], ahead = b.max[0] - picture.grip[0], wide = back + ahead;
+  const half = (hand === 'left' ? 1 : -1) * Math.PI / 4 * part(((back - ahead) / wide - .5) / .3) * part((.3 - wide) / .03) * share;
+  return half ? { ...entry, rot: [Math.cos(half), 0, Math.sin(half), 0] } : entry;
+}
+
 /** Rearward extent from the declared grip, in native body axes. Bounds come from the actual canonical mesh. */
 export function heldGripBounds(picture: HeldPicture, entry: HeldEntry): THREE.Box3 | undefined {
   if (!picture.bounds) return undefined;

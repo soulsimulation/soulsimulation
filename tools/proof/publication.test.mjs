@@ -222,3 +222,21 @@ test('a pass says what was not looked for, and a long line is read whole and at 
     assert.ok(process.cpuUsage().user - began < 2_000_000, `${JSON.stringify(part)}: ${process.cpuUsage().user - began} us of work`);
   }
 });
+
+test('a payload with no text in it is said to be empty, by its number, and still exits 0 (#9472)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'publication-empty-'));
+  const check = (...payloads) => {
+    const files = payloads.map((text, i) => { const file = join(dir, `${i}.md`); writeFileSync(file, text); return file; });
+    const r = spawnSync(process.execPath, ['tools/proof/publication.mjs', ...files], { encoding: 'utf8', env: { ...process.env, PUBLICATION_DENYLIST: join(dir, 'none') } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const rest = 'Not looked for: Soul and world ids. Not read: pictures, clips, sound and file metadata; inspect them yourself.\n';
+  try {
+    for (const text of ['', '\n', ' \r\n\t\n'])
+      assert.equal(check(text), `Publication check: 1 payload(s) passed. Empty, with no text to check: payload 1. ${rest}`, JSON.stringify(text));
+    assert.equal(check('plain words\n', ''), `Publication check: 2 payload(s) passed. Empty, with no text to check: payload 2. ${rest}`);
+    assert.equal(check('', 'plain words\n', '\n'), `Publication check: 3 payload(s) passed. Empty, with no text to check: payloads 1, 3. ${rest}`);
+    assert.equal(check('plain words\n'), `Publication check: 1 payload(s) passed. ${rest}`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

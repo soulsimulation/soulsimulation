@@ -3,16 +3,19 @@
 //! a wall across the middle of the line, a post beside it or a soffit over it stops a whole body though both ends
 //! are open floor.
 //!
-//! - **The body.** A disc of `reach` µm round its centre on the ground plane (its class's radius and the clearance
-//!   the floors are cut with, `ground::MARGIN`), from [`BODY_LOW`] to [`BODY_HIGH`] above its feet: the span a box
-//!   blocks a body on a floor by (`ground`'s cut), taken here above the line's own height at each point, so a tread
-//!   or the far floor's edge under the feet is no obstacle and a soffit the head would meet part-way up is one.
+//! - **The body.** A disc of `reach` µm round its centre on the ground plane, from [`BODY_LOW`] to [`BODY_HIGH`]
+//!   above its feet, whatever its class: the span a box blocks a body on a floor by (`ground`'s cut), taken here above
+//!   the line's own height at each point, so a tread or the far floor's edge under the feet is no obstacle and a
+//!   soffit the head would meet part-way up is one.
 //! - **The line and the solids** are in one frame, µm: the crossing's line as the mover follows it, and the boxes of
 //!   whatever stands near it ([`Solid`]: a quadrilateral outline, from `y0` to `y1`).
 //! - **Exact, both ways.** Each stretch of the line is cut to the part where the body's span meets the box's, and
 //!   that part's distance to the outline is compared with `reach` in whole numbers; nothing is sampled, so a thin
 //!   board is not stepped over between samples, and the line reversed meets the same solids.
 //!
+//! - **A crossing is held against the body itself** ([`no_room`]), its class's radius without the clearance the floors
+//!   are cut with (`ground::MARGIN`): a line that is fixed asks no room to stand or turn beside it (#9127). What
+//!   carries the crossing is told with that clearance too, so a crossing the wider disc has room on, the body has.
 //! - **What carries the crossing is no obstacle on it.** A flight's own body is a box as coarse as any other (a whole
 //!   flight is one box from the floor to the ceiling, its treads inside it), and a body on the flight's line is inside
 //!   that box all the way up. No entry says which box that is, so it is told by its geometry alone, whatever it is
@@ -35,11 +38,11 @@
 //!   for the lower run of that climb, though nothing says the two runs lie side by side; and beside a carried
 //!   pass the body may meet the solid for its own width along the line.
 //!
-//! Not here: which solids are near a crossing (`Building::read_sized` gives the owning building's and what stands
-//! in it; what stands beside it on the open ground or on a neighbour is #8498).
+//! Not here: which solids are near a crossing (`Building::read_checked` gives the owning building's and what stands
+//! in it, and what stands about it on the open ground and on other things, #8498).
 
 use crate::ground::scene::Solid;
-use crate::ground::{BODY_HIGH, BODY_LOW};
+use crate::ground::{BODY_HIGH, BODY_LOW, MARGIN};
 use replica::pose::Vec3;
 
 /// How much the feet may rise or fall, µm, between two passes over one solid for the line to count as level
@@ -86,6 +89,87 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
     let mut out = met(line, solids, reach);
     out.retain(|m| !carries(line, &solids[m.solid], reach));
     out
+}
+
+/// How far a body of `radius` mm following a crossing's `line` gets into what is in its way among `solids`, µm
+/// ([`depth`]); none where it has room.
+///
+/// In its way is what the body itself meets and what carries the line neither for it nor for it with its clearance:
+/// [`carries`] forgives a wider body some boxes it does not forgive a narrower one (a coarse box the feet get over
+/// within the body's reach of leaving it), so by one of the two alone a crossing with room for the wider disc could be
+/// refused the body in it.
+pub fn no_room(line: &[Vec3], solids: &[Solid], radius: i64) -> Option<i64> {
+    let (body, clear) = (radius * 1000, (radius + MARGIN) * 1000);
+    let mut way = in_the_way(line, solids, body);
+    way.retain(|m| !carries(line, &solids[m.solid], clear));
+    let of = way.iter().map(|m| depth(line, &solids[m.solid], body));
+    of.max()
+}
+
+/// How far apart the points of a line are that [`depth`] looks at, µm.
+const DEPTH_STEP: i64 = 10_000;
+
+/// How far a body of `reach` µm gets into `s` at the worst as its feet follow `line`, µm: at a point, the least it
+/// would have to move, aside, up or down, to be clear of it. Looked at every [`DEPTH_STEP`] along the line and at its
+/// corners: it says which of two crossings is the worse one, never whether a body has room ([`in_the_way`] does).
+pub fn depth(line: &[Vec3], s: &Solid, reach: i64) -> i64 {
+    let one = [line.first().copied().unwrap_or(Vec3::ZERO); 2];
+    let stretches: Vec<[Vec3; 2]> = match line {
+        [] => return 0,
+        [_] => vec![one],
+        _ => line.windows(2).map(|w| [w[0], w[1]]).collect(),
+    };
+    let mut worst = 0;
+    for [a, b] in stretches {
+        let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+        let sq = |v: i64| i128::from(v) * i128::from(v);
+        let long = ((sq(dx) + sq(dy) + sq(dz)) as u128).isqrt() as i64;
+        let n = long / DEPTH_STEP + 1;
+        for k in 0..=n {
+            let p = Vec3::new(a.x + dx * k / n, a.y + dy * k / n, a.z + dz * k / n);
+            worst = worst.max(depth_at(p, s, reach));
+        }
+    }
+    worst
+}
+
+/// [`depth`] of a body with its feet at `p`.
+fn depth_at(p: Vec3, s: &Solid, reach: i64) -> i64 {
+    // Up until the solid's top is what the feet step over; down until its underside is over the head.
+    let up = s.y1 - p.y - BODY_LOW * 1000;
+    let down = p.y + BODY_HIGH * 1000 - s.y0;
+    if up <= 0 || down <= 0 {
+        return 0;
+    }
+    let ring = s.ring.map(|c| [i128::from(c[0]), i128::from(c[1])]);
+    let at: P = [i128::from(p.x), i128::from(p.z)];
+    let edge = (0..4)
+        .map(|k| off_edge(at, ring[k], ring[(k + 1) % 4]))
+        .min();
+    let edge = (edge.unwrap_or(0) as u128).isqrt() as i64;
+    let aside = if inside(&ring, at) {
+        reach + edge
+    } else {
+        reach - edge
+    };
+    aside.min(up).min(down).max(0)
+}
+
+/// The squared distance from `p` to the segment `a`–`b`, rounded down.
+fn off_edge(p: P, a: P, b: P) -> i128 {
+    let (ex, ez) = (b[0] - a[0], b[1] - a[1]);
+    let (px, pz) = (p[0] - a[0], p[1] - a[1]);
+    let l2 = ex * ex + ez * ez;
+    let dot = px * ex + pz * ez;
+    if l2 == 0 || dot <= 0 {
+        return px * px + pz * pz;
+    }
+    if dot >= l2 {
+        let (qx, qz) = (p[0] - b[0], p[1] - b[1]);
+        return qx * qx + qz * qz;
+    }
+    let c = px * ez - pz * ex;
+    c * c / l2
 }
 
 /// Whether `s` carries `line` for a body of `reach` µm: wherever the body meets it, the body is on its way over
@@ -622,6 +706,11 @@ mod tests {
             assert!(!carries(&line, &coarse(1500, 589), REACH));
             assert!(!carries(&line, &coarse(1500, 587), 260 * MM));
             assert!(in_the_way(&line, &[coarse(1500, 587)], REACH).is_empty());
+            // So a crossing over it has room for the standard body, 280 mm in radius, though its own disc alone is not
+            // carried: the clearance never costs the body a crossing. A box 2 mm higher is in its way.
+            assert!(!carries(&line, &coarse(1500, 587), 280 * MM));
+            assert_eq!(no_room(&line, &[coarse(1500, 587)], 280), None);
+            assert!(no_room(&line, &[coarse(1500, 589)], 280).is_some());
             assert_eq!(in_the_way(&line, &[coarse(1500, 589)], REACH).len(), 1);
             // A box under the first 1000 mm only: the line climbs 200 of it. With its top a step over the feet
             // where the centre leaves, the body walks out over it. Higher, the line leaves more of it undone
@@ -1003,5 +1092,31 @@ mod tests {
         };
         assert!(both(&[post(300)]));
         assert!(!both(&[post(400)]));
+    }
+
+    #[test]
+    fn how_far_a_body_gets_into_a_thing_is_the_least_it_would_move_to_be_clear() {
+        // Beside the line, its face 338 mm away: 2 mm inside the reach.
+        let post = solid([950, 1050], [338, 438], [0, 2500]);
+        // Across it: from the middle the nearest way out is over its front, half its 200 mm and the reach.
+        let wall = solid([900, 1100], [-600, 600], [0, 2500]);
+        // Over it, 1900 mm up. The head comes higher into it the further up the line, and the body further out from
+        // under it: 173 mm of either where the two are as much, 167 mm past its far side.
+        let soffit = solid([800, 1200], [-600, 600], [1900, 2500]);
+        for line in [ascent(), back(&ascent())] {
+            assert_eq!(depth(&line, &post, REACH), 2 * MM);
+            assert_eq!(depth(&line, &wall, REACH), 440 * MM);
+            let under = depth(&line, &soffit, REACH);
+            assert!((160 * MM..=174 * MM).contains(&under), "{under}");
+            // Out of reach, over the head, and under the feet's step.
+            for clear in [
+                solid([950, 1050], [342, 442], [0, 2500]),
+                solid([800, 1200], [-600, 600], [2300, 2500]),
+                solid([800, 1200], [-600, 600], [0, 200]),
+            ] {
+                assert_eq!(depth(&line, &clear, REACH), 0);
+            }
+        }
+        assert_eq!(depth(&[], &post, REACH), 0, "no line");
     }
 }

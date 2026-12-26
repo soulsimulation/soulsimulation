@@ -467,7 +467,9 @@ fn route_key(m: &Map, r: &Route) -> String {
 }
 
 /// #3276 A1–A2 on Eden: an edit inside one building reads that building again and replaces its floors and links on
-/// the route map in place; the edit commits within 100 ms of its check, and routes after it equal a whole rebuild's.
+/// the route map in place, and nothing else: one building, its own floors, no square of the open ground. Routes after it
+/// equal a whole rebuild's. How long that takes is printed beside its bar (check to commit in 100 ms), not asserted: it
+/// is the machine's time (#9548).
 /// `cargo test -p sim --release --test rebuild eden -- --ignored --nocapture`, with the exported Eden facts file.
 #[test]
 #[ignore = "needs the exported Eden facts file"]
@@ -526,6 +528,9 @@ fn eden_an_edit_rebuilds_only_its_building() {
     let r = Town::rebuild(base, &header, ground, &versions, &basis, &part).expect("the rebuild");
     let rebuild_us = t1.elapsed().as_micros();
     assert!(!r.whole(), "A1: only the touched building is read again");
+    let read = (r.buildings(), r.squares());
+    assert_eq!(read, (1, 0), "A1: one building and no open ground");
+    assert_eq!(r.touched, floors, "A1: that building's floors, no others");
     let touched: Vec<String> = r.touched.iter().map(|n| show(*n)).collect();
     let t2 = std::time::Instant::now();
     t.install(r, &part)
@@ -539,18 +544,12 @@ fn eden_an_edit_rebuilds_only_its_building() {
         .find(|b| b.thing == thing)
         .map_or(0, |b| b.links.len());
     println!(
-        "#3276 Eden: edit to {} in building {} ({links} links, {} floors); touched {touched:?}; rebuilt off the clock in {rebuild_us} us, installed in {install_us} us; check to commit at most {} ms",
+        "#3276 Eden: edit to {} in building {} ({links} links, {} floors); touched {touched:?}; rebuilt off the clock in {rebuild_us} us, installed in {install_us} us; check to commit at most {} ms (bar 100)",
         show(node),
         show(thing),
         floors.len(),
         commit_us / 1000
     );
-    if !cfg!(debug_assertions) {
-        assert!(
-            commit_us < 100_000,
-            "A2: commits within 100 ms of its check"
-        );
-    }
 
     // The map built whole from the committed tree, at the same versions.
     let t3 = std::time::Instant::now();

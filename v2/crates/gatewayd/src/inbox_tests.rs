@@ -467,7 +467,7 @@ async fn c0_retained_authorized_view_gets_whisper_named_and_invite_without_prese
         Kind::Named,
         "only public words reached the unrelated principal"
     );
-    assert!(other_rx.try_recv().is_err());
+    assert_eq!(other_rx.queued(), 0);
     gw.views.end(sub);
     gw.views.end(other_sub);
     running.abort();
@@ -535,9 +535,8 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
                     "metadata is authenticated as this recipient"
                 );
                 let record = server_body.read().unwrap().clone();
-                let hash = Hash::of(Purpose::StatePublic, &record).to_bytes();
                 let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
-                if m.contains_key(&wire::IDS) {
+                if m.contains_key(&wire::BODIES) {
                     reply.insert(
                         1,
                         Version {
@@ -548,10 +547,7 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
                         }
                         .to_value(),
                     );
-                    reply.insert(wire::SCOPE, Value::Array(vec![id(2).to_value()]));
-                    reply.insert(wire::IDS, Value::Array(vec![Value::Bytes(hash)]));
-                } else {
-                    reply.insert(wire::RECORDS, Value::Array(vec![Value::Bytes(record)]));
+                    reply.insert(wire::BODIES, Value::Array(vec![Value::Bytes(record)]));
                 }
                 let out = encode(&Value::Map(reply)).unwrap();
                 if socket
@@ -814,6 +810,46 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
 /// opened again from its folder holds them all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
+    a_burst_is_kept("7045", None).await;
+}
+
+/// #9515: the capture is let go in the middle of the burst, as for a full queue: the words said while it was deaf are
+/// kept too, and the inbox is as complete as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_words_said_while_the_capture_was_let_go_are_kept() {
+    a_burst_is_kept("9515a", Some(Gap::LetGo)).await;
+}
+
+/// #9515: the link to the world's view tier is down for some of the burst.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_words_said_while_the_worlds_link_was_down_are_kept() {
+    a_burst_is_kept("9515b", Some(Gap::LinkDown)).await;
+}
+
+/// #9515: the world starts again in the middle of the burst and does not know what was said before: the inbox does not
+/// say that it is complete, though here it has every word.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_an_inbox_the_world_cannot_catch_up_is_not_complete() {
+    a_burst_is_kept("9515c", Some(Gap::WorldForgot)).await;
+}
+
+/// #9515: the same, and the capture is let go again while it is sent what the new world has: the next one is sent all
+/// it asks for, and the inbox still does not say that it is complete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_a_capture_let_go_before_the_end_does_not_forget_that_words_are_missing() {
+    a_burst_is_kept("9515d", Some(Gap::WorldForgotThenLetGo)).await;
+}
+
+/// What happens to the capture in the middle of a burst.
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    LetGo,
+    LinkDown,
+    WorldForgot,
+    WorldForgotThenLetGo,
+}
+
+async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
     use crate::token::{Token, Tokens};
     use replica::encode::decode;
     use replica::ids::Version;
@@ -824,52 +860,29 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use worldd::views::{served, subscription::Hub};
 
-    const FILLERS: u64 = 8;
     const WORDS: u64 = 20;
-    let scratch =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/inbox-7045");
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../../.local/inbox-{test}"));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     let scratch = scratch.canonicalize().unwrap();
     // Socket names are kept short for the platform's Unix-socket bound.
     // #7515: sockets in the system's temporary folder, never under the checkout, whose path can run past the limit.
-    let socket_dir = std::env::temp_dir().join(format!("souls-i7045-{}", std::process::id()));
+    let socket_dir = std::env::temp_dir().join(format!("souls-i{test}-{}", std::process::id()));
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_dir = socket_dir.canonicalize().unwrap();
     let (world_path, views_path) = (socket_dir.join("world"), socket_dir.join("views"));
     let _ = std::fs::remove_file(&world_path);
     let _ = std::fs::remove_file(&views_path);
 
-    // The world: a place whose children are the Soul's body and FILLERS other bodies, each public.
-    let public = |record: Vec<u8>, children: Vec<Value>| {
-        let Value::Map(mut m) = decode(&record).unwrap().value else {
+    // The world: the Soul's public body.
+    let body = {
+        let Value::Map(mut m) = decode(&record(id(1))).unwrap().value else {
             panic!()
         };
         m.insert(5, Value::Map(BTreeMap::from([(1, Value::Uint(1))])));
-        m.insert(10, Value::Array(children));
         encode(&Value::Map(m)).unwrap()
     };
-    let hash = |r: &[u8]| Hash::of(Purpose::StatePublic, r).to_bytes();
-    let mut records = BTreeMap::new();
-    let mut children = Vec::new();
-    for r in std::iter::once(public(record(id(1)), vec![]))
-        .chain((0..FILLERS).map(|n| public(body_record(id(1000 + n), id(5000 + n)), vec![])))
-    {
-        children.push(Value::Bytes(hash(&r)));
-        records.insert(hash(&r), r);
-    }
-    let root = public(
-        encode(&Value::Map(BTreeMap::from([
-            (1, id(90).to_value()),
-            (2, Value::Text(name("test:place"))),
-            (6, Value::Map(BTreeMap::new())),
-            (9, Value::Array(vec![])),
-        ])))
-        .unwrap(),
-        children,
-    );
-    let root_hash = hash(&root);
-    records.insert(root_hash.clone(), root);
     let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
     let world = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
@@ -889,7 +902,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
                 // A world's sync thread busy with a crowd's syncs.
                 tokio::time::sleep(Duration::from_millis(5)).await;
                 let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
-                if m.contains_key(&wire::IDS) {
+                if m.contains_key(&wire::BODIES) {
                     let version = Version {
                         lineage: Scope([7; 16]),
                         zone: id(0),
@@ -897,22 +910,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
                         sequence: 1_000,
                     };
                     reply.insert(1, version.to_value());
-                    reply.insert(wire::SCOPE, Value::Array(vec![id(90).to_value()]));
-                    reply.insert(
-                        wire::IDS,
-                        Value::Array(vec![Value::Bytes(root_hash.clone())]),
-                    );
-                } else if let Some(Value::Array(hs)) = m.get(&wire::RECORDS) {
-                    let got = hs
-                        .iter()
-                        .map(|h| match h {
-                            Value::Bytes(h) => {
-                                Value::Bytes(records.get(h).cloned().unwrap_or_default())
-                            }
-                            _ => Value::Bytes(Vec::new()),
-                        })
-                        .collect();
-                    reply.insert(wire::RECORDS, Value::Array(got));
+                    reply.insert(wire::BODIES, Value::Array(vec![Value::Bytes(body.clone())]));
                 }
                 let out = encode(&Value::Map(reply)).unwrap();
                 if socket
@@ -935,9 +933,69 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
             .unwrap()
     };
     let probe = say("are you there?");
-    let burst: Vec<_> = (0..WORDS).map(|n| say(&format!("word {n}"))).collect();
-    let feed = served::start_with(Hub::with_words(words)).unwrap();
-    served::listen(feed.clone(), &views_path).unwrap();
+    // Those said to the new world are long: they take the capture some seconds, at what it is sent in one.
+    let long = |n: u64| match gap {
+        Some(Gap::WorldForgotThenLetGo) if n >= 5 => ".".repeat(2_000),
+        _ => String::new(),
+    };
+    let burst: Vec<_> = (0..WORDS)
+        .map(|n| say(&format!("word {n}{}", long(n))))
+        .collect();
+    // The world's view tier, on its socket: a new one knows nothing of what the last one sent.
+    let views = || {
+        let _ = std::fs::remove_file(&views_path);
+        let feed = served::start_with(Hub::with_words(words.clone())).unwrap();
+        served::listen(feed.clone(), &views_path).unwrap();
+        feed
+    };
+    let feed = Mutex::new(views());
+    let commit = |e: &Effect| {
+        feed.lock().unwrap().record(
+            encode(&Value::Map(BTreeMap::from([
+                (1, Value::Bytes(lineage().to_bytes())),
+                (2, Value::Array(vec![e.to_value()])),
+            ])))
+            .unwrap(),
+        );
+    };
+    // The body stands in the place, so the capture is sent its counts each second, as in any world.
+    let mut stands = entry(
+        Said {
+            words: id(20),
+            reach_mm: 1000,
+            audience: Audience::Everyone,
+            hearers: [].into(),
+            length: 1,
+        }
+        .event(),
+        Audience::Everyone,
+    );
+    stands.envelope.at = crate::socket::unix_us();
+    stands.envelope.node = id(90);
+    stands.events = None;
+    let still = stands.clone();
+    stands.body = Body::Changes(vec![replica::effects::ChangeRec {
+        change: replica::effects::Change::Create {
+            node: id(2),
+            kind: name(&format!("souls:body@1220{}", "00".repeat(32))),
+            pose: replica::pose::Pose {
+                frame: replica::pose::Frame {
+                    node: id(90),
+                    slot: None,
+                },
+                position: replica::pose::Vec3::new(0, 0, 0),
+                orientation: replica::pose::Quat::IDENTITY,
+                support: replica::pose::Support::Surface {
+                    surface: id(90),
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        },
+        rest: Rest::new(),
+    }]);
+    commit(&stands);
     let speak = |words, sequence: u64| {
         let mut speech = entry(
             Said {
@@ -952,13 +1010,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         );
         speech.envelope.sequence = sequence;
         speech.envelope.at = crate::socket::unix_us();
-        feed.record(
-            encode(&Value::Map(BTreeMap::from([
-                (1, Value::Bytes(lineage().to_bytes())),
-                (2, Value::Array(vec![speech.to_value()])),
-            ])))
-            .unwrap(),
-        );
+        commit(&speech);
     };
 
     let token = Token::issue(grant()).unwrap();
@@ -984,7 +1036,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     let runtime = Runtime::open(scratch.join("kept"), profiles).unwrap();
     gw.inbox.set(runtime.clone()).ok().unwrap();
     let world_link = tokio::spawn(crate::world_link::run(gw.clone(), world_path.clone()));
-    let views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+    let mut views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
     runtime.register(&gw, grant(), token.hash()).unwrap();
     let kept_words = || -> Vec<String> {
         let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
@@ -995,7 +1047,8 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
             .arr()
             .unwrap()
             .iter()
-            .filter_map(|i| i.get("words").and_then(json::Value::str).map(str::to_owned))
+            .filter_map(|i| i.get("words").and_then(json::Value::str))
+            .map(|w| w.trim_end_matches('.').to_owned())
             .collect()
     };
     // #7099: the capture holding its subscription (`held`) is the gateway's side only: the subscribe frame still
@@ -1016,7 +1069,62 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     .await
     .expect("the capture subscribes once its body is proven, and keeps a probe");
 
+    let complete = || {
+        let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
+        let inbox = f.get("inbox").unwrap();
+        inbox
+            .get("coverage")
+            .and_then(|c| c.get("complete"))
+            .cloned()
+    };
+    // The world goes on, and the capture hears its counts of each second, for `most` 100 ms or until the inbox says so.
+    let goes_on = async |most: usize, until: bool| {
+        for _ in 0..most {
+            if until && complete() == Some(json::Value::Bool(true)) {
+                break;
+            }
+            let mut e = still.clone();
+            e.envelope.at = crate::socket::unix_us();
+            commit(&e);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        complete()
+    };
+    let whole = Some(json::Value::Bool(true));
+    assert_eq!(goes_on(100, true).await, whole, "it hears everything");
     for (n, words) in (0..WORDS).zip(burst) {
+        match gap {
+            Some(Gap::LetGo) if n == 5 => {
+                gw.views.let_captures_go();
+                tokio::time::timeout(Duration::from_secs(1), async {
+                    while complete() == whole {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .expect("it does not say that it is complete while it is behind");
+            }
+            Some(Gap::LinkDown) if n == 5 => views_link.abort(),
+            Some(Gap::LinkDown) if n == 15 => {
+                views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+            }
+            Some(Gap::WorldForgot) if n == 5 => {
+                views_link.abort();
+                *feed.lock().unwrap() = views();
+                stands.envelope.at = crate::socket::unix_us();
+                commit(&stands);
+                views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+            }
+            Some(Gap::WorldForgotThenLetGo) if n == 5 => {
+                views_link.abort();
+                *feed.lock().unwrap() = views();
+                stands.envelope.at = crate::socket::unix_us();
+                commit(&stands);
+                // The new world has every second from the next one on.
+                goes_on(22, false).await;
+            }
+            _ => {}
+        }
         speak(words, 500 + n);
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
@@ -1027,6 +1135,25 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
             .filter(|w| !kept.contains(w))
             .collect()
     };
+    if gap == Some(Gap::WorldForgotThenLetGo) {
+        // It hears of the new world only now, and is let go with some of its words, not all.
+        views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+        for _ in 0..200 {
+            if missing().len() < 15 {
+                break;
+            }
+            goes_on(1, false).await;
+        }
+        gw.views.let_captures_go();
+        let left = missing().len();
+        assert!((1..15).contains(&left), "{left} still to come");
+        for _ in 0..200 {
+            if missing().is_empty() {
+                break;
+            }
+            goes_on(1, false).await;
+        }
+    }
     let _ = tokio::time::timeout(Duration::from_secs(10), async {
         while !missing().is_empty() {
             tokio::time::sleep(Duration::from_millis(30)).await;
@@ -1046,6 +1173,20 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         Vec::<String>::new(),
         "every word addressed to it is kept"
     );
+    if matches!(gap, Some(Gap::WorldForgot | Gap::WorldForgotThenLetGo)) {
+        let said = goes_on(50, false).await;
+        assert_eq!(said, Some(json::Value::Bool(false)), "a word may be lost");
+    } else {
+        assert_eq!(goes_on(100, true).await, whole, "no word was lost");
+        // Nothing heard for a while: the world's link may be down.
+        views_link.abort();
+        tokio::time::sleep(Duration::from_millis(10_500)).await;
+        assert_eq!(
+            complete(),
+            Some(json::Value::Bool(false)),
+            "nothing is heard"
+        );
+    }
     tokio::time::timeout(Duration::from_secs(10), async {
         while runtime.waiting() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1066,7 +1207,8 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         .arr()
         .unwrap()
         .iter()
-        .filter_map(|i| i.get("words").and_then(json::Value::str).map(str::to_owned))
+        .filter_map(|i| i.get("words").and_then(json::Value::str))
+        .map(|w| w.trim_end_matches('.').to_owned())
         .collect();
     assert_eq!(
         (0..WORDS)
@@ -1164,7 +1306,7 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
                     };
                     let Some(n) = m.get(&wire::ASK) else { continue };
                     let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
-                    if m.contains_key(&wire::IDS) {
+                    if m.contains_key(&wire::BODIES) {
                         let version = Version {
                             lineage: Scope([7; 16]),
                             zone: id(0),
@@ -1172,18 +1314,7 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
                             sequence: sealed.load(Ordering::SeqCst),
                         };
                         reply.insert(1, version.to_value());
-                        reply.insert(wire::SCOPE, Value::Array(vec![id(2).to_value()]));
-                        reply.insert(
-                            wire::IDS,
-                            Value::Array(vec![Value::Bytes(
-                                Hash::of(Purpose::StatePublic, &body).to_bytes(),
-                            )]),
-                        );
-                    } else {
-                        reply.insert(
-                            wire::RECORDS,
-                            Value::Array(vec![Value::Bytes(body.clone())]),
-                        );
+                        reply.insert(wire::BODIES, Value::Array(vec![Value::Bytes(body.clone())]));
                     }
                     let out = encode(&Value::Map(reply)).unwrap();
                     if write
@@ -1365,6 +1496,332 @@ async fn an_unanswered_ownership_recheck_keeps_listening_and_loses_no_word() {
     let _ = std::fs::remove_dir_all(scratch);
 }
 
+/// #10063: a Soul's kept inbox beside a stand-in world that counts how often it is asked whose body is whose, and the
+/// real view tier. The test gives the capture its beats ([`Away::beat`]): what is asked is counted by them, never by the
+/// clock.
+struct Away {
+    gw: std::sync::Arc<crate::Gateway>,
+    runtime: std::sync::Arc<Runtime>,
+    /// The records the world answers with.
+    says: std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+    asks: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Writes words for the Soul alone, and gives their reference.
+    write: Box<dyn Fn(&str) -> Id>,
+    feed: worldd::views::served::Feed,
+    said: std::sync::atomic::AtomicU64,
+    profiles: std::path::PathBuf,
+    scratch: std::path::PathBuf,
+    sockets: std::path::PathBuf,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+impl Drop for Away {
+    fn drop(&mut self) {
+        self.gw.closing.send_replace(true);
+        self.tasks.iter().for_each(|t| t.abort());
+        let _ = std::fs::remove_dir_all(&self.sockets);
+        let _ = std::fs::remove_dir_all(&self.scratch);
+    }
+}
+/// The record of `body`, public, this Soul's.
+fn public_body(body: Id) -> Vec<u8> {
+    use replica::encode::decode;
+    let Value::Map(mut m) = decode(&body_record(body, id(1))).unwrap().value else {
+        panic!()
+    };
+    m.insert(5, Value::Map(BTreeMap::from([(1, Value::Uint(1))])));
+    encode(&Value::Map(m)).unwrap()
+}
+impl Away {
+    /// One whose last client left `ms` ago, in a world that answers with `says`.
+    async fn new(test: &str, ms: i64, says: Vec<Vec<u8>>) -> Away {
+        use crate::token::{Token, Tokens};
+        use replica::encode::decode;
+        use replica::sync::wire;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use worldd::views::{served, subscription::Hub};
+
+        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../../.local/inbox-{test}"));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        // #7515: sockets in the system's temporary folder, whose path is short.
+        let sockets = std::env::temp_dir().join(format!("souls-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&sockets);
+        std::fs::create_dir_all(&sockets).unwrap();
+        let (world_path, views_path) = (sockets.join("world"), sockets.join("views"));
+        let (says, asks) = (Arc::new(Mutex::new(says)), Arc::new(AtomicU64::new(0)));
+        let listener = tokio::net::UnixListener::bind(&world_path).unwrap();
+        let (answer, counted) = (says.clone(), asks.clone());
+        let world = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                while let Ok(len) = socket.read_u32().await {
+                    let mut raw = vec![0; len as usize];
+                    socket.read_exact(&mut raw).await.unwrap();
+                    let Value::Map(m) = decode(&raw).unwrap().value else {
+                        continue;
+                    };
+                    let Some(n) = m.get(&wire::ASK) else { continue };
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let version = replica::ids::Version {
+                        lineage: Scope([7; 16]),
+                        zone: id(0),
+                        epoch: 1,
+                        sequence: 1_000,
+                    };
+                    let records = answer.lock().unwrap().clone();
+                    let records = records.into_iter().map(Value::Bytes).collect();
+                    let reply = BTreeMap::from([
+                        (wire::ASK, n.clone()),
+                        (1, version.to_value()),
+                        (wire::BODIES, Value::Array(records)),
+                    ]);
+                    let out = encode(&Value::Map(reply)).unwrap();
+                    socket.write_u32(out.len() as u32).await.unwrap();
+                    socket.write_all(&out).await.unwrap();
+                }
+            }
+        });
+        let words = Arc::new(worldd::words::in_memory(Scope([9; 16])).unwrap());
+        let feed = served::start_with(Hub::with_words(words.clone())).unwrap();
+        served::listen(feed.clone(), &views_path).unwrap();
+        let token = Token::issue(grant()).unwrap();
+        let mut tokens = Tokens::default();
+        tokens.add(grant(), token.hash());
+        let gw = crate::Gateway::new(tokens, vec![], Arc::new(|_| {}));
+        let profiles = scratch.join("profiles");
+        let runtime = Runtime::open(scratch.join("kept"), profiles.clone()).unwrap();
+        runtime
+            .beats
+            .set(super::runtime::Beats::new())
+            .ok()
+            .unwrap();
+        gw.inbox.set(runtime.clone()).ok().unwrap();
+        let away = Away {
+            tasks: vec![
+                world,
+                tokio::spawn(crate::world_link::run(gw.clone(), world_path)),
+                tokio::spawn(crate::views::run(gw.clone(), views_path)),
+            ],
+            gw,
+            runtime,
+            says,
+            asks,
+            write: Box::new(move |t| {
+                words
+                    .write(t.as_bytes(), Audience::Of(id(1)), id(4))
+                    .unwrap()
+            }),
+            feed,
+            said: AtomicU64::new(0),
+            profiles,
+            scratch,
+            sockets,
+        };
+        away.named("Mira");
+        away.runtime
+            .register(&away.gw, grant(), token.hash())
+            .unwrap();
+        // No beat has been given yet: the first one finds it gone for so long.
+        away.runtime.left(grant(), ms);
+        until("the world is connected", || {
+            away.gw.link.asks_bodies().0 > 0
+        })
+        .await;
+        away
+    }
+    fn named(&self, name: &str) {
+        let hex = replica::encode::to_hex(name.as_bytes());
+        let line = format!("words {} {hex} -\n", grant().to_text());
+        std::fs::write(&self.profiles, line).unwrap();
+    }
+    fn asked(&self) -> u64 {
+        self.asks.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// One beat, whole: how often the world was asked in it.
+    async fn beat(&self) -> u64 {
+        let before = self.asked();
+        self.runtime.beats.get().unwrap().give().await;
+        self.asked() - before
+    }
+    /// The world is asked in each of the next three beats.
+    async fn asks_every_beat(&self, why: &str) {
+        for nth in 1..=3 {
+            assert!(
+                self.beat().await > 0,
+                "{why}: asked every beat, not in {nth}"
+            );
+        }
+    }
+    /// The question comes to rest after the beat that a word or a name may owe (one more if the world was too slow to
+    /// answer that), and then no beat asks.
+    async fn rests(&self) {
+        let mut asking = 0;
+        while self.beat().await > 0 {
+            asking += 1;
+            assert!(asking <= 2, "the question rests");
+        }
+        for _ in 0..3 {
+            assert_eq!(self.beat().await, 0, "the question rests");
+        }
+    }
+    /// `text` said to the Soul, whose body is `body`.
+    fn say(&self, text: &str, body: Id) {
+        let to = Audience::Of(id(1));
+        let said = Said {
+            words: (self.write)(text),
+            reach_mm: 1000,
+            audience: to,
+            hearers: [body].into(),
+            length: 500_000,
+        };
+        let mut speech = entry(said.event(), to);
+        speech.envelope.sequence = 1 + self.said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        speech.envelope.at = crate::socket::unix_us();
+        self.feed.record(
+            encode(&Value::Map(BTreeMap::from([
+                (1, Value::Bytes(lineage().to_bytes())),
+                (2, Value::Array(vec![speech.to_value()])),
+            ])))
+            .unwrap(),
+        );
+    }
+    /// The words its inbox gives now.
+    fn kept(&self) -> Vec<String> {
+        use replica::rules::json;
+        let f = json::parse(&self.runtime.frame(&self.gw, grant()).unwrap()).unwrap();
+        let items = f.get("inbox").unwrap().get("items").unwrap();
+        let words = |i: &json::Value| i.get("words").and_then(json::Value::str).map(str::to_owned);
+        items.arr().unwrap().iter().filter_map(words).collect()
+    }
+    /// Waits until `text` is kept.
+    async fn keeps(&self, text: &str) {
+        until(text, || self.kept().iter().any(|w| w == text)).await;
+    }
+    /// Waits until the capture hears words said to `body`: a probe is said until one is kept, since those said before the
+    /// view tier has its subscription are not sent. Then one more, the last: once that is kept, none is on its way.
+    async fn hears(&self, probe: &str, body: Id) {
+        let heard = || self.kept().iter().any(|w| w == probe);
+        let mut looks = 0;
+        until(probe, || {
+            if !heard() && looks % 10 == 0 {
+                self.say(probe, body);
+            }
+            looks += 1;
+            heard()
+        })
+        .await;
+        let last = format!("{probe} (the last)");
+        self.say(&last, body);
+        self.keeps(&last).await;
+    }
+}
+/// Waits for something that has to come. It measures nothing: the minute only ends a test in which it never does.
+async fn until(what: &str, mut come: impl FnMut() -> bool) {
+    let from = tokio::time::Instant::now();
+    while !come() {
+        assert!(from.elapsed().as_secs() < 60, "{what}: it never came");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+/// #10063: the question rests, the listening doesn't, and each word is proven when it comes, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i10063_a_word_said_to_a_soul_away_for_more_than_a_minute_is_kept_as_today() {
+    let away = Away::new("i10063-word", 90_000, vec![public_body(id(2))]).await;
+    assert!(away.beat().await > 0);
+    away.hears("are you there?", id(2)).await;
+    // The beat after a word asks once more.
+    assert!(away.beat().await > 0);
+    away.rests().await;
+    // Kept with no beat given: it is proven by itself.
+    let before = away.asked();
+    away.say("said in the rest", id(2));
+    away.keeps("said in the rest").await;
+    assert!(away.asked() > before, "and proven");
+    away.rests().await;
+    // The body is another Soul's now: a word said to it is not kept, though nothing had asked since.
+    away.says.lock().unwrap().clear();
+    let before = away.asked();
+    away.say("said to a body no longer its own", id(2));
+    until("its proof is asked for", || away.asked() > before).await;
+    // That body went while the Soul was away, and may be back: the world is asked every beat, and it is.
+    away.asks_every_beat("its body went").await;
+    away.says.lock().unwrap().push(public_body(id(2)));
+    assert!(away.beat().await > 0);
+    away.hears("back again", id(2)).await;
+    // Words are kept in their order: it would be here by now.
+    let lost = |w: &String| w == "said to a body no longer its own";
+    assert!(!away.kept().iter().any(lost), "only what is proven is kept");
+    // Another name is asked about at the next beat.
+    away.rests().await;
+    away.named("Nour");
+    assert!(away.beat().await > 0, "another name");
+}
+
+/// #10063: the Soul's client is back while the question rests, with another body: the next beat asks, and what is said to
+/// it from then on is heard, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i10063_a_client_that_comes_back_in_the_middle_of_a_rest_hears_no_later_than_before() {
+    for page in [false, true] {
+        let test = format!("i10063-back-{page}");
+        let away = Away::new(&test, 90_000, vec![public_body(id(2))]).await;
+        assert!(away.beat().await > 0);
+        away.hears("while you were away", id(2)).await;
+        away.rests().await;
+        *away.says.lock().unwrap() = vec![public_body(id(3))];
+        let who = std::sync::Arc::new(crate::receipts::Who::default());
+        let socket = away.gw.attach_if(grant(), None, 1, who, false, page);
+        assert!(socket.is_some());
+        // The probe may have been said more than once before it was seen kept.
+        let kept = away.kept();
+        assert!(!kept.is_empty(), "given at once");
+        let while_away = |w: &String| w.starts_with("while you were away");
+        assert!(kept.iter().all(while_away), "{kept:?}");
+        // One beat, its question, and the subscription.
+        assert!(away.beat().await > 0, "asked at the next beat");
+        away.hears("welcome back", id(3)).await;
+        away.asks_every_beat("its client is here").await;
+    }
+}
+
+/// #10063: a Soul that had no body as it went is not asked about every beat; one that has just left is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i10063_the_question_rests_for_a_soul_that_went_without_a_body() {
+    let away = Away::new("i10063-went", 0, vec![]).await;
+    away.asks_every_beat("it has only just left").await;
+    away.runtime.left(grant(), 90_000);
+    away.rests().await;
+    // Its client is back, and has a body again.
+    away.runtime.left(grant(), 0);
+    away.says.lock().unwrap().push(public_body(id(2)));
+    assert!(away.beat().await > 0, "asked at the next beat");
+    away.hears("a new body", id(2)).await;
+    // Not known when it went: asked every beat.
+    let away = Away::new("i10063-unknown", 90_000, vec![]).await;
+    away.asks_every_beat("not known when it went").await;
+}
+
+/// #10063: what ends a rest.
+#[tokio::test]
+async fn i10063_an_answer_stands_for_a_minute_on_one_connection_once_the_soul_has_gone() {
+    use super::runtime::{GONE_AFTER, RESTS_FOR};
+    let away = Away::new("i10063-stands", GONE_AFTER + 1_000, vec![]).await;
+    let rests = |at, connection| away.runtime.rests(&away.gw, grant(), (at, connection));
+    let connection = away.gw.link.asks_bodies().0;
+    let at = crate::times::stamp();
+    assert!(rests(at, connection));
+    // Well within its time, however long this test is held up.
+    assert!(rests(at + 5_000_000 - RESTS_FOR, connection));
+    assert!(!rests(at - RESTS_FOR, connection), "it has stood its time");
+    assert!(!rests(at, connection + 1), "another connection");
+    away.runtime.left(grant(), GONE_AFTER - 5_000);
+    assert!(!rests(at, connection), "it has only just left");
+    away.runtime.left(grant(), GONE_AFTER + 1_000);
+    assert!(rests(at, connection));
+}
+
 #[tokio::test]
 async fn c0_passive_ownership_reads_never_wake_a_sleeping_world() {
     use std::sync::{
@@ -1374,7 +1831,7 @@ async fn c0_passive_ownership_reads_never_wake_a_sleeping_world() {
     let gw = crate::Gateway::new(crate::token::Tokens::default(), vec![], Arc::new(|_| {}));
     let wakes = Arc::new(AtomicUsize::new(0));
     let read = wakes.clone();
-    gw.link.set_wake(Arc::new(move || {
+    gw.link.set_wake(Arc::new(move |_| {
         read.fetch_add(1, Ordering::SeqCst);
     }));
     let ask = BTreeMap::from([(replica::sync::wire::IDS, Value::Array(vec![]))]);

@@ -276,7 +276,7 @@ fn own_link(t: &Town, size: Size, room: bool, fl: &Flight, from: [Vec3; 2]) -> S
             let h = t.tree.handle(fl.cottage).unwrap();
             let solids = solids_under(&t.tree, h, h).unwrap();
             let own = own_solids(t, fl.cottage);
-            let ways: Vec<String> = in_the_way(line, &solids, (radius + MARGIN) * 1000)
+            let ways: Vec<String> = in_the_way(line, &solids, radius * 1000)
                 .iter()
                 .map(|m| {
                     let s = &solids[m.solid];

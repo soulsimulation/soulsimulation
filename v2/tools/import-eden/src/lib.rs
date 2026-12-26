@@ -31,6 +31,7 @@
 // The repeat rule's map ban (K12, v2/clippy.toml) is `sim`'s; this importer's map is a lookup.
 #![allow(clippy::disallowed_types)]
 
+pub mod given;
 pub mod json;
 pub mod placed;
 
@@ -133,9 +134,83 @@ pub struct Import {
     pub log: (Vec<u8>, Vec<u8>),
     /// Every entry the import committed, in order: what a stream of the world starts from (V5, #2714).
     pub effects: Vec<Effect>,
+    pub laid: FactPlaces,
 }
 
+/// What the facts a world was seeded from say of the points their things list, which the points themselves do not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FactPlaces {
+    /// By a kind's plain name; no row for a kind of which no thing lists a point.
+    pub kinds: BTreeMap<String, FactPoints>,
+    /// The things that list a point, as they were seeded.
+    pub things: BTreeSet<Id>,
+}
+
+/// The points that things of one kind list in the facts. A point of a thing is `[x, y, z, yaw mdeg]`, mm, as its row
+/// has it after the number.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FactPoints {
+    /// The numbers under which one of them lists a place that holds things. A seeded thing that lists fewer is a smaller
+    /// one of its kind.
+    pub places: BTreeSet<u64>,
+    /// The points that hold no thing ([`NO_PLACE`]): the facts number them after a thing's places, so a place that a
+    /// release adds may want the number of one.
+    pub others: BTreeSet<[i64; 4]>,
+    /// Those of `others` in which the facts put a thing all the same (a chimney on a roof).
+    pub filled: BTreeSet<[i64; 4]>,
+}
+
+/// The kinds of a def's point (`packages/generators/src/fields.ts`, `slotKind`) that hold no thing: where somebody
+/// stands, sits or lies, and the parts of a building.
+const NO_PLACE: [&str; 7] = ["stand", "seat", "bed", "door", "floor", "roof", "wall"];
+
 type R<T> = Result<T, String>;
+
+/// [`FactPlaces`] of the facts' `things`, each seeded in `tree` as its node of `nodes`.
+fn fact_places(tree: &Tree, things: &[Json], nodes: &BTreeMap<String, Id>) -> R<FactPlaces> {
+    let mut out = FactPlaces::default();
+    let mut places: BTreeMap<String, BTreeSet<[i64; 4]>> = BTreeMap::new();
+    for t in things {
+        let rows = t.get("slots").map(Json::arr).unwrap_or(&[]);
+        let seeded = nodes.get(s(t, "id")?).and_then(|id| tree.handle(*id));
+        let Some((h, node)) = seeded.and_then(|h| Some((h, tree.node(h)?))) else {
+            continue;
+        };
+        if rows.is_empty() {
+            continue;
+        }
+        out.things.insert(node.id());
+        let kind = plain(node.kind().as_str());
+        let of = out.kinds.entry(kind.to_owned()).or_default();
+        let children = tree.children(h).unwrap_or(&[]).iter();
+        let filled: BTreeSet<u64> = children
+            .filter_map(|c| tree.node(*c).and_then(|c| c.slot()))
+            .collect();
+        for row in rows {
+            let n = u64::try_from(int(row, "n")?).map_err(|_| "a slot's number")?;
+            let at = need(row, "at")?.arr();
+            let mm = |k: usize| at.get(k).and_then(Json::int).ok_or("a slot's at");
+            let point = [mm(0)?, mm(1)?, mm(2)?, int(row, "yaw")?];
+            let what = row.get("kind").and_then(Json::str).unwrap_or("");
+            if !NO_PLACE.contains(&what) {
+                of.places.insert(n);
+                places.entry(kind.to_owned()).or_default().insert(point);
+                continue;
+            }
+            of.others.insert(point);
+            if filled.contains(&n) {
+                of.filled.insert(point);
+            }
+        }
+    }
+    // One point that is a place of one thing and none of another of its kind says nothing.
+    for (kind, places) in places {
+        if let Some(of) = out.kinds.get_mut(&kind) {
+            of.others.retain(|p| !places.contains(p));
+        }
+    }
+    Ok(out)
+}
 
 fn need<'a>(j: &'a Json, k: &str) -> R<&'a Json> {
     j.get(k).ok_or_else(|| format!("missing '{k}'"))
@@ -1327,6 +1402,14 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     if s(&f, "format")? != "souls/import-eden/1" {
         return Err("not a souls/import-eden/1 file".into());
     }
+    // #9623: a world given by its nodes, whose kinds may be ones neither the facts nor an entry names.
+    let mut given = given::Given::of(&f)?;
+    let holds = given.as_ref().map(|g| g.holds()).transpose()?;
+    let holds = holds.unwrap_or_default();
+    let mut kind_rows = need(&f, "kinds")?.arr().to_vec();
+    if let Some(g) = &given {
+        kind_rows.extend(g.rows(&kind_rows)?);
+    }
     let (kept, residents, gone) = without_bodies(need(&f, "things")?.arr())?;
     let things = &kept[..];
 
@@ -1375,8 +1458,9 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
         rules.kinds.insert(fname.clone(), k);
         full.insert(plain_name, fname);
     }
-    for k in need(&f, "kinds")?.arr() {
+    for k in &kind_rows {
         let r = s(k, "ref")?;
+        let plain_name = kind_name(s(k, "name")?);
         // The facts' slots (each admits a thing), and a joining kind's own slots from its entry over them; a kind the
         // facts give no slots takes its entry's (#7657).
         let mut by_n: BTreeMap<i64, Vec<String>> = slots_of
@@ -1393,6 +1477,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 }
             }
         }
+        if let Some(used) = holds.slots.get(&plain_name).filter(|_| by_n.is_empty()) {
+            by_n = used
+                .iter()
+                .map(|n| (*n, vec!["thing".to_owned()]))
+                .collect();
+        }
         let slots: String = by_n
             .iter()
             .map(|(n, admits)| {
@@ -1402,7 +1492,10 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             .collect::<Vec<_>>()
             .join(", ");
         let mut children = vec!["thing".to_owned()];
-        if has_floors.contains(r) || with_ways.contains_key(plain(s(k, "name")?)) {
+        if has_floors.contains(r)
+            || with_ways.contains_key(plain(s(k, "name")?))
+            || holds.floors.contains(&plain_name)
+        {
             children.push(FLOOR.to_owned());
         }
         children.extend(own.map(|j| j.children.clone()).unwrap_or_default());
@@ -1446,6 +1539,12 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     };
     let root = b.node("world")?;
     let ground = b.add("ground", root, None, &full[GROUND], [0; 4], terrain(&f)?)?;
+    if let Some(g) = &mut given {
+        g.mint(root, ground, || b.id())?;
+        let own = g.ground_fields()?;
+        b.specs[0].fields.extend(own);
+        b.texts.extend(given::names(&f)?);
+    }
 
     // Doorway links, minted first so a door can name its doorway when it is created.
     let mut doorway_ids: BTreeMap<(String, String), Id> = BTreeMap::new();
@@ -1654,6 +1753,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
                 speed: int(c, "speed")?,
                 t0: int(c, "t0")?,
                 within: int(c, "within")?,
+                going: Default::default(),
             };
             course.load().map_err(|e| format!("a course: {e:?}"))?;
             fields.insert(replica::schedule::F_COURSE, course.to_value());
@@ -2131,6 +2231,13 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             .collect();
         effects.push(entry(effects.len() as u64, root, sets));
     }
+    if let Some(g) = &given {
+        let parts: Vec<&str> = full.values().map(String::as_str).collect();
+        let pinned: Vec<&str> = rules.kinds.keys().map(String::as_str).collect();
+        for (of, change) in g.changes(&pinned, &parts)? {
+            effects.push(entry(effects.len() as u64, of, vec![change]));
+        }
+    }
     let part_bytes = encode(&Value::Map(BTreeMap::from([
         (1, Value::Bytes(header.hash().to_bytes())),
         (
@@ -2142,6 +2249,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
     let part = Part::read(&part_bytes).map_err(|e| format!("{}: {}", e.name, e.detail))?;
     tree.commit(&header, &part, &rules)
         .map_err(|e| format!("commit refused: {}: {}", e.name, e.detail))?;
+    let laid = fact_places(&tree, things, &b.nodes)?;
 
     let mut bake = BTreeMap::new();
     if let Json::Obj(o) = need(&f, "bake")? {
@@ -2192,6 +2300,7 @@ pub fn load_with(text: &str, entries: &[(String, String)]) -> R<Import> {
             part_bytes,
         ),
         effects,
+        laid,
     })
 }
 
@@ -2493,7 +2602,7 @@ pub fn world_of(im: &Import, id: Id) -> Option<Vec3> {
 }
 
 /// Slot `n`'s point (field 13's `[n, x, y, z, …]` mm) in micrometres.
-fn slot_point(fields: &BTreeMap<u64, Value>, n: u64) -> Option<Vec3> {
+pub fn slot_point(fields: &BTreeMap<u64, Value>, n: u64) -> Option<Vec3> {
     let num = |v: &Value| match v {
         Value::Uint(u) => i64::try_from(*u).ok(),
         Value::Nint(u) => i64::try_from(*u).ok().map(|u| -u - 1),

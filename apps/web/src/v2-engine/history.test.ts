@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { sampleTake } from '../../../../mars/viewer/engine/take/replay.ts';
 import type { Take } from '../../../../mars/viewer/engine/take/types.ts';
 import { historyBase, V2History } from './history.ts';
-import { dayIndexKey, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
+import { dayIndexKey, dayIndexOf, headerKey, walk, yearCountsKey, type DayIndex } from './history-keys.ts';
+import { ROW } from './source/moving.ts';
 import { TICK_US, TICKS } from './takes.ts';
 import { defaultLookOf, entityWithLook, type CatalogueBody } from './take-bodies.ts';
 import { V2Bridge } from './bridge.ts';
@@ -58,6 +59,26 @@ test('a past window is made in the world\'s body catalogue, as the live page is 
     h.looks(rows);
     await h.chunks(from, from + 4 * TICKS, 4);
     assert.deepEqual(given, [rows], 'the replay\'s bridge is given the catalogue');
+  } finally { V2Bridge.prototype.looks = real; }
+});
+
+test('a past window asked for before the body catalogue is in waits for it (a link to a moment, opened cold, drew default people: #10637)', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const given: unknown[] = [], real = V2Bridge.prototype.looks;
+  V2Bridge.prototype.looks = function (b) { given.push(b); return real.call(this, b); };
+  try {
+    const h = new V2History('/s/x/history/', () => fakeWorker().w as unknown as Worker, { rulesVersion: 'test/1' });
+    const rows = [{ hash: 'a'.repeat(64) }] as unknown as CatalogueBody[], from = (T0 + 30_000_000) / TICK_US;
+    let arrive!: () => void;
+    h.looksComing(new Promise<void>((ok) => { arrive = () => { h.looks(rows); ok(); }; }));
+    const window = h.chunks(from, from + 4 * TICKS, 4);
+    setTimeout(arrive, 20);
+    assert.equal((await window).length, 4);
+    assert.deepEqual(given, [rows], 'the first window is made in the catalogue\'s bodies');
+    h.looksComing(Promise.reject(new Error('no bodies.json')));
+    assert.equal((await h.chunks(from, from + 4 * TICKS, 4)).length, 4, 'a catalogue that fails holds no replay back');
+    h.looksComing(new Promise(() => {}), 10);
+    assert.equal((await h.chunks(from, from + 4 * TICKS, 4)).length, 4, 'nor one that never answers');
   } finally { V2Bridge.prototype.looks = real; }
 });
 
@@ -282,6 +303,25 @@ test('Eden daylight: a world at 15:25 in New York in late November draws dayligh
   } finally { setEquatorSun(false); }
 });
 
+test('#10225: the past has the world\'s zone and the weather of its moment, read from the records the history holds', async () => {
+  const { nodeRec } = await import('./history-nodes.ts'), { CarriedParts, bundledEntries } = await import('./take-parts.ts');
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/x/' };
+  const EST = -5 * 3_600_000_000, origin = Date.UTC(2026, 10, 25, 20, 25) * 1000 - T0, rains = T0 + 5_000_000;
+  // the world's own node as `historyTimeline` gives it: whole numbers may come as bigints
+  const world = (weather: string, rain: number) => ({ ...nodeRec(new Map<number, unknown>([[1, [new Uint8Array(16).fill(1), 0]], [2, 'souls:place@1'],
+    [6, new Map<number, unknown>([[60, 86_400], [61, BigInt(origin)], [62, [[0, EST]]], [75, `souls:${weather}`], [76, 90], [77, rain], [78, 20], [79, BigInt(T0 + BUNDLE)]])]])), id: 'w.0' });
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s: Seeked = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [world('cloudy', 0), body(0)], samples: [], timeline: { from: T0, transitions: [{ at: rains, nodes: [world('rain', 80)], removed: [], samples: [] }] } };
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }, undefined, new CarriedParts({ apply: () => {} }, bundledEntries({})));
+  const from = T0 / TICK_US, got = await h.chunks(from, from + 10 * TICKS, 10);
+  assert.match((got[0].take as { finalState: { env: { datetime: string } } }).finalState.env.datetime, /^2026-11-25T15:25/, 'lit at New York\'s hour, not at UTC\'s');
+  assert.deepEqual([h.weather(T0 + 1_000_000)?.kind, h.weather(rains - 1)?.rain, h.weather(rains)?.kind, h.weather(T0 + 9_000_000)?.rain], ['cloudy', 0, 'rain', 0.8]);
+  assert.equal(h.weather(T0 - 60_000_000), null, 'a moment of no window that is held');
+  h.stop();
+});
+
 test('#3358: a read ahead asks the worker for the window\'s first bundle, from the world\'s first moment on, and waits for no answer', async () => {
   const { encode } = await import('cborg');
   const DAY = 86_400_000_000, day = 20781, first = day * DAY + 50_000_000_000;
@@ -353,6 +393,33 @@ test('validated timeline preserves within-bundle birth, reparent/full rotation a
  assert.equal(window.parts.recorded.pose('load',T0+16e6),null);h.stop();
 });
 
+test('#9849: looking back, a thing taken and laid down elsewhere is where it was then, and nowhere else while it is in the hand', async () => {
+  const { CarriedParts } = await import('./take-parts.ts');
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  // between two ticks, so the tick the picture changes on is not the moment of the record
+  const taken = T0 + 4e6 + 20_000, down = T0 + 8e6 + 30_000, turned = [0, 0, Q, 0] as [number, number, number, number];
+  const lies = { ...place, id: 'thing', kind: 'fixture:thing', parent: 'w.0', pos: [2e6, 5e5, 0] as [number, number, number] }, still = { ...lies, id: 'other', pos: [9e6, 0, 0] as [number, number, number] };
+  const inHand = { ...lies, at: taken, parent: 'b.7', slot: 1, pos: [0, 0, 0] as [number, number, number] }, laid = { ...lies, at: down, pos: [3e6, 0, 1e6] as [number, number, number], rot: turned };
+  const change = (at: number, n: Pick<typeof lies, 'id' | 'parent' | 'pos' | 'rot'> & { slot: number | null }) => ({ at, node: n.id, pose: { parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot } });
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [place, { ...body(0), slots: [[1, 0, 0, 0]] }, lies, still], samples: [], carryChanges: [change(taken, inHand), change(down, laid)],
+      timeline: { from: T0, transitions: [{ at: taken, nodes: [inHand], removed: [], samples: [] }, { at: down, nodes: [laid], removed: [], samples: [] }] } } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} })), from = T0 / TICK_US;
+  const chunks = await h.chunks(from, from + 12 * TICKS, 12);
+  const seen = { before: 0, hand: 0, after: 0 };
+  for (let us = 0; us < 12e6; us += 7_000) {
+    const at = T0 + us, tick = at / TICK_US, c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, now = sampleTake(c.take as unknown as Take, (at - c.fromTick * TICK_US) / 1e6).entities;
+    const things = h.carry(at)!.things(now as never, at), hand = Object.values(now).some((e) => (e.state?.heldEntries as { entries: { id: string }[] } | undefined)?.entries.some((x) => x.id === 'thing'));
+    const said = Object.entries(things); assert.equal(said.length, 1, 'only what is in a hand at some time in the window is told');
+    const { entry, pose } = said[0][1]; assert.equal(entry!.id, 'thing');
+    if (hand) { seen.hand++; assert.equal(pose, null, 'in the hand, so nowhere else'); continue; }
+    if (at < down) { seen.before++; assert.deepEqual(pose!.p, [2, .5, 0]); } else { seen.after++; assert.deepEqual(pose!.p, [3, 0, 1]); assert.equal(Math.abs(pose!.q[2]), 1, 'turned as it was laid'); }
+  }
+  assert(seen.before > 500 && seen.hand > 500 && seen.after > 500, JSON.stringify(seen)); h.stop();
+});
+
 test('#6357: a worker that fails (its script would not load) rejects the waiting seek, and the next seek makes a new worker', async () => {
   const realFetch = globalThis.fetch, realLocation = (globalThis as { location?: unknown }).location;
   (globalThis as { location?: unknown }).location = { href: 'http://example.invalid/w/a/' };
@@ -400,4 +467,53 @@ test('#6357: a first moment that fails to read (a 503, a dropped connection) is 
   } finally {
     globalThis.fetch = realFetch; (globalThis as { location?: unknown }).location = realLocation;
   }
+});
+
+test('#10378: in a day whose oldest hours keep only their first minute, a moment after it is shown, and said, as that minute left the world', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://127.0.0.1/w/x/' };
+  const HOUR = 3_600_000_000, day0 = Math.floor(T0 / (24 * HOUR)), three = day0 * 24 * HOUR + 15 * HOUR, key = (n: number) => new TextEncoder().encode(`b${n}`);
+  // 3:00 and 4:00 stay of their hours, thinned up to 5:00; from there every minute is kept
+  const starts = [three, three + HOUR, three + 2 * HOUR, three + 2 * HOUR + BUNDLE], rows = starts.map((t, n) => [t, key(n), new Uint8Array(32)]);
+  const index = dayIndexOf(new Map<number, unknown>([[1, 1], [2, day0], [3, rows], [4, three + 2 * HOUR]]));
+  assert.equal(index.thinned, three + 2 * HOUR);
+  assert.equal(dayIndexOf(new Map<number, unknown>([[1, 1], [2, day0], [3, rows]])).thinned, undefined, 'a day kept whole says nothing');
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    void walk(m.at, three + 3 * HOUR, three, async (d) => (d === day0 ? index : null)).then(async (f) => {
+      const start = starts[Number(f!.key.slice(1))];
+      const s: Seeked = { seq: m.seq, at: m.at, start, length: BUNDLE, next: await f!.later(), nodes: [place, body(0)], samples: [], ...(f!.thinned ? { thinned: true } : {}) };
+      w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent);
+    });
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' });
+  const look = async (at: number) => { const from = Math.floor(at / TICK_US); return (await h.chunks(from, from + 4 * TICKS, 4)).length; };
+  const min = (n: number) => three + n * BUNDLE;
+  assert.equal(await look(min(24)), 4, 'a picture, not a hole');
+  assert.equal(h.asItWasAt(min(24)), three);
+  assert.equal(h.asItWasAt(three + 30_000_000), null, 'within the minute that stayed the picture is the moment\'s own');
+  assert.equal(h.asItWasAt(min(60)), null, 'and at the next one');
+  await look(min(59.5));
+  assert.equal(h.asItWasAt(min(59.5)), three);
+  await look(min(121.5));
+  assert.equal(h.asItWasAt(min(121.5)), null, 'a quiet time in an hour kept whole is as nothing happened');
+});
+
+test('#10378: who left while the world kept nothing is gone from the next kept minute on, and a thing the world itself moves too', async () => {
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/gap/' };
+  const HOUR = 3_600_000_000, S = 1_000_000, roams = { id: 'a.1', kind: 'yard:small@1', parent: 'w.0', slot: null, pos: [0, 0, 0] as [number, number, number], rot: place.rot, at: null, roam: { walk: Uint8Array.of(1) } };
+  // b.8 and a.1 are there in the first hour's minute and not in the next hour's; b.9 goes in that minute itself, b.6 comes in it and leaves later
+  const others = (...ids: string[]) => ids.map((id) => ({ ...body(0), id }));
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const second = m.at >= T0 + HOUR, start = second ? T0 + HOUR : T0;
+    const nodes = second ? [place, body(0)] : [place, body(0), roams, ...others('b.8', 'b.9')];
+    const transitions = second ? [] : [{ at: T0 + 20 * S, nodes: others('b.6'), removed: ['b.9'], samples: [] }];
+    const rows = new Float64Array((HOUR / 100_000 + 1) * ROW).fill(1);
+    const s = { seq: m.seq, at: m.at, start, length: BUNDLE, next: second ? null : T0 + HOUR, nodes, samples: [], timeline: { from: start, transitions }, ...(second ? {} : { thinned: true, moved: { 'a.1': { from: T0, rows } } }) } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/s/x/history/', () => w as unknown as Worker, { rulesVersion: 'test/1' }), from = (T0 + HOUR - 5 * S) / TICK_US;
+  const got = await h.chunks(from, from + 12 * TICKS, 12);
+  const there = got.map((c) => [(c.fromTick * TICK_US - T0 - HOUR) / S, Object.keys(sampleTake(c.take as unknown as Take, 0).entities).length]);
+  assert.deepEqual(there, [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((t) => [t, t < 0 ? 3 : 1]));
+  const moved = (t: number) => h.moved((T0 + HOUR + t * S) / 1000).map((b) => b.id);
+  assert.deepEqual([moved(-2), moved(-0.1), moved(0.1), moved(3)], [['a.1'], ['a.1'], [], []]);
 });

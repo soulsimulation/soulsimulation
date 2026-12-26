@@ -1,10 +1,10 @@
 // #6672: a light a Soul switches on gets its pool on the night map, and loses it when switched off. #6678: a light standing
 // on an upper storey paints its pool on its storey's layer, from its floor up, so the storeys below keep their own.
-import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {GodWorldLiving} from './world-env.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import * as THREE from 'three';import {GodWorldLiving,firelight} from './world-env.ts';
 
 type E={id:string;def:string;state?:Record<string,unknown>;in:{parent:string};p:[number,number,number]};
 function world(entities:E[],floors:THREE.Object3D[]=[]){
- const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
+ const map=new Map(entities.map(e=>[e.id,e])),defs:Record<string,unknown>={campfire:{tags:['fire'],components:{light:{color:'#ffb060',range:8}}},torch:{tags:[],components:{light:{color:'#ff7f30',range:3.6}}},hearth:{tags:[],components:{light:{color:'#ffb36a',range:6}}},lamp:{tags:['lighting'],components:{light:{color:'#ffd99a',range:3,on:true}}},desk:{tags:[],components:{}}};
  const model={entities:map,state:{},constants:{extent:200},ground:()=>({extent:[-100,-100,100,100]}),resolvedDef:(ref:string)=>defs[ref],
   worldPose:(e:E)=>{let x=0,y=0,z=0;for(let c:E|undefined=e;c;c=map.get(c.in.parent)){x+=c.p[0];y+=c.p[1];z+=c.p[2];}return{x,y,z,yaw:0,s:1};}};
  const layer={active:true,seq:0,group:new THREE.Group(),model,groundAt:()=>0};for(const f of floors)layer.group.add(f);layer.group.updateMatrixWorld(true);
@@ -26,6 +26,19 @@ test('a switched-on light gets a pool where it stands, and switching it off remo
  lamp.state={on:false};w.step();
  assert.equal(w.living.lights,0,'off again: the pool is gone');
  w.living.dispose();
+});
+
+test('#10850: a campfire lights the ground warm and close by, flickers, and leaves nothing when it is put out',()=>{
+ const fire:E={id:'fire',def:'campfire',state:{on:true},in:{parent:'world'},p:[2,0,3]},w=world([fire]);w.step();
+ const [pool]=w.pools() as unknown as {radius:number;halo:number;intensity:number;color:string;pattern?:string}[],at=(m:number)=>pool.intensity*(Math.exp(-((m/pool.radius)**2))+.18*Math.exp(-((m/pool.halo)**2)));
+ assert.equal(pool.pattern,'flicker');
+ assert.ok(at(1)>.5&&at(4)<at(1)/5&&at(7)<at(1)/50,'strong by the fire, a fifth at 4 m, gone by 7 m');
+ const c=new THREE.Color(pool.color),flames=new THREE.Color('#ffb060');assert.ok(c.g/c.r<flames.g/flames.r*.6,'the ground takes less green than the flames show');
+ assert.equal(firelight('#ffffff'),'#ffffff','a white fire lights white');const blue=new THREE.Color(firelight('#4060ff'));assert.ok(blue.b>blue.g&&blue.g>=blue.r,'a blue one blue');
+ fire.state={on:false};w.step();
+ assert.equal(w.living.lights,0,'put out: no pool');assert.equal(w.halos()?.length??0,0,'and no glow');w.living.dispose();
+ const kept=world(['torch','hearth'].map((def,i)=>({id:def,def,in:{parent:'world'},p:[9*i,0,0]})));kept.step();
+ assert.deepEqual((kept.pools() as unknown as (typeof pool)[]).map(p=>[p.intensity,p.color,+p.radius.toFixed(2),+p.halo.toFixed(2)]),[[1.1,'#ff7f30',1.44,1.44],[1.1,'#ffb36a',2.4,2.4]],'a torch and a hearth light as they did');kept.living.dispose();
 });
 
 test('two lamps stacked on two storeys: each pool lights its own floor, on its own layer; the halo is kept',()=>{
@@ -83,10 +96,14 @@ test('#7613: many lights standing high over heavy ground are probed for their fl
  assert.ok(casts<50,`the first scan probed ${casts} of 50 floors in one frame`);
  for(let i=0;i<200&&upstairs()<50;i++)w.step();
  assert.equal(upstairs(),50,'each lamp lights from its floor up, once its floor is probed');
- // the 10 s refresh probes them all again, a few a frame, and keeps every pool where it is meanwhile
- let most=0,now=0;const living=w.living as unknown as {update(n:number,d:number):void};
- now=1e6;for(let i=0;i<200;i++){const c=casts;living.update(now+=(i===0?10_001:16),0);most=Math.max(most,casts-c);assert.equal(upstairs(),50);}
- assert.ok(most<50,`the refresh probed at most ${most} floors in one frame`);
- assert.ok((w.living as unknown as {floorProbes:number}).floorProbes>=100,'and it did probe them all again');
+ // #9705: nothing is asked again in the 10 s after; the slow round then asks each once in five minutes, never two in one
+ // frame, and so finds a floor that went with nobody told
+ const living=w.living as unknown as {update(n:number,d:number):void;floorProbes:number};let now=1e6,most=0;
+ living.update(now,0);const still=living.floorProbes;for(let i=0;i<100;i++)living.update(now+=50,0);
+ assert.ok(living.floorProbes-still<=1,`${living.floorProbes-still} probes in 5 s of rest`);
+ slab.position.y=-9;slab.updateMatrixWorld(true);
+ for(let i=0;i<3100;i++){const c=casts;living.update(now+=100,0);most=Math.max(most,casts-c);}
+ assert.equal(most,1,'one floor in a frame');assert.equal(upstairs(),0,'every lamp has lost the floor that went');
+ const round=living.floorProbes-still;assert.ok(round>=50&&round<=55,`${round} probes in the round of 50`);
  w.living.dispose();
 });

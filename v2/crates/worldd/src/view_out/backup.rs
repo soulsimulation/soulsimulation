@@ -225,6 +225,7 @@ impl Spool {
         self.dir.join(KEPT).join(key)
     }
 
+    #[cfg(test)]
     fn write(&self, key: &str, bytes: &[u8]) -> super::R<()> {
         let path = self.path(key);
         if let Some(p) = path.parent() {
@@ -235,6 +236,7 @@ impl Spool {
 
     /// Writes `bytes` under `key` (an object once: its name is their hash). Named by the chain from now on, so the
     /// clean-up never deletes it, even when an old generation named the same bytes.
+    #[cfg(test)]
     pub(super) fn object(&self, key: &str, bytes: &[u8]) -> super::R<()> {
         // Named and looked for under the clean-up's lock (#4954): a copy found here is one the clean-up has not removed,
         // and once named it removes none; one it deleted from the store meanwhile goes back in the queue.
@@ -256,11 +258,15 @@ impl Spool {
         key: &str,
         bytes: &[u8],
         group: &mut super::Group<'_>,
+        taking: &mut super::Taking,
     ) -> super::R<()> {
         let there = {
             let mut named = named(&self.live);
             named.since.insert(key.to_owned());
-            self.path(key).is_file() || self.kept(key).is_file()
+            // Or written with this group, by one that is named before it.
+            taking.contains_key(&self.path(key))
+                || self.path(key).is_file()
+                || self.kept(key).is_file()
         };
         if there {
             return Ok(());
@@ -269,7 +275,7 @@ impl Spool {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p).map_err(super::io)?;
         }
-        group.whole(&path, bytes)
+        group.whole(&path, bytes, taking)
     }
 
     /// The chain's head into a part's `group`, named after its objects; the thread is told once it is
@@ -279,12 +285,13 @@ impl Spool {
         key: &str,
         bytes: &[u8],
         group: &mut super::Group<'_>,
+        taking: &mut super::Taking,
     ) -> super::R<()> {
         let path = self.path(key);
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p).map_err(super::io)?;
         }
-        group.whole(&path, bytes)
+        group.whole(&path, bytes, taking)
     }
 
     /// Keeps `bytes`, read from the store under `key`, on this disk: the next restart reads them here.
@@ -301,6 +308,7 @@ impl Spool {
     }
 
     /// The chain's head, written whole; then the thread is told.
+    #[cfg(test)]
     pub(super) fn head(&self, key: &str, bytes: &[u8]) -> super::R<()> {
         self.write(key, bytes)?;
         self.poke();

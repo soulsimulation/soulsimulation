@@ -55,13 +55,14 @@ fn town_of(text: &str) -> Town {
     Town::new(im.tree, ground, Doors::new(header, im.rules, next)).expect("the town")
 }
 
-/// The town built whole from `t`'s tree as it stands, each of `t`'s prepared classes built whole with it.
+/// The town built whole from `t`'s tree as it stands, with the room check as `t` was read (#8412), each of `t`'s prepared classes built whole with it.
 fn whole_of(t: &Town) -> Town {
     let d = &t.doors;
-    let mut w = Town::new(
+    let mut w = Town::new_reading(
         t.tree.frozen(),
         t.ground,
         Doors::new(d.header.clone(), d.rules.clone(), d.next),
+        t.basis.room,
     )
     .expect("the whole town");
     w.prepare_classes(t.classes.keys().copied())
@@ -506,8 +507,8 @@ fn building_key(b: &Building) -> String {
         .map(|(f, (level, patch))| format!("{f:?} {level} {:?}", patch.pieces))
         .collect();
     format!(
-        "{:?} {:?} {floors:?} {:?} {:?}",
-        b.thing, b.links, b.place, b.loose
+        "{:?} {:?} {floors:?} {:?} {:?} {:?}",
+        b.thing, b.links, b.place, b.loose, b.feet
     )
 }
 
@@ -595,6 +596,9 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     if a.ends != b.ends {
         out.push("ends".into());
     }
+    if a.steps != b.steps {
+        out.push("loose steps".into());
+    }
     if a.open.doors != b.open.doors {
         out.push("the open ground's doors".into());
     }
@@ -603,6 +607,11 @@ fn class_differences(t: Class<'_>, w: Class<'_>, routes: usize) -> Vec<String> {
     }
     if a.index.parts() != b.index.parts() {
         out.push("the index's parts".into());
+    }
+    // #9584: a floor whose plan is not kept, or too narrow, misses the next change beside it.
+    let unwatched = a.index.unwatched(&b.index);
+    if !unwatched.is_empty() {
+        out.push(format!("not watched from beside: {unwatched:?}"));
     }
     if a.flags != b.flags {
         out.push("flags".into());
@@ -1479,6 +1488,50 @@ fn a_wall_near_a_square_edge_equals_the_whole_in_each_class() {
             d.is_empty(),
             "a wall {gap} µm short of a square's edge: the town equals the whole: {d:?}"
         );
+    }
+}
+
+/// #10490: a ground whose parts lie far apart is cut only near them, and what comes between them brings squares of its
+/// own. A wall 40 km from either part is placed and removed: the squares come and go with it, and the town equals the
+/// whole each time, in every prepared class. A wall on the far part is still rebuilt locally.
+#[test]
+fn i10490_between_parts_far_apart_a_wall_comes_and_goes_as_in_the_whole() {
+    let tile = |x: i64| {
+        format!(
+            r#"{{"tx": {x}, "tz": {x}, "heights": "AAAAAAAAAAAAAAAAAAAAAA==", "classes": "AA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+          "kinds": [{{"ref": "core-block@1", "hash": "ab", "name": "core:block", "form": "point"}}],
+          "things": [{{"id": "e_1", "def": "core-block@1", "ref": "core-block@1", "parent": null,
+            "pose": [8000, 0, 8000, 0], "world": [8000, 0, 8000, 0], "scale_ppm": 1000000,
+            "solids": [[0, 0, 500, 500, 0, 0, 900, 1, 0]]}}],
+          "doors": [], "places": [], "bake": {{}}, "byRef": {{}},
+          "ground": {{"tileM": 32, "tiles": [{}, {}]}}}}"#,
+        tile(0),
+        tile(2_500)
+    );
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let squares = |t: &Town| t.basis().open.squares.len();
+    let before = squares(&t);
+    for (m, local) in [(40_008, false), (80_008, true)] {
+        for there in [true, false] {
+            let wall = new_id(&t, 10);
+            let p = match there {
+                true => wall_at(&t, Vec3::new(m * M, 0, m * M)),
+                false => part_on(&t, wall, vec![Change::Remove { node: wall }]),
+            };
+            let (whole, why, _) = apply(&mut t, &p);
+            assert_eq!(whole, !local, "at {m} m, there: {there}: {why:?}");
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 0);
+            assert!(d.is_empty(), "at {m} m, there: {there}: {d:?}");
+            let beside = t.surfaces[&t.ground].holds([m * M, (m + 4) * M]);
+            assert_eq!(beside, there || local, "at {m} m, there: {there}");
+        }
+        assert_eq!(squares(&t), before, "at {m} m: as before");
     }
 }
 
@@ -2788,6 +2841,17 @@ fn eden_land_hill_and_pond_rebuild_times() {
         .expect("run v2/tools/import-eden/export/export.ts first");
     let mut eden = town_of(&text);
     eden.prepare_classes(CLASSES).unwrap();
+    // #8366: what the basis keeps of the buildings' loose steps, in memory.
+    for size in std::iter::once(Size::Standard).chain(CLASSES) {
+        let steps = &class_of(&mut eden, size).basis.steps;
+        let boxes: usize = steps.values().map(Vec::len).sum();
+        let bytes = steps.len() * std::mem::size_of::<(Id, Vec<[i64; 4]>)>()
+            + boxes * std::mem::size_of::<[i64; 4]>();
+        println!(
+            "{size:?}: {boxes} loose steps of {} buildings kept, {bytes} bytes",
+            steps.len()
+        );
+    }
     let (mut hill, mut pond, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     // #8713: the town equals a whole build at every spot, the ones with buildings near too, after the edit and
     // after its undo. Every spot is tried before any is judged, so one run names each that differs.
@@ -2984,6 +3048,1133 @@ fn a_land_edit_and_its_undo_cut_only_the_tiles_they_change_and_equal_the_whole()
             "{what} undone: the town equals the whole: {d:?}"
         );
     }
+}
+
+/// [`platform`] of the world's building kind with one room over its whole floor: a floor of its own however low (one
+/// with no room is ground cover); the room is numbered after the floor.
+fn low_platform(t: &Town, at: Vec3, half: (i64, i64), y: i64, n: u64) -> Part {
+    let (kind, _, rk) = building_kinds(t);
+    let mut p = platform(t, &kind, at, half, y, n);
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    let outline = polygon(-half.0, half.0, -half.1, half.1);
+    made.push(ChangeRec {
+        change: Change::Create {
+            node: new_id(t, n + 2),
+            kind: rk,
+            pose: under(new_id(t, n + 1)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (F_LEVEL, int(0)),
+                (F_HEIGHT, int(2500)),
+                (F_OUTLINE, outline),
+            ]),
+        },
+        rest: Rest::new(),
+    });
+    p
+}
+
+/// A crate, `node`, 2 m tall on `floor`: its middle (x, z) on the floor and its half size, mm.
+fn crate_on(t: &Town, node: Id, floor: Id, (x, z, h): (i64, i64, i64)) -> Part {
+    crate_held(t, node, floor, (x, 0, z, h))
+}
+
+/// [`crate_on`], its foot `y` mm over the origin of the floor's thing.
+fn crate_held(t: &Town, node: Id, floor: Id, (x, y, z, h): (i64, i64, i64, i64)) -> Part {
+    let change = Change::Create {
+        node,
+        kind: box_kind(t),
+        pose: Pose {
+            position: Vec3::new(x * 1000, y * 1000, z * 1000),
+            ..under(floor)
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            F_SOLIDS,
+            Value::Array(vec![row(&[0, 0, h, h, 0, 0, 2000, 1, 0])]),
+        )]),
+    };
+    part_on(t, floor, vec![change])
+}
+
+/// A crate on one thing's floor beside another's treads. A platform 300 mm up has treads along its edges; a floor of
+/// 150 mm, no higher than those treads, stands 100 mm from it, and the tread along the edge they face runs onto it. A
+/// crate set on that floor beside the edge stands where the tread lies, so the tread is cut back there, and comes back
+/// once it is gone. The edit is of the low floor alone, but the treads are the other's, on the open ground.
+#[test]
+fn a_crate_on_a_floor_beside_anothers_treads_cuts_them_back_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let (kind, _, _) = building_kinds(&t);
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    let p = platform(&t, &kind, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    let beside = Vec3::new(at.x + (2000 + 100 + 2000) * 1000, 0, at.z);
+    let p = low_platform(&t, beside, (2000, 2000), 150, 210);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let d = differences(&mut t, &mut w, 40);
+    assert!(d.is_empty(), "the two placed: equals the whole: {d:?}");
+    let tall = new_id(&t, 201);
+    let before = treads(&t, tall, 300_000);
+    let crate_ = new_id(&t, 400);
+    let p = crate_on(&t, crate_, new_id(&t, 211), (-1500, 0, 400));
+    let (whole, why, _) = apply(&mut t, &p);
+    println!("a crate set beside treads: whole {whole} ({why:?})");
+    assert_ne!(treads(&t, tall, 300_000), before, "a tread is cut back");
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    assert_eq!(treads(&t, tall, 300_000), before, "and comes back");
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && taken.is_empty(),
+        "the crate set: equals the whole: {set:?}; taken: {taken:?}"
+    );
+}
+
+/// #9584: a raised floor gets treads up from the open ground once its last room is taken off it, and loses them when the
+/// room is put back: an edit of the floor alone, whose treads are on the open ground. So too in a thing that has another
+/// floor with no room, 12 m off. After each edit the town equals the whole, in each class.
+#[test]
+fn a_raised_floors_last_room_taken_off_and_put_back_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let (x, z) = clear_row(&town_of(&w.text));
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    for deck in [false, true] {
+        let mut t = town_of(&w.text);
+        t.prepare_classes(CLASSES).unwrap();
+        let mut p = low_platform(&t, at, (2000, 2000), 300, 200);
+        if deck {
+            add_floor(
+                &t,
+                &mut p,
+                new_id(&t, 200),
+                new_id(&t, 203),
+                (10_000, 14_000),
+            );
+        }
+        apply(&mut t, &p);
+        let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
+        assert!(treads(&t, floor, 300_000).is_empty(), "a room: no treads");
+        for off in [true, false, true] {
+            let p = room_change(&t, room, floor, (2000, 2000), off);
+            let (whole, why, _) = apply(&mut t, &p);
+            println!("a room off {off}, a deck {deck}: whole {whole} ({why:?})");
+            assert_eq!(treads(&t, floor, 300_000).len(), if off { 4 } else { 0 });
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 40);
+            assert!(d.is_empty(), "a room off {off}, a deck {deck}: {d:?}");
+        }
+    }
+}
+
+/// #9743: a floor a step up or lower is ground cover once its last room is taken off, and a floor again when the room is
+/// put back: cut in its own squares, as is the ground along a long cover it lies against, whose edge is a step too high
+/// for a body but where the floor is. That stretch of edge is cut from end to end, so the cut reaches squares far from
+/// the floor. So too, a post beside the long cover cuts one square. Such a strip runs on farther than the scene of the
+/// squares cut reaches (4 m and twice the widest doorway, 44 m here): one that ended where that scene ends would run
+/// up to a millimetre beside it. Nor does it matter that the same edit is of the long cover's own thing, on another floor
+/// of it, which leaves that thing's part of the open ground as it was. After each edit the town equals the whole, in each
+/// class.
+#[test]
+fn a_low_floors_last_room_taken_off_and_put_back_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let cz = 100;
+    // The long cover's top is 200 mm over the ground under its middle, and 260 mm over it elsewhere.
+    let text = with_terrain(&w.text, &|x, z| {
+        if x.abs() <= 1 && (z - cz).abs() <= 1 {
+            0
+        } else {
+            -60
+        }
+    });
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let kind = building_kinds(&t).0;
+    let at = |x: i64| Vec3::new(x * M, 0, cz * M);
+    let mut long = platform(&t, &kind, at(0), (110_000, 700), 200, 300);
+    let Changes::Changes(made) = &mut long.effects[0].body else {
+        unreachable!()
+    };
+    let Change::Create { pose, .. } = &mut made[0].change else {
+        unreachable!()
+    };
+    pose.orientation = Quat::from_yaw_mdeg(700).unwrap();
+    // The long cover's thing has a floor with a room as well, 20 m west of its middle and 3 m off the cover.
+    let (deck, crate_) = (new_id(&t, 303), new_id(&t, 330));
+    let (_, fk, rk) = building_kinds(&t);
+    let about = || polygon(-21_500, -18_500, 3_000, 6_000);
+    let surfaces = Value::Array(vec![Value::Array(vec![int(150), about()])]);
+    let room_over = [(F_HEIGHT, int(2500)), (F_OUTLINE, about())];
+    for (node, kind, on, more) in [
+        (deck, fk, new_id(&t, 300), vec![(F_SURFACES, surfaces)]),
+        (new_id(&t, 304), rk, deck, Vec::from(room_over)),
+    ] {
+        made.push(ChangeRec {
+            change: Change::Create {
+                node,
+                kind,
+                pose: under(on),
+                audience: Audience::Everyone,
+                fields: more.into_iter().chain([(F_LEVEL, int(0))]).collect(),
+            },
+            rest: Rest::new(),
+        });
+    }
+    // These may widen the open ground, which is built whole. Its edge is high from x 7 m, where the short one ends.
+    apply(&mut t, &long);
+    let short = platform(&t, &kind, at(6), (1000, 2000), 150, 310);
+    apply(&mut t, &short);
+    let p = low_platform(&t, at(90), (1500, 2000), 150, 200);
+    apply(&mut t, &p);
+    let (floor, room) = (new_id(&t, 201), new_id(&t, 202));
+    let equal = |t: &mut Town, p: &Part, what: &str| {
+        let cut = rebuilt(t, p).0.cut_squares();
+        let (whole, why, _) = apply(t, p);
+        assert!(!whole, "{what}: cut alone ({why:?})");
+        let mut w = whole_of(t);
+        let d = differences(t, &mut w, 40);
+        assert!(d.is_empty(), "{what}: {d:?}");
+        cut
+    };
+    let square = |x: i64| (x * M).div_euclid(crate::ground::SQUARE * 1000) as i32;
+    for off in [true, false, true] {
+        let p = room_change(&t, room, floor, (1500, 2000), off);
+        let cut = equal(&mut t, &p, &format!("a room off {off}"));
+        assert!(
+            cut.iter().any(|sq| sq.0 == square(8)),
+            "a room off {off}: the long cover's edge is cut to its far end: {cut:?}"
+        );
+    }
+    for off in [false, true] {
+        let of_room = room_change(&t, room, floor, (1500, 2000), off);
+        let of_deck = if off {
+            part_on(&t, crate_, vec![Change::Remove { node: crate_ }])
+        } else {
+            crate_on(&t, crate_, deck, (-20_000, 4_500, 200))
+        };
+        let p = together(&t, [of_room, of_deck]);
+        let what = format!("a room off {off}, and the long cover's thing changed");
+        let cut = equal(&mut t, &p, &what);
+        assert!(
+            cut.iter().any(|sq| sq.0 == square(8)),
+            "{what}: cut to its far end: {cut:?}"
+        );
+    }
+    let post = boxes_at(&t, 320, &[(Vec3::new(24 * M, 0, (cz + 2) * M), 100, 100)]);
+    let cut = equal(&mut t, &post, "a post by the long cover");
+    assert!(
+        cut.iter().all(|sq| sq.0 == square(24)),
+        "a post cuts its own squares: {cut:?}"
+    );
+    for n in [320, 310, 200, 300] {
+        let node = new_id(&t, n);
+        let p = part_on(&t, node, vec![Change::Remove { node }]);
+        let (whole, why, _) = apply(&mut t, &p);
+        println!("{n} taken away: whole {whole} ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        assert!(d.is_empty(), "{n} taken away: {d:?}");
+    }
+}
+
+/// #9584: a floor whose room is taken off while something stands along each of its edges reads as it did, with no
+/// treads. Once a neighbour's crate at one edge is gone, an edit of that neighbour alone, the tread there comes.
+#[test]
+fn a_tread_kept_off_by_a_crate_when_the_room_went_comes_once_the_crate_is_gone() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let at = Vec3::new((x + 4) * M, 0, (z + 4) * M);
+    let p = low_platform(&t, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    // A low floor along its east edge, with a crate as long as that edge.
+    let p = low_platform(
+        &t,
+        Vec3::new(at.x + 4100 * 1000, 0, at.z),
+        (2000, 2000),
+        150,
+        210,
+    );
+    apply(&mut t, &p);
+    let (floor, room, crate_) = (new_id(&t, 201), new_id(&t, 202), new_id(&t, 400));
+    let p = crate_on(&t, crate_, new_id(&t, 211), (0, 0, 2000));
+    apply(&mut t, &p);
+    // A wall on the ground along each other edge, 50 mm off it.
+    let walls = [
+        (0, -2150, 2000, 100),
+        (0, 2150, 2000, 100),
+        (-2150, 0, 100, 2000),
+    ];
+    let made = walls
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, z, hx, hz))| Change::Create {
+            node: new_id(&t, 410 + i as u64),
+            kind: box_kind(&t),
+            pose: on_ground(&t, Vec3::new(at.x + x * 1000, 0, at.z + z * 1000)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(
+                F_SOLIDS,
+                Value::Array(vec![row(&[0, 0, hx, hz, 0, 0, 2000, 1, 0])]),
+            )]),
+        });
+    let p = part(&t, made.collect());
+    apply(&mut t, &p);
+    let p = room_change(&t, room, floor, (2000, 2000), true);
+    apply(&mut t, &p);
+    let kept_off = treads(&t, floor, 300_000);
+    assert!(
+        kept_off.is_empty(),
+        "no edge has room for one: {kept_off:?}"
+    );
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    assert_eq!(treads(&t, floor, 300_000).len(), 1, "the tread comes");
+    let mut w = whole_of(&t);
+    let gone = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && gone.is_empty(),
+        "the room off: {set:?}; the crate gone: {gone:?}"
+    );
+}
+
+/// The room `room` over [`low_platform`]'s whole floor, `half` its size (mm), taken off (`off`), or put back.
+fn room_change(t: &Town, room: Id, floor: Id, half: (i64, i64), off: bool) -> Part {
+    if off {
+        return part_on(t, room, vec![Change::Remove { node: room }]);
+    }
+    let made = Change::Create {
+        node: room,
+        kind: building_kinds(t).2,
+        pose: under(floor),
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([
+            (F_LEVEL, int(0)),
+            (F_HEIGHT, int(2500)),
+            (F_OUTLINE, polygon(-half.0, half.0, -half.1, half.1)),
+        ]),
+    };
+    part_on(t, floor, vec![made])
+}
+
+/// A floor of no room more, `floor`, in the thing `b` that `p` makes: 300 mm up, 4 m deep, from `x0` to `x1` mm east.
+fn add_floor(t: &Town, p: &mut Part, b: Id, floor: Id, (x0, x1): (i64, i64)) {
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    let surfaces = Value::Array(vec![int(300), polygon(x0, x1, -2000, 2000)]);
+    made.push(ChangeRec {
+        change: Change::Create {
+            node: floor,
+            kind: building_kinds(t).1,
+            pose: under(b),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([
+                (F_LEVEL, int(0)),
+                (F_SURFACES, Value::Array(vec![surfaces])),
+            ]),
+        },
+        rest: Rest::new(),
+    });
+}
+
+/// #8366: a step found by the neighbour's side alone. A small platform stands beside the middle of a long one's side:
+/// the long side meets open ground past it and is no loose step, the small one's facing edge meets none and is. A
+/// crate on the long floor where that step lands stops it, and taken away lets it begin: an edit of the long floor
+/// alone, which cuts no square and holds no step that says who is near. At gaps from none to 2.8 m, in each class, the
+/// town equals the whole after both.
+#[test]
+fn a_crate_where_a_neighbours_step_lands_stops_and_starts_it_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut fresh = town_of(&w.text);
+    fresh.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&fresh);
+    let sizes = || std::iter::once(Size::Standard).chain(CLASSES);
+    // The classes and gaps (mm) in which taking the crate away joined the two, the long one holding no loose step.
+    let mut by_theirs = Vec::new();
+    for gap in [0, 10, 20, 30, 60, 100, 200, 400, 700, 1_400, 2_100, 2_800] {
+        let mut t = fresh.copy().unwrap();
+        let (long, small, crate_) = (new_id(&t, 200), new_id(&t, 210), new_id(&t, 400));
+        let at = Vec3::new((x + 3) * M, 0, (z + 4) * M);
+        let p = low_platform(&t, at, (2500, 4000), 150, 200);
+        apply(&mut t, &p);
+        let beside = Vec3::new(at.x + (2500 + gap + 1800) * 1000, 0, at.z);
+        let p = low_platform(&t, beside, (1800, 1800), 150, 210);
+        apply(&mut t, &p);
+        let both = |t: &mut Town, size| {
+            let b = class_of(t, size).basis;
+            b.joined.contains(&long) && b.joined.contains(&small)
+        };
+        let p = crate_on(&t, crate_, new_id(&t, 201), (2000, 0, 500));
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "gap {gap}: the crate is read alone ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        assert!(
+            d.is_empty(),
+            "gap {gap}, crate set: equals the whole: {d:?}"
+        );
+        let before: Vec<(Size, bool, bool)> = sizes()
+            .map(|s| {
+                let none = !class_of(&mut t, s).basis.steps.contains_key(&long);
+                (s, both(&mut t, s), none)
+            })
+            .collect();
+        let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "gap {gap}: its removal is read alone ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        assert!(
+            d.is_empty(),
+            "gap {gap}, crate taken: equals the whole: {d:?}"
+        );
+        for (s, was, none) in before {
+            println!(
+                "gap {gap} {s:?}: joined {was} then {}, the long one without a loose step: {none}",
+                both(&mut t, s)
+            );
+            if none && !was && both(&mut t, s) {
+                by_theirs.push((s, gap));
+            }
+        }
+    }
+    println!("joined by the small one's step alone: {by_theirs:?}");
+    assert!(
+        !by_theirs.is_empty(),
+        "a step begins that only the neighbour's side tells of"
+    );
+}
+
+/// A flight of stairs from a thing's lower floor: which way it runs (0: east, 1: west, 2: south, 3: north), where it
+/// starts and how far it reaches from the thing's middle, and how high it rises, mm.
+type Way = (usize, i64, i64, i64);
+
+/// The unit of a [`Way`]'s direction.
+fn toward(dir: usize) -> (i64, i64) {
+    [(1, 0), (-1, 0), (0, 1), (0, -1)][dir]
+}
+
+/// `p` ([`platform`]'s part, its nodes numbered from `n`, its floor `y` mm up) with a flight `way` from its floor to a
+/// floor of its own that has nothing to stand on: the flight's top can only land on another thing's floor
+/// ([`crate::links::floor_joins`]). `foot`: the platform's floor has nothing to stand on either, so the flight starts on
+/// the open ground. `boxed`: a box of the thing's own stands beside the flight.
+fn with_way(t: &Town, mut p: Part, n: u64, y: i64, way: Way, (foot, boxed): (bool, bool)) -> Part {
+    let (_, fk, _) = building_kinds(t);
+    let (dir, from, to, rise) = way;
+    let (dx, dz) = toward(dir);
+    let (thing, lower, upper, link) = (
+        new_id(t, n),
+        new_id(t, n + 1),
+        new_id(t, n + 3),
+        new_id(t, n + 4),
+    );
+    let ty = Name::new("eden:stairs").unwrap();
+    let flight = Value::Array(vec![
+        link.to_value(),
+        Value::Text(ty.clone()),
+        int(1),
+        int(1200),
+        int(y),
+        int(y + rise),
+        Value::Array(vec![row(&[dx * from, dz * from]), row(&[dx * to, dz * to])]),
+    ]);
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    for c in made.iter_mut() {
+        let Change::Create { node, fields, .. } = &mut c.change else {
+            unreachable!()
+        };
+        if *node == lower {
+            fields.insert(F_STAIRS, Value::Array(vec![flight.clone()]));
+            if foot {
+                fields.remove(&F_SURFACES);
+            }
+        } else if *node == thing && boxed {
+            // 0.5 m to the side of the flight's middle: in the way of a wide body, not of a slim one.
+            let (x, z) = (dx * to / 2 + dz * 1000, dz * to / 2 + dx * 1000);
+            let solid = row(&[x, z, 200, 200, 0, 0, 1500, 1, 0]);
+            fields.insert(F_SOLIDS, Value::Array(vec![solid]));
+        }
+    }
+    for change in [
+        Change::Create {
+            node: upper,
+            kind: fk,
+            pose: under(thing),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_LEVEL, int(1))]),
+        },
+        Change::Link {
+            link,
+            ty,
+            ends: [lower, upper],
+            owner: replica::world_model::End::First,
+            audience: Audience::Everyone,
+        },
+    ] {
+        made.push(ChangeRec {
+            change,
+            rest: Rest::new(),
+        });
+    }
+    p
+}
+
+/// The flights that land on another thing's floor, in every class.
+fn flights_joined(t: &Town) -> usize {
+    std::iter::once(&t.buildings)
+        .chain(t.classes.values().map(|g| &g.buildings))
+        .flat_map(|bs| bs.iter())
+        .flat_map(|b| b.links.iter().map(move |l| (b, l)))
+        .filter(|(b, l)| {
+            l.kind == Kind::Stairs && l.ends[1].is_some_and(|e| !b.floors.contains_key(&e.floor))
+        })
+        .count()
+}
+
+/// #9451: a crate hung over the edge of its own platform stands where the platform's own tread lies. The edit is of the
+/// platform's floor alone, and nobody stands beside it.
+#[test]
+fn a_crate_over_the_edge_of_its_own_platform_cuts_its_treads_back_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 6) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (2000, 2000), 300, 200);
+    apply(&mut t, &p);
+    let (floor, crate_) = (new_id(&t, 201), new_id(&t, 400));
+    let before = treads(&t, floor, 300_000);
+    let p = crate_held(&t, crate_, floor, (2000, 100, 0, 400));
+    apply(&mut t, &p);
+    assert_ne!(treads(&t, floor, 300_000), before, "a tread is cut back");
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert!(
+        set.is_empty() && taken.is_empty(),
+        "the crate set: equals the whole: {set:?}; taken: {taken:?}"
+    );
+}
+
+/// A sheet, a floor that is one only while a part seated under it bears it and nothing lies over it, at `at` on the
+/// open ground: 300 mm up, `half` mm each side; its nodes and its bearer's numbered from `n`. The bearer is seated in a
+/// place of the ground's own, given it here, its kind made to admit a thing there: the kind an import writes for the
+/// ground admits nothing in a slot, so no world made from one has such a sheet.
+fn sheet_on_a_bearer(t: &mut Town, at: Vec3, half: (i64, i64), n: u64) {
+    let (ground, mm) = (t.ground, |v: i64| v / 1000);
+    let node = t.tree.node(t.tree.handle(ground).unwrap()).unwrap();
+    let kind = node.kind().as_str().to_owned();
+    let kind = t.doors.rules.kinds.get_mut(&kind);
+    let admits = &mut kind.expect("the ground's kind").slots;
+    admits.insert(1, ["thing".to_owned()].into_iter().collect());
+    let slots = Value::Array(vec![row(&[1, mm(at.x), 0, mm(at.z), 0, 1])]);
+    let set = Change::Set {
+        node: ground,
+        field: crate::ground::scene::F_SLOTS,
+        to: slots,
+        by: None,
+    };
+    let p = part(t, vec![set]);
+    apply(t, &p);
+    let mut pose = under(ground);
+    (pose.frame.slot, pose.support) = (Some(1), Support::Slot);
+    let bearer = Change::Create {
+        node: new_id(t, n + 5),
+        kind: box_kind(t),
+        pose,
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(
+            F_SOLIDS,
+            Value::Array(vec![row(&[0, 0, 300, 300, 0, 0, 300, 1, 0])]),
+        )]),
+    };
+    let p = part(t, vec![bearer]);
+    apply(t, &p);
+    let kind = building_kinds(t).0;
+    let mut p = platform(t, &kind, at, half, 300, n);
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    for c in made.iter_mut() {
+        if let Change::Create { node, fields, .. } = &mut c.change
+            && *node == new_id(t, n + 1)
+        {
+            fields.insert(crate::ground::scene::F_WHILE_JOINED, int(1));
+        }
+    }
+    apply(t, &p);
+}
+
+/// Whether the sheet numbered from `n` ([`sheet_on_a_bearer`]) is ground now.
+fn sheet_is_ground(t: &Town, n: u64) -> bool {
+    let floor = t.tree.handle(new_id(t, n + 1));
+    floor.is_some_and(|h| crate::ground::scene::braced(&t.tree, h))
+}
+
+/// #9451: a sheet beside a platform is no ground while a crate on that platform's floor hangs over it, and is ground
+/// again once the crate is gone: an edit of the platform's floor alone. A deck stands on the sheet's other side, whose
+/// tread keeps clear of the sheet only while that is a floor.
+#[test]
+fn a_sheet_under_a_crate_on_anothers_floor_is_ground_once_it_is_gone_and_equals_the_whole() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    let (x, z) = clear_row(&t);
+    let at = Vec3::new((x + 8) * M, 0, (z + 5) * M);
+    sheet_on_a_bearer(&mut t, at, (3000, 1500), 200);
+    assert!(sheet_is_ground(&t, 200), "borne, and nothing over it");
+    let beside = Vec3::new(at.x + 4_700_000, 0, at.z);
+    let p = low_platform(&t, beside, (1500, 1500), 150, 210);
+    apply(&mut t, &p);
+    let kind = building_kinds(&t).0;
+    // Further from the crate than a tread keeps clear: it is asked for the sheet's sake alone.
+    let deck = Vec3::new(at.x - 5_000_000, 0, at.z);
+    let p = platform(&t, &kind, deck, (1500, 1500), 250, 220);
+    apply(&mut t, &p);
+    // Read whole: the edits below are judged alone.
+    let mut t = whole_of(&t);
+    t.prepare_classes(CLASSES).unwrap();
+    let (floor, crate_) = (new_id(&t, 211), new_id(&t, 400));
+    let before = treads(&t, new_id(&t, 221), 250_000);
+    let mut wrong = Vec::new();
+    for turn in 0..2 {
+        let p = crate_held(&t, crate_, floor, (-1700, 700, 0, 400));
+        apply(&mut t, &p);
+        assert!(!sheet_is_ground(&t, 200), "a crate hangs over it");
+        assert_ne!(
+            treads(&t, new_id(&t, 221), 250_000),
+            before,
+            "the deck beyond it has its tread there"
+        );
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        if !d.is_empty() {
+            wrong.push(format!("hung, turn {turn}: {d:?}"));
+        }
+        // From the town as a start reads it with the crate there, then from the town the edits left.
+        if turn == 0 {
+            t = whole_of(&t);
+        }
+        let p = part_on(&t, crate_, vec![Change::Remove { node: crate_ }]);
+        apply(&mut t, &p);
+        assert!(sheet_is_ground(&t, 200), "nothing over it again");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 40);
+        if !d.is_empty() {
+            wrong.push(format!("gone, turn {turn}: {d:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "equals the whole: {wrong:?}");
+}
+
+/// #9451: what may move the foot of a flight that lands on nothing. A low box a body walks onto and a post are set in
+/// turn along a 6 m flight, from 1.8 m before its foot to past its top, with the foot where the flight starts and with
+/// it carried out by a post there: the town equals the whole each time, and nothing under the flight itself moves it.
+#[test]
+fn nothing_under_a_flight_that_lands_on_nothing_moves_its_foot() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 5) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (1000, 1000), 0, 200);
+    let p = with_way(&t, p, 200, 0, (0, 0, 6000, 2400), (true, false));
+    apply(&mut t, &p);
+    let foot = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
+        let b = b.expect("the flight's thing");
+        assert_eq!(b.loose.len(), 1, "it lands on nothing");
+        (b.loose[0].end.middle().x - at.x) / 1000
+    };
+    let (mut wrong, mut moved) = (Vec::new(), Vec::new());
+    for carried in [false, true] {
+        if carried {
+            let p = boxes_at(&t, 300, &[(at, 150, 150)]);
+            apply(&mut t, &p);
+        }
+        let stood = foot(&t);
+        for (k, (dx, high)) in (-3..=11)
+            .flat_map(|s| [(s * 600, 150), (s * 600, 2500)])
+            .enumerate()
+        {
+            let set = new_id(&t, 310 + 40 * u64::from(carried) + k as u64);
+            let n = 310 + 40 * u64::from(carried) + k as u64;
+            let mut p = boxes_at(&t, n, &[(Vec3::new(at.x + dx * 1000, 0, at.z), 500, 500)]);
+            let Changes::Changes(made) = &mut p.effects[0].body else {
+                unreachable!()
+            };
+            if let Change::Create { fields, .. } = &mut made[0].change {
+                let solid = row(&[0, 0, 500, 500, 0, 0, high, 1, 0]);
+                fields.insert(F_SOLIDS, Value::Array(vec![solid]));
+            }
+            apply(&mut t, &p);
+            if foot(&t) != stood {
+                moved.push((dx, high, stood, foot(&t)));
+            }
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 20);
+            if foot(&w) != foot(&t) || !d.is_empty() {
+                wrong.push(format!("{high} mm at {dx}, foot {stood}: {d:?}"));
+            }
+            let p = part_on(&t, set, vec![Change::Remove { node: set }]);
+            apply(&mut t, &p);
+            assert_eq!(foot(&t), stood, "back once it is gone");
+        }
+    }
+    println!("what moves the foot (at, height, from, to; mm): {moved:?}");
+    assert!(wrong.is_empty(), "equals the whole: {wrong:?}");
+    assert!(!moved.is_empty(), "something at the foot moves it");
+    let edge = 500 + 280 + crate::ground::MARGIN;
+    assert!(
+        moved.iter().all(|m| m.0 <= edge),
+        "nothing further up the flight does: {moved:?}"
+    );
+}
+
+/// #9451: a flight whose foot is on the open ground and whose top lands on nothing stands on the ground as it is: a
+/// post set at its foot, and taken away again, leaves the town a whole build leaves.
+#[test]
+fn the_foot_of_a_flight_that_lands_on_nothing_follows_the_ground() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 6) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (1000, 1000), 0, 200);
+    let p = with_way(&t, p, 200, 0, (0, 0, 1500, 900), (true, false));
+    apply(&mut t, &p);
+    let flight = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
+        let b = b.expect("the flight's thing");
+        (format!("{:?} {:?}", b.links, b.loose), b.loose.len())
+    };
+    let before = flight(&t);
+    assert_eq!(before.1, 1, "it lands on nothing: {}", before.0);
+    let (mut moved, mut wrong) = (0, Vec::new());
+    // Across the foot from its middle, and behind it (mm).
+    for (k, (dx, dz)) in [(0, 0), (0, 400), (0, 700), (-300, 0), (-300, 400)]
+        .into_iter()
+        .enumerate()
+    {
+        let post = new_id(&t, 300 + k as u64);
+        let at = Vec3::new(at.x + dx * 1000, 0, at.z + dz * 1000);
+        let p = boxes_at(&t, 300 + k as u64, &[(at, 150, 150)]);
+        apply(&mut t, &p);
+        moved += usize::from(flight(&t) != before);
+        let mut w = whole_of(&t);
+        let set = differences(&mut t, &mut w, 40);
+        let p = part_on(&t, post, vec![Change::Remove { node: post }]);
+        apply(&mut t, &p);
+        let mut w = whole_of(&t);
+        let taken = differences(&mut t, &mut w, 40);
+        if !set.is_empty() || !taken.is_empty() {
+            wrong.push(format!(
+                "a post at {dx}, {dz}: set {set:?}, taken {taken:?}"
+            ));
+        }
+    }
+    println!("{moved} posts of 5 change the flight's foot");
+    assert!(wrong.is_empty(), "equals the whole: {wrong:?}");
+    assert!(moved > 0, "a post at its foot moves it");
+}
+
+/// #9451: the ground at a flight's foot says whether the flight has room. A rail of the thing's own stands before the
+/// foot, to one side. A post at the foot carries it out past the rail, and the flight has no room; it has again once
+/// the post is gone. The town equals the whole after both.
+#[test]
+fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone() {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let mut t = town_of(&w.text);
+    // No world asks for the room check yet: this town is read with it.
+    let d = Doors::new(t.doors.header.clone(), t.doors.rules.clone(), t.doors.next);
+    t = Town::new_reading(t.tree.frozen(), t.ground, d, true).expect("the town");
+    t.prepare_classes(CLASSES).unwrap();
+    let (x, z) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let at = Vec3::new((x + 6) * M, 0, (z + 6) * M);
+    let p = platform(&t, &kind, at, (1000, 1000), 0, 200);
+    let mut p = with_way(&t, p, 200, 0, (0, 0, 1500, 900), (true, false));
+    let Changes::Changes(made) = &mut p.effects[0].body else {
+        unreachable!()
+    };
+    for c in made.iter_mut() {
+        if let Change::Create { node, fields, .. } = &mut c.change
+            && *node == new_id(&t, 200)
+        {
+            let rail = row(&[-500, 300, 50, 50, 0, 0, 1500, 1, 0]);
+            fields.insert(F_SOLIDS, Value::Array(vec![rail]));
+        }
+    }
+    // A floor to stand on: the room check reads a thing's boxes from such a floor. It is to the side and too high to
+    // step from onto the ground, so the flight's foot is all the thing has there.
+    let deck = Value::Array(vec![int(2000), polygon(-1000, 1000, -4500, -2500)]);
+    made.push(ChangeRec {
+        change: Change::Create {
+            node: new_id(&t, 210),
+            kind: building_kinds(&t).1,
+            pose: under(new_id(&t, 200)),
+            audience: Audience::Everyone,
+            fields: BTreeMap::from([(F_LEVEL, int(0)), (F_SURFACES, Value::Array(vec![deck]))]),
+        },
+        rest: Rest::new(),
+    });
+    apply(&mut t, &p);
+    let kept = |t: &Town| {
+        let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
+        let b = b.expect("the flight's thing");
+        let flights = (b.loose.iter()).filter(|l| l.stair.is_some() && l.kept.is_none());
+        (flights.count(), b.feet.len())
+    };
+    assert_eq!(kept(&t), (1, 0), "the flight has room");
+    let p = boxes_at(&t, 300, &[(at, 150, 150)]);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let set = differences(&mut t, &mut w, 40);
+    assert_eq!(kept(&w), (0, 1), "with a post at its foot it has none");
+    let post = new_id(&t, 300);
+    let p = part_on(&t, post, vec![Change::Remove { node: post }]);
+    apply(&mut t, &p);
+    let mut w = whole_of(&t);
+    let taken = differences(&mut t, &mut w, 40);
+    assert_eq!(kept(&w), (1, 0), "and has room again without it");
+    assert!(
+        set.is_empty() && taken.is_empty(),
+        "the post set: equals the whole: {set:?}; taken: {taken:?}"
+    );
+}
+
+/// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
+/// moved, or removed, a crate is set on one's floor or taken off it, or a hill or a pond is made among them, and many
+/// are undone. Their open edges step onto a neighbour's floor when it comes near and stop when it goes, at gaps from
+/// none to 2.8 m and across the squares' lines. A crate where a neighbour's step lands stops that
+/// step, and no square of the open ground tells: the neighbour is found by its loose steps alone. An edit reads only
+/// the buildings a step may join, so after each edit and each undo the town must equal the one built whole, in every
+/// class: its joins, what the next edit reads, and 40 routes.
+///
+/// Every other seed draws raised floors instead, with flights of stairs from one's floor up to another's and from the
+/// open ground onto one, and posts set on the ground between them (#9451: a crate on one's floor cuts back the treads
+/// of the floor beside it, and a flight that lands on nothing has its foot on the ground all the same).
+/// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
+#[test]
+fn random_edits_of_platforms_and_land_and_their_undos_equal_the_whole() {
+    random_edits(0x8366);
+}
+
+/// The same with raised floors, flights between them and posts among them.
+#[test]
+fn random_edits_of_raised_floors_flights_and_posts_and_their_undos_equal_the_whole() {
+    random_edits(0x8367);
+}
+
+/// [`random_edits_of_platforms_and_land_and_their_undos_equal_the_whole`], drawn from `seed`.
+fn random_edits(seed: u64) {
+    /// Where, half its size, how high its floor is, and its flight.
+    type Spec = (Vec3, (i64, i64), i64, Option<(Way, bool)>);
+    /// Platforms first, then flights that start on the open ground, then posts.
+    const PLATFORMS: usize = 6;
+    const FLIGHTS: usize = 3;
+    const POSTS: usize = 3;
+    let number = |name: &str, or: u64| {
+        let v = std::env::var(name).ok();
+        v.map_or(or, |v| v.parse().expect("a number"))
+    };
+    let edits = number("RANDOM_EDITS", 40);
+    let mut seed = number("RANDOM_SEED", seed);
+    // An even seed draws floors a stride up at most, with crates on them; an odd one higher floors, which have treads,
+    // with flights and posts, and crates too.
+    let tall = !seed.is_multiple_of(2);
+    let mut draw = move |n: i64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as i64).rem_euclid(n)
+    };
+    let w = testworld::generate(1, 0).expect("the test world");
+    let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    let (x0, z0) = clear_row(&t);
+    let kind = building_kinds(&t).0;
+    let joined = |t: &Town| -> Vec<(Size, Id)> {
+        let standard = t.basis.joined.iter().map(|id| (Size::Standard, *id));
+        let others = t.classes.iter();
+        standard
+            .chain(others.flat_map(|(s, g)| g.basis.joined.iter().map(|id| (*s, *id))))
+            .collect()
+    };
+    let node = |t: &Town, k: usize| new_id(t, 200 + 10 * k as u64);
+    let place = |t: &Town, k: usize, (at, half, y, way): Spec| {
+        let n = 200 + 10 * k as u64;
+        if k >= PLATFORMS + FLIGHTS {
+            return boxes_at(t, n, &[(at, half.0, half.1)]);
+        }
+        if !tall {
+            return low_platform(t, at, half, y, n);
+        }
+        let p = platform(t, &kind, at, half, y, n);
+        match way {
+            Some((way, boxed)) => with_way(t, p, n, y, way, (k >= PLATFORMS, boxed)),
+            None => p,
+        }
+    };
+    let take = |t: &Town, k: usize| {
+        let node = node(t, k);
+        part_on(t, node, vec![Change::Remove { node }])
+    };
+    let shift = |t: &Town, k: usize, at: Vec3| {
+        let node = node(t, k);
+        let from = Frame {
+            node: t.ground,
+            slot: None,
+        };
+        let pose = on_ground(t, at);
+        part_on(t, node, vec![Change::Reparent { node, from, pose }])
+    };
+    let crates = |t: &Town, k: usize| new_id(t, 400 + k as u64);
+    let floor = |t: &Town, k: usize| new_id(t, 201 + 10 * k as u64);
+    // A crate on platform `k`'s floor: its middle (mm, from the thing's), its foot's height among it, and its half size.
+    let load =
+        |t: &Town, k: usize, c: (i64, i64, i64, i64)| crate_held(t, crates(t, k), floor(t, k), c);
+    let unload = |t: &Town, k: usize| {
+        let node = crates(t, k);
+        part_on(t, node, vec![Change::Remove { node }])
+    };
+    // The room over platform `k`'s floor taken off, or put on it (#9584).
+    let room = |t: &Town, k: usize, half: (i64, i64), off: bool| {
+        room_change(t, new_id(t, 202 + 10 * k as u64), floor(t, k), half, off)
+    };
+    let mut there: [Option<Spec>; PLATFORMS + FLIGHTS + POSTS] = [None; _];
+    // Whether platform `k` has its room: a low one is placed with it, a tall one without.
+    let mut roomed = [!tall; PLATFORMS + FLIGHTS + POSTS];
+    // Rooms taken off and put on.
+    let mut rooms = (0, 0);
+    let mut loaded: [Option<(i64, i64, i64, i64)>; PLATFORMS + FLIGHTS + POSTS] = [None; _];
+    let slots = if tall { there.len() } else { PLATFORMS } as i64;
+    // Edits of a floor alone after which steps join otherwise.
+    let mut by_crate = 0;
+    let (mut begun, mut stopped, mut local, mut whole_builds) = (0, 0, 0, 0);
+    // Edits after which another number of flights lands on another thing's floor.
+    let mut flights = 0;
+    // With higher floors a sheet lies among them, ground only while no crate hangs over it, and the edits that make it
+    // ground or stop it.
+    let sheet = Vec3::new((x0 + 11) * M, 0, (z0 + 6) * M);
+    let mut sheets = 0;
+    if tall {
+        sheet_on_a_bearer(&mut t, sheet, (1200, 1200), 500);
+    }
+    for n in 0..edits {
+        let k = draw(slots) as usize;
+        let (flight, post) = (
+            (PLATFORMS..PLATFORMS + FLIGHTS).contains(&k),
+            k >= PLATFORMS + FLIGHTS,
+        );
+        let half = if post {
+            (100 + draw(4) * 100, 100 + draw(4) * 100)
+        } else {
+            (1000 + draw(26) * 100, 1000 + draw(26) * 100)
+        };
+        // Anywhere in the row, or beside another platform: up to 2.8 m from its edge, as far as a giant's step.
+        let other = there[draw(PLATFORMS as i64) as usize].filter(|_| draw(4) > 0);
+        // A flight that stands is moved as it runs; another runs toward the platform it is set beside.
+        let run = 600 + draw(20) * 100;
+        let mut dir = match there[k].and_then(|s| s.3) {
+            Some(((dir, _, to, _), _)) if flight => (dir, to),
+            _ => (draw(4) as usize, run),
+        };
+        let mut gap = draw(29) * 100;
+        let a = match other {
+            Some((at, h, ..)) => {
+                let along = (draw(31) - 15) * 100;
+                // How far its middle is from the platform's edge.
+                let off = if flight {
+                    gap = draw(9) * 100 - 200;
+                    [dir.1 + gap; 2]
+                } else {
+                    [gap + half.0, gap + half.1]
+                };
+                let (ux, uz) = toward(dir.0);
+                let (dx, dz) = if ux != 0 {
+                    (-ux * (h.0 + off[0]), along)
+                } else {
+                    (along, -uz * (h.1 + off[1]))
+                };
+                let (x, z) = (at.x / 1000 + dx - x0 * 1000, at.z / 1000 + dz - z0 * 1000);
+                (x.clamp(0, 22_000), z.clamp(0, 12_000))
+            }
+            None => (draw(200) * 100, draw(120) * 100),
+        };
+        let a = Vec3::new((x0 * 1000 + a.0) * 1000, 0, (z0 * 1000 + a.1) * 1000);
+        let b = (x0 + draw(20), z0 + draw(12));
+        let y = if tall {
+            150 + draw(7) * 100
+        } else {
+            100 + draw(3) * 50
+        };
+        // Up to the platform beside it, give or take less than a step, or to nowhere in particular.
+        // A platform no higher than a step is ground cover, so a flight from it would start on the open ground.
+        let goal = other.map_or(300 + draw(6) * 100, |o| o.2) + (draw(5) - 2) * 50;
+        let way = if flight {
+            Some(((dir.0, 0, dir.1, goal.max(200)), false))
+        } else if tall && !post && goal > y && y >= 350 && draw(2) == 0 {
+            let edge = if dir.0 < 2 { half.0 } else { half.1 };
+            dir.1 = edge + gap + draw(5) * 100;
+            Some(((dir.0, edge - 500, dir.1.max(edge), goal - y), draw(3) == 0))
+        } else {
+            None
+        };
+        let spec = (a, half, if flight { 0 } else { y }, way);
+        let was = there[k];
+        let (had, had_room) = (loaded[k], roomed[k]);
+        let (_, rows) = tile_rows(&t);
+        // The edit, and what undoes it once it is made.
+        type Undo<'a> = Box<dyn Fn(&Town) -> Part + 'a>;
+        let (what, p, undo): (&str, Part, Undo<'_>) = match (draw(9), was) {
+            (0, _) => {
+                let water = (draw(2) == 0).then_some(-200);
+                let h = if water.is_some() { -900 } else { 1_500 };
+                let r = 3 + draw(4);
+                let (p, _) = landform(&t, 1000 + n, b, r, h, water);
+                (
+                    if water.is_some() { "pond" } else { "hill" },
+                    p,
+                    Box::new(move |t| unlandform(t, new_id(t, 1000 + n), rows.clone())),
+                )
+            }
+            (_, None) => {
+                (there[k], roomed[k]) = (Some(spec), !tall);
+                ("placed", place(&t, k, spec), Box::new(|t| take(t, k)))
+            }
+            (1..=4, Some(s)) if k < PLATFORMS => match had {
+                Some(c) => {
+                    loaded[k] = None;
+                    ("unloaded", unload(&t, k), Box::new(move |t| load(t, k, c)))
+                }
+                None => {
+                    // By one of its four edges, where a neighbour's step may land.
+                    let (h, sign) = (150 + draw(4) * 100, if draw(2) == 0 { 1 } else { -1 });
+                    let edge = |half: i64, by: i64| sign * (half - h - by).max(0);
+                    let c = if tall && draw(3) == 0 {
+                        // Hung over the sheet, wherever the platform stands.
+                        let mut mm = |a: i64, b: i64| (a - b) / 1000 + (draw(21) - 10) * 100;
+                        (mm(sheet.x, s.0.x), 700, mm(sheet.z, s.0.z), h)
+                    } else if draw(2) == 0 {
+                        let x = edge(s.1.0, draw(6) * 100);
+                        (x, 0, (draw(21) - 10) * (s.1.1 - h).max(0) / 10, h)
+                    } else {
+                        let z = edge(s.1.1, draw(6) * 100);
+                        ((draw(21) - 10) * (s.1.0 - h).max(0) / 10, 0, z, h)
+                    };
+                    loaded[k] = Some(c);
+                    ("loaded", load(&t, k, c), Box::new(|t| unload(t, k)))
+                }
+            },
+            (5, Some(s)) => {
+                (there[k], loaded[k]) = (None, None);
+                ("removed", take(&t, k), Box::new(move |t| place(t, k, s)))
+            }
+            (8, Some(s)) if k < PLATFORMS => {
+                roomed[k] = !had_room;
+                (
+                    if had_room { "room off" } else { "room on" },
+                    room(&t, k, s.1, had_room),
+                    Box::new(move |t| room(t, k, s.1, !had_room)),
+                )
+            }
+            (_, Some(s)) => {
+                there[k] = Some((a, s.1, s.2, s.3));
+                (
+                    "moved",
+                    shift(&t, k, a),
+                    Box::new(move |t| shift(t, k, s.0)),
+                )
+            }
+        };
+        // A landform is always undone, so the ground stays as the platforms were placed on.
+        let undone = matches!(what, "pond" | "hill") || draw(3) == 0;
+        for back in [false, true] {
+            if back && !undone {
+                continue;
+            }
+            let before = joined(&t);
+            let before_flights = flights_joined(&t);
+            let before_sheet = sheet_is_ground(&t, 500);
+            let p = if back { undo(&t) } else { p.clone() };
+            let (whole, why, _) = apply(&mut t, &p);
+            if whole {
+                whole_builds += 1;
+                println!("edit {n} ({what}, undone {back}) built whole: {why:?}");
+            } else {
+                local += 1;
+            }
+            match (what, back) {
+                ("room off", false) | ("room on", true) => rooms.0 += 1,
+                ("room off", true) | ("room on", false) => rooms.1 += 1,
+                _ => {}
+            }
+            let after = joined(&t);
+            by_crate += usize::from(what.ends_with("loaded") && before != after);
+            flights += usize::from(flights_joined(&t) != before_flights);
+            sheets += usize::from(sheet_is_ground(&t, 500) != before_sheet);
+            begun += usize::from(after.iter().any(|j| !before.contains(j)));
+            stopped += usize::from(before.iter().any(|j| !after.contains(j)));
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 40);
+            assert!(
+                d.is_empty(),
+                "edit {n} ({what} {k}, undone {back}) equals the whole: {d:?}; platforms {there:?}, crates {loaded:?}, rooms {roomed:?}"
+            );
+        }
+        if undone {
+            there[k] = was;
+            // A platform placed again after its removal comes without its crate.
+            loaded[k] = had.filter(|_| what != "removed");
+            // And as it was first placed: a low one with its room, a tall one without.
+            roomed[k] = if what == "removed" { !tall } else { had_room };
+        }
+    }
+    println!(
+        "{local} edits and undos cut alone, {whole_builds} built whole; steps began to join in {begun}, stopped in {stopped}, {by_crate} of them for a crate; flights land otherwise in {flights}; the sheet comes or goes in {sheets}; rooms off and on {rooms:?}"
+    );
+    assert!(local > whole_builds, "most are cut alone");
+    assert!(
+        by_crate > 0 || tall || edits < 200,
+        "a crate begins or stops a neighbour's step"
+    );
+    assert!(
+        flights > 0 || !tall || edits < 200,
+        "a flight begins or stops landing on another's floor"
+    );
+    assert!(
+        sheets > 1 || !tall || edits < 200,
+        "a crate over the sheet stops it being ground, and one gone lets it be"
+    );
+    assert!(
+        rooms.0 > 0 && rooms.1 > 0 || edits < 200,
+        "rooms are taken off and put on"
+    );
+    assert!(
+        begun > 0 && stopped > 0,
+        "steps begin ({begun}) and stop ({stopped}) joining a neighbour"
+    );
 }
 
 /// #8713: a pond dug in a terrain tile a building stands in, squares away from the building, leaves the town a whole
@@ -3451,4 +4642,203 @@ fn headroom_rejects_a_persistent_roof_over_a_runners_live_landing() {
     assert!(t.check_landings(&blocked[0], &run.controller).is_err());
     run.controller.glide(body_id, glide(goal)).unwrap();
     t.check_landings(&blocked[0], &run.controller).unwrap();
+}
+
+/// #10197: whether a body may land somewhere is asked on the clock for each walk that leaves by a door, for points on
+/// the ground and off it: none of them reads the whole ground.
+#[test]
+fn a_landing_off_the_ground_reads_the_ground_about_it_alone() {
+    let t = town_of(&testworld::generate(1, 0).expect("the test world").text);
+    let ground = &t.surfaces[&t.ground];
+    let frame = Frame {
+        node: t.ground,
+        slot: None,
+    };
+    // All over the ground and 5 m past its rim, and close beside the rim.
+    let of = |k: usize| {
+        let all = ground.pieces().iter().flat_map(|p| p.vertices.iter());
+        let (lo, hi) = all.fold((i64::MAX, i64::MIN), |(lo, hi), v| {
+            (lo.min(v[k].into()), hi.max(v[k].into()))
+        });
+        (lo * 1000, hi * 1000)
+    };
+    let ((x0, x1), (z0, z1)) = (of(0), of(2));
+    let at = |a: i64, b: i64, k: i64| a - 5 * M + (b - a + 10 * M) * k / 120;
+    let spots = (0..=120).flat_map(|i| (0..=120).map(move |j| (i, j)));
+    let spots = spots.map(|(i, j)| Vec3::new(at(x0, x1, i), 0, at(z0, z1, j)));
+    let (on, off): (Vec<Vec3>, Vec<Vec3>) = spots.partition(|p| ground.holds([p.x, p.z]));
+    let beside: Vec<Vec3> = (4..=116)
+        .map(|j| Vec3::new(x0 - 50_000, 0, at(z0, z1, j)))
+        .collect();
+    let body = on
+        .iter()
+        .find_map(|&at| ground.place(new_id(&t, 1), frame, at, Quat::IDENTITY).ok())
+        .expect("a body on the ground");
+    let whole = &crate::ground::exits::WHOLE_READS;
+    whole.set(0);
+    let land = |spots: &[Vec3]| -> Vec<Option<Vec3>> {
+        let spots = spots.iter();
+        spots.map(|&p| t.landing(&body, t.ground, p)).collect()
+    };
+    let lands = [&on, &off, &beside].map(|spots| land(spots));
+    assert_eq!(whole.get(), 0, "times the whole ground was read");
+    let [lands_on, lands_off, lands_beside] =
+        [0, 1, 2].map(|k: usize| lands[k].iter().flatten().count());
+    println!(
+        "{lands_on} of {} on the ground, {lands_off} of {} off it, {lands_beside} of {} beside its rim",
+        on.len(),
+        off.len(),
+        beside.len()
+    );
+    assert!(lands_on > 1_000 && off.len() > 200 && lands_off < off.len() / 2);
+    assert!(lands_beside > 0);
+    // Off it, each lands where the nearest point of every triangle says.
+    for (p, landed) in off
+        .iter()
+        .chain(&beside)
+        .zip(lands[1].iter().chain(&lands[2]))
+    {
+        let (_, q) = crate::ground::exits::nearest(ground.pieces(), *p).expect("there is ground");
+        let near = flat2(q, *p) <= i128::from(LAND).pow(2) && ground.land(&body, q).is_ok();
+        let there = ground.land(&body, *p).is_ok().then_some(*p);
+        assert_eq!(*landed, there.or(near.then_some(q)), "{p:?}");
+    }
+}
+
+/// #10541: a long road, a lane that crosses it, a lawn and a path that ends in it, a shade that the road goes under and
+/// six posts of one thing far apart, each removed and placed again: only the squares along the road and the lane are cut
+/// again, and those about each post, not those of the box between their ends, and each time the town equals the whole
+/// in each class. The room under the shade is entered on squares beside the road too. Of a named place's outline, which
+/// only says how far the ground goes, two corners are; and a place that alone holds the ground's edge for the largest
+/// bodies moves it, so their ground is built whole.
+#[test]
+fn a_long_road_removed_and_placed_again_is_cut_along_its_line_and_equals_the_whole() {
+    let thing = |id: &str, at: [i64; 2], more: String| {
+        let [x, z] = at;
+        format!(
+            r#"{{"id": "{id}", "def": "core-path@1", "ref": "core-path@1", "parent": null, "pose": [{x}, 0, {z}, 0],
+             "world": [{x}, 0, {z}, 0], "scale_ppm": 1000000, "name": "{id}", {more}}}"#
+        )
+    };
+    let floor = |ring: &[[i64; 2]]| {
+        let ring: Vec<[i64; 2]> = ring.iter().map(|p| p.map(|m| m * 1000)).collect();
+        format!(r#""floors": [{{"level": 1, "y": 40, "polygon": {ring:?}}}]"#)
+    };
+    let mut things = vec![
+        thing(
+            "e_road",
+            [0, 0],
+            floor(&[
+                [-150, -140],
+                [-20, -2],
+                [150, 130],
+                [150, 141],
+                [-30, 9],
+                [-150, -129],
+            ]),
+        ),
+        thing(
+            "e_lane",
+            [0, 0],
+            floor(&[[-140, 120], [140, -120], [140, -113], [-140, 127]]),
+        ),
+        thing(
+            "e_lawn",
+            [0, 0],
+            floor(&[[60, -140], [145, -130], [130, -50], [70, -60]]),
+        ),
+        // It ends inside the lawn, just beyond its slanting edge.
+        thing(
+            "e_spur",
+            [0, 0],
+            floor(&[[30, -101], [68, -101], [68, -98], [30, -98]]),
+        ),
+    ];
+    let boxes = [
+        [-100, -90],
+        [-60, 30],
+        [0, 20],
+        [40, 30],
+        [90, -90],
+        [120, 118],
+        [-110, 100],
+        [-10, -100],
+    ];
+    things.extend(boxes.iter().enumerate().map(|(k, at)| {
+        let solid = r#""solids": [[0, 0, 900, 600, 0, 0, 1500, 0, 0]]"#.to_owned();
+        thing(&format!("e_box{k}"), at.map(|m| m * 1000), solid)
+    }));
+    let shade = r#""solids": [[0, 0, 24000, 24000, 0, 2100, 2300, 0, 0]]"#.to_owned();
+    things.push(thing("e_shade", [64_000, 68_000], shade));
+    let posts = [
+        [-130, -100],
+        [-40, 0],
+        [30, 60],
+        [100, 100],
+        [130, -20],
+        [-90, 130],
+    ];
+    let posts = posts.map(|[x, z]| [x * 1000, z * 1000, 300, 300, 0, 0, 3000, 0, 0]);
+    things.push(thing("e_posts", [0, 0], format!(r#""solids": {posts:?}"#)));
+    let tile = |x: i64, z: i64| {
+        format!(
+            r#"{{"tx": {x}, "tz": {z}, "heights": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "classes": "AAAAAA=="}}"#
+        )
+    };
+    let text = format!(
+        r#"{{"format": "souls/import-eden/1",
+  "kinds": [{{"ref": "core-path@1", "hash": "bb", "name": "core:path", "form": "point"}}],
+  "things": [{}], "doors": [],
+  "places": [{{"id": "p_yard", "name": "yard", "kind": "zone", "of": "area",
+              "polygon": [[-157000, -157000], [157000, -157000], [157000, 157000], [-157000, 157000]]}},
+             {{"id": "p_rim", "name": "rim", "kind": "zone", "of": "area",
+              "polygon": [[-158000, -158000], [158000, -158000], [158000, 158000], [-158000, 158000]]}}],
+  "ground": {{"tileM": 160, "tiles": [{}, {}, {}, {}]}},
+  "bake": {{"things": 14, "doors": 0, "rooms": 0, "floors": 4, "floor surfaces": 4, "solids": 15, "slots": 0,
+           "windows": 0, "doorways": 0}},
+  "byRef": {{"core-path@1": 14}}
+}}"#,
+        things.join(", "),
+        tile(-1, -1),
+        tile(-1, 0),
+        tile(0, -1),
+        tile(0, 0)
+    );
+    let nodes = import_eden::load(&text).unwrap().nodes;
+    let mut t = town_of(&text);
+    t.prepare_classes(CLASSES).unwrap();
+    // The squares of the box about each: 19 by 18, 18 by 16, 7 by 7, 4 by 2, 2 by 3, 17 by 15 and 20 by 20.
+    for (id, least, most) in [
+        ("e_road", 10, 110),
+        ("e_lane", 10, 100),
+        ("e_lawn", 10, 49),
+        ("e_spur", 3, 15),
+        ("e_shade", 4, 16),
+        ("e_posts", 6, 40),
+        ("p_yard", 2, 8),
+        ("p_rim", 0, usize::MAX),
+    ] {
+        let thing = nodes[id];
+        let again = placed_again(&t, thing);
+        let gone = part_on(&t, thing, vec![Change::Remove { node: thing }]);
+        for p in [Some(gone), None] {
+            let p = p.unwrap_or_else(|| part(&t, again.clone()));
+            let (r, _) = rebuilt(&t, &p);
+            let alone = !r.whole() && r.whole_classes().is_empty();
+            assert_eq!(alone, id != "p_rim", "{id} is cut alone ({:?})", r.why);
+            assert!(
+                (least..=most).contains(&r.squares()),
+                "{id}: {} squares cut again",
+                r.squares()
+            );
+            t.install(r, &p)
+                .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
+            let mut w = whole_of(&t);
+            let d = differences(&mut t, &mut w, 200);
+            assert!(
+                d.is_empty(),
+                "{id}: the local rebuild equals the whole: {d:?}"
+            );
+        }
+    }
 }

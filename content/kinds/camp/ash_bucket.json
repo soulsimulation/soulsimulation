@@ -16,6 +16,16 @@
       "needs": [{ "need": "hand", "free": true }],
       "steps": [{ "step": "take" }],
       "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }]
+    },
+    "empty": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "held_by_actor" },
+        { "need": "state", "field": "ash", "at_least": 1, "says": "already_empty" }
+      ],
+      "steps": [{ "step": "move", "move": "pour", "at": "grip" }],
+      "effects": [{ "change": "set", "field": "ash", "to": 0, "event": "emptied" }]
     }
   },
   "motion": { "how": "one_hand" },
@@ -28,7 +38,8 @@
     "shape": {"round":4,"shapes":[{"kind":"lathe","at":[0,0,0],"profile":[[0,8],[120,8],[145,300],[137,300],[113,18],[0,18]],"segments":12,"tint":"pail"},{"kind":"cyl","at":[0,150,0],"r":118,"h":270,"segments":12,"tint":"ash","role":"fill","pivot":[0,10,0]},{"kind":"torus","at":[0,360,0],"r":140,"r2":6,"segments":10,"tint":"handle"}],"palette":{"pail":"#87928b","ash":"#aaa79c","handle":"#453627"},"tags":["camping","item","bucket","object"]}
   },
   "text": {
-    "card": "A portable bucket that holds up to four measures of hearth ash: take it.",
+    "card": "A bucket for four measures of hearth ash: take it, and empty it when full.",
+    "already_empty": "The bucket has no ash to empty.",
     "camp": "camp",
     "pail": "pail",
     "ash": "ash"

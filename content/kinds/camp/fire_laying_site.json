@@ -29,6 +29,19 @@
         { "change": "set", "field": "supplies", "by": -1, "event": "supplies_used" },
         { "change": "create", "kind": "eden:campfire", "into": "out", "event": "campfire_laid" }
       ]
+    },
+    "bring_stones_and_logs": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "supplies", "at_most": 0, "says": "still_enough" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [
+        { "step": "walk_to", "point": "stand" },
+        { "step": "wait", "us": 4000000 }
+      ],
+      "effects": [{ "change": "set", "field": "supplies", "to": 1, "event": "stones_and_logs_brought" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -48,7 +61,8 @@
     "camp": "camp",
     "campfire": "campfire",
     "fire_pit": "fire pit",
-    "howto_lay": "With empty hands, lay the supplied stones and logs for ten seconds; a campfire is left on the site to light."
+    "howto_lay": "With empty hands, lay the supplied stones and logs for ten seconds; a campfire is left on the site to light.",
+    "still_enough": "Stones and logs lie here already: lay the campfire."
   },
   "card": { "text": "card", "category": "camp", "synonyms": ["campfire", "fire_pit"] },
   "howtos": {

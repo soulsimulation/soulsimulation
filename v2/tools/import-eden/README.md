@@ -19,6 +19,9 @@ win 1 and the named places of win 3. Two steps, both run by hand:
    bake's, load time and memory, the ids of the waters, the canal and the west lake's shore and one window, and, given
    today's catalog as a JSON file, the difference list by id with a reason.
 
+   Facts may instead give a world by its `nodes`, as a creator's client writes them to a file (`god export`), beside an
+   empty world's ground: what `v2/tools/dev/run.sh --copy <file>` seeds a throwaway copy from (`src/given.rs`).
+
 3. **Bake** (TypeScript, `bake/bake.ts`, V17 #2717), from the repository root after `pnpm install`:
    `node v2/tools/import-eden/bake/bake.ts [--write-records]`, or for a live world
    `node v2/tools/import-eden/bake/bake.ts --backup <sim.db> [--world <id>] [--map <map.json>] --out <dir>` (the same

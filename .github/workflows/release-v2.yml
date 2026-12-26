@@ -27,6 +27,8 @@ on:
       part: { type: string, required: true }
       # Why a real run releases on a nightly that is not green (#6397); empty: such a run stops at preflight
       nightly_red_reason: { type: string, required: false }
+      # Why it goes on although a unit could not start again (release.sh reads); empty: it stops there
+      reads_anyway_reason: { type: string, required: false }
       # #6558: compare (the live front door against the release's, and the one root command when they differ) or install
       front_door: { type: string, default: compare }
   workflow_dispatch:
@@ -57,6 +59,9 @@ on:
         required: false
       nightly_red_reason:
         description: Why this release goes out although the last scheduled ci run on main is not green or is over 36 h old (the first line of the summary). Empty = a real run stops there
+        required: false
+      reads_anyway_reason:
+        description: Why this release goes on although a world or the directory could not start again (release.unreadable, v2/docs/release.md, What a start reads); printed in the log. Empty = it stops there
         required: false
       front_door:
         description: 'The front door (#6558): compare = say whether the live one is this release''s, and the one root command that installs it when not; install = the move installs it (a failure only warns)'
@@ -141,7 +146,7 @@ jobs:
       # #6559: the release head's client pin against soul's newest release (and, to read, soul's kit pin against the
       # newest kit). A real run stops when soul has a newer release and the pin holds no "hold": "<reason>"; a dry run
       # prints the same line and goes on (v2/client/pin.mjs stale --release). Once per release: not in part=move.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ inputs.part != 'move' }}
         with: { node-version: 22 }
       - name: The client pin against soul's releases
@@ -193,6 +198,9 @@ jobs:
       VERSION: ${{ inputs.version }}
       DATE: ${{ needs.preflight.outputs.date }}
     steps:
+      # the log prints each step's settings, so a world named in the inputs is masked before any step has it as one
+      - name: The canary's name stays out of the log
+        run: jq -r '.inputs.canary // empty' "$GITHUB_EVENT_PATH" | grep -vx '@eden' | sed 's/^/::add-mask::/' || true
       - name: Inputs
         env:
           SIM_DEPLOY_HOST: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
@@ -203,7 +211,7 @@ jobs:
           echo "::add-mask::$SIM_DEPLOY_USER"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Build the world process, the gateway, the directory, the page's WASM and the tools, once
         if: ${{ inputs.part != 'move' }}
@@ -214,19 +222,30 @@ jobs:
           # --bin names targets in every -p package: the programs and the tools are two builds (O18b, #3498).
           cargo build --release --locked -p worldd -p gatewayd -p directoryd
           cargo build --release --locked -p assets --bin assets-check
-          cargo build --release --locked -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy
+          cargo build --release --locked -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy --bin ops
           # publish-template, which the move's New world step republishes the templates with (release.sh placement)
           cargo build --release --locked -p templates --bin templates
           bindgen_version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
           cargo install wasm-bindgen-cli --version "$bindgen_version" --locked --root target/tools --quiet
           cargo build -p replica --release --target wasm32-unknown-unknown --locked
           target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+      # #9982: the launcher, which a release stages and does not lay. Last and on its own, so that a build that fails or
+      # hangs costs the release a warning and nothing else: the bundle goes on without it.
+      - name: Build the launcher (the release goes on without it)
+        if: ${{ inputs.part != 'move' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: v2
+        run: |
+          rm -f target/release/supervisor
+          cargo build --release --locked -p supervisor --bin supervisor || { echo "::warning title=The launcher::it was not built, so this release carries none (#9982)"; exit 1; }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: ${{ inputs.part != 'move' }}
       - name: The pinned body assets and the bundle's named packages
         if: ${{ inputs.part != 'move' }}
         # X2: the page folder holds only the body files; the pairing card is the old page's (soul-game.caddy). The
-        # packages are the bodies' renderer closure (v2/web) and the appearance tool's (@souls/ground: zod) alone; the
+        # packages are the bodies' renderer closure (v2/web) and the appearance tool's (@souls/ground: zod) and the
+        # export of a template's facts' (@souls/world-compiler, #9562) alone; the
         # chat-app connector's mcp.tar is the pinned client release with its own packages (#7361). ci's release-bundle
         # job runs this same script and then this bundle, without cargo (#6367).
         run: bash v2/tools/ops/release/prepare.sh "$RUNNER_TEMP/page"
@@ -237,7 +256,8 @@ jobs:
           # run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN does.
           GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
         run: |
-          bash v2/tools/ops/release/release.sh bundle "$RUNNER_TEMP/bundle" "$SHA" "$VERSION" v2/target/release "$RUNNER_TEMP/page" v2/client | tee -a "$GITHUB_STEP_SUMMARY"
+          bash v2/tools/ops/release/release.sh bundle "$RUNNER_TEMP/bundle" "$SHA" "$VERSION" v2/target/release "$RUNNER_TEMP/page" v2/client | tee -a "$GITHUB_STEP_SUMMARY" | tee "$RUNNER_TEMP/bundle.txt"
+          sed -n 's/^warn: release\.launcher: /::warning title=The launcher::/p' "$RUNNER_TEMP/bundle.txt"
           cp "$RUNNER_TEMP/bundle/manifest.json" "$RUNNER_TEMP/manifest.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ inputs.part != 'move' }}
@@ -260,7 +280,21 @@ jobs:
         if: ${{ inputs.part != 'move' }}
         env:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
-        run: bash v2/tools/ops/release/release.sh remote stage "$RUNNER_TEMP/bundle" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          bash v2/tools/ops/release/release.sh remote stage "$RUNNER_TEMP/bundle" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" | sed 's/^warn: release\.launcher: /::warning title=The launcher::/'
+      # Read only: whether every world and the directory could start again, asked before anything restarts, in a dry run
+      # too. The move asks again. A commit from before this question has no `reads`: its release goes on without it.
+      - name: What a start reads
+        if: ${{ inputs.part != 'stage' }}
+        env:
+          RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
+          RELEASE_READS_ANYWAY: ${{ inputs.reads_anyway_reason }}
+        run: |
+          set -o pipefail
+          if ! grep -q '^reads()' v2/tools/ops/release/release.sh; then
+            echo "::warning::what a start reads is not asked: this commit's release.sh is older than the question"; exit 0
+          fi
+          bash v2/tools/ops/release/release.sh remote reads "$SHA" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" | sed -E 's/^warn: release\.(unreadable|reads): /::warning title=What a start reads::/'
       # #6558: whether the live front door is this release's (release.sh front-door plan, from the proxy.tar it staged),
       # read only: `same`, or `differs` with the path families the live file lacks and how many world lines differ; never
       # a line of either file (the live one holds the machine's port and proxy ranges). First in the move's summary: with
@@ -362,6 +396,7 @@ jobs:
           RELEASE_TARGET: ${{ vars.SIM_DEPLOY_HOST || secrets.SIM_DEPLOY_HOST }}
           # #6558: the front door, last of the move: compared, or installed (release.sh front_door_move)
           RELEASE_FRONT_DOOR: ${{ inputs.front_door || 'compare' }}
+          RELEASE_READS_ANYWAY: ${{ inputs.reads_anyway_reason }}
           # a reseed moves Eden first: it is the world the reseed changed (release.sh move resolves @eden)
           CANARY: ${{ inputs.reseed != '' && '@eden' || inputs.canary }}
         run: |
@@ -372,7 +407,7 @@ jobs:
           { echo '```'; cat "$RUNNER_TEMP/move.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           # #7527: a world left as it is (not serving before the move, or #7717 restarting in a loop) is said loudly, at
           # the top of the summary too
-          grep -oE 'move: [^ ]* left as it is: (not serving before the move|restarting in a loop \([^)]*\))' "$RUNNER_TEMP/move.txt" | while read -r line; do
+          grep -oE 'move: [^ ]* left as it is: (not serving before the move|restarting in a loop \([^)]*\))( \([0-9]+ worlds\))?' "$RUNNER_TEMP/move.txt" | while read -r line; do
             echo "::warning::$line"; echo "**$line**" >> "$GITHUB_STEP_SUMMARY"
           done || true
           exit $status
@@ -393,6 +428,10 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/placement.txt"
           { echo "New world ($act$([ "$status" = 0 ] || echo ", FAILED: the previous templates stay"))"; echo '```'; cat "$RUNNER_TEMP/placement.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # #9562: a placement that waits, or new worlds that are paused, is said loudly; the lines hold no world's name
+          grep -E '^warn: release\.placement-(waits|paused): ' "$RUNNER_TEMP/placement.txt" | sed 's/^warn: //' | while read -r line; do
+            echo "::warning title=New world::$line"; echo "**New world: $line**" >> "$GITHUB_STEP_SUMMARY"
+          done || true
           [ "$status" = 0 ] || echo "::error::New world: release.sh placement $act failed (above); the previous templates, worldd and pin stay"
           exit $status
       - name: News entry (only when every world runs it)
@@ -429,7 +468,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ needs.preflight.outputs.sha }}", persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Front check (the site from outside)
         env:

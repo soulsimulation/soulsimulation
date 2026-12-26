@@ -291,7 +291,7 @@ export const panel = {
  *  seat each), then the round is played by the players' own acts, in turn: Ama deals and plays first, the turn passes
  *  round the table in joining order, and Dov plays the fourth card by the act that is for it, keeps the turn (#9298),
  *  takes the pile and is the winner. Ama reads the floor (who holds the turn) from her own look; after the last turn
- *  she inspects the table: the phase is over, the pile 4, and the winner link is Dov's. Each Soul looks different, all
+ *  she inspects the table: the pile is 4, and the winner link is Dov's. Each Soul looks different, all
  *  on the humanoid body, whose hands hold the cards: three looks and the default. #9210: sitting in takes a seat and
  *  nothing else; each then draws the table's hand of five cards into its free hand (`draws`, `holds`), holds it between
  *  turns, and its leave gives it back, so each walks away holding none. */
@@ -319,7 +319,7 @@ export const cards = {
     { person: 'Bea', words: play, floor: 'Cai' },
     { person: 'Cai', words: play, floor: 'Dov' },
     { person: 'Dov', words: ['act', 'play_fourth_card:{thing}', '--wait'], floor: 'Dov' },
-    { person: 'Dov', words: ['act', 'take_the_pile:{thing}', '--wait'], inspect: { state: { phase: 'over', pile: 4 }, linked: { winner: ['Dov'], player: ['Ama', 'Bea', 'Cai', 'Dov'] } } },
+    { person: 'Dov', words: ['act', 'take_the_pile:{thing}', '--wait'], inspect: { state: { pile: 4 }, linked: { winner: ['Dov'], turn: [], player: ['Ama', 'Bea', 'Cai', 'Dov'] } } },
   ],
   camera: { eye: [2.0, 2.0, 5.6], at: [0, 0.7, 3] },
   restToleranceM: 0.6,

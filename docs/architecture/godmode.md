@@ -74,7 +74,9 @@ ordinary edit.
   to 8 MiB, and is answered on the creator's socket like any other (`v2/crates/gatewayd/src/bulk.rs`).
 - **Undo and redo.** `undo` takes back the newest edit, `redo` the newest undo; a new edit clears the redo. An edit
   sent with `--build <name> --step <name>` (or inside a `build start` session) is kept under that build, and
-  `undo --build <name>` takes it back step by step. An undo is refused like any edit when a Soul is in the way.
+  `undo --build <name>` takes it back step by step. An undo is refused like any edit when a Soul is in the way. Both
+  reach only the edits made since the world last started: for those before it they are refused `undo.before-start`, the
+  edits stand, and a thing is moved, set or removed by its id.
 - **In flight.** The world checks at most eight of a creator's edits at once; a ninth is refused
   `edit.checker-busy` until answers come back.
 
@@ -87,7 +89,7 @@ description, uses or tint), is not an edit of a thing in use (#6905, #7607). It 
 never repaired after the fact and never forced. The checker plans each edit off the clock thread on a frozen copy at
 the edit's planned version, with every moving body as the controller holds it that tick
 (`v2/crates/worldd/src/buildsafe.rs`, `sim::edit::safety`). A land edit under a standing Soul is refused
-`edit.terrain-under-soul`.
+`edit.terrain-under-soul`, and so is the undo of one.
 
 A thing placed, moved or reshaped so that its solid stands through another thing's solid (a notice through a table,
 or between a table's legs through its top) is refused `edit.overlaps-thing`, naming both, where they meet and a free

@@ -71,7 +71,7 @@ export async function pairSeat({ world, dir, label, owner = label, name = null, 
   const env = seatEnv(home, pkg);
   endsWith(run, { folder, home, env });  // before pairing: a seat that fails while it pairs is ended too
   let asked = null;
-  const asking = runNode([(await seatClient()).pair, ...pairArgs(world, label)], { cwd: folder, env, timeoutMs: approveMs + 30_000,
+  const asking = runNode([(await seatClient()).pair, ...pairArgs(world, label), '--name', name ?? label], { cwd: folder, env, timeoutMs: approveMs + 30_000,
     onText: (t) => { asked ??= t.split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((j) => j?.step === 'approve') ?? null; } });
   const until = Date.now() + approveMs;
   while (!asked && Date.now() < until) await sleep(50);

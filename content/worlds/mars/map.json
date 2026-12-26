@@ -86,7 +86,7 @@
    "forms": "own"
   },
   {
-   "def": "core-mars-coffee-counter@2",
+   "def": "core-mars-coffee-counter@3",
    "placed": 1,
    "entry": "eden:counter",
    "forms": "own"
@@ -158,7 +158,7 @@
    "forms": "base"
   },
   {
-   "def": "core-mars-dry-goods-long-shelf@2",
+   "def": "core-mars-dry-goods-long-shelf@3",
    "placed": 1,
    "entry": "eden:kitchen_gear",
    "forms": "base"
@@ -295,7 +295,7 @@
    "forms": "own"
   },
   {
-   "def": "core-mars-marzipan-desk-laptop@2",
+   "def": "core-mars-marzipan-desk-laptop@3",
    "placed": 1,
    "entry": "eden:desk",
    "forms": "own"
@@ -379,7 +379,7 @@
    "forms": "base"
   },
   {
-   "def": "core-mars-og-worktop@2",
+   "def": "core-mars-og-worktop@3",
    "placed": 1,
    "entry": "eden:counter",
    "forms": "own"
@@ -409,7 +409,7 @@
    "forms": "base"
   },
   {
-   "def": "core-mars-prep-table@2",
+   "def": "core-mars-prep-table@3",
    "placed": 1,
    "entry": "eden:counter",
    "forms": "own"
@@ -421,7 +421,17 @@
    "forms": "own"
   },
   {
-   "def": "core-mars-projector-table@1",
+   "def": "core-mars-presenter-laptop@1",
+   "placed": 1,
+   "waiting": "none: scenery, a building or a vehicle, or no entry fits yet"
+  },
+  {
+   "def": "core-mars-projector@1",
+   "placed": 1,
+   "waiting": "none: scenery, a building or a vehicle, or no entry fits yet"
+  },
+  {
+   "def": "core-mars-projector-table@2",
    "placed": 1,
    "entry": "eden:table",
    "forms": "own"
@@ -487,7 +497,7 @@
    "forms": "base"
   },
   {
-   "def": "core-mars-sink-counter-lip-2@2",
+   "def": "core-mars-sink-counter-lip-2@3",
    "placed": 1,
    "entry": "eden:counter",
    "forms": "own"
@@ -535,7 +545,7 @@
    "forms": "own"
   },
   {
-   "def": "core-mars-study-table@2",
+   "def": "core-mars-study-table@3",
    "placed": 1,
    "entry": "eden:table",
    "forms": "own"
@@ -571,7 +581,7 @@
    "forms": "own"
   },
   {
-   "def": "core-mars-tea-table@2",
+   "def": "core-mars-tea-table@3",
    "placed": 1,
    "entry": "eden:table",
    "forms": "own"
@@ -643,7 +653,7 @@
    "forms": "own"
   },
   {
-   "def": "core-mars-tool-library-low-table@2",
+   "def": "core-mars-tool-library-low-table@3",
    "placed": 1,
    "entry": "eden:table",
    "forms": "own"

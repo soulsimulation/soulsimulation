@@ -1,7 +1,8 @@
 //! The list and create over HTTP (W3), on W1's listener ([`crate::accounts::serve`]):
 //!
 //! - `GET /v1/worlds`: the list (one request, cacheable for a few seconds, the same for everyone). Signed in as for
-//!   create, it also lists the caller's own unlisted worlds (#3698), and is not cached.
+//!   create, it also lists the caller's own unlisted worlds (#3698), and is not cached. `?pictures=no` leaves each
+//!   row's `picture` out, for a caller that shows none.
 //! - `POST /v1/worlds` with `{"key", "name", "template", "label"}`, signed in as W1's session request is: a provider
 //!   token as `Authorization: Bearer <token>`, or, with the sign-in for test worlds on, `Bearer test:<name>`.
 //!   Answers `{"world": {...}}`, or `{"refused", "detail"}`; a limit's refusal (429) adds `limit` and `retry_after`.
@@ -18,12 +19,15 @@
 //!   (`front-paths.json`), where the public list (`GET /v1/worlds`) is the launcher's.
 //! - `POST /v1/worlds/operator/settings` with `{"world", "unlisted"}` (#8240), on this machine alone: the operator's
 //!   switch ([`operator_settings`]); never sent here by the site.
+//! - `POST /v1/worlds/operator/souls` with `{"world"}` (#8083), on this machine alone: `{"souls": n, "others": m}`, how
+//!   many Souls live there, and how many of them are other people's ([`operator_souls`]).
 
 use serde_json::{Value, json};
 
 use super::Ask;
 use crate::accounts::correlate;
 use crate::accounts::serve::{App, Request, now};
+use crate::accounts::session::{fault, status_of};
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::store::Account;
 
@@ -53,7 +57,7 @@ fn signed_in(req: &Request, app: &App) -> Result<Account, Answer> {
                 }
                 (s.issuer, s.subject)
             }
-            Err(r) => return Err(refuse(401, r.name())),
+            Err(r) => return Err(refuse(status_of(r.name()), r.name())),
         },
         _ => return Err(refuse(401, "no-provider")),
     };
@@ -177,9 +181,8 @@ pub fn settings(req: &Request, app: &App) -> Answer {
             let status = match e.name {
                 "world-missing" => 404,
                 "not-the-creator" => 403,
-                "store-unreachable" | "contended" => 503,
                 "time-zone-invalid" => 400,
-                _ => 409,
+                name => fault(name).unwrap_or(409),
             };
             (
                 status,
@@ -227,8 +230,7 @@ pub fn operator_settings(
             Err(e) => {
                 let status = match e.name {
                     "world-missing" => 404,
-                    "store-unreachable" | "contended" => 503,
-                    _ => 409,
+                    name => fault(name).unwrap_or(409),
                 };
                 refuse(status, e.name)
             }
@@ -251,7 +253,16 @@ pub fn route(req: &Request, app: &App) -> Answer {
             },
         };
         return match worlds.list_for(viewer) {
-            Ok(v) => (200, v, "list".into()),
+            Ok(mut v) => {
+                for row in v["worlds"].as_array_mut().into_iter().flatten() {
+                    if !req.pictures
+                        && let Some(row) = row.as_object_mut()
+                    {
+                        row.remove("picture");
+                    }
+                }
+                (200, v, "list".into())
+            }
             Err(e) => refuse(503, e.name),
         };
     }
@@ -295,9 +306,9 @@ pub fn route(req: &Request, app: &App) -> Answer {
         }
         Err(e) => {
             let status = match e.name {
-                "store-unreachable" | "start-failed" | "world-starting" => 503,
+                "start-failed" | "world-starting" | super::PAUSED | super::NO_ANSWER => 503,
                 "time-zone-invalid" => 400,
-                _ => 409,
+                name => fault(name).unwrap_or(409),
             };
             // A failed start's detail is the machine's (its paths): it stays in the machine's own log.
             let detail = if status == 503 { "" } else { e.detail.as_str() };
@@ -396,11 +407,76 @@ pub fn handoff(req: &Request, app: &App) -> Answer {
             } else if e.name == "not-the-creator" || e.name == "handoff-not-for-you" {
                 403
             } else {
-                409
+                fault(e.name).unwrap_or(409)
             };
             refuse(status, e.name)
         }
     }
+}
+
+/// How many Souls of other people than `account` live in `world`, by every name it has; of none, all of them.
+fn others(
+    app: &App,
+    pairing: &crate::pairing::Pairing,
+    world: &str,
+    account: Option<&str>,
+) -> Result<u64, &'static str> {
+    let keys = pairing.world_keys(world)?;
+    let imported = app.store.imported_in(&keys).map_err(|_| "store")?;
+    pairing.others_living(&keys, account, &imported)
+}
+
+/// [`operator_souls`]' path.
+pub const OPERATOR_SOULS: &str = "/v1/worlds/operator/souls";
+
+/// `POST /v1/worlds/operator/souls` with `{"world"}` (#8083): how many Souls live there, and how many of them are of
+/// other people than its creator (the number the creator's own archive is refused with), for the operator's archive
+/// command ([`super::archive::living_at`]). Two numbers, no names, and only to a caller on this machine, never through
+/// the proxy (`operator.direct-only`). A creator with no account here owns none of them, so every Soul is another's.
+pub fn operator_souls(
+    app: &App,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    direct: bool,
+) -> Option<crate::pairing::route::Answer> {
+    if path != OPERATOR_SOULS {
+        return None;
+    }
+    let (status, value, note) = (|| {
+        if !direct {
+            return refuse(403, "operator.direct-only");
+        }
+        if method != "POST" {
+            return refuse(405, "method");
+        }
+        let (Some(worlds), Some(pairing)) = (&app.worlds, &app.pairing) else {
+            return refuse(404, "no-worlds");
+        };
+        let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        let Some(world) = body.get("world").and_then(Value::as_str) else {
+            return refuse(400, "request");
+        };
+        let creator = match worlds.ownership(world) {
+            Ok(o) => o.creator,
+            Err(e) if e.name == "world-missing" => return refuse(404, e.name),
+            Err(e) => return refuse(503, e.name),
+        };
+        let account = match creator.map(|c| app.store.account_of(c)).transpose() {
+            Ok(a) => a.flatten(),
+            Err(_) => return refuse(503, "store"),
+        };
+        let all = others(app, pairing, world, None);
+        match all.and_then(|all| Ok((all, others(app, pairing, world, account.as_deref())?))) {
+            Ok((souls, others)) => (
+                200,
+                json!({"souls": souls, "others": others}),
+                "operator-souls".into(),
+            ),
+            Err(name) => refuse(503, name),
+        }
+    })();
+    Some((status, "application/json", value.to_string(), note))
 }
 
 /// Creator archive requires the current authority and exact name confirmation; restore is operator-only.
@@ -436,11 +512,7 @@ pub fn archive(req: &Request, app: &App) -> Answer {
         super::archive::would_begin(&inner.dir.store, world)
     };
     if count && let Some(pairing) = &app.pairing {
-        let counted = pairing.world_keys(world).and_then(|keys| {
-            let imported = app.store.imported_in(&keys).map_err(|_| "store")?;
-            pairing.others_living(&keys, &account.account, &imported)
-        });
-        match counted {
+        match others(app, pairing, world, Some(&account.account)) {
             Ok(0) => {}
             Ok(souls) => {
                 return (
@@ -494,7 +566,7 @@ pub fn archive(req: &Request, app: &App) -> Answer {
             if e.name == "not-the-creator" {
                 403
             } else {
-                409
+                fault(e.name).unwrap_or(409)
             },
             e.name,
         ),
@@ -510,7 +582,8 @@ fn creator_asking(req: &Request, app: &App) -> Result<replica::ids::Id, Answer> 
         let grant = app
             .pairing
             .as_ref()
-            .and_then(|p| p.creator_by_token(token))
+            .map_or(Ok(None), |p| p.creator_by_token(token))
+            .map_err(|e| refuse(500, e))?
             .ok_or_else(|| refuse(401, "token-refused"))?;
         let text = grant.trim_start_matches("creator-");
         let principal = text
@@ -525,8 +598,7 @@ fn world_refusal(e: replica::effects::Refusal) -> Answer {
     let status = match e.name {
         "world-missing" => 404,
         "not-the-creator" => 403,
-        "store-unreachable" | "contended" => 503,
-        _ => 400,
+        name => fault(name).unwrap_or(400),
     };
     refuse(status, e.name)
 }

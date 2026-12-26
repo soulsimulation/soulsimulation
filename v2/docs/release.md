@@ -59,18 +59,24 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `skill.md`, `instructions.md`, the daemon's library and `soul-client.json` with this repository's `minVersion`, as
    `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
-   their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
+   their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`; the unit files a release does
+   not lay are in it too, and the move ends with `warn: release.units-differ` naming those that differ here), with the tools that move
    them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below), and the
    front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
    `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
    and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
+   The launcher (`supervisor`) and three of the unit files a release does not lay (`worldd@`, `souls-gateway@`,
+   `souls-agents`) go with it under `launcher/`, with a list of their own (`files.json`; #9982). `manifest.json` does
+   not name them. If the launcher cannot be built or bundled, the release warns (`release.launcher`) and goes on.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
    (`/var/lib/souls/worlds`) only if its bytes hash to the manifest's, and `worldd schemas` must run there first (a
    binary built against a newer system library than the machine's does not start: `release.will-not-start`). The
    release's record (manifest, tools, `release.sh`) is `/var/lib/souls/releases/<sha>/`, with `world-aside` among its
    tools and, under `reseed/`, Eden's reseed, its undo, the kinds at the commit and Eden's stock with its libraries
    (`reseed/stock`: `stock.json`, `library/`; the reseed seeds with them, #4837). It prints the staged files'
-   hashes against the manifest's. A dry run stops here: builds by hash are inert until a pin names one.
+   hashes against the manifest's. Last, the launcher's files go to `launcher/` in the release's record, if their bytes
+   are their list's and the program starts on the machine; else it warns and goes on (#9982). No step of a release
+   reads them. A dry run stops here: builds by hash are inert until a pin names one.
    - **Reseed (input `reseed`).** When this build cannot read Eden's store (`header-mismatch`), `reseed=fresh` starts
      Eden fresh on it before the move ([cutover.md](cutover.md#a-fresh-eden-on-a-new-build-0132)): `release.sh reseed
      <sha> check`, then `run`; a dry run runs only the check. A label resumes a reseed that stopped; `fresh` refuses,
@@ -78,6 +84,20 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
      the canary of the move that follows. The label and the undo line reach the summary even when it stops. Its undo
      is `rollback-v2.yml -f reseed=<label>`, which takes a turn in the `release` group. Store calls retry a dropped
      connection, a stall or a 5xx with back-off (world-aside's `tried`).
+   - **What a start reads (`release.sh reads`).** Read only, in a dry run too, and asked again by the move before it
+     changes anything: could every world that runs or sleeps, and the directory, start again? A world whose start cannot
+     read a file its settings name is down on every build, and a rehearsal, run without those settings, passes. It is
+     asked in a throw-away unit with the real unit's user, settings files, credentials and start line, as systemd
+     resolves them, drop-ins included; a unit systemd holds as broken, or whose required settings file is not there, is a
+     `no`. A `no` refuses `release.unreadable` and restarts nothing; one that cannot be asked is `warn: release.reads`.
+     `/etc/souls/reads-check.txt` on the machine says which and what, never a value. Not asked: a world that does not
+     run and does not sleep, one whose row is archived or that restarts in a loop (the move leaves both), and one whose
+     unit an operator masked and that does not run (counted: nothing starts it). A masked one that runs is a `no`. A
+     commit whose `release.sh` is older than the question is released without it.
+     **When a `no` is wrong** (the note's reason is not true of that unit) no new cut is needed: run the same release
+     again with `-f reads_anyway_reason="<why, one line>"` (`release.yml` or `release-v2.yml`; by hand
+     `RELEASE_READS_ANYWAY`). The log then says how many could not start again and the reason, as a warning, and the
+     release goes on. When it is right, mend the file or the unit first: that world would stay down on every build.
 4. **Move.** The canary world (input `canary`, default the first awake world by name) by `deploy`: rehearsal, pin,
    restart, the canary watch, a rollback by itself on a fault; a sleeping canary is woken for it. Then every other
    world, one at a time, by `deploy --leave-asleep`: a world asleep is pinned and given its entries, not started
@@ -139,8 +159,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    reason. The script's full output, which names the machine's addresses, stays on the machine
    (`releases/<sha>/front-door.out`); a rerun of the move retries it. Nobody installs the front door by hand.
    A failed deploy stops the release: worlds before it keep the new build, worlds after it the old. The one exception
-   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`: never pinned or
-   restarted): it keeps its build, is named, and the other worlds move; the move then stops with
+   is a world other than the canary whose rehearsal failed (`NotDeployed { why: "rehearsal.…" }`) or whose log's
+   records could not be counted (`deploy.records-uncounted`), so never pinned or restarted: it keeps its build, is named, and the other worlds move; the move then stops with
    `release.deploy-failed: <worlds> kept their build` before the gateway, and a rerun deploys only those. Each world's probe
    enters and retires its own unpaired operator body through K10/C3 and requires an ordinary committed action,
    so a release never drives a user's Soul
@@ -166,22 +186,36 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    leaves the world's own; one rolled back by its canary puts the world's own back only when the new build wrote
    nothing under the release's (data never rolls back), and the move removes what it staged. A change the world's
    state may no longer fit is held by name for that kind alone (a `kept:` line; the world keeps its own entry, and the
-   release's other changes and added kinds are staged, #7412): a state field gone or retyped, an enum value gone, an
-   int's range narrowed, a slot gone, renumbered or admitting less, a role gone, another owner. A world that would not
+   release's other changes and added kinds are staged, #7412): a state field gone that a thing of the world carries, an
+   entry the world keeps may read or not everyone may see, or one of a kind with roles (the plan reads the world's
+   things to tell; what a thing is given between the plan and the restart stays on it, read by nothing), a new field
+   whose number things hold an older value under, one retyped, an enum value gone, an int's range narrowed, a slot
+   gone, renumbered or admitting less, a role gone, another owner. A world that would not
    build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
-   staged (`entries.<name>`). An entry only
+   staged (`entries.<name>`). A plan or stage that takes longer than `ENTRIES_WITHIN_S` (300 s; it reads the whole
+   world from its disk) is stopped and says `not upgraded`: the world deploys on its own entries. An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
    entry stays in the world's entries), as a creator's kinds are, since the header a world's log names never changes;
    its log before them replays unchanged. A kind the header pins by another revision is not one of these: it is paired
    as before or stays unmade. The library's names are every world's: a world's own entry of the same name in its own
-   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) is brought up
-   for added kinds only (#6802): its `boot` and its header, written once at the fork, pin the entries it was made
-   with, so `entries plan` lists none of them as a change, whatever the release holds (`a fork's boot pins them, kept
-   as they are`), and adds no entry of a kind its header already pins by some revision. Its start takes an entry its
-   `boot` does not name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or
-   missing pinned entry, a changed header or `boot`), and defines it at its first tick as above. A creator's own kind
+   namespace overrides one, which is then not added. **A fork** (a world made from a template, below) has its
+   `boot` and its header written once, at the fork, and they name what it was made with: each entry file by its hash, each
+   kind by the hash of its definition (#6802). It takes the release's changes too (#10234), but for two, each a `kept:`
+   line of the plan: `entries.pin-changed`, where the kind would get another hash (its places' numbers and what they
+   admit, what it may hold, its roles; not its sizes, points, forms, words or looks), and `entries.changed-here`, where the
+   entry in the world is neither the one it was made with nor one a release put there. No kind gets another hash, so the
+   log before replays unchanged. The stage first keeps each entry the world was made with in `<world>/entries.made/` and
+   lists there (`changes`) the hash of what it puts in its place; a start takes a file by `boot`'s hash or by that
+   list. A kind added since the fork is mended the same way once a stage has found it byte for byte a release's own; that
+   stage writes the list even where it changes nothing. In any world a change of who is told what is in a thing (an entry's
+   `closed`) or of who is told one of its fields has a line of the plan of its own, `who is told what is in <kind>, of the
+   past as well: was ..., now ...` and `who is told the <field> of <kind>, of the past as well: ...`, and a rollback says
+   the same of what it puts back: each start makes the kept history again from the world's records and tells it by the entries the world has then. No
+   entry is added of a kind the fork's header already pins by some revision. Its start takes an entry its `boot` does not
+   name only as such an added kind's (`served-fork-support-mismatch` otherwise, as for a changed or missing entry, a
+   changed header or `boot`), and defines it at its first tick as above. A creator's own kind
    of the same name (`namespace:name`) stays the world's: the release's is not defined beside it, and the start says
    `kinds.added-clash: <kind>: the world's creator defined it`. A later `rollback-v2.yml` moves code only: the
    release's entries stay, the world's earlier ones are in `entries.before` for a hand put-back while the world is
@@ -194,21 +228,67 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    forked by its `worldd`, all in `.templates.next` beside the catalogue, never in it (the directory lists every folder
    in it holding a `template` file; a dot-named one is refused, `release.placement-stray`). The repository's own
    templates are made the same way, from the repository instead of the catalogue: each `worlds/templates/<name>/`
-   holding a `facts.json` and its `entry.json` (today `empty`, E105: open flat grass 200 m across, its entry point at
-   the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
+   holding a `facts.json` and its `entry.json` (`pond-village`, #6606, and
+   `empty`, E105: open flat grass 200 m across, its entry point at the middle, no things and no bodies; `genesis.json` beside them is its source, exported with
    `node v2/tools/import-eden/export/export.ts --template worlds/templates/empty/genesis.json --out
    worlds/templates/empty/facts.json`) is carried in the bundle's `templates/`, seeded with the release's whole kind
    library (`reseed/kinds`, content/kinds at its commit) as its entries, published and dry-run forked, and goes into
    the catalogue whether or not one was there, so the New world dialog offers it (`Empty plain`, first). A kind added
    to the library reaches every empty world made after the next release in its template, and one made before it by
-   the release's move (a fork gets added kinds, above). A dry run stops there and
-   changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
+   the release's move (a fork gets added kinds, above).
+   `mars-camp` is made again from the catalogue's own facts, entries, entry point, moves and bodies: a new world of it
+   starts as before. `eden-2026` takes its facts from the repository (#9562): `bundle` exports them from its old-format
+   genesis (`EXPORTED` in `release.sh`; 12.7 MB, never committed), `placement` adds the release's kinds, keeps the
+   catalogue's entry point, moves and bodies, and prints, in a check too, what a new world starts with before and after. A
+   release cut without the `EXPORTED` line makes it again from the catalogue's facts, by then the repository's; with
+   `.aside/eden-2026.own` copied back over `templates/eden-2026` first, it makes the old one again, on its own build. The
+   first `eden-2026`, as the release before #9562 made it, is kept for good in `templates/.aside/eden-2026.own`;
+   `.aside/eden-2026` holds only the last release's.
+   `rollback-v2.yml` leaves the templates alone, as below. **Going back to a release from before #9562** (its own
+   `release.sh`, 0.197 or older): first let this release's placement finish (`release.sh placement <sha> run` until it
+   says so), then remove the older release's mark, `releases/<its sha>/moved/placement`, or it says "already done" and changes nothing; run
+   its placement; and see that `souls-directory.service` answers, since that script does not start one a killed run
+   had stopped. None of this writes a world that exists: a world made from
+   a template has its own copy of it. A template whose facts the release carries is not made when neither the repository,
+   the catalogue nor `.aside/` has an entry point for it (`warn: release.template-entry`), and if it is in the catalogue
+   the whole placement waits. One made again from the catalogue's own facts has its entry point at 0, 0 when the catalogue
+   has no `entry.json` for it. A dry run stops there and changes nothing. A real release then renames into place, back to back: the release's `worldd` and `ops/` in the
    library (the previous kept as `.worldd.prev`, `.ops.prev`), the pin (`.placement.json.prev`) and each template (the
-   previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Nothing
-   creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
-   once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
-   `units.tar` first, so this holds on a machine installed before), an operator's placement in flight
-   (`souls-place.service`) waited for (`release.placement-busy` after 300 s; a host
+   previous under `templates/.aside/<name>`); a file is renamed over the live one, so it is never missing. Each rename is
+   first written to `.placement.renaming` in the library, and so is each service before it is stopped: after a run that
+   was killed, the next puts everything back from that list, says so, starts what that run had stopped, and does the
+   placement again. Until then new worlds stay paused, and a check says so with the command that ends it (`warn:
+   release.placement-paused`). No run ends well, "already done" too, before the directory answers.
+   `move`, `placement run`, `rollback` and a reseed hold `/var/lib/souls/worlds/release.lock` from first to last (`flock`,
+   let go when the run ends or dies): a command that works on a world asks `flock -n -s <the file> true` first (it exits
+   1 while a release runs) and looks for `.placement.renaming` (a run that died in the pause); a second release is
+   refused (`release.running`). So is any of them, a rollback too, while a `placement check` or such a command is at
+   work (an archive: some minutes), and a check while a release is. `fuser -v /var/lib/souls/worlds/release.lock` says
+   who has it. The lock ends with the run, not with a program a killed run leaves at work: after one was killed in
+   `move`, see that no `deploy` of it still runs (`pgrep -a deploy`) before the next.
+   **No template is replaced before every world can do without it** (#9562): a restore needs a world's support
+   ([restore](runbook/restore.md), step 5), and one whose support is not in the bucket needs the template it was made
+   from. So `ops support-ship`, carried in the bundle, puts each world's in the bucket before the first world moves and
+   again just before new worlds are paused, and its `--check` then asks for every world. A world made between that and
+   the pause is seen by the list of worlds and asked for in the pause, a minute for each call; with none made, nothing
+   is asked in it. If one has none that fits, or the
+   bucket cannot be asked, the whole placement waits (`worldd`, `ops/`, pin and templates stay together: `worldd` forks
+   only its own build's templates): `warn: release.placement-waits` says how many worlds and why, never which (the log is
+   public; `/etc/souls/support-check.txt` on the machine names them), new worlds are made as before, the release goes on,
+   and `release.sh placement <sha> run` does it later. The run's summary warns of it. A template in the catalogue that
+   cannot be made again, having no entry point, holds the placement too. A world with nothing to ship (its folder is broken) is named by
+   the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there may be missing, and
+   one named there that is not is counted in the log and named in `support-check.txt`, so its line is taken out. A copy in the
+   bucket that does not fit or does not open is replaced and the old one kept: the log counts them, and
+   `/etc/souls/support-replaced.txt` names each and where the old one lies. A release from before this
+   carries no `ops` and goes on without the call. Nothing
+   creates meanwhile: while `.placement.renaming` stands, the host agent (`souls-host.service`, which places the
+   directory's creates, #6591) refuses new placement and archive requests (`host-worlds-paused`) and goes on with the
+   rest, writing tokens among it; the placement it is running finishes first (up to 300 s), and after the renames it
+   restarts once, on the new `ops/` (#9694). Whoever asks for a new world reads that new worlds are paused for some
+   minutes, and the same click makes the world afterwards. An agent from before that is stopped for the renames instead
+   (it drains on stop, up to 300 s; the release lays its unit from `units.tar` first). An operator's placement in flight
+   (`souls-place.service`) is waited for (`release.placement-busy` after 300 s; a host
    agent systemd failed for its start limit is reset and started again with it), and the directory, which reads the catalogue (each template's name, lineage and zone) only at its
    start and would take a create under the old lineage, is down from just before the renames until just after, when
    that catalogue changed (a republished template has a fresh lineage). It must then answer `401` as above; if it does
@@ -216,8 +296,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    machine's worlds only through that host agent: a machine with no `/etc/souls/host.key`, or whose agent was never
    started and does not start now, is refused `release.host-agent-missing`. Any failure
    before the renames (`release.template-seed`, `-publish`, `-fork`) fails the job and leaves the previous templates,
-   `worldd` and pin. Done once per release (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the
-   pin and the templates stay on the release, the previous ones beside them for a hand put-back.
+   `worldd` and pin. A dry run asks the bucket too, writing nothing there, whether the run would wait for a world's
+   support (`warn: release.placement-waits: a run now would wait`), and names those worlds in `/etc/souls/support-ahead.txt`: a
+   world whose support is only not there yet is none of them, for the run ships it. Done once per release
+   (`moved/placement`). `rollback-v2.yml` moves worlds only: the library, the pin and the templates stay on the release,
+   the previous ones beside them for a hand put-back.
 5. **Publish.** Only when every world runs the release: one news entry in `/var/lib/souls/news.jsonl`, keyed by its
    link (`<origin>/changelog#v<version>`); the tag `v<version>` at the sha and its GitHub Release; the changelog's
    section through a pull request (`release/changelog-<version>`), as `publish.yml`. Each is skipped when already
@@ -249,6 +332,13 @@ else is refused before anything is touched; the folder before is kept as `client
 world's `/v1/config` does not then give the new version and hash. A rollback is the earlier pin, switched again.
 The `client-ship.yml` that will run it needs a concurrency group of its own, so two switches never run at once.
 
+## What a run prints
+
+A run's log and summary are public, so a command run on the machine (`release.sh remote`) prints no world, folder, host,
+address or port of it: a world is `[world]`, a path its last name, and lines about worlds that then read the same are
+one line with its count. Each line as it was is in `release-log.txt` beside `placement.json` on the machine (readable
+by its owner only, the last 20,000 lines).
+
 ## A rollback
 
 ```sh
@@ -256,10 +346,43 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 ```
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
-the old build must read every schema the new one writes (`rollback.schema-unread`), then the pin goes back, the world
-restarts and the probe must be answered. `from` must be a build some staged release brought
+the old build must read every schema the new one writes (`rollback.schema-unread`) and every format it keeps
+this world in (`rollback.kept-unread`: such a world is named and stays, the others go back), then the pin goes back, the
+world restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
+new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
+new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a
+build that reads its stream ([world-restarting.md](runbook/world-restarting.md)). `from` must be a build some staged release brought
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
+
+**A run that ends with status 3 is not a failed rollback of every world.** The worlds go back one after the other, and
+one that cannot does not stop the rest. The run's last lines name the worlds that did not go back whole, each by what its
+pin then says:
+
+- `rollback.stayed`: still pinned to `from`. It was refused before its pin moved and nothing of it was touched.
+- `rollback.not-serving`: pinned to `to`, but the old build did not start or did not answer the probe. **It may be
+  standing still.** On the machine, `world-health.sh <world>` says whether it runs and why it last ended, and `deploy
+  <world> <from>` takes it forward again. The rest of the release's worlds need nothing.
+- `rollback.pin-unknown`: pinned to neither, or its pin could not be read: `deploy pinned <world>`.
+
+A world made by a build of checkpoint format 2 (`worldd schemas`) stays (`rollback.kept-unread`) for any build from before
+that format; a world from before goes back. The gateway and the served client from before
+cannot read such a world, so nobody can join it through them: leave those two on the new release, unless the fault is
+theirs. If the new build is so broken that the world cannot run on it, it stands still until a mended build is out: no
+older one can take it.
+
+The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
+library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
+rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)), but for one case in a fork, below.
+
+A fork whose entries a release changed (#10234) keeps them on the way back to a build that starts with them (it says so
+itself: `worldd entries unread` prints `entries-fit`), but for the kinds that build cannot read, as any world. A build from
+before that knows no entries of a fork but those it was made with and would not start (`served-fork-support-mismatch`): the
+fork gets all of those back, from its `entries.made/`, whatever that build says or does. They are ready before it is
+asked anything, so nothing it does, and no limit, can keep them back. If they cannot be made ready (a full disk, a lost
+file), the rollback of that world is refused before anything is changed (`entries.made-not-ready`). The rollback names each (`put back <kind> ... (from
+what the world was made with)`), and what the release had in their place is kept in `entries.made/left/`: the next release
+changes them again, and knows by it what the world's things hold.
 
 A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
 build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an
@@ -267,6 +390,22 @@ older build refuses a fork whose `entries/` holds a file its `boot` does not nam
 Such a world goes back only with its `entries.before` put back by hand while it is stopped, and its added kinds stay
 defined in its history with no entry to give them rules. A fork that has not started on the new build rolls back as
 before.
+
+### Builds that must stay
+
+No release or rollback removes a build from the machine. A world whose build is gone does not start (`build.missing`), a
+sleeping one not at its next wake. Nothing in a world's folder names its build: the pin is in the directory's record.
+Whoever makes room by hand under `$WORLDS_ROOT/builds/` keeps every `<hash>` that one of these names, and removes nothing
+when one of them cannot be read:
+
+- `deploy pinned <world>`, for **every** folder in `$WORLDS_ROOT/worlds/`: awake, asleep, stopped or archived;
+- an archived world's receipt (`archives/<world>` in the placement's folder): `build`, and `accepted` and `wrote`
+  where it has them;
+- `build` in `/etc/souls/placement.json`: what the next new world is pinned to;
+- `manifest.json` of the release in place and of the one a rollback would go to, every hash in it (the gateway, the page
+  and the client are kept under `builds/` too);
+- a reseed's receipt in `$WORLDS_ROOT/aside/` (`old=`), as long as its undo may be wanted, and `$WORLDS_ROOT/deploys/<world>`
+  for a world deployed by hand.
 
 ## Configuration
 

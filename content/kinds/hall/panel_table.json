@@ -9,7 +9,7 @@
       "values": ["announced", "speaking"],
       "default": "announced",
       "audience": {
-        "rule": "everyone"
+        "rule": "creator"
       }
     }
   },
@@ -149,8 +149,7 @@
       }
     },
     "now": {
-      "floor": "floor",
-      "stage": "phase"
+      "floor": "floor"
     }
   },
   "forms": {
@@ -216,12 +215,6 @@
             "arg": "place"
           },
           "event": "sat_at_the_table"
-        },
-        {
-          "change": "set",
-          "field": "phase",
-          "to": "speaking",
-          "event": "panel_began"
         }
       ]
     },
@@ -1061,7 +1054,8 @@
     "debate": "debate",
     "roundtable": "roundtable",
     "howto_speak": "Take a seat at the table, take the floor when you want to speak (whoever held it loses it), yield it when you are done, and step down to leave.",
-    "howto_moderate": "Take the moderator's seat at the table's end; open the floor when someone has held it too long; stop moderating to leave."
+    "howto_moderate": "Take the moderator's seat at the table's end; open the floor when someone has held it too long; stop moderating to leave.",
+    "phase_kept": "The field phase is no longer used. It stays declared because a world that has this kind would otherwise keep its whole older entry (entries.state-removed)."
   },
   "card": {
     "text": "card",

@@ -1,0 +1,343 @@
+{
+ "format": "souls-form-cases/1",
+ "about": "A bench whose supply is used up, filled again by hand: refused while there is enough left. Five of the benches; the others have the same act.",
+ "cases": [
+  {
+   "name": "clay_all_gone",
+   "act": {
+    "this": "k1",
+    "form": "lay_out_clay"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:pottery_bench",
+      "fields": {
+       "clay": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "clay_left",
+   "act": {
+    "this": "k1",
+    "form": "lay_out_clay"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:pottery_bench",
+      "fields": {
+       "clay": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0,
+    "detail": {
+     "field": "clay",
+     "found": 1,
+     "wanted": {
+      "at_most": 0
+     }
+    },
+    "fix": {
+     "form": "make_vase"
+    }
+   }
+  },
+  {
+   "name": "clay_hands_full",
+   "act": {
+    "this": "k1",
+    "form": "lay_out_clay"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "k1": {
+      "kind": "eden:pottery_bench",
+      "fields": {
+       "clay": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "x1",
+       "right": "x2"
+      }
+     },
+     "x1": {
+      "kind": "eden:clay_vase"
+     },
+     "x2": {
+      "kind": "eden:clay_vase"
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "no_free_hand",
+    "need": 1
+   }
+  },
+  {
+   "name": "paper_for_one_sheet_left",
+   "act": {
+    "this": "s1",
+    "form": "bring_fibre_and_water"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "s1": {
+      "kind": "eden:papermaking_station",
+      "fields": {
+       "fibre": 10,
+       "water": 400
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 0
+   }
+  },
+  {
+   "name": "one_colour_of_chalk_gone",
+   "act": {
+    "this": "c1",
+    "form": "lay_out_chalk"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:pavement_chalk",
+      "fields": {
+       "red": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "chalk_of_every_colour_left",
+   "act": {
+    "this": "c1",
+    "form": "lay_out_chalk"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "c1": {
+      "kind": "eden:pavement_chalk",
+      "fields": {
+       "red": 1
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "need": 0
+   }
+  },
+  {
+   "name": "cutter_worn",
+   "act": {
+    "this": "d1",
+    "form": "fit_new_cutter"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "d1": {
+      "kind": "eden:camp_drill_press",
+      "fields": {
+       "cutter_uses": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "dry_stone_set_down",
+   "act": {
+    "this": "h1",
+    "form": "wet_stone"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:honing_stone",
+      "fields": {
+       "honings": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "dry_stone_in_the_hand",
+   "act": {
+    "this": "h1",
+    "form": "wet_stone"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "h1": {
+      "kind": "eden:honing_stone",
+      "fields": {
+       "honings": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "h1",
+       "right": null
+      },
+      "effector_mm": [
+       0,
+       400,
+       300
+      ]
+     }
+    },
+    "moves": {
+     "press": {
+      "reach_mm": 600
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "in_hand",
+    "need": 1,
+    "fix": {
+     "step": "put"
+    }
+   }
+  }
+ ]
+}

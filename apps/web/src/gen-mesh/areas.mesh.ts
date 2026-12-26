@@ -3,10 +3,13 @@
 // Owner: L3. Lift order (surface priority): road 0.05–0.09 > plaza 0.06 > pitch 0.04 > lawn 0.02.
 import { areaFrame, fenceRuns, gateOf } from '@souls/generators';
 import * as THREE from 'three';
+import type { WorldModel } from '@souls/world-compiler';
 import { registerMesh, type MeshCtx } from './registry.ts';
+import { landGoesOn } from './beyond.ts';
 import { groundBaseFor, groundRealismFor } from './ground-palette.ts';
 import { applyWorldRealism, applyMownTurf } from '../WorldEdenRealism.ts';
-import { Soup, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
+import { EDGE_M, SOFT_LIFT, softAlong, softAway, softGround, softOrder, softSides } from './soft-ground.ts';
+import { Soup, layerOf, distEdge, drapeArea, drapeAreaSteps, h01, hf, inPoly, mix, rgb, scale, soupMesh, type RGB, type V3 } from './soup.ts';
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const areaOf = (ctx: MeshCtx) => (ctx.entity.shape && 'area' in ctx.entity.shape ? (ctx.entity.shape.area as [number, number][]) : null);
@@ -73,22 +76,53 @@ registerMesh({
 
 // ---------- lawn / ground paint ----------
 const PAINT: Record<string, string> = { grass: '#6aa84f', sand: '#d9c38f', gravel: '#b3ac9e', moss: '#5d7a3a', mud: '#6a5136', rock: '#8d8a84', snow: '#f2f4f6', dirt: '#8a6a48' };
+type EdgePaint = (x: number, z: number) => RGB | null;
+const edgePaints = new WeakMap<WorldModel, { of: number; paint: EdgePaint | null }>();
+/** What lies painted (`lawn/1` below) up to the world's edge, for what is drawn past it: the ground's last metres, from the edge to the
+ *  end of its tile, and the far land (scenery.mesh.ts). They have to go on in that colour, or the bare ground stands round the world as a
+ *  pale rim. The colour at the nearest place inside, null where the ground lies bare; null for a world without any, and on a phone,
+ *  whose land ends as it always has. A soft ground (`fade`) is left out: it runs out past the edge by itself. */
+export function edgePaint(m: WorldModel): EdgePaint | null {
+  if (!landGoesOn()) return null;
+  const had = edgePaints.get(m); if (had?.of === m.entities.size) return had.paint;
+  const [x0, z0, x1, z1] = m.ground().extent, laid: { poly: [number, number][]; c: RGB; layer: number }[] = [];
+  for (const e of m.entities.values()) {
+    const poly = e.shape && 'area' in e.shape ? (e.shape.area as [number, number][]) : null; if (!poly || !poly.some(([x, z]) => x < x0 + 1 || z < z0 + 1 || x > x1 - 1 || z > z1 - 1)) continue;
+    const d = m.resolvedDef(e.def); if (d?.make.kind !== 'gen' || d.make.gen !== 'lawn/1') continue;
+    const of = (k: string) => e.params?.[k] ?? (d.params[k] as { default?: unknown } | undefined)?.default, color = of('color'); if (num(of('fade'), 0) > 0) continue;
+    laid.push({ poly, c: scale(rgb(typeof color === 'string' ? color : PAINT[String(of('material') ?? 'grass')] ?? PAINT.grass), 0.99), layer: layerOf(poly, e.born ?? 0) });   // its flecks are 0.92 to 1.06 of its colour
+  }
+  laid.sort((a, b) => b.layer - a.layer);
+  const paint: EdgePaint | null = laid.length ? (x, z) => { const px = Math.max(x0 + 0.5, Math.min(x1 - 0.5, x)), pz = Math.max(z0 + 0.5, Math.min(z1 - 0.5, z)); return laid.find((l) => inPoly(px, pz, l.poly))?.c ?? null; } : null;
+  edgePaints.set(m, { of: m.entities.size, paint }); return paint;
+}
 registerMesh({
   gen: 'lawn/1', world: true,
   *buildSteps(ctx) {
     const poly = areaOf(ctx); if (!poly) return null;
     const mat = String(ctx.params.material ?? 'grass'), base = rgb(typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass);
-    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup();
+    const fade = num(ctx.params.fade, 0);
+    if (fade > 0) {   // no outline to be seen (soft-ground.ts): the corners say how far it is, in squares of 8 m where the ground is flat
+      const soup = new Soup(), color = typeof ctx.params.color === 'string' ? ctx.params.color : PAINT[mat] ?? PAINT.grass;
+      const sides = softSides(poly, String(ctx.params.whole ?? ''), String(ctx.params.out ?? '')), away = softAway(sides.fade), past = softAway(sides.past);
+      yield* drapeAreaSteps(soup, poly, 2, G(ctx), SOFT_LIFT, (x, z) => [away(x, z) / EDGE_M, past(x, z) / EDGE_M, 0], { cells: 4, edge: 0 });
+      const mesh = soupMesh(soup, `soft ground ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false }); if (!mesh) return null;
+      mesh.material = softGround({ color, fade, streaks: num(ctx.params.streaks, 0), streak: typeof ctx.params.streak === 'string' ? ctx.params.streak : '#dcdcd6', along: softAlong(poly) });
+      const { hl, hw } = areaFrame(poly); mesh.renderOrder = softOrder(fade, 4 * hl * hw);
+      return mesh;
+    }
+    const edge = num(ctx.params.edge, 1), stripes = ctx.params.stripes === true && mat === 'grass', fr = areaFrame(poly), soup = new Soup(true);
     const pal = (ctx.model.state as { ground?: { palette?: string } }).ground?.palette, ground = rgb(groundBaseFor(pal));
-    yield* drapeAreaSteps(soup, poly, 1.5, G(ctx), 0.02, (x, z, d) => {
+    // the squares of the land itself (`TERRAIN_STEP`): in smaller ones the land rose through the paint wherever a hollow began
+    yield* drapeAreaSteps(soup, poly, 2, G(ctx), 0.02, (x, z, d) => {
       let c = scale(base, 0.92 + hf(x, z) * 0.14);
       if (mat === 'rock') c = scale(c, 0.85 + h01(Math.floor(x / 1.5), Math.floor(z / 1.5), 3) * 0.3);
       // mown stripes read from a height like old Eden's commons: 3.5 m bands, light 1.2x / dark 0.9x
       if (stripes) { const a = (x - fr.c[0]) * fr.u[0] + (z - fr.c[1]) * fr.u[1]; c = scale(c, Math.floor(a / 3.5) % 2 === 0 ? 1.2 : 0.9); }
       if (edge > 0 && d < edge) c = mix(ground, c, Math.min(1, d / edge * (0.7 + hf(x, z, 2) * 0.6)));
       return c;
-    });
-    const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false });
+    });   // every square, none joined (`far`): sheets that overlap lie at the same height only while their triangles are the same
+    const mesh = soupMesh(soup, `lawn ${ctx.entity.name ?? ctx.entity.id}`, { shadow: false, layer: layerOf(poly, ctx.entity.born ?? 0) });
     // On Eden's meadow, unstriped turf lawns take the same realism ground shader as the terrain around them. W2b: a grass
     // lawn is mown like old Eden's commons (the shader's 3.2 m bands along its long side). Authored stripes keep their own
     // crisp vertex bands (the turf's blade texture would mute them).
@@ -103,7 +137,7 @@ function meadowTurf(mown?: [number, number]) {
   const deg = mown ? ((Math.round(Math.atan2(mown[1], mown[0]) * 180 / Math.PI / 5) * 5) % 180 + 180) % 180 : -1, key = String(deg);
   let turf = turfs.get(key);
   if (!turf) {
-    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
+    turf = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, flatShading: true }); turf.name = mown ? `meadow lawn turf mown ${deg}` : 'meadow lawn turf';
     if (mown) applyMownTurf(turf, [Math.cos(deg * Math.PI / 180), Math.sin(deg * Math.PI / 180)]);
     else applyWorldRealism(new THREE.Mesh(new THREE.BufferGeometry(), turf), { classify: () => 'ground' });
     turfs.set(key, turf);
@@ -130,7 +164,9 @@ registerMesh({
     });
     // crisp inner zones (playing court over its apron) as their own draped polygons
     const zone = (a0: number, b0: number, a1: number, b1: number, col: RGB) => drapeArea(soup, [L(a0, b0), L(a1, b0), L(a1, b1), L(a0, b1)], 2, g, 0.045, () => col);
-    if (sport === 'tennis') zone(-Math.min(11.885, fr.hl), -Math.min(5.485, fr.hw), Math.min(11.885, fr.hl), Math.min(5.485, fr.hw), rgb('#3b6aa0'));
+    // a tennis court's half length and half width; on an area too small for it all is drawn smaller by one number, a metre inside the edge (#10013)
+    const tk = Math.max(0.1, Math.min(1, (fr.hl - 1) / 11.885, (fr.hw - 1) / 5.485)), ta = 11.885 * tk, tb = 5.485 * tk;
+    if (sport === 'tennis') zone(-ta, -tb, ta, tb, rgb('#3b6aa0'));
     if (sport === 'basketball') zone(-fr.hl + 1, -fr.hw + 1, fr.hl - 1, fr.hw - 1, base);
     const lw = sport === 'football' ? 0.12 : 0.06, lift = 0.06;
     const V = (p: [number, number]): V3 => [p[0], g(p[0], p[1]) + lift, p[1]];
@@ -141,27 +177,31 @@ registerMesh({
     const post = rgb('#f4f4f0'), net = rgb('#dcdcd8');
     const P3 = (a: number, b: number, dy: number): V3 => { const p = L(a, b); return [p[0], g(p[0], p[1]) + dy, p[1]]; };
     if (sport === 'football') {
-      const k = Math.min(1, hl / 52.5, hw / 34);
-      rect(-hl, -hw, hl, hw); seg(L(0, -hw), L(0, hw)); circle(0, 0, 9.15 * k); soup.cyl(P3(0, 0, 0.04), 0.2, 0.02, WHITE, 10);
+      // #10101: a goal stands where its maker's solid posts are, as wide and as high, on a goal line through them
+      const posts = ctx.baked.colliders.filter((c) => c.tag === 'goal-post').map((c) => { const x = c.c[0] - fr.c[0], z = c.c[1] - fr.c[1]; return { a: x * fr.u[0] + z * fr.u[1], b: x * fr.v[0] + z * fr.v[1], r: c.half[0], h: c.y1 - c.y0 }; });
+      const gl = posts.length ? Math.max(...posts.map((q) => Math.abs(q.a))) : hl, foot = fr.hl + 0.6;
+      const k = Math.min(1, gl / 52.5, hw / 34);
+      rect(-gl, -hw, gl, hw); seg(L(0, -hw), L(0, hw)); circle(0, 0, 9.15 * k); soup.cyl(P3(0, 0, 0.04), 0.2, 0.02, WHITE, 10);
       for (const e of [-1, 1]) {
-        rect(e * hl, -20.16 * k, e * (hl - 16.5 * k), 20.16 * k); rect(e * hl, -9.16 * k, e * (hl - 5.5 * k), 9.16 * k);
-        soup.cyl(P3(e * (hl - 11 * k), 0, 0.04), 0.15, 0.02, WHITE, 8);
-        circle(e * (hl - 11 * k), 0, 9.15 * k, e > 0 ? Math.PI - 0.93 : -0.93, e > 0 ? Math.PI + 0.93 : 0.93);
+        rect(e * gl, -20.16 * k, e * (gl - 16.5 * k), 20.16 * k); rect(e * gl, -9.16 * k, e * (gl - 5.5 * k), 9.16 * k);
+        soup.cyl(P3(e * (gl - 11 * k), 0, 0.04), 0.15, 0.02, WHITE, 8);
+        circle(e * (gl - 11 * k), 0, 9.15 * k, e > 0 ? Math.PI - 0.93 : -0.93, e > 0 ? Math.PI + 0.93 : 0.93);
         // goal: two posts, crossbar, a sloping net back
-        const gw = 7.32 * k / 2, gh = 2.44 * Math.max(0.7, k);
-        for (const s of [-1, 1]) { soup.cyl(P3(e * hl, s * gw, 0), 0.06, gh, post, 8); soup.rod(P3(e * hl, s * gw, gh), P3(e * (hl + 1.6), s * gw, 0.1), 0.025, net, 4); }
-        soup.rod(P3(e * hl, -gw, gh), P3(e * hl, gw, gh), 0.06, post, 8);
-        for (let j = 0; j <= 8; j++) { const b = -gw + (2 * gw * j) / 8; soup.rod(P3(e * hl, b, gh), P3(e * (hl + 1.6), b, 0.1), 0.012, net, 3); }
-        for (let j = 1; j <= 4; j++) { const t = j / 5; soup.rod(P3(e * (hl + 1.6 * t), -gw, gh * (1 - t) + 0.1 * t), P3(e * (hl + 1.6 * t), gw, gh * (1 - t) + 0.1 * t), 0.012, net, 3); }
+        const [p, q] = posts.filter((o) => o.a * e > 0).sort((m, n) => m.b - n.b); if (!p || !q) continue;
+        const gh = p.h, at = e * foot;
+        for (const o of [p, q]) { soup.cyl(P3(o.a, o.b, 0), o.r, gh, post, 8); soup.rod(P3(o.a, o.b, gh), P3(at, o.b, 0.1), 0.025, net, 4); }
+        soup.rod(P3(p.a, p.b, gh), P3(q.a, q.b, gh), p.r, post, 8);
+        for (let j = 0; j <= 8; j++) { const b = p.b + ((q.b - p.b) * j) / 8; soup.rod(P3(p.a, b, gh), P3(at, b, 0.1), 0.012, net, 3); }
+        for (let j = 1; j <= 4; j++) { const t = j / 5, a = p.a + (at - p.a) * t, y = gh * (1 - t) + 0.1 * t; soup.rod(P3(a, p.b, y), P3(a, q.b, y), 0.012, net, 3); }
       }
     } else if (sport === 'tennis') {
-      const a = Math.min(11.885, hl), b = Math.min(5.485, hw), bs = b * 4.115 / 5.485;
+      const a = ta, b = tb, bs = b * 4.115 / 5.485, sv = 6.4 * tk, np = b + 0.9 * tk; // service line; net post
       rect(-a, -b, a, b, 0.05); seg(L(-a, -bs), L(a, -bs), 0.05); seg(L(-a, bs), L(a, bs), 0.05);
-      for (const e of [-1, 1]) seg(L(e * 6.4, -bs), L(e * 6.4, bs), 0.05);
-      seg(L(-6.4, 0), L(6.4, 0), 0.05);
-      for (const s of [-1, 1]) soup.cyl(P3(0, s * (b + 0.9), 0), 0.05, 1.07, rgb('#3a3d40'), 8);
-      for (let j = 0; j <= 9; j++) soup.rod(P3(0, -(b + 0.9), 0.1 + j * 0.1), P3(0, b + 0.9, 0.1 + j * 0.1 - (j === 9 ? 0.15 : 0.12 * (1 - Math.abs(j - 9) / 9) * 0)), 0.006, rgb('#2a2d30'), 3);
-      soup.rod(P3(0, -(b + 0.9), 0.98), P3(0, b + 0.9, 0.98), 0.03, WHITE, 4);
+      for (const e of [-1, 1]) seg(L(e * sv, -bs), L(e * sv, bs), 0.05);
+      seg(L(-sv, 0), L(sv, 0), 0.05);
+      for (const s of [-1, 1]) soup.cyl(P3(0, s * np, 0), 0.05, 1.07, rgb('#3a3d40'), 8);
+      for (let j = 0; j <= 9; j++) soup.rod(P3(0, -np, 0.1 + j * 0.1), P3(0, np, 0.1 + j * 0.1 - (j === 9 ? 0.15 : 0.12 * (1 - Math.abs(j - 9) / 9) * 0)), 0.006, rgb('#2a2d30'), 3);
+      soup.rod(P3(0, -np, 0.98), P3(0, np, 0.98), 0.03, WHITE, 4);
     } else if (sport === 'basketball') {
       rect(-hl + 1, -hw + 1, hl - 1, hw - 1, 0.05); seg(L(0, -hw + 1), L(0, hw - 1), 0.05); circle(0, 0, 1.8, 0, Math.PI * 2, 0.05);
       for (const e of [-1, 1]) {

@@ -1,0 +1,13 @@
+{
+  "about": "#9535: the words a form's effect may have, by its change, beside `change` and `event`. The engine's list (EFFECT_WORDS in v2/crates/replica/src/kinds/defined.rs) and the entry check's (tools/entry/format.mjs) are each tested against this one, so a word added to one of them alone fails. `x.y` is the word y of an object x holds, `x[].y` of each object in the list x.",
+  "words": {
+    "set": ["field", "field.arg", "to", "to.arg", "by", "rate"],
+    "reparent": ["what", "what.arg", "into", "into.arg"],
+    "link": ["link", "from", "from.next"],
+    "unlink": ["link", "from", "to", "to.next"],
+    "create": ["kind", "into", "set", "set[].field", "set[].to", "set[].to.arg"],
+    "remove": ["what", "what.arg", "what.held"],
+    "timer": ["form", "after_us", "keep_pending"],
+    "transfer": ["field", "from", "from.arg", "from.held", "into", "into.arg", "into_field", "amount", "amount.arg"]
+  }
+}

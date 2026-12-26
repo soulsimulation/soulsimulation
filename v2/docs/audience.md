@@ -44,10 +44,14 @@ removal end to end (W7) and who may act (F6) are not here.
    in the rule's audience at the container now (`owner` and `linked` resolved as above; `creator` is the creator
    alone) and is not the Soul that put the thing in. The creator always sees in, and a body in a place of the
    container (a Soul hiding inside it, #7375) is never withheld from its own Soul, with what it holds; the hub sends
-   that Soul its body's entries too. The client holds such a record as
-   withheld, a leaf it never reads and asks for again at every sync. The container's record, and each ancestor's up
-   to its top, is served to that Soul without the withheld children's hashes, under hashes of its own, so its copy
-   neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
+   that Soul its body's entries too. In a container that is itself in one, a thing is given to those whom each closed
+   container above it gives it to: each is asked, not the nearest alone. What a Soul put in is the thing itself with
+   all it held then: not what it stands on, nor what somebody else puts on it later. It is so until another Soul or
+   the creator moves the thing, or it is out of the container. A thing that stands on a
+   withheld one is given when it is asked for by its id; a copy that goes down from the top does not come to it. The
+   client holds such a record as withheld, a leaf it never reads and asks for again at every sync. The container's record, and each
+   ancestor's up to its top, is served to that Soul without the withheld children's hashes, under hashes of its own,
+   so its copy neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
    to such a child or to anything under one (#9213), and a record from before the thing was hidden that lists one is
    answered empty; the link is there again once the thing is out. A copy whose sync the hiding came in the middle of
    is without that open thing until it next follows. **A field that names such a child** (#9226: an activity's
@@ -62,6 +66,28 @@ removal end to end (W7) and who may act (F6) are not here.
    stream begun before keeps them until its next generation, which starts without them and, when that differs, with
    no hand-off (a viewer starts again from its baseline). Code: `v2/crates/worldd/src/closed.rs`,
    `v2/crates/worldd/src/view_out/mod.rs`.
+   **What a Soul names is asked one question** (`Closed::sight`): is it there for that Soul. It is not when it is
+   gone, when a closed container above it leaves the Soul out, or when it, or something it is in, has an audience the
+   Soul is not of; the Soul's own body, and what that holds, always is. An act that names such a thing is answered as
+   for one that is gone, in the same words at the same moment: as it is asked, as each walk, move and sit of it begins,
+   as a sit hands the body over, and as it lands, this tick's entries counted. A leave is always taken. A search
+   finds what is in a place that is closed to whoever searches it. A bare sit or lie is asked the same, and so are a
+   walk, a follow, a queue and a crew's way round who stands there; a refusal's words, its next step and its place to
+   stand name no such thing. **What goes to everyone names only what everyone may see** (`Closed::hidden_from_all`):
+   neither in a closed container nor shown to some alone. So a body sits and lies only there, for everyone sees where
+   it is, and a queue for a place follows the same rule as sitting there directly.
+   **A field's audience is kept on delivery.** A field whose `audience` in its kind's `state` is not everyone's, or
+   which the kind's `closed` section names, is told to that audience alone, resolved at the thing itself as rule 2
+   has it, by the links as they stand now. A Soul outside it has the thing's record without the field in its sync
+   copy (a field held as a record of its own included), and is sent an entry without the change that writes it.
+   Stored forms follow one release later, so that a switch back finds what it can read (a generation of the public
+   stream that goes by the rule says so in its seed's field 18). The world's creator has every field in its sync
+   copy, and an entry it wrote whole; an entry another wrote reaches it as it reaches anyone, until its next sync.
+   Only a written rule keeps: a field with no audience written is told to everyone, and a written rule this build
+   does not know is kept to the creator. One who takes up the link has the value at its next sync; one who lets go
+   has it no more. A kind a creator defines in the running world is read the same way, a later revision of it for
+   the things made before it too. The log, the stored state and every format are unchanged. Code:
+   `Closed::kept_from`, `Inside::told_kept` in `v2/crates/worldd/src/closed.rs`.
 4. **How far a voice reaches is not who may read it** (E13). Speech is an event, `souls:said {1: reference, 2: reach
    in mm}`. Ordinary speech has the public audience and a short reach; a whisper has an audience of one, the
    listener. The speaker's own client keeps what it said. Reach is measured over the floor the bodies are on: a body
@@ -80,6 +106,10 @@ removal end to end (W7) and who may act (F6) are not here.
    reaches anyway, as a member of the speaker's circle, is counted and reads "heard", as a visible member does. For a
    speaker in the open or hidden, naming a Soul never tells whether it hides (#8962). A line said to what is no body there is refused `say.to-not-a-body`, whatever
    it is.
+   A line with nothing in it is not said: aloud, shouted, whispered or into an activity, words that are empty or only
+   spaces, line breaks and most hidden characters are refused `intent.no-words`, as a line that carries none is. Nothing is
+   written and no words are kept. A line with one character that can be seen is said as it was sent, its spaces
+   included; a name or a description may be empty.
    A line said from inside a closed container (a Soul hiding in a wardrobe) is heard, of those who would hear it,
    only by the Souls that every closed container above the speaker shows its contents to, by the container's own
    `closed` audience rule as the log stands at that line: one who opened it hears, until it is shut or the speaker

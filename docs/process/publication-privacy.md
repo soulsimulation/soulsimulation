@@ -18,6 +18,8 @@ node tools/proof/publication.mjs .local/outgoing/body.md .local/outgoing/proof.j
 The checker decodes JSON strings and URI escapes, and names each finding by its rule and line, never by its value. It
 does not accept the source guard's fixture bypass marker. It exits 1 when it finds something, and also when it cannot
 read a payload as UTF-8 text (a picture, another binary file, UTF-16): that payload is "not checked", never passed.
+A payload with no text in it passes, and the last line names it as empty: check that you gave the right file. (An
+empty `.json` is invalid JSON, so it is not checked.)
 Characters nobody sees, or that change the reading direction, are taken out before the rules run and are a finding
 themselves; an emoji's own joiners and those of scripts written with them pass. Besides the source guard's rules it
 blocks:

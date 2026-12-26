@@ -113,3 +113,20 @@ test('pitch frame follows the long side; every L3 generator bakes with defaults'
   const wall = GENERATORS['wall/1'].physics({ params: { height: 2, thickness: 0.4, gates: [{ at: 5, width: 2 }] as never }, args: {}, seed: 0, shape: { path: [[0, 0], [10, 0], [10, 10]] } });
   assert.equal(wall.openings!.length, 1); assert.equal(wall.colliders.length, 3);
 });
+
+test('a bridge that sets endPlank has room for a body on its first and last plank, and one that does not is as it was (#9447)', () => {
+  const planks = (path: [number, number][], args: Record<string, unknown>) => GENERATORS['bridge/1'].physics({ params: { width: 3, deck: 0.15, arch: 0.6 }, args, seed: 0, shape: { path } }).surfaces!
+    .map(({ polygon: [a, b] }) => Math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2));
+  const near = (a: number, b: number) => Math.abs(a - b) < 1e-3; // a bent bridge: the plank is the chord of its arc
+  for (const path of [[[0, 0], [24, 0]], [[-252, -61], [-225, -55]], [[0, 0], [60, 10]], [[0, 0], [20, 3], [40, 0]]] as [number, number][][]) {
+    const old = planks(path, {}), deep = planks(path, { endPlank: 1 });
+    assert.ok(old[0] < 0.9 && old.at(-1)! < 0.9, `the ends were ${old[0].toFixed(3)} and ${old.at(-1)!.toFixed(3)} m deep`);
+    assert.ok(near(deep[0], 1) && near(deep.at(-1)!, 1), `the ends are ${deep[0]} and ${deep.at(-1)} m deep`);
+    assert.ok(deep.every((d) => d >= 1 - 1e-3), 'and no plank beside them is made too short for it');
+    const middle = (p: number[]) => p.slice(Math.ceil(p.length / 4), -Math.ceil(p.length / 4)).map((d) => d.toFixed(6));
+    assert.deepEqual([deep.length, ...middle(deep)], [old.length, ...middle(old)], 'the ones in the middle are as they were');
+  }
+  // too short to give an end plank more without taking it from the next: left alone
+  const short: [number, number][] = [[0, 0], [5, 0]];
+  assert.deepEqual(planks(short, { endPlank: 1 }), planks(short, {}));
+});

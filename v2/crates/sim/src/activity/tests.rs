@@ -21,7 +21,7 @@ use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, Kind};
 
-use super::{Activities, Ask};
+use super::{Activities, Ask, CLAIMS_NOT_RESTORED};
 use crate::controller::Controller;
 use crate::ground::Piece;
 use crate::mover::Surface;
@@ -187,6 +187,7 @@ fn rules(souls: &[Id]) -> Rules {
     let mut chair = kind("thing", &["thing"]);
     chair.slots.insert(1, BTreeSet::from(["body".to_owned()]));
     Rules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (
                 GROUND.to_owned(),
@@ -945,6 +946,59 @@ fn r6370_one_activity_that_cannot_take_its_claims_again_ends_alone_and_the_rest_
     );
 }
 
+/// #7773: the second pair of the test above, taken for a crew: its member that is back has its claims again and goes on
+/// in it, only the other is to be let go by the world, and the touch's end does not end it. One that leaves is not let
+/// go again when it joins later.
+#[test]
+fn i7773_a_crew_goes_on_with_the_members_whose_claims_come_back() {
+    let mut w = world(4, 0x73);
+    let b = w.bodies.clone();
+    let whole = w.pair(0, 1, 0);
+    let crew = w.pair(2, 3, 0);
+    let back: Vec<Id> = b.iter().copied().filter(|x| *x != b[3]).collect();
+    let kinds = w.acts.kinds.values().cloned().collect();
+    let unrestored = restart(&mut w, &back, kinds);
+    assert_eq!(unrestored.len(), 1, "{unrestored:?}");
+    assert!(w.acts.finishing() && w.free(b[2]));
+
+    w.acts.reclaim(crew, &mut w.c);
+    w.acts.reclaim(whole, &mut w.c);
+    assert!(!w.acts.finishing(), "it does not end as a touch does");
+    assert!(!w.free(b[2]));
+    assert_eq!(w.acts.holder(b[2]), Some(crew));
+    assert_eq!(w.acts.holder(b[3]), None);
+    let out = |w: &World| -> Vec<(Id, Vec<Id>)> {
+        let all = w.acts.withdrawing();
+        all.iter()
+            .map(|(a, m)| (*a, m.iter().map(|m| m.body).collect()))
+            .collect()
+    };
+    assert_eq!(out(&w), [(crew, vec![b[3]])], "the whole one is left alone");
+    assert_eq!(w.acts.withdrawing_why(crew), CLAIMS_NOT_RESTORED);
+
+    let m = w.acts.members(crew).unwrap()[1].clone();
+    let ask = Ask {
+        soul: m.soul,
+        intent: m.intent,
+        at: 1_000_000,
+    };
+    w.acts
+        .leave(
+            &mut w.tree,
+            &mut w.c,
+            &mut w.moves,
+            &mut w.due,
+            &mut w.mint,
+            ask,
+            b[3],
+            crew,
+        )
+        .expect("let go");
+    assert_eq!(out(&w), []);
+    assert_eq!(w.acts.members(crew).unwrap().len(), 1);
+    assert!(!w.free(b[2]), "the one that stays keeps its claims");
+}
+
 /// #6370: a started activity that cannot take its claims again but has a node under it (a thing riding it) is named
 /// and holds nothing, and is not ended at the first tick: its end would take that node out of the tree with it.
 #[test]
@@ -1377,6 +1431,31 @@ fn member_scope_requires_start_restores_without_claims_and_leave_revokes_steps()
             .name,
         "activity-not-started"
     );
+    // #10180: before it starts it says one thing alone: how many more members it needs.
+    let short = super::Refusal {
+        name: "member.crew-missing",
+        detail: "one more".into(),
+    };
+    let said = super::WaitSaid {
+        kept: true,
+        summary: None,
+        somebody: false,
+        leaving: &[],
+    };
+    let now = 2_500;
+    let mut wait = |tested| {
+        w.acts
+            .member_wait(&mut w.tree, root, now, (&short, tested), said)
+            .map_err(|r| r.name)
+    };
+    assert_eq!(wait(None), Err("activity-not-started"));
+    let more = |more| Some(super::Tested::Members { more });
+    assert_eq!(wait(more(1)), Ok(()));
+    let node = w.tree.node(w.tree.handle(root).unwrap()).unwrap();
+    let Some(Value::Map(kept)) = node.fields().get(&super::F_MEMBER_WAIT) else {
+        panic!("not on the node")
+    };
+    assert_eq!(kept.get(&10), Some(&Value::Uint(1)));
     let second = w.ask(1, 3_000);
     w.acts
         .join(
@@ -1537,4 +1616,59 @@ fn an_activity_nodes_fields_each_take_their_own_number() {
     let twice: Vec<u64> = all.iter().copied().filter(|f| !seen.insert(*f)).collect();
     assert_eq!(twice, Vec::<u64>::new(), "{all:?}");
     assert_eq!(crate::structure::F_KEPT, replica::activity::F_KEPT);
+}
+
+/// #10060: a crew that carries with other ends than the first two who joined is read in that order until its carry is
+/// over: over a leave, over one who joins, and never in who joined first. One that carries as it joined keeps nothing.
+#[test]
+fn i10060_a_crew_is_read_in_the_order_it_carries_in_until_its_carry_is_over() {
+    let mut w = world(4, 0x60);
+    w.acts.kinds.insert(n(PAIR), crew(4));
+    let all = w.bodies.clone();
+    let act = w.pair(0, 1, 0);
+    let join = |w: &mut World, who: usize| {
+        let ask = w.ask(who, 1_000);
+        let (body, side) = (w.bodies[who], n("test:side"));
+        let revision = w.acts.live[&act].node.revision;
+        w.acts
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                act,
+                &side,
+                revision,
+            )
+            .unwrap();
+    };
+    let read = |w: &World| -> Vec<Id> {
+        let crew = w.acts.members(act).unwrap();
+        crew.iter().map(|m| m.body).collect()
+    };
+    join(&mut w, 2);
+    assert_eq!(read(&w), all[..3], "SETUP: as they joined");
+
+    // As they joined: nothing is kept, and the very same list is read.
+    w.acts.carry_as(act, &[all[0], all[1]]);
+    assert_eq!(w.acts.carried_as().count(), 0);
+    assert!(std::ptr::eq(
+        w.acts.members(act).unwrap(),
+        w.acts.everyone(act).unwrap()
+    ));
+
+    // The third held it first, then the first.
+    w.acts.carry_as(act, &[all[2], all[0]]);
+    assert_eq!(read(&w), [all[2], all[0], all[1]]);
+    assert_eq!(w.acts.joined(act), all[..3], "who opened it is as it was");
+    join(&mut w, 3);
+    assert_eq!(read(&w), [all[2], all[0], all[1], all[3]], "joined since");
+    w.leave(0, act, 2_000);
+    assert_eq!(read(&w), [all[2], all[1], all[3]], "one of its ends left");
+
+    // Over, it is read as they joined.
+    w.acts.carry_as(act, &[]);
+    assert_eq!(w.acts.carried_as().count(), 0);
+    assert_eq!(read(&w), all[1..]);
 }

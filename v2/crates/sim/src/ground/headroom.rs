@@ -88,11 +88,19 @@ fn over(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
 }
 
 impl Headroom {
-    pub(super) fn prepare(s: &Scene, boxes: &[GrownBox]) -> Result<Self, String> {
+    /// The limits of each square the scene's solids meet; with `only`, of those squares alone (#8366): the same
+    /// limits in the same order as without it, for a cut that reads no other square.
+    pub(super) fn prepare(
+        s: &Scene,
+        boxes: &[GrownBox],
+        only: Option<&BTreeSet<Square>>,
+    ) -> Result<Self, String> {
         let mut out = Self::default();
         if !s.open {
             return Ok(out);
         }
+        let squares =
+            |bb: [i32; 4]| squares(bb).filter(move |sq| only.is_none_or(|only| only.contains(sq)));
         for ((_, under, top, bb, ..), solid) in boxes.iter().zip(&s.solids) {
             if !solid.lying && *top > scene::STRIDE && *under < BAND {
                 for sq in squares(*bb) {
@@ -128,7 +136,9 @@ impl Headroom {
                 }
                 let [x, z, u, v] = bounds(&ring);
                 let bb = [x - 4, z - 4, u + 4, v + 4];
-                for sq in squares(bb) {
+                // Past the bounds by more than the rounding of an outline over the top ([`over`]), so that every
+                // top whose overlay reaches a square is found from that square.
+                for sq in squares([x - 12, z - 12, u + 12, v + 12]) {
                     nearby.entry(sq).or_default().push(faces.len());
                 }
                 faces.push((top.y, ring, bb));
@@ -309,6 +319,41 @@ impl Headroom {
         } else {
             (shapes_op(&open, &clips, OverlayRule::Difference), whole)
         }
+    }
+
+    /// The grown outlines (µm) that meet `bb` (µm) of what a body up to `height` (µm) has no room under, though the
+    /// ground is not cut for it: each once, by its coordinates, the same however the squares were cut (#8145).
+    pub(crate) fn low(&self, t: Option<&Terrain>, height: i64, bb: [i64; 4]) -> Vec<Vec<Xz>> {
+        let mut out = Vec::new();
+        if height <= BAND {
+            return out;
+        }
+        let [x, z, u, v] = bb.map(|x| x.div_euclid(SQUARE * 1000) as i32);
+        for (&sq, limits) in self.0.range((x, z)..=(u, v)) {
+            let Some(here) = overlap(bb, window(sq)) else {
+                continue;
+            };
+            for (limit, _) in limits.iter().filter(|(_, whole)| !whole) {
+                let Some(over) = overlap(here, limit.bounds.map(|x| i64::from(x) * 1000)) else {
+                    continue;
+                };
+                let low = match t.filter(|_| limit.terrain) {
+                    Some(t) => {
+                        let mut low = false;
+                        t.above(over, limit.gap.saturating_sub(height), |_| low = true);
+                        low
+                    }
+                    None => (BAND..height).contains(&limit.gap),
+                };
+                if low {
+                    let um = |p: &P| [i64::from(p.x) * 1000, i64::from(p.y) * 1000];
+                    out.push(limit.ring.iter().map(um).collect());
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     pub(crate) fn permits(

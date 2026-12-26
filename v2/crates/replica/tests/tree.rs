@@ -35,6 +35,7 @@ fn part(name: &str) -> Part {
 /// T2's fixture kinds as `commit` checks them, and the Souls T6's fixtures name.
 fn rules() -> Rules {
     Rules {
+        sizes: Default::default(),
         kinds: parse_kinds(FIXTURE_KINDS).unwrap(),
         souls: [dd(100), dd(101)].into(),
         audiences: BTreeMap::new(),
