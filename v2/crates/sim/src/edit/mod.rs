@@ -44,7 +44,7 @@ use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, plain, show};
 use safety::{Guard, Known, Who, guard, guard_kept_classes, guard_on};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The scope of the ids a plan gives placed nodes on the copy: never minted for a node of a zone.
@@ -297,15 +297,25 @@ fn plan_with(
     .map_err(|e| refused("encoding", e.to_string()))?;
     let part = Part::read(&bytes).map_err(|r| refused(r.name, r.detail))?;
     if let Some(g) = ground {
-        on_ground(copy, g, &part)?;
+        on_ground_as(copy, g, &part, checked.stood.is_some())?;
     }
     // A solid through another thing's solid (#8001): found here, off the clock; refused on the commit tick, where the
     // world's joint types set joined parts aside, after the bodies the guard judges there.
-    let overlaps = match ground {
+    let mut overlaps = match ground {
         Some(g) => safety::overlaps(copy.tree(), copy.header(), g, &part)
             .map_err(|e| refused("edit.unchecked", e))?,
         None => Vec::new(),
     };
+    // Things of one file stand through each other as they stood in the world they come from (#11065): two the edit
+    // places, or one of them and one the edit says is here of that file. Through anything else they are refused.
+    if let Some(stood) = &checked.stood {
+        let new: BTreeSet<Id> = names.values().copied().collect();
+        overlaps.retain(|o| {
+            let pair = [o.thing, o.other];
+            !(pair.iter().any(|id| new.contains(id))
+                && pair.iter().all(|id| new.contains(id) || stood.holds(*id)))
+        });
+    }
     let stood = ground.map(|g| safety::stood(copy.tree(), g, &part));
     let terrain = terrain::guard(copy.tree(), copy.header(), ground, &checked, &part)?;
     let (guard, map) = guard(&part).map_err(|e| refused("edit.unchecked", e))?;
@@ -330,6 +340,11 @@ pub const OFF_GROUND: &str = "edit.off-ground";
 /// A thing no walker meets (a loose beam, placed or moved) is held to it too, by its origin: placed in millimetres
 /// where metres were meant, it would stand 24 km off, past anyone's reach.
 pub fn on_ground(copy: &Replica, ground: Id, part: &Part) -> Result<(), Refused> {
+    on_ground_as(copy, ground, part, false)
+}
+
+/// [`on_ground`], with `stood` as [`crate::ground::open::off_ground_as`] takes it.
+fn on_ground_as(copy: &Replica, ground: Id, part: &Part, stood: bool) -> Result<(), Refused> {
     let before = copy.tree();
     let mut changed = crate::ground::changed(before, part);
     for e in &part.effects {
@@ -352,7 +367,7 @@ pub fn on_ground(copy: &Replica, ground: Id, part: &Part) -> Result<(), Refused>
         return Ok(());
     }
     terrain::grown(before, &after, ground, part)?;
-    match crate::ground::open::off_ground(before, &after, ground, &changed) {
+    match crate::ground::open::off_ground_as(before, &after, ground, &changed, stood) {
         Ok(None) => Ok(()),
         Ok(Some(why)) => Err(refused(OFF_GROUND, why)),
         Err(e) => Err(refused("edit.unchecked", e)),
@@ -1226,6 +1241,7 @@ mod doorway_lowering_tests {
             reads: Vec::new(),
             parents: Vec::new(),
             geometry: BTreeMap::new(),
+            stood: None,
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
         let lowered = effects(
@@ -1325,6 +1341,7 @@ mod doorway_lowering_tests {
             reads: Vec::new(),
             parents: Vec::new(),
             geometry: BTreeMap::new(),
+            stood: None,
         };
         let lowered = effects(
             &im.tree,
@@ -1373,6 +1390,7 @@ mod doorway_lowering_tests {
             reads: Vec::new(),
             parents: Vec::new(),
             geometry: BTreeMap::new(),
+            stood: None,
         };
         let (names, timed) = (BTreeMap::new(), Defaults::default());
         let lowered = effects(tree, tree.next(), &checked, &names, 0, &timed).unwrap();
@@ -1531,6 +1549,7 @@ mod doorway_lowering_tests {
                     solids: solids.clone(),
                 },
             )]),
+            stood: None,
         };
         let link = Id::new(Scope([0xee; 16]), 1).unwrap();
         let lowered = effects(
@@ -1731,6 +1750,7 @@ mod on_top_tests {
             reads: Vec::new(),
             parents: Vec::new(),
             geometry: BTreeMap::new(),
+            stood: None,
         };
         let made = Id::new(Scope([0xee; 16]), 1).unwrap();
         let mut names = BTreeMap::from([(1, made)]);

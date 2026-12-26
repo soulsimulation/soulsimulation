@@ -659,6 +659,10 @@ pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<
 /// name>`. It is beside the kind lines and in no kind's hash, so a world begun before it takes it at its next start.
 pub const THINGS_HOLD: &str = "# souls-things-hold ";
 
+/// The line of a world's kinds text that says its creator's edit may bring things in as they stood in another world
+/// ([`crate::edit::wire::STOOD`], #11065). A world without it refuses such an edit.
+pub const TAKES_STOOD: &str = "# souls-edit-as-it-stood";
+
 /// Every kind of things among `kinds` admits `place`: whether a thing may hold a floor is no matter of which things
 /// stood in the world when it began.
 pub fn things_admit(kinds: &mut BTreeMap<String, Kind>, place: &str) {

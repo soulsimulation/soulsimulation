@@ -715,9 +715,12 @@ fn ops_of(text: &str) -> Result<Vec<Op>, String> {
     batch_of(text).map(|(ops, _)| ops)
 }
 
-/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "ops": [...]}`: the batch sent under a build claim
-/// (#3701).
-fn batch_of(text: &str) -> Result<(Vec<Op>, Option<Name>), String> {
+/// What goes with a batch: the claim it is sent under, and what stands here of the file it brings in.
+type With = (Option<Name>, Option<crate::edit::Stood>);
+
+/// A batch as [`ops_of`] reads it, or `{"claim": "<claim id>", "stood": [["<id>", <how many>], ...], "ops": [...]}`: the
+/// batch sent under a build claim (#3701), or as it stood in another world ([`crate::edit::wire::STOOD`], #11065).
+fn batch_of(text: &str) -> Result<(Vec<Op>, With), String> {
     let v = json::parse(text)?;
     match v.get("ops") {
         Some(ops) => {
@@ -730,9 +733,21 @@ fn batch_of(text: &str) -> Result<(Vec<Op>, Option<Name>), String> {
                         .ok_or("a batch's claim is a name")?,
                 ),
             };
-            Ok((ops_in(ops)?, claim))
+            let row = |r: &json::Value| match r.arr()? {
+                [id, n] => Some((id_of_text(id.str()?)?, uint_of(Some(n), "how many").ok()?)),
+                _ => None,
+            };
+            let stood = match v.get("stood") {
+                None => None,
+                Some(rows) => Some(crate::edit::Stood(
+                    (rows.arr())
+                        .and_then(|a| a.iter().map(row).collect())
+                        .ok_or("what stands here of a batch's file is a list of [id, how many]")?,
+                )),
+            };
+            Ok((ops_in(ops)?, (claim, stood)))
         }
-        None => Ok((ops_in(&v)?, None)),
+        None => Ok((ops_in(&v)?, (None, None))),
     }
 }
 
@@ -919,14 +934,14 @@ pub fn wire_edit(
             .map_err(|_| JsError::new("scope-not-16-bytes"))?,
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
-    let (ops, claim) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
+    let (ops, with) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
     edit_intent(
         id,
         creator,
         sequence,
         basis,
         &crate::edit::wire::Asked::Batch(ops, None),
-        claim.as_ref(),
+        &with,
         false,
     )
 }
@@ -949,14 +964,14 @@ pub fn wire_edit_check(
             .map_err(|_| JsError::new("scope-not-16-bytes"))?,
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
-    let (ops, claim) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
+    let (ops, with) = batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
     edit_intent(
         id,
         true,
         sequence,
         basis,
         &crate::edit::wire::Asked::Batch(ops, None),
-        claim.as_ref(),
+        &with,
         true,
     )
 }
@@ -983,20 +998,20 @@ pub fn wire_edit_asked(
     );
     let id = Id::new(scope, counter).ok_or_else(|| JsError::new("id-counter-exhausted"))?;
     // A step's batch may be sent under a claim (`{"claim", "ops"}`, #3701), as a batch may.
-    let (asked, claim) = match asked {
-        "undo" => (Asked::Undo, None),
-        "redo" => (Asked::Redo, None),
+    let (asked, with) = match asked {
+        "undo" => (Asked::Undo, (None, None)),
+        "redo" => (Asked::Redo, (None, None)),
         "step" => {
-            let (ops, claim) =
+            let (ops, with) =
                 batch_of(ops).map_err(|e| JsError::new(&format!("edit-batch: {e}")))?;
             (
                 Asked::Batch(ops, Some((build.to_owned(), step.to_owned()))),
-                claim,
+                with,
             )
         }
         _ => return Err(JsError::new("edit-asked: undo, redo or step")),
     };
-    edit_intent(id, true, sequence, basis, &asked, claim.as_ref(), false)
+    edit_intent(id, true, sequence, basis, &asked, &with, false)
 }
 
 /// #10541: a creator's undo (or, with `redo`, redo) of the one edit of this `first`, a number from the kept edits
@@ -1130,10 +1145,11 @@ fn edit_intent(
     sequence: u64,
     basis: &[u8],
     asked: &crate::edit::wire::Asked,
-    claim: Option<&Name>,
+    (claim, stood): &With,
     check: bool,
 ) -> Result<Vec<u8>, JsError> {
-    use crate::edit::wire::{parameters_of, with_check, with_claim};
+    use crate::edit::wire::{parameters_of, with_check, with_claim, with_stood};
+    let parameters = with_claim(parameters_of(asked), claim.as_ref());
     let intent = Intent {
         actor: if creator {
             Actor::Creator(id)
@@ -1142,7 +1158,7 @@ fn edit_intent(
         },
         verb: Name::new(crate::edit::wire::VERB).ok_or_else(|| JsError::new("verb"))?,
         target: None,
-        parameters: with_check(with_claim(parameters_of(asked), claim), check),
+        parameters: with_check(with_stood(parameters, stood.as_ref()), check),
         sequence,
         basis: decode(basis).map_err(js)?.value,
         expiry: i64::MAX,

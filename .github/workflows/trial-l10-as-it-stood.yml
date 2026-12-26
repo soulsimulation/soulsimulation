@@ -1,0 +1,57 @@
+# Trial, never merged (#11065): a village comes in as it stood: its tests on Linux, its programs for a Mac.
+name: trial-l10-as-it-stood
+on: { push: { branches: ["trial/l10-as-it-stood*"] } }
+permissions: { contents: read }
+concurrency: { group: "trial-l10-as-it-stood-${{ github.run_id }}", cancel-in-progress: false }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Tests, format, lints
+        working-directory: v2
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all && git diff > ../fmt.patch; cat ../fmt.patch
+          rc=0
+          cargo test --locked --no-fail-fast -p worldd --test as_it_stood --test houses_with_rooms --test edit --test building_plan --test creator_notice || rc=1
+          cargo test --locked --no-fail-fast -p worldd --lib --bins -- answers serve edit words || rc=1
+          cargo test --locked --no-fail-fast -p replica || rc=1
+          cargo test --locked --no-fail-fast -p sim --lib -- edit ground || rc=1
+          cargo clippy --locked -p sim -p replica -p worldd --all-targets -- -D warnings || rc=1
+          exit $rc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: fmt, path: fmt.patch, retention-days: 3, if-no-files-found: warn }
+  served:
+    strategy: { fail-fast: false, matrix: { half: [0, 1] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - working-directory: v2
+        run: tools/ci.sh worldd-edit-${{ matrix.half }}
+  programs:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+          rustup target add wasm32-unknown-unknown
+          cargo build --release --locked -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -p directoryd --bin register-world
+          cargo build --release --locked -p assets --bin assets-check
+          cargo install wasm-bindgen-cli --version "$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)" --locked --root target/tools --quiet
+          cargo build -p replica --release --target wasm32-unknown-unknown --locked
+          mkdir ../bin ../lib; target/tools/bin/wasm-bindgen --target web --out-dir ../lib target/wasm32-unknown-unknown/release/replica.wasm
+          cd target/release && cp worldd gatewayd directoryd testworld register-world assets-check ../../../bin/
+          cd ../../.. && strip bin/* && tar -czf programs.tar.gz bin lib && ls -la programs.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: programs, path: programs.tar.gz, retention-days: 3, compression-level: 0 }

@@ -1130,6 +1130,7 @@ mod tests {
             reads: Vec::new(),
             parents: Vec::new(),
             geometry: BTreeMap::new(),
+            stood: None,
         }
     }
 

@@ -749,6 +749,42 @@ pub struct Checked {
     pub parents: Vec<(usize, Id)>,
     /// Wall fields prepared off-clock, indexed by the operation that installs them.
     pub geometry: BTreeMap<usize, DoorGeometry>,
+    /// Given for an edit that brings things in as they stood in another world (#11065); none for any other.
+    pub stood: Option<Stood>,
+}
+
+/// The things of a file that stand in this world already, as runs of ids (`[first, how many]`): an edit that brings in
+/// the next of them may stand those through these, for so they stood ([`wire::STOOD`], #11065).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stood(pub Vec<(Id, u64)>);
+
+impl Stood {
+    /// Whether `id` is one of them.
+    pub fn holds(&self, id: Id) -> bool {
+        self.0.iter().any(|(first, n)| {
+            first.scope() == id.scope()
+                && (id.counter().checked_sub(first.counter())).is_some_and(|k| k < *n)
+        })
+    }
+}
+
+impl Checked {
+    /// This edit as it stood in another world, given what `stood` says is here of it: only the world's own `creator` may
+    /// say so of an edit. A helper under a claim, an operator of the site and a Soul are refused by name.
+    pub fn as_it_stood(self, stood: Option<Stood>, creator: Id) -> Result<Checked, Refused> {
+        let own = Actor::Creator(creator);
+        let e = &self.edit;
+        if stood.is_some()
+            && (e.actor != own || e.claim.is_some() || crate::operator::acts(e.actor))
+        {
+            return refuse(
+                None,
+                "edit.not-as-it-stood",
+                "only the world's own creator brings things in as they stood; next: send it without that",
+            );
+        }
+        Ok(Checked { stood, ..self })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1708,6 +1744,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
         reads,
         parents,
         geometry,
+        stood: None,
     })
 }
 
