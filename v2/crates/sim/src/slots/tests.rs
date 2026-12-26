@@ -16,8 +16,8 @@ use replica::pose::{Frame, Quat, Support, Vec3, fixture};
 use replica::world_model::show;
 
 use super::{
-    PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, check_place_reach, clear_spot,
-    next_own, seated_shape, standing_reach,
+    PLACE_BY_NAME, PlaceAt, Request, STANDARD_BUILD, STANDARD_REACH, Slots, check_place_reach,
+    clear_spot, next_own, seated_shape, standing_reach,
 };
 use crate::controller::{Controller, Part, Stance};
 use crate::ground::Piece;
@@ -7078,7 +7078,10 @@ fn i10926_one_that_nobody_drives_is_got_on_where_it_stands_for_as_long_as_it_sta
     // It stands with half a second of its stop left.
     let stood = course.clocked(9 * S + S / 2, 0, 0).expect("a clock");
     calls(&mut w, &stood);
-    assert!(asks(&w, 12 * S, -1).is_err(), "driven, it is about to leave");
+    assert!(
+        asks(&w, 12 * S, -1).is_err(),
+        "driven, it is about to leave"
+    );
     w.slots.stays(w.chair, true);
     calls(&mut w, &stood);
     assert!(asks(&w, 12 * S, -1).is_ok(), "kept with its calls");

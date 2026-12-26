@@ -2159,9 +2159,7 @@ impl Slots {
         let same = |k: &usize| line.stops.iter().any(|(j, s, _)| j == k && s == stop);
         let comes = (t.next(at, None, 2 * line.stops.len()).into_iter())
             .filter(|s| same(&s.station) && s.arrives > at)
-            .find(|s| {
-                line.stays || s.leaves.saturating_add(line.waits) >= at.saturating_add(walk)
-            });
+            .find(|s| line.stays || s.leaves.saturating_add(line.waits) >= at.saturating_add(walk));
         let Some(comes) = comes else {
             return self.boardable(thing, now);
         };

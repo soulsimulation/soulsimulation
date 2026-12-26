@@ -10520,10 +10520,9 @@ impl Clock {
                 &b.town,
                 (now, self.tick_us),
                 &|thing| forms.coming(thing),
-                (
-                    &|who| self.closed.tells_of(live, who, None),
-                    &|body| self.away.is_gone(acts::soul_of(live, body), now),
-                ),
+                (&|who| self.closed.tells_of(live, who, None), &|body| {
+                    self.away.is_gone(acts::soul_of(live, body), now)
+                }),
             );
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {

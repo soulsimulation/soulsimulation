@@ -116,9 +116,9 @@ impl Section {
             None => None,
             Some(name) => {
                 let slots = entry.get("slots").and_then(Json::obj)?;
-                let mut places = (1u64..).zip(slots).filter(|(_, (_, s))| {
-                    s.get("admits").and_then(Json::str) == Some("body")
-                });
+                let mut places = (1u64..)
+                    .zip(slots)
+                    .filter(|(_, (_, s))| s.get("admits").and_then(Json::str) == Some("body"));
                 Some(places.find(|(_, (k, _))| Some(k.as_str()) == name.str())?.0)
             }
         };

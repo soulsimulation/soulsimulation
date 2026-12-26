@@ -15,6 +15,7 @@
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
 import { earlyIn } from './source/early-rows.ts';
+import { kindEntry } from './kind-entries.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
 
@@ -80,6 +81,20 @@ export function thingState(n: NodeLike, kinds?: Record<string, KindFields>): Rec
   const tint = tintState(n.tint), out = kindFields(n, kinds);
   return tint === undefined ? out : { ...out, tint };
 }
+
+/** #10926: the number of the place a kind's thing is driven from as it goes along its line (its entry's `ride.line.driver`);
+ *  null for a kind that has none, or whose entry the page has not. */
+function wheelOf(kind: string): number | null {
+  const bytes = kindEntry(kind.split('@')[0]);
+  if (!bytes) return null;
+  let at = wheels.get(bytes);
+  if (at === undefined) {
+    const e = JSON.parse(new TextDecoder().decode(bytes)) as { ride?: { line?: { driver?: unknown } }; slots?: Record<string, unknown> };
+    wheels.set(bytes, at = Object.keys(e.slots ?? {}).findIndex((k) => k === e.ride?.line?.driver) + 1 || null);
+  }
+  return at;
+}
+const wheels = new WeakMap<Uint8Array, number | null>();
 
 function kindFields(n: NodeLike, kinds?: Record<string, KindFields>): Record<string, boolean | number | string> | null {
   const fields = n.fields ?? {}, entry = typeof fields[F_ENTRY] === 'string' ? (fields[F_ENTRY] as string) : n.kind;
@@ -420,6 +435,30 @@ export class WorldState {
   /** The layer's entity of each thing with a state or a new place, as the last look read it. */
   private readonly seen = new Map<string, EntityLike | undefined>();
 
+  /** #10926: whoever sits where their thing is driven from, and that thing: it is drawn `driven`, its headlamps lit. */
+  private readonly drivers = new Map<string, string>();
+
+  /** A thing's state as its fields have it (`thingState`), and whether somebody drives it, for one that is driven. */
+  private stateOf(n: NodeLike): Record<string, boolean | number | string> | null {
+    const s = thingState(n);
+    return wheelOf(n.kind) === null ? s : { ...s, driven: [...this.drivers.values()].includes(n.id) };
+  }
+  /** Body `id` sits where `thing` is driven from, or no longer in any such place: the things that changes are drawn so from `tick`. */
+  private drives(id: string, thing: string | undefined, tick: number): void {
+    const was = this.drivers.get(id);
+    if (was === thing) return;
+    if (thing === undefined) this.drivers.delete(id); else this.drivers.set(id, thing);
+    for (const t of [was, thing]) {
+      const n = t === undefined ? undefined : this.nodes.get(t);
+      if (n?.origin) { this.again.add(n.origin); this.things.set(n.origin, this.stateOf(n)!); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
+    }
+  }
+  /** Where body `n` sits now (`drives`). */
+  private sits(n: NodeLike, tick: number): void {
+    const on = n.parent !== null && n.slot ? this.nodes.get(n.parent) : undefined;
+    this.drives(n.id, on && wheelOf(on.kind) === n.slot ? on.id : undefined, tick);
+  }
+
   /** Listens to the reader worker beside the bridge (which takes its `onmessage`); returns it. */
   watch<W extends { addEventListener(type: 'message', fn: (e: MessageEvent) => void): void }>(w: W): W {
     w.addEventListener('message', (e: MessageEvent) => this.receive(e.data as Msg));
@@ -460,7 +499,7 @@ export class WorldState {
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
       if (isOpenGround(n)) { this.ground = groundPaletteOf(n); this.ticks.set(GROUND, tick); }
       if (!n.origin) continue;
-      const s = thingState(n);
+      const s = this.stateOf(n);
       if (s) { this.again.add(n.origin); this.things.set(n.origin, s); this.ticks.set(n.origin, tick); this.origins.set(n.id, n.origin); }
       // a thing of the captured world (an old entity id, not a building's room or floor) whose place has changed
       if (!n.pos || n.origin.includes('/')) continue;
@@ -468,6 +507,7 @@ export class WorldState {
       if (was === undefined) { this.first.set(n.id, at); this.unchecked.add(n.id); fresh.push(n.id); }
       else if (was !== at || this.moved.has(n.origin) || this.returned.has(n.id)) { this.origins.set(n.id, n.origin); this.ticks.set(n.origin, tick); moves = true; }
     }
+    for (const n of c.nodes) if (isBody(n)) this.sits(n, tick);
     // once every frame of this message is in: a thing of the captured world in a hand is not drawn by the layer
     const on = this.ridersOf(shifted, fresh);
     for (const n of on) this.ticks.set(n.origin!, tick);
@@ -493,6 +533,7 @@ export class WorldState {
 
   /** A node gone from the stream: its thing is not drawn by the layer from `tick`. */
   private remove(id: string, tick: number): void {
+    this.drives(id, undefined, tick);
     this.nodes.delete(id); this.changed.delete(id); this.riders.delete(id); this.carriers.delete(id);
     const o = this.origins.get(id); if (o) { forgetText(o); this.again.delete(o); this.seen.delete(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.seen.delete(was); this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
@@ -523,12 +564,13 @@ export class WorldState {
     for (const e of held) { this.stash.set(e.id, e); if (this.holding.has(e.id)) this.handOut.add(e.id); }
   }
 
-  /** Every thing's state read again from its fields (the kinds' state table has arrived: `setKindFields`). */
+  /** Every thing's state read again from its fields (the kinds' state table has arrived, `setKindFields`, or their entries). */
   restate(): void {
     this.quiet = null;
+    for (const n of this.nodes.values()) if (isBody(n)) this.sits(n, 0);
     for (const n of this.nodes.values()) {
       if (!n.origin) continue;
-      const s = thingState(n);
+      const s = this.stateOf(n);
       if (s) { this.things.set(n.origin, s); this.origins.set(n.id, n.origin); if (!this.ticks.has(n.origin)) this.ticks.set(n.origin, 0); }
     }
   }

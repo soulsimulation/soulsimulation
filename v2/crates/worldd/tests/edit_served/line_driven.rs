@@ -22,7 +22,11 @@ fn stands(c: &Calls) -> bool {
 fn stays(l: &Line, s: u64) {
     let (at, from) = (where_is(&l.w, l.bus), logged_all(&l.w).len());
     pass(&l.w, Duration::from_secs(s));
-    assert_eq!(l.entries(from), Vec::<Vec<Change>>::new(), "nothing written");
+    assert_eq!(
+        l.entries(from),
+        Vec::<Vec<Change>>::new(),
+        "nothing written"
+    );
     assert_eq!(where_is(&l.w, l.bus), at, "it stands");
 }
 
@@ -81,7 +85,10 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     // The fourth finds the wheel alone free: they are not put there, and hear how it is taken.
     for verb in ["eden:board", "eden:sit"] {
         let got = hands[3].act(verb, l.bus, BTreeMap::new());
-        println!("#10926 {verb} with the wheel alone free: {} {}", got.reason, got.detail);
+        println!(
+            "#10926 {verb} with the wheel alone free: {} {}",
+            got.reason, got.detail
+        );
         assert_eq!(got.kind, 2, "{verb}: {got:?}");
         assert_eq!(got.reason, sim::slots::PLACE_BY_NAME, "{verb}: {got:?}");
         assert!(got.detail.contains(ask), "{verb}: {got:?}");
@@ -94,7 +101,10 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     assert_eq!(l.seat(bodies[3]).1, Some(WHEEL));
     assert_eq!(told(&l), "", "somebody drives it");
     let twice = hands[4].act(DRIVE, l.bus, BTreeMap::new());
-    println!("#10926 the wheel is taken: {} {}", twice.reason, twice.detail);
+    println!(
+        "#10926 the wheel is taken: {} {}",
+        twice.reason, twice.detail
+    );
     assert_eq!(twice.kind, 2, "one drives it: {twice:?}");
     let said = l.at("stop_2");
     assert_eq!((said.alone, said.waits), (None, None));
@@ -106,7 +116,10 @@ fn i10926_a_bus_goes_only_with_somebody_at_its_wheel() {
     // Between two stops the driver cannot get off; at the next they do, and the bus stays with its riders.
     l.between(3_000);
     let rose = alone(&mut hands[3], "eden:rise");
-    assert_eq!((rose.kind, rose.reason.as_str()), (2, "boarding-frame-away"));
+    assert_eq!(
+        (rose.kind, rose.reason.as_str()),
+        (2, "boarding-frame-away")
+    );
     l.at("stop_3");
     let rose = alone(&mut hands[3], "eden:rise");
     assert_eq!(rose.kind, 1, "the driver gets off: {rose:?}");

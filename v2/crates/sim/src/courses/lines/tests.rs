@@ -393,7 +393,13 @@ fn i10926_with_nobody_at_its_wheel_it_stands_at_its_next_stop() {
     let end = gone + way + 500 * S;
     for boarding in [Boarding::None, Boarding::Crossing(who(1))] {
         // Somebody gets on as it stands without a driver; nobody does once it is driven.
-        let boards = |now: Micros| if now < there { boarding } else { Boarding::None };
+        let boards = |now: Micros| {
+            if now < there {
+                boarding
+            } else {
+                Boarding::None
+            }
+        };
         let (did, course, _) = run_driven(&laid, 60 * S, end, boards, |now| {
             (there..gone).contains(&now)
         });
@@ -411,7 +417,10 @@ fn i10926_with_nobody_at_its_wheel_it_stands_at_its_next_stop() {
         assert!((there..=there + TICK).contains(&did[2].0), "at once");
         // It goes on where it stood, as far as its stop had come: nothing of its way is left out.
         let late = did[3].0 - there;
-        assert!((stands - 3 * TICK..=stands + TICK).contains(&late), "{late}");
+        assert!(
+            (stands - 3 * TICK..=stands + TICK).contains(&late),
+            "{late}"
+        );
         let on = did[4].0 - did[3].0;
         assert!((way - 2 * TICK..=way + 2 * TICK).contains(&on), "{on}");
         let table = course.load().unwrap();
@@ -818,7 +827,11 @@ fn an_entry_says_it_and_one_that_says_half_of_it_has_no_line() {
     let slots = r#""slots":{"rack":{"admits":"thing"},"wheel":{"admits":"body"}},"ride""#;
     let driven = |by: &str| {
         let says = format!(r#""driver":"{by}","waits_ms""#);
-        read(&whole.replacen(r#""ride""#, slots, 1).replace(r#""waits_ms""#, &says))
+        read(
+            &whole
+                .replacen(r#""ride""#, slots, 1)
+                .replace(r#""waits_ms""#, &says),
+        )
     };
     assert_eq!(s.driver, None, "by itself");
     assert_eq!(driven("wheel").unwrap().driver, Some(2));
