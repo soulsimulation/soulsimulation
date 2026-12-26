@@ -48,10 +48,13 @@ test('#10979: a page opens on one of two settlements, never the ground between; 
   two.dispose(); one.dispose();
 });
 
-test('new ground under a town that is still filling in draws again only what stands there already (#10979)', async () => {
-  const layer = await layerWith([{ id: 'here', p: [0, 0], boxes: [] }, { id: 'later', p: [20, 0], boxes: [] }]), l = layer as unknown as { filling: boolean; drawn: Map<string, unknown>; draw(e: { id: string }): void; settle(tiles: Set<string>): void };
-  const drew: string[] = [], had = l.drawn; l.drawn = new Map([['here', {}]]); l.draw = (e) => { drew.push(e.id); };
-  l.filling = true; l.settle(new Set(['0,0'])); assert.deepEqual(drew.splice(0), ['here'], 'the fill draws the rest, in its slices');
-  l.filling = false; l.settle(new Set(['0,0'])); assert.deepEqual(drew, ['here', 'later']);
+test('new ground under a town that is still filling in is no one task: a road a frame, and what is not drawn is left to the fill (#10979)', async () => {
+  const layer = await layerWith(['bench', 'road', 'way', 'later'].map((id) => ({ id, p: [0, 0] as [number, number], boxes: [] })));
+  const l = layer as unknown as { filling: boolean; drawn: Map<string, unknown>; reaches(): boolean; draw(e: { id: string }, ease: boolean, force: boolean): void; settle(tiles: Set<string>): void; settleNext(until: number): void };
+  const drew: string[] = [], had = l.drawn; l.drawn = new Map([['bench', {}], ['road', { world: true }], ['way', { world: true }]]); l.reaches = () => true; l.draw = (e, _, force) => { drew.push(e.id + (force ? '!' : '')); };
+  l.filling = true; l.settle(new Set(['0,0'])); assert.deepEqual(drew.splice(0), ['bench']);
+  l.settle(new Set(['1,0'])); assert.deepEqual(drew.splice(0), ['bench']);
+  l.settleNext(0); assert.deepEqual(drew.splice(0), ['road!']); l.settleNext(0); assert.deepEqual(drew.splice(0), ['way!']); l.settleNext(0); assert.deepEqual(drew, [], 'once each');
+  l.filling = false; l.settle(new Set(['0,0'])); assert.deepEqual(drew, ['bench', 'road!', 'way!', 'later'], 'a creator\'s edit is drawn at once, as ever');
   l.drawn = had; layer.dispose();
 });
