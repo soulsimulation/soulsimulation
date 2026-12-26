@@ -106,6 +106,64 @@ impl Top {
     }
 }
 
+/// How a thing laid along a line is walked above the ground (#11070, `geometry.deck`): a bridge, a pier, a raised path.
+/// The world gives it one floor along its line, plank by plank (`sim::decks`); without the word a thing laid along a line
+/// is drawn and nothing more. Lengths are whole mm:
+///
+/// - `width_mm`: how wide it is walked where the thing has no width of its own;
+/// - `rise_mm`: how much higher its middle lies than its ends, from bank to bank (0 when left out);
+/// - `over_water_mm`, in its stead: it is level, so far over the water under it, and has a bank at its first end alone;
+/// - `platform_mm`: with it, how long and wide a platform its other end has (none when left out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deck {
+    pub width: i64,
+    pub rise: i64,
+    pub over_water: Option<i64>,
+    pub platform: i64,
+}
+
+impl Deck {
+    /// How wide a deck may be, mm: from what a body needs to walk on it.
+    pub const WIDTH: std::ops::RangeInclusive<i64> = 600..=20_000;
+
+    /// The deck `entry` states, none where it states none, or why it cannot be read.
+    pub fn read(entry: &Value) -> Result<Option<Deck>, String> {
+        let Some(d) = entry.get("geometry").and_then(|g| g.get("deck")) else {
+            return Ok(None);
+        };
+        let keys = ["width_mm", "rise_mm", "over_water_mm", "platform_mm"];
+        let Some(stated) = d.obj() else {
+            return Err("geometry.deck is an object".to_owned());
+        };
+        if let Some((k, _)) = stated.iter().find(|(k, _)| !keys.contains(&k.as_str())) {
+            return Err(format!("geometry.deck.{k} is none of {}", keys.join(", ")));
+        }
+        let read = |key: &str, within: std::ops::RangeInclusive<i64>| {
+            let what = format!("geometry.deck.{key}");
+            let v = d.get(key).map(|v| whole(Some(v), &what)).transpose()?;
+            match v.filter(|v| !within.contains(v)) {
+                Some(_) => Err(format!("{what} is {} to {} mm", within.start(), within.end())),
+                None => Ok(v),
+            }
+        };
+        let width = read("width_mm", Deck::WIDTH)?.ok_or("geometry.deck states width_mm")?;
+        let (rise, over_water) = (read("rise_mm", 0..=10_000)?, read("over_water_mm", 200..=10_000)?);
+        let platform = read("platform_mm", 1_000..=20_000)?;
+        if rise.is_some() && over_water.is_some() {
+            return Err("geometry.deck states rise_mm or over_water_mm, not both".to_owned());
+        }
+        if platform.is_some() && over_water.is_none() {
+            return Err("geometry.deck states platform_mm only with over_water_mm".to_owned());
+        }
+        Ok(Some(Deck {
+            width,
+            rise: rise.unwrap_or(0),
+            over_water,
+            platform: platform.unwrap_or(0),
+        }))
+    }
+}
+
 /// Everything an entry declares a thing is walked on and up.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ways {
