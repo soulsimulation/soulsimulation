@@ -249,6 +249,24 @@ stop() {
 }
 trap stop EXIT
 trap 'exit 0' INT TERM
+# What a copy does with the time its computer slept or it was stopped (slept.mjs, #10888): said, and after a sleep made
+# good by a restart of the world alone.
+CLOCK=
+clock() {
+  local line again=
+  while IFS= read -r line; do
+    case $line in SAY=*) echo "time  ${line#SAY=}" ;; RESTART=1) again=1 ;; STATE=*) CLOCK=${line#STATE=} ;; esac
+  done < <(node "$V2/tools/dev/slept.mjs" "$1" "$DIR" "$CLOCK")
+  [ -n "$again" ] || return 0
+  restart_world
+  CLOCK="$(date +%s)000 ${CLOCK#* }"   # from here on only what the new program writes counts
+}
+slept() {
+  local health=
+  read -r -d '' health 2> /dev/null < world/health.json || true
+  [ -n "$CLOCK" ] || [[ $health =~ \"ahead_ms\":-[0-9]{5} ]] || return 0
+  clock look
+}
 # start <name> <command...>: in the background, its output in logs/<name>.log.
 start() {
   local name=$1
@@ -361,6 +379,7 @@ until_ready directoryd said logs/directoryd.log "listening on $DIRECTORY"
 # The world's folder and socket by their full paths: a `pkill -f` aimed at another run's world then cannot match this
 # one (the same relative words in every run's command line let one run's cleanup stop every local world).
 rm -f w.sock
+[ -z "$BORN" ] || clock since   # how long it was stopped: read before the world writes again
 start worldd "${SERVE[@]}"
 WORLDD=$((${#PIDS[@]} - 1))
 # its ready signal: the "listening <socket>" line it prints once it serves (views/world.json can come after it, below)
@@ -468,7 +487,10 @@ if [ -n "$COPY" ]; then
 fi
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a
 # SIGTERM from outside this run, which a world server answers with no line of its own).
+SECOND=0
 while sleep 1; do
+  SECOND=$((SECOND + 1))
+  [ -z "$COPY" ] || [ $((SECOND % 10)) != 0 ] || slept
   for k in "${!PIDS[@]}"; do
     kill -0 "${PIDS[$k]}" 2> /dev/null && continue
     status=0
