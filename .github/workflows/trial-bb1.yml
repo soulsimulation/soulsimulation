@@ -2,7 +2,7 @@
 name: trial-bb1
 on: { push: { branches: [trial/bb1-bombay] } }
 permissions: { contents: read }
-env: { BRAIN_MODE: fake }
+env: { BRAIN_MODE: fake, BB1_PART: after4 }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
 jobs:
   programs:

@@ -78,6 +78,20 @@ expect ok "check" bring check
 if [ $bad != 0 ]; then say "$bad THINGS ARE NOT AS THEY SHOULD BE: ended here"; sudo journalctl --no-pager -n 60 -u souls-host -u souls-directory -u 'worldd@*' -o cat | sed -E 's/[0-9a-f]{32}/<id>/g' | cut -c1-240; for n in alpha beta gamma; do echo "$n: $(sudo sh -c "ls -l $D/worlds/worlds/*/tokens" | wc -l) tokens files"; done; exit 1; fi
 as_before "after the refusals and the check"
 
+if [ "${BB1_PART:-}" = after4 ]; then
+  MORE=(--memory 4G); A="sudo env PATH=$PATH node $L/ops/archive-world.mjs"
+  how() { echo "     its unit: $(systemctl is-active "worldd@$W"), its gateway: $(systemctl is-active "souls-gateway@$W"); listed: $(curl -sS $DIR/v1/worlds | grep -c bombay-beach); its route: $(sudo node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).worlds["bombay-beach"]?"yes":"none"' $D/routes/worlds.json); slug: $([ -e /var/lib/souls-routes/slugs/bombay-beach ] && echo yes || echo none); $(bring state | tail -1)"; units | grep -v "$W" > /tmp/units1; diff /tmp/units0 /tmp/units1 && yes "$1, no other unit started again" || nay "other units differ"; }
+  away() { $A archive bombay-beach > /tmp/out 2>&1; local n; n=$(grep -oE -- '--souls [0-9]+' /tmp/out | tail -1 | cut -d' ' -f2); expect ok "$1: archive --souls ${n:-?}" $A archive bombay-beach --confirm bombay-beach --souls "${n:-0}"; }
+  say "STEP 4 DONE, STEP 5 NOT: taken away"
+  for k in 1 2 3 4; do expect ok "step $k" bring $k; done; W=$(sudo cat $D/bring-in/bombay-beach/name); how "after step 4"
+  expect ok "back says how" bring back; away "after step 4"; how "archived after step 4"
+  say "AND ON FROM THERE"
+  expect ok "restore" $A restore bombay-beach; how "restored after step 4"
+  expect ok "step 5" bring 5; expect ok "step 6" bring 6; how "after step 6"
+  away "after step 6"; how "archived after step 6"; expect ok "restore" $A restore bombay-beach; how "restored after step 6"
+  kill $launcher 2> /dev/null; say "$([ $bad = 0 ] && echo "ALL AS IT SHOULD BE" || echo "$bad THINGS ARE NOT AS THEY SHOULD BE")"; exit $((bad > 0))
+fi
+
 for n in 1 2 3; do
   say "STOPPED AFTER STEP $n, THEN BACK"
   for k in $(seq 1 $n); do expect ok "step $k" bring $k; done
