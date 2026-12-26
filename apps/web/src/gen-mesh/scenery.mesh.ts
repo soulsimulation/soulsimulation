@@ -153,7 +153,8 @@ export function fromRoadEnds(path: V2[], rect: Rect, w: number, ways: readonly {
     }
     if (!end) continue;
     const at = end.p, inside: V2[] = [at, ...rest.slice(end.i, cross.i).filter(([x, z]) => Math.hypot(x - at[0], z - at[1]) > w), edge]; if (!free(inside)) continue;
-    on.push({ inside, out: piece }); rest = [...rest.slice(0, end.i), end.p];
+    const [ax, az] = rest[end.i - 1], [bx, bz] = rest[end.i], t = end.s - end.i;   // what is left ends on the line itself, so its other half lies where it lay
+    on.push({ inside, out: piece }); rest = [...rest.slice(0, end.i), [ax + (bx - ax) * t, az + (bz - az) * t]];
   }
   return { on, rest };
 }

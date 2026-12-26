@@ -62,7 +62,7 @@ test('the way begins at the end nearest the edge and leaves the rest as it was',
   const rect: [number, number, number, number] = [-100, -100, 100, 100], way: P[] = [[-300, 0], [0, 0], [0, 300]];
   const { on, rest } = fromRoadEnds(way, rect, 10, [{ line: [[-60, 1], [0, 0], [0, 50]], w: 10 }, { line: [[0, 60], [0, 80]], w: 10 }]);
   assert.deepEqual(on.map((o) => [o.inside[0], o.inside.at(-1), o.out.at(-1)]).sort(), [[[-60, 1], [-100, 0], [-300, 0]], [[0, 80], [0, 100], [0, 300]]].sort());
-  assert.deepEqual(rest, [[-60, 1], [0, 0], [0, 80]]);
+  assert.deepEqual(rest.map((p) => p.map((v) => Math.round(v * 1000) / 1000 + 0)), [[-60, 0], [0, 0], [0, 80]]);
   // an end beside the line, a point of the way close ahead of it: no step sideways
   assert.deepEqual(fromRoadEnds([[-300, 0], [-51, 0], [300, 0]], rect, 10, [{ line: [[-50, 4], [50, 4]], w: 10 }]).on.map((o) => o.inside).sort(), [[[-50, 4], [-100, 0]], [[50, 4], [100, 0]]]);
   assert.deepEqual(fromRoadEnds(way, rect, 10, []), { on: [], rest: way });
