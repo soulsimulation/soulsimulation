@@ -268,21 +268,30 @@ async fn an_act_makes_a_creators_thing_with_its_fields_and_again_after_a_restart
     println!("lit: {now:?}");
     assert_eq!(now.len(), 1, "one candle for the other: {now:?}");
     assert_ne!(now[0].0, unlit, "a new thing");
-    assert_eq!((&*now[0].1, &now[0].2), ("mine:candle", &Some(Value::Uint(1))));
+    assert_eq!(
+        (&*now[0].1, &now[0].2),
+        ("mine:candle", &Some(Value::Uint(1)))
+    );
     does(&mut h, "mine:brew", fire);
     let now = held(&w, body);
     println!("brewed: {now:?}");
     let minty = Value::Text(Name::new("mine:minty").unwrap());
     assert_eq!(now.len(), 2, "{now:?}");
     assert_eq!(&*now[1].1, "mine:mug");
-    assert_eq!((&now[1].2, &now[1].3), (&Some(Value::Uint(250)), &Some(minty)));
+    assert_eq!(
+        (&now[1].2, &now[1].3),
+        (&Some(Value::Uint(250)), &Some(minty))
+    );
     // The library's own, which an act could make with its fields before, still is.
     does(&mut h, "mine:tidy", fire);
     does(&mut h, "mine:lend", fire);
     let now = held(&w, body);
     println!("lent: {now:?}");
     assert_eq!(now.len(), 2, "{now:?}");
-    assert_eq!((&*now[0].1, &now[0].2), ("eden:candle", &Some(Value::Uint(1))));
+    assert_eq!(
+        (&*now[0].1, &now[0].2),
+        ("eden:candle", &Some(Value::Uint(1)))
+    );
 
     // Started again: what was made is as it was, and the act makes another.
     let sequence = h.sequence;
@@ -299,6 +308,9 @@ async fn an_act_makes_a_creators_thing_with_its_fields_and_again_after_a_restart
     println!("again: {again:?}");
     assert_eq!(again.len(), 2, "{again:?}");
     assert_ne!(again[1].0, now[1].0, "another candle");
-    assert_eq!((&*again[1].1, &again[1].2), ("mine:candle", &Some(Value::Uint(1))));
+    assert_eq!(
+        (&*again[1].1, &again[1].2),
+        ("mine:candle", &Some(Value::Uint(1)))
+    );
     drop(process);
 }

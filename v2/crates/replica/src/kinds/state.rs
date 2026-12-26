@@ -337,7 +337,8 @@ mod tests {
     #[test]
     fn i11041_a_new_thing_is_given_the_fields_its_kind_has_at_values_they_take() {
         let entry = crate::rules::json::parse(ENTRY).unwrap();
-        let says = |name: &str, to: &str| made(&entry, name, &crate::rules::json::parse(to).unwrap());
+        let says =
+            |name: &str, to: &str| made(&entry, name, &crate::rules::json::parse(to).unwrap());
         for (name, to) in [
             ("lit", "true"),
             ("fuel", "0"),
@@ -357,10 +358,26 @@ mod tests {
             ("note", r#""hot""#, format!("{given} note")),
             ("water", "3", format!("{given} water")),
             ("lid", r#"{"arg": "lid"}"#, format!("{given} lid")),
-            ("lit", "1", "eden:stove's lit is true or false, not 1".to_owned()),
-            ("fuel", "7", "eden:stove's fuel is a whole number, 0 to 6, not 7".to_owned()),
-            ("fuel", "true", "eden:stove's fuel is a whole number, 0 to 6, not true".to_owned()),
-            ("left", "-1", "eden:stove's left is a whole number, 0 or more, not -1".to_owned()),
+            (
+                "lit",
+                "1",
+                "eden:stove's lit is true or false, not 1".to_owned(),
+            ),
+            (
+                "fuel",
+                "7",
+                "eden:stove's fuel is a whole number, 0 to 6, not 7".to_owned(),
+            ),
+            (
+                "fuel",
+                "true",
+                "eden:stove's fuel is a whole number, 0 to 6, not true".to_owned(),
+            ),
+            (
+                "left",
+                "-1",
+                "eden:stove's left is a whole number, 0 or more, not -1".to_owned(),
+            ),
             (
                 "stage",
                 r#""burnt""#,

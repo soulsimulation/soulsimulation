@@ -42,7 +42,10 @@ pub fn checked(edit: &Edit, boot: &Json, tree: &Tree) -> Result<(), Refused> {
                 let own = (new.iter().map(|(_, d)| d.clone()))
                     .find(|d| d.full == kind)
                     .or_else(|| defined_named(tree, kind));
-                let Some(entry) = own.as_ref().map(|d| &d.entry).or_else(|| boot.get(plain(kind)))
+                let Some(entry) = own
+                    .as_ref()
+                    .map(|d| &d.entry)
+                    .or_else(|| boot.get(plain(kind)))
                 else {
                     continue;
                 };
