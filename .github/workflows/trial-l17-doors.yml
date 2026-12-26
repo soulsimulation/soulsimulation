@@ -1,6 +1,6 @@
-# Trial, never merged (#10991, #10974): Build's boxes, and a creator's own kinds, on a local world's built page, filmed on a hosted Mac.
-name: trial l17 films
-on: { push: { branches: [trial/l17-films] } }
+# Trial, never merged (#11023): twenty fresh pages of a local world whose doors stand open, before and after, on a hosted Mac.
+name: trial l17 doors
+on: { push: { branches: [trial/l17-doors-run] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,9 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: look, ref: 06983d0ef33ab3747e1af114065811030755a30e, worlds: 'hello-hamlet:look:12 hello-hamlet:look:22 hello-hamlet:mends:12' }
-          - { name: own-after, ref: 1fa70d496ee9321eec3917301ade6ce24d2d556d, worlds: 'hello-hamlet:own:12 mars-bombay-beach:all:12' }
-          - { name: own-before, ref: f1c7112a25f3aa4ada77c1a27b85d1aa2591be34, worlds: 'hello-hamlet:own:12 mars-bombay-beach:all:12' }
+          - { name: doors-before, ref: 6a483de9eed2e4307cd61c4b54ad386d00b8a3e3, worlds: 'hello-hamlet:doors:12' }
+          - { name: doors-after, ref: 78d467036a64e51ba86b04cf1105da197296d4f8, worlds: 'hello-hamlet:doors:12' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
