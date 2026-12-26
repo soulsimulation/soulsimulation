@@ -16,7 +16,6 @@
 //              together, what is reserved and who speaks (stream.mjs): for a look at that difference, not for a contest.
 // --eye, --at  where the page's camera stands, and looks, until Broadcast takes it. A page left to itself is filmed by a
 //              Broadcast of its own before, seeded by the moment it loaded, and what that one showed last steers the next.
-// --until      stops the film so many seconds in. --after <that film> goes on with it, in a take of its own (parts.mjs).
 // --hold       the page is answered so many seconds late: to see that a film does not hang on how fast a page loads.
 // --deadline   when the whole take is given up, nothing kept (default: three minutes, the lead and ten times the span).
 //
@@ -40,7 +39,6 @@ import { splicePage, buildFile, typeOf } from '../../look-proof/serve.mjs';
 import { blackFrames } from '../../launch-video/black-frames.mjs';
 import { gpuArgs } from '../take.mjs';
 import { generationFor, Live, readStream } from './stream.mjs';
-import { apart, goesOnAt, join2, soFar } from './parts.mjs';
 
 const SITE = 'https://recorded.invalid', WORLD = 'recorded', TICK_US = 50_000, SETTLE_S = 3, STEADY_S = 15, RUN_IN_S = 5;
 /** What a page asks its site and its world's door for (who is here, which worlds there are): a recording has neither. */
@@ -140,27 +138,22 @@ export function momentsOf(ticks, fps = 30) {
 
 /** Films, or fails within the deadline with nothing left where the film should be. */
 export async function film(o) {
-  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? 60) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.new.mp4`, `${out}.list.json`, `${out}.run.json`, `${out}.track.json`]) rmSync(f, { force: true }); };
+  const out = resolve(o.out), ms = (o.deadline ?? 180 + (o.lead ?? 60) + 10 * (o.to - o.from)) * 1000, open = [], drop = () => { for (const f of [out, `${out}.list.json`, `${out}.run.json`, `${out}.track.json`]) rmSync(f, { force: true }); };
   mkdirSync(dirname(out), { recursive: true }); drop();
   const work = take({ ...o, out }, open); work.catch(() => { /* after the deadline nobody waits for it */ });
   try { return await within(work, ms, 'the film'); }
   catch (e) { for (const c of open) c.kill?.(); await within(Promise.all(open.map((c) => c.close?.())), 15_000, 'closing the browser').catch(() => { /* the process ends it */ }); drop(); throw e; }
 }
 
-async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = 60, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, until = null, after = null, log = () => {} }, open) {
+async function take({ recording, from, to, out, query = '', seed = 1, build = join(REPO_ROOT, 'apps/web/dist'), lead = 60, hour = null, size = '1280x720', fps = 30, past = false, gpu = null, eye = '0,60,60', at = '0,0,0', hold = 0, log = () => {} }, open) {
   if (!past && lead < 30) throw Error('--lead is less than 30 s');
   if (!(to > from)) throw Error('--to is before --from');
-  if (past && (after || until !== null)) throw Error('the page\'s replay is filmed in one take');
   recording = resolve(recording); build = resolve(build);
   const [width, height] = size.split('x').map(Number), worldDir = join(recording, 'world'), gens = readStream(worldDir);
   const cast = existsSync(join(recording, 'cast.json')) ? JSON.parse(readFileSync(join(recording, 'cast.json'), 'utf8')) : null;
   const zeroUs = cast?.from_us ?? gens[0].parts[0].from, startMs = Math.round(zeroUs / 1000 + from * 1000), openMs = startMs - lead * 1000, seconds = to - from;
   // the past is read from the history, and its page is a live one a little after the recording's end
   const generation = past ? gens.at(-1) : generationFor(gens, openMs * 1000, (startMs + seconds * 1000) * 1000), live = new Live(generation);
-  // a film in two takes (parts.mjs): this one keeps the pictures `begin` to `n`
-  const before = after ? soFar(resolve(after)) : null, begin = before ? goesOnAt(before, fps) : 0, n = Math.round(Math.min(seconds, until ?? seconds) * fps), made = before ? `${out}.new.mp4` : out;
-  if (after && resolve(after) === out) throw Error('--out is the film --after names');
-  if (begin >= n) throw Error('--until is not after the film so far');
   const clock0 = past ? generation.parts.at(-1).to / 1000 : openMs;
   const { stream } = JSON.parse(readFileSync(join(worldDir, 'world/views/world.json'), 'utf8')), streamPath = `/s/w/${WORLD}/${stream}`, headers = streamPath.replace(/[^/]+\/[^/]+\/[^/]+\/$/, 'headers/');
   // Broadcast over a live take or a range of the past; the page seeds it with `fromTick` (WorldShotTrack.ts NamedCamera)
@@ -239,7 +232,7 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     await tell(); if (!past) await inHand();
 
     const names = await page.evaluate(() => Object.fromEntries([...(window.__soulsV2?.souls?.values() ?? [])].map((s) => [s.entityId, s.name])));
-    const ff = encoder('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-an', '-map_metadata', '-1', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-bf', '0', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', made]);
+    const ff = encoder('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-an', '-map_metadata', '-1', '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out]);
     open.push(ff);
     const s0 = Date.now();
     for (let i = 1; i <= steady; i++) { const next = mark + Math.round(i * 1000 / fps); await page.clock.fastForward(next - stood); stood = next; await tell(); await inHand(); }
@@ -247,45 +240,35 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
     // (half a second is left for making the film's Broadcast)
     await page.evaluate(() => window.__soulsShot.play());
     // the shot's own Broadcast is made in the next picture. It begins with no shot before it, and with its planner loaded
-    const mounts = () => page.evaluate(() => (window.__soulsBroadcastLog ?? []).filter((l) => l.ev === 'mount').at(-1)?.t ?? 0), mounted = await mounts();
+    const mounts = () => page.evaluate(() => (window.__soulsBroadcastLog ?? []).filter((l) => l.ev === 'mount').at(-1)?.t ?? 0), before = await mounts();
     if (!past) {
-      for (let i = 0; await mounts() === mounted; i++) { if (i === 9) throw Error('the page made no Broadcast for the film'); stood += 50; await page.clock.fastForward(50); await tell(); await inHand(); }
+      for (let i = 0; await mounts() === before; i++) { if (i === 9) throw Error('the page made no Broadcast for the film'); stood += 50; await page.clock.fastForward(50); await tell(); await inHand(); }
       await wait(1000);
       await page.evaluate(() => { if (window.__soulsRundown) window.__soulsRundown.length = 0; });
     }
-    const wall = [], t0 = Date.now(), track = []; let t1 = t0;
+    const n = Math.round(seconds * fps), wall = [], t0 = Date.now(), track = [];
     for (let i = -runIn; i < n; i++) {
       const f0 = Date.now(), next = first + Math.round(i * 1000 / fps) + 1;
       // one jump, one picture (`fastForward` runs what is due once: one animation frame)
       await page.clock.fastForward(next - stood); stood = next;
       await tell(); if (!past) await inHand();
-      if (i < begin) continue;
-      if (i === begin) { t1 = Date.now(); if (begin) log(`run through to ${(begin / fps).toFixed(1)} s, ${((t1 - t0) / (begin + runIn)).toFixed(0)} ms a step`); }
+      if (i < 0) continue;
       const f = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return { jpeg: c.toDataURL('image/jpeg', 0.95), at: window.__soulsEntity?.depictedTick ?? null, cam: window.__soulsRundown?.at(-1) }; }).then(({ jpeg, at, cam }) => ({ jpeg, at: [at, ...(cam?.eye1 ?? []), ...(cam?.look1 ?? [])] }));
       await ff.write(Buffer.from(f.jpeg.slice(f.jpeg.indexOf(',') + 1), 'base64'));
       track.push(f.at); wall.push(Date.now() - f0);
-      if (i % (fps * 10) === 0) log(`${(i / fps).toFixed(0)} of ${seconds} s, ${((Date.now() - t1) / (i - begin + 1)).toFixed(0)} ms a picture`);
+      if (i % (fps * 10) === 0) log(`${(i / fps).toFixed(0)} of ${seconds} s, ${((Date.now() - t0) / (i + 1)).toFixed(0)} ms a picture`);
     }
     await ff.end();
-    const took = (Date.now() - t0) / 1000, filmed = n / fps, rundown = await page.evaluate(() => window.__soulsRundown ?? []), choices = await page.evaluate(() => (window.__soulsBroadcastCuts ?? []).map(({ t, key }) => ({ t, key })));
-    const list = shotList(rundown, { startMs: first, seconds: filmed, names });
+    const took = (Date.now() - t0) / 1000, rundown = await page.evaluate(() => window.__soulsRundown ?? []), choices = await page.evaluate(() => (window.__soulsBroadcastCuts ?? []).map(({ t, key }) => ({ t, key })));
+    const list = shotList(rundown, { startMs: first, seconds, names });
     // Broadcast's own records cover the film, or something else moved the camera
-    const idle = nothingChosen(choices, { startMs: first, seconds: filmed }), left = unexplained(list, idle, filmed);
-    if (left > 1) throw Error(`Broadcast did not choose the picture for ${left} of ${filmed} s: its shots are ${list.map((r) => `${r.t0} to ${r.t1} s`).join(', ') || 'none'}`);
+    const idle = nothingChosen(choices, { startMs: first, seconds }), left = unexplained(list, idle, seconds);
+    if (left > 1) throw Error(`Broadcast did not choose the picture for ${left} of ${seconds} s: its shots are ${list.map((r) => `${r.t0} to ${r.t1} s`).join(', ') || 'none'}`);
     wall.sort((a, b) => a - b);
     const run = { schema: 'souls-film/1', recording: { name: basename(recording), stream: generation.id }, build: buildOf(build), query, seed: past ? fromTick : seed, camera_seed: seed, past, from, to, from_us: startMs * 1000, lead, run_in_s: runIn / fps, eye: past ? null : eye, at: past ? null : at, hold_s: hold, hour, weather: params.get('weather'), size, fps, gl, browser: browser.version(), arrived_s: +arrived.toFixed(1),
       ms_a_picture: { p50: wall[wall.length >> 1], p95: wall[Math.floor(wall.length * .95)], max: wall.at(-1) }, filmed_in_s: +took.toFixed(1), parts_late: late, errors, missing: [...missing].slice(0, 40) };
-    const shots = { seconds: filmed, cuts: cutsOf(list), nothing_chosen: idle, shots: list };
-    if (before) {
-      const why = apart(before, { run, list: shots, track, at: begin });
-      if (why.length) throw Error(`this take does not go on where ${basename(after)} is: ${why.join('; ')}`);
-      join2(before.file, begin, made, out); rmSync(made);
-      track.unshift(...before.track.slice(0, begin));
-      run.parts_late += before.run.parts_late; errors.unshift(...before.run.errors); run.missing = [...new Set([...before.run.missing, ...run.missing])];
-      run.takes = [...(before.run.takes ?? []), { goes_on_at_s: +(begin / fps).toFixed(2), checked_pictures: before.track.length - begin }];
-    }
     run.pictures = pictures(out, track, fps);
-    writeFileSync(`${out}.list.json`, JSON.stringify(shots, null, 1));
+    writeFileSync(`${out}.list.json`, JSON.stringify({ seconds, cuts: cutsOf(list), nothing_chosen: idle, shots: list }, null, 1));
     writeFileSync(`${out}.track.json`, JSON.stringify(track));
     writeFileSync(`${out}.run.json`, JSON.stringify(run, null, 1));
     return { run, list };
@@ -295,6 +278,6 @@ async function take({ recording, from, to, out, query = '', seed = 1, build = jo
 if (isMain(import.meta.url)) {
   const a = process.argv.slice(2), opt = (k, d = null) => { const i = a.indexOf(`--${k}`); return i >= 0 ? a[i + 1] : d; };
   if (!opt('recording') || !opt('out') || opt('to') === null) { console.error(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(3, 6).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(2); }
-  const { run, list } = await film({ recording: opt('recording'), from: Number(opt('from', 0)), to: Number(opt('to')), out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', 60)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), until: opt('until') === null ? null : Number(opt('until')), after: opt('after'), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) });
+  const { run, list } = await film({ recording: opt('recording'), from: Number(opt('from', 0)), to: Number(opt('to')), out: opt('out'), query: opt('query', ''), seed: Number(opt('seed', 1)), ...(opt('build') ? { build: opt('build') } : {}), lead: Number(opt('lead', 60)), hour: opt('hour'), size: opt('size', '1280x720'), fps: Number(opt('fps', 30)), past: a.includes('--past'), gpu: opt('gpu'), eye: opt('eye', '0,60,60'), at: opt('at', '0,0,0'), hold: Number(opt('hold', 0)), ...(opt('deadline') ? { deadline: Number(opt('deadline')) } : {}), log: (s) => console.error(`film: ${s}`) });
   console.log(JSON.stringify({ out: opt('out'), pictures: run.pictures, ms_a_picture: run.ms_a_picture, filmed_in_s: run.filmed_in_s, parts_late: run.parts_late, shots: list.length, cuts: cutsOf(list), errors: run.errors.length }));
 }

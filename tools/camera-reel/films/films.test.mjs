@@ -9,7 +9,6 @@ import { basename, join } from 'node:path';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
 import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
 import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, workerClock, nothingChosen, unexplained } from './film.mjs';
-import { apart, goesOnAt } from './parts.mjs';
 import { cutPictures, minutesOf } from './sheets.mjs';
 import { flaws, rounds, unlike } from './pair.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
@@ -206,19 +205,6 @@ test('a time in which Broadcast chose nothing is told from one in which somethin
   assert.equal(unexplained(shots, idle, 10), 0.03);
   assert.equal(unexplained(shots, [], 10), 1.03);
   assert.equal(unexplained([{ t0: 2, t1: 5 }], [], 10), 7, 'nor is a late beginning hidden');
-});
-
-test('a film in two takes goes on at the last cut, and only where both takes agree', () => {
-  const cam = (i) => [i * 2 / 3, i / 10, 2, 0, 0, 1, 0], track = Array.from({ length: 300 }, (_, i) => cam(i));
-  const shots = [{ t0: 0, t1: 6, cut: false, key: 'a', of: ['Ada'] }, { t0: 6, t1: 10, cut: true, key: 'b', of: ['Bo'] }];
-  const before = { run, list: { cuts: [6], shots }, track }, at = goesOnAt(before, 30);
-  assert.equal(at, 180);
-  assert.equal(goesOnAt({ list: { cuts: [] }, track }, 30), 300, 'without a cut, at its end');
-  const next = (more = {}) => apart(before, { run, at, list: { shots: [...shots, { t0: 10, t1: 12, cut: true, key: 'c', of: [] }] }, track: Array.from({ length: 200 }, (_, i) => cam(i + at)), ...more }).join('; ');
-  assert.equal(next(), '');
-  assert.match(next({ run: { ...run, query: 'x=2' } }), /query x=1 and x=2/);
-  assert.match(next({ track: Array.from({ length: 200 }, (_, i) => cam(i + at + 1)) }), /picture 180 differs/);
-  assert.match(next({ list: { shots: [{ ...shots[0], key: 'z' }, shots[1]] } }), /other shots before the two meet/);
 });
 
 test('how evenly the world goes on from picture to picture is measured', () => {

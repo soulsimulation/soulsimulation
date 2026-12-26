@@ -16,7 +16,6 @@ node tools/camera-reel/films/reader.mjs check --pair pair
 | File | What it does |
 |---|---|
 | `film.mjs` | A recording, a span, a page build, a seed and a query to one mp4: 1280x720, 30 pictures a second, each its own moment, real speed, uncut, no sound. Beside it `.list.json` (who was filmed when, the cuts, and when Broadcast chose nothing), `.track.json` (the moment and the camera of every picture) and `.run.json` (the recording, the build, the query, the seed, the span and lead, where the camera stood before, light, weather, size, rate, graphics and browser, and what went wrong). It gives up at a deadline and leaves nothing half done. |
-| `parts.mjs` | A film in two takes or more: where the next one goes on, and whether both are one film. |
 | `sheets.mjs` | A film as pictures: one every 2 s, a sheet a minute. With `--cuts` also the pictures round each cut of the film's list, for whoever works on the director. |
 | `pair.mjs` | Two films as A and B by a coin, and again the other way round. The key is in a file of its own. It refuses two films that differ in more than build and query, and a take that is not whole, and says why. |
 | `reader.mjs` | A copy of one round for its reader, the brief, the check of the answers, the verdict (JSON and a paragraph), and the reader's own test. |
@@ -26,21 +25,14 @@ A reader gets a copy that `hand` made, never the pair's folder: `key.json` lies 
 nothing either: not in a checkout, not in a folder named for the task. Nothing a reader is given says how
 often a film cuts. That tells two directors apart before anybody has looked.
 
-## A film too long for one take
-
-`film.mjs --until 80 ... --out first.mp4` stops after 80 s; `film.mjs --after first.mp4 ... --out whole.mp4`, with the same
-`--from` and `--to`, ends the film. The second take runs the same minutes from the film's beginning, keeps no picture
-until the last cut of the first, and films on from there. What both have filmed must agree, picture by picture, in the
-world's time and in the camera, and the shots before it too; else there is no film.
-
-A film far into a recording takes no longer than one at its beginning: the page opens `--lead` seconds before the film.
-
 ## Why the live page, not the replay
 
 Broadcast runs in the page's replay too (`--past` films it), but it is told less there: activities, reserved places and
 events belong to the present (`camera/follow-page.ts` `groupsIn`, `past`). A director that chooses by what Souls do
 together would be judged without its facts. So the film is made of the live page. It reads the stream the world wrote then,
 part by part as each was written, and its clock says it is then. It knows nothing the world had not said by that moment.
+
+A film far into a recording takes no longer than one at its beginning: the page opens `--lead` seconds before the film.
 
 ## What differs from a visitor's page
 
