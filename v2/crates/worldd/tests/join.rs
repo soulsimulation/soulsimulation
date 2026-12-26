@@ -2267,7 +2267,8 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
             zombie: 2_000_000,
             leg_min: 500_000,
             leg_max: 500_000,
-            bound: 6_000_000,
+            // The rule stops a walk out 5 s before its bound: time for one, and for the stop that says `zombie` again.
+            bound: 12_000_000,
             leg_min_um: 1_000_000,
             leg_max_um: 2_000_000,
             spot_gap_um: 15_000_000,
