@@ -153,7 +153,7 @@ test('a public talk is over eight seconds after its last line ends', () => {
 });
 
 test('lines that name nobody are a talk once somebody they reached answers and is heard; to be reached is not to talk', () => {
-  const reach = (near: Record<number, number[]>) => new Happenings((b) => (near[Number(b.split('.')[1])] ?? []).map(key)), all = { [ANN]: [BO, CY], [BO]: [ANN, CY], [CY]: [ANN, BO] };
+  const reach = (near: Record<number, number[]>) => new Happenings((b) => (near[Number(b.split('.')[1])] ?? []).map(key)), all = { [ANN]: [BO, CY], [BO]: [ANN, CY], [CY]: [ANN, BO, BENCH] };
   // Ann speaks, Bo answers, Cy only hears; it is over like any talk
   const h = play([said(1, ANN, 2), said(5, BO, 2), said(9, ANN, 1)], 30, {}, reach(all));
   assert.deepEqual([only(h, 4, 'talk'), only(h, 9.5, 'talk').who, over(h, 0, 30, 'talk')], [undefined, [key(ANN), key(BO)], [[18, 'quiet']]]);
@@ -165,6 +165,14 @@ test('lines that name nobody are a talk once somebody they reached answers and i
   // no talk: nobody answers; the answer comes too late; out of reach; only one hears the other
   for (const [events, near] of [[[said(1, ANN, 2), said(5, ANN, 2)], all], [[said(1, ANN, 2), said(12, BO, 2)], all], [[said(1, ANN, 2), said(5, BO, 2)], {}], [[said(1, ANN, 2), said(5, BO, 2)], { [ANN]: [BO] }]] as const)
     assert.deepEqual(over(play([...events], 30, {}, reach(near as never)), 0, 30, 'talk'), []);
+  // a line that names somebody is answered by that one alone: Cy, who speaks to nobody a little later, is not in their talk
+  assert.deepEqual(only(play([said(1, ANN, 2, BO), said(6, CY, 2)], 7, {}, reach(all)), 7, 'talk').who, [key(ANN), key(BO)]);
+  assert.deepEqual(only(play([said(1, ANN, 2, BO), said(4, BO, 1), said(6, CY, 2)], 7, {}, reach(all)), 7, 'talk').who, [key(ANN), key(BO), key(CY)], 'but Bo had named nobody');
+  // one named too far off to hear it is spoken to in vain, now and when somebody near speaks next; the line goes on with its speaker's talk
+  const far = { [ANN]: [BO], [BO]: [ANN] }, vain = play([said(1, ANN, 2, CY), said(5, BO, 2)], 6, {}, reach(far));
+  assert.deepEqual([only(vain, 2, 'line').target, only(vain, 2, 'talk'), only(vain, 6, 'talk')], [key(CY), undefined, undefined]);
+  const on = play([said(1, ANN, 2, BO), said(5, ANN, 2, CY)], 30, {}, reach(far));
+  assert.deepEqual([only(on, 6, 'talk').who, over(on, 0, 30, 'talk')], [[key(ANN), key(BO)], [[15, 'quiet']]]);
   // hearers the world did write down are those
   const wrote = (at: number, b: number, to: number): Ev => { const [t, name, n, f] = said(at, b, 2); return [t, name, n, { ...f, 3: [id(to)] }]; };
   assert.deepEqual(only(play([wrote(1, ANN, BO), wrote(5, BO, ANN)], 6), 6, 'talk').who, [key(ANN), key(BO)]);

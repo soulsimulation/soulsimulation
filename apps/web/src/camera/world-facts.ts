@@ -102,7 +102,7 @@ type Node = {
   id: string; kind: string; plain: string; parent: string | null; slot: number | null;
   pos: [number, number, number]; rot: [number, number, number, number]; at: number;
   soul: string | null; links?: [string, string][]; crew?: Member[]; state?: number; origin?: string;
-  solids?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
+  solids?: number[][]; slots?: number[][]; scale?: number; moving: boolean; course: boolean; seats?: number[]; outline?: number[][]; level?: number; name?: string | null;
   /** #6510: its published state, as text: its plain fields, and its texts whose words are known. */
   sig?: string; texts?: Record<number, string>;
   /** #6832: its plain fields (the same record the stream gave), from which a thing's state is read (`looks`). */
@@ -137,6 +137,7 @@ function slim(n: NodeRec): Node {
     ...(n.crewMembers ? { crew: n.crewMembers.map((m) => ({ body: m.body, role: m.role, soul: m.soul })) } : {}),
     ...(typeof state === 'number' ? { state } : {}),
     ...(n.solids ? { solids: n.solids } : {}),
+    ...(n.slots ? { slots: n.slots } : {}),
     ...(n.scale ? { scale: n.scale } : {}),
     moving: !!(n.course || n.seats), course: !!n.course,
     ...(n.seats ? { seats: Object.keys(n.seats).map(Number) } : {}),
@@ -211,7 +212,7 @@ export class WorldFacts {
   /** Goes up whenever a snapshot or part changed anything this module answers from. */
   version = 0;
   /** #10941: what each Soul and group is doing, since when, and when it ends. It has a `version` of its own. */
-  readonly happenings = new Happenings((speaker, reach) => this.hears(speaker, reach));
+  readonly happenings = new Happenings((speaker, reach, to) => this.hears(speaker, reach, to));
   private nodes = new Map<string, Node>();
   /** Nodes holding links of either type, and activity nodes (those with members): the few the indexes are built from. */
   private linked = new Set<string>();
@@ -529,22 +530,31 @@ export class WorldFacts {
     return { p, q };
   }
 
+  /** #10941: where a body is, one in a seat at that seat's own point: its record says only which seat (worldd views/interest.rs `on_floor`). */
+  private feet(id: string): Pose['p'] | null {
+    const n = this.nodes.get(id), up = n && n.slot !== null && n.parent ? this.nodes.get(n.parent) : undefined;
+    const seat = up?.slots?.find((s) => s[0] === n!.slot), on = seat ? this.pose(up!.id, true) : null;
+    if (!seat || !on) return this.pose(id, true)?.p ?? null;
+    const r = rotate(on.q, [n!.pos[0] / 1e6 + seat[1] / 1e3, n!.pos[1] / 1e6 + seat[2] / 1e3, n!.pos[2] / 1e6 + seat[3] / 1e3]);
+    return [on.p[0] + r[0], on.p[1] + r[1], on.p[2] + r[2]];
+  }
+
   /** #10941: the bodies that a line `speaker` says aloud now reaches, `reach` mm far. The stream's line names no hearers; the world's
-   *  view tier works them out for its Souls, and so does this, by its rule (worldd views/subscription.rs `circle_of`, `within_reach`):
-   *  over the floor they share; a `say` by a member of an activity with others reaches those members and nobody else. The Soul a
-   *  line is said to is told with the line. */
-  hears(speaker: string, reach: number): string[] {
+   *  view tier works them out for its Souls, and so does this, by its rule (worldd views/subscription.rs `circle_of`, `within_reach`, `reaches`):
+   *  over the floor they share; a `say` by a member of an activity with others reaches those members and nobody else, but
+   *  for `to`, the Soul it is said to, when that one is within the line's own reach. */
+  hears(speaker: string, reach: number, to: string | null = null): string[] {
     this.build();
-    const me = this.nodes.get(speaker), p = me && this.pose(speaker, true)?.p, floor = this.place(me).floor;
+    const me = this.nodes.get(speaker), p = me && this.feet(speaker), floor = this.place(me).floor;
     if (!p) return [];
+    const within = (id: string, mm: number) => {
+      const q = id === speaker ? null : this.feet(id);
+      return !!q && Math.hypot(q[0] - p[0], q[2] - p[2]) <= mm / 1000 && this.place(this.nodes.get(id)).floor === floor;
+    };
     const circle = new Set(reach === SAY_REACH_MM ? this.activitiesOf.get(speaker)?.flatMap((a) => a.members.map((m) => m.body)) : []);
     circle.delete(speaker);
-    const far = (circle.size ? CIRCLE_REACH_MM : reach) / 1000, out: string[] = [];
-    for (const id of circle.size ? circle : this.bodyBySoul.values()) {
-      const q = id === speaker ? null : this.pose(id, true)?.p;
-      if (q && Math.hypot(q[0] - p[0], q[2] - p[2]) <= far && this.place(this.nodes.get(id)).floor === floor) out.push(id);
-    }
-    return out;
+    const out = [...(circle.size ? circle : this.bodyBySoul.values())].filter((id) => within(id, circle.size ? CIRCLE_REACH_MM : reach));
+    return to && !out.includes(to) && this.nodes.get(to)?.soul && within(to, reach) ? [...out, to] : out;
   }
 
   private place(n: Node | undefined): Place {
