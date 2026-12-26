@@ -146,7 +146,7 @@ import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, typ
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
 import { cardLook, cardRevealed, fadeCard, sightCounts, sightsDue, TAG_SHOWN_MIN, ViewCut } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
-import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,mayShowLine,speakingClock,speakingNow} from './dialogue-speaking.ts';
+import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,placeHeads,mayShowLine,speakingClock,speakingNow,speechShown} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
@@ -1299,6 +1299,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // a new line shows on the next frame, not at the next refresh (trial of 0.137: the bubble came about 2.5 s after say)
       else if(speakingClock.version!==paintedSpeaking)for(const [id,l] of labels){const tag=l.obj.element as HTMLElement;paintSpeakingDot(l.bubble.element as HTMLElement,id,context.current.publishSpeechAnchors,performance.now(),camera.position.distanceTo(l.head),l.live&&l.obj.visible&&tag.style.display!=='none'&&tag.style.visibility!=='hidden');paintedBubble(id,l);}
       paintedSpeaking=speakingClock.version;
+      speechLayer.group.visible=speechShown.look!=='off'; // #10938
       speechLayer.update(speeches,Date.now(),soulId=>{const drawnTag=labels.get(soulId);if(drawnTag?.live&&alive.has(soulId))return drawnTag.head.clone();/* #7054: on the drawn head, as the bubble */const id=s.conn.replica.souls.get(soulId)?.entityId,e=id?at.entities[id]:null;if(!id||!e)return null;const body=recordedBody(records[id]?.body,e.state),b=body?.family==='floater'?floaterBody(body):null;return speechHead.set(e.p[0],e.p[1]+(b?b.hoverHeight+b.radius+.05:1.95),e.p[2]).clone();});
       for (const [id, l] of labels) if (!alive.has(id)) { l.live = false; l.obj.visible = false; l.bubble.visible = false; if (!s.conn.replica.souls.has(id)) { labelScene.remove(l.obj, l.bubble); l.obj.element.remove(); l.bubble.element.remove(); labels.delete(id); } }
       if (!focus && thingId) {
@@ -1530,6 +1531,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
           const rendered=!!floaters.object(soul.entityId)||!!people?.bodyObject(soul.entityId)||!!standIns.getObjectByName(soul.entityId);
           return [{soulId:soul.id,point:label.head.toArray() as [number,number,number],rendered}];
         }):[];
+        placeHeads(points,camera); // #10938
         let speechAnchors:ReturnType<typeof projectSpeechAnchors>|undefined;
         if(context.current.publishSpeechAnchors&&(!points.length||(initialGate&&(['waiting','downloading','preparing','first-frame'].includes(initialGate.snapshot().stage)||(!arrivalCardDone&&performance.now()<20_000)))))speechAnchors=[];  // F12: none under the arrival card, its ready frame included (that pass held /w/eden's card ~0.15 s at 4x after initial-ready) (the visibility pass cost /w/eden ~0.3 s at 4x before its card). P1: nobody to place: skip the visibility pass over every mesh (~1 ms a frame on Eden 2026)
         else if(context.current.publishSpeechAnchors)try{
