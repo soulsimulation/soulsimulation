@@ -9,12 +9,12 @@ import { meshFor, type MeshCtx } from './registry.ts';
 
 const materials = new MaterialLib();
 const made = (name: string, state: Record<string, unknown>, more: Record<string, unknown> = {}) => {
-  const def = structuredClone(FAMILY_KITS.find((d) => d.name === `core-${name}`)!) as never as { hash: string; params: Record<string, { default?: unknown }>; make: { args: Record<string, unknown> } }; def.hash = name;
+  const def = structuredClone(FAMILY_KITS.find((d) => d.name === `core-${name}`)!) as never as { hash: string; params: Record<string, { default?: unknown }>; make: { args: Record<string, unknown> } }; def.hash = name; (def as { components?: object }).components ??= {};
   const params = Object.fromEntries(Object.entries(def.params).map(([k, f]) => [k, f.default]));
   const ctx = { def, params, args: def.make.args, entity: { id: `${name}-1`, state }, baked: { box: [1, 1, 1] }, materials, tint: (k: string, f: string) => (params[k] as string) ?? f, ...more } as unknown as MeshCtx;
   const b = meshFor(def as never)!, obj = b.build(ctx)!;
   let meshes = 0; obj.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.visible && !o.name.includes('shadow')) meshes++; });
-  return { key: b.instanceKey!(ctx), shared: instanceable(obj), meshes, rest: atRest(ctx), size: new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3()) };
+  return { seen: seen(obj), key: b.instanceKey!(ctx), shared: instanceable(obj), meshes, rest: atRest(ctx), size: new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3()) };
 };
 
 test('a stove that is out, a shut fridge and a full bowl are shared by all of their kind; in use, by those in the same state', () => {
@@ -46,4 +46,38 @@ test('a table with a move that takes time, a recoloured thing and one with many 
   assert.equal(made('fridge', { open: false, tint: '#336699' }).key, null);
   const wide = structuredClone((FAMILY_KITS.find((d) => d.name === 'core-bowl')!.make as { args: Record<string, unknown> }).args); (wide.looks_table as { range?: number[] }[])[0].range = [0, 400];
   assert.equal(made('bowl', { food: 2 }, { args: wide }).key, null, 'nor is one of hundreds of states');
+});
+
+/** What is seen of a thing: each visible mesh's colour, glow and size. */
+const seen = (obj: THREE.Object3D) => { const out: string[] = []; obj.updateMatrixWorld(true);
+  const walk = (o: THREE.Object3D) => { if (!o.visible) return; const m = o as THREE.Mesh;
+    if (m.isMesh && !o.name.includes('shadow') && !m.userData.shadowProxy) for (const x of [m.material].flat() as THREE.MeshStandardMaterial[]) out.push(`${x.color?.getHexString()} ${x.emissive?.getHexString()} ${(x.emissiveIntensity ?? 0).toFixed(2)}`);
+    o.children.forEach(walk); }; walk(obj); return [...new Set(out)].sort(); };
+const kit = (shapes: unknown[], table: unknown[], state: Record<string, unknown>, now: Record<string, unknown>, preview = false) => {
+  const def = { name: 'core-made', hash: 'made', version: 1, tags: [], params: {}, state, components: {}, make: { kind: 'gen', gen: 'kit/2', args: { shapes, looks_table: table } } };
+  const ctx = { def, params: {}, args: def.make.args, entity: { id: 'made-1', state: now }, baked: { box: [1, 1, 1] }, materials, tint: (_k: string, f: string) => f, preview } as unknown as MeshCtx;
+  const b = meshFor(def as never)!; return { key: b.instanceKey!(ctx), rest: atRest(ctx), seen: seen(b.build(ctx)!) };
+};
+const box = (x: number, more: object) => ({ kind: 'box', at: [x, 0.5, 0], size: [0.4, 1, 0.4], color: '#808080', ...more });
+const door = box(1, { role: 'door' }), turns = [{ part: 'door', field: 'open', do: 'rotate', axis: 'y', at: { true: 90000, false: 0 } }];
+const yes = { type: 'bool', default: true }, no = { type: 'bool', default: false };
+
+test('#10998: a made fire that is out does not burn, and a second bulb on a lamp that is off is dark, whatever their shapes are called', () => {
+  const hearth = [box(0, {}), box(0, { color: '#ff8020', glow: 1 }), door], lamp = [box(0, { color: '#ffe0a0', glow: 1 }), box(2, { color: '#ffd080', glow: 1 }), door];
+  for (const [shapes, field] of [[hearth, 'lit'], [lamp, 'on']] as const) for (const x of [true, false]) {
+    const state = { open: no, [field]: yes }, now = { open: false, [field]: x };
+    assert.equal(kit(shapes, turns, state, now).rest, null);
+    assert.deepEqual(kit(shapes, turns, state, now).seen, kit(shapes, turns, state, now, true).seen, `${field} ${x}: as with its parts apart`);
+    assert.notEqual(kit(shapes, turns, state, now).key, kit(shapes, turns, state, { ...now, [field]: !x }).key, 'on and off are two pictures');
+  }
+});
+
+test('#10998: every part keeps its tone: a tint of its own colour, and a part of which one shape glows', () => {
+  for (const [name, state] of [['stove', { lit: false }], ['stove', { lit: true }], ['drinking-fountain', { flowing: true }], ['drinking-fountain', { flowing: false }]] as const) {
+    const pic = (preview: boolean) => { const m = made(name, state, { preview }); return m.seen; };
+    assert.deepEqual(pic(false), pic(true), `${name} ${JSON.stringify(state)}`);
+  }
+  const well = [box(0, {}), box(1, { role: 'fill', glow: 0.4 }), box(2, { role: 'fill' })], shows = [{ part: 'fill', field: 'runs', do: 'show', at: { true: 1, false: 0 } }];
+  assert.equal(kit(well, shows, { runs: no }, { runs: true }).rest, null);
+  assert.deepEqual(kit(well, shows, { runs: no }, { runs: true }).seen, kit(well, shows, { runs: no }, { runs: true }, true).seen);
 });

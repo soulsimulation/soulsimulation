@@ -10,10 +10,10 @@ import { lookOf, onOutlineOf } from './vocab-look.ts';
 type Shape = { role?: string; pivot?: unknown; glow?: number; tint?: string } & Record<string, unknown>;
 const all = (v: readonly number[] | undefined, n: number) => !v || v.every((x) => x === n);
 /** What the placement `p` leaves of a part's shape: the shape without its role, null when it is not seen, or undefined when it is not as built. */
-function placed(s: Shape, p: Placement, tint: MeshCtx['tint']): Shape | null | undefined {
+function placed(s: Shape, p: Placement): Shape | null | undefined {
   if (p.show === false || p.scale_permille?.includes(0)) return null;
   if (!all(p.rotate_mdeg, 0) || !all(p.slide_mm, 0) || !all(p.scale_permille, 1000)) return undefined;
-  if (p.tint !== undefined && p.tint.toLowerCase() !== tint(s.tint, '').toLowerCase()) return undefined;
+  if (p.tint !== undefined) return undefined;   // the table's tint is laid over the part's own colour, so even the same colour darkens it
   if (p.steam_permille !== undefined || p.flame_permille !== undefined || p.growth_permille !== undefined || p.wilt_permille !== undefined || p.sounds) return undefined;
   const { role, pivot, glow, ...rest } = s;
   if (p.glow_permille !== undefined && p.glow_permille !== 0 && p.glow_permille !== 1000) return undefined;
@@ -35,28 +35,38 @@ function still(ctx: MeshCtx): Record<string, Placement> | null {
   return looks({ table, state, fields: (def.state ?? {}) as Record<string, { min?: number; max?: number }> });
 }
 
+/** The arguments of each picture at rest, by the kit's own: read once by the kit for all that share it. */
+const resting = new WeakMap<object, Map<string, MeshCtx['args']>>();
 /** The same thing with nothing left to move, for a kit whose table has every part as built or hidden; null when it is not so. */
 export function atRest(ctx: MeshCtx): MeshCtx | null {
   const parts = still(ctx); if (!parts) return null;
-  const shapes = ctx.args.shapes as Shape[], left: Shape[] = [];
+  const shapes = ctx.args.shapes as Shape[], left: Shape[] = [], lit = new Set(shapes.map((s) => (s.glow ? s.role : undefined)));
   let seen = '';   // what is left names the picture: two states that leave the same parts share it
   for (const s of shapes) {
-    const p = s.role === undefined ? undefined : parts[s.role], now = p ? placed(s, p, ctx.tint) : s;
+    // a shape that glows and is no part is a flame or a bulb that the thing's own state puts out (applyLook); a part that
+    // glows in one shape glows as a whole
+    if (s.role === undefined ? s.glow : !s.glow && lit.has(s.role)) return null;
+    const p = s.role === undefined ? undefined : parts[s.role], now = p ? placed(s, p) : s;
     if (now === undefined || now?.role !== undefined) return null;
     if (now) left.push(now);
     if (p) seen += now ? p.glow_permille ?? '+' : '-';
   }
   if (!left.length) return null;
-  const { looks_table: _table, ...rest } = ctx.args;
-  return { ...ctx, args: { ...rest, shapes: left }, def: { ...ctx.def, hash: `${ctx.def.hash}|rest:${seen}` } };
+  let known = resting.get(ctx.args); if (!known) resting.set(ctx.args, known = new Map());
+  let args = known.get(seen);
+  if (!args) { const { looks_table: _table, ...rest } = ctx.args; known.set(seen, args = { ...rest, shapes: left }); }
+  return { ...ctx, args, def: { ...ctx.def, hash: `${ctx.def.hash}|rest:${seen}` } };
 }
 
 /** The name of the picture a thing in use shares with those in the same state; null when it has one of its own. */
 export function alike(ctx: MeshCtx): string | null {
   const table = ctx.args?.looks_table as LookRow[] | undefined, parts = still(ctx);
   if (!parts || table!.some((r) => r.range && r.range[1] - r.range[0] > FEW)) return null;
+  // what the table does not read but the picture shows (a hearth's `lit`, a lamp's `on`) is part of the name; an amount is not shared
+  const more = Object.entries(lookOf(ctx)!.state).filter(([k]) => !table!.some((r) => r.field === k));
+  if (more.some(([, x]) => typeof x === 'number')) return null;
   // a part with a role the table does not name may be moved by other hands
-  return (ctx.args.shapes as Shape[]).every((s) => s.role === undefined || parts[s.role]) ? JSON.stringify(parts) : null;
+  return (ctx.args.shapes as Shape[]).every((s) => s.role === undefined || parts[s.role]) ? JSON.stringify(more.length ? [parts, more] : parts) : null;
 }
 /** Its parts stay where the table put them: none is anybody's to move any more, so the picture can be shared. */
 export function fixed(obj: THREE.Object3D | null): THREE.Object3D | null {
