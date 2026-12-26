@@ -5051,6 +5051,21 @@ fn a_thing_here(tree: &Tree, n: &replica::tree::NodeRef<'_>) -> bool {
             .any(|e| plain(tree.ty(e)) == "souls:body-of")
 }
 
+/// Whether `node` is a body (a Soul's, or of a body's kind) and form `form` of its `entry` changes it: any effect but a
+/// thing handed on, which leaves the body it is asked at as it was.
+fn writes_on_a_body(tree: &Tree, node: Id, entry: &Json, form: &str) -> bool {
+    let is_body = entry.get("owner").and_then(Json::str) == Some("family")
+        || (tree.links_at(node).iter()).any(|e| plain(tree.ty(e)) == "souls:body-of");
+    let effects = entry
+        .get("forms")
+        .and_then(|f| f.get(form)?.get("effects")?.arr())
+        .unwrap_or(&[]);
+    is_body
+        && effects
+            .iter()
+            .any(|e| e.get("change").and_then(Json::str) != Some("reparent"))
+}
+
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
 const NEAR_MM: i64 = 1_500;
 
@@ -7927,6 +7942,15 @@ impl Acts {
                 continue;
             };
             let entry: &Json = &entry;
+            // What an act of a body's own kind writes on that body (its posture) is its own Soul's to say: refused by
+            // name before anything starts. One that writes nothing there (a wave) is done as before.
+            if *node != body && writes_on_a_body(tree, *node, entry, form) {
+                first.get_or_insert(refusal(
+                    "not-permitted",
+                    "who may: the Soul whose body it is; next: do it at your own body, or ask that Soul",
+                ));
+                continue;
+            }
             // A whole number the form takes as a `count`, an `int` or a `duration` is that value (#3703, #3713); any
             // other is a slot of the node by number (C12).
             let (counts, slots) = numbers(entry, form, &args.slots);
