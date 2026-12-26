@@ -5,6 +5,8 @@ import { editableEvent,manualCameraKeys,manualDirection,manualGear,manualTurn,MA
 import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,moveWish,type ColumnRay } from './WorldCameraSpeed.ts';
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
+import { along, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
+import type { V3 } from './camera/place-shot.ts';
 
 /** One manual camera: default drag orbits, RMB looks in place, WASD moves horizontally (faster the higher the eye),
  * arrows rotate the head, Q/E (or F/R) lower/raise, Shift boosts and Alt gives precision (speeds, start and stop: WorldCameraSpeed.ts).
@@ -28,12 +30,12 @@ export type RtsOptions = {
   enabled?: () => boolean;
   /** #893: a flyTo glide (double-click, double-tap, ground tap) reached its point. */
   arrived?: () => void;
-  /** Subject centre and enclosing world-space radius, never a requested camera distance. */
-  /** #7925: `shot`, where to stand for it when that is not the usual approach: under its roof (a cut, never through a
-   *  wall or roof), or on its front side (a glide). */
-  focusAt?:(x:number,y:number)=>{center:THREE.Vector3;radius:number;shot?:{p:readonly number[];target:readonly number[];how:string}}|null;
-  /** #7925: where to stand for a picked point that is under cover (a roof, a ceiling), or null to fly to it as usual. */
-  shotAt?:(point:THREE.Vector3)=>{p:readonly number[];target:readonly number[]}|null;
+  /** #10950: the Soul or the thing under the pointer: a thing's middle, half its diagonal and the side one stands to use it. */
+  focusAt?:(x:number,y:number)=>{soul:Body}|{center:V3;radius:number;front:V3|null}|null;
+  /** #10950: what a landing never stands in or behind (the drawn solids; absent: what a click can hit), the Souls, and whether motion is reduced. */
+  solids?:()=>readonly THREE.Object3D[];
+  bodies?:()=>readonly Body[];
+  reducedMotion?:()=>boolean;
   /** C1: the world's ground rectangle [x0, z0, x1, z1] (far zoom limit, pivot bounds); null when unknown. */
   extent?: () => readonly [number, number, number, number] | null;
   /** #10724: what stands above and below a point, for the ray that tells an upstairs room; absent: only the land counts. */
@@ -42,6 +44,8 @@ export type RtsOptions = {
   home?: () => void;
 };
 const FLY_SECONDS = .8, MARKER_SECONDS = .9;
+/** #10950: a landing whose way crosses a solid: this long to dark, then the light comes back. */
+const DIP_SECONDS = .36, DIP_DARK = .12;
 /** C1 zoom. One wheel notch (100 px) moves the eye ZOOM_PER_PIXEL*100 ≈ 12% of the way toward (or away from) the point
  * under the cursor, eased over ~ZOOM_EASE s; a trackpad pinch (ctrl+wheel) counts 10x per pixel like OrbitControls. */
 export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08;
@@ -141,6 +145,12 @@ export function farLimit(extent: readonly [number, number, number, number] | nul
   return Math.min(MANUAL_FAR_LIMIT, Math.max(320, Number.isFinite(r) ? r * FAR_PER_RADIUS : 0));
 }
 
+/** #10950: a flight that sets the visitor down: its view goes from `from` to `to`; `lead`: how the height goes ahead (null: a dip to dark). */
+type Land = { from: { yaw: number; pitch: number }; to: Landing; lead: number | null };
+const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false; return true; };
+/** What hides the view: no body, no label, nothing that is seen through. */
+const hides = (o: THREE.Object3D) => (o as THREE.Mesh).isMesh && !o.userData.cameraTransparent && !o.userData.soulId && !o.userData.body && [(o as THREE.Mesh).material].flat().some((m) => !!m && m.visible && (!m.transparent || m.opacity >= .5));
+
 /** #10189: clicks, double clicks and the wheel find what is under them by the page's triangle cells. */
 const RAYS = new WorldVisibilityInstances();
 export class WorldRtsCamera {
@@ -152,7 +162,8 @@ export class WorldRtsCamera {
   private manualInput=false;
   private dragging = false;
   private markerAge = Infinity;
-  private flight: { fromT: THREE.Vector3; toT: THREE.Vector3; fromP: THREE.Vector3; toP: THREE.Vector3; t: number; seconds?: number } | null = null;
+  private flight: { fromT: THREE.Vector3; toT: THREE.Vector3; fromP: THREE.Vector3; toP: THREE.Vector3; t: number; seconds?: number; land?: Land } | null = null;
+  private dimmed = false;
   /** C1 zoom still to apply (natural log of the eye-pivot distance factor; + is out) and the point it scales about. */
   private zoomLog = 0;
   private zoomAt: { x: number; y: number } | null = null;
@@ -160,6 +171,7 @@ export class WorldRtsCamera {
   /** #10949: a press on Broadcast's picture (the drag that takes it over turns round that point), and whether the last press set the pivot. */
   private pressed: { x: number; y: number } | null = null;
   private pressSet = false;
+  private pressedAt = { x: 0, y: 0 };
   private listeners: [EventTarget, string, EventListener, AddEventListenerOptions?][] = [];
   private ring: THREE.Mesh;
   private dot: THREE.Mesh;
@@ -223,16 +235,18 @@ export class WorldRtsCamera {
       listen(win, 'keyup', (e: KeyboardEvent) => { this.keys.delete(e.code); });
       listen(win, 'blur', () => this.clearInput());
     }
-    listen(canvas,'blur',()=>this.clearInput());
+    listen(canvas,'blur',()=>this.clearInput(true));  // choosing a Soul or a thing blurs the canvas: the landing goes on
     listen(doc,'visibilitychange',()=>{if(doc.hidden)this.clearInput();});
     listen(canvas,'pointerdown',(e:PointerEvent)=>{
-      this.flight=null;this.stopZoom();this.pressed=null;this.pressSet=false;if(this.enabledNow()===false)return;
-      if(e.button!==2){if(e.pointerType!=='touch')this.press(e.clientX,e.clientY);return;}
+      this.pressedAt={x:e.clientX,y:e.clientY};if(e.button===2||!this.flight?.land)this.flight=null;  // #10950: a click in the air lets the landing go on, a drag ends it
+      this.stopZoom();this.pressed=null;this.pressSet=false;if(this.enabledNow()===false)return;
+      if(e.button!==2){if(e.pointerType!=='touch'&&!this.flight)this.press(e.clientX,e.clientY);return;}
       this.rightHeld=true;this.rightPointer=e.pointerId;this.lookPoint={x:e.clientX,y:e.clientY};
       canvas.focus({preventScroll:true});canvas.setPointerCapture?.(e.pointerId);
       e.preventDefault();e.stopImmediatePropagation();
     },{capture:true});
     listen(canvas,'pointermove',(e:PointerEvent)=>{
+      if(this.flight?.land&&e.buttons&&e.pointerType!=='touch'&&Math.hypot(e.clientX-this.pressedAt.x,e.clientY-this.pressedAt.y)>6){this.flight=null;this.pressed={x:e.clientX,y:e.clientY};}
       if(!this.rightHeld||!this.lookPoint||this.enabledNow()===false)return;
       const dx=e.clientX-this.lookPoint.x,dy=e.clientY-this.lookPoint.y;this.lookPoint={x:e.clientX,y:e.clientY};
       if(dx||dy){this.startManualInput();this.turnHead(dx*.004,-dy*.004);this.markerAge=0;}
@@ -263,7 +277,7 @@ export class WorldRtsCamera {
     const id=this.rightPointer;this.rightHeld=false;this.rightPointer=null;this.lookPoint=null;
     if(id!==null&&this.canvas.hasPointerCapture?.(id))this.canvas.releasePointerCapture(id);
   }
-  private clearInput(){this.keys.clear();this.releaseLook();this.manualInput=false;this.flight=null;this.stopZoom();this.pressed=null;this.stick={forward:0,right:0};this.riseBy=0;this.glide.stop();}
+  private clearInput(land=false){this.keys.clear();this.releaseLook();this.manualInput=false;if(!land||!this.flight?.land)this.flight=null;this.stopZoom();this.pressed=null;this.stick={forward:0,right:0};this.riseBy=0;this.glide.stop();}
   /** #891: touch drives your camera only (Follow and Broadcast keep OrbitControls' touch mapping). */
   private touchable(){return this.enabledNow()!==false&&this.o.mode()==='manual';}
   /** #891: the floating stick's deflection, forward/right in -1..1; WASD's path moves the eye (and pivot) each frame. */
@@ -324,20 +338,24 @@ export class WorldRtsCamera {
     const rect=this.canvas.getBoundingClientRect(),ray=new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((x-rect.left)/rect.width)*2-1,-((y-rect.top)/rect.height)*2+1),this.camera);return ray;
   }
-  /** The first visible pickable surface under the pointer, else the drawn ground, else y = 0 (within the far limit). */
-  private pickPoint(x:number,y:number):THREE.Vector3|null{
+  /** The first visible pickable surface under the pointer and the way it faces, else the drawn ground, else y = 0 (within the far limit). */
+  private pick(x:number,y:number):{point:THREE.Vector3;normal:THREE.Vector3|null}|null{
     this.camera.updateMatrixWorld();const ray=this.pointerRay(x,y),far=Math.max(600,this.farLimit()*1.5);
-    const shown = (o: THREE.Object3D) => { for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false; return true; };
-    for (const hit of RAYS.nearest(this.o.pickRoots(), ray)) if ((hit.object as THREE.Mesh).isMesh && shown(hit.object) && hit.distance > .5) return hit.point.clone();
-    const scene=this.o.scene(),ground=scene?cameraGround.along(scene,ray.ray.origin,ray.ray.direction,far):null;if(ground)return ground;
+    for (const hit of RAYS.nearest(this.o.pickRoots(), ray)) if ((hit.object as THREE.Mesh).isMesh && shown(hit.object) && hit.distance > .5) {
+      const m=hit.object.matrixWorld.clone(),copy=hit.object as THREE.InstancedMesh;if(copy.isInstancedMesh&&hit.instanceId!==undefined){const at=new THREE.Matrix4();copy.getMatrixAt(hit.instanceId,at);m.multiply(at);}
+      const n=hit.face?hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(m)):null;if(n&&n.dot(ray.ray.direction)>0)n.negate();
+      return {point:hit.point.clone(),normal:n&&Number.isFinite(n.x)?n:null};
+    }
+    const scene=this.o.scene(),ground=scene?cameraGround.along(scene,ray.ray.origin,ray.ray.direction,far):null;if(ground)return {point:ground,normal:null};
     const g = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
-    return g && ray.ray.origin.distanceTo(g) < far ? g : null;
+    return g && ray.ray.origin.distanceTo(g) < far ? {point:g,normal:null} : null;
   }
+  private pickPoint(x:number,y:number){return this.pick(x,y)?.point??null;}
   /** A plain click or tap (LiveWorld calls this after its own selection). A press has set its pivot already; a tap sets it here.
    * Manual camera only: Follow and Broadcast ignore it. */
   clickPivot(e:{clientX:number;clientY:number;pointerType?:string}){
     const set=this.pressSet;this.pressSet=false;
-    if(!set&&this.enabledNow()!==false&&this.o.mode()==='manual')this.pivotAt(e.clientX,e.clientY);
+    if(!set&&!this.flight?.land&&this.enabledNow()!==false&&this.o.mode()==='manual')this.pivotAt(e.clientX,e.clientY);
   }
   /** #10949: a mouse press. On Broadcast's picture it waits for the drag that takes the camera (update). */
   private press(x:number,y:number){
@@ -415,7 +433,7 @@ export class WorldRtsCamera {
   }
   /** B2: per frame after controls.update() (which aims the camera at controls.target, and may have panned it): hold the
    * chosen pivot at its place and re-apply the head offset. */
-  afterControls() { if (this.o.mode() === 'manual' && this.enabledNow() !== false) { this.adopt(); this.holdView(); this.applyLook(); } }
+  afterControls() { if (this.o.mode() === 'manual' && this.enabledNow() !== false) { this.adopt(); if (!this.flight?.land) this.holdView(); this.applyLook(); } }
   /** After update(), the page raised the eye by `metres` to keep it off the ground. The pivot rises by the same, so the view
    * keeps its pitch and heading: only the viewer's own look turns it. A pivot the viewer chose stays where it is in the world (the view
    * keeps too). In a left-drag orbit, a flight or a framing from outside the view keeps to its pivot instead. False: not this camera's frame, or its target is somebody else's. */
@@ -423,7 +441,8 @@ export class WorldRtsCamera {
     const w = this.written, eye = this.camera.position;
     if (this.o.mode() !== 'manual' || this.enabledNow() === false || !w || this.o.controls().target.distanceTo(w.target) > 1e-6) return false;  // OrbitControls rounds its target anew
     const orbited = Math.hypot(eye.x - w.eye.x, eye.y - metres - w.eye.y, eye.z - w.eye.z) > 1e-5;
-    if (this.moving || !this.aimed && !orbited && !this.place) this.pivot.y += metres;
+    if (this.flight?.land) this.keepView();
+    else if (this.moving || !this.aimed && !orbited && !this.place) this.pivot.y += metres;
     else if (!this.aimed && !orbited) this.keepView();
     else { this.camera.up.set(0, 1, 0); this.camera.lookAt(this.pivot); this.holdView(); this.applyLook(); }
     this.write(this.bind()); return true;
@@ -441,15 +460,27 @@ export class WorldRtsCamera {
   }
   get following() { return this.o.mode() === 'follow'; }
 
-  /** Double-click: fly to what is under the pointer and make it the pivot. */
+  /** #10950, double click or double tap: down to a person's height before what is under the pointer, looking ahead (camera/landing.ts). */
   flyToPointer(e: { clientX: number; clientY: number }) {
     if (this.enabledNow() === false) return;
-    const focus=this.o.focusAt?.(e.clientX,e.clientY);if(focus){this.o.takeOver();if(focus.shot)this.flyToShot(new THREE.Vector3(...focus.shot.p),new THREE.Vector3(...focus.shot.target),focus.shot.how==='under');else this.frameSubject(focus.center,focus.radius);return;}
-    const point = this.pickPoint(e.clientX, e.clientY);
-    if (!point) return;
-    this.o.takeOver();
-    const shot=this.o.shotAt?.(point);
-    if(shot)this.flyToShot(new THREE.Vector3(...shot.p),new THREE.Vector3(...shot.target),true);else this.flyTo(point);
+    const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,hit=this.pick(e.clientX,e.clientY);if(!hit)return;
+    this.o.takeOver();  // #10951 asks here first whether this click means "go inside"
+    const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
+    const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
+    const world=this.landingWorld(),to=landing(click,world);if(!to){this.flyTo(hit.point);return;}
+    this.flyToShot(to,hit.point,wayThere(world,eye,to.eye));
+  }
+  /** The way the picture is turned; looking straight down: where its top points. */
+  private heading(){
+    this.camera.updateMatrixWorld();const d=this.camera.getWorldDirection(new THREE.Vector3()),top=d.y<0?1:-1;
+    if(Math.hypot(d.x,d.z)<.05)d.setFromMatrixColumn(this.camera.matrixWorld,1).multiplyScalar(top);
+    return yawOf(d);
+  }
+  private landingWorld():LandingWorld{
+    const roots=this.o.solids?.()??this.o.pickRoots(),scene=this.o.scene(),ray=this.columnCaster;
+    return {bodies:this.o.bodies?.()??[],ground:(x,z)=>scene?cameraGround.heightAt(scene,x,z):null,solid:(from,dir,far)=>{
+      ray.camera=this.camera;ray.near=0;ray.far=far;ray.ray.origin.fromArray(from);ray.ray.direction.fromArray(dir);
+      let first=Infinity;RAYS.under(roots,ray,hides,h=>{if(h.distance<first&&shown(h.object))first=h.distance;});return first===Infinity?null:first;}};
   }
   /** #892: a touch tap on the ground while following: take the camera (Free) and glide the pivot to the tapped point. */
   flyToGround(e: { clientX: number; clientY: number }): boolean {
@@ -472,12 +503,23 @@ export class WorldRtsCamera {
     if(this.lookActive()){this.pivot.copy(eye).addScaledVector(this.camera.getWorldDirection(new THREE.Vector3()),d);this.write(c);}
     this.look={yaw:0,pitch:0};this.place=null;
   }
-  /** #7925: to this eye, looking at `target` (place-shot.ts); `cut`: there at once (an eye under a roof or in a room is
-   *  never glided to through it). */
-  flyToShot(eye:THREE.Vector3,target:THREE.Vector3,cut=false){
-    this.leaveAlongGaze();
-    this.flight={fromT:cut?target.clone():this.pivot.clone(),toT:target.clone(),fromP:cut?eye.clone():this.camera.position.clone(),toP:eye.clone(),t:0};this.markerAge=0;
+  /** #10950: to this eye and view, `place` the pivot from the first frame (OrbitControls would push an eye back from a nearer one than
+   *  NEAR_LIMIT). `lead`: camera/landing.ts, wayThere. With reduced motion at once. */
+  flyToShot(to:Landing,place:THREE.Vector3,lead:number|null=1){
+    this.leaveAlongGaze();const c=this.adopt(),eye=new THREE.Vector3(...to.eye),from=this.camera.position.clone(),d=this.camera.getWorldDirection(new THREE.Vector3()),off=place.clone().sub(eye);this.stopGlide(c);
+    if(off.length()<NEAR_LIMIT+.01)off.copy(off.length()<.1?gazeFrom(to.yaw,to.pitch):off).setLength(NEAR_LIMIT+.01);
+    const seconds=this.o.reducedMotion?.()?1e-6:lead===null?DIP_SECONDS:flightSeconds(from.distanceTo(eye)),toT=eye.clone().add(off);
+    this.flight={fromT:toT,toT,fromP:from,toP:eye,t:0,seconds,land:{from:{yaw:this.heading(),pitch:pitchOf(d)},to,lead:this.o.reducedMotion?.()?1:lead}};this.markerAge=0;
   }
+  /** One frame of a landing: the eye on its way, the view its own (never aimed at a moving pivot, which whips). */
+  private stepLanding(f:NonNullable<typeof this.flight>,land:Land){
+    const far=land.lead===null?f.t*DIP_SECONDS>=DIP_DARK?1:0:null,view=viewAlong(land.from,land.to,far??f.t),eye=this.camera.position;
+    eye.fromArray(far===null?along(f.fromP.toArray(),f.toP.toArray(),f.t,land.lead!):(far?f.toP:f.fromP).toArray());
+    this.camera.up.set(0,1,0);this.camera.lookAt(eye.clone().add(gazeFrom(view.yaw,Math.max(-STRAIGHT,Math.min(STRAIGHT,view.pitch)))));this.pivot.copy(f.toT);this.keepView();
+    if(far!==null)this.dim(far?(f.t*DIP_SECONDS-DIP_DARK)/(DIP_SECONDS-DIP_DARK):1-f.t*DIP_SECONDS/DIP_DARK);
+  }
+  /** The picture's light, 0 to 1. */
+  private dim(light:number){if(light>=1&&!this.dimmed)return;this.dimmed=light<1;this.canvas.style.filter=this.dimmed?`brightness(${Math.max(0,light).toFixed(3)})`:'';}
   /** #8151: your camera to `point` from `cameraDistance`, at the same angle (God Mode's flights: a fresh build, a ticket's
    *  Go there). Its own pivot moves with it, so the gaze ends on the point. */
   takeAndFlyTo(point:THREE.Vector3,cameraDistance:number){this.o.takeOver();this.flyTo(point,cameraDistance);}
@@ -494,16 +536,17 @@ export class WorldRtsCamera {
   update(seconds: number): boolean {
     const dt = Number.isFinite(seconds) ? Math.max(0, Math.min(.1, seconds)) : 0;
     if(this.leftAt!==null)this.lifted+=this.camera.position.y-this.leftAt;
-    this.aimed=!!this.flight;const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
+    this.aimed=!!this.flight&&!this.flight.land;if(!this.flight&&this.dimmed)this.dim(1);const mode=this.o.mode();let c=this.adopt();const pivot=this.pivot;
     let changed = false;
     if (mode !== 'manual') { if (this.lookActive() || this.place) { this.look = { yaw: 0, pitch: 0 }; this.place = null; } }
     else if (this.pressed && this.enabledNow() !== false) { const at = this.pressed; this.pressed = null; this.pivotAt(at.x, at.y); }  // the drag took Broadcast over
-    else this.holdView();
+    else if (!this.flight?.land) this.holdView();
     if (this.flight) {
-      const f = this.flight; f.t = Math.min(1, f.t + dt / (f.seconds ?? FLY_SECONDS)); const k = f.t * f.t * (3 - 2 * f.t);
-      pivot.lerpVectors(f.fromT, f.toT, k); this.camera.position.lerpVectors(f.fromP, f.toP, k); this.camera.lookAt(pivot);
+      const f = this.flight; f.t = Math.min(1, f.t + dt / (f.seconds ?? FLY_SECONDS));
+      if (f.land) this.stepLanding(f, f.land);
+      else { const k = f.t * f.t * (3 - 2 * f.t); pivot.lerpVectors(f.fromT, f.toT, k); this.camera.position.lerpVectors(f.fromP, f.toP, k); this.camera.lookAt(pivot); }
       this.markerAge = 0; changed = true;
-      if (f.t >= 1) { this.flight = null; this.o.arrived?.(); }
+      if (f.t >= 1) { this.flight = null; this.dim(1); this.o.arrived?.(); }
     }
     if(this.zoomLog&&mode==='manual'&&this.enabledNow()!==false&&!this.flight)changed=this.stepZoom(dt,pivot)||changed;
     if((this.walking||this.riseBy)&&(mode!=='manual'||this.enabledNow()===false)){this.stick={forward:0,right:0};this.riseBy=0;}
@@ -610,16 +653,9 @@ export class WorldRtsCamera {
     const m=farLimit(e);return [e[0]-m,e[1]-m,e[2]+m,e[3]+m];
   }
   private pivotInBounds(p:THREE.Vector3){const r=this.pivotRect();return !r||(p.x>=r[0]&&p.x<=r[2]&&p.z>=r[1]&&p.z<=r[3]);}
-  /** Pivot := drawn ground under the screen centre, exactly on the gaze; the camera neither moves nor turns. */
-  reanchor(): boolean {
-    const c = this.adopt(); this.camera.updateMatrixWorld();
-    const p = centreGround(this.camera, this.o.scene(), Math.max(600, this.camera.position.distanceTo(this.pivot) * 1.5));
-    if (!p || p.distanceTo(this.camera.position) < 1) return false;
-    this.pivot.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(new THREE.Vector3()), p.distanceTo(this.camera.position)); this.write(c); return true;
-  }
   release(){this.clearInput();this.flight=null;}
   dispose() {
-    this.clearInput();
+    this.clearInput(); this.dim(1);
     for (const [t, name, cb, opt] of this.listeners) t.removeEventListener(name, cb, opt);
     this.listeners = [];
     this.boundControls?.removeEventListener('start', this.onStart); this.boundControls?.removeEventListener('end', this.onEnd); this.boundControls?.removeEventListener('change', this.onChange);
