@@ -109,6 +109,7 @@
 pub mod ahead;
 pub mod amounts;
 mod links;
+mod posture;
 mod recount;
 pub mod stock;
 pub mod touch;

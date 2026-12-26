@@ -8,7 +8,7 @@ import { eachCell, ownReach } from '@souls/ground/cells';
 import type { Entity, WorldModel } from '@souls/world-compiler';
 import * as THREE from 'three';
 import { meshFor, registerMesh, type MeshCtx } from './registry.ts';
-import { blockTest, type BlockCells, type BlockShape, type Board } from './block-test.ts';
+import { blockTest, shapeBox, type BlockCells, type BlockShape, type Board } from './block-test.ts';
 import { speciesGeometry } from './species.ts';
 import { vertexMaterial } from './soup.ts';
 import { scatterSight } from './scatter-sight.ts';
@@ -131,6 +131,11 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
       for (const o of fp) { const oc = Math.cos(o.yaw), os = Math.sin(o.yaw); for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = o.c[0] + i * o.half[0] * oc + j * o.half[1] * os - cx, z = o.c[1] - i * o.half[0] * os + j * o.half[1] * oc - cz, a = x * co - z * si, b = x * si + z * co; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); } }
       if (fp.length) { const ma = (a0 + a1) / 2, mb = (b0 + b1) / 2, c: [number, number] = [cx + ma * co + mb * si, cz - ma * si + mb * co], h: [number, number] = [(a1 - a0) / 2 + pad, (b1 - b0) / 2 + pad]; own(c, h, 0, { kind: 'obb', c, h, yaw, id: e.id }); }
     }
+    // #11096: a bridge or a pier laid along a line has only its rails as footprint; its boards lie at the height its bake says, stretch by stretch
+    if (e.shape) for (const s of model.bake(d, e.params ?? {}, e.seed ?? 0, e.shape).surfaces ?? []) if (s.abs && Number.isFinite(s.y)) {
+      const p = s.polygon as [number, number][], b = shapeBox({ kind: 'poly', p, id: e.id });
+      put(b[0], b[1], b[2], b[3], { kind: 'poly', p, id: e.id, low: [s.y - BOARD_THICK, s.y] });
+    }
     for (const o of model.footprint(e, d)) own(o.c, o.half, pad, { kind: 'obb', c: o.c, h: [o.half[0] + pad, o.half[1] + pad], yaw: o.yaw, id: e.id });
     // #8249: a kit thing's floor lying on the ground (a dance floor's tiles, a rug) is too low to be a collider (kit.ts:
     // under 0.3 m), so it has no footprint, but nothing grows through it either: each such shape is blocked, padded as a
@@ -159,7 +164,8 @@ function addBlocks(model: WorldModel, e: Entity, pad: number, cells: BlockCells,
  *  world boxes. A taller shape has a footprint already. One above the ground there (a bridge's boards, a plate on a table) goes
  *  with its height (`low`): the ground under its ends need not be the ground under its middle. */
 const BOARD_PAD = 0.15;   // a blade leans so far
-const BOARD_UP = 1.5;     // no grass or flower is as tall: a board higher above its thing's foot is left out
+const BOARD_THICK = 0.2;  // boards and the beams under them
+const BOARD_UP = 1.8;     // no plant that asks for boards is taller, the reeds of a bank neither: a board higher above its thing's foot is left out
 function groundShapes(model: WorldModel, e: Entity, args: unknown): GroundShape[] {
   const shapes = flatShapesOf(args, (e.params ?? {}) as Record<string, unknown>); if (!shapes.length) return [];
   const world = e.in.parent === 'world' && model.resolvedDef(e.def)?.form !== 'point', wp = world ? null : model.worldPose(e);
