@@ -2353,12 +2353,17 @@ impl Town {
         // open ground new ones; otherwise the terrain stays the one shared. Where they differ is kept (#6815).
         let mut tops_at = Vec::new();
         // #8366: new tiles give the open ground a new terrain, its tops over it, and every body or link's end standing
-        // where they differ stands at another height: as tops that moved.
+        // where they differ stands at another height: as tops that moved. So does one where the same edit moved a cover
+        // (#10130): a road taken from under a step while land is raised elsewhere.
         if !r.terrain_at.is_empty() {
             let raw = r.index.terrain().ok_or("the terrain")?;
-            cut_open.tops = Some(Arc::new(raw.with_tops(&r.index.tops())));
-            cut_open.terrain = Some(raw);
+            let now = raw.with_tops(&r.index.tops());
             tops_at.extend(r.terrain_at.iter().copied());
+            if let Some(t) = &cut_open.tops {
+                tops_at.extend(t.tops_moved(&now));
+            }
+            cut_open.tops = Some(Arc::new(now));
+            cut_open.terrain = Some(raw);
         } else if let (Some(raw), Some(t)) = (&cut_open.terrain, &cut_open.tops) {
             let now = raw.with_tops(&r.index.tops());
             if !now.same_tops(t) {

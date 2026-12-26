@@ -2477,7 +2477,11 @@ fn judged_and_put_on(
     let stand = stand_on(t, &r, &who);
     t.install(r, p).expect("the ground is installed");
     let mut anew = whole_of(t);
-    for (b, stays) in &stand {
+    // Where the edit changes land too, who stands on it stands at another height: there only the towns are compared.
+    let land = |c: &ChangeRec| matches!(c.change, Change::Set { field, .. } if field == crate::ground::scene::F_TILES);
+    let land = (p.effects.iter())
+        .any(|e| matches!(&e.body, Changes::Changes(cs) if cs.iter().any(land)));
+    for (b, stays) in stand.iter().filter(|_| !land) {
         let on = b.pose.frame.node;
         if !t.surfaces.contains_key(&on) && refused.contains(&on) {
             continue;
@@ -2606,8 +2610,10 @@ enum Shape {
 /// high, and floors that join a neighbour's, set down anywhere, beside another of them or beside what the world has
 /// there, moved, turned and taken away, with some of the world's own things taken away and brought back beside them, and
 /// some of the edits taken back. Each is judged and put on as on a ground built whole ([`judged_and_put_on`]).
+/// With `land`, every other edit also raises or digs land, some of the world's own things (roads, buildings with their
+/// front doors) are moved and turned in it, and roads are among what is set down.
 /// `RANDOM_EDITS` and `RANDOM_SEED` make a longer run of it.
-fn random_edits_of_many_things(seed: u64, edits: u64) {
+fn random_edits_of_many_things(seed: u64, edits: u64, land: bool) {
     const THINGS: usize = 24;
     let number = |name: &str, or: u64| {
         let v = std::env::var(name).ok();
@@ -2744,6 +2750,12 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
             there[k] = match standing {
                 Some(_) if draw(5) < 2 => None,
                 Some(s) => Some(Stands { at, yaw, ..s }),
+                // A road: a floor low enough to be ground cover.
+                None if land && draw(3) == 0 => {
+                    let half = (2_000 + draw(100) * 100, 400 + draw(12) * 100);
+                    let shape = Shape::Floor(half, 40 + draw(4) * 50, false);
+                    Some(Stands { at, yaw, shape })
+                }
                 None => Some(Stands {
                     at,
                     yaw,
@@ -2754,6 +2766,36 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
         let mut swapped = BTreeSet::new();
         for _ in 0..draw(4) {
             swapped.insert(draw(own.len() as i64) as usize);
+        }
+        // The world's own things moved, each with where it stood and is to stand; and the land's tiles, before and after.
+        let mut moved: BTreeMap<Id, [Pose; 2]> = BTreeMap::new();
+        let mut tiles: Option<([Vec<Value>; 2], Vec3)> = None;
+        if land {
+            for _ in 0..draw(3) {
+                let k = draw(own.len() as i64) as usize;
+                let (node, .., away) = &own[k];
+                if *away || swapped.contains(&k) {
+                    continue;
+                }
+                let from = stands_at(&t, *node);
+                let mut to = from;
+                to.position.x += (draw(41) - 20) * 100_000;
+                to.position.z += (draw(41) - 20) * 100_000;
+                if draw(3) == 0 {
+                    to.orientation = Quat::from_yaw_mdeg(draw(360) * 1_000).unwrap();
+                }
+                moved.insert(*node, [from, to]);
+            }
+            if draw(2) == 0 {
+                let at = beside[draw(beside.len() as i64) as usize];
+                let (x, z) = (at.x / M + draw(41) - 20, at.z / M + draw(41) - 20);
+                let high = (draw(2) * 2 - 1) * (50 + draw(12) * 100);
+                let (side, before) = tile_rows(&t);
+                let (after, n) = bumped(side, &before, &bump(x, z, 2 + draw(7), high));
+                if let (Value::Array(after), 1..) = (after, n) {
+                    tiles = Some(([before, after], Vec3::new(x * M, 0, z * M)));
+                }
+            }
         }
         let back = draw(3) == 0;
         for undo in [false, true] {
@@ -2780,20 +2822,30 @@ fn random_edits_of_many_things(seed: u64, edits: u64) {
                 at.push(*place);
                 *away = !*away;
             }
+            for (&node, poses) in &moved {
+                at.extend(poses.iter().map(|p| p.position));
+                parts.push(put_at(&t, node, poses[usize::from(!undo)]));
+            }
+            if let Some((rows, place)) = &tiles {
+                at.push(*place);
+                parts.push(land_as(&t, rows[usize::from(!undo)].clone()));
+            }
             if parts.is_empty() {
                 continue;
             }
             let p = together(&t, parts);
             let j = judged_and_put_on(&mut t, &p, &at, &classes, 40);
             println!(
-                "edit {n} of {} things, undone {undo}: {}",
-                touched.len() + swapped.len(),
+                "edit {n} of {} things, land {}, undone {undo}: {}",
+                touched.len() + swapped.len() + moved.len(),
+                tiles.is_some(),
                 j.said
             );
             assert!(
                 j.wrong.is_empty(),
-                "edit {n} of {touched:?} and {swapped:?} (undone {undo}) is as on the whole: {:#?}; from {from:?} to {to:?}",
-                j.wrong
+                "edit {n} of {touched:?} and {swapped:?} (undone {undo}) is as on the whole: {:#?}; from {from:?} to {to:?}, {moved:?}, land at {:?}",
+                j.wrong,
+                tiles.as_ref().map(|(_, at)| at)
             );
             refused += j.refused;
             match j.local {
@@ -2846,13 +2898,18 @@ fn shape(draw: &mut dyn FnMut(i64) -> i64) -> Shape {
 // a building, whose boxes the overlap check reads) at least one of them fails.
 #[test]
 fn random_edits_of_many_things_at_once_are_judged_and_put_on_as_on_a_whole_build() {
-    random_edits_of_many_things(91, 14);
+    random_edits_of_many_things(91, 14, false);
 }
 
 #[test]
 fn other_random_edits_of_many_things_at_once_are_judged_and_put_on_as_on_a_whole_build() {
-    random_edits_of_many_things(53, 7);
-    random_edits_of_many_things(63, 7);
+    random_edits_of_many_things(53, 7, false);
+    random_edits_of_many_things(63, 7, false);
+}
+
+#[test]
+fn random_edits_of_many_things_and_land_are_judged_and_put_on_as_on_a_whole_build() {
+    random_edits_of_many_things(1, 10, true);
 }
 
 #[test]
@@ -2991,31 +3048,76 @@ fn a_cover_moved_under_a_stair_foot_past_the_decks_reach_equals_the_whole() {
     let path = import_eden::load(STAIR_FOOT).unwrap().nodes["e_path"];
     let mut t = town_of(STAIR_FOOT);
     t.prepare_classes(CLASSES).unwrap();
-    let n = t.tree.node(t.tree.handle(path).unwrap()).unwrap();
-    let place = n.place().unwrap();
-    let frame = Frame {
-        node: t.ground,
-        slot: n.slot(),
+    let to = Pose {
+        position: Vec3::new(4_400_000, 0, 0),
+        ..stands_at(&t, path)
     };
-    let p = part_on(
-        &t,
-        path,
-        vec![Change::Reparent {
-            node: path,
-            from: frame,
-            pose: Pose {
-                frame,
-                position: Vec3::new(4_400_000, 0, 0),
-                orientation: place.orientation,
-                support: place.support,
-            },
-        }],
-    );
+    let p = put_at(&t, path, to);
     let (whole, why, _) = apply(&mut t, &p);
     assert!(!whole, "the box's move is rebuilt locally ({why:?})");
     let mut w = whole_of(&t);
     let d = differences(&mut t, &mut w, 100);
     assert!(d.is_empty(), "the local rebuild equals the whole: {d:?}");
+}
+
+/// #10130: the same with land raised far off in the same edit, and both taken back: the stair's foot follows the box,
+/// though the terrain changed only elsewhere.
+#[test]
+fn a_cover_moved_under_a_stair_foot_while_land_changes_elsewhere_equals_the_whole() {
+    let path = import_eden::load(STAIR_FOOT).unwrap().nodes["e_path"];
+    let mut t = town_of(STAIR_FOOT);
+    t.prepare_classes(CLASSES).unwrap();
+    let from = stands_at(&t, path);
+    let to = Pose {
+        position: Vec3::new(4_400_000, 0, 0),
+        ..from
+    };
+    let (side, flat) = tile_rows(&t);
+    // The last sample of the ground's corner: a cell of 10 m, 12 m and more from the deck's middle.
+    let corner = |x: i64, z: i64| i64::from((x, z) == (-20_000, -20_000)) * 300;
+    let (Value::Array(raised), 1) = bumped(side, &flat, &corner) else {
+        panic!("one tile changes")
+    };
+    for (what, pose, rows) in [("moved", to, raised), ("taken back", from, flat)] {
+        let p = together(&t, [put_at(&t, path, pose), land_as(&t, rows)]);
+        let (whole, why, _) = apply(&mut t, &p);
+        assert!(!whole, "{what}: rebuilt locally ({why:?})");
+        let mut w = whole_of(&t);
+        let d = differences(&mut t, &mut w, 100);
+        assert!(d.is_empty(), "{what}: equals the whole: {d:?}");
+    }
+}
+
+/// Where the thing `node` stands.
+fn stands_at(t: &Town, node: Id) -> Pose {
+    let n = t.tree.node(t.tree.handle(node).unwrap()).unwrap();
+    let p = n.place().unwrap();
+    Pose {
+        frame: Frame {
+            node: n.parent().unwrap(),
+            slot: n.slot(),
+        },
+        position: p.position,
+        orientation: p.orientation,
+        support: p.support,
+    }
+}
+
+/// The thing `node` moved to `pose`.
+fn put_at(t: &Town, node: Id, pose: Pose) -> Part {
+    let from = stands_at(t, node).frame;
+    part_on(t, node, vec![Change::Reparent { node, from, pose }])
+}
+
+/// The open ground's tiles set to `rows`.
+fn land_as(t: &Town, rows: Vec<Value>) -> Part {
+    let set = Change::Set {
+        node: t.ground,
+        field: crate::ground::scene::F_TILES,
+        to: Value::Array(rows),
+        by: None,
+    };
+    part(t, vec![set])
 }
 
 /// [`building`]'s building, its middle at (x, z) m on the open ground, its nodes numbered from `n` (the building, its
