@@ -1,6 +1,7 @@
 // #10212: the page's first picture, behind its cover. three asks for a program in the draw that needs it and holds the page until
 // the driver has it, one after another: on a first visit, when the browser has none of them, seconds in one piece.
 import * as THREE from 'three';
+import { comesNew, standsIn } from '../stand-ins.ts';
 
 type Program = { getUniforms(): unknown; isReady?(): boolean; /** What three made it for: 'ShaderMaterial', 'MeshStandardMaterial' … */ type?: string };
 const NOT_YET = new Error('look: this program is not ready');
@@ -37,9 +38,10 @@ export const plainly: Whole = (draw) => { draw(); return true; };
  *    From then on what has been in that picture once is never left out again, and its draws are three's own;
  *  - of that picture after the cover, a thing that comes new: it appears when its program is there and its turn has come, `LEFT_OUT_MS` later at most.
  *    New is what neither was there itself nor wears a material that was: many of one kind drawn together, or one of them that begins to move, stand
- *    in for what was seen, and so does a merged batch (`userData.standsIn`). Without them there would be a hole;
+ *    in for what was seen, and so do a merged batch and what it was made of (`standsIn`, ../stand-ins.ts). Without them there would be a hole. A pool that
+ *    says it holds only what has just come (`comesNew`, ../../MotionInstancer.ts) is new whatever it wears;
  *  - of its shadows, just as long: the maps are drawn again until they are whole. After the cover too, so that a shadow comes a moment after its
- *    thing and nobody waits for it; not what stands in for something seen, whose shadow would go;
+ *    thing and nobody waits for it; never a shadow that was there (one light more asks for another program for each), nor what stands in for something seen;
  *  - of a picture that is drawn once and kept (`whole`), at any time;
  *  - of what the look itself lays on the ground after the cover (`userData.lookLater`: drifts, stones), until it has been drawn once.
  *  three calls `getUniforms` on a program before it touches any state of the canvas for a draw, and that call is the one that holds
@@ -51,7 +53,7 @@ export class FirstPicture {
   private open: THREE.Object3D | 'any' | null = null;
   /** The page's own picture, while it is drawn; in which `turn` a thing, or a material, was first in it whole; and since when a thing is left out.
    *  `shows`: a first picture was whole, so what is not in `there` is new. */
-  private page: THREE.Object3D | null = null; private shows = false; private there = new WeakMap<object, number>(); private readonly leftOut = new WeakMap<THREE.Object3D, number>(); private readonly noShade = new WeakMap<THREE.Object3D, number>();
+  private page: THREE.Object3D | null = null; private shows = false; private there = new WeakMap<object, number>(); private readonly leftOut = new WeakMap<THREE.Object3D, number>(); private readonly noShade = new WeakMap<THREE.Object3D, number>(); /** Whose shadow has been drawn. */ private readonly threw = new WeakSet<THREE.Object3D>();
   private kept = false; private rough = false; private lacks = false; private inside = false; private missed = 0; private needed = 0; private begun = 0; private most = FIRST; private last = 0; private turn = 0;
   /** When the cover began to wait, when this frame began, and since when the graphics process has been at the last programs. */
   private from = 0; private frameAt = 0; private marked = 0;
@@ -83,11 +85,11 @@ export class FirstPicture {
       if (this.inside) { this.inside = false; try { draw.call(renderer, camera, scene, geometry, material, object, group); } finally { this.inside = true; } return; }
       const later = !this.waiting && !this.kept && !!scene && !!object.userData.lookLater && !this.shown.has(material);
       const shade = !scene; // three draws the map of a shadow without a scene
-      const mine = !!scene && !this.kept && this.page === scene, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && !this.stands(material) && !object.userData.standsIn && this.soon(object), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
-      if (this.out || (shade ? !this.waiting && !dim : !this.kept && !later && !fresh && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; if (first) this.comes(object, material); return; }
+      const mine = !!scene && !this.kept && this.page === scene, first = mine && !this.stands(object), fresh = first && this.shows && !this.waiting && (!this.stands(material) || comesNew.has(object)) && !standsIn.has(object) && this.soon(object), dim = shade && this.shows && !this.waiting && !this.kept && this.casts(object);
+      if (this.out || (shade ? !this.waiting && !dim : !this.kept && !later && !fresh && this.open !== 'any' && this.open !== scene)) { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (first) this.comes(object, material); return; }
       if (this.rough && !(renderer as unknown as { properties: { get(m: object): { currentProgram?: Program } } }).properties.get(material).currentProgram) return;
       this.inside = true; this.lacks = false;
-      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) this.shade.drawn++; if (later) this.shown.add(material); if (first) this.comes(object, material); } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (later || fresh) this.left = true; if (first) { for (const o of [object, material]) if (this.there.get(o) === this.turn) this.there.delete(o); if (fresh && !this.leftOut.has(object)) this.leftOut.set(object, this.frameAt); } if (dim) { this.left = true; if (!this.noShade.has(object)) this.noShade.set(object, this.frameAt); } if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
+      try { draw.call(renderer, camera, scene, geometry, material, object, group); if (shade) { this.shade.drawn++; this.threw.add(object); } if (later) this.shown.add(material); if (first) this.comes(object, material); } catch (e) { if (e !== NOT_YET) throw e; if (this.rough && this.lacks) return; if (later || fresh) this.left = true; if (first) { for (const o of [object, material]) if (this.there.get(o) === this.turn) this.there.delete(o); if (fresh && !this.leftOut.has(object)) this.leftOut.set(object, this.frameAt); } if (dim) { this.left = true; if (!this.noShade.has(object)) this.noShade.set(object, this.frameAt); } if (shade) this.shade.missed++; else this.missed++; } finally { this.inside = false; }
     };
     renderer.renderBufferDirect = patient; this.renderer = renderer;
     const gl = renderer.getContext() as WebGL2RenderingContext; let fence: WebGLSync | null = null;
@@ -102,10 +104,10 @@ export class FirstPicture {
   /** Was it there before this picture? What is drawn in two halves can lack the second. */
   private stands(what: object): boolean { const at = this.there.get(what); return at !== undefined && at !== this.turn; }
   private comes(...both: object[]) { for (const o of both) if (!this.there.has(o)) this.there.set(o, this.turn); }
-  /** May its shadow come later? A thing that is there itself never had one in this form, or its program would have been drawn with. */
+  /** May its shadow come later? Not if it had one. */
   private casts(object: THREE.Object3D): boolean {
-    const since = this.noShade.get(object); if (since !== undefined) return this.frameAt - since < LEFT_OUT_MS;
-    return !object.userData.standsIn && (!!object.userData.lookLater || this.stands(object) || ![(object as THREE.Mesh).material].flat().some((m) => this.stands(m)));
+    if (this.threw.has(object)) return false; const since = this.noShade.get(object); if (since !== undefined) return this.frameAt - since < LEFT_OUT_MS;
+    return !standsIn.has(object) && (!!object.userData.lookLater || comesNew.has(object) || this.stands(object) || ![(object as THREE.Mesh).material].flat().some((m) => this.stands(m)));
   }
   private soon(object: THREE.Object3D): boolean { const since = this.leftOut.get(object); return since === undefined || this.frameAt - since < LEFT_OUT_MS; }
   /** Behind the cover, once all is there. False: nothing is left out here, link the scene as ever. */
