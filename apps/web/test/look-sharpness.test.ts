@@ -79,3 +79,13 @@ test('a small step down is not undone because the next view is a little dearer',
   const { ratio, log } = visit([[4.3, (r) => costs(EDEN, r) * 0.95], [30, (r) => costs(EDEN, r) * 1.04]], { start: 1.55 });
   assert.equal(ratio, SHARP, JSON.stringify(log)); assert.equal(log.length, 1, JSON.stringify(log));
 });
+test('dear and easy views in turn, each longer than the steady time, do not take it up and down with them', () => {
+  for (const each of [20, 30, 60]) { const { log } = visit([[600, (r, t) => costs(EDEN, r) * 1.03 * (Math.floor(t / each) % 2 ? 1.05 : 0.95)]], { hz: 60 }), ups = log.filter((e, i) => i && e.ratio > log[i - 1].ratio);
+    assert.ok(ups.length <= 4 && ups.slice(1).every((e, i) => e.t - ups[i].t > 100), `${each} s: ${JSON.stringify(log)}`); }
+});
+test('from one pixel a point it comes back to 1.44 in one step', () => {
+  const { log } = visit([[60, (r) => costs(EDEN, r) * 0.96]], { hz: 60, start: 1 }); assert.deepEqual(log.map((e) => e.ratio), [SHARP]);
+});
+test('where the processor takes the time, small steps down are found out and taken back', () => {
+  for (const ms of [24.6, 25.4]) { const { ratio, log } = visit([[240, () => ms]]); assert.equal(ratio, 2, `${ms} ${JSON.stringify(log)}`); }
+});
