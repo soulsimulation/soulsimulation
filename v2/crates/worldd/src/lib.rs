@@ -60,6 +60,7 @@ pub mod stalled;
 pub mod start;
 mod state_values;
 pub mod stock;
+pub mod stream_pause;
 pub mod swing;
 mod syncs;
 pub use syncs::{SEAL_EVERY, SealClock};

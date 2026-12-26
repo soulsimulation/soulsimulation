@@ -198,12 +198,25 @@ impl Hist {
 /// neither on time nor late. What a restart still had to publish is counted as late as a viewer got it.
 #[derive(Default)]
 pub struct Named {
+    /// The parts handed to be written ([`crate::stream_pause`]); `late` counts those named.
+    handed: AtomicU64,
     late: Hist,
     over_250: AtomicU64,
     over_500: AtomicU64,
 }
 
 impl Named {
+    /// A part is cut and handed to be written.
+    pub fn handed(&self) {
+        self.handed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The parts handed and those named so far (#11186). Those named are read first: never more than were handed.
+    pub fn handed_and_out(&self) -> (u64, u64) {
+        let out = self.late.count.load(Ordering::Relaxed);
+        (self.handed.load(Ordering::Relaxed), out)
+    }
+
     /// A part whose half second ended at `ended` was named at `named`, µs on one clock. Named before its end (a stop
     /// or a sleep closes the half second it is in), it is on time: 0. Atomics only: nothing here can wait.
     pub fn part(&self, ended: i64, named: i64) {
@@ -520,6 +533,7 @@ impl Measures {
         }
         o.push_str(",\"stream_named\":");
         STREAM_NAMED.json(&mut o);
+        crate::stream_pause::json(&mut o);
         o.push_str(",\"tick_lag\":");
         self.tick_lag.json(&mut o);
         let ([bytes, syncs, waits, parts, part_syncs, part_waits], _) =
@@ -1696,9 +1710,14 @@ impl Backlog {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = (queued, queued_bytes, in_log);
     }
 
+    /// As it was last set: the records queued, their bytes, and those in the log.
+    pub fn now(&self) -> (u64, u64, u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// `"queued":n,"queued_bytes":n,"in_log":n`.
     fn fields(&self) -> String {
-        let (q, b, l) = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (q, b, l) = self.now();
         format!("\"queued\":{q},\"queued_bytes\":{b},\"in_log\":{l}")
     }
 }
@@ -1755,6 +1774,11 @@ impl Stream {
     /// Whether a running helper waits for the store ([`Stream::behind`]).
     pub fn is_behind(&self) -> bool {
         self.is("behind")
+    }
+
+    /// Whether it serves ([`Stream::serving`]).
+    pub fn serves(&self) -> bool {
+        self.is("serving")
     }
 
     fn is(&self, state: &str) -> bool {
