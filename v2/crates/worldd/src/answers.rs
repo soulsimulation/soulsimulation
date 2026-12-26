@@ -11284,7 +11284,7 @@ impl Clock {
             let live = self.replica.tree();
             let written = e.as_written(live);
             let tree = written.as_ref().unwrap_or(live);
-            let Some(a) = e.give_of_step(tree, o, now) else {
+            let Some(a) = e.give_of_step(tree, &o, now) else {
                 continue;
             };
             let made = match self.hidden_acted(tree, &a, false) {
@@ -11299,6 +11299,7 @@ impl Clock {
                             &a,
                             now,
                         )
+                        .map(|()| e.give_made(o))
                         .map_err(|t| t.refusal.to_string()),
                     _ => continue,
                 },

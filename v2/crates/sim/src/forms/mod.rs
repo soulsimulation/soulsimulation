@@ -136,6 +136,7 @@ use replica::who_may::{self, Answer, Who};
 use replica::world_model::{Audience, End, plain, show};
 use skills::form_runner::{self, Limits, Next, Runner, Step, Woke};
 
+use crate::activity::offer::Within;
 use crate::controller::{Controller, Driver, Part};
 use crate::host::{Emit, Geometry, Run, Staged, WalkMarks, hand_on, lend, step};
 use crate::moves::{Fired, Instance, Moves, Reach, named};
@@ -1169,7 +1170,8 @@ fn posture(step: &Step) -> bool {
     matches!(step, Step::Sit { .. } | Step::Rise | Step::Settle { .. })
 }
 
-/// A thing an act's step offered (#10932): what `giver` holds, to the bodies `asked`, by the act `intent` of `soul`.
+/// A thing an act's step offered (#10932): what `giver` holds, to the bodies `asked`, by the act `intent` of `soul`, as
+/// long as both are in their roles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offered {
     pub intent: Id,
@@ -1177,6 +1179,7 @@ pub struct Offered {
     pub giver: Id,
     pub thing: Id,
     pub asked: BTreeSet<Id>,
+    pub within: Within,
 }
 
 /// Every form's run in progress, with the walks they started.
@@ -3930,7 +3933,7 @@ impl Forms {
                     return Err(r);
                 }
             };
-            if let (form_runner::Effect::Offer { kind, to }, Actor::Soul(soul)) =
+            if let (form_runner::Effect::Offer { kind, to, by }, Actor::Soul(soul)) =
                 (e, fr.intent.actor)
                 && let Ok((thing, asked)) = cx.offered(kind, to)
             {
@@ -3940,6 +3943,11 @@ impl Forms {
                     giver: fr.body,
                     thing,
                     asked,
+                    within: Within {
+                        at: fr.node,
+                        by: by.clone(),
+                        to: to.clone(),
+                    },
                 });
             }
             keys.push((id, n));

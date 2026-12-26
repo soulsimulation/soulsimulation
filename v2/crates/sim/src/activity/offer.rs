@@ -39,8 +39,9 @@
 //!   hand or come closer, and accept again. A decline or a lapse is any offer's.
 //! - **A step of an activity may make its actor's give** (#10932, `sim::forms::Offered`): the same offer, answered the
 //!   same way. It alone asks first whom it may ask ([`Activities::may_be_handed`]): there is one open give between two
-//!   at a time, and one who said no, or let it lapse, is not asked again for that giver for [`ASK_AGAIN`]. A Soul's own
-//!   give is not held to either.
+//!   at a time, and one who said no, or let it lapse, is not asked again for that giver for [`ASK_AGAIN`]. And it counts
+//!   while both are in their roles there ([`Within`]): once one has left, a yes is refused `offer-withdrawn` and the
+//!   giver keeps the thing. A Soul's own give is held to none of the three.
 //!
 //! Not here: lasting groups, a gesture at someone who did not join (E11), swapping and lending (E24's rest), the
 //! gateway's verbs for an accept and a decline (I7), charging an offer per body asked (I8), open offers across a
@@ -92,6 +93,25 @@ fn ids<'a>(xs: impl IntoIterator<Item = &'a Id>) -> Value {
 }
 
 /// An offer still open to answers.
+/// Between whom a give of an activity's step counts (#10932): one in the role `by` and one in the role `to` of the thing
+/// `at`, by their link types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Within {
+    pub at: Id,
+    pub by: Name,
+    pub to: Name,
+}
+
+impl Within {
+    /// The one of the two that is no longer in its role.
+    fn left(&self, tree: &Tree, giver: Id, taker: Id) -> Option<Id> {
+        let here = tree.links_at(self.at);
+        let is = |body: Id, role: &Name| here.iter().any(|l| l.other == body && tree.ty(l) == role);
+        let both = [(giver, &self.by), (taker, &self.to)];
+        both.into_iter().find(|(b, r)| !is(*b, r)).map(|(b, _)| b)
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Open {
     kind: Name,
@@ -116,6 +136,8 @@ pub(super) struct Open {
     taken: bool,
     /// The thing a give hands over: held by the asker when offered.
     given: Option<Id>,
+    /// Between whom it counts, for a give of an activity's step ([`Activities::give_within`]).
+    within: Option<Within>,
 }
 
 /// A pair accepted and not yet started.
@@ -369,6 +391,7 @@ impl Activities {
                 timer,
                 taken: false,
                 given,
+                within: None,
             },
         );
         Ok(id)
@@ -445,6 +468,17 @@ impl Activities {
                 && !waits(*taker, giver)
         });
         to
+    }
+
+    /// The give just offered by the act `intent` is a step's (#10932): it counts only `within`.
+    pub fn give_within(&mut self, intent: Id, within: Within) {
+        for (by, offer) in &self.offers.fresh {
+            if *by == intent
+                && let Some(o) = self.offers.open.get_mut(offer)
+            {
+                o.within.get_or_insert_with(|| within.clone());
+            }
+        }
     }
 
     fn answerable(&self, offer: Id, body: Id, now: Micros) -> R<Open> {
@@ -834,6 +868,17 @@ impl Activities {
         o: &Open,
         thing: Id,
     ) -> R<Id> {
+        if let Some(gone) = (o.within.as_ref()).and_then(|w| w.left(tree, o.asker, body)) {
+            return refuse(
+                "offer-withdrawn",
+                format!(
+                    "{} has left, so this offer is over; {} keeps {}",
+                    show(gone),
+                    show(o.asker),
+                    show(thing)
+                ),
+            );
+        }
         if holder(tree, thing) != Some(o.asker) {
             return refuse(
                 "give.not-held",

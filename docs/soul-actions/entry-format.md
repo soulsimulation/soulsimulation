@@ -1328,18 +1328,6 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   room is its `max` less that, and it is written with what landed and its rate kept, set at that time; the amount lands
   times the units' scale, and `"room"` is counted in the source's unit, rounded down. Its two `set`s carry no `by`. A
   timed field is never a transfer's source.
-- **offer** ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `{"change": "offer", "what":
-  {"held": <kind>}, "to": {"link": <role>}, "event"}` hands a thing on: the world makes the actor's own give of what it
-  holds of that kind to whoever holds the role. **Nothing moves before the other's own yes**, which is the answer to a
-  give; joining is no such yes. As with every give, the world looks again when the yes comes: the giver still holds the
-  thing, both are on one floor within 1.5 m, and the taker has a hand free. If not, the yes is refused with the reason,
-  the thing stays where it is and the offer stays open until it lapses (30 s). Only a member hands on (`who` is `{"link":
-  <its role>}`), with `{"need": "hand", "holds": <kind>}`, never in its leave. Refused `kind.effects` as the kind is
-  defined where that is missing, or where the taking role does not say it: `"handed": {"kinds": [<kind>], "by": <the
-  giver's role>}`, so whoever joins can read what it will be offered there, and by whom.
-  Refused as it is done: `not-held`; `offer-to-nobody` (nobody else holds the role); `offer-not-for-all` (what it holds is
-  shown to some alone). There is one such offer open between two at a time, and one who said no, or did not answer, is
-  not asked again for that giver for a minute: the act is then done and nobody is asked.
   `from` may instead be `{"held": <kind>}` ([#8854](https://github.com/soulsimulation/soulsimulation/issues/8854)): out of
   what the actor holds of that kind, into `"this"`, the same field. Everything of the kind in its hands counts as one
   amount, drawn in order of their ids. In a **leave** (a form that takes the actor out of exactly one role) holding none
@@ -1352,6 +1340,19 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   deleted. The card table's `leave` puts the cards
   left in the hand back in the pack and then removes the hand if it is empty. With the thing itself taken out of the
   world while its leave ran, there is nothing left to give back to: what is held of the kind is removed as it is.
+- **offer** ([#10932](https://github.com/soulsimulation/soulsimulation/issues/10932)): `{"change": "offer", "what":
+  {"held": <kind>}, "to": {"link": <role>}, "event"}` hands a thing on: the world makes the actor's own give of what it
+  holds of that kind to whoever holds the role. **Nothing moves before the other's own yes**, which is the answer to a
+  give; joining is no such yes. As with every give, the world looks again when the yes comes: the giver still holds the
+  thing, both are on one floor within 1.5 m, and the taker has a hand free. If not, the yes is refused with the reason,
+  the thing stays where it is and the offer stays open until it lapses (30 s). Once the giver or the taker has left its
+  role, the offer is over: a yes is refused `offer-withdrawn` and the giver keeps the thing. Only a member hands on
+  (`who` is `{"link": <its role>}`), with `{"need": "hand", "holds": <kind>}`, never in its leave. Refused
+  `kind.effects` as the kind is defined where that is missing, or where the taking role does not say it: `"handed":
+  {"kinds": [<kind>], "by": <the giver's role>}`, so whoever joins can read what it will be offered there, and by whom.
+  Refused as it is done: `not-held`; `offer-to-nobody` (nobody else holds the role); `offer-not-for-all` (what it holds
+  is shown to some alone). There is one such offer open between two at a time, and one who said no, or did not answer,
+  is not asked again for that giver for a minute: the act is then done and nobody is asked.
 - **draw** (SA-F13, [#2852](https://github.com/soulsimulation/soulsimulation/issues/2852)): an outcome nobody chose.
   `{"change": "draw", "outcomes": [{"name", "weight", "event", "set": [{"field", "to"}]}]}`. Each `weight` is a whole
   number from 0 or `{"field": <an int field of this kind>}` (a practice count); names differ. The world draws a whole

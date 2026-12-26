@@ -51,15 +51,12 @@ pub fn role_checked(entry: &Json, handed: &Json) -> Result<(), Wrong> {
     Ok(())
 }
 
-/// What effect `e` of `form` offers and to which role: the kind held and the link's name. Refused where the effect is
+/// What effect `e` of `form` offers: the kind held, to which role, and its actor's role. Refused where the effect is
 /// not whole, the form is no member's act, takes its actor out of a role, or does not need the kind in a hand, or the
 /// role does not say that it is handed that kind by the actor's role.
-pub fn offered<'a>(entry: &Json, form: &Json, e: &'a Json) -> Result<(&'a str, &'a str), Wrong> {
+pub fn offered<'a>(entry: &Json, form: &'a Json, e: &'a Json) -> Result<[&'a str; 3], Wrong> {
     let Some(held) = only(e.get("what"), "held").filter(|k| k.contains(':')) else {
-        return wrong(
-            "what",
-            "{\"held\": <kind>}: what the actor holds of a kind",
-        );
+        return wrong("what", "{\"held\": <kind>}: what the actor holds of a kind");
     };
     let role = |r: &str| entry.get("roles").and_then(|t| t.get(r));
     let Some(to) = only(e.get("to"), "link").filter(|r| role(r).is_some() && from_body(entry, r))
@@ -94,7 +91,10 @@ pub fn offered<'a>(entry: &Json, form: &Json, e: &'a Json) -> Result<(&'a str, &
     if !list("needs").iter().any(holds) {
         return wrong(
             "what",
-            format!("the form needs {{\"need\": \"hand\", \"holds\": \"{}\"}}", plain(held)),
+            format!(
+                "the form needs {{\"need\": \"hand\", \"holds\": \"{}\"}}",
+                plain(held)
+            ),
         );
     }
     let leaves = |x: &Json| {
@@ -108,7 +108,7 @@ pub fn offered<'a>(entry: &Json, form: &Json, e: &'a Json) -> Result<(&'a str, &
             "a leave is always taken and hands nothing on: offer in an act before it",
         );
     }
-    Ok((held, to))
+    Ok([held, to, by])
 }
 
 #[cfg(test)]
@@ -133,14 +133,18 @@ mod tests {
             assert!(whole.contains(&from), "{what}");
             let entry = json::parse(&whole.replacen(&from, &to, 1)).unwrap();
             let taker = entry.get("roles").unwrap().get("boiler").unwrap();
-            let handed = taker.get("handed").map_or(Ok(()), |h| role_checked(&entry, h));
+            let handed = taker
+                .get("handed")
+                .map_or(Ok(()), |h| role_checked(&entry, h));
             let form = entry.get("forms").unwrap().get("hand_on").unwrap();
             let effect = &form.get("effects").unwrap().arr().unwrap()[0];
             let said = handed
                 .map_err(|(at, why)| (format!("roles.boiler.handed{at}"), why))
                 .and_then(|()| {
                     offered(&entry, form, effect)
-                        .map(|(kind, role)| assert_eq!((plain(kind), role), ("mine:dumpling", "boiler")))
+                        .map(|[kind, to, by]| {
+                            assert_eq!([plain(kind), to, by], ["mine:dumpling", "boiler", "filler"])
+                        })
                         .map_err(|(at, why)| (format!("forms.hand_on.effects.0.{at}"), why))
                 });
             let refused = c.get("refused").and_then(Json::arr).map(|r| {

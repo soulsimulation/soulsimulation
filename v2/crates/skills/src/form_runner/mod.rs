@@ -1030,10 +1030,10 @@ pub enum Effect {
     /// and the one command each sends next, its `leave`. Bound last, after the form's own effects. It changes nothing
     /// and releases no one: each member leaves by its own leave.
     End { why: Name, roles: Vec<Name> },
-    /// What the actor holds of kind `kind` offered to the holders of the node's role `to` (its link type, #10932): the
-    /// world makes the actor's own give of it, as if it had asked itself. It changes nothing: each of them takes it by
-    /// its own yes, or leaves it.
-    Offer { kind: Name, to: Name },
+    /// What the actor holds of kind `kind` offered to the holders of the node's role `to` by its role `by` (their link
+    /// types, #10932): the world makes the actor's own give of it, as if it had asked itself. It changes nothing: each
+    /// of them takes it by its own yes, or leaves it.
+    Offer { kind: Name, to: Name, by: Name },
 }
 
 /// A thing an effect names: the node the form is done at, or a thing argument, bound to its id.
@@ -1628,7 +1628,7 @@ pub fn bind_effects_args(entry: &Value, form: &str, args: &Args) -> Result<Vec<E
 /// ([`replica::kinds::handed::offered`]): `effect-malformed` where it does not, so a role that does not say it is handed
 /// that kind by the actor's role is never asked.
 fn offer(entry: &Value, form: &Value, e: &Value) -> Result<Effect, Refusal> {
-    let (held, to) =
+    let [held, to, by] =
         replica::kinds::handed::offered(entry, form, e).map_err(|(at, why)| Refusal {
             name: "effect-malformed",
             detail: format!("offer.{at}: {why}"),
@@ -1637,6 +1637,7 @@ fn offer(entry: &Value, form: &Value, e: &Value) -> Result<Effect, Refusal> {
     Ok(Effect::Offer {
         kind: a_name(held)?,
         to: a_name(&replica::audience::link_type(kind, to))?,
+        by: a_name(&replica::audience::link_type(kind, by))?,
     })
 }
 

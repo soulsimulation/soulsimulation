@@ -18,6 +18,8 @@ const KITCHEN: &str = r#"{ "format": "souls-entry/1", "kind": "test:rack", "owne
       "effects": [{ "change": "link", "link": "boiler", "from": "actor", "event": "boiler_came" }] },
     "stops": { "who": { "link": "filler" }, "starts": "act", "needs": [], "steps": [],
       "effects": [{ "change": "unlink", "link": "filler", "from": "actor", "event": "filler_left" }] },
+    "rests": { "who": { "link": "boiler" }, "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "unlink", "link": "boiler", "from": "actor", "event": "boiler_left" }] },
     "hand_on": { "who": { "link": "filler" }, "starts": "act", "needs": [{ "need": "hand", "holds": "test:vessel" }],
       "steps": [{ "step": "wait", "us": 200000 }],
       "effects": [{ "change": "offer", "what": { "held": "test:vessel" }, "to": { "link": "boiler" },
@@ -43,7 +45,12 @@ fn dumplings() -> [Id; 4] {
 
 /// Where cook `k` stands: two fillers within a metre of the boiler, the third 2.2 m from it.
 fn stand(k: usize) -> Vec3 {
-    let (dx, dz) = [(0, 800_000), (-900_000, 800_000), (0, 1_700_000), (0, -1_400_000)][k];
+    let (dx, dz) = [
+        (0, 800_000),
+        (-900_000, 800_000),
+        (0, 1_700_000),
+        (0, -1_400_000),
+    ][k];
     Vec3::new(-54_000_000 + dx, 0, 40_000_000 + dz)
 }
 
@@ -61,7 +68,10 @@ fn give_kind() -> ActivityKind {
     ActivityKind::from_value(&Value::Map(BTreeMap::from([
         (1, Value::Text(name(&format!("souls:give@1220{hash}")))),
         (2, Value::Uint(1)),
-        (3, Value::Array(vec![role("souls:giver"), role("souls:taker")])),
+        (
+            3,
+            Value::Array(vec![role("souls:giver"), role("souls:taker")]),
+        ),
         (4, Value::Uint(60_000_000)),
         (5, Value::Uint(400_000)),
     ])))
@@ -125,9 +135,8 @@ impl Shift {
                 node: g,
                 slot: None,
             };
-            let place = |k: usize| {
-                town.surfaces[&g].place(cooks()[k], frame, stand(k), Quat::IDENTITY)
-            };
+            let place =
+                |k: usize| town.surfaces[&g].place(cooks()[k], frame, stand(k), Quat::IDENTITY);
             let more = [place(2)?, place(3)?];
             let mut b = bodies_on(town, g, [(g, stand(0)), (g, stand(1))])?;
             for p in more {
@@ -184,9 +193,7 @@ impl Shift {
     /// The one end of each act asked since the last call, in order: done, or its refusal's name.
     fn said(&mut self) -> Vec<Result<(), String>> {
         let last = |rx: &std::sync::mpsc::Receiver<Vec<u8>>| {
-            let mut ends = rx
-                .try_iter()
-                .filter(|f| answers::progress_of(f).is_none());
+            let mut ends = rx.try_iter().filter(|f| answers::progress_of(f).is_none());
             let end = ends.next().expect("an answer");
             assert!(ends.next().is_none(), "one answer");
             answer_in(&end).1.map(|_| ())
@@ -255,7 +262,11 @@ fn i10932_what_a_step_holds_out_is_the_others_only_with_its_own_yes() {
     assert_eq!((*giver, *thing), (filler, dumpling));
     assert_eq!(asked, &[boiler], "the one who holds the role it names");
     let offer = *offer;
-    assert_eq!(s.holder(dumpling), Some(filler), "nothing moves before the yes");
+    assert_eq!(
+        s.holder(dumpling),
+        Some(filler),
+        "nothing moves before the yes"
+    );
     s.to(s.tick + 100);
     assert_eq!(s.holder(dumpling), Some(filler), "nor five seconds on");
     assert_eq!(s.does(0, "activity:accept", offer), Ok(()));
@@ -326,8 +337,9 @@ fn i10932_the_yes_is_refused_as_every_gives_is() {
     s.over();
 }
 
-/// Two fillers hold theirs out in one tick, and one of them leaves the kitchen in that same tick. Each dumpling is in one
-/// hand, its filler's, until the yes, and in one hand after it. Played twice, the world writes the same log.
+/// Two fillers hold theirs out in one tick, and one of them leaves the kitchen in the very tick of the yes to both. Each
+/// dumpling is in one hand all along: the other filler's goes to the boiler, and the leaver's is where its yes was
+/// answered to put it. Played twice, the world asks in the same order and answers the same.
 #[test]
 fn i10932_offers_of_one_tick_come_in_one_order_and_a_leave_in_that_tick_loses_nothing() {
     let play = || {
@@ -347,22 +359,34 @@ fn i10932_offers_of_one_tick_come_in_one_order_and_a_leave_in_that_tick_loses_no
         s.ask(41, 0, "activity:accept", offers[0].0);
         s.ask(41, 0, "activity:accept", offers[1].0);
         s.to(50);
-        println!("a leave and two yeses in one tick: {:?}", s.said());
-        for k in [1, 2] {
-            assert_eq!(s.holder(dumplings()[k]), Some(boiler), "one hand");
+        let said = s.said();
+        println!("a leave and two yeses in one tick: {said:?}");
+        assert_eq!(said[0], Ok(()), "a leave is always taken");
+        let givers = [(1, first), (2, second)];
+        for (offer, yes) in offers.iter().zip(&said[1..]) {
+            let (_, giver) = *givers.iter().find(|(_, g)| *g == offer.1).unwrap();
+            let now = match yes {
+                Ok(()) => boiler,
+                Err(why) => {
+                    assert_eq!((why.as_str(), giver), ("offer-withdrawn", first));
+                    giver
+                }
+            };
+            assert_eq!(s.holder(offer.3), Some(now), "in one hand");
         }
         let order: Vec<(Id, Id)> = offers.iter().map(|o| (o.1, o.3)).collect();
-        (order, s.over().len())
+        s.over();
+        (order, said)
     };
     let (one, two) = (play(), play());
     println!("in this order: {one:?}");
     assert_eq!(one, two);
 }
 
-/// The act stopped before its step is through, or left with the role in the tick it would hold its dumpling out: the
-/// dumpling is its filler's all along, whatever the boiler is offered.
+/// A filler that leaves the kitchen in any tick of its act, before it holds its dumpling out, as it does and after: the
+/// dumpling is its own all along, and a yes that comes after the leave is refused, for the offer is over.
 #[test]
-fn i10932_a_giver_that_leaves_as_it_holds_it_out_has_it_still_or_the_other_has() {
+fn i10932_a_giver_that_leaves_keeps_what_it_held_out() {
     for leaves in 20..28 {
         let mut s = Shift::new(0);
         let [boiler, filler, ..] = cooks();
@@ -376,11 +400,37 @@ fn i10932_a_giver_that_leaves_as_it_holds_it_out_has_it_still_or_the_other_has()
         assert!(offers.len() <= 1);
         if let Some(offer) = offers.first() {
             assert_eq!(said[0], Ok(()), "what was held out was done");
-            assert_eq!(s.does(0, "activity:accept", offer.0), Ok(()));
-            assert_eq!(s.holder(dumplings()[1]), Some(boiler));
+            assert_eq!(offer.2, [boiler]);
+            let late = s.does(0, "activity:accept", offer.0);
+            assert_eq!(late, Err("offer-withdrawn".to_owned()));
+            assert_eq!(s.holder(dumplings()[1]), Some(filler));
         }
         s.over();
     }
+}
+
+/// The boiler leaves its place between the offer and its yes: the offer was to whoever boils, so it is over. Back in its
+/// place it is asked anew, and what it was handed goes with it when it leaves again.
+#[test]
+fn i10932_a_taker_that_leaves_is_handed_nothing_and_keeps_what_it_was_handed_before() {
+    let mut s = Shift::new(0);
+    let [boiler, filler, other, _] = cooks();
+    assert_eq!(s.does(1, "test:hand_on", kitchen()), Ok(()));
+    let offer = s.offers()[0].0;
+    assert_eq!(s.does(0, "test:rests", kitchen()), Ok(()));
+    let late = s.does(0, "activity:accept", offer);
+    assert_eq!(late, Err("offer-withdrawn".to_owned()));
+    assert_eq!(s.holder(dumplings()[1]), Some(filler));
+    let nobody = s.does(2, "test:hand_on", kitchen());
+    assert_eq!(nobody, Err("offer-to-nobody".to_owned()));
+    assert_eq!(s.does(0, "test:boils", kitchen()), Ok(()));
+    assert_eq!(s.does(2, "test:hand_on", kitchen()), Ok(()));
+    let next = s.offers()[1].0;
+    assert_eq!(s.does(0, "activity:accept", next), Ok(()));
+    assert_eq!(s.does(0, "test:rests", kitchen()), Ok(()));
+    assert_eq!(s.holder(dumplings()[2]), Some(boiler), "it is its own now");
+    assert_ne!(s.holder(dumplings()[2]), Some(other));
+    s.over();
 }
 
 /// The world started again between the offer and the yes: the dumpling is the filler's, once, and is held out again.

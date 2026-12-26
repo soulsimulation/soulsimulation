@@ -15,8 +15,8 @@ use super::{Act, Engine, Verb};
 impl Engine {
     /// The give of what the step `o` offered, to those it may ask now ([`sim::activity::Activities::may_be_handed`]),
     /// where the giver stands. With nobody to ask there is none: the act it came from is done all the same.
-    pub fn give_of_step(&self, live: &Tree, o: Offered, now: Micros) -> Option<Act> {
-        let asked = self.activities.may_be_handed(o.giver, o.asked, now);
+    pub fn give_of_step(&self, live: &Tree, o: &Offered, now: Micros) -> Option<Act> {
+        let asked = (self.activities).may_be_handed(o.giver, o.asked.clone(), now);
         if asked.is_empty() {
             return None;
         }
@@ -36,5 +36,10 @@ impl Engine {
                 (4, o.thing.to_value()),
             ]),
         })
+    }
+
+    /// That give is made: it counts while its giver and whoever takes it are in the roles of the step `o`.
+    pub fn give_made(&mut self, o: Offered) {
+        self.activities.give_within(o.intent, o.within);
     }
 }

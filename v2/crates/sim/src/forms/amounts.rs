@@ -1661,7 +1661,7 @@ impl Cx<'_> {
                 Body::Changes(Vec::new()),
             )]),
             // The world makes the give itself (`Forms::emit`, #10932): here it is only asked whether there is one to make.
-            Bound::Offer { kind, to } => self.offered(kind, to).map(|_| {
+            Bound::Offer { kind, to, .. } => self.offered(kind, to).map(|_| {
                 let nothing = Body::Changes(Vec::new());
                 vec![(self.node, Audience::Everyone, nothing)]
             }),
@@ -1699,8 +1699,7 @@ impl Cx<'_> {
                 ),
             );
         }
-        let Some(thing) =
-            (held.into_iter()).find(|t| self.view.audience(*t) == Audience::Everyone)
+        let Some(thing) = (held.into_iter()).find(|t| self.view.audience(*t) == Audience::Everyone)
         else {
             return refuse(
                 "offer-not-for-all",
