@@ -1,0 +1,29 @@
+# Trial, never merged: a given thing's place between two hands (#11237) on a hosted runner.
+name: trial-L13-give-1
+on: { push: { branches: [trial/L13-give-1] } }
+permissions: { contents: read }
+concurrency: { group: trial-L13-give-1, cancel-in-progress: true }
+env: { BRAIN_MODE: fake }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - run: node --test --test-concurrency=4 $(git ls-files 'apps/web/src/v2-engine/*.test.ts' 'apps/web/src/v2-engine/**/*.test.ts' | sort -u)
+      - if: always()
+        run: node --test --test-concurrency=4 $(git ls-files 'mars/viewer/app/engine-view/*.test.ts')
+      - if: always()
+        run: pnpm --dir apps/web exec tsc --noEmit -p .
+      - name: the new test is red without the mend
+        if: always()
+        run: |
+          git show HEAD~2:apps/web/src/v2-engine/bridge.ts > apps/web/src/v2-engine/bridge.ts
+          if node --test apps/web/src/v2-engine/take-put-reach.test.ts > red.log 2>&1; then echo "green without the mend"; exit 1; fi
+          grep -E "AssertionError|✖|pass|fail" red.log
