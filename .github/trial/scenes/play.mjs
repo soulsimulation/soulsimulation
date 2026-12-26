@@ -66,7 +66,14 @@ const drawn = (p, name) => p.evaluate(({ own, made }) => {
 const people = (p) => p.evaluate(() => { const f = window.__soulsEntity.transportFrame?.()?.entities ?? {}; return [...(window.__soulsV2?.souls?.values?.() ?? [])].map((s) => ({ name: s.name, p: f[s.entityId]?.p?.map((x) => +x.toFixed(2)) ?? null, activity: f[s.entityId]?.activity ?? null, seat: f[s.entityId]?.state?.seatHeight ?? null })); });
 async function place() {
   const { take } = await import(join(process.env.LOOKS_ROOT, 'bin/line.mjs'));
-  turn = await take({ who: process.env.LOOKS_LANE ?? 'l4', run: process.env.LOOKS_RUN ?? '', only: 0 }); process.env.LOOKS_CARD = String(turn.card); say('browser place', { card: turn.card });
+  // never beside a film of the camera session on the same card: wait it out, and give the place back if one came first
+  const { readdirSync, readFileSync } = await import('node:fs'), at = join(process.env.LOOKS_ROOT, 'places');
+  const theirs = () => { try { return readdirSync(at).some((n) => { try { const w = JSON.parse(readFileSync(join(at, n, 'who.json'), 'utf8')); return w.card === 0 && /^cam-/.test(w.who); } catch { return false; } }); } catch { return false; } };
+  for (let told = false; ;) {
+    while (theirs()) { if (!told) say('waits for the camera films'); told = true; await sleep(5000); }
+    turn = await take({ who: process.env.LOOKS_LANE ?? 'l4', run: process.env.LOOKS_RUN ?? '', only: 0 }); if (!theirs()) break; turn.release(); turn = null;
+  }
+  process.env.LOOKS_CARD = String(turn.card); say('browser place', { card: turn.card });
 }
 async function start() { browsersPath(); browser = await resolvePlaywright().chromium.launch({ headless: true, channel: 'chromium', args: process.platform === 'darwin' ? ['--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=metal'] : ['--no-sandbox', '--disable-dev-shm-usage', '--ignore-gpu-blocklist', '--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl'] }); }
 async function end() { await browser?.close().catch(() => {}); browser = null; turn?.release(); turn = null; }
