@@ -3229,6 +3229,21 @@ fn fed_stating<T>(
         Err(r) if over::may_help(&r, feed) => r,
         done => return done,
     };
+    {
+        let m = |p: Vec3| ((p.x - to.0.x) / 1000, (p.y - to.0.y) / 1000, (p.z - to.0.z) / 1000);
+        let feet: Vec<_> = carriers.iter().map(|c| (show(c.body), m(c.feet))).collect();
+        let apart: Vec<_> = feed.apart.iter().map(|a| (show(a.body), m(a.feet), a.reach / 1000, a.spare)).collect();
+        let far = i64::try_from(on_plan(from.0, to.0)).unwrap_or(0);
+        let (hands, steps) = match over::up_in_steps(t, carriers, from, to, feed) {
+            Ok(legs) => {
+                let r = fed_by(t, carriers, (from, &legs, to), feed, under, &mut None);
+                (r.err().map(|r| format!("{} {}", r.name, r.detail)), legs.iter().map(|l| m(l.0.0)).collect::<Vec<_>>())
+            }
+            Err(e) => (Some(format!("no steps: {:?}", e.map(|e| e.0.detail))), Vec::new()),
+        };
+        let over = (feed.over)(carriers, from.1).map(|h| (h - to.0.y) / 1000);
+        println!("FEDNOT from {:?} far {} straight {} {} | steps {steps:?} {hands:?} | over {over:?} feet {feet:?} apart {apart:?}", m(from.0), far / 1000, why.name, why.detail);
+    }
     match over::up_in_steps(t, carriers, from, to, feed) {
         Ok(legs) => {
             let stepped = fed_by(t, carriers, (from, &legs, to), feed, under, &mut None);
