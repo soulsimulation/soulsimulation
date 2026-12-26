@@ -2161,7 +2161,7 @@ mod checker_town_tests {
         let next = im.tree.to_state().next;
         let doors = Doors::new(header.clone(), im.rules, next);
         let mut town = Town::new(im.tree, ground, doors).unwrap();
-        let line = crate::town_compare::said(&town.kept(), 1, Duration::ZERO);
+        let line = crate::town_compare::said(&town.kept(), 1, std::time::Duration::ZERO);
         let same = "worldd: edit-check.town-compared: as the ground built whole, after 1 parts, ";
         assert!(line.starts_with(same), "{line}");
         assert!(line.ends_with(" of them at work"), "{line}");
@@ -2169,7 +2169,7 @@ mod checker_town_tests {
         tree.apply(&header, &set_solids(&header, building, next, Vec::new()))
             .unwrap();
         town.tree = tree;
-        let line = crate::town_compare::said(&town.kept(), 2, Duration::ZERO);
+        let line = crate::town_compare::said(&town.kept(), 2, std::time::Duration::ZERO);
         assert!(
             line.starts_with("worldd: edit-check.town-differs: "),
             "{line}"
