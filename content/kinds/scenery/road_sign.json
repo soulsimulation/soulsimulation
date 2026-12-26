@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [677, 2510, 303], "solids_mm": [[0, 0, 35, 35, 0, 0, 2200]]},
+  "looks": { "model": "look:road_sign" },
   "text": {
     "card": "A sign beside a road, to read.",
     "sign": "sign",

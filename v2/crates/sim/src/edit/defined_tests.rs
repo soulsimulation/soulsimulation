@@ -391,11 +391,14 @@ fn each_check_at_commit_refuses_by_name() {
     );
 }
 
+/// What a form does that changes nothing: a form with nothing to do is refused (#11112).
+const WAITS: &str = r#""steps":[{"step":"wait","us":1000000}]"#;
+
 /// A record whose `tray` slot admits `admits` (a JSON list's items) and whose `sprout` form creates `makes` into it and
-/// starts `leaf` by timer after `after_us`; `leaf` starts `sprout` again after `back_us`, or nothing when `None`.
+/// starts `leaf` by timer after `after_us`; `leaf` starts `sprout` again after `back_us`, or only waits when `None`.
 fn pod(admits: &str, makes: &str, after_us: u64, back_us: Option<u64>) -> String {
-    let leaf = back_us.map_or(String::new(), |us| {
-        format!(r#"{{"change":"timer","form":"sprout","after_us":{us}}}"#)
+    let leaf = back_us.map_or(WAITS.to_owned(), |us| {
+        format!(r#""effects":[{{"change":"timer","form":"sprout","after_us":{us}}}]"#)
     });
     format!(
         r#"{{"format":"souls-entry/1","kind":"gene:pod","owner":"thing",
@@ -403,7 +406,7 @@ fn pod(admits: &str, makes: &str, after_us: u64, back_us: Option<u64>) -> String
   "forms":{{"sprout":{{"who":"anyone","effects":[
     {{"change":"create","kind":"{makes}","into":"tray"}},
     {{"change":"timer","form":"leaf","after_us":{after_us}}}]}},
-   "leaf":{{"who":"anyone","effects":[{leaf}]}}}}}}"#
+   "leaf":{{"who":"anyone",{leaf}}}}}}}"#
     )
 }
 
@@ -505,10 +508,11 @@ fn chain(forms: usize, timers: usize, ring: bool) -> String {
         } else {
             ring.then_some(0)
         };
-        let effects = next.map_or(String::new(), |n| {
-            vec![format!(r#"{{"change":"timer","form":"f{n}","after_us":1}}"#); timers].join(",")
+        let does = next.map_or(WAITS.to_owned(), |n| {
+            let timer = format!(r#"{{"change":"timer","form":"f{n}","after_us":1}}"#);
+            format!(r#""effects":[{}]"#, vec![timer; timers].join(","))
         });
-        format!(r#""f{i}":{{"who":"anyone","effects":[{effects}]}}"#)
+        format!(r#""f{i}":{{"who":"anyone",{does}}}"#)
     };
     let forms = (0..forms).map(form).collect::<Vec<_>>().join(",");
     format!(

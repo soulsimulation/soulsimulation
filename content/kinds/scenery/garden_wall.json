@@ -4,12 +4,15 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [3000, 1800, 360]},
+  "looks": { "model": "look:garden_wall", "shape": { "round": 0, "shapes": [
+    {"kind": "box", "at": [0, 860, 0], "size": [3000, 1720, 300], "tint": "stone"},
+    {"kind": "box", "at": [0, 1760, 0], "size": [3000, 80, 360], "tint": "cap"}
+  ], "palette": {"stone": "#c9c1b2", "cap": "#b3ab9c"} } },
   "text": {
-    "card": "A low wall round a garden or a pond.",
+    "card": "A wall round a garden, 1.8 m high.",
     "barrier": "barrier",
-    "low_wall": "low wall",
-    "stone_wall": "stone wall",
-    "kerb": "kerb"
+    "stone_wall": "stone wall"
   },
-  "card": { "text": "card", "category": "barrier", "synonyms": ["low_wall", "stone_wall", "kerb"] }
+  "card": { "text": "card", "category": "barrier", "synonyms": ["stone_wall"] }
 }
