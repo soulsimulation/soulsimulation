@@ -7,6 +7,7 @@
 //   scene, so the camera keeps its side of the line), and the scene again;
 // - the planner's own cuts count in the cut rule; a choice the planner is stuck on for 5 s is rejected.
 // It is in the lazy camera chunk: nothing of it loads without the flag.
+import { sideOf } from './directors/side.ts';
 import type { Pose } from './planner/planner.ts';
 import type { SubjectIn, Vec3 } from './planner/subject.ts';
 import { GroupFinder, type Group } from './planner/subject-group.ts';
@@ -41,6 +42,7 @@ export class BroadcastStage {
   /** The last cut of Broadcast's one clock already told to the planner (wall seconds), and since when the planner has
    *  been stuck (null: not stuck). */
   private noted = -Infinity; private stuckSince: number | null = null;
+  private turned: { key: string; until: number; from: Vec3[] } | null = null;
   /** Off the planner (a town view, a ride, the old path, nothing): the next shot starts afresh. */
   private away = true;
   /** The beat on screen, for the cut log. */
@@ -129,8 +131,13 @@ export class BroadcastStage {
     // round a story made)
     if (this.planned && this.moved && ((same(eye, this.moved.eye) && same(look, this.moved.look)) || this.rounded)) { eye = this.planned.eye; look = this.planned.look; }
     if (this.away) { this.follow.release(); this.programme.reset(); this.away = false; }
+    // #10945: another turn within one group: set down anew, by a cut, from another side
+    if (choice.side && this.shownKey !== choice.key && this.turned?.key !== choice.key) {
+      this.turned = { key: choice.key, until: now + 1, from: sideOf(eye, [choice.focus, ...choice.members].flatMap((id) => f.entities[id] ? [f.entities[id]!.p] : [])) };
+      this.follow.release(); this.programme.reset();
+    }
     this.screens = this.screens.filter((x) => x.until > now);
-    this.follow.avoiding(this.screens.filter((x) => x.subject === choice.focus).map((x) => x.eye));
+    this.follow.avoiding([...this.screens.filter((x) => x.subject === choice.focus).map((x) => x.eye), ...(this.turned?.key === choice.key && now < this.turned.until ? this.turned.from : [])]);
     // every cut on screen counts in the planner's own limiter too (a start after a change of lead is not counted there)
     if (lastCutAt > this.noted) { this.noted = lastCutAt; this.follow.noteCut(now - lastCutAt); }
     // (#6577: asked again in the same frame, after a move round a story was refused: the frame is not played twice)
@@ -147,12 +154,16 @@ export class BroadcastStage {
     this.stuckSince = pose?.reason === 'stuck' ? this.stuckSince ?? now : null;
     const drawn = (id: string) => !!f.entities[id] || this.groups.some((x) => x.id === id);
     // #5708: the groups of three or more Souls, filmed whole now and then whatever the choice
-    const big = this.groups.filter((x) => x.members.length >= 3).map((x) => ({ id: x.id, age: this.t - x.since, cast: x.cast, members: x.members.map((m) => m.id) }));
+    const big = this.groups.filter((x) => x.members.length >= 3 && (!choice.stays || x === g)).map((x) => ({ id: x.id, age: this.t - x.since, cast: x.cast, members: x.members.map((m) => m.id) }));
     // #6509: what the sequences read of the Souls (none for the programme)
     const seq = 'facts' in this.programme ? this.programme : null;
     const talk = seq?.facts(f.entities, group, group ? this.groups.find((x) => x.id === group.id)?.scene.at ?? null : null, choice.focus, now, speaking, prior, mine,
       !!story && this.tellAll !== null && !this.tellAll.some((s) => s.key === story));
-    const b = this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
+    const next = () => this.programme.next(now, choice, group, lastCutAt, this.stuckSince === null ? 0 : now - this.stuckSince, drawn, big, talk);
+    let b = next();
+    if (choice.stays && 'why' in b && b.why === 'spent') b = next(); // (#10945: its group has broken up, its director stays: from its first beat again)
+    // (and those it chose together are filmed together as soon as they stand so, not after a first shot of one)
+    if (choice.stays && 'kind' in b && b.kind === 'soul' && group && [choice.focus, ...choice.members.filter((id) => id !== choice.focus)].filter((id) => group.members.includes(id)).length > 1) { this.programme.reset(); b = next(); }
     if (!('kind' in b)) { this.leave(); return 'reject'; }
     if (!route(b.kind === 'soul' ? 'soul' : 'scene')) { this.leave(); return null; }
     const scene = b.scene ? this.groups.find((x) => x.id === b.scene) ?? null : null;

@@ -53,16 +53,23 @@ export type DirectorInput = {
   /** #6506: what Souls are doing together, from the world's published facts (camera/broadcast-interest.ts); none or
    *  absent until the stage has loaded, and then the choices are exactly as without it. */
   stories?: readonly Story[];
+  /** #10945: the picture's world time (µs), and whether the page plays the past: for camera/directors. */
+  us?: number; past?: boolean;
   /** #6510: the choice on screen, if Souls together (tier 1), has had its close beat (the stage's sequence reached a
    *  close): from then on a fresh tier-2 story may take the camera. Absent: never. */
   closed?: boolean;
+  /** #10946: the scene the viewer stays on, as one choice under a key of its own (`scene:<id>`): it is the choice, whatever
+   *  else goes on, until it is no longer given. Absent: the director chooses. */
+  stay?: SubjectChoice | null;
 };
 /** #6506: `tier` 1 is Souls together (a story, a conversation, a paired gesture); `why` what made it a choice, for the
  *  rundown; `story` the story a candidate is made from. */
 export type SubjectChoice = { kind: 'subjects'; key: string; label: string; score: number; focus: string; members: string[]; phase: string; twoShot: boolean;
   tier?: 1 | 2 | 3 | 4; why?: string; story?: Story;
   /** #6507: these Souls were on screen in the last MEMORY seconds and are back (the planner opens clearly unlike). */
-  returning?: true };
+  returning?: true;
+  /** #10945 (broadcast-programme.ts `ProgrammeChoice`). */
+  stays?: true; side?: true; acts?: string };
 /** #6507: one shot as the rundown closed it, on the director's clock: its choice's key, its Souls (the subject first),
  *  start and end, scale (A/W/M/C), move, view id (a town view) and 20 m place, tier and whether a Soul of the viewer's
  *  was in it. */
@@ -323,6 +330,8 @@ export class WorldDirector {
   /** #2202: entity → last activity, when it changed, last position and speed (motion energy). */
   private motion = new Map<string, { activity: string; changed: number; p: readonly number[]; at: number; speed: number }>();
   current: DirectorChoice | null = null;
+  /** #10946: every candidate of the last call, before anything is left out: what goes on (scene-channels.ts). */
+  offered: readonly SubjectChoice[] | null = null;
   since = -Infinity;
   private started: number | null = null;
   /** Phone arrival (early-arrival.ts): the card lifted over the opening view seconds before the live world came, so that
@@ -396,7 +405,7 @@ export class WorldDirector {
   private wasLive = false;
   private ledgerAt: number | null = null;
   private liveSince: number | null = null;
-  reset() { this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
+  reset() { this.offered = null; this.thingAt = -Infinity; this.memory.clear(); this.mineAir = []; this.mineLast = null; this.mineSeen.clear(); this.lean = () => 1; this.ledger = []; this.ledgerAt = null; this.liveSince = null; this.wasLive = false; this.air = []; this.lastNow = null; this.shown.subject.clear(); this.shown.focus.clear(); this.shown.place.clear(); this.shown.type.clear(); this.noise.clear(); this.motion.clear(); this.pairs.clear(); this.current = null; this.since = -Infinity; this.started = null; this.banned.clear(); this.cooling.clear(); this.recentLandmarks = []; this.landmarkRun = 0; this.seen.clear(); this.eventSeen.clear(); this.lastCut = this.screenCut = this.freshAt = -Infinity; this.turn = null; this.together = null; this.waited = this.away = false; this.shownAt = -Infinity; this.talkScenes = []; this.nextTalkScene = 0; this.talkRaw.clear(); this.talkBanned.clear(); this.talkCooling.clear(); this.heldTalk = null; this.soulFirst = false; this.lastView = -Infinity; this.viewGap = VIEW_EVERY[0]; this.lastLive = -Infinity; this.bridgeTo = null; this.viewAt.clear(); this.acting = false; this.actSince = null; this.viewsRest = -Infinity; }
   /** The solver could only frame this choice small or not at all: leave it alone for a while. `atOnce` (#7924): the shot
    *  on screen has had nothing to see for a while: it is left at once, not held to MIN_CUT after its cut. */
   reject(key: string, now: number, atOnce = false) {
@@ -487,7 +496,7 @@ export class WorldDirector {
     for (const aliases of [this.talkBanned, this.talkCooling]) for (const [k, until] of aliases) if (until <= now) aliases.delete(k);
     // (#6510: with stories, an arrival is a story of its own, broadcast-events.ts)
     const raw = candidates({ ...input, arrivals: input.arrivals ?? (input.stories ? new Map() : this.arrivals(input)) });
-    this.normalizeTalk(raw);
+    this.normalizeTalk(raw); this.offered = [...raw];
     const all = raw.filter(c => !this.banned.has(c.key) && !this.talkAlias(c.key, this.talkBanned));
     for (const c of all) if (c.key.startsWith('pair:')) this.pairs.set(c.key, { c, until: now + PAIR_LINGER });
     const ids = new Set(input.bodies.map(b => b.id));
@@ -505,6 +514,8 @@ export class WorldDirector {
     this.track(input);
     for (const c of all) if (c.story) c.focus = this.storyFocus(c, input);
     const mine = this.leanFor(input, all);
+    if (input.stay) return this.staying(input.stay, input);
+    this.letGo(input, all);
     const floor = this.floor(input, all);
     this.act(input, all);
     const choice = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor);
@@ -520,6 +531,26 @@ export class WorldDirector {
     if (choice) this.mark(choice, input);
     this.rememberTalk();
     return choice;
+  }
+  /** #10946: the scene the viewer stays on is on screen, at once (a press is no cut of the director's). It goes on seeing
+   *  and counting what is shown, so that it knows afterwards what has been on. */
+  private staying(stay: SubjectChoice, input: DirectorInput): SubjectChoice {
+    const now = input.now;
+    if (this.current?.key !== stay.key) { this.since = this.shownAt = this.lastCut = now; this.noise.clear(); }
+    this.turn = null; this.waited = this.away = this.soulFirst = false;
+    this.started = Math.min(this.started ?? now, now - OPENING); // (the opening view is over)
+    this.current = stay; this.mark(stay, input); this.rememberTalk();
+    return stay;
+  }
+  /** #10946: automatic again: the scene stayed on is the director's own choice of those Souls, shown long enough; it goes on
+   *  to something else as soon as a cut is due, and does not come back to them at once (its memory has their shots). */
+  private letGo(input: DirectorInput, all: readonly SubjectChoice[]) {
+    const cur = this.current;
+    if (cur?.kind !== 'subjects' || !cur.key.startsWith('scene:')) return;
+    const own = all.map(c => ({ c, n: c.members.filter(id => cur.members.includes(id)).length })).filter(x => x.n).sort((a, b) => b.n - a.n || b.c.score - a.c.score)[0]?.c;
+    for (const c of all) if (c.members.every(id => cur.members.includes(id))) this.cooling.set(c.key, input.now + COOLDOWN);
+    this.current = own ? { ...own, focus: own.members.includes(cur.focus) ? cur.focus : own.focus } : null;
+    this.since = input.now - MAX_HOLD; this.rememberTalk();
   }
   /** #5708 (`cast` only): a ride's air time. The time since the last call counts for a ride when the choice on screen
    *  is a rider; a ride is then dropped from `all` once it has had RIDE_SHARE of the last RIDE_WINDOW seconds, and not
