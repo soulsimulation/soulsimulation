@@ -105,7 +105,7 @@ const RIDER_DRIFT = .03;
 export const STAGE_WAIT = 3;
 /** #10946: how often the scenes are worked out (s) while the page shows their line, and while the viewer stays on one; how
  *  long the picture may hold before the scene stayed on is shown plainly, and how long it is shown so. */
-const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, FAST = 3.5;
+const SCENES_EVERY = 1, STAYING_EVERY = .5, STAY_WAIT = .6, PLAIN_HOLD = HOLD.quiet, PLAIN_TRIES = 2, FAST = 3.5, SLOWER = 2.5;
 /** #6577: how long a move round a story may be planned (the view on screen held meanwhile) before it is refused (s). */
 export const ROUND_WAIT = 1;
 /** #5366: how long the planner's part waits before its one more try to load. */
@@ -342,7 +342,7 @@ export class WorldBroadcast {
   private staying: { id: string; focus: string; since: number; plain: number; tried: number; view: CameraPose | null;
     /** Since when it is shown plainly; the planner's own shot came soon after; how long each of its Souls was the one shown, s. */
     plainAt: number; settled: boolean; seen: Map<string, number>; /** When the planner was last asked for another framing of them. */ anew: number;
-    /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number } } | null = null;
+    /** The Soul shown, where it was a frame ago, and how fast it goes, m/s. */ went?: { id: string; p: number[]; v: number; fast: boolean } } | null = null;
   /** #7926: when the lead's share of the frame was last measured (wall seconds). */
   private sharedAt = -Infinity;
   /** #7924: how long the shot on screen has had nothing to see (broadcast-empty.ts). */
@@ -643,6 +643,7 @@ export class WorldBroadcast {
       this.framing = { path: 'ride', id: choice.key, cut: false, key: choice.key, why: 'ride', tier: choice.tier ?? null, souls: [focus], move: 'drift' };
       const pose = this.riderShot(ridden, frame[focus].p, wallSeconds, movementDt, renderRoots);
       if (this.staying && this.ride) this.framing = { ...this.framing, id: `${choice.key}|ride|${this.ride.n ?? 0}`, cut: !!this.ride.cut };
+      else if (this.ride?.cut) this.framing = { ...this.framing, cut: true };
       return { pose, shot: `${choice.label}:ride-side` }; }
     this.ride = null;
     // (#10946: a plain view gives way to the planner's own shot in its first moments; after that it is a whole shot)
@@ -753,17 +754,20 @@ export class WorldBroadcast {
     if (!e) return null;
     if (!there.length) this.hold.lose();
     // (how fast they go, evened out over half a second)
-    const went = on.went, v = went?.id === first && dt > 0 ? went.v + (Math.min(40, Math.hypot(e.p[0] - went.p[0], e.p[2] - went.p[2]) / dt) - went.v) * Math.min(1, dt / .5) : 0; on.went = { id: first, p: [...e.p], v };
+    const went = on.went, v = went?.id === first && dt > 0 ? went.v + (Math.min(40, Math.hypot(e.p[0] - went.p[0], e.p[2] - went.p[2]) / dt) - went.v) * Math.min(1, dt / .5) : 0, fast = v > (went?.fast ? SLOWER : FAST); on.went = { id: first, p: [...e.p], v, fast };
     on.seen.set(first, (on.seen.get(first) ?? 0) + dt);
     const tall = e.activity === 'sit' ? 1.35 : 1.75, head: [number, number, number] = [e.p[0], e.p[1] + tall * .92, e.p[2]];
     const ready = () => { if (now - this.holdPrepared >= 1 || now < this.holdPrepared) { this.rendered.prepare(roots); this.holdPrepared = now; } };
     const open = (p: readonly [number, number, number]) => this.rendered.reach([...p], head) >= Math.hypot(p[0] - head[0], p[1] - head[1], p[2] - head[2]) - .6;
+    const heads = (but?: string) => this.people.flatMap(x => frame[x] && x !== but ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
     const out = this.hold.step({ now, dt, view: { position: view.position, target: planned ? view.target : liftHorizon(view.position, view.target), fov: view.fov } as HeldView, change: cut ? 'cut' : asked.id !== this.holdOn[1] ? 'framing' : null,
-      at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast: v > FAST, quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20),
+      at: [e.p[0], e.p[1] + tall * .6, e.p[2]], walks: /^(walk|jog|run)/.test(e.activity ?? ''), fast, quiet: choice.phase === 'idle' && !choice.members.some(x => now - (this.speaking.get(x) ?? -Infinity) < 20),
       sees: v => { if (!inFrame(v as unknown as CameraPose, aspect, head)) return false; ready(); return this.rendered.evaluate(() => open(v.position)); },
+      covered: v => heads(first).some(h => besides(h, v.position, head) < .25),
+      faces: v => Math.max(...(there.length ? there : [first]).map(x => { const s = frame[x], dx = v.position[0] - s.p[0], dz = v.position[2] - s.p[2]; return (dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw)) / Math.max(.01, Math.hypot(dx, dz)); })),
       // (and nothing between one place and the next, a thin wall say, and nobody's head)
-      way: path => { ready(); const heads = this.people.flatMap(x => frame[x] ? [[frame[x].p[0], frame[x].p[1] + (frame[x].activity === 'sit' ? 1.35 : 1.75) * .92, frame[x].p[2]]] : []);
-        return path.every((p, i) => !i || heads.every(h => besides(h, path[i - 1], p) >= .6)) && this.rendered.evaluate(() => path.every((p, i) => this.rendered.clear(p, .35) && open(p)
+      way: path => { ready(); const all = heads();
+        return path.every((p, i) => !i || all.every(h => besides(h, path[i - 1], p) >= .6)) && this.rendered.evaluate(() => path.every((p, i) => this.rendered.clear(p, .35) && open(p)
           && (!i || this.rendered.reach([...path[i - 1]], [...p]) >= Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1], p[2] - path[i - 1][2]) - .05))); } });
     this.holdOn = [on.id, asked.id]; this.steadied = out.own;
     // (the shot on screen goes on in the rundown while it is held; what is moved to is Broadcast's)
@@ -863,6 +867,8 @@ export class WorldBroadcast {
     if (!this.ride) { const e = rideEntry(c.yaw, this.rideSide, clear); this.rideSide = e.next; this.ride = { azimuth: e.azimuth, checked: wallSeconds }; }
     else {
       if (this.staying) this.rideAnew(wallSeconds, s => clear(s.azimuth, s.near), (a, b) => { const p = riderPose(c, a.azimuth, a.near).position, q = riderPose(c, b.azimuth, b.near).position; return this.rendered.evaluate(() => this.rendered.reach(p, q)) >= Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - .05; });
+      // (#10946: left in the middle of such a move, or nearer: automatic has its ordinary ride again, from a side that is clear)
+      else { const left = !!this.ride.move || (this.ride.near ?? 1) !== 1; this.ride.cut = left; if (left) { this.ride.move = null; this.ride.near = undefined; this.ride.checked = -Infinity; } }
       if (!this.ride.move) this.ride.azimuth += RIDER_DRIFT * Math.max(0, Math.min(.1, step));
       if (wallSeconds - this.ride.checked >= 1) { this.ride.checked = wallSeconds;
         if (!clear(this.ride.azimuth)) { const to = riderAzimuths(this.ride.azimuth - Math.PI / 2).find(a => clear(a)); if (to !== undefined) { this.ride.azimuth = to; if (this.staying) Object.assign(this.ride, { move: null, cut: true, since: wallSeconds, n: (this.ride.n ?? 0) + 1 }); } } }

@@ -13,6 +13,11 @@ export const HOLD = {
   drift: .3, grows: .3,
   /** The people hidden or out of the picture for this long are a view lost: left at once (s). */
   lost: 1,
+  /** Somebody else stands before them for this long, while Broadcast's own view shows them: it is left (s). */
+  covered: 3,
+  /** Nobody in it turns so much as a cheek to it for this long, while Broadcast's own view shows a face: its time is up; but
+   *  never twice within `turns` (s), or one who dances would keep the camera going. */
+  away: 3, turns: 10,
   /** A move round them: up to this far round (radians), this far (m), at this pace (m/s), within these seconds. */
   round: 1.9, far: 12, pace: 1.2, over: [2.5, 7] as const,
   /** A cut one understands: this much round them (radians), or this much nearer or farther. */
@@ -28,7 +33,9 @@ export type HoldFrame = {
   /** They go faster than anybody walks (in a car): no camera that stands keeps them, so Broadcast's own shot goes on. */
   fast?: boolean;
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */
-  sees(v: HeldView): boolean; way(path: readonly V3[]): boolean;
+  sees(v: HeldView): boolean; /** Whether another Soul stands before them. */ covered?(v: HeldView): boolean;
+  /** How far they turn to a view: 1 into it, 0 side on, -1 their back (whoever does most). */
+  faces?(v: HeldView): number; way(path: readonly V3[]): boolean;
 };
 const ease = (k: number) => k * k * (3 - 2 * k), turn = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const polar = (p: readonly number[], c: readonly number[]) => ({ a: Math.atan2(p[2]! - c[2]!, p[0]! - c[0]!), r: Math.hypot(p[0]! - c[0]!, p[2]! - c[2]!), y: p[1]! - c[1]! });
@@ -42,7 +49,7 @@ const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0]! -
 
 export class SceneHold {
   private mode: 'with' | 'hold' | 'move' = 'with'; private since: number | null = null; private view: HeldView | null = null;
-  private at: V3 = [0, 0, 0]; private far = 1; private asked = -Infinity; private lostAt: number | null = null; private gone = false;
+  private at: V3 = [0, 0, 0]; private far = 1; private asked = -Infinity; private lostAt: number | null = null; private coveredAt: number | null = null; private awayAt: number | null = null; private turnedAt = -Infinity; private gone = false;
   private from: HeldView | null = null; private began = 0; private lasts = 0;
   /** The view this shot began with; how fast the camera goes, m/s (it is slowed, never stopped dead). */
   private first: HeldView | null = null; private speed: { eye: V3; look: V3 } = { eye: [0, 0, 0], look: [0, 0, 0] };
@@ -50,7 +57,8 @@ export class SceneHold {
   get still(): boolean { return this.mode === 'hold'; }
   /** How long the shot on screen has run (s). */
   age(now: number): number { return this.since === null ? 0 : now - this.since; }
-  reset(): void { this.mode = 'with'; this.since = this.view = this.lostAt = null; this.gone = false; this.first = null; this.speed = { eye: [0, 0, 0], look: [0, 0, 0] }; }
+  reset(): void { this.turnedAt = -Infinity; this.anew(); }
+  private anew(): void { this.mode = 'with'; this.since = this.view = this.lostAt = this.awayAt = null; this.gone = false; this.first = null; this.speed = { eye: [0, 0, 0], look: [0, 0, 0] }; }
   /** The shot on screen shows nothing (Broadcast measured it): it is left at once. */
   lose(): void { this.gone = true; }
   /** The view for the screen. `own`: not Broadcast's (it stands, or moves over to it); `cut`: the picture jumps on this frame. */
@@ -81,25 +89,28 @@ export class SceneHold {
     const v: HeldView = this.view = { ...held, target: mix(held.target, held.target.map((x, i) => x + by[i]!), 1) }, far = apart(f.at, v.position) / this.far;
     if (far > HOLD.size || far < 1 / HOLD.size || !f.sees(v)) this.lostAt ??= f.now; else this.lostAt = null;
     if (f.fast) return this.take(f, true);
-    const lost = this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost, age = f.now - this.since;
-    if (lost || age >= least && f.now - this.asked >= .5) {
+    if (f.covered?.(v) && !f.covered(f.view)) this.coveredAt ??= f.now; else this.coveredAt = null;
+    if (f.faces && f.faces(v) < -.35 && f.faces(f.view) > 0) this.awayAt ??= f.now; else this.awayAt = null;
+    const back = this.awayAt !== null && f.now - this.awayAt >= HOLD.away && f.now - this.turnedAt >= HOLD.turns;
+    const lost = this.gone || this.coveredAt !== null && f.now - this.coveredAt >= HOLD.covered || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost, age = f.now - this.since;
+    if (lost || (back || age >= least) && f.now - this.asked >= .5) {
       this.asked = f.now;
       const p = polar(v.position, f.at), q = polar(f.view.position, f.at), round = Math.abs(turn(q.a - p.a)), way = apart(f.view.position, v.position);
       const size = (p.r * Math.tan(v.fov * Math.PI / 360)) / Math.max(.01, q.r * Math.tan(f.view.fov * Math.PI / 360));
       if (!this.gone && round <= HOLD.round && way <= HOLD.far && f.way(Array.from({ length: 9 }, (_, i) => between(v.position, f.view.position, f.at, i / 8)))) {
-        this.mode = 'move'; this.from = v; this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null;
-      } else if (lost || round >= HOLD.side || size >= HOLD.size || size <= 1 / HOLD.size || age >= HOLD.long) return this.take(f, true);
+        this.mode = 'move'; this.from = v; this.began = f.now; this.lasts = Math.max(HOLD.over[0], Math.min(HOLD.over[1], Math.max(way, round * p.r) / HOLD.pace)); this.lostAt = null; if (back) this.turnedAt = f.now;
+      } else if (lost || round >= HOLD.side || size >= HOLD.size || size <= 1 / HOLD.size || age >= HOLD.long) { if (back) this.turnedAt = f.now; return this.take(f, true); }
     }
     return { view: v, own: true, cut: false };
   }
-  private take(f: HoldFrame, cut: boolean) { this.reset(); this.since = f.now; this.view = this.first = f.view; return { view: f.view, own: false, cut }; }
+  private take(f: HoldFrame, cut: boolean) { this.anew(); this.since = f.now; this.view = this.first = f.view; return { view: f.view, own: false, cut }; }
   private went(v: HeldView, dt: number) { const by = (a: readonly number[], b: readonly number[]) => { const s = a.map((x, i) => (x - b[i]!) / Math.max(.001, dt)) as V3; return Math.hypot(...s) < 6 ? s : [0, 0, 0] as V3; }; this.speed = { eye: by(v.position, this.view!.position), look: by(v.target, this.view!.target) }; }
   /** What is left of the speed it had, for a moment. */
   private slow(v: HeldView, dt: number): HeldView {
     const { eye, look } = this.speed, k = Math.exp(-dt / .4), on = (p: readonly number[], s: V3) => p.map((x, i) => x + s[i]! * dt) as V3; this.speed = { eye: eye.map((x) => x * k) as V3, look: look.map((x) => x * k) as V3 };
     return { position: on(v.position, eye), target: on(v.target, look), fov: v.fov };
   }
-  private stand(f: HoldFrame) { this.mode = 'hold'; this.at = [...f.at]; this.far = Math.max(.5, apart(f.at, this.view!.position)); this.lostAt = null; this.asked = -Infinity; }
+  private stand(f: HoldFrame) { this.mode = 'hold'; this.at = [...f.at]; this.far = Math.max(.5, apart(f.at, this.view!.position)); this.lostAt = this.coveredAt = this.awayAt = null; this.asked = -Infinity; }
 }
 
 /** A ride has one shot, from the side it travels past. While the viewer stays on it, this often (s) it goes to another. */

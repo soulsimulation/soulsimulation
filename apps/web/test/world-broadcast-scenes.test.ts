@@ -80,6 +80,8 @@ test('they part: the scene goes on with the one the camera has shown most', asyn
 test('a shot of a scene stayed on lasts 15 s and more though the planner cuts every 8, indoors; hidden people are left within 2 s; automatic has the planner\'s cuts', async () => {
   const w = await open(), stage = (w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean } } }; rendered: { reach(a: number[], b: number[]): number; clear(): boolean } }); stage.rendered.clear = () => false; const shot = stage.stage.shot.bind(stage.stage); let last = 0, side = 1;
   stage.stage.shot = (...a) => { const s = shot(...a); if (w.now() - last >= 8) { last = w.now(); side = -side; s.pose.cut = true; } s.pose.eye[0] = s.pose.look[0]! + 5 * side; return s; };
+  // (they stand side on to both: neither side is their back)
+  for (const x of Object.values(w.frame)) x.yaw = Math.PI / 2;
   w.play(5); channels.step(1); w.play(1); const cuts = (rows: Row[]) => rows.filter((r) => r.cut).map((r) => r.t), of = cuts(w.play(120)); assert.ok(of.length >= 2 && of.length <= 8, `${of}`);
   for (let i = 1; i < of.length; i++) assert.ok(of[i]! - of[i - 1]! >= 14.9, `${of}`);
   // (a wall between: nothing is seen from where the camera stands)
@@ -109,6 +111,26 @@ test('staying on a ride: another side within a minute, the rider on it all along
   const w = await onAda(), hints = w.b.hints!, sides: number[] = []; w.put('bo', .4, 'paint'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never }); const inner = w.b as unknown as { ride: { azimuth: number; near?: number } | null };
   const rows = w.play(180, () => { if (inner.ride) sides.push(inner.ride.azimuth); }), changes = rows.filter((r, i) => i && r.path === 'ride' && inner.ride && Math.abs(sides[i]! - sides[i - 1]!) > .004).length; assert.ok(rows.slice(60).every((r) => r.path === 'ride')); assert.ok(changes > 200, `${changes}`);
   assert.ok(Math.max(...sides) - Math.min(...sides) > 2); assert.ok(Math.max(...sides.slice(1).map((s, i) => Math.abs(s - sides[i]!))) < .02, 'slowly'); w.close();
+});
+test('somebody stayed on turns their back: the camera goes to the planner\'s view of the face within 5 s, though the shot is young', async () => {
+  const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(1); const me = w.play(.1).at(-1)!.souls[0]!, hold = (w.b as unknown as { hold: { still: boolean } }).hold; assert.ok(hold.still); w.play(2); assert.ok(hold.still);
+  w.frame[me]!.yaw = Math.PI; w.play(2.5); assert.ok(hold.still); w.play(2); assert.ok(!hold.still); w.close();
+});
+test('somebody else stands before them: the camera leaves after 3 s for the planner\'s view that shows them', async () => {
+  const w = await onAda(), f = films(w); f.to(0); w.play(1); f.to(100); w.play(2); const me = w.play(.1).at(-1)!.souls[0]!, hold = (w.b as unknown as { hold: { still: boolean; view: { position: number[] } } }).hold; w.put('zed', 1000, 'idle'); w.play(2); assert.ok(hold.still);
+  // (halfway between them and the camera)
+  const at = w.frame[me]!.p, eye = hold.view.position; w.frame.zed!.p = [(at[0]! + eye[0]!) / 2, 0, (at[2]! + eye[2]!) / 2]; w.play(2.5); assert.ok(hold.still); w.play(1.5); assert.ok(!hold.still); w.close();
+});
+test('a speed that wavers round the limit takes the camera one way once, not back and forth; a fast one is never held', async () => {
+  const run = async (speed: (t: number) => number) => { const w = await onAda(), f = films(w); w.put('bo', 150, 'idle'); f.to(0); w.play(1); const hold = (w.b as unknown as { hold: { step(x: { fast?: boolean }): unknown } }).hold, step = hold.step.bind(hold), fast: boolean[] = []; hold.step = (x) => { fast.push(!!x.fast); return step(x); };
+    const own = () => (w.b as unknown as { steadied: boolean }).steadied, held: boolean[] = []; w.play(20, () => { w.frame.ada!.activity = 'sit'; w.frame.ada!.p = [w.frame.ada!.p[0]! + speed(w.now()) * .05, 0, 0]; if (Math.round(w.now() * 20) % 80 === 0) f.to((w.now() * 40) % 360); held.push(own()); }); w.close(); return { fast, held }; };
+  const { fast } = await run((t) => 3.5 + .8 * Math.sin(t * 3)); assert.equal(fast.filter((x, i) => i && x !== fast[i - 1]).length, 1); assert.equal(fast.at(-1), true);
+  const quick = await run(() => 9); assert.ok(quick.held.slice(40).every((x) => !x)); const slow = await run(() => 1); assert.ok(slow.fast.every((x) => !x)); assert.ok(slow.held.some((x) => x));
+});
+test('leaving a ride for automatic in the middle of a move round it: automatic\'s ride drifts on from there at its ordinary distance, by one cut', async () => {
+  type Ride = { azimuth: number; near?: number; move?: object | null }; const w = await onAda(), hints = w.b.hints!; for (const id of Object.keys(w.frame)) if (id !== 'ada') delete w.frame[id]; w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never });
+  const inner = w.b as unknown as { ride: Ride | null }; for (let i = 0; i < 1400 && !inner.ride?.move; i++) w.play(.05); w.play(3); assert.ok(inner.ride!.move && inner.ride!.near! < 1); const same = inner.ride;
+  channels.automatic(); let rows = w.play(.05); for (let i = 0; i < 4000 && rows[0]!.path !== 'ride'; i++) rows = w.play(.05); assert.equal(rows[0]!.path, 'ride'); assert.equal(inner.ride, same, 'the same ride goes on'); assert.equal(inner.ride!.near ?? 1, 1); assert.ok(!inner.ride!.move); assert.ok(rows[0]!.cut); const from = inner.ride!.azimuth, later = w.play(5); assert.ok(later.every((r) => r.path === 'ride' && !r.cut)); assert.ok(inner.ride!.azimuth > from); w.close();
 });
 test('leaving for another camera ends the stay though the line is gone already', async () => { const w = await onAda(); const inner = w.b as unknown as { staying: unknown }; assert.ok(inner.staying); w.close(); w.b.reset(); assert.equal(inner.staying, null); });
 test('two at work stop and only stand there: the scene stayed on goes on with both', async () => {

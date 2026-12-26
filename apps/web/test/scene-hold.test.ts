@@ -36,6 +36,20 @@ test('a planner whose camera goes round them by itself, with no cut: a little wa
   const at = (t: number) => deg[f.seen.findIndex((r) => r.t >= t)]!; assert.ok(at(14.9) < 28 && at(14.9) > 17, `${at(14.9)}`); assert.ok(Math.abs(at(14.9) - at(6)) < .5, 'it stands'); const shot = f.seen.filter((r) => r.t < 14.9); assert.ok(shot.slice(1).every((r) => !r.cut)); assert.ok(jump(shot) < .1);
   const steps = deg.slice(1).map((d, i) => Math.abs(d - deg[i]!)).slice(0, 280); assert.ok(Math.max(...steps.slice(1).map((d, i) => Math.abs(d - steps[i]!)).slice(30)) < .2, 'never stopped dead');
 });
+test('another Soul stands before them: the shot is left after 3 s, if the planner\'s own view shows them; if not, it stands', () => {
+  const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(60), 'cut'); const rows = f.play(8, from(60), null, { covered: (v) => v.position[0] > 4.9 }); assert.ok(rows.filter((r, i) => i < 55).every((r) => r.view.position[0] === 5)); assert.ok(rows.at(-1)!.view.position[0] < 3); assert.ok(rows.every((r) => !r.cut));
+  const g = film(); g.play(4, from(0), 'cut'); g.play(1, from(60), 'cut'); assert.ok(g.play(8, from(60), null, { covered: () => true }).every((r) => r.view.position[0] === 5));
+});
+test('they turn their back to it: after 3 s it goes to the view that has a face, but not twice within 10 s; no such view, or a glance: it stands', () => {
+  // (they look along +x, then along -x: `to`, in degrees, is where they look)
+  const faces = (to: number) => (v: HeldView) => Math.cos(Math.atan2(v.position[2], v.position[0]) - to * Math.PI / 180), first = (rows: { own: boolean; view: HeldView }[], x: HeldView) => rows.findIndex((r) => Math.hypot(...r.view.position.map((p, i) => p - x.position[i]!)) > .02) / 20;
+  for (const quiet of [false, true]) { const f = film({ quiet }); f.play(1, from(0), 'cut', { faces: faces(0) }); f.play(1, from(100), 'cut', { faces: faces(0) }); const at = first(f.play(8, from(100), null, { faces: faces(180) }), from(0)); assert.ok(at >= 3 && at < 4, `${at}`); }
+  const g = film(); g.play(1, from(0), 'cut', { faces: faces(0) }); g.play(1, from(20), 'cut', { faces: faces(0) }); assert.equal(first(g.play(8, from(20), null, { faces: faces(180) }), from(0)), -1 / 20, 'their back from there too');
+  const h = film(); h.play(1, from(0), 'cut', { faces: faces(0) }); h.play(1, from(100), 'cut', { faces: faces(0) }); assert.equal(first(h.play(2.5, from(100), null, { faces: faces(180) }), from(0)), -1 / 20); assert.equal(first(h.play(2.5, from(100), null, { faces: faces(0) }), from(0)), -1 / 20);
+  // (one who dances turns every 4 s, and the planner always has the face: no way is clear, so each change is a cut)
+  const d = film({ way: () => false, quiet: true }); d.play(1, from(0), 'cut', { faces: faces(0) }); const cuts: number[] = []; for (let i = 0; i < 240; i++) { const to = Math.floor(i / 16) % 2 ? 180 : 0; for (const r of d.play(.25, from(to), i % 16 ? null : 'cut', { faces: faces(to) })) if (r.cut) cuts.push(r.t); }
+  assert.ok(cuts.length >= 2, `${cuts}`); for (let i = 1; i < cuts.length; i++) assert.ok(cuts[i]! - cuts[i - 1]! >= HOLD.turns, `${cuts}`);
+});
 test('hidden during the slow move, or measured as empty: the move is left within its second', () => {
   const f = film(); f.play(8, from(0), 'cut'); f.play(8, from(60), 'cut'); assert.ok(f.seen.at(-1)!.own); const hid = f.play(3, from(60), null, { sees: () => false }), at = hid.findIndex((r) => r.cut); assert.ok(at >= 0 && at <= 21, `${at}`);
   const g = film(); g.play(8, from(0), 'cut'); g.play(8, from(60), 'cut'); g.h.lose(); assert.equal(g.play(.1, from(60))[0]!.cut, true);
