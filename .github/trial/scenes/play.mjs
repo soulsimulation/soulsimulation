@@ -267,16 +267,15 @@ async function crowd() {
   }
   // the Souls are seeded in a row along x round 0,0, 2 m apart: everybody walks to the things round it, and from one to the next (as tools/bench/capacity/page does)
   const where = new Map(JSON.parse(readFileSync(join(W.dir, 'genesis.facts.json'), 'utf8')).things.filter((t) => t.parent === null).map((t) => [t.id, t.world]));
-  const things = [...viewer.nodes.values()].flatMap((n) => { const w = where.get(n.origin); return w ? [{ id: clientKey(n.id), kind: n.kind, x: w[0] / 1000, y: w[1] / 1000, z: w[2] / 1000 }] : []; }), C = [0, 0, 0]; let R = 9, list = [];
-  for (; R < 32; R += 2) { list = things.filter((t) => Math.hypot(t.x, t.z) < R); if (list.length >= 14) break; }
-  targets = list.map((t) => t.id); say('they gather', { nodes: viewer.nodes.size, placed: things.length, within: R, targets: targets.length, what: list.slice(0, 14).map((t) => [t.kind, +t.x.toFixed(1), +t.y.toFixed(1), +t.z.toFixed(1)]) }); if (targets.length < 2) throw new Error('nothing to walk to');
-  for (const t = Date.now(); count.ended < 0.95 * tokens.length && Date.now() - t < 300_000;) await sleep(2000);
+  const things = [...viewer.nodes.values()].flatMap((n) => { const w = where.get(n.origin); return w ? [{ id: clientKey(n.id), kind: n.kind, x: w[0] / 1000, y: w[1] / 1000, z: w[2] / 1000 }] : []; }), C = [-2, 0, 3], R = 14.5, list = things.filter((t) => { const r = Math.hypot(t.x, t.z); return r > 0.5 && r < R + 0.2; });
+  targets = list.map((t) => t.id); say('they gather', { nodes: viewer.nodes.size, placed: things.length, within: R, targets: targets.length, what: list.slice(0, 20).map((t) => [t.kind, +t.x.toFixed(1), +t.y.toFixed(1), +t.z.toFixed(1)]) }); if (targets.length < 2) throw new Error('nothing to walk to');
+  for (const t = Date.now(); count.ended < 0.95 * tokens.length && Date.now() - t < 200_000;) await sleep(2000);
   const kinds = {}; for (const n of viewer.nodes.values()) if (n.soul || /^souls:|walker|body/.test(n.kind)) kinds[n.kind] = (kinds[n.kind] ?? 0) + 1;
   await sleep(10_000); say('the crowd walks', { souls: tokens.length, ...count, kinds });
   // away from the crowd, round to it in half a second, along it, away and back again
   const at = (x, y, z) => [C[0] + x, C[1] + y, C[2] + z], P = (t, position, target) => ({ at: t, position: at(...position), target: at(...target), fov: 55 });
-  const path = [P(0, [0, 3, 17], [0, 2, 60]), P(0.8, [0, 3, 17], [0, 2, 60]), P(1.3, [0, 3, 17], [0, 1, 0]), P(3, [-9, 2.6, 11], [2, 1, 0]), P(5, [-13, 2.4, 0], [0, 1, 0]), P(5.4, [-13, 2.4, 0], [-60, 2, 0]), P(6, [-13, 2.4, 0], [-60, 2, 0]), P(6.4, [-13, 2.4, 0], [0, 1, 0]), P(8.2, [-6, 2.4, -9], [3, 1, 2]), P(10, [4, 2.4, -10], [0, 1, 4])];
-  await place(); await start(); const v = { eye: at(0, 3, 17), at: at(0, 2, 60) }, a = await open(v), towards = { eye: at(0, 3, 17), at: at(0, 1, 0) }; { const l = await people(a.p); say('on the page', { people: l.length, within15m: l.filter((x) => x.p && Math.hypot(x.p[0], x.p[2]) < 15).length, some: l.slice(0, 5) }); }
+  const path = [P(0, [0, 3, 17], [0, 2, 60]), P(0.8, [0, 3, 17], [0, 2, 60]), P(1.3, [0, 3, 17], [0, 1, 0]), P(3, [-9, 2.6, 11], [2, 1, 0]), P(5, [-13, 2.4, -3], [0, 1, 0]), P(5.4, [-13, 2.4, -3], [-60, 2, 0]), P(6, [-13, 2.4, -3], [-60, 2, 0]), P(6.4, [-13, 2.4, -3], [0, 1, 0]), P(8.2, [-6, 2.4, -9], [3, 1, 2]), P(10, [4, 2.4, -10], [0, 1, 4])];
+  await place(); await start(); const v = { eye: at(0, 3, 17), at: at(0, 2, 60) }, a = await open(v), towards = { eye: at(0, 3, 17), at: at(0, 1, 0) }; { const l = await people(a.p); say('on the page', { people: l.length, within18m: l.filter((x) => x.p && Math.hypot(x.p[0], x.p[2]) < 18).length, some: l.slice(0, 5) }); }
   for (let k = 0; k < 4; k++) { await go(a.p, v); await sleep(3500); await go(a.p, towards); await sleep(60); await still(a.p, `crowd-cut-${k}`); await sleep(1200); await still(a.p, `crowd-late-${k}`); }
   // every picture under the moving camera: how far each Soul in view is drawn (its hips) from where the page's own record has it then
   try {
