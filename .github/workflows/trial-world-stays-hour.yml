@@ -1,0 +1,31 @@
+# Trial, never merged (#10887): an hour with three Souls in a world that saves its past, and in one that does not, side by
+# side on one machine. Its numbers are written and printed every minute.
+name: trial-world-stays-hour
+on: { push: { branches: [trial/world-stays-hour] } }
+permissions: { contents: read }
+env: { BRAIN_MODE: fake, KIT: '2.50' }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  hour:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The kit's programs, caddy
+        run: |
+          mkdir -p .local/kit && cd .local/kit
+          for f in tar.gz sha256; do curl -fsSLO "https://github.com/$GITHUB_REPOSITORY/releases/download/kit-$KIT/souls-kit-$KIT.$f"; done
+          sha256sum -c "souls-kit-$KIT.sha256"; tar -xzf "souls-kit-$KIT.tar.gz"
+          { echo "V2_BIN=$PWD/bin/linux-x64"; echo "V2_REPLICA_PKG=$PWD/lib"; } >> "$GITHUB_ENV"
+          cd ../..; bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"; nproc; free -m; df -h / | tail -1
+      - name: The hour
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: node .local/stays-hour/hour.mjs 60 out
+      - if: always()
+        run: cat out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: world-stays-hour, path: out, retention-days: 30, if-no-files-found: warn }
