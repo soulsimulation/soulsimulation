@@ -54,6 +54,8 @@ done
 sudo chown -R souls:souls "$D/worlds"; sudo systemctl restart souls-directory; sleep 4; sudo systemctl start souls-routes.service
 curl -sS $DIR/v1/worlds | node -p 'const w=JSON.parse(require("fs").readFileSync(0)).worlds;"listed: "+w.map(x=>x.name).join(" ")'; echo "slugs: $(ls /var/lib/souls-routes/slugs | tr '\n' ' ')"
 sudo systemctl --no-pager --failed | head -5
+# a real machine's map has its rows in the order the worlds came and its keys in another order: so has this one from here on
+sudo node -e 'const f=require("fs"),p=process.argv[1],m=JSON.parse(f.readFileSync(p,"utf8"));m.worlds=Object.fromEntries(Object.entries(m.worlds).reverse().map(([k,r])=>[k,Object.fromEntries(Object.entries(r).reverse())]));f.writeFileSync(p,JSON.stringify(m));console.log("the map: "+Object.keys(m.worlds).join(" "))' $E/placement-data/authority.json
 
 mask() { sed -E 's/[0-9a-f]{32}/<id>/g'; }
 mem() { local g=/sys/fs/cgroup$(systemctl show "worldd@$W" -p ControlGroup --value); echo "MEMORY $1: now $(($(cat "$g/memory.current") / 1048576)) MB, anon $(awk '$1=="anon"{print int($2/1048576)}' "$g/memory.stat") MB, most $(awk '{if($2>m)m=$2;if($3>a)a=$3}END{print m" MB, anon most "a" MB"}' /tmp/mem), limit $(($(cat "$g/memory.max") / 1048576)) MB, kills $(sed -n 's/^oom_kill //p' "$g/memory.events")"; }

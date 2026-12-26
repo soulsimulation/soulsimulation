@@ -216,7 +216,14 @@ step() {
         process.setegid("souls"); const m=JSON.parse(readFileSync(path,"utf8")), r=m.worlds[slug], [lineage,scope,n]=id.split("-");
         if(r?.instance!==id) throw Error("not this world"); m.worlds[slug]={instance:id,creator:r.creator,lineage,zone:`${scope}:${n}`,port:Number(port)}; await atomic(path,m);' _ "$OPS/place-created-world.mjs" "$MAP" "$SLUG" "$W" "$(cat "$H/port")"
       row "$MAP" "owners' map after"
-      node -e 'const f=require("fs"),[a,b,s]=process.argv.slice(1),x=JSON.parse(f.readFileSync(a,"utf8")),y=JSON.parse(f.readFileSync(b,"utf8"));delete y.worlds[s];if(!y.aliases||!Object.keys(y.aliases).length)delete y.aliases;if(!x.aliases||!Object.keys(x.aliases).length)delete x.aliases;if(JSON.stringify(x)!==JSON.stringify(y)){console.error("bring-in: another row changed");process.exit(1)}console.log("bring-in: every other row of it is as before")' "$H/authority.json.before" "$MAP" "$SLUG"
+      # By value, not by order: register-world writes the map sorted, whatever order it had (26 Dec: a false alarm on it).
+      node -e '
+        const f=require("fs"),[a,b,s]=process.argv.slice(1),read=(p)=>JSON.parse(f.readFileSync(p,"utf8")),
+          flat=(v)=>JSON.stringify(v,(k,o)=>o&&typeof o==="object"&&!Array.isArray(o)?Object.fromEntries(Object.entries(o).sort(([p],[q])=>p<q?-1:1)):o),
+          x=read(a),y=read(b),names=[...new Set([...Object.keys(x.worlds),...Object.keys(y.worlds)])].filter((n)=>n!==s),
+          other=names.filter((n)=>flat(x.worlds[n]??null)!==flat(y.worlds[n]??null)),rest=(m)=>{const{worlds,aliases,...r}=m;return flat([r,aliases??{}])};
+        if(other.length||rest(x)!==rest(y)){console.error("bring-in: changed besides this world: "+(other.join(", ")||"something outside the rows"));process.exit(1)}
+        console.log(`bring-in: every other row of it is as before (${names.length} compared by value)`)' "$H/authority.json.before" "$MAP" "$SLUG"
       say "the file: $(stat -c '%U:%G %a' "$MAP"), before $(stat -c '%U:%G %a' "$H/authority.json.before")"
       curl -fsS -m 10 "$(conf directory)/v1/worlds" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const r=JSON.parse(s).worlds.find((x)=>x.name===process.argv[1]);console.log("bring-in: the directory lists: "+JSON.stringify(r));process.exit(r?0:1)})' "$SLUG" | mask
       mark 4 ;;
