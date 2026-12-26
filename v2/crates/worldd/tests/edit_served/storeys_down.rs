@@ -632,6 +632,11 @@ impl Down {
             let text = |k: u64| v.fields.get(&k).map(told).unwrap_or_default();
             match v.name.as_str() {
                 "souls:member-waiting" => {
+                    // Whoever is up there reads that it is they: the body is stated, not only named in the words.
+                    if text(2) == "member.floor-in-use" {
+                        let who = v.fields.get(&5).and_then(|v| read_id(v).ok());
+                        assert!(who.is_some_and(|b| self.bodies.contains(&b)), "{v:?}");
+                    }
                     let said = format!("{} {}", text(2), text(3));
                     if said != *why {
                         println!("tick {at} waits {said}");
