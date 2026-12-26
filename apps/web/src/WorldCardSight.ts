@@ -63,6 +63,34 @@ export function cardLook(s: CardSight): CardLook {
   return { opacity: (quiet ? CARD_SIGHT.quiet : CARD_SIGHT.other) * edge(s.distance, reach), emphasis: false };
 }
 
+/** #8116: whether scenery before the body changes its card at all: not where the card shows anyway (revealed, or your own Soul
+ *  for a camera that looks for them), and not where it doesn't in any case (out of reach, behind the camera or the focus). */
+export const sightCounts = (s: CardSight): boolean => cardLook({ ...s, occluded: false }).opacity > cardLook({ ...s, occluded: true }).opacity;
+
+/** #8116: which cards' sightlines are looked at after this picture; null: none (each time costs one pass over the drawn scene).
+ *  Twice a second a few: first the cards that have begun to depend on theirs, then the longest unseen ones. Right after a
+ *  camera cut, at once and all. */
+export function sightsDue<T extends { sight: 'none' | 'new' | 'kept'; checkedAt: number }>(cards: Iterable<T>, cut: boolean, sinceMs: number, few = 8): T[] | null {
+  if (!cut && sinceMs < 500) return null;
+  const due = [...cards].filter((c) => c.sight !== 'none');
+  if (!due.length) return null;
+  due.sort((a, b) => (a.sight === 'new' ? 0 : 1) - (b.sight === 'new' ? 0 : 1) || a.checkedAt - b.checkedAt);
+  if (!cut) due.length = Math.min(due.length, few);
+  return due;
+}
+
+/** #8116: whether the camera has cut: it stands further from where it was, or looks elsewhere, than steering takes it in one
+ *  picture. A flight that goes as fast as that for a while counts where it begins and where it lands. */
+export class ViewCut {
+  private eye: [number, number, number] | null = null; private ahead: [number, number, number] = [0, 0, 0]; private jumps = 0;
+  next(eye: { x: number; y: number; z: number }, ahead: { x: number; y: number; z: number }): boolean {
+    const was = this.eye, a = this.ahead, before = this.jumps;
+    const jump = !was || Math.hypot(eye.x - was[0], eye.y - was[1], eye.z - was[2]) > 8 || ahead.x * a[0] + ahead.y * a[1] + ahead.z * a[2] < 0.87;
+    this.eye = [eye.x, eye.y, eye.z]; this.ahead = [ahead.x, ahead.y, ahead.z]; this.jumps = jump ? before + 1 : 0;
+    return jump ? before === 0 : before > 1;
+  }
+}
+
 /** #7966: whether a card is revealed (`CardSight.revealed`): hovered, in the group selection, or the selected Soul while
  *  the camera is not Broadcast's. Broadcast films whom it chooses: a Soul left selected by a Follow just left (a phone's
  *  Follow keeps the selection behind its chip) is no longer revealed, so its card shows only where its body is in view,

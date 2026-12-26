@@ -266,3 +266,18 @@ test('P2 churn: the hidden originals list is reused between draws, cleared after
  assert.throws(()=>owner.withRender(()=>{throw Error('draw failed');}),/draw failed/);
  assert.equal(f.a.visible,true);assert.equal(f.b.visible,true);assert.ok(list().every(o=>o===null));owner.dispose();
 });
+test('#10673: lamps that are switched off merge whole; one or all of them switched on are drawn lit in the same picture',async()=>{
+ const {syncLightGlow,mergedGlowMaterial,glowSourceMaterial}=await import('../src/gen-mesh/motion.ts');
+ type Lamp=THREE.Group&{userData:{frozenDrawn?:{thaw?:boolean}}};const scene=new THREE.Scene(),shade=new THREE.MeshStandardMaterial(),glass=new THREE.MeshStandardMaterial({emissive:'#ffe9c4'}),glows:THREE.Mesh[]=[],lamps:Lamp[]=[];
+ const def={name:'lamp',components:{light:{range:4}},tags:[]} as never,sync=(i:number,on:boolean)=>syncLightGlow(lamps[i],{id:'l'+i,def:'core/lamp@1',seed:1,state:{on}} as never,def,null,100);
+ for(let i=0;i<160;i++){const lamp=new THREE.Group() as Lamp;for(const m of[shade,glass]){const mesh=new THREE.Mesh(new THREE.BoxGeometry(),m);mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();lamp.add(mesh);}lamp.position.x=i%40;lamp.position.z=Math.floor(i/40);glows.push(lamp.children[1] as THREE.Mesh);lamps.push(lamp);scene.add(lamp);sync(i,false);lamp.userData.frozenDrawn={thaw:false};}
+ const owner=new StaticBatchOwner(scene),merge={material:mergedGlowMaterial,source:glowSourceMaterial};let revision=1;
+ await owner.prepare(lamps,{generation:1,hideWholeRoots:true,shaderMerge:merge});
+ owner.withRender(()=>{assert.ok(lamps.every(l=>!l.visible),'every lamp stands in its merged pieces');assert.ok(owner.inspection().usedLastRender<=8,`${owner.inspection().usedLastRender} draws for 320`);},revision);
+ // the layer: a thing asked to thaw leaves the batches (WorldEntityLayer.thaw) and moves the revision, before the picture
+ const layer=()=>{for(const l of lamps)if(l.userData.frozenDrawn?.thaw){l.userData.renderDynamic=true;delete l.userData.frozenDrawn;revision++;}};
+ const lit=(i:number)=>assert.ok(lamps[i].visible&&glows[i].visible&&(glows[i].material as THREE.MeshStandardMaterial).emissiveIntensity>0,'lamp '+i);
+ sync(7,true);layer();owner.withRender(()=>lit(7),revision);
+ for(let i=0;i<160;i++)sync(i,true);layer();owner.withRender(()=>{for(let i=0;i<160;i++)lit(i);},revision);
+ owner.dispose();
+});

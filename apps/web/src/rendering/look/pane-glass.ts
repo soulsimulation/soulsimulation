@@ -330,7 +330,7 @@ function colourMaterial(of: Glass, which: Which): THREE.ShaderMaterial {
     // alpha is left as it is: glass dims all of the light behind it alike
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
 }
-/** A pane took another colour in this frame. */
+/** A pane went, or took another colour, in this frame. */
 let recoloured = false;
 const isShared = (m: THREE.Material) => m.userData.shared === true;
 /** The one this mesh wears now: that of all panes of its colour, or, while something fades it, one of its own. */
@@ -349,10 +349,11 @@ function drop(mesh: THREE.Mesh) {
   const t = tints.get(mesh); if (!t) return;
   tints.delete(mesh); mesh.renderOrder = t.order;
   for (const m of [t.far, t.near, t.late]) { m.removeFromParent(); if (!isShared(m.material as THREE.Material)) (m.material as THREE.Material).dispose(); }
-  forget();
+  recoloured = true;
 }
-/** Lets go of the colours that no pane wears any more. */
+/** Lets go of the colours that no pane wears any more: when a frame is done, for another level of the same pane may have come. */
 function forget() {
+  recoloured = false;
   const worn = new Set<unknown>([...tints.values()].flatMap((t) => [t.far.material, t.near.material, t.late.material]));
   for (const [key, m] of shared) if (!worn.has(m)) { m.dispose(); shared.delete(key); }
 }
@@ -430,6 +431,7 @@ registerLookFrame({
   id: 'panes', order: 60,
   start: ({ scene, light }) => () => {
     for (const m of [...tints.keys()]) if (top(m).root === scene || tints.get(m)!.far.parent === scene) drop(m);
+    forget();
     // a mesh holds its whole world by its parents: none is kept, also of what was taken out of the scene before
     for (const m of found) { const { root } = top(m); if (root === scene || !(root as THREE.Scene).isScene) found.delete(m); }
     let differs = false;
@@ -479,7 +481,7 @@ registerLookFrame({
         m.visible = visible && part > 0; m.layers.mask = mesh.layers.mask;
       }
     }
-    if (recoloured) { recoloured = false; forget(); }
+    if (recoloured) forget();
     placeBodies(here, record.volume.shell); askSides(); panesNow.meshes = here;
   },
 });

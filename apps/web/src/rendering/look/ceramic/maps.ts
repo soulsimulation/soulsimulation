@@ -5,6 +5,8 @@
  *  broad (half float, BROAD_M metres a tile): xy the slope of the slow waves the glaze set in; z how thick the glaze lies, in soft blots without a direction (a long shape on every surface reads as creased cloth); w a slow patch mask, which places the rust and the dust.
  *  Both have mip levels, so what is too small for a pixel averages out instead of flickering. */
 import * as THREE from 'three';
+import { plainly, type Whole } from '../first-picture.ts';
+import { aside } from '../ground/detail.ts';
 
 export const FINE_M = 2, BROAD_M = 8;
 /** What the stored slopes are divided by, so they use the 8 bits. */
@@ -52,22 +54,20 @@ void main() { float e = 1.0 / uPx, h = height( vAt ); vec2 slope = vec2( height(
 	float blot = noise( bent * 11.0, 11.0, 55.0 ) + 0.3 * noise( bent * 23.0, 23.0, 56.0 );
 	gl_FragColor = vec4( slope, clamp( 0.5 + 0.7 * blot, 0.0, 1.0 ), clamp( 0.5 + 0.8 * noise( bent * 5.0, 5.0, 57.0 ) + 0.3 * noise( bent * 12.0, 12.0, 58.0 ), 0.0, 1.0 ) ); }`;
 
-export type CeramicMaps = { fine: THREE.Texture; broad: THREE.Texture; dispose(): void };
+export type CeramicMaps = { fine: THREE.Texture; broad: THREE.Texture; /** Draws them, or what was left out before; true once they are there. */ draw(whole?: Whole): boolean; dispose(): void };
 
-export function drawCeramicMaps(renderer: THREE.WebGLRenderer, px: number): CeramicMaps {
+export function ceramicMaps(renderer: THREE.WebGLRenderer, px: number): CeramicMaps {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), scene = new THREE.Scene().add(quad), camera = new THREE.Camera();
   quad.frustumCulled = false;
-  const draw = (name: string, size: number, tile: number, type: THREE.TextureDataType, text: string) => {
+  const map = (name: string, size: number, tile: number, type: THREE.TextureDataType, text: string) => {
     const target = new THREE.WebGLRenderTarget(size, size, { type, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
     target.texture.name = name;
     const material = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false, uniforms: { uPx: { value: size } }, vertexShader: 'varying vec2 vAt;\nvoid main() { vAt = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }', fragmentShader: `#define TILE ${tile.toFixed(1)}\n#define SLOPE ${FINE_SLOPE}\n${NOISE}\n${text}` });
-    quad.material = material; renderer.setRenderTarget(target); renderer.render(scene, camera); material.dispose();
-    return target;
+    return { target, material };
   };
-  const was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel(), { autoClear } = renderer, shadows = renderer.shadowMap.autoUpdate;
-  renderer.autoClear = false; renderer.shadowMap.autoUpdate = false;
-  try {
-    const fine = draw('ceramic, near', px, FINE_M, THREE.UnsignedByteType, FINE), broad = draw('ceramic, broad', px >> 1, BROAD_M, THREE.HalfFloatType, BROAD);
-    return { fine: fine.texture, broad: broad.texture, dispose() { fine.dispose(); broad.dispose(); } };
-  } finally { renderer.setRenderTarget(was, face, level); renderer.autoClear = autoClear; renderer.shadowMap.autoUpdate = shadows; quad.geometry.dispose(); }
+  const fine = map('ceramic, near', px, FINE_M, THREE.UnsignedByteType, FINE), broad = map('ceramic, broad', px >> 1, BROAD_M, THREE.HalfFloatType, BROAD), both = [fine, broad], left = [...both];
+  const draw = ({ target, material }: typeof fine) => aside(renderer, () => { quad.material = material; renderer.autoClear = false; renderer.setRenderTarget(target); renderer.render(scene, camera); });
+  return { fine: fine.target.texture, broad: broad.target.texture,
+    draw(whole = plainly) { for (const m of [...left]) if (whole(() => draw(m), true)) { m.material.dispose(); left.splice(left.indexOf(m), 1); if (!left.length) quad.geometry.dispose(); } return !left.length; },
+    dispose() { for (const m of both) { m.target.dispose(); m.material.dispose(); } quad.geometry.dispose(); } };
 }

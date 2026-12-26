@@ -72,6 +72,18 @@ void test('the picture is drawn once, and again only when the sun or a pane has 
   look.dispose();
 });
 
+void test('a picture that lacked a program is drawn again in the next frame, and once whole it rests', () => {
+  const { drawn, frame, sun, look } = view('full', pane(0, 0.5)), { first } = look as unknown as { first: { whole: (draw: () => void, needed?: boolean) => boolean } }, own = first.whole; let ready = false; const needed: unknown[] = [];
+  first.whole = (draw, need) => { needed.push(need); draw(); return ready; }; drawn.length = 0; sun.position.x += 5; for (let i = 0; i < 3; i++) frame(); assert.equal(drawn.length, 3); assert.ok(needed.every((n) => n === true), 'the cover waits for it');
+  ready = true; for (let i = 0; i < 3; i++) frame(); assert.equal(drawn.length, 4); first.whole = own; look.dispose();
+});
+
+void test('glass that comes while the driver is still at the last programs keeps its sunlight: it is drawn as soon as the driver is through', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {}), { drawn, frame, look, scene } = view('full'), { first } = look as unknown as { first: { whole: (draw: () => void, needed?: boolean) => boolean } }, own = first.whole; assert.equal(drawn.length, 0);
+  first.whole = () => false; const glass = pane(0, 0.5); scene.add(glass); scene.updateMatrixWorld(true); look.scan(glass); for (let i = 0; i < 3; i++) frame(); assert.equal(drawn.length, 0); assert.equal(warn.mock.callCount(), 0, 'nothing was left out for good');
+  first.whole = own; for (let i = 0; i < 3; i++) frame(); assert.equal(drawn.length, 1); assert.equal(drawn[0].children, 1); look.dispose();
+});
+
 void test('with soft edges the panes go into a picture of their own first, and one more draw brings it to the volume, only when it is drawn anew', () => {
   const { look, drawn, frame, sun } = view('full', pane(0, 0.5)); look.values({ glass: { ...world.glass, sunSoft: true } }); drawn.length = 0; frame(); frame();
   assert.equal(drawn.length, 2, JSON.stringify(drawn.map((d) => d.children))); assert.ok(drawn[0].target && drawn[1].target && drawn[0].target !== drawn[1].target); assert.ok((drawn[1].target as { isWebGL3DRenderTarget?: boolean }).isWebGL3DRenderTarget);
@@ -148,4 +160,15 @@ void test('by night there is no picture: the texture is the lamps\' again', () =
   const picture = uVolume.value; assert.ok(picture); assert.equal(uPaneSunHow.value.x, 1);
   sun.position.x += 5; frame(1); assert.ok(uVolume.value !== picture); assert.equal(uPaneSunHow.value.x, 0); assert.equal(drawn.length, 1);
   frame(0); assert.ok(uVolume.value === picture); look.dispose(); assert.ok(!uVolume.value);
+});
+
+void test('a pane that another takes the place of, as with levels of detail, leaves the materials: their programs are not linked anew', () => {
+  const a = pane(0, 0.4), b = pane(0, 0.4), { look, scene, frame, drawn } = view('full', a), gone: string[] = [], dispose = THREE.Material.prototype.dispose;
+  THREE.Material.prototype.dispose = function (this: THREE.Material) { gone.push(this.name); dispose.call(this); };
+  try {
+    const before = drawn.length; a.removeFromParent(); scene.add(b); b.updateMatrixWorld(true); look.scan(scene); frame(); frame();
+    assert.ok(drawn.length > before, 'the picture is drawn anew'); assert.equal(gone.join(), '');
+    look.set(false); assert.ok(gone.includes('panes from the sun') && gone.includes('pane colour'), 'none is left over');
+  } finally { THREE.Material.prototype.dispose = dispose; }
+  look.dispose();
 });
