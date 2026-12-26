@@ -700,7 +700,7 @@ export class V2Bridge {
    *  the world says who gives, who takes and when. Null while the page has not placed them both. */
   private handsMeet(giver: string, taker: string, t: number): [giver: [number, number, number], taker: [number, number, number]] | null {
     const [a, b] = [giver, taker].map((id) => {
-      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.findLast((s) => s.at <= t)?.seat;
+      const track = this.tracks.get(id), p = track && positionAt(track.samples, t), seat = track?.samples.filter((s) => s.at <= t).at(-1)?.seat;
       return p && { x: p[0], z: p[2], up: p[1] + (seat && !seat.ride ? seat.height + MEET_UP.sits * tallOf(track!.drawn?.drawn.look) : MEET_UP.stands * tallOf(track!.drawn?.drawn.look)) };
     });
     if (!a || !b) return null;
