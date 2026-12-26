@@ -272,12 +272,19 @@ trap stop EXIT
 trap 'exit 0' INT TERM
 # What a copy does with the time its computer slept or it was stopped (slept.mjs, #10888): said, and after a sleep made
 # good by a restart of the world alone.
-CLOCK=
+CLOCK= BEHIND=   # BEHIND: it stands behind until a person starts it again, and that is said once
 clock() {
-  local line again=
+  local line say= again=
   while IFS= read -r line; do
-    case $line in SAY=*) echo "time  ${line#SAY=}" ;; RESTART=1) again=1 ;; STATE=*) CLOCK=${line#STATE=} ;; esac
+    case $line in SAY=*) say=${line#SAY=} ;; RESTART=1) again=1 ;; STATE=*) CLOCK=${line#STATE=} ;; esac
   done < <(node "$V2/tools/dev/slept.mjs" "$1" "$DIR" "$CLOCK")
+  if [ -n "$again" ] && others; then
+    BEHIND=1
+    echo "time  The computer slept, and this world stands behind since. It goes through that time when you stop it and start it"
+    restart_world
+    return 0
+  fi
+  [ -z "$say" ] || echo "time  $say"
   [ -n "$again" ] || return 0
   restart_world
   CLOCK="$(date +%s)000 ${CLOCK#* }"   # from here on only what the new program writes counts
@@ -285,6 +292,7 @@ clock() {
 slept() {
   local health=
   read -r -d '' health 2> /dev/null < world/health.json || true
+  [ -z "$BEHIND" ] || return 0
   [ -n "$CLOCK" ] || [[ $health =~ \"ahead_ms\":-[0-9]{5} ]] || return 0
   clock look
 }
@@ -298,6 +306,9 @@ start() {
 # An engine's program that ended by itself before the world had opened has refused it, unless the machine was at fault.
 REFUSED=
 refused() {
+  local code=0
+  wait "$2" 2> /dev/null || code=$?
+  [ "$code" -le 128 ] || return 0   # something ended it
   case $1 in directoryd | worldd | gatewayd) REFUSED=$(tail -n 1 "logs/$1.log") ;; esac
   ! grep -qiE 'no space left|disk\.full|address (already )?in use|cannot allocate' <<< "$REFUSED" || REFUSED=
 }
@@ -308,7 +319,7 @@ until_up() {
   local name=$1 pid=${PIDS[${#PIDS[@]} - 1]} t0=$SECONDS next=30
   shift
   until "$@" > /dev/null 2>&1; do
-    kill -0 "$pid" 2> /dev/null || { refused "$name"; die "$name ended before it was ready: $(tail -n 3 "logs/$name.log")"; }
+    kill -0 "$pid" 2> /dev/null || { refused "$name" "$pid"; die "$name ended before it was ready: $(tail -n 3 "logs/$name.log")"; }
     # by the clock (SECONDS), not by turns of this loop: on a busy machine a turn takes far longer than its sleep
     if [ $((SECONDS - t0)) -ge "$next" ]; then
       echo "run.sh: still waiting for $name ($((SECONDS - t0)) s): $(tail -n 1 "logs/$name.log")" >&2
@@ -331,7 +342,7 @@ until_ready() {
   shift
   for _ in $(seq 600); do
     "$@" > /dev/null 2>&1 && return 0
-    kill -0 "$pid" 2> /dev/null || { refused "$name"; die "$name did not start: $(tail -n 3 "logs/$name.log")"; }
+    kill -0 "$pid" 2> /dev/null || { refused "$name" "$pid"; die "$name did not start: $(tail -n 3 "logs/$name.log")"; }
     sleep 0.1
   done
   die "$name was not ready in 60 s: $(tail -n 3 "logs/$name.log")"
@@ -340,8 +351,13 @@ until_ready() {
 # The build the gateway names: none for a plain run; for a copy the hash of its worldd, as a hosted world's is. A
 # throwaway copy has it in its name too; one that stays is on another build some day, and its Soul knows it by its name.
 BUILD=1220$(printf '%064d' 0)
+build_of() { echo "1220$( (command -v sha256sum > /dev/null && sha256sum "$1" || shasum -a 256 "$1") | cut -c1-64)"; }
+if [ -n "$STAYS" ]; then
+  KEPT=$(node "$V2/tools/dev/before.mjs" kept "$BIN" "$PKG")
+  BIN=$(sed -n 's/^V2_BIN=//p' <<< "$KEPT") PKG=$(sed -n 's/^V2_REPLICA_PKG=//p' <<< "$KEPT")
+fi
 if [ -n "$COPY" ]; then
-  BUILD=1220$( (command -v sha256sum > /dev/null && sha256sum "$BIN/worldd" || shasum -a 256 "$BIN/worldd") | cut -c1-64)
+  BUILD=$(build_of "$BIN/worldd")
   [ -n "$STAYS" ] && WORLD=$COPY || WORLD=$COPY-copy-${BUILD:4:8}
 fi
 
@@ -480,7 +496,14 @@ until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit
 [ -z "$STAYS" ] || node "$V2/tools/dev/before.mjs" well "$DIR" "$BIN" "$PKG" || die "the folder could not note which engine runs it"
 
 # SIGUSR1: worldd stopped, then started again on its folder and socket, its log kept (the header's restart).
+# What a copy began with alone: programs put in their place since are another engine, which gets at its folder only at a
+# start, after a copy of it is set aside (before.mjs).
+others() { [ -n "$COPY" ] && [ "$(build_of "$BIN/worldd" 2> /dev/null)" != "$BUILD" ]; }
 restart_world() {
+  if others; then
+    echo "restart-refused worldd: the programs in $BIN are not those this world was started with. It runs on as it is; to run it with these, stop it and start it"
+    return 0
+  fi
   kill "${PIDS[$WORLDD]}" 2> /dev/null || true
   wait "${PIDS[$WORLDD]}" 2> /dev/null || true
   echo "run.sh: worldd stopped for a restart at $(date -u +%FT%TZ)" >> logs/worldd.log

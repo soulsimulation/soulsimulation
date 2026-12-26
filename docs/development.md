@@ -333,8 +333,9 @@ the port it began with, for the Soul knows the world by its address. Its path ha
   the world is set aside in `<folder>.before/`; on a Mac or another disk that shares equal files it takes hardly any room. An
   engine that cannot open the world ends, says why, and leaves the folder as it was, with the command that goes on with the
   last one. When it opened the world and you want the old one back, stop it: `--back` lists the copies, and `--back <number>`
-  puts one in the folder's place. The world that was there is kept too. Between your own builds one copy a day is kept, and
-  from before or after a kit every one. They are yours to delete.
+  puts one in the folder's place. The world that was there is kept too, and a page that is still open shows it until you load
+  the page again. Between your own builds one copy a day is kept, and from before or after a kit every one. They are yours
+  to delete. A build you make while the world runs gets at it at the next start, never before.
 - **Newer kinds of things** in your checkout do not change a world that is there. The line `kinds` counts them and gives the
   command that takes them. That command has no way back of its own, so copy the folder first. An older engine leaves out
   what it cannot read of them.

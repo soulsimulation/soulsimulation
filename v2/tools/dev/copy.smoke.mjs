@@ -280,6 +280,12 @@ for (const [log, env] of [['whole', engine('early', '[ "$1" = serve ] && set -- 
   done(god(c, 'move', bench, '--at', log === 'whole' ? '-6,0,-5' : '-6,0,-6'));
   for (const end = Date.now() + 60_000; log === 'whole' && !existsSync(join(dir, 'world/log.cut'));) { assert.ok(Date.now() < end, 'the log was never trimmed'); soul(c, 'act', 'mother-duck', '--wait'); soul(c, 'act', 'bank-bench', '--wait'); }
   c.ids = running(dir);
+  if (log === 'whole') {   // its programs built anew while it runs: a restart lets none of them at the folder (#10888)
+    appendFileSync(join(env.V2_BIN, 'worldd'), '# built anew\n');
+    process.kill(c.p.pid, 'SIGUSR1');
+    for (const end = Date.now() + 15_000; !/^restart-refused worldd: .* stop it and start it$/m.test(c.out); await sleep(100)) assert.ok(Date.now() < end, c.out);
+    assert.deepEqual([running(dir), soul(c, 'status').connected], [c.ids, true], 'it runs on as it is');
+  }
   process.kill(-c.p.pid, 'SIGINT'); await c.closed;
   await over(c, `without its past, its log ${log}`);
 }

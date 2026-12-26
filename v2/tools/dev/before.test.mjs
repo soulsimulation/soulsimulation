@@ -1,11 +1,12 @@
 // #10888: a copy that stays, let at by another engine, and the way back, with a stand-in for the engine's programs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { aside, back, copies, engineOf, settle, well } from './before.mjs';
+import { aside, back, copies, engineOf, goOn, kept, settle, well } from './before.mjs';
+import { engineKey } from './engine-build.mjs';
 import { note, noted } from './stays.mjs';
 
 const BEFORE = join(import.meta.dirname, 'before.mjs'), tops = [];
@@ -53,7 +54,7 @@ test('an engine that writes into the folder and then refuses it leaves it as it 
   assert.deepEqual(readdirSync(join(`${d}.before`, '1-build-aaa')).filter((f) => RUNS.includes(f)), [], 'what is of one run is not in the copy');
   touch(d);
   const said = await settle(d, 'checkpoint-none-good');
-  assert.match(said, /^your build of bbb cannot open this world: checkpoint-none-good\n  The folder is as it was; .*2-build-bbb-tried\n  To go on with your build of aaa: git checkout aaa, then v2\/tools\/dev\/run\.sh --dir /);
+  assert.match(said, /^your build of bbb cannot open this world: checkpoint-none-good\n  The folder is as it was; .*2-build-bbb-tried\n  To go on with your build of aaa: git checkout aaa && v2\/tools\/dev\/run\.sh --dir '/);
   assert.deepEqual(files(d), was);
   assert.deepEqual(lying(d), ['2-build-bbb-tried', '2-build-bbb-tried.json']);
   assert.equal(readFileSync(join(`${d}.before`, '2-build-bbb-tried/logs/worldd.log'), 'utf8'), 'cannot read it');
@@ -92,7 +93,7 @@ test('--back says what there is, puts one in the folder\'s place, keeps the othe
   assert.match(await back(d), /\n  1  .*, last run by your build of aaa, .*; to go through the time since then may take it .*\n.*--back <number>$/);
   await assert.rejects(back(d, 9), /there is no world number 9; there are:\n  1 /);
   const said = await back(d, '1');
-  assert.match(said, /that world is kept, as number 2, in .*2-build-bbb\n.*\n  It was last run by your build of aaa\. To go on with that: git checkout aaa, then /);
+  assert.match(said, /that world is kept, as number 2, in .*2-build-bbb\n.*\n  It was last run by your build of aaa\. To go on with that: git checkout aaa && /);
   assert.deepEqual(files(d), was);
   assert.deepEqual(files(join(`${d}.before`, '2-build-bbb')), newer);
   await back(d, 2);
@@ -184,13 +185,37 @@ test('killed at any moment, the next start finds the world whole: as it was, or 
   all(n, 2);
 });
 
-test('an engine is known by all its programs; a kit by its name, others by where they lie', () => {
-  const top = mkdtempSync(join(tmpdir(), 'souls-before.')), bin = join(top, 'bin'), pkg = join(top, 'lib');
+test('--back counts from when that world last ran, not from when its copy was made', async () => {
+  const d = world();
+  put(join(d, 'world/health.json'), JSON.stringify({ at_unix_ms: Date.now() - 4 * 24 * 3_600_000 }));
+  aside(d, own('bbb')); well(d, own('bbb'));
+  assert.match(await back(d), /may take it 38 min$/m);
+  assert.match(await back(d, 1), /as it was 96 h ago\..*\n.* may take 38 min\. A page that is still open shows the other world until you load it again\n/);
+});
+
+test('an engine is known by all its programs, and started from where no later build replaces them', () => {
+  const top = realpathSync(mkdtempSync(join(tmpdir(), 'souls-before.'))), bin = join(top, 'target/release'), pkg = join(top, 'target/wasm-load/pkg'), WRITE = ['worldd', 'gatewayd', 'directoryd', 'register-world'];
   tops.push(top);
-  for (const p of ['worldd', 'gatewayd', 'directoryd', 'register-world']) put(join(bin, p), p);
-  put(join(pkg, 'replica.js'), '');
-  const one = engineOf(bin, pkg);
-  assert.equal(one.name, `the programs in ${bin}`);
-  for (const p of ['gatewayd', 'directoryd']) { const was = engineOf(bin, pkg).hash; put(join(bin, p), `${p} of another day`); assert.notEqual(engineOf(bin, pkg).hash, was, p); }
-  assert.equal(basename(bin), 'bin');
+  const builds = process.env.SOULS_ENGINE_BUILDS, shared = join(top, 'my builds'), checkout = join(import.meta.dirname, '../../..');
+  process.env.SOULS_ENGINE_BUILDS = shared;
+  try {
+    for (const p of WRITE) for (const at of [bin, join(shared, 'key-1/bin')]) put(join(at, p), p);
+    for (const at of [pkg, join(shared, 'key-1/pkg')]) put(join(at, 'replica.js'), '');
+    const alone = engineOf(bin, pkg);
+    assert.deepEqual([alone.name, alone.kit, alone.commit, alone.bin], [`the programs in ${bin}`, null, null, bin]);
+    for (const p of WRITE) { put(join(bin, p), 'of another day'); assert.notEqual(engineOf(bin, pkg).hash, alone.hash, p); put(join(bin, p), p); }
+    put(join(top, 'target/engine-build.key'), 'key-1\n');
+    put(join(shared, 'key-1/key.json'), '{"key":"key-1","kit":"2.50"}');
+    const at = { bin: join(shared, 'key-1/bin'), pkg: join(shared, 'key-1/pkg') };
+    assert.deepEqual(kept(bin, pkg), at);
+    for (const e of [engineOf(bin, pkg), engineOf(at.bin, at.pkg)]) assert.deepEqual([e.name, e.kit, e.bin, e.hash], ['kit 2.50', '2.50', at.bin, alone.hash], 'a kit is one wherever it is started from');
+    put(join(shared, 'key-1/key.json'), '{"key":"key-1"}');
+    assert.equal(engineOf(bin, pkg).commit, null, 'a build of other sources than this checkout\'s has no commit here');
+    put(join(shared, 'key-1/key.json'), JSON.stringify({ key: engineKey(checkout) }));
+    assert.match(engineOf(bin, pkg).name, /^your build of [0-9a-f]{10}( and \d+ changed file\(s\))?$/);
+    put(join(bin, 'worldd'), 'built since, and not shared');
+    assert.deepEqual(kept(bin, pkg), { bin, pkg }, 'other programs than the shared ones are run where they are');
+    const said = goOn('/tmp/a b', { ...own('x'), ...at });
+    assert.equal(said, `V2_BIN='${at.bin}' V2_REPLICA_PKG='${at.pkg}' v2/tools/dev/run.sh --dir '/tmp/a b'`);
+  } finally { if (builds === undefined) delete process.env.SOULS_ENGINE_BUILDS; else process.env.SOULS_ENGINE_BUILDS = builds; }
 });

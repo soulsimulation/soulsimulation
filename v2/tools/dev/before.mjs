@@ -8,6 +8,7 @@
 //                                                 this first, and so does the end of a start that failed
 //   node before.mjs aside <folder> <bin> <pkg>    another engine than the last: sets the copy aside, and says so
 //   node before.mjs well <folder> <bin> <pkg>     the world has opened: notes the engine
+//   node before.mjs kept <bin> <pkg>              where these programs lie that no later build replaces, as V2_BIN= and V2_REPLICA_PKG=
 //   node before.mjs back <folder> [<number>]      a person's way back: says which copies there are, or puts one back
 //
 // They lie beside the folder, in `<folder>.before/`: `<number>-<engine>` and, in a file of that name, what it is; `note`, what
@@ -19,9 +20,9 @@ import { copyFileSync, constants, cpSync, existsSync, lstatSync, mkdirSync, read
 import { basename, dirname, join, resolve } from 'node:path';
 import { isMain } from '../../../tools/lib/is-main.mjs';
 import { endAll, holder } from './copy.mjs';
-import { sharedRoot } from './engine-build.mjs';
+import { engineKey, sharedRoot } from './engine-build.mjs';
 import { long } from './slept.mjs';
-import { note, noted, real, size, take, weight } from './stays.mjs';
+import { asWord, note, noted, real, size, take, weight } from './stays.mjs';
 
 /** What is of one run only, or made again at every start: left out of a copy. */
 const LEFT = new Set(['logs', 'run', 'pids', 'tmp', 'page', 'client', 'w.sock', 'w.views', 'god.up']);
@@ -33,26 +34,35 @@ const beside = (dir) => `${dir}.before`, under = (dir) => json(join(beside(dir),
 const write = (f, what) => { writeFileSync(`${f}.new`, `${JSON.stringify(what)}\n`); renameSync(`${f}.new`, f); };
 const CHECKOUT = join(import.meta.dirname, '../../..'), RUN = 'v2/tools/dev/run.sh';
 
-/** The engine of the programs in `bin`: all that writes in a folder, its Soul's client too. Noted is where they are kept:
- *  a checkout's own `target`, which run.sh starts them from, holds another engine after its next build. */
-export function engineOf(bin, pkg, checkout = CHECKOUT) {
+const sum = (f) => createHash('sha256').update(readFileSync(f)).digest('hex'), WRITE = ['worldd', 'gatewayd', 'directoryd', 'register-world'];
+/** Where the programs in `bin` are kept for good. A checkout's own `target` holds another engine after its next build, and a
+ *  world may be started again on its own while it runs; the machine's shared folder of builds has the same ones. */
+export function kept(bin, pkg, checkout = CHECKOUT) {
   [bin, pkg] = [resolve(bin), resolve(pkg)];
-  const h = createHash('sha256'), git = (...args) => (spawnSync('git', ['-C', checkout, ...args], { encoding: 'utf8' }).stdout ?? '').trim();
-  for (const p of ['worldd', 'gatewayd', 'directoryd', 'register-world']) h.update(p).update(readFileSync(join(bin, p)));
+  const key = read(join(bin, '../engine-build.key')).trim(), at = key && join(sharedRoot(checkout), key);
+  if (!at || !WRITE.every((p) => existsSync(join(at, 'bin', p)) && sum(join(at, 'bin', p)) === sum(join(bin, p)))) return { bin, pkg };
+  return { bin: join(at, 'bin'), pkg: join(at, 'pkg') };
+}
+/** The engine of the programs in `bin`: all that writes in a folder, its Soul's client too. */
+export function engineOf(...of) {
+  const { bin, pkg } = kept(...of), checkout = of[2] ?? CHECKOUT, git = (...args) => (spawnSync('git', ['-C', checkout, ...args], { encoding: 'utf8' }).stdout ?? '').trim();
+  const h = createHash('sha256');
+  for (const p of WRITE) h.update(`${p} ${sum(join(bin, p))}\n`);
   h.update(json(join(checkout, 'v2/client/release.json'))?.version ?? '');
-  const key = read(join(bin, '../engine-build.key')).trim(), shared = key && join(sharedRoot(checkout), key), ours = !!shared && existsSync(join(shared, 'bin/worldd'));
-  if (ours) [bin, pkg] = [join(shared, 'bin'), join(shared, 'pkg')];
-  const kit = (ours ? json(join(shared, 'key.json'))?.kit : json(join(bin, '../../kit.json'))?.version) ?? null, commit = ours ? git('rev-parse', '--short=10', 'HEAD') || null : null;
+  const build = json(join(bin, '../key.json')), kit = build?.kit ?? json(join(bin, '../../kit.json'))?.version ?? null;
+  const ours = !kit && !!build && build.key === engineKey(checkout), commit = ours ? git('rev-parse', '--short=10', 'HEAD') || null : null;
   const changed = ours ? git('status', '--porcelain', '--', 'v2', 'content').split('\n').filter(Boolean).length : 0;
   return { hash: h.digest('hex'), name: kit ? `kit ${kit}` : commit ? `your build of ${commit}${changed ? ` and ${changed} changed file(s)` : ''}` : `the programs in ${bin}`, kit, commit, changed, bin, pkg };
 }
 const called = (engine) => engine?.name ?? 'an engine it has no note of';
 /** How a person goes on with `engine`: its programs where they are kept, else the commit they are made of again. */
 export function goOn(dir, engine) {
-  if (!engine) return `${RUN} --dir ${dir}, from the checkout you ran it with last`;
-  if (existsSync(join(engine.bin, 'worldd')) && existsSync(join(engine.pkg, 'replica.js'))) return `V2_BIN=${engine.bin} V2_REPLICA_PKG=${engine.pkg} ${RUN} --dir ${dir}`;
-  if (engine.commit && !engine.changed) return `git checkout ${engine.commit}, then ${RUN} --dir ${dir}`;
-  return `its programs are not in ${engine.bin} any more, and nobody can say what they were built of: put them there again, then V2_BIN=${engine.bin} V2_REPLICA_PKG=${engine.pkg} ${RUN} --dir ${dir}`;
+  const start = `${RUN} --dir ${asWord(dir)}`;
+  if (!engine) return `${start}, from the checkout you ran it with last`;
+  const by = `V2_BIN=${asWord(engine.bin)} V2_REPLICA_PKG=${asWord(engine.pkg)} ${start}`;
+  if (existsSync(join(engine.bin, 'worldd')) && existsSync(join(engine.pkg, 'replica.js'))) return by;
+  if (engine.commit && !engine.changed) return `git checkout ${engine.commit} && ${start}`;
+  return `its programs are not in ${engine.bin} any more, and nobody can say what they were built of: put them there again, then ${by}`;
 }
 
 /** The copies that are there: {n, name, at, engine, why}, the oldest first. A person may have deleted some. */
@@ -145,7 +155,7 @@ export function aside(dir, engine, room = (b) => { const s = statfsSync(b); retu
   renameSync(to, join(b, name));
   write(join(b, 'note'), { to: engine, copy: name, spare: today });
   const n = copies(dir).length;
-  return `${engine.name}; the last time ${called(was)}. ${today ? 'A copy of the world is kept until it has opened; one of today is there already' : `The world as it was is kept: ${join(b, name)}, ${size(bytes)}${n > 1 ? `; ${n} such copies are there, and one you do not need can be deleted` : ''}`}`;
+  return `${engine.name}; the last time ${was?.name === engine.name ? 'they were others' : called(was)}. ${today ? 'A copy of the world is kept until it has opened; one of today is there already' : `The world as it was is kept: ${join(b, name)}, ${size(bytes)}${n > 1 ? `; ${n} such copies are there, and one you do not need can be deleted` : ''}`}`;
 }
 
 /** The world has opened: from here on it is `engine`'s. */
@@ -158,30 +168,34 @@ export function well(dir, engine) {
 }
 
 /** Steps a second a world makes good after a stop (the pond village: 3,000 on a laptop, 7,000 on a CI machine). */
-const STEPS = 3000, takes = (c) => long(Math.max(1000, (Date.now() - Date.parse(c.at)) * 20 / STEPS));
+const STEPS = 3000;
+/** How long ago the world of a copy last ran: it owes that time, however late the copy was made. */
+const ago = (dir, c) => Date.now() - (json(join(beside(dir), c.name, 'world/health.json'))?.at_unix_ms ?? Date.parse(c.at));
+const takes = (ms) => long(Math.max(1000, (ms * 20) / STEPS));
 /** A person's way back: the list, or with a number the copy in the folder's place. It starts nothing: this checkout's engine
  *  would be another one again. → words */
 export async function back(dir, n) {
   dir = real(dir);
   const first = await settle(dir), all = copies(dir);
-  const line = (c) => `  ${c.n}  ${new Date(c.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}, ${c.why === 'tried' ? `as ${called(c.engine)} left it when it did not open` : `last run by ${called(c.engine)}`}, ${size(weight(join(beside(dir), c.name)))}; to go through the time since then may take it ${takes(c)}`;
+  const line = (c) => `  ${c.n}  ${new Date(Date.now() - ago(dir, c)).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}, ${c.why === 'tried' ? `as ${called(c.engine)} left it when it did not open` : `last run by ${called(c.engine)}`}, ${size(weight(join(beside(dir), c.name)))}; to go through the time since then may take it ${takes(ago(dir, c))}`;
   if (!all.length) return `there is no world from before beside ${dir}${first && `\n${first}`}`;
   if (n === undefined || n === '') return `the worlds from before, in ${beside(dir)}:\n${all.map(line).join('\n')}\nTo have one back: ${RUN} --dir ${dir} --back <number>`;
   const c = all.find((x) => x.n === Number(n));
   if (!c) throw new Error(`there is no world number ${n}; there are:\n${all.map(line).join('\n')}`);
   return alone(dir, () => {
-    const now = noted(dir), plan = { out: named(dir, now?.engine), into: c.name, engine: now?.engine ?? null, why: 'back' }, went = existsSync(dir);
+    const now = noted(dir), plan = { out: named(dir, now?.engine), into: c.name, engine: now?.engine ?? null, why: 'back' }, went = existsSync(dir), owes = ago(dir, c);
     write(join(beside(dir), 'note'), plan);
     swap(dir, plan);
-    return `the world is back as it was ${long(Date.now() - Date.parse(c.at))} ago${went ? `. What was built since is not in it: that world is kept, as number ${/^\d+/.exec(plan.out)[0]}, in ${join(beside(dir), plan.out)}` : ''}\n  At its next start it goes through the time since then, which may take ${takes(c)}\n  It was last run by ${called(c.engine)}. To go on with that: ${goOn(dir, c.engine)}`;
+    return `the world is back as it was ${long(owes)} ago${went ? `. What was built since is not in it: that world is kept, as number ${/^\d+/.exec(plan.out)[0]}, in ${join(beside(dir), plan.out)}` : ''}\n  At its next start it goes through the time since then, which may take ${takes(owes)}. A page that is still open shows the other world until you load it again\n  It was last run by ${called(c.engine)}. To go on with that: ${goOn(dir, c.engine)}`;
   });
 }
 
 if (isMain(import.meta.url)) {
   const [what, dir, ...rest] = process.argv.slice(2);
   try {
+    if (what === 'kept') { const k = kept(dir, rest[0]); console.log(`V2_BIN=${k.bin}\nV2_REPLICA_PKG=${k.pkg}`); process.exit(); }
     const said = what === 'settle' ? await settle(dir, rest[0]) : what === 'aside' ? aside(dir, engineOf(...rest)) : what === 'well' ? well(dir, engineOf(...rest)) : what === 'back' ? await back(dir, rest[0]) : null;
-    if (said === null) throw new Error('usage: before.mjs settle|aside|well|back <folder> ...');
+    if (said === null) throw new Error('usage: before.mjs settle|aside|well|back <folder> ..., or kept <bin> <pkg>');
     if (said) console.log(`${what === 'aside' ? 'engine  ' : 'run.sh: '}${said}`);
   } catch (e) { console.error(`run.sh: ${e.message}`); process.exitCode = 1; }
 }

@@ -129,13 +129,16 @@ export function weighs(dir) {
   return `${size(weight(dir))}, ${of}`;
 }
 
+/** A path as a word of a command a person pastes. */
+export const asWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
+
 /** What a person is told of the kinds of things this checkout has newer than the world: how many, and what takes them.
  *  Never taken unasked: things built with the old ones may look or work another way. */
 export function kinds(dir, worldd, from) {
   const said = spawnSync(worldd, ['entries', 'plan', '--dir', join(dir, 'world'), '--kinds', from], { encoding: 'utf8' }).stdout ?? '';
   const [, change = 0, add = 0] = /(\d+) would change, (\d+) would be added/.exec(said)?.map(Number) ?? [], held = Number(/(\d+) kept as they are/.exec(said)?.[1] ?? 0);
   if (!change && !add) return '';
-  return `${change + add} kinds of things are newer in this checkout than in this world${held ? ` (${held} more do not fit what is built here, and stay)` : ''}. It keeps its own until you take them, which has no way back but a copy of the folder: ${worldd} entries take --dir ${join(dir, 'world')} --kinds ${from}, then stop the world and start it`;
+  return `${change + add} kinds of things are newer in this checkout than in this world${held ? ` (${held} more do not fit what is built here, and stay)` : ''}. It keeps its own until you take them, which has no way back but a copy of the folder: ${asWord(worldd)} entries take --dir ${asWord(join(dir, 'world'))} --kinds ${asWord(from)}, then stop the world and start it`;
 }
 
 if (isMain(import.meta.url)) {
