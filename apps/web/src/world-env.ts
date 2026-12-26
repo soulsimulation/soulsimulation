@@ -42,6 +42,22 @@ export function shotClockAt(clock: string | null, hour: number | null): string |
   return `${clock.slice(0, 10)}T${String(Math.floor(hour / 60)).padStart(2, '0')}:${String(hour % 60).padStart(2, '0')}:00`;
 }
 
+/** The hour a creator stages the sky at (`god time HH:MM`, field 91 on the world's own node: µs after local midnight), in whole
+ *  minutes, or null for the world's own time (`live`, or none). It is for the light and the sky alone, and for the world as it is
+ *  now: the world's clock, and a moment looked back to, are drawn as they are. Remembers which node is the world's. */
+export function stagedHours(): (nodes: ReadonlyMap<string, object> | null) => number | null {
+  type Root = { parent?: string | null; sky?: Partial<Record<number, unknown>> };
+  let root = '';
+  return (nodes) => {
+    // a kind's definition is in nothing either: the world's own node is the one that holds the sky
+    const isWorld = (n: Root | undefined) => n?.parent === null && !!n.sky;
+    let world = nodes?.get(root) as Root | undefined;
+    if (nodes && !isWorld(world)) { world = undefined; for (const [id, n] of nodes) if (isWorld(n)) { root = id; world = n; break; } }
+    const us = Number(world?.sky?.[91] ?? NaN);
+    return Number.isInteger(us) && us >= 0 && us < 86_400_000_000 ? Math.floor(us / 60_000_000) : null;
+  };
+}
+
 /** r2.1: `?shot=1` readiness waits for the first world clock to reach the lights. Takes (and so the clock) arrive a few
  *  hundred ms after the entity layer settles; until then the sky is the no-clock midday, so `look --views/--frames
  *  --hour 21` captured day in its first views. Resolves true once `hasClock()`, false after `timeoutMs` (a world
