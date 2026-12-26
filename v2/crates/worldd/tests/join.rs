@@ -2337,8 +2337,8 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
             if part.effects.is_empty() {
                 continue;
             }
-            let says = part.effects.iter().filter_map(skills::wind_down::read);
-            let says = says.filter(|(b, _)| *b == body).next_back();
+            let mut said = part.effects.iter().filter_map(skills::wind_down::read);
+            let says = said.rfind(|(b, _)| *b == body);
             let before = says.map(|_| public::project(r.header(), &r.tree().to_state()).unwrap());
             r.apply(&part).expect("the log replays");
             let (Some((_, s)), Some(before)) = (says, before) else {
