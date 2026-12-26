@@ -15,13 +15,15 @@
   proto.shaderSource = function (sh, text) { const e = text.lastIndexOf('}'), out = /gl_Position/.test(text) ? `gl_Position.x += ${salt}e-20;` : /gl_FragColor/.test(text) ? `gl_FragColor.r += ${salt}e-20;` : ''; if (window.__cold !== false && e > 0 && out) text = text.slice(0, e) + out + text.slice(e); texts.set(sh, text); return src.call(this, sh, text); };
   proto.attachShader = function (p, sh) { const m = made.get(p) ?? {}; m.name = [m.name, /SHADER_NAME (.*)/.exec(texts.get(sh) ?? '')?.[1]].filter(Boolean)[0]; const d = [...(texts.get(sh) ?? '').matchAll(/#define (USE_\w+|FLAT_SHADED|NUM_\w+ \d+)/g)].map((x) => x[1]); m.defs = [...new Set([...(m.defs ?? []), ...d])]; m.size = (m.size ?? 0) + (texts.get(sh) ?? '').length; made.set(p, m); return attach.call(this, p, sh); };
   proto.linkProgram = function (p) { const m = made.get(p); if (m) m.t = performance.now(); return link.call(this, p); };
-  proto.getProgramParameter = function (p, what) { const t = performance.now(), r = ask.call(this, p, what), d = performance.now() - t; if (d > 15) { const m = made.get(p) ?? {}; P.blocked.push([Math.round(t), Math.round(d), m.name, Math.round(t - (m.t ?? 0)), what, m.size, m.defs?.join(' ')]); } return r; };
+  proto.getProgramParameter = function (p, what) { const t = performance.now(), r = ask.call(this, p, what), d = performance.now() - t; if (d > 15) { const m = made.get(p) ?? {}; P.blocked.push([Math.round(t), Math.round(d), m.name, Math.round(t - (m.t ?? 0)), what, m.size, m.defs?.join(' '), P.drawing?.()]); } return r; };
+  // whose draw it was: the names from the drawn thing up to the scene
+  const watchDraws = (R) => { const own = R.renderBufferDirect; let o = null, sh = false, mat = null; R.renderBufferDirect = function (c, sc, g, m, ob, gr) { o = ob; sh = !sc; mat = m; try { return own.call(this, c, sc, g, m, ob, gr); } finally { o = null; } }; P.drawing = () => { if (!o) return 'no draw'; const a = []; for (let q = o; q && a.length < 7; q = q.parent) a.push(q.name || q.type); return `${sh ? 'shadow ' : ''}${mat?.type}:${mat?.name ?? ''} ${a.join('<')} ${JSON.stringify(Object.keys(o.userData)).slice(0, 80)}`; }; };
   P.squares = []; P.waits = 0; let had = new Set(); let prev = 0, cam = null, lastStand = '';
   const cuts = P.cuts = [];
   const tick = (t) => {
     requestAnimationFrame(tick);
     const now = performance.now(), dt = prev ? now - prev : 0; prev = now;
-    const w = window.__soulsEntity, c = w?.camera?.position, S = w?.scene ?? w?.layer?.group?.parent;
+    const w = window.__soulsEntity; if (w?.renderer && !P.drawing) watchDraws(w.renderer); const c = w?.camera?.position, S = w?.scene ?? w?.layer?.group?.parent;
     let moved = 0; if (c) { if (cam) moved = Math.hypot(c.x - cam[0], c.y - cam[1], c.z - cam[2]); cam = [c.x, c.y, c.z]; if (moved > 8) cuts.push([Math.round(now), cam.map((v) => Math.round(v)), Math.round(moved)]); }
     P.frames.push([Math.round(now), Math.round(dt * 10) / 10]);
     const L = w?.layer, real = L?.sectors; if (real?.has) { for (const k of real.keys()) if (!had.has(k)) P.squares.push([Math.round(now), k, L.land?.rough?.(k) ? 1 : 0]); for (const k of had) if (!real.has(k)) P.squares.push([Math.round(now), k, -1]); had = new Set(real.keys()); if (L.groundMade?.size) P.waits++; }
