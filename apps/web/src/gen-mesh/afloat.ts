@@ -102,3 +102,13 @@ export function floatOf(obj: THREE.Object3D): Hull | null {
   ud.hull = { of, hull };
   return hull;
 }
+
+/** How far a boat whose exact place is given (an own kind's, by its record) is let go to the water: `k` 0 it is held as given, 1 it is
+ *  afloat, at the height `y` where it last was at the water. It comes and goes over `OVER` s, so that a boat put down or lifted is not
+ *  seen to jump; one first seen is at once what it is. */
+export type LetGo = { on: number; k: number; y: number };
+export function letGo(by: Map<string, LetGo>, id: string, atWater: boolean, y: number, dt: number): LetGo {
+  let g = by.get(id); if (!g) by.set(id, g = { on: atWater ? 1 : 0, k: 0, y }); if (atWater) g.y = y;
+  g.on = Math.max(0, Math.min(1, g.on + (atWater ? dt : -dt) / OVER)); g.k = g.on * g.on * (3 - 2 * g.on); return g;
+}
+const OVER = 1.2;

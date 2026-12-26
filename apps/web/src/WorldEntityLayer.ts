@@ -37,7 +37,8 @@ import { buildSliceMs, nextTask } from './next-task.ts';
 import { MaterialLib } from './gen-mesh/materials.ts';
 import { roll, type Rolled } from './gen-mesh/rolling.ts';
 import { drawnWays } from '../../../mars/viewer/app/engine-view/way-gone.ts';
-import { animate, glowKind, hasMotion, isBoat, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
+import { animate, atWater, glowKind, hasMotion, isBoat, quantizeGlow, steadyGlowAt, syncLightGlow } from './gen-mesh/motion.ts';
+import { letGo, type LetGo } from './gen-mesh/afloat.ts';
 import { hasFlames } from './fx/flames.ts';
 import {lightDiffAhead} from './light-diff-clock.ts';
 import {wateringDiffAhead} from './watering-diff-clock.ts';
@@ -66,6 +67,7 @@ import { contextStamp } from './context-stamp.ts';
 import { arrivalMark, arrivalOver, liveOver } from './arrival-marks.ts';
 import { computeVertexNormals } from './gen-mesh/fast-geometry.ts';
 import { entityArrivalPose } from './entity-arrival.ts';
+import { placeBox, standing } from './camera/places.ts';
 import type { worldArrivalPose } from './arrival-shot.ts';
 import { keySeen, shapeWedgeDistance, viewFirst, viewWedge, type ViewWedge } from './arrival-view.ts';
 import type { PublicSite } from './WorldBuildSites.ts';
@@ -702,7 +704,7 @@ export class WorldEntityLayer {
     // the loading bar's total: VOCAB-MECH lazy GLBs (gen-mesh/lazy-assets.ts) — only the eager set, nearest the arrival
     // lane PERF: nearest the arrival target (entity-arrival.ts frames the centre of what was built; ?at= for shots), not the origin
     const m0 = this.model, q = new URLSearchParams(location.search), at = q.get('at')?.split(',').map(Number), eyeQ = q.get('eye')?.split(',').map(Number);
-    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.viewBounds(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
+    const pose = at?.length === 3 && eyeQ?.length === 3 && [...at, ...eyeQ].every(Number.isFinite) ? { target: at, eye: eyeQ } : entityArrivalPose(this.arrivalBox(), this.entityCount, this.groundAt, 45, innerWidth / Math.max(1, innerHeight), 1, this.arrivalAt());
     this.opening = pose.target === at ? pose : null; this.elsewhere = !this.opening && q.has('at');
     // t4-phone-new: on a phone, what the arrival camera sees (arrival-view.ts): the poster waits only for the GLBs in view
     const view = progressiveNearM() === null ? null : arrivalViewWedge(pose), byId0 = view ? new Map(snap.entities.flatMap((e) => e.name ? [[e.name, e], [e.id, e]] as [string, Entity][] : [[e.id, e]] as [string, Entity][])) : null;
@@ -1052,6 +1054,9 @@ export class WorldEntityLayer {
   private readonly carriers = new Map<string, THREE.Matrix4 | null>();
   private readonly restMatrix = new THREE.Matrix4();
   private readonly restTurn = new THREE.Quaternion();
+  private readonly givenTurn = new THREE.Quaternion();
+  /** #11074: how far each boat whose exact place is given is let go to the water. */
+  private readonly afloat = new Map<string, LetGo>();
   /** #6812: the things bodies are in; a thing nobody is in any more is forgotten. */
   carrying(ids: ReadonlySet<string>) { for (const id of this.carriers.keys()) if (!ids.has(id)) this.carriers.delete(id); for (const id of ids) if (!this.carriers.has(id)) this.carriers.set(id, null); }
   /** #6812: the move thing `id`'s drawing makes from where it rests (world frame), as of its last frame; null when it is
@@ -1249,12 +1254,15 @@ export class WorldEntityLayer {
       // so it is exactly where it would be when it comes into view. In view, held or ridden: every frame, as before.
       // #6812: a thing someone is in keeps the move its drawing makes from where it rests (v2-engine/drawn-frame.ts)
       // #11074: a boat the world has at rest, level, lies in the water there as any other (one that is carried is held as it is)
-      const afloat = !!native && !!d.motion && isBoat(d.motion.def) && !d.removing && Math.abs(native.q[1]) + Math.abs(native.q[3]) < 1e-3;
-      const restYaw = afloat ? 2 * Math.atan2(native.q[2], native.q[0]) : d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
-      const carrying = this.carriers.has(id) && (!native || afloat);
+      // it goes to the water, and out of it, softly (gen-mesh/afloat.ts letGo)
+      const boat = native && d.motion && isBoat(d.motion.def) && !d.removing ? letGo(this.afloat, id, Math.abs(native.q[1]) + Math.abs(native.q[3]) < 1e-3 && atWater(d.obj, native.p, nowMs / 1000), native.p[1], dt) : null, afloat = !!boat?.k;
+      if (!boat && this.afloat.size) this.afloat.delete(id);
+      const restYaw = afloat ? 2 * Math.atan2(native!.q[2], native!.q[0]) : d.motion ? (ride && this.overrideYaw.has(id) ? -this.overrideYaw.get(id)! : d.motion.yaw) : d.obj.rotation.y;
+      const carrying = this.carriers.has(id) && (!native || afloat); if (boat && !afloat && this.carriers.get(id)) this.carriers.set(id, null);
       // where it rests: its place before its animation, turned by its yaw alone (the animation keeps none of its own)
-      if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
-      if ((!native || afloat) && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: native ? native.p[1] : ride ? ride.y : d.to.p.y, yaw: restYaw });
+      if (carrying) { d.obj.updateWorldMatrix(true, false); this.restMatrix.compose(d.obj.position, afloat ? this.restTurn.copy(d.obj.quaternion) : this.restTurn.setFromAxisAngle(UP, restYaw), d.obj.scale); if (d.obj.parent) this.restMatrix.premultiply(d.obj.parent.matrixWorld); }
+      if ((!native || afloat) && d.motion && t >= 1 && !inHand && shown && moving && (!view || ride || afloat || this.motionInView(d, view, d.k! + frame))) animate(d.obj, d.motion.entity, d.motion.def, nowMs / 1000, { y: boat ? boat.y : ride ? ride.y : d.to.p.y, yaw: restYaw });
+      if (afloat && boat && (boat.k < 1 || boat.y !== native!.p[1])) { const drawn = this.givenTurn.copy(d.obj.quaternion), k = boat.k, p = d.obj.position, [x, y, z] = native!.p, q = native!.q; p.set(x + (p.x - x) * k, y + (p.y - boat.y) * k, z + (p.z - z) * k); d.obj.quaternion.set(q[1], q[2], q[3], q[0]).slerp(drawn, k); }
       if (ride&&!native) { d.obj.position.x = ride.x; d.obj.position.z = ride.z;
         const o = this.setOff.get(id); if (o) { o.t ||= nowMs; const u = (nowMs - o.t) / Math.max(2000, 1000 * Math.hypot(o.x, o.z)), k = 1 - u * u * (3 - 2 * u); if (u >= 1) this.setOff.delete(id); else { d.obj.position.x += o.x * k; d.obj.position.z += o.z * k; d.obj.rotation.y = restYaw + o.yaw * k + (d.obj.rotation.y - restYaw) * (1 - k); /* its animation's own swing comes in as the glide goes out */ } } }
       if ((ride || native || inHand) && !d.motion?.def.components.spin) { const r = roll(d.obj, this.rolled.get(id) ?? null); if (r) { this.rolled.set(id, r); drawnWays.set(id, r); } }   // #4932: its wheels turn by the way it goes
@@ -1715,6 +1723,10 @@ export class WorldEntityLayer {
     if (!Number.isFinite(x0)) { const h = Math.min(120, this.model.constants.extent / 4); return [-h, -h, h, h]; }
     return [x0, z0, x1, z1];
   }
+
+  /** #10979: what a page without a view of its own opens on: `viewBounds`, or one settlement of several. The whole still on a page
+   *  that fills in after its first picture: over a town, the first real ground (`settle`) builds all that is missing in one go. */
+  arrivalBox(): [number, number, number, number] { return progressiveNearM() !== null ? this.viewBounds() : placeBox(this.viewBounds(), this.model ? standing(this.model) : []); }
 
   /** The world's own arrival spot: a top-level thing named `arrival` (Little Martians' flag at the Ceramic Commons), or null. */
   arrivalAt(): [number, number] | null {
