@@ -4,7 +4,7 @@ name: n44-pair
 on: { push: { branches: ['trial/n44-pair'] } }
 permissions: { contents: read }
 concurrency: { group: 'trial/n44-pair', cancel-in-progress: true }
-env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: 9fedc075671acc9d07c6c5f65a6a28987015bb98, SOUL_OLD: 2d733b0eddf0e7aeffc95740083869c305555f7b, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
+env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0, SOUL_SHA: adb3b33a798bdaaad002717d0e0740a09b467f59, SOUL_OLD: v0.6.38, CARGO_PROFILE_RELEASE_DEBUG: 'line-tables-only' }
 jobs:
   look:
     name: shoot ${{ matrix.as }}
@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix: { include: [{ as: hamlet, template: hello-hamlet, parts: 'pair', clients: 'old,new', engine: 04a54c3c5cf0720d53924b9f57c341afc57c1585 }, { as: martians, template: littlemartians-two, parts: 'why,pair', clients: 'new', engine: 04a54c3c5cf0720d53924b9f57c341afc57c1585 }] }
+      matrix: { include: [{ as: hamlet, template: hello-hamlet, parts: 'pair', clients: 'old,new', engine: 84ba79b204b1bec5c9fad29177d7ceb8b2287f18 }, { as: martians, template: littlemartians-two, parts: 'why,pair', clients: 'new', engine: 84ba79b204b1bec5c9fad29177d7ceb8b2287f18 }] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, ref: '${{ matrix.engine }}' }
@@ -50,7 +50,7 @@ jobs:
         timeout-minutes: 45
         run: |
           mkdir -p tools/look-proof "$RUNNER_TEMP/out" "$RUNNER_TEMP/w"; cp .github/trial/pair-hosted.mjs tools/look-proof/n44-pair.mjs
-          C=; for c in $(echo "${{ matrix.clients }}" | tr , " "); do C="$C${C:+,}$c=$RUNNER_TEMP/c/$c"; done; node --max-old-space-size=6000 tools/look-proof/n44-pair.mjs "worlds/templates/${{ matrix.template }}.json" "$RUNNER_TEMP/out" "$RUNNER_TEMP/w" "${{ matrix.parts }}" "$C" 2>&1 | sed -e "s#$RUNNER_TEMP#<temp>#g"
+          set -o pipefail; C=; for c in $(echo "${{ matrix.clients }}" | tr , " "); do C="$C${C:+,}$c=$RUNNER_TEMP/c/$c"; done; node --max-old-space-size=6000 tools/look-proof/n44-pair.mjs "worlds/templates/${{ matrix.template }}.json" "$RUNNER_TEMP/out" "$RUNNER_TEMP/w" "${{ matrix.parts }}" "$C" 2>&1 | sed -e "s#$RUNNER_TEMP#<temp>#g"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: '${{ matrix.as }}', path: '${{ runner.temp }}/out', retention-days: 3 }
