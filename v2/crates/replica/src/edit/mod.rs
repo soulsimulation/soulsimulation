@@ -876,7 +876,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     // this batch makes, checked and made canonical before anything else.
     let mut kinds = world.kinds.clone();
     kinds.extend(defined::kinds_in(tree));
-    let made = define(&mut edit, copy)?;
+    let made = define(&mut edit, copy, &world.kinds)?;
     let mut defined_names: BTreeSet<String> = defined::nodes(tree)
         .into_iter()
         .map(|(_, full, _)| full)
@@ -1754,7 +1754,14 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
 /// By the operation that makes each definition: its full name, its rules and the solids a thing of it stands as.
 type Made = BTreeMap<usize, (String, Kind, Option<Value>, crate::rules::json::Value)>;
 
-fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
+///
+/// A kind of things that the world has rules of (`known`) and neither pins nor defines is defined by its pin alone
+/// ([`asked`]), with an empty record, as a release defines a kind it adds.
+fn define(
+    edit: &mut Edit,
+    copy: &Replica,
+    known: &BTreeMap<String, Kind>,
+) -> Result<Made, Refused> {
     let tree = copy.tree();
     let root = tree.node(tree.root()).map(|n| n.id());
     let boot = defined::namespaces(copy.header().kinds.iter().map(Name::as_str));
@@ -1795,6 +1802,19 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
                 "a kind is defined for everyone: every copy applies things of it".into(),
             ));
         }
+        if let Some(full) = asked(fields).map(str::to_owned) {
+            let pins = copy.header().kinds.iter().map(Name::as_str);
+            let has = pins.chain(there.keys().map(String::as_str));
+            let (kind, name) = known_new(&full, known, has).map_err(|(n, d)| no(n, d))?;
+            *fields = BTreeMap::from([
+                (defined::NAME, Value::Text(name)),
+                (defined::ENTRY, Value::Bytes(Vec::new())),
+            ]);
+            let nothing = crate::rules::json::Value::Obj(Vec::new());
+            made.insert(i, (full.clone(), kind.clone(), None, nothing));
+            there.insert(full, Vec::new());
+            continue;
+        }
         let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY) else {
             return Err(no(
                 "kind.invalid",
@@ -1834,6 +1854,40 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
         made.insert(i, (d.full, d.kind, solids, d.entry));
     }
     Ok(made)
+}
+
+/// The full pin a `souls:kind` node's `fields` ask for a kind by, when they hold no record: that pin's bytes in the
+/// record's place, as a creator sends it, or an empty record beside the name, as the world keeps it.
+pub(crate) fn asked(fields: &BTreeMap<u64, Value>) -> Option<&str> {
+    let pin = match fields.get(&defined::ENTRY) {
+        Some(Value::Bytes(b)) if b.is_empty() => defined::named(fields)?,
+        Some(Value::Bytes(b)) => std::str::from_utf8(b).ok()?,
+        _ => return None,
+    };
+    crate::world_model::full_pin(pin).map(|_| pin)
+}
+
+/// The kind `full` that a world may define by its pin alone: one of things among `known`, where the world `has` none of
+/// that plain name.
+pub(crate) fn known_new<'k, 'a>(
+    full: &str,
+    known: &'k BTreeMap<String, Kind>,
+    mut has: impl Iterator<Item = &'a str>,
+) -> Result<(&'k Kind, Name), (&'static str, String)> {
+    if let Some(there) = has.find(|k| plain(k) == plain(full)) {
+        let why = format!("{there} is a kind of this world: place it by that name");
+        return Err(("kind.collision", why));
+    }
+    match (
+        known.get(full).filter(|k| k.owner == "thing"),
+        Name::new(full),
+    ) {
+        (Some(kind), Some(name)) => Ok((kind, name)),
+        _ => Err((
+            "edit.kind-unknown",
+            format!("{full} is no kind this world's release knows"),
+        )),
+    }
 }
 
 /// Whether the nodes a checked edit read are unchanged since it was planned, on `live`: the first that is not, as the

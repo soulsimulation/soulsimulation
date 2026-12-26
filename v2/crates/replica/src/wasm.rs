@@ -1633,6 +1633,9 @@ fn ref_text(r: Ref) -> String {
     }
 }
 
+/// A kinds text, the kinds it gives a world and those it only names as known.
+type ReadKinds = (String, BTreeMap<String, Kind>, Rc<BTreeMap<String, Kind>>);
+
 type Why = (&'static str, String);
 
 /// A field's text, if it is text (#9050: field 27, the entry a thing borrows).
@@ -1663,21 +1666,24 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         Ok(o) => o,
         Err(e) => return no(None, "edit.batch", &e),
     };
+    // The kinds the world knows and does not have ([`crate::world_model::KIND_KNOWN`]).
+    let mut known = Rc::new(BTreeMap::new());
     let mut kinds: Option<BTreeMap<String, Kind>> = if kinds.trim().is_empty() {
         None
     } else {
         // The daemon checks each batch with the same kinds text: it is read once, while it stays the same.
         let mut last = copy.kinds.borrow_mut();
-        match last.as_ref().filter(|(text, _)| text == kinds) {
-            Some((_, k)) => Some(k.clone()),
-            None => match creator_kinds(kinds) {
-                Ok(k) => {
-                    *last = Some((kinds.to_owned(), k.clone()));
-                    Some(k)
-                }
+        if last.as_ref().is_none_or(|(text, ..)| text != kinds) {
+            let read =
+                creator_kinds(kinds).and_then(|k| Ok((k, crate::world_model::known_kinds(kinds)?)));
+            match read {
+                Ok((k, known)) => *last = Some((kinds.to_owned(), k, Rc::new(known))),
                 Err(e) => return no(None, "edit.kinds-text", &format!("{e:?}")),
-            },
+            }
         }
+        let (_, k, of) = last.as_ref().expect("just read");
+        known = Rc::clone(of);
+        Some(k.clone())
     };
     // The fields a rows operation merges into, read as the copy holds them and as the batch leaves them (`edit::check`).
     let targets: BTreeSet<(Ref, u64)> = ops
@@ -1706,6 +1712,7 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         .collect();
     if let Some(k) = kinds.as_mut() {
         k.extend(copy_defined(&nodes));
+        crate::world_model::take_known(defines.keys().map(String::as_str), &known, k);
     }
     let root = nodes
         .iter()
@@ -1825,6 +1832,13 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                                 "kind.invalid",
                                 "a kind is defined at the world's root".into(),
                             ));
+                        }
+                        if let Some(full) = crate::edit::asked(fields) {
+                            if let Some(k) = &kinds {
+                                let has = k.keys().chain(defines.keys()).map(String::as_str);
+                                crate::edit::known_new(full, &known, has)?;
+                            }
+                            return Err(("", full.to_owned()));
                         }
                         let Some(Value::Bytes(sent)) = fields.get(&defined::ENTRY) else {
                             return Err((
@@ -2047,7 +2061,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
         match step() {
             // A definition that passed: its full name is pinned for the rest of the batch.
             Err(("", full)) => {
-                if let (Some(k), Op::Place { fields, .. }) = (kinds.as_mut(), op)
+                if let (Some(k), Some(kind)) = (kinds.as_mut(), known.get(&full)) {
+                    k.insert(full.clone(), kind.clone());
+                } else if let (Some(k), Op::Place { fields, .. }) = (kinds.as_mut(), op)
                     && let Some(Value::Bytes(b)) = fields.get(&defined::ENTRY)
                     && let Ok(d) = defined::read(b, &|_| false)
                 {
@@ -2325,8 +2341,8 @@ pub struct WasmCopy {
     asked: BTreeMap<u64, Vec<Vec<u8>>>,
     /// What [`held`] last read of the copy's records, by hash.
     held: RefCell<HeldCache>,
-    /// The kinds text [`edit_check`] last read, as read.
-    kinds: RefCell<Option<(String, BTreeMap<String, Kind>)>>,
+    /// The kinds text [`edit_check`] last read, as read: the kinds of the world, and those it knows.
+    kinds: RefCell<Option<ReadKinds>>,
 }
 
 #[wasm_bindgen(js_class = Copy)]

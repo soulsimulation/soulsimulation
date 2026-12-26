@@ -605,7 +605,7 @@ fn names(v: Option<&Value>, what: &str) -> Result<BTreeSet<String>, Refusal> {
 }
 
 /// A full kind name, `namespace:name@1220<64 hex>`, split at its `@`.
-fn full_pin(pin: &str) -> Option<(&str, &str)> {
+pub(crate) fn full_pin(pin: &str) -> Option<(&str, &str)> {
     let (base, hash) = pin.split_once('@')?;
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     (base.contains(':')
@@ -662,6 +662,73 @@ pub const THINGS_HOLD: &str = "# souls-things-hold ";
 /// The line of a world's kinds text that says its creator's edit may bring things in as they stood in another world
 /// ([`crate::edit::wire::STOOD`], #11065). A world without it refuses such an edit.
 pub const TAKES_STOOD: &str = "# souls-edit-as-it-stood";
+
+/// The lines of a world's kinds text that name the kinds it knows and does not have: `# souls-kind-known <page|file>
+/// <full pin> <slots> <versions>`. Such a kind is one of things that a template of the release holds and no library offers. Its
+/// creator may have it defined by that pin (`edit::asked`), and only then is a thing of it placed.
+/// `page`: the page draws it by its name; `file`: by a look that comes with what brings it. `versions`: those the
+/// release has it in, `2,1=<hash of its look>`, for who brings it to tell another from it. A comment, so that who
+/// does not read them has no kind more than before.
+pub const KIND_KNOWN: &str = "# souls-kind-known ";
+/// The most slots a [`KIND_KNOWN`] line gives a kind.
+pub const KNOWN_SLOTS_MOST: u64 = 64;
+
+/// The rules of a kind a world only knows ([`KIND_KNOWN`]): things stand on it, and one in each of its slots.
+pub fn known_kind(slots: u64) -> Kind {
+    let thing = || BTreeSet::from(["thing".to_owned()]);
+    Kind {
+        owner: "thing".into(),
+        children: thing(),
+        slots: (1..=slots.min(KNOWN_SLOTS_MOST))
+            .map(|n| (n, thing()))
+            .collect(),
+        hands: None,
+        fields: Default::default(),
+    }
+}
+
+/// The kinds a kinds text's [`KIND_KNOWN`] lines name, by full pin, holding what its [`THINGS_HOLD`] lines say.
+pub fn known_kinds(text: &str) -> Result<BTreeMap<String, Kind>, Refusal> {
+    let mut out = BTreeMap::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with(KIND_KNOWN.trim_end()))
+    {
+        let fields: Vec<&str> = line
+            .strip_prefix(KIND_KNOWN)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        let read = match fields.as_slice() {
+            ["page" | "file", pin, slots, _] if full_pin(pin).is_some() => slots.parse().ok(),
+            _ => None,
+        };
+        let Some(slots) = read.filter(|n| *n <= KNOWN_SLOTS_MOST) else {
+            return source(format!("malformed known kind: {line}"));
+        };
+        out.insert(fields[1].to_owned(), known_kind(slots));
+    }
+    things_hold(text, &mut out)?;
+    Ok(out)
+}
+
+/// Gives each of `pins` that `kinds` has no rules of those of the kind `known` under its plain name: a pin written when
+/// the release knew the kind by another is that kind still.
+pub fn take_known<'a>(
+    pins: impl Iterator<Item = &'a str>,
+    known: &BTreeMap<String, Kind>,
+    kinds: &mut BTreeMap<String, Kind>,
+) {
+    for pin in pins {
+        if kinds.contains_key(pin) {
+            continue;
+        }
+        if let Some((_, kind)) = known.iter().find(|(k, _)| plain(k) == plain(pin)) {
+            kinds.insert(pin.to_owned(), kind.clone());
+        }
+    }
+}
 
 /// Every kind of things among `kinds` admits `place`: whether a thing may hold a floor is no matter of which things
 /// stood in the world when it began.
