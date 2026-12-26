@@ -63,7 +63,7 @@ export function clockOf(f) {
   const open = f.rundown[0].t0 * 1000 - f.origin, rows = f.rows.map(([t, tick]) => [f.start + t, tick]).filter(([, k]) => Number.isFinite(k)), first = rows[0];
   const before = f.frames.filter((at) => at >= open - 1 && at < first[0] - 1).map((at) => [at, first[1] - (first[0] - at) / 50]);
   const frames = [...before, ...rows.filter(([at]) => at >= open - 1)].map(([at, tick]) => ({ t: (at - open) / 1000, tick })).filter((x, i, l) => !i || x.t > l[i - 1].t);
-  frames.forEach((x) => { x.t -= frames[0].t; });
+  if (frames[0]) frames[0].t = 0; // (the film opens with it)
   return { open, frames, arrived: f.parts.map(([at, to]) => ({ t: (at - open) / 1000, to })) };
 }
 const lead = (s) => s?.souls?.[0] ?? s?.key ?? null;

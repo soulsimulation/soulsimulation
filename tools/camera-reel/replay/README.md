@@ -9,8 +9,8 @@ It writes a shot list for each seed and scores it against what truly happened.
 | `recording.mjs` | reads a span into one file: bodies, the stream's parts, the named events |
 | `box.mjs` | one viewing: the page's WorldBroadcast on the page's clock |
 | `truth.mjs` | what happened, second by second, with the ends known (`Happenings`, apps/web/src/camera/happenings.ts) |
-| `score.mjs` | the measures below, the best path and the random director |
-| `contest.mjs` | directors × seeds, a few processes at a time, and the table |
+| `score.mjs` | the questions below, their weights, the reference path, the random directors |
+| `contest.mjs` | directors × seeds, a few processes at a time, and the table; `--again` scores a contest's lists anew without holding it again |
 | `page.mjs` | a real page writes down its seed, frames and arrivals; the box runs on exactly those: do both film the same? |
 | `live.mjs` | the same for a world played for it: world, page, recording and comparison in one command |
 
@@ -23,6 +23,11 @@ Broadcast is asked once a frame, at even frame rates or at a page's own frame ti
 half-second parts, 0.6 to 1.1 s before the picture reaches them. A line is "speaking" from when the picture reaches it.
 
 A page's film must begin after its recording does. A town view is the same view under both of its names.
+
+**Page against box**: the aim is the same subject for 90 % of the time. Broadcast's choices hang on the exact moment of its frames: the box against
+itself, on the same frames with their times off by 0.1 ms, films at least 90 % the same in 11 of 12 seeds (least 72 %); off by 1 ms, in 9 of 12
+(least 67 %; 5 minutes, 6 Souls). A page's times are known no better than that, so one film under 90 % does not yet show a fault of the
+box: the first difference that `page.mjs` names has to be looked at.
 
 ## What it cannot judge
 - **Framing.** The page's planner runs with the world's solids, but nothing is drawn: a shot blocked by scenery, an empty
@@ -40,7 +45,7 @@ Fixed on 26 December 2026. A change after that is a new line under "Changes", wi
 **Worth of a Soul at a moment**: the largest of: says a line 3; hands a thing over 3 (for 3 s); is in a talk 2; does an act, a
 gesture or a joint activity that has begun 2; walks, or is on its way to an act or activity 1; else 0. Times its **freshness**:
 half as much every 20 s since its last news, never under 0.3. **News** of a Soul: something of worth 2 or 3 that it takes part in
-begins or ends, or a line is said in its talk. For a walk, the walk's start.
+begins or ends, or a line is said in its talk. For a walk, the walk's start. What is said in private counts nothing.
 
 **Scene** of a Soul: the Souls joined to it by a talk, an activity, an offer or a thing handed over, or who stand within 4 m while
 both do something; and those joined to them. **Worth of a scene**: its Souls' worths, the largest first, times 1, 1/2, 1/4 …
