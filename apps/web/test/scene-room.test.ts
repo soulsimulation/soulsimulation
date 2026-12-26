@@ -166,6 +166,29 @@ test('outdoors: one of the group goes to work 12 m off: the picture stays by tho
 test('outdoors: behind a wall is no place', async () => {
   const w = await stay({ ada: LAWN.ada!, bo: LAWN.bo! }, [30.8, 1.6, 40]); w.boxes.push([20, 0, 31, 42, 3, 31.2]); w.again(); const p = w.at(); assert.ok(w.sees(p, 'ada') && w.sees(p, 'bo'), `${p}`); assert.ok(p[2]! < 31, `${p}`); w.close();
 });
+/** Broadcast chooses by itself, and the planner's stand-in films the group from `eye`; `beat`: what kind of picture it says that is. */
+async function alone(who: Who, eye: V, outdoors = true) {
+  const w = await stay(who, eye); delete w.frame.far; const stage = w.inner.stage, shot = stage.shot.bind(stage), beat = { kind: 'scene', wide: false, cut: false }; channels.automatic(); (w.inner.stay as unknown as { outdoors: boolean }).outdoors = outdoors;
+  stage.shot = (...a) => { const s = shot(...a) as ReturnType<typeof shot> & { beat: object; pose: { cut: boolean } }; s.beat = { ...s.beat, kind: beat.kind, wide: beat.wide }; if (beat.cut) { s.pose.cut = true; beat.cut = false; } return s; };
+  beat.wide = true; beat.cut = true; const rows = w.play(3); return { w, beat, rows, count: (id: string) => w.sees(w.at(), id) };
+}
+test('automatic, the planner cuts to a group outdoors from behind two of them: one cut, to the place that shows all, and it stands; the same people in another framing are no reason to leave it', async () => {
+  const { w, beat, rows } = await alone(LAWN, [30.8, 1.6, 33]); assert.equal(cuts(rows).length, 1, `${cuts(rows)}`); const p = w.at(); assert.notDeepEqual(p, [30.8, 1.6, 33]); for (const id of Object.keys(LAWN)) assert.ok(w.sees(p, id), id);
+  beat.wide = false; beat.cut = true; assert.deepEqual(cuts(w.play(2.5)), []); assert.deepEqual(w.at(), p);
+  // (one of them alone: the planner's, with a cut)
+  beat.kind = 'soul'; const next = w.play(2); assert.equal(cuts(next).length, 1); assert.deepEqual(w.at(), [30.8, 1.6, 33]); w.close();
+});
+test('automatic: a picture of the planner that shows them as well stays the planner\'s; so does one it glides to, one of who walks, and all where this is off', async () => {
+  const { w } = await alone(LAWN, [30.8, 1.6, 40]), best = w.at(); w.close(); const good = await alone(LAWN, best, false); places(good.w, [[30.8, 1.6, 33]], [30.8, 1, 30.5]); (good.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; good.beat.wide = false; good.beat.cut = true; good.w.play(2); assert.deepEqual(good.w.at(), best); good.w.close();
+  const off = await alone(LAWN, [30.8, 1.6, 33], false); assert.deepEqual(off.w.at(), [30.8, 1.6, 33]);
+  (off.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; off.beat.wide = false; off.w.play(3); assert.deepEqual(off.w.at(), [30.8, 1.6, 33], 'no cut'); off.w.close();
+  const go = await alone(LAWN, [30.8, 1.6, 33], false); for (const [id, x] of Object.entries(LAWN)) go.w.put(id, x.at, x.to, 'walk'); (go.w.inner.stay as unknown as { outdoors: boolean }).outdoors = true; go.beat.wide = false; go.beat.cut = true; go.w.play(3); assert.deepEqual(go.w.at(), [30.8, 1.6, 33], 'they walk'); go.w.close();
+});
+test('automatic: somebody steps before them and stays: after 3 to 4 s the planner\'s picture, with a cut; another kind of shot between ends the place', async () => {
+  const { w, beat } = await alone(LAWN, [30.8, 1.6, 33]), p = w.at(), t = clock; for (const [i, id] of Object.keys(LAWN).entries()) { const h = w.frame[id]!.p; w.put('z' + i, [(h[0]! + p[0]!) / 2, (h[2]! + p[2]!) / 2], [60, 60]); }
+  const at = cuts(w.play(6)); assert.ok(at[0]! - t >= 3 && at[0]! - t <= 4.5, `${at.map((x) => x - t)}`); assert.deepEqual(w.at(), [30.8, 1.6, 33]); w.close();
+  const v = await alone(LAWN, [30.8, 1.6, 33]), g = v.w.inner.stay as unknown as { group: { at: unknown; asked: number } }; assert.ok(g.group.at); g.group.asked -= 1; v.w.play(.05); assert.ok(!g.group?.at); v.w.close();
+});
 test('outdoors: who walks, and who is alone, stays the planner\'s', async () => {
   for (const [who, activity] of [[LAWN, 'walk'], [{ ada: LAWN.ada! }, 'paint']] as const) { const w = await stay(who, [30.8, 1.6, 40]); for (const [id, x] of Object.entries(who)) w.put(id, x.at, x.to, activity); w.play(6); const n = w.planner.asked, p = w.play(10).at(-1)!.pose.position; assert.ok(w.planner.asked > n, activity); assert.ok(Math.abs(p[2]! - 40) < 1, `${p}`); w.close(); }
 });

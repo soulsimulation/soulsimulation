@@ -84,7 +84,7 @@ export class SceneStay {
   get wanted(): boolean { return channels.wanted; }
   get turned(): boolean { return channels.wanted && channels.on !== (this.staying?.id.slice(6) ?? null); }
   /** Broadcast begins anew. (Whether the line is shown now or not: in Follow it is not, and what was stayed on is over all the same.) */
-  reset(): void { this.staying = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
+  reset(): void { this.staying = this.group = null; this.hold.reset(); this.holdOn = ['', '']; this.steadied = false; this.sight = this.path = null; this.book.clear(); this.scenesAt = -Infinity; if (channels.wanted) channels.automatic(); }
   /** Nobody is there. */
   nobody(now: number): void { if (!channels.wanted) return; channels.hear(this.book.on(now).length ? this.rows(now) : [], null); this.staying = null; }
   /** Whether the plain view is due a try before the planner's; whether the planner is asked for another framing of the same
@@ -353,6 +353,44 @@ export class SceneStay {
     this.b.framing = { path: 'view', id: `${choice.key}|room|${at.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
     return { pose: at.pose, shot: `${choice.label}:room` };
   }
+  /** #11109: automatic, the planner cuts to several who stand or sit together outdoors: the place the search finds for them, if it
+   *  shows more of them than the planner's own, for as long as that framing lasts; the picture before stands while it is looked
+   *  for. Null: the planner's, as it is. */
+  groupShot<T extends { pose: CameraPose; shot: string; planned?: { cut: boolean } }>(made: T, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect: number, dt: number): T | { pose: CameraPose; shot: string; planned?: undefined; held: true } {
+    const f = this.b.framing!, r = this.b.rendered, plans = this.rooms;
+    // (another kind of shot came between: that one's place is over)
+    if (this.group && now - this.group.asked > .5) this.group = null;
+    const was = this.group; if (was) was.asked = now;
+    const still = (id: string) => !!frame[id] && !/^(walk|jog|run)/.test(frame[id].activity ?? '') && !plans!.map.roomAt(frame[id].p[0], frame[id].p[1] + 1, frame[id].p[2]);
+    const as = (pose: CameraPose, cut: boolean) => { this.b.framing = { ...f, cut }; return { ...made, pose, planned: { ...made.planned!, cut } }; };
+    // (another framing of the same people: the place stands)
+    if (was?.at && this.b.lastBeat?.kind === 'scene' && f.souls.length === was.ids.length && f.souls.every(id => was.ids.includes(id))) was.id = f.id;
+    if (was?.id !== f.id) {
+      // (from its place to the planner's next picture is a cut, however near)
+      this.group = null; const cut = f.cut || !!was?.at;
+      if (!cut || !plans || !this.outdoors || this.b.lastBeat?.kind !== 'scene' || f.souls.length < 2 || !f.souls.every(still)) return was?.at ? as(made.pose, true) : made;
+      this.frame = frame; r.prepare(roots); this.group = { id: f.id, ids: [...f.souls], steps: this.find(OPEN, [...f.souls], aspect), at: null, asked: now };
+      if (this.b.onScreen) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen, shot: `${made.shot}:hold`, held: true }; }
+    }
+    const g = this.group; if (!g) return made;
+    this.frame = frame;
+    if (g.steps) {
+      const best = this.goOn(g.steps, performance.now(), !this.b.onScreen);
+      if (!best.done) { this.b.framing = this.b.rundownHeld(); return { pose: this.b.onScreen!, shot: `${made.shot}:hold`, held: true }; }
+      const top = best.value, own = r.drawn(() => this.judge(made.pose, g.ids, aspect)); g.steps = null;
+      if (top && top.worth > own.worth) { const middle = this.middle(g.ids); g.at = { room: OPEN, pose: top.pose, turn: { look: top.pose.target as V3, middle, v: null, was: middle, goes: [0, 0, 0] }, since: now, who: '', of: g.ids, seen: top.seen, worth: top.worth, judged: now, listed: now, badAt: null }; }
+      return as(g.at?.pose ?? made.pose, true);
+    }
+    const at = g.at; if (!at) return made;
+    if (now - at.judged >= JUDGED) {
+      if (now - at.listed >= 5) { r.prepare(roots); at.listed = now; } at.judged = now;
+      if (!g.ids.every(still) || r.drawn(() => this.judge(at.pose, g.ids, aspect)).worth < at.worth * .6) at.badAt ??= now; else at.badAt = null;
+      if (at.badAt !== null && now - at.badAt >= WORSE) { g.at = null; return as(made.pose, true); }
+    }
+    this.turnAfter(at, g.ids.filter(id => frame[id]), dt); return as(at.pose, false);
+  }
+  /** Whether automatic does so; the framing it is for, the search, the place. */
+  outdoors = true; private group: { id: string; ids: string[]; steps: Search['steps'] | null; at: Place | null; /** When the planner's picture last came by. */ asked: number } | null = null;
   /** #10946: a scene shown plainly: from where most of its people are seen, their faces first and the speaker's most of all;
    *  never through anything. */
   plainShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect = 16 / 9, dt = 0): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: undefined } | null {
