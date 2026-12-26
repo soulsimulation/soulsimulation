@@ -48,6 +48,8 @@ import { LIFT_HAND } from '../../engine/construction/raise.ts';
 import { DT } from '../../engine/runtime/runtime.ts';
 import { createRig, libAction, type Rig, type Template } from './people.ts';
 import { MIRRORED } from './mirror-clip.ts';
+import type { OwnPlace } from './own-drawings.ts';
+import { OWN_HAND, layHand, type Way } from './own-hand.ts';
 import { BOTH_ARMS, CLIP_BODY, CLIP_FADE, IDLE_VARIANTS, SPRINT_SPEED, WORLD_BEAT, clipTime, libraryPick, pickClip, type LibraryPick } from './clip-library.ts';
 import {HumanActorAppearance} from './human-appearance.ts';
 import {applyHumanFinish} from './content/details/human-presets/finish.ts';
@@ -187,6 +189,8 @@ type View = {
   rig: Rig;
   /** PERF-EDEN: posed at least once (a new body is never left in its bind pose by the pose-rate throttle). */
   posedOnce?: boolean;
+  /** #11091: where the world had this body, and its heading, as it was last put there. */
+  placed?: [number, number, number, number];
   /** V11 (#2618): how far out of the view it was at the last pose-rate decision, metres, at its sampled place or where it
    *  is drawn, whichever is nearer (HumanViews.outOf). */
   out?: number;
@@ -716,6 +720,8 @@ export const REST_ACTS = new Set(['idle', 'reach', 'operate', 'rps']);
  *  stand-in (AGENTS.md, drawing follows the world's contacts): the world publishes the move's contact and phase times but
  *  no second point, so this offset places it; it moves only on the world's times and replaces no world fact. */
 export const SECOND: readonly [number, number, number] = [-.08, .24, .02];
+/** #10973: how far before the body, for each metre down, a hand is held towards a point at the feet that it cannot reach (30 degrees). */
+const DOWN_OUT = Math.tan(Math.PI / 6);
 /** Activities in which the body covers ground on its feet (walk.ts: `ex.gait ?? 'walk'`, wading). Idle variety fades out
  *  with the Walk weight's ease at a walk start; the onset clock restarts only from a full stride (take-replay restAge). */
 export const GAIT_ACTS = new Set(['walk', 'wade', 'jog', 'run']);
@@ -745,7 +751,9 @@ const FAR_OUT_EVERY = 64;
 const SHADE_H = 2.4, SHADE_SLOPE = 2;
 type Out = { out: number; shade: number };
 const contacts = (v: View) => !!(v.cur.hands.left || v.cur.hands.right || v.grip);
-const _bodyAt = new THREE.Vector3(), _shadeAt = new THREE.Vector3();
+const _bodyAt = new THREE.Vector3(), _shadeAt = new THREE.Vector3(), _from = new THREE.Vector3(), _along = new THREE.Matrix4();
+/** Where the world has this body, and its heading, `alpha` of the way between its two samples. */
+const placeOf = ({ prev: a, cur: b }: View, alpha: number): [number, number, number, number] => [lerp(a.p[0], b.p[0], alpha), lerp(a.p[1], b.p[1], alpha), lerp(a.p[2], b.p[2], alpha), lerpAngle(a.yaw, b.yaw, alpha)];
 /** V11 (#2618): while `v.held`, the rig's world matrices and bone texture are left as last drawn (nothing in it changed:
  *  it was not posed and is out of the view, so idle life skips it too); a moved parent still updates it. */
 function holdable(v: View) {
@@ -829,7 +837,7 @@ export class HumanViews {
   posedOnLastDraw(id: string): boolean { const v = this.views.get(id); return !!v && this.posedNow.has(v); }
   /** Poses a body the last draw left out, as that draw would have. */
   private poseLate(id: string, v: View) {
-    v.held = false; this.pose(v, this.drawing.alpha, this.drawing.reach); this.posedNow.add(v);
+    v.held = false; this.pose(v, this.drawing.alpha, this.drawing.reach); v.placed = placeOf(v, this.drawing.alpha); this.posedNow.add(v);
   }
   /** #8118: the page sets the camera after it poses the people (it follows a drawn body). Asked once the camera of this
    *  picture is final: the bodies a cut or a fast turn has brought into the view, or near it, are posed now, not a picture
@@ -1376,6 +1384,20 @@ export class HumanViews {
     this.trackParts((id) => parts[id]);
   }
 
+  /** #11091: a body in the view that this draw does not pose, and that the world moves without its walking (it sits or
+   *  stands on something that goes, or holds on to it), is put where the world has it, as a whole and in the pose it has,
+   *  with what is drawn beside it: it goes as smoothly as what carries it, and costs no pose. One that walks, or is on its
+   *  way to or from a seat, has its feet on the ground and waits for its next pose. */
+  private takeAlong(v: View, alpha: number) {
+    if (!v.placed || Math.max(v.prev.walkW, v.cur.walkW) > .01 || v.seatGlide && v.seatGlide.u < 1) return;
+    const was = v.placed, now = placeOf(v, alpha); if (now.every((x, i) => x === was[i])) return;
+    _along.makeRotationY(was[3] - now[3]); _from.set(-was[0], -was[1], -was[2]).applyMatrix4(_along);
+    _along.setPosition(_from.x + now[0], _from.y + now[1], _from.z + now[2]);
+    v.rig.holder.applyMatrix4(_along); v.bike?.applyMatrix4(_along);
+    for (const { picture } of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) picture.object.applyMatrix4(_along);
+    v.placed = now;
+  }
+
   /**
    * Apply interpolated pose/animation. alpha ∈ [0,1] = fraction of the next tick elapsed.
    * `reach`: nearest point of a gripped part (components.ts) for grips without a known slot.
@@ -1391,8 +1413,8 @@ export class HumanViews {
     for (const v of this.views.values()) {
       const due = now.has(v);
       // A resumed pose needs fresh matrices throughout reconstruction, including ground fitting.
-      if (due) { v.held = false; this.pose(v, alpha, reach); v.posedOnce = true; st.posed++; } else { v.diag = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
-      v.held = !due && v.out! > BODY_R; if (v.held) st.held++;
+      if (due) { v.held = false; this.pose(v, alpha, reach); v.placed = placeOf(v, alpha); v.posedOnce = true; st.posed++; } else { v.diag = undefined; st.skipped++; } // (what was read of its last pose is not this draw's)
+      v.held = !due && v.out! > BODY_R; if (v.held) st.held++; else if (!due) this.takeAlong(v, alpha);
       for (const item of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) item.picture.object.visible = v.rig.holder.visible;
     }
     // the dock shows one bicycle fewer for each one out under a rider (decorative-motion 'dock-bike')
@@ -1891,6 +1913,12 @@ export class HumanViews {
       return biteK > 0 && armSide(v,i) === bite!.hand && v.spine?.head ? t.lerp(mouthPalm(i),biteK) : t;
     };
     const mouthPalm = (i: number) => v.spine!.head!.getWorldPosition(V()).addScaledVector(_fwd,EAT_PALM.fwd).addScaledVector(UP,EAT_PALM.up).addScaledVector(_right,armSide(v,i)==='left'?-EAT_PALM.side:EAT_PALM.side);
+    // #11059: a way in the body's frame from `on`, along with the lean and the look of the frame (the head is bowed after the arms are drawn)
+    const ownFrom = (on: string) => on === 'chest' ? v.arms.reduce((sum,a)=>sum.add(a.upper.getWorldPosition(V())),V()).divideScalar(v.arms.length) : v.spine![on==='hips'?'hips':'head']!.getWorldPosition(V());
+    const ownWay = (i: number, on: string, [fwd,up,side]: Way, f: ActivityFrame) => {
+      const out = V().addScaledVector(_fwd,fwd).addScaledVector(UP,up).addScaledVector(_right,armSide(v,i)==='left'?-side:side);
+      return on === 'hips' ? out : out.applyAxisAngle(_right,-f.lean-(on==='head'?f.look:0)).applyAxisAngle(_fwd,f.side);
+    };
     const carryPoint = (i: number, current: {picture: HeldPicture}, entry: Parameters<typeof heldGripBounds>[1]) => {
       const arm = v.arms[i], out = armSide(v,i) === 'left' ? -1 : 1, shoulder = arm.upper.getWorldPosition(V());
       const target = shoulder.clone().addScaledVector(_fwd,CARRY_HAND[0]+heldBackExtent(current.picture,entry))
@@ -2141,10 +2169,15 @@ export class HumanViews {
           } else if(at)t.lerp(at,out.k);
         }
         if(act.mouth&&eats&&v.spine?.head)t.lerp(mouthPalm(i),act.mouth);
+        const at=v.spine?.head&&v.spine.hips?act.places?.[left?0:1]:null;let elbow=-.5,laid=0;const fingers=V(),faces=V();
+        if(at){let sum=1-Object.values(at).reduce((s,k)=>s+k,0);for(const p of Object.keys(at) as OwnPlace[]){const k=at[p]!,o=OWN_HAND[p];if(k<=1e-6)continue;sum+=k;laid+=k;
+          t.lerp(ownWay(i,o.on,o.at,act).add(ownFrom(o.on)),k/sum);t.addScaledVector(_fwd,(o.round??0)*4*k*(1-k));fingers.addScaledVector(ownWay(i,o.on,o.fingers,act),k);faces.addScaledVector(ownWay(i,o.on,o.faces,act),k);if(o.out)elbow+=.5*k;}}
         if (t.y < floor) t.y = floor;
         if (wgt <= 0) return;
         targets[i] = t;
-        if(!act.piano)armTo(arm, t, wgt, 0.98, h, V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, -0.5).addScaledVector(_fwd, -0.2));
+        const pole=V().copy(_right).multiplyScalar(left ? -0.6 : 0.6).addScaledVector(UP, elbow).addScaledVector(_fwd, -0.2);
+        if(!act.piano)armTo(arm, t, wgt, 0.98, h, pole);
+        layHand(arm,t,fingers,faces,laid*wgt,h,pole);
         for(const b of saved){b.o.position.lerpVectors(b.p,b.o.position,weight);b.o.quaternion.slerpQuaternions(b.q,b.o.quaternion.clone(),weight);}
       });
       const fingerBase=act.handW?v.arms.map(arm=>[...arm.fingers,...arm.thumb].map(o=>({o,q:o.quaternion.clone()}))):null;
@@ -2250,9 +2283,24 @@ export class HumanViews {
         // #8300: where the world says the hand touches (a door's handle on its leaf), the hand goes; the stand-in
         // above only where the world names no point.
         const target = press.at ? V().set(press.at[0],press.at[1],press.at[2]) : shoulder.clone().add(offset);
+        // #10973: a point its kind declares: a hand that cannot get there is held out towards it, as far as the arm goes, and a
+        // slide or a tug goes on from there as it does with no point named (SECOND). One at the feet is pointed at DOWN_OUT before
+        // the body (a listed stand-in, while nobody bends for a press): an arm that hung by the side would show nothing.
+        if (press.at && press.declared) {
+          target.sub(shoulder);
+          const reach = armLen(arm)*.98, down = -target.y, flat = Math.hypot(target.x,target.z);
+          if (target.length() > reach && down > 0 && flat < down*DOWN_OUT) { target.y = 0; target.addScaledVector(_fwd,.05).normalize().multiplyScalar(down*DOWN_OUT); target.y = -down; }
+          target.clampLength(0,reach).add(shoulder).addScaledVector(_fwd,SECOND[0]*along).addScaledVector(_right,(left?-1:1)*SECOND[1]*along).addScaledVector(UP,SECOND[2]*along);
+        }
         const pole = arm.lower.getWorldPosition(V()).sub(shoulder.clone().add(from).multiplyScalar(.5));
         pole.lerp(V().copy(_right).multiplyScalar(left?-.6:.6).addScaledVector(UP,-.5).addScaledVector(_fwd,-.2),k);
-        armTo(arm,from.lerp(target,k),k,.98,h,pole);
+        // #10973: and it swings about the shoulder on the way, forward past the body, for a straight line to a high point would fold it
+        if (press.declared) {
+          const a = from.sub(shoulder), b = target.clone().sub(shoulder), far = a.length()*(1-k)+b.length()*k; a.normalize(); b.normalize();
+          const round = 4*k*(1-k)*Math.max(0,-a.dot(b));
+          from.copy(a).multiplyScalar(1-k).addScaledVector(b,k).addScaledVector(_fwd,round).normalize().multiplyScalar(far).add(shoulder);
+        } else from.lerp(target,k);
+        armTo(arm,from,k,.98,h,pole);
         h.updateMatrixWorld(true); targets[i] = target; source = 'expression';
       }
     }
