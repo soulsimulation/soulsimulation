@@ -35,7 +35,8 @@ A page's film must begin after its recording does. A town view is the same view 
    facts and on the recording's; at least 90 % of its decisions must be the same. Then it runs with the facts withheld, which must bring it
    under 50 %, or the check says nothing on this piece and does not pass. (Today's Broadcast hardly listens: without any facts it filmed the same 99 % of the time.)
 
-Can it fail? Tried in Node, 150 s of two recordings, 12 seeds (the listener 3); how many reach 90 %:
+Can it fail? Tried in Node on 26 December with #10957 at 1d6487ea57 and the rules below, 150 s of two recordings, 12 seeds (the listener 3); how many
+reach 90 %:
 
 | What is changed | Trial | 04:44 |
 |---|---|---|
@@ -236,3 +237,5 @@ difference of their means with its 95 % interval. That is the noise of the draws
   or more.
 - The same day, for the judge alone: with hindsight a talk goes on for 20 s of silence instead of 8, and ends with its last line whoever walks off. What another tool
   says of the busy recording has two talks, `Happenings` five of a line each; now they are two.
+- The same day, a mistake in reading, no rule: who boards in the same half second as its last step was missed as a rider (a ride of 655 s in recording A).
+  Found by holding this truth against that recording's own account of what happened, before A was scored. Who is held is now read from the records themselves.

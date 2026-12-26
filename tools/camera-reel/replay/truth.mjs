@@ -27,18 +27,22 @@ export function happened(rec) {
     e.seen = to;
   } };
   see(h.now(rec.fromUs), rec.fromUs, rec.fromUs);
-  // whom a thing holds that carries it along, or that is an instrument (the page's own word for it), half a second at a time
-  const bodies = new Set(), held = new Map(), stays = [], kinds = new Map(), meet = (nodes) => { for (const n of nodes) { kinds.set(n.id, n.kind); if (/(^|:)body(@|$)/.test(n.kind)) bodies.add(n.id); } };
-  const holds = (from, to) => { for (const b of bodies) {
-    const r = facts.of(b)?.ride, what = !r ? null : r.moving ? 'ride' : instrumentOf(r.kind) ? 'play' : null, was = held.get(b);
-    if (was && what && was.target === r.id) was.until = to; else { if (was) was.over = true; held.delete(b); if (what) { const x = { what, target: r.id, b, from, until: to, over: false }; held.set(b, x); stays.push(x); } }
+  // whom a thing holds that carries it along, or that is an instrument (the page's own word for it), half a second at a time. Read from the records
+  // themselves: a body's record says more than the samples of its walk in the same half second
+  const things = new Map(), inside = new Map(), held = new Map(), stays = [];
+  const meet = (nodes) => { for (const n of nodes) { if (/(^|:)body(@|$)/.test(n.kind)) inside.set(n.id, n.parent); else things.set(n.id, { kind: n.kind, moving: !!(n.course || n.seats) }); } };
+  const holds = (from, to) => { for (const [b, id] of inside) {
+    const t = things.get(id), what = !t ? null : t.moving ? 'ride' : instrumentOf(t.kind) ? 'play' : null, was = held.get(b);
+    if (was && what && was.target === id) continue;
+    if (was) { was.until = from; held.delete(b); }
+    if (what) { const x = { what, target: id, b, from, until: Infinity }; held.set(b, x); stays.push(x); }
   } };
   meet(rec.first.nodes); holds(rec.fromUs, rec.fromUs);
-  for (const p of rec.parts) { facts.part(p); meet(p.nodes); holds(p.from, p.to); const now = h.now(p.to), here = new Set(now); see([...now, ...h.begun(p.from - 1, p.to).filter((x) => !here.has(x))], p.from, p.to); }
+  for (const p of rec.parts) { facts.part(p); for (const [id, parent] of p.samples ?? []) if (inside.has(id)) inside.set(id, parent); meet(p.nodes); holds(p.from, p.to); const now = h.now(p.to), here = new Set(now); see([...now, ...h.begun(p.from - 1, p.to).filter((x) => !here.has(x))], p.from, p.to); }
   const items = [...all.values()].map(({ x, when, seen }) => {
     const e = endOf(x), over = Number.isFinite(e) && e < rec.toUs;
     // (who is in it at its last part stays to its end)
-    return { what: x.what, name: x.name, who: new Set(when.keys()), when: new Map([...when].map(([b, w]) => [b, w.map(([a, z]) => [s(a), z >= seen ? Infinity : s(z)])])), target: x.target, since: s(x.since) ?? -Infinity, begun: s(x.begun), instrument: x.what === 'act' && !!instrumentOf(kinds.get(x.target)), end: over ? s(e) : last - rec.fromUs / 1e6, ended: over, quiet: x.what === 'talk' && !x.ended };
+    return { what: x.what, name: x.name, who: new Set(when.keys()), when: new Map([...when].map(([b, w]) => [b, w.map(([a, z]) => [s(a), z >= seen ? Infinity : s(z)])])), target: x.target, since: s(x.since) ?? -Infinity, begun: s(x.begun), instrument: x.what === 'act' && !!instrumentOf(things.get(x.target)?.kind), end: over ? s(e) : last - rec.fromUs / 1e6, ended: over, quiet: x.what === 'talk' && !x.ended };
   });
   // a talk is over with its last line, not when the quiet after it has been long enough to say so
   const lines = items.filter((i) => i.what === 'line');
@@ -48,7 +52,7 @@ export function happened(rec) {
     else if (t.quiet && t.lines.length) { const e = Math.max(...t.lines.map((l) => l.end)); if (e < t.end) { t.end = e; t.ended = true; } }
   }
   const long = last - rec.fromUs / 1e6, state = (what, b, since, end, target = null) => items.push({ what, name: null, who: new Set([b]), when: new Map([[b, [[-Infinity, Infinity]]]]), target, since, begun: since, end: Math.min(end, long), ended: end < long });
-  for (const x of stays) state(x.what, x.b, x.from <= rec.fromUs ? -Infinity : s(x.from), x.over ? s(x.until) : Infinity, x.target);
+  for (const x of stays) state(x.what, x.b, x.from <= rec.fromUs ? -Infinity : s(x.from), Number.isFinite(x.until) ? s(x.until) : Infinity, x.target);
   // asleep: it lies down, or the world says so
   for (const i of [...items]) if (i.what === 'seat' && /^(lie|sleep)/.test(i.name ?? '')) state('asleep', [...i.who][0], i.begun ?? i.since, i.ended ? i.end : Infinity);
   const down = new Map(); for (const w of rec.sleeps ?? []) { if (w.asleep) { if (!down.has(w.body)) down.set(w.body, s(w.at)); } else if (down.has(w.body)) { state('asleep', w.body, down.get(w.body), s(w.at)); down.delete(w.body); } }

@@ -98,7 +98,7 @@ test('an instrument is active, sitting is not; asleep is nothing; idle is not do
 });
 test('who is held by a drum kit plays, by a balloon rides, by a chair sits', () => {
   const S = 1e6, thing = (id, kind, more = {}) => ({ id, kind: `eden:${kind}@1`, parent: null, slot: null, pos: [0, 0, 0], rot: [0, 0, 0, 0], at: null, ...more }), body = (id, parent = null) => ({ ...thing(id, 'x'), kind: 'souls:body@1', parent, slot: parent ? 1 : null, soul: id });
-  const parts = Array.from({ length: 80 }, (_, k) => ({ from: k * .5 * S, to: (k + 1) * .5 * S, nodes: k === 20 ? [body('a', 'drum'), body('b', 'air'), body('c', 'seat')] : k === 60 ? [body('a'), body('b'), body('c')] : [], removed: [], samples: [], told: [] }));
+  const parts = Array.from({ length: 80 }, (_, k) => ({ from: k * .5 * S, to: (k + 1) * .5 * S, nodes: k === 20 ? [body('a', 'drum'), body('b', 'air'), body('c', 'seat')] : k === 60 ? [body('a'), body('b'), body('c')] : [], removed: [], samples: k === 20 ? [['b', 'floor', null, 10.4 * S, 0, 0, 0]] : [], told: [] })).filter((_, k) => k < 30 || k > 58); // (its last step in the half second it boards; and a quiet while)
   const items = happened({ first: { nodes: [thing('drum', 'drum_kit'), thing('air', 'launch_balloon', { course: { places: [] } }), thing('seat', 'chair'), body('a'), body('b'), body('c')], removed: [] }, parts, fromUs: 0, toUs: 40 * S }).filter((i) => ['play', 'ride'].includes(i.what));
   assert.deepEqual(items.map((i) => [i.what, [...i.who][0], i.since, i.end]), [['play', 'a', 10, 30], ['ride', 'b', 10, 30]]);
 });
