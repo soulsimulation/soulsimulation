@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [4200, 2850, 11000]},
+  "looks": { "model": "look:mobile_home" },
   "building": {
     "def": "core-mobile-home@3",
     "solids": [
@@ -314,8 +316,6 @@
       }
     ]
   },
-  "geometry": {"bounds_mm": [4200, 2850, 11000]},
-  "looks": { "model": "look:mobile_home" },
   "text": {
     "room_living": "Living",
     "room_kitchen": "Kitchen",

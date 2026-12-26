@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [10000, 6270, 9000]},
+  "looks": { "model": "look:bar" },
   "building": {
     "def": "core-bar@3",
     "solids": [
@@ -290,8 +292,6 @@
       }
     ]
   },
-  "geometry": {"bounds_mm": [10000, 6270, 9000]},
-  "looks": { "model": "look:bar" },
   "text": {
     "room_bar": "Bar",
     "room_cellar": "Cellar",

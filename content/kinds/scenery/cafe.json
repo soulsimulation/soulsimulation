@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [8000, 5220, 10000]},
+  "looks": { "model": "look:cafe" },
   "building": {
     "def": "core-cafe@3",
     "solids": [
@@ -304,8 +306,6 @@
       }
     ]
   },
-  "geometry": {"bounds_mm": [8000, 5220, 10000]},
-  "looks": { "model": "look:cafe" },
   "text": {
     "room_cafe": "Cafe",
     "room_kitchen": "Kitchen",

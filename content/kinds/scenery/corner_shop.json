@@ -4,6 +4,8 @@
   "owner": "thing",
   "motion": { "how": "fixed" },
   "loose": { "ever": true },
+  "geometry": {"bounds_mm": [8000, 5510, 11400]},
+  "looks": { "model": "look:corner_shop" },
   "building": {
     "def": "core-corner-shop@3",
     "solids": [
@@ -310,8 +312,6 @@
       }
     ]
   },
-  "geometry": {"bounds_mm": [8000, 5510, 11400]},
-  "looks": { "model": "look:corner_shop" },
   "text": {
     "room_shop": "Shop",
     "room_store": "Store",
