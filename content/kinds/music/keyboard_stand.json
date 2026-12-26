@@ -5,7 +5,7 @@
   "state": {
     "music": {"n":28,"type":"enum","values":["silent","calm","happy","sad"],"default":"silent","audience":{"rule":"everyone"}}
   },
-  "links": {"player":{"n":1,"from":"soul","most":1,"audience":{"rule":"everyone"}}},
+  "links": {"player":{"n":1,"from":"soul","most":1,"within_mm":1000,"audience":{"rule":"everyone"}}},
   "points": {"player":{"role":"stand","at_mm":[0,0,450]}},
   "geometry": {"bounds_mm":[1100,1000,450]},
   "forms": {

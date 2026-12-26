@@ -39,7 +39,7 @@ use crate::apply::Replica;
 use crate::effects::{Actor, Cause, Effect};
 use crate::encode::{Name, Value, encoded_len};
 use crate::ids::{Id, sha256};
-use crate::kinds::defined;
+use crate::kinds::{defined, own_moves};
 use crate::pose::{Frame, Pose, Quat, Support, Vec3};
 use crate::read::Read;
 use crate::world_model::{Audience, End, Kind, plain, show, takes};
@@ -852,7 +852,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     // Each new definition's forms create only kinds the world has, into slots that admit them, and fire no ring of
     // timers every tick (`kind.effects`): one record never makes every run fail (#3697 review).
     // A thing of a creator's kind stands as its kind's bounds say (#3697): its solids, unless the batch gives its own,
-    // so walkers go round it and the safety rule (G2) judges what it would bury, as a boot thing's.
+    // so walkers go round it and the safety rule (G2) judges what it would bury, as a boot thing's. One laid along a
+    // line or over an outline has none (#6732): its node stands at the ground's middle, and so would its box.
     let mut shapes = defined::solids_in(tree);
     shapes.extend(
         made.values()
@@ -867,6 +868,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     }
     for op in &mut edit.ops {
         if let Op::Place { kind, fields, .. } = op
+            && !reach::DRAWN.iter().any(|f| fields.contains_key(f))
             && let Some(s) = shapes.get(kind.as_str())
         {
             fields.entry(SOLIDS).or_insert_with(|| s.clone());
@@ -1689,6 +1691,19 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
                     .map(|(f, _, _, e)| (f.clone(), e.clone())),
             );
         for (by, entry) in kept {
+            if let Some((_, _, movement)) = (own_moves::references(&entry).into_iter())
+                .find(|(_, of, _)| of == full && by != *of)
+            {
+                return refuse(
+                    Some(*i),
+                    "kind.in-use",
+                    format!(
+                        "{} still uses the movement {movement} of {}; remove or change it first",
+                        plain(&by),
+                        plain(full)
+                    ),
+                );
+            }
             if defined::creates(&entry).contains(&full.as_str()) {
                 return refuse(
                     Some(*i),
@@ -1795,6 +1810,21 @@ fn define(edit: &mut Edit, copy: &Replica) -> Result<Made, Refused> {
         ]);
         let solids = defined::solids_of(&d.entry);
         made.insert(i, (d.full, d.kind, solids, d.entry));
+    }
+    if made.is_empty() {
+        return Ok(made);
+    }
+    // #10933: a movement of another kind that a new record names is there, and the world's movements are not too many.
+    let before = defined::nodes(tree).into_iter().map(|(_, full, _)| full);
+    let all: Vec<_> = (before.chain(made.values().map(|(full, ..)| full.clone())))
+        .filter_map(|full| defined::stored(&full, there.get(&full)?))
+        .collect();
+    for (i, (_, _, _, entry)) in &made {
+        own_moves::fits(entry, &all).map_err(|(name, detail)| Refused {
+            op: Some(*i),
+            name,
+            detail,
+        })?;
     }
     Ok(made)
 }

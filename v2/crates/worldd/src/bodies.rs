@@ -116,7 +116,7 @@ pub const STOPPED_SHORT_MM: u64 = 400;
 /// How near a point another body has taken a walker must stand to be beside that body, mm: within a pace and a body's room
 /// of the point. Its walk is done as near as the crowd allows there, though the never-stuck ladder gave it up (#7115) or
 /// nobody can stand on the point itself (#10036).
-const HELD_BESIDE_MM: u64 = 1_500;
+pub const HELD_BESIDE_MM: u64 = 1_500;
 pub const WALK_AGAIN: u8 = 6;
 /// How near its point another body stands to be named as the one that held a walk off it (A2-4), µm: two rings of the
 /// spot tables (`sim::spots::PITCH`).

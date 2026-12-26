@@ -30,6 +30,7 @@ test('the choice is kept in the browser; an unknown one and a blocked store are 
 
 test('over an open Build bar the lines stand while there is room; over a tall one on a phone the words go over the heads', () => {
   assert.equal(noRoomOver(0, 390, 844), false, 'no bar'); assert.equal(noRoomOver(200, 390, 844), false, 'a low bar on a phone'); assert.equal(noRoomOver(330, 390, 844), true, 'a tall one');
+  assert.equal(noRoomOver(180, 390, 844, true), true, 'a low one on a phone that follows a Soul: its name plate is there'); assert.equal(noRoomOver(0, 390, 844, true), false, 'no bar'); assert.equal(noRoomOver(200, 1280, 720, true), false, 'a wide screen');
   assert.equal(noRoomOver(330, 1280, 720), false, 'a wide screen has room'); assert.equal(noRoomOver(200, 844, 390), true, 'a phone on its side has none');
 });
 
