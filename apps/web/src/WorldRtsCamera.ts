@@ -47,6 +47,8 @@ const FLY_SECONDS = .8, MARKER_SECONDS = .9;
 export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08;
 /** C1: the nearest the eye comes to its pivot; the farthest is the map's half-size × FAR_PER_RADIUS (320 m at least, MANUAL_FAR_LIMIT at most). */
 export const NEAR_LIMIT = 2, FAR_PER_RADIUS = 2.5;
+/** #10949: over the sky the wheel goes on at the pace of a point as far out as the pivot, and at least this far (where a flight ends). */
+const SKY_PACE_DISTANCE = 16;
 /** A thing's card waits out the double-click window before it opens (WorldHover.ts). The pivot doesn't wait. */
 export const CLICK_PIVOT_DELAY_MS = 300;
 /** B2 / Q1 (Gene, open): what arrows and right-drag do over the fixed pivot. 'head' (default): the head turns in place by a
@@ -157,6 +159,11 @@ export class WorldRtsCamera {
   private zoomLog = 0;
   private zoomAt: { x: number; y: number } | null = null;
   private zoomAnchor: THREE.Vector3 | null = null;
+  /** #10949: metres the wheel may go on toward a pivot that is only a stand-in (sky, or land past the far limit) before it looks again
+   * for something under the cursor; 0: the pivot is a real point. */
+  private standIn = 0;
+  /** The zoom under way is the wheel's; a pinch keeps halving the distance to its point, a stand-in too. */
+  private wheeled = false;
   /** #10949: a press on Broadcast's picture (the drag that takes it over turns round that point), and whether the last press set the pivot. */
   private pressed: { x: number; y: number } | null = null;
   private pressSet = false;
@@ -254,7 +261,7 @@ export class WorldRtsCamera {
       const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) * (e.ctrlKey ? 10 : 1);
       if (!Number.isFinite(px) || !px) return;
       if (!this.zoomAt || Math.hypot(e.clientX - this.zoomAt.x, e.clientY - this.zoomAt.y) > 3) { this.zoomAt = { x: e.clientX, y: e.clientY }; this.zoomAnchor = null; }
-      this.zoomLog = Math.max(-3, Math.min(3, this.zoomLog + Math.max(-.35, Math.min(.35, px * ZOOM_PER_PIXEL))));
+      this.wheeled = true; this.zoomLog = Math.max(-3, Math.min(3, this.zoomLog + Math.max(-.35, Math.min(.35, px * ZOOM_PER_PIXEL))));
       this.markerAge = 0;
     }, { capture: true, passive: false });
     listen(canvas, 'dblclick', (e: MouseEvent) => { if (performance.now() - this.touchFlewAt < TOUCH_DBLCLICK_MS) return; this.flyToPointer(e); });
@@ -309,7 +316,7 @@ export class WorldRtsCamera {
     if(!this.touchable()||!Number.isFinite(ratio)||ratio<=0||ratio===1)return;
     this.flight=null;
     if(start||!this.zoomAt){this.zoomAt={x,y};this.zoomAnchor=null;}
-    this.zoomLog=Math.max(-3,Math.min(3,this.zoomLog-Math.log(ratio)*PINCH_GAIN));
+    this.wheeled=false;this.zoomLog=Math.max(-3,Math.min(3,this.zoomLog-Math.log(ratio)*PINCH_GAIN));
     this.markerAge=0;
   }
   /** #891: our own double-tap (iOS Safari does not fire dblclick reliably): fly there, as a double-click. */
@@ -364,8 +371,10 @@ export class WorldRtsCamera {
   /** `p` when it is within the zoom's limits, else a point on the pointer's ray: over the sky or past the far limit as far out as
    * the pivot was, and never nearer than NEAR_LIMIT (OrbitControls would push the eye back from it). */
   private withinReach(p:THREE.Vector3|null,x:number,y:number){
-    const eye=this.camera.position,far=this.farLimit(),d=p?p.distanceTo(eye):Infinity;if(p&&d>=NEAR_LIMIT&&d<=far)return p;
-    const ray=this.pointerRay(x,y).ray;return ray.origin.clone().addScaledVector(ray.direction,d<NEAR_LIMIT?NEAR_LIMIT:Math.max(NEAR_LIMIT,Math.min(far,eye.distanceTo(this.pivot))));
+    const eye=this.camera.position,far=this.farLimit(),d=p?p.distanceTo(eye):Infinity;this.standIn=0;if(p&&d>=NEAR_LIMIT&&d<=far)return p;
+    const ray=this.pointerRay(x,y).ray,out=d<NEAR_LIMIT?NEAR_LIMIT:Math.max(NEAR_LIMIT,Math.min(far,eye.distanceTo(this.pivot)));
+    if(d>far)this.standIn=Math.min(d-far,Math.max(SKY_PACE_DISTANCE,out));
+    return ray.origin.clone().addScaledVector(ray.direction,out);
   }
   /** Discard an old orbit gesture/damping once, before direct eye-relative controls. */
   private startManualInput(){
@@ -562,7 +571,8 @@ export class WorldRtsCamera {
   /** Two-finger rise: 1 near the ground, one more for every RISE_HEIGHT metres. */
   private riseScale(){return 1+Math.max(0,Math.min(SPEED_TOP_HEIGHT,this.camera.position.y-(this.landUnderEye()??0))-CAMERA_GROUND_MARGIN)/RISE_HEIGHT;}
   /** One frame of the eased wheel zoom: scale the eye's distance to the anchor, the pivot with it (the view does not turn). Stops at the
-   * near/far limits and where the eye would come within the ground margin, rather than lifting and re-aiming it. */
+   * near/far limits and where the eye would come within the ground margin, rather than lifting and re-aiming it. Toward a stand-in
+   * (standIn) the wheel takes the eye and the pivot on together along the cursor's ray, every notch as far as the first, to the edge the eye may reach. */
   private stepZoom(dt:number,target:THREE.Vector3):boolean{
     let take=Math.abs(this.zoomLog)<1e-3?this.zoomLog:this.zoomLog*(1-Math.exp(-dt/ZOOM_EASE));
     if(!take||!Number.isFinite(take))return false;
@@ -570,10 +580,11 @@ export class WorldRtsCamera {
     if(d<1e-6){this.stopZoom();return false;}
     const far=this.farLimit();
     if(take>0&&d*Math.exp(take)>far){take=Math.max(0,Math.log(far/d));this.zoomLog=take;}
-    if(take<0&&d*Math.exp(take)<NEAR_LIMIT){take=Math.min(0,Math.log(NEAR_LIMIT/d));this.zoomLog=take;}
+    const on=take<0&&this.wheeled&&this.standIn>0,ray=target.clone().sub(eye).multiplyScalar(Math.max(SKY_PACE_DISTANCE,d)/d);
+    if(!on&&take<0&&d*Math.exp(take)<NEAR_LIMIT){take=Math.min(0,Math.log(NEAR_LIMIT/d));this.zoomLog=take;}
     const scene=this.o.scene(),ahead=this.camera.getWorldDirection(new THREE.Vector3());ahead.y=0;
     if(ahead.lengthSq()>1e-8)ahead.normalize();
-    const at=(k:number)=>anchor.clone().addScaledVector(eye.clone().sub(anchor),Math.exp(k));
+    const at=(k:number)=>on?eye.clone().addScaledVector(ray,-k):anchor.clone().addScaledVector(eye.clone().sub(anchor),Math.exp(k));
     const clear=(q:THREE.Vector3)=>{
       if(!scene)return true;const g0=cameraGround.heightAt(scene,q.x,q.z),g1=cameraGround.heightAt(scene,q.x+ahead.x*1.5,q.z+ahead.z*1.5);
       const g=g0===null?g1:g1===null?g0:Math.max(g0,g1);return g===null||q.y>=g+CAMERA_GROUND_MARGIN+.05;};
@@ -582,14 +593,19 @@ export class WorldRtsCamera {
       let lo=0,hi=1;for(let i=0;i<10;i++){const m=(lo+hi)/2;if(clear(at(take*m)))lo=m;else hi=m;}
       take*=lo;next=at(take);this.zoomLog=take;
     }
+    if(on&&(!this.pivotInBounds(next)||next.y>Math.max(eye.y,far))){this.stopZoom();return false;}
     this.zoomLog-=take;if(Math.abs(this.zoomLog)<1e-4)this.stopZoom();
     if(!take)return false;
-    target.sub(anchor).multiplyScalar(Math.exp(take)).add(anchor);eye.copy(next);this.camera.updateMatrixWorld();
+    if(on){
+      const step=next.clone().sub(eye);target.add(step);this.standIn-=step.length();
+      if(this.standIn<=0)this.zoomAnchor=null;else anchor.add(step);
+    }else target.sub(anchor).multiplyScalar(Math.exp(take)).add(anchor);
+    eye.copy(next);this.camera.updateMatrixWorld();
     this.markerAge=0;return true;
   }
   /** The zoom's fixed point: the first thing under the cursor (withinReach), which becomes the pivot. */
   private zoomAnchorPoint(target:THREE.Vector3):THREE.Vector3{
-    if(!this.zoomAnchor){if(this.zoomAt)this.pivotAt(this.zoomAt.x,this.zoomAt.y);this.zoomAnchor=target.clone();}
+    if(!this.zoomAnchor){this.standIn=0;if(this.zoomAt)this.pivotAt(this.zoomAt.x,this.zoomAt.y);this.zoomAnchor=target.clone();}
     return this.zoomAnchor;
   }
   /** A lost-camera guard: pan/WASD/zoom keep the eye within one far-zoom limit (farLimit, 320-1,400 m) of the map's

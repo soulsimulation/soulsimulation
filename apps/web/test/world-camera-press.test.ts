@@ -96,6 +96,30 @@ test('#10949 over the sky the pivot is on the mouse\'s ray, as far out as before
   }finally{f.done();}
 });
 
+test('#10949 over the sky the wheel goes on along the mouse\'s ray, every step as far as the first; on land it goes to the land',()=>{
+  for(const gap of [6,40]){const f=page({eye:[0,4,240],target:[0,4,200]});try{
+    const v=f.view(),d=f.camera.position.distanceTo(f.rts.pivot),ray=f.ray(700,200),eyes=[v.p];
+    for(let i=0;i<40;i++){f.wheel(700,200,-100,1,gap);eyes.push(f.camera.position.clone());assert.ok(ray.distanceToPoint(f.camera.position)<1e-6&&ray.distanceToPoint(f.rts.pivot)<1e-6,'on the ray');}
+    const step=eyes.slice(1).map((p,i)=>p.distanceTo(eyes[i]!)),first=gap===40?step[0]!:step[9]!;assert.ok(Math.abs(first-d*.12)<.1,`${first} m a step`);assert.ok(Math.abs(step[39]!-first)<.05,`the last ${step[39]} m, the first ${first} m`);
+    f.frame(60);assert.ok(f.turned(v)<1e-4);assert.ok(Math.abs(f.camera.position.distanceTo(f.rts.pivot)-d)<1e-3,'the pivot as far out as before');
+    const at=[800,700] as const,land=f.under(...at)!;f.wheel(...at,-100,5);f.frame(60);f.held('then on land',land,...at);
+    assert.ok(Math.abs(f.camera.position.distanceTo(land)/eyes[40]!.distanceTo(land)-Math.exp(-.6))<.05,'five steps toward it');
+  }finally{f.done();}}
+});
+
+test('#10949 past the far limit the wheel goes on to the land and stops before it; at a wall\'s top the sky is no crawl; the sky has an end',()=>{
+  const f=page({eye:[0,60,0],target:[0,55,-40]});try{
+    const at=[800,386] as const,ray=f.ray(...at),goal=ray.at(ray.origin.y/-ray.direction.y,new THREE.Vector3()),d=goal.distanceTo(ray.origin);assert.ok(ray.direction.y<0&&d>f.rts.farLimit()&&d<1100,`${d} m`);
+    f.wheel(...at,-100,120,3);f.frame(60);assert.ok(f.rts.pivot.distanceTo(goal)<.05,`the land it saw: ${f.rts.pivot.distanceTo(goal)} m`);f.held('far land',goal,...at);assert.ok(f.camera.position.distanceTo(goal)<60,`${f.camera.position.distanceTo(goal)} m before it`);
+  }finally{f.done();}
+  const g=page({boxes:[[0,0,14,5,10]],eye:[0,6,40],target:[0,4,0]});try{
+    g.wheel(...g.px(new THREE.Vector3(0,4.6,5)),-100,60);g.frame(30);assert.ok(g.camera.position.distanceTo(g.rts.pivot)<2.01);const p=g.camera.position.clone();g.wheel(800,5,-100,1,60);assert.equal(g.under(800,5),null);
+    const step=g.camera.position.distanceTo(p);assert.ok(step>1.5,`${step} m a step`);
+    g.wheel(800,5,-100,2000,2);g.frame(60);assert.ok(g.camera.position.y<=g.rts.farLimit()+1e-6&&Math.abs(g.camera.position.z)<=300+g.rts.farLimit(),`${g.camera.position.toArray()}`);
+    const end=g.view();g.wheel(800,5,-100,5);g.frame(30);still(g,end,'at the end');g.wheel(800,5,100,3);g.frame(30);assert.ok(g.camera.position.distanceTo(end.p)>.5,'steps out still leave it');
+  }finally{g.done();}
+});
+
 test('#10949 neither a chosen Soul nor a trackpad\'s last wheel steps lose the click',()=>{
   for(const [what,select,momentum] of [['choosing a Soul','s_a',0],['momentum',undefined,6]] as const){const f=page();try{
     const at=[520,560] as const,world=f.under(...at)!;f.click(...at,select);if(momentum)f.wheel(...at,-6,momentum,2);f.frame(60);f.held(what,world,...at);
