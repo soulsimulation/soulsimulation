@@ -126,6 +126,11 @@ async function ride() {
   for (let k = 1; k <= 4; k++) await restart(k, null);
   going = false; await Promise.race([Promise.all(minds), sleep(60_000)]); const again = []; for (const n of NAMES) again.push(`${n} ${did(await act(n, 'walk', n === 'Ada' || n === 'Bo' ? '-1560,1010' : '10,-10', '--wait'))}`); step('everybody can still walk after four restarts', again.every((x) => / ok$/.test(x)), { again, memory: facts.memory[stage], tally });
 }
+// what the first visitor sees: nobody has joined yet; then somebody does
+async function empty() {
+  await start(); await place(); for (const [tag, ctx] of [['empty', undefined], ['empty-phone', PHONE]]) { const v = await page(tag, 'hour=15:00', ctx); await v.shot('0-as-it-opens'); await sleep(15_000); await v.shot('1-after-15-s'); say(tag, plain(await v.p.evaluate(() => document.body.innerText.slice(0, 400)).catch(() => ''))); if (tag === 'empty') { await soul('Ada'); await sleep(12_000); await v.shot('2-somebody-joined'); } await v.end(); }
+  await shut();
+}
 async function pictures() {
   await start(); for (const n of NAMES.slice(0, 3)) await soul(n); step('three Souls are in it', true);
   await place();
@@ -169,5 +174,5 @@ async function stay() {
 
 let code = 0; const down = async () => { going = false; clearInterval(sampler); await shut(); for (const s of Object.values(seats)) await s.stop().catch(() => {}); const g = group; await world?.stop().catch((e) => say('stop', plain(e))); try { if (world) spawnSync('cp', ['-R', join(world.world.dir, 'logs'), join(out, 'world-logs')]); } catch { /* none */ } if (g && existsSync(`/sys/fs/cgroup${g}`)) spawnSync('systemctl', ['--user', 'stop', g.split('/').pop()]); spawnSync('rm', ['-rf', scratch]); };
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, async () => { await down(); process.exit(143); });
-try { await ({ pictures, again, stay, ride })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
+try { await ({ pictures, again, stay, ride, empty })[part](); } catch (e) { say('FAILED', plain(e.stack ?? e).slice(0, 300), String(e.stack ?? '').split('\n').slice(1, 5).join(' ').slice(0, 500)); facts.failed = plain(e); code = 1; } finally { save(); await down(); say('everything down', facts.steps.filter((s) => !s.ok).length, 'faults'); }
 process.exit(code || Number(facts.steps.some((s) => !s.ok)));
