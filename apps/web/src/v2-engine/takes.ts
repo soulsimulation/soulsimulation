@@ -888,11 +888,11 @@ function seatMoveRec(moves: readonly SeatMove[] | undefined, t: number): { kind:
   return { kind: m.kind, start: m.start, contact: m.contact, land: m.kind === 'rise' ? riseLand(m) : m.end, ...(m.cut !== undefined && m.cut <= t ? { cut: m.cut } : {}) };
 }
 
-/** #11149: a sit's or a rise's record with the seat it goes to or leaves: the page's id of its thing, the seat's point, world m, and
+/** #11149: a sit's, a lie's or a rise's record with the seat it goes to or leaves: the page's id of its thing, the seat's point, world m, and
  *  how high that is over the body's own point as it sits (drawn-frame.ts `rideOf`). Pure. */
 function seatOf<M extends NonNullable<ReturnType<typeof seatMoveRec>>>(b: Pick<Body, 'samples' | 'seatMoves'>, m: M | null): (M & { in?: string; at?: [number, number, number]; up?: number }) | null {
   if (!m) return null;
-  const s = m.kind === 'sit' ? sitSeat(b.samples, m as unknown as SeatMove) : b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined;
+  const s = m.kind === 'rise' ? b.samples[newestAt(b.samples, m.start)] as WorldSample | undefined : sitSeat(b.samples, m as unknown as SeatMove);
   return s?.seat?.in ? { ...m, in: s.seat.in, at: [s.p[0] / POS_Q, (s.p[1] + s.seat.height) / POS_Q, s.p[2] / POS_Q], up: s.seat.height / POS_Q } : m;
 }
 
