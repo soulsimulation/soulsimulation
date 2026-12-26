@@ -681,6 +681,7 @@ jobs:
           SIM_FIRST_DAY_USER: ${{ vars.SIM_FIRST_DAY_USER || secrets.SIM_FIRST_DAY_USER }}
         run: |
           export HOME="$PER_RUN/home"
+          mkdir -p -m 700 "$PER_RUN/release-probe"   # eyes.mjs refuses to start without it, seat or no seat
           no_seat() {
             echo "::error title=release probe::no creator's seat ($1): the probe will fail with its edits not measured"
             echo "**The release probe has no creator's seat ($1):** \`eyes\` will fail with its edits not measured." >> "$GITHUB_STEP_SUMMARY"

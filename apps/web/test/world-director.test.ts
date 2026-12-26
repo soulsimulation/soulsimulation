@@ -56,14 +56,14 @@ test('VF1 director: busy Souls beat walkers; holds, then tours; a speck is rejec
   assert.notEqual(d.choose(input(100.25))?.key,first.key);
   const swim=candidates({bodies:[body('s',-90,0,'swim'),body('w',0,0,'walk')],speaking:new Map(),now:0,landmarks:[]});
   assert.ok(swim[0].score<LANDMARK_SCORE,'a lone swimmer is not worth leaving the town for');
-  const wet=candidates({bodies:[body('s',-50,0,'stretch',-3.2),body('w',0,0,'walk')],speaking:new Map(),now:0,landmarks:[]});
-  assert.equal(wet[0].key,'soul:w','a busy Soul standing in the pond (body below the ground line) ranks below a walker');
-  const d2=new WorldDirector();const only=(t:number):DirectorInput=>({bodies:[body('s',-50,0,'dance',-3.2)],speaking:new Map(),now:t,landmarks:L});
+  const wet=candidates({bodies:[{...body('s',-50,0,'stretch',-3.2),inWater:true},body('w',0,0,'walk')],speaking:new Map(),now:0,landmarks:[]});
+  assert.equal(wet[0].key,'soul:w','a busy Soul standing in the pond ranks below a walker');
+  const d2=new WorldDirector();const only=(t:number):DirectorInput=>({bodies:[{...body('s',-50,0,'dance',-3.2),inWater:true}],speaking:new Map(),now:t,landmarks:L});
   assert.ok(run(d2,only,0,90).every(k=>k.startsWith('landmark:')),'with only a swimmer about, Broadcast stays on the town');
 });
 
 test('VF1 director: balloon riders and groups are candidates; landmark drift is gentle', () => {
-  const c=candidates({bodies:[body('r',0,0,'idle',30),body('g1',50,0,'eat'),body('g2',51,1,'sit'),body('g3',52,0,'idle'),body('g4',50.5,2,'paint')],speaking:new Map(),now:0,landmarks:[]});
+  const c=candidates({bodies:[{...body('r',0,0,'idle',30),riding:true},body('g1',50,0,'eat'),body('g2',51,1,'sit'),body('g3',52,0,'idle'),body('g4',50.5,2,'paint')],speaking:new Map(),now:0,landmarks:[]});
   assert.equal(c[0].label,'riding');assert.ok(c.some(x=>x.label==='group'&&x.members.length===4));
   const a=landmarkPose(L[0],0),b=landmarkPose(L[0],14);
   assert.ok(Math.hypot(a.position[0]-b.position[0],a.position[1]-b.position[1],a.position[2]-b.position[2])<6);

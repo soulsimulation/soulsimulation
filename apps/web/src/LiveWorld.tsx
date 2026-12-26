@@ -12,7 +12,7 @@ import { seatTurnAt, seatTurnEntities } from './v2-engine/seat-turns.ts';
 import { carry, carryPoint } from './v2-engine/drawn-frame.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { aimAt, installCapture, resolveSpot, spots, type CaptureNode } from './v2-engine/capture.ts';
-import { momentTick, seekTick } from './v2-engine/moment-link.ts';
+import { mayListOpening, momentTick, openingGivesUp, seekTick } from './v2-engine/moment-link.ts';
 import {WorldAuthoredBoundaries} from './WorldAuthoredBoundaries.ts';
 import {WorldTouchFree} from './touch/WorldTouchFree.ts';
 import {SoulSwipe,swipeStep,soulRing,interestScores} from './touch/soul-swipe.ts';
@@ -41,7 +41,7 @@ import type {LocalClassroomPresentation} from './WorldClassroomPresentation.ts';
 import {WorldFollow} from './WorldFollow.ts';
 import {newCamera,steerFollow} from './camera/stream-tap.ts';
 import {worldCameraRenderRoots} from './WorldCameraRenderRoots.ts';
-import {SoulFlight,followShot} from './WorldSoulFlight.ts';import {WorldRtsCamera,EDEN_TERRAIN_EXTENT,forwardWheel} from './WorldRtsCamera.ts';import {FramePacer} from './frame-pacing.ts';
+import {SoulFlight,followShot} from './WorldSoulFlight.ts';import {WorldRtsCamera,EDEN_TERRAIN_EXTENT,forwardWheel,loadInside} from './WorldRtsCamera.ts';import {FramePacer} from './frame-pacing.ts';
 import {createWorldAtmosphere} from './WorldAtmosphere.ts';
 import {seeTo} from './atmosphere/sky-depth.ts';
 import {SpectatorSpeechLayer,speechFromTalk,speechFromEdge,channelChip,type SpectatorSpeech,type EdgeSpectatorMessage} from './WorldSpectatorSpeech.ts';
@@ -110,7 +110,7 @@ import { oldViews, streamBound } from './v2-engine/source/scene-offer.ts';
 import { sceneOwner, type SceneOwnerMemory } from './scene-owner.ts';
 import { marsFork } from './mars-fork.ts';
 import type { ForkLand } from './WorldMarsForkLand.ts';
-import { WorldEntityLayer } from './WorldEntityLayer.ts';
+import { WorldEntityLayer, waterLevel } from './WorldEntityLayer.ts';
 import { earlyPosterShown, removeEarlyPoster, takeEarlyLayer, takeEarlyRender } from './early-layer.ts';
 import { WorldWaterDetail, markHeight } from './WorldWaterDetail.ts';
 import { findSeats, surveySeats } from './WorldSeatSurvey.ts';
@@ -146,7 +146,7 @@ import { DOING_DISPLAY, nameTag, placeWorldLabels, plateAnchor, seatedPlate, typ
 import { DrawnHeads, FLOATER_GAP, tagPlace } from './WorldTagAnchor.ts';
 import { cardLook, cardRevealed, fadeCard, sightCounts, sightsDue, TAG_SHOWN_MIN, ViewCut } from './WorldCardSight.ts';
 import {projectSpeechAnchors,type SpeechAnchorPoint} from './WorldSpeechAnchors.ts';
-import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,mayShowLine,speakingClock,speakingNow} from './dialogue-speaking.ts';
+import {anchorsWanted,bubbleLift,bubbleShows,paintSpeakingDot,placeHeads,mayShowLine,speakingClock,speakingNow,speechShown} from './dialogue-speaking.ts';
 import {WorldGames} from './WorldGames.ts';
 import {parsePlatformFloors,platformFloorOffset,type PlatformFloor} from '../../../mars/viewer/lib/platform-floor.ts';
 import {WorldPlatforms} from './WorldPlatforms.ts';
@@ -160,8 +160,9 @@ import { retryImport } from './retry-import.ts';
 import { useGod } from './god-ui/god-store.ts';
 import { godPanelNow } from './god-ui/god-early.ts';
 import { buildNodes, buildTakesClicks } from './v2-engine/creator-build.ts';
+import type { MapNode } from './camera/space-map/inputs.ts';
 import { thingTarget } from './v2-engine/thing-facts.ts';
-import { WorldBroadcast, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
+import { WorldBroadcast, directed, openGroundScene, ridingCarrier, type WorldCameraMode, type CarrierPose } from './WorldBroadcast.ts';
 import { LiveClock } from './live-clock.ts';
 import { liveDelay, serverTickAt, stepLive } from './live-target.ts';
 // P1 phones: old worlds' captured-scene content is a lazy chunk (old-scene-kit.ts); an old world's page fetches it at once
@@ -384,7 +385,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     }
     // Lane phones (V4): a phone draws fewer pixels, a smaller shadow map and less far detail (quality-tier.ts).
     const quality=browserQuality(),phoneOff=new Set((new URLSearchParams(location.search).get('phoneOff')??'').split(',')),distanceDetail=quality.detail&&!phoneOff.has('detail')?new WorldDistanceDetail(phoneOff.has('bodies')?{...quality.detail,standInDistance:Infinity}:quality.detail):null;  // ?phoneOff=detail,lod,cards,bodies,worker isolates one phone-tier part
-    const bodyViewer={eye:new THREE.Vector3(),frustum:new THREE.Frustum(),nearM:quality.bodies.nearM,farM:quality.bodies.farM,followed:null as string|null},bodyViewerM=new THREE.Matrix4();let viewerLive=false;  // PERF-EDEN: bodies' pose rate by distance and view; PERF-PASSES: the layer's motion things and idle life read the same view
+    const bodyViewer={eye:new THREE.Vector3(),frustum:new THREE.Frustum(),nearM:quality.bodies.nearM,farM:quality.bodies.farM,followed:null as string|null,sun:null as THREE.Vector3|null},bodySun=new THREE.Vector3(),bodiesMoved=new Map<string,THREE.Matrix4>(),bodyViewerM=new THREE.Matrix4();let viewerLive=false;  // PERF-EDEN: bodies' pose rate by distance and view; PERF-PASSES: the layer's motion things and idle life read the same view
+    const aimBodyViewer=()=>{camera.updateMatrixWorld();bodyViewer.frustum.setFromProjectionMatrix(bodyViewerM.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));bodyViewer.eye.copy(camera.position);};
     const meshLod=quality.detail&&!phoneOff.has('lod')?new WorldMeshLod(quality.tier==='phone'?PHONE_MESH_LOD:DESKTOP_MESH_LOD,async()=>{
       if(abort.signal.aborted)return null;
       const worker=!phoneOff.has('worker')&&await workerSimplifier(()=>new Worker(new URL('./mesh-lod.worker.ts',import.meta.url),{type:'module'}),15000,abort.signal);
@@ -493,10 +495,11 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let soulFlight:SoulFlight|null=null,soulFlightClock=0,soulFlightChip=false;const stopSoulFlight=(e:Event)=>{if(soulFlight&&soulFlightChip&&(e as PointerEvent).pointerType==='touch'&&e.target===renderer.domElement)return;soulFlight=null;};  // #892: a touch's glide is already Follow on the way: a touch on the view (a flick, a ground tap) decides what it does; any control stops it
     const chipFlight=()=>!!soulFlight&&soulFlightChip;
     for(const type of ['pointerdown','keydown','wheel'] as const)window.addEventListener(type,stopSoulFlight,{capture:true,passive:true});
-    // #7925: where Explore's pick and a double-click set the camera down: under a roof or inside a room at eye height,
+    // #7925: where Explore's pick sets the camera down: under a roof or inside a room at eye height,
     // a thing from its front (its entry's stand points), else the view given, turned to a clear line (camera/place-shot.ts)
+    const nodeOf=(id:string,nodes=buildNodes() as ReadonlyMap<string,NamedNode>|null)=>nodes?.get(id)??[...nodes?.values()??[]].find(x=>x.origin===id||entityId(x.id)===id);
     const thingFrontOf=(id:string)=>{const nodes=buildNodes() as ReadonlyMap<string,NamedNode>|null;if(!nodes)return null;
-      const n=nodes.get(id)??[...nodes.values()].find(x=>x.origin===id||entityId(x.id)===id);const at=n&&placedOf(nodes,n.id),bytes=n&&kindEntry(n.kind.split('@')[0]);
+      const n=nodeOf(id,nodes);const at=n&&placedOf(nodes,n.id),bytes=n&&kindEntry(n.kind.split('@')[0]);
       if(!at||!bytes)return null;try{return thingFront(JSON.parse(new TextDecoder().decode(bytes)),at.yaw);}catch{return null;}};
     const placeShotFor=(view:{p:readonly number[];target:readonly number[];radius:number},thing:string|null):PlaceShot=>{
       const t=[view.target[0],view.target[1],view.target[2]] as const,roots=worldCameraRenderRoots(geometry.group,[],[planting?.group,connectedDressing?.group,expansion?.group,entityLayer.active?entityLayer.group:null]);
@@ -512,9 +515,12 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       const again=()=>{if(abort.signal.aborted||camera.position.distanceTo(set)>.5)return;const next=placeShotFor(listed,thing);
         if(next.how!==view.how||moved(next.p,view.p)||moved(next.target,view.target))placeLocation(listed,thing,left-1);else if(--left>0)placeRetake=setTimeout(again,500);};
       if(left>0)placeRetake=setTimeout(again,500);};
-    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],focusAt:(x,y)=>{const target=hover.pick(x,y);if(target&&(!target.card||records[target.id])){inspectHover(target);const c=target.point.toArray(),shot=target.kind==='soul'?null:placeShotFor({p:camera.position.toArray(),target:c,radius:target.radius},target.kind==='object'?target.id:null);return {center:target.point,radius:target.radius,...(shot&&(shot.how==='under'||shot.how==='front')?{shot}:{})};}return null;},
-      // #7925: a double-click on a roof (or on what stands under one) is a fly under it, at eye height
-      shotAt:point=>{const shot=placeShotFor({p:camera.position.toArray(),target:[point.x,point.y+.05,point.z],radius:3},null);return shot.how==='under'?shot:null;},enabled:()=>!(context.current.cameraMode==='manual'&&context.current.manualNavigation==='free'),
+    const soulBody=(soul?:{entityId:string})=>{const e=soul&&shown.current.entities[soul.entityId];return e?.p?{at:[e.p[0],e.p[1],e.p[2]] as const,face:[Math.cos(e.yaw??0),0,Math.sin(e.yaw??0)] as const}:null;};
+    const rts=new WorldRtsCamera(renderer.domElement,camera,{arrived:()=>hapticTick(),controls:()=>controls,mode:()=>context.current.cameraMode,takeOver:()=>{context.current.manualNavigation='orbit';context.current.cameraMode='manual';context.current.follow=false;if(!navigation?.sync(true))navigation?.release(false);context.current.setManualNavigation('orbit');context.current.setCameraMode('manual');},scene:()=>scene,pickRoots:()=>[floaters.root,kin.view.root,standIns,...(people?.pickingRoots()??[]),...visualObstructionRoots()],
+      // #10950: a double-click (or a double tap) sets the visitor down before what it hit, at a person's height (camera/landing.ts)
+      focusAt:(x,y)=>{const t=hover.pick(x,y);if(!t)return null;if(!t.card||records[t.id])inspectHover(t);if(t.kind==='soul'){const soul=soulBody(context.current.sim.conn.replica.souls.get(t.id));return soul&&{soul};}return t.kind==='object'?{center:[t.point.x,t.point.y,t.point.z],radius:t.radius,front:thingFrontOf(t.id),node:nodeOf(t.id)?.id??null}:null;},
+      nodes:()=>buildNodes() as ReadonlyMap<string,MapNode>|null,  // #10951: the rooms a double-click on a building leads into
+      solids:()=>visualObstructionRoots(),bodies:()=>[...context.current.sim.conn.replica.souls.values()].flatMap(x=>soulBody(x)??[]),reducedMotion:()=>!!reducedMotionQuery?.matches,enabled:()=>!(context.current.cameraMode==='manual'&&context.current.manualNavigation==='free'),
       columnAt:(x,z)=>entityLayer.active?entityLayer.coverCandidates(x,z):[],extent:()=>(entityLayer.active?entityLayer.groundExtent():null)??(expansion?EDEN_TERRAIN_EXTENT:geometry.bounds),home:()=>{context.current.setCameraMode('manual');controlsApi.current?.overview();}});scene.add(rts.marker);  // VF2: your camera (keys, pivot, double-click)
     // #891: on a touch screen in Free, the floating stick walks, one finger looks, pinch glides, two fingers rise, double-tap flies (all through rts)
     const touchFree=new WorldTouchFree(renderer.domElement,host,{camera:rts,free:()=>context.current.cameraMode==='manual'&&context.current.manualNavigation==='orbit'&&!chipFlight(),soulAt:(x,y)=>hover.pick(x,y)?.kind==='soul'});
@@ -605,7 +611,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       let lifted=0;for(let i=0;i<4;i++){const l=cameraGround.apply(camera,scene);if(!(l>0))break;lifted+=l;camera.lookAt(controls.target);}
       const round=(v:number)=>Math.round(v*100)/100;
       const pin:ShotPin={eye:camera.position.toArray(),at:controls.target.toArray(),lifted:round(lifted),closer:round(fixed?.closer??0),raised:fixed?.raised??0};(window as unknown as {__shotCamera?:ShotPin}).__shotCamera=pin;return pin;};
-    renderer.domElement.addEventListener('click',onFlagClick);if(newWorld)publishEntityWorld({layer:entityLayer,get depictedTick(){return shown.current.tick;},get worldSeconds(){const dt=shown.current.take?.dt;return dt?shown.current.tick*dt:null;},transportFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.bones():null}),gameFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt??.05,entities:shown.current.entities,bones:(people as TakePeople|null)?.bones?.()??{},souls:[...context.current.sim.conn.replica.souls.values()].map(s=>({id:s.id,entityId:s.entityId,name:s.name})),props:games.group.children.map(o=>({key:o.name,p:o.position.toArray(),kind:o.userData.gameKind}))}),contactFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,takeStart:shown.current.take?.startTick,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.contactDiagnostics():null}),shotCamera,labelScene,applyEdge:(msg:Parameters<WorldEntityLayer['applyEdge']>[0][number]|Parameters<WorldEntityLayer['applyEdge']>[0])=>entityLayer.applyEdge(Array.isArray(msg)?msg:[msg]),siteStyle:(style:string)=>entityLayer.sites.siteStyle(style),siteStats:()=>entityLayer.sites.inspect(),camera,get controls(){return controls;},residents:()=>{const out:{id:string;p:readonly[number,number,number];speaking?:boolean;body?:string;activity?:string;instrument?:string;activityAge?:number;activityLeft?:number}[]=[],now=Date.now();for(const s of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[s.entityId];if(e)out.push({id:s.id,p:e.p as readonly[number,number,number],speaking:speeches.some(sp=>sp.speaker===s.id&&now-sp.at<Math.min(9000,1500+sp.text.length*55)),body:s.entityId,activity:(e as {activity?:string}).activity,instrument:people&&!(people instanceof WorldLightPeople)?people.instrumentOf(s.entityId):undefined,activityAge:people&&!(people instanceof WorldLightPeople)?people.activityAgeOf(s.entityId):undefined,activityLeft:people&&!(people instanceof WorldLightPeople)?people.activityLeftOf(s.entityId):undefined});}return out;},scene,renderer,stats:()=>({draws:renderer.info.render.calls,tris:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,instances:entityLayer.instancer.instances,instanceDraws:entityLayer.instancer.draws,scatterDraws:entityLayer.scatterPools.draws,motionDraws:entityLayer.motionInstancer.draws,motionInstances:entityLayer.motionInstancer.instances,scatterInstances:entityLayer.scatterPools.instances,entities:entityLayer.entityCount,batches:entityBatches.inspection(),staticRevision:entityLayer.staticRevision,sunShadow:sunCache?{...sunCache.stats}:null}),batching:(on:boolean)=>{entityBatchDraw=on;}});  // the entity world (god mode), when this world has one
+    renderer.domElement.addEventListener('click',onFlagClick);if(newWorld)publishEntityWorld({layer:entityLayer,get posing(){return people&&!(people instanceof WorldLightPeople)?people.poseStats():null;},get depictedTick(){return shown.current.tick;},get worldSeconds(){const dt=shown.current.take?.dt;return dt?shown.current.tick*dt:null;},transportFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.bones():null}),gameFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt??.05,entities:shown.current.entities,bones:(people as TakePeople|null)?.bones?.()??{},souls:[...context.current.sim.conn.replica.souls.values()].map(s=>({id:s.id,entityId:s.entityId,name:s.name})),props:games.group.children.map(o=>({key:o.name,p:o.position.toArray(),kind:o.userData.gameKind}))}),contactFrame:()=>({tick:shown.current.tick,dt:shown.current.take?.dt,takeStart:shown.current.take?.startTick,entities:shown.current.entities,bones:people&&!(people instanceof WorldLightPeople)?people.contactDiagnostics():null}),shotCamera,labelScene,applyEdge:(msg:Parameters<WorldEntityLayer['applyEdge']>[0][number]|Parameters<WorldEntityLayer['applyEdge']>[0])=>entityLayer.applyEdge(Array.isArray(msg)?msg:[msg]),siteStyle:(style:string)=>entityLayer.sites.siteStyle(style),siteStats:()=>entityLayer.sites.inspect(),camera,get controls(){return controls;},residents:()=>{const out:{id:string;p:readonly[number,number,number];speaking?:boolean;body?:string;activity?:string;instrument?:string;activityAge?:number;activityLeft?:number}[]=[],now=Date.now();for(const s of context.current.sim.conn.replica.souls.values()){const e=shown.current.entities[s.entityId];if(e)out.push({id:s.id,p:e.p as readonly[number,number,number],speaking:speeches.some(sp=>sp.speaker===s.id&&now-sp.at<Math.min(9000,1500+sp.text.length*55)),body:s.entityId,activity:(e as {activity?:string}).activity,instrument:people&&!(people instanceof WorldLightPeople)?people.instrumentOf(s.entityId):undefined,activityAge:people&&!(people instanceof WorldLightPeople)?people.activityAgeOf(s.entityId):undefined,activityLeft:people&&!(people instanceof WorldLightPeople)?people.activityLeftOf(s.entityId):undefined});}return out;},scene,renderer,stats:()=>({draws:renderer.info.render.calls,tris:renderer.info.render.triangles,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,instances:entityLayer.instancer.instances,instanceDraws:entityLayer.instancer.draws,scatterDraws:entityLayer.scatterPools.draws,motionDraws:entityLayer.motionInstancer.draws,motionInstances:entityLayer.motionInstancer.instances,scatterInstances:entityLayer.scatterPools.instances,entities:entityLayer.entityCount,batches:entityBatches.inspection(),staticRevision:entityLayer.staticRevision,sunShadow:sunCache?{...sunCache.stats}:null}),batching:(on:boolean)=>{entityBatchDraw=on;}});  // the entity world (god mode), when this world has one
     // #5022: `shoot` and a creator's `look` (v2/client shoot.mjs) wait for `v2.capture` on a ?shot=1 page, then aim it at a name (v2-engine/capture.ts)
     const captureBody=(n:CaptureNode)=>{const s=context.current.sim.conn.replica.souls.get(soulIdOf(n.soul??n.id)),base=entityOf(n.id),es=shown.current.entities,e=es[s?.entityId??base]??es[base+'_a']??es[base+'_b']??es[base+'_c'];return e?{name:s?.name??null,p:e.p,yaw:e.yaw}:null;};  // a resident figure with no Soul: its look's entity (bridge.ts bodies)
     const shotCapture=shotMode&&newWorld?installCapture(window as unknown as {v2?:unknown},{ready:()=>!!(window as unknown as {__shotReady?:boolean}).__shotReady,t:()=>{const dt=shown.current.take?.dt;return dt?Math.round(shown.current.tick*dt*1e6):null;},nodes:buildNodes,
@@ -634,7 +640,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     let broadcast = new WorldBroadcast();if(earlyWanted)broadcast.openingShown();  // phone arrival: the card lifted over the opening view seconds ago; the live world opens on its Souls
     let broadcastChunks:readonly Chunk[]=[];  // C21: the chunks shown this frame, for Broadcast's planner (?broadcast=new)
     const soulEntity=(id:string)=>context.current.sim.conn.replica.souls.get(id)?.entityId??null,mineStandIn=broadcastMineStandIn();
-    broadcast.hints=()=>({chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
+    const water:import('./WorldBroadcast.ts').WaterAt=(x,z)=>entityLayer.readGround((_,m)=>{const level=waterLevel(m.ground(),x,z);return level===null?null:{level,ground:m.terrain.peek(x,z)};});  // who stands in deep water is no shot of its own
+    broadcast.hints=()=>({chunks:broadcastChunks,past:!!past.current,soulEntity,mine:()=>(mineStandIn??context.current.mySoulIds??[]).map(soulEntity).filter((x):x is string=>!!x),eden:!!expansion&&!past.current,daylight:light.daylight,carriers:rideCarriers,water,...(entityLayer.active&&!expansion?{views:godTourViews(entityLayer,entityLayer.groundPeek)}:{})});  // R4-LIVE: a god world's own landmarks  // VF1/VF5: who speaks; Eden town views; time of day
     // #6515: what a shot's named camera asks of the page: its own Follow, its own Broadcast (seeded), its own framing (aimAt)
     const shotBody=(body:string)=>{const e=body.startsWith('v2_')?body:entityOf(body.replace(/-(\d+)$/,'.$1'));return [...context.current.sim.conn.replica.souls.values()].find(x=>x.id===body||x.entityId===e)??null;};
     const shotPage:import('./WorldShotTrack.ts').NamedCameraPage={
@@ -781,7 +788,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     // #5957: programs linked by the card's end and ten seconds later (one made after the card links alone and can stall a
     // frame); read by tools/speed/profile-arrival.mjs.
     void whenMarked('card-done').then(()=>{if(abort.signal.aborted)return;const out={atCard:renderer.info.programs?.length??0,later:null as number|null,checkShaderErrors:renderer.debug.checkShaderErrors};(window as unknown as {__arrivalPrograms?:typeof out}).__arrivalPrograms=out;setTimeout(()=>{if(!abort.signal.aborted)out.later=renderer.info.programs?.length??0;},10_000);});
-    const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures });
+    const floaters = new FloaterView(scene, { baseUrl: '/world-assets/littlemartians/characters/', loader, prepareModel: fitTextures, change: () => shotMode || reducedMotionQuery?.matches ? 0 : 0.4 });
     const bodyModels=new WorldBodyModels(loader,problem);bodyModels.held=peopleLater;
     let capturedPlatforms:readonly PlatformFloor[]|null=null;
     let currentPlatforms:{worldId:string;platforms:PlatformFloor[]}|null=null;
@@ -962,7 +969,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
     const spot = new THREE.Vector3();
     const drawnHeads = new DrawnHeads();  // #7054: labels hang on the drawn heads
     const gaitContinuity=new RecordedGaitContinuity();
-    let applied: Chunk | null = null, records: Record<string, Entity> = {}, frame = 0, last = performance.now(), labelAt = 0, brokenTake: string | null = null, frameGap = false;
+    let applied: Chunk | null = null, records: Record<string, Entity> = {}, frame = 0, last = performance.now(), labelAt = 0, brokenTake: string | null = null, brokenSince = 0, frameGap = false;
     const liveChunks = () => {
       const t = takesOf(context.current.sim);
       const arr = t?.chunks ?? null, key = `${arr?.length ?? 0}:${(arr?.at(-1) as { toTick?: number } | undefined)?.toTick ?? ''}`;
@@ -1117,19 +1124,19 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
           people.setPlatformFloors(floors,base?.levels.find(l=>l.id===0)?.y??0);
           if(locationRegions!==take.finalState.regions){locationRegions=take.finalState.regions;depictedLocations=depictedWorldLocations(take.finalState.regions,base?.levels??[],(x,z,y)=>platformFloorOffset(floors,x,z,y,base?.levels.find(l=>l.id===0)?.y??0));}
           const beat=worldDepictionBeat(context.current.depictionBeatAt,s.conn.welcome?.worldId,take,depictedTick,past.current?'history':'live',pick.exact);
-          if(!eyes&&!shotMode){camera.updateMatrixWorld();bodyViewer.frustum.setFromProjectionMatrix(bodyViewerM.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));bodyViewer.eye.copy(camera.position);bodyViewer.followed=context.current.selected?s.conn.replica.souls.get(context.current.selected)?.entityId??null:null;people.setViewer(bodyViewer);bodyModels.viewer=bodyViewer;entityLayer.viewer=bodyViewer;viewerLive=true;}else{people.setViewer(null);entityLayer.viewer=null;viewerLive=false;}  // PERF-EDEN: far / off-screen bodies are posed at a lower rate
+          if(!eyes&&!shotMode){aimBodyViewer();bodyViewer.sun=light.sun.castShadow&&light.sun.intensity>0?bodySun.copy(light.sun.position).sub(light.sun.target.position).normalize():null;bodyViewer.followed=context.current.selected?s.conn.replica.souls.get(context.current.selected)?.entityId??null:null;people.setViewer(bodyViewer);bodyModels.viewer=bodyViewer;entityLayer.viewer=bodyViewer;viewerLive=true;}else{people.setViewer(null);entityLayer.viewer=null;viewerLive=false;}  // PERF-EDEN: far / off-screen bodies are posed at a lower rate
           const carryAtUs=Math.round(depictedTick*dt*1e6),carryPast=past.current?v2History()?.carry(carryAtUs):null;
           const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
           groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
           // #6812: a body in a thing's slot is drawn in that thing's drawn frame (a boat's bob and roll; v2-engine/drawn-frame.ts)
-          {const ins=new Set<string>();for(const [id,e] of Object.entries(sampled.entities)){const th=e.state?.seatIn;if(typeof th!=='string')continue;ins.add(th);const sp=e.p as number[],sh=typeof e.state?.seatHeight==='number'?e.state.seatHeight:0,m=entityLayer.drawnMoveAt(th,[sp[0],sp[1]+sh,sp[2]]);if(!m)continue;carryPoint(e.p as number[],m);const h=people.group.getObjectByName(id);if(h)carry(h,m);}entityLayer.carrying(ins);}
+          {const ins=new Set<string>();bodiesMoved.clear();for(const [id,e] of Object.entries(sampled.entities)){const th=e.state?.seatIn;if(typeof th!=='string')continue;ins.add(th);const sp=e.p as number[],sh=typeof e.state?.seatHeight==='number'?e.state.seatHeight:0,m=entityLayer.drawnMoveAt(th,[sp[0],sp[1]+sh,sp[2]]);if(!m)continue;carryPoint(e.p as number[],m);bodiesMoved.set(id,m.clone());const h=people.posedOnLastDraw(id)?people.bodyObject(id):null;if(h)carry(h,m);}  /* (#8118: one that this draw did not pose is there already) */entityLayer.carrying(ins);}
           games.update(sampled.entities,depictedTick);entityLayer.setJuggled(games.juggledSets);
           bodyModels.sync(records,sampled.entities);
           const sampledFloaters=new Map(Object.entries(sampled.entities).flatMap(([id,e])=>{const body=recordedBody(records[id]?.body,e.state);if(body?.family!=='floater')return [];const url=admittedBodyUrl(body.modelUrl,apiPath('').replace(/\/$/,''));return [[id,{...body,...(url?{modelUrl:url}:{})} as NonNullable<Entity['body']>]] as [string,NonNullable<Entity['body']>][];}));
           floaters.sync(sampledFloaters);
-          if(initialGate&&!initialSnapshot){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
+          if(initialGate&&!initialSnapshot&&mayListOpening(!!past.current,!!v2History())){const gate=initialGate;initialSnapshot=true;const initialRecords=structuredClone(records),initialEntities=structuredClone(sampled.entities),floaterIds=[...sampledFloaters.keys()];initialBodyIds=Object.keys(initialEntities).filter(id=>initialRecords[id]?.kind==='human');if(peopleByView){peopleLater=!anyPersonInView(camera,initialBodyIds.map(id=>initialEntities[id]!.p));arrivalMark(peopleLater?'people-later':'people-wait');if(!peopleLater){bodyModels.held=false;startTemplates();}}const names=new Set<string>();for(const [id,e]of Object.entries(initialEntities)){if(initialRecords[id]?.kind!=='human')continue;const body=recordedBody(initialRecords[id]?.body,e.state);if(body?.family==='floater'||body?.modelUrl)continue;names.add(templateNameFor(id,PEOPLE));}if(!peopleLater){for(const name of names)gate.require('Person '+name,()=>requireTemplate(name));gate.require('Initial Soul bodies',()=>bodyModels.readyInitial(initialRecords,initialEntities));}if(floaterIds.length)gate.require('Initial ceramic bodies',async()=>{floaters.retryInitial(floaterIds);await floaters.readyInitial(floaterIds);});gate.seal();}
 
           if(publication&&oldKit)nativeSocialDraw??=new oldKit.WorldNativeSocialDraw();
           if(nativeSocialDraw)nativeSocialDraw.update(people,publication,take,records,sampled,appearanceProfiles.nativeSocial);else people.setFixtureDrawReplacement(null);
@@ -1180,7 +1187,9 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
         } catch (e) {
           entityLayer.clearSupplementalStairs();
           if(people&&!(people instanceof WorldLightPeople))people.setSupplementalStairs([]);
+          if (brokenTake === null) brokenSince = now;
           if (brokenTake !== take.id) { brokenTake = take.id; console.warn('live view: a recorded moment could not be drawn', e); }
+          if (initialGate && openingGivesUp(!!past.current, initialSnapshot && !!shown.current.take, now - brokenSince)) { goLive(); sayLinkNote(LINK_NOTES.noHistory); }
         }
       }
 
@@ -1298,6 +1307,7 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       // a new line shows on the next frame, not at the next refresh (trial of 0.137: the bubble came about 2.5 s after say)
       else if(speakingClock.version!==paintedSpeaking)for(const [id,l] of labels){const tag=l.obj.element as HTMLElement;paintSpeakingDot(l.bubble.element as HTMLElement,id,context.current.publishSpeechAnchors,performance.now(),camera.position.distanceTo(l.head),l.live&&l.obj.visible&&tag.style.display!=='none'&&tag.style.visibility!=='hidden');paintedBubble(id,l);}
       paintedSpeaking=speakingClock.version;
+      speechLayer.group.visible=speechShown.look!=='off'; // #10938
       speechLayer.update(speeches,Date.now(),soulId=>{const drawnTag=labels.get(soulId);if(drawnTag?.live&&alive.has(soulId))return drawnTag.head.clone();/* #7054: on the drawn head, as the bubble */const id=s.conn.replica.souls.get(soulId)?.entityId,e=id?at.entities[id]:null;if(!id||!e)return null;const body=recordedBody(records[id]?.body,e.state),b=body?.family==='floater'?floaterBody(body):null;return speechHead.set(e.p[0],e.p[1]+(b?b.hoverHeight+b.radius+.05:1.95),e.p[2]).clone();});
       for (const [id, l] of labels) if (!alive.has(id)) { l.live = false; l.obj.visible = false; l.bubble.visible = false; if (!s.conn.replica.souls.has(id)) { labelScene.remove(l.obj, l.bubble); l.obj.element.remove(); l.bubble.element.remove(); labels.delete(id); } }
       if (!focus && thingId) {
@@ -1427,6 +1437,8 @@ export function LiveWorld({ sim, selected, onSelect, onThing, onChipNote, onView
       if(shotMode){const pin=shotPin();if(pin){controls.target.fromArray(pin.at);camera.position.fromArray(pin.eye);camera.up.set(0,1,0);camera.lookAt(controls.target);}}  // lookrace: a look's camera is held exactly until the capture
       setDepthFitView(camera,cameraGround.heightAt(scene,camera.position.x,camera.position.z),eyes?0:viewing==='manual'&&context.current.manualNavigation==='free'?undefined:camera.position.distanceTo(controls.target));  // #10677: where the picture begins (daylight.ts fits it as it draws)
       composeVisibleViewport(camera, host.clientWidth, host.clientHeight, entityLayer.active ? undefined : context.current.viewportInsets, newFollowed ? newFollow?.pose?.fov ?? logicalFov : logicalFov);  // new worlds: a centred projection (no inset view offset: it skews the view and moves the pivot off the screen centre)
+      // #8118: the camera of this picture is final: whom it has brought into view is posed now, not a picture late
+      if(viewerLive){aimBodyViewer();for(const id of people?.catchUp()??[]){const m=bodiesMoved.get(id),h=m&&people?.bodyObject(id);if(h)carry(h,m);}}
       cameraLog?.end();
       if(fadeOverride.size&&!past.current){const states=new Map<string,FadingState>(),now=performance.now();
         for(const soul of s.conn.replica.souls.values()){const v=fadeOverride.get(soul.name.toLowerCase());if(!v)continue;if(!fadeSince.has(soul.id))fadeSince.set(soul.id,now);
@@ -1513,7 +1525,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
         // on a 4x phone: the town appeared ~1.5 s after the card) and the compile below covers its lights
         if(context.current.edenExpansion){const until=performance.now()+15_000;while(expansionWantedNow!==false&&!expansionFailed&&!past.current&&!expansion?.group.visible&&performance.now()<until){await new Promise(r=>setTimeout(r,100));if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;}}
         await prepareStaticRendering();if(abort.signal.aborted||initialGate!==gate||!gate.attached)return;await compileInitialPrograms();})();void prepared.then(()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationComplete(gate.generation);},()=>{if(!abort.signal.aborted&&initialGate===gate)gate.preparationFailed('Rendering preparation');});}
-      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&!lookNext.waiting&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');liveAt??=now;}}
+      if (!renderer.getContext().isContextLost()) {if(at.take&&!holdDraw&&!lookNext.waiting&&initialGate?.snapshot().stage==='first-frame')initialGate.firstFrame(initialGate.generation);drawnTick.current = at.take&&initialGate?.snapshot().stage==='ready' ? at.tick : null;if(drawnTick.current!==null){arrivalMark('first-live-frame');if(liveAt===null){liveAt=now;const idle=(window as {requestIdleCallback?:(f:()=>void,o?:{timeout:number})=>void}).requestIdleCallback,go=()=>{if(!abort.signal.aborted)void loadInside();};if(idle)idle(go,{timeout:3000});else setTimeout(go,500);}}}
       // A paused seek is a discrete displayed moment. Publish its first drawn
       // frame immediately; moving playback retains the existing 250ms cadence.
       const pausedFrameChanged = !!past.current && !past.current.playing &&
@@ -1529,6 +1541,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
           const rendered=!!floaters.object(soul.entityId)||!!people?.bodyObject(soul.entityId)||!!standIns.getObjectByName(soul.entityId);
           return [{soulId:soul.id,point:label.head.toArray() as [number,number,number],rendered}];
         }):[];
+        placeHeads(points,camera); // #10938
         let speechAnchors:ReturnType<typeof projectSpeechAnchors>|undefined;
         if(context.current.publishSpeechAnchors&&(!points.length||(initialGate&&(['waiting','downloading','preparing','first-frame'].includes(initialGate.snapshot().stage)||(!arrivalCardDone&&performance.now()<20_000)))))speechAnchors=[];  // F12: none under the arrival card, its ready frame included (that pass held /w/eden's card ~0.15 s at 4x after initial-ready) (the visibility pass cost /w/eden ~0.3 s at 4x before its card). P1: nobody to place: skip the visibility pass over every mesh (~1 ms a frame on Eden 2026)
         else if(context.current.publishSpeechAnchors)try{
@@ -1564,7 +1577,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       const next=swipe.step(followed,here.map(x=>x.id),dir,performance.now(),()=>{
         const perf=performance.now(),now=perf/1000,speaking=new Map<string,{thread:string;at:number}>();
         for(const [soulId,sp] of speakingNow){const id=r.souls.get(soulId)?.entityId;if(id&&frame[id])speaking.set(id,{thread:sp.thread,at:now-(perf-sp.since)/1000});}
-        const score=interestScores(here.map(x=>({id:x.entityId,p:frame[x.entityId].p,activity:frame[x.entityId].activity})),speaking,now);
+        const score=interestScores(here.map(x=>directed(x.entityId,frame[x.entityId],records[x.entityId],rideCarriers,water)),speaking,now);
         return soulRing(followed,here.map(x=>({id:x.id,entityId:x.entityId,p:frame[x.entityId].p})),score);
       });
       if(!next){c.onChipNote?.('The only Soul here');return;}
@@ -1763,6 +1776,7 @@ if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer
       hasEntity: id => !!shown.current.entities[id],
       select: (soulId, entityId) => { context.current.onSelect(soulId); context.current.setThing(entityId); },
       seek: (tick, now) => playbackCommands.current?.seek(tick, now) ?? Promise.resolve(),
+      streamNow: () => serverNow(context.current.sim),
       live: () => playbackCommands.current?.live(),
       setPlaying: playing => playbackCommands.current?.setPlaying(playing) ?? false,
     }));
