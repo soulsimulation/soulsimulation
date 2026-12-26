@@ -85,7 +85,9 @@ function inMetres(x, key) {
  */
 export function ofKind(path) {
   const entry = JSON.parse(readFileSync(new URL(`../../../../../content/kinds/${path}.json`, import.meta.url), 'utf8')), { shape, table } = entry.looks;
-  const shapes = shape.shapes.map(({ role, pivot, ...s }) => Object.fromEntries(Object.entries(KIT_ROLES.includes(role) ? { ...s, role, ...(pivot ? { pivot } : {}) } : s).map(([k, x]) => [k, inMetres(x, k)])));
+  // a part no row of the table moves is drawn with the rest
+  const moves = new Set(table.flatMap((r) => (r.part ? [r.part] : Object.values(r.at ?? {}))));
+  const shapes = shape.shapes.map(({ role, pivot, ...s }) => Object.fromEntries(Object.entries(KIT_ROLES.includes(role) && moves.has(role) ? { ...s, role, ...(pivot ? { pivot } : {}) } : s).map(([k, x]) => [k, inMetres(x, k)])));
   const state = Object.fromEntries([...new Set(table.map((r) => r.field))].map((k) => { const f = entry.state[k];
     if (!['bool', 'enum', 'int'].includes(f?.type) || f.unit === 'permille') throw new Error(`${path}: no picture of its field ${k}`);
     return [k, f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: f.type === 'int' ? 'number' : 'bool', default: f.default }]; }));
