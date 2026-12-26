@@ -38,3 +38,15 @@ test('a small thing keeps its 10 m box, and one whose footprint cannot be worked
   assert.deepEqual(layer.viewBounds(), [-15, -15, 15, 15]);
   layer.dispose();
 });
+
+test('#10979: a page opens on one of two settlements, never the ground between; viewBounds stays the whole', async () => {
+  const shed = (id: string, x: number, z: number) => ({ id, p: [x, z] as [number, number], boxes: [{ c: [x, z] as [number, number], half: [2, 2] as [number, number], yaw: 0, y0: 0, y1: 3 }] });
+  const row = (at: number, n: number) => Array.from({ length: n }, (_, i) => shed(`${at}-${i}`, at + (i % 3) * 8, Math.floor(i / 3) * 8));
+  const two = await layerWith([...row(0, 7), ...row(600, 9)]), one = await layerWith(row(0, 7));
+  assert.deepEqual(two.viewBounds(), [-10, -10, 626, 26]); assert.deepEqual(two.arrivalBox(), [590, -10, 626, 26]);
+  assert.deepEqual(one.arrivalBox(), one.viewBounds());
+  const g = globalThis as { location?: unknown }, had = Object.getOwnPropertyDescriptor(g, 'location');
+  try { Object.defineProperty(g, 'location', { value: { search: '?nearM=35' }, configurable: true }); assert.deepEqual(two.arrivalBox(), two.viewBounds(), 'a page that fills in opens as before'); }
+  finally { if (had) Object.defineProperty(g, 'location', had); else delete g.location; }
+  two.dispose(); one.dispose();
+});

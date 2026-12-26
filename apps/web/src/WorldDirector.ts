@@ -46,6 +46,8 @@ export type DirectorInput = {
   landmarks: readonly Landmark[];
   /** DIRECTOR2: entity id → when it arrived in the world (WorldDirector fills this from what it has seen). */
   arrivals?: ReadonlyMap<string, number>;
+  /** #10979: Souls there as the page opened, whose figures may come later: one of them who can be filmed at last is no arrival. */
+  waited?: ReadonlySet<string>;
   /** #5182: the page's daylight (0 night, 1 noon), or null/absent when unknown (then never night). */
   daylight?: number | null;
   /** #6508: the bodies of the viewer's own Souls present (empty or absent: the plain programme). */
@@ -461,7 +463,7 @@ export class WorldDirector {
     const now = input.now, first = this.seen.size === 0, out = new Map<string, number>();
     for (const b of input.bodies) {
       const s = this.seen.get(b.id);
-      if (!s || now - s[1] > 20) this.seen.set(b.id, [first || (this.started !== null && now - this.started < OPENING) ? -Infinity : now, now]);
+      if (!s || now - s[1] > 20) this.seen.set(b.id, [first || input.waited?.has(b.id) || (this.started !== null && now - this.started < OPENING) ? -Infinity : now, now]);
       else s[1] = now;
       const at = this.seen.get(b.id)![0];
       if (Number.isFinite(at)) out.set(b.id, at);
