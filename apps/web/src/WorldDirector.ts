@@ -526,7 +526,7 @@ export class WorldDirector {
     const floor = this.floor(input, all);
     this.act(input, all);
     // (#11098: several of the rules keep the choice on screen; one the page has refused is none)
-    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && !this.banned.has(found.key) && !this.talkAlias(found.key, this.talkBanned) ? found : this.always(input, raw);
+    const found = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor), choice = found && this.refusedUntil(found) <= now ? found : this.always(input, raw);
     if (choice) this.soulFirst = false;
     // Cut discipline: at most one cut per MIN_CUT seconds (a subject the solver rejected before any cut on screen is the only
     // exception, #7069).
@@ -644,13 +644,16 @@ export class WorldDirector {
     this.recentLandmarks = [...this.recentLandmarks, l.id].slice(-6); this.viewAt.set(l.id, now); this.lastView = now;
     return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now };
   }
-  /** #11098: until when the page's refusal of this choice holds, its Soul alone under either name (a walker's turn, itself). */
-  private refusedUntil(key: string, focus: string) { return Math.max(-Infinity, ...[key, 'cast:' + focus, 'soul:' + focus].map(k => this.banned.get(k) ?? -Infinity), this.talkBanned.get(this.talkRaw.get(key) ?? '') ?? -Infinity); }
+  /** #11098: until when the page's refusal of this choice holds; a Soul alone under either name (a walker's turn, itself). */
+  private refusedUntil(c: DirectorChoice) {
+    const names = c.kind === 'subjects' && c.members.length === 1 ? [c.key, 'cast:' + c.focus, 'soul:' + c.focus] : [c.key];
+    return Math.max(this.talkBanned.get(this.talkRaw.get(c.key) ?? '') ?? -Infinity, ...names.map(k => this.banned.get(k) ?? -Infinity));
+  }
   /** #11098: the rules found nothing: never nothing while there is something to show (the page would keep a dead picture). The Soul on
    *  screen goes on (as it was: no cut, no new turn, so whatever happens takes over by the rules above), else the best other
    *  one awake, idle or not, else the view shown longest ago; with none of these the one refused longest ago, REFUSED_AGAIN s on. */
   private always(input: DirectorInput, raw: readonly SubjectChoice[]): DirectorChoice | null {
-    const now = input.now, cur = this.current, until = (c: SubjectChoice) => this.refusedUntil(c.key, c.focus);
+    const now = input.now, cur = this.current, until = (c: SubjectChoice) => this.refusedUntil(c);
     const bodies = input.bodies.filter(b => !b.inWater && !input.asleep?.has(b.id) && !/sleeping|swimming/.test(activityScore(b.activity).label)), up = new Set(bodies.map(b => b.id));
     const on = cur?.kind === 'subjects' && up.has(cur.focus) && until(cur) <= now ? cur : null;
     // (a walker at rest HOLD_LIMIT at most without a cut or a fresh angle, as #5708 has it, while there is anything else)
@@ -661,8 +664,9 @@ export class WorldDirector {
       const free = pool.filter(c => until(c) <= now && c.focus !== on?.focus), other = this.draw(free.filter(c => !this.isCooling(c.key)), input, c => c.score) ?? this.draw(free, input, c => c.score);
       if (other) return other;
     }
-    if (cur?.kind === 'landmark' && input.landmarks.some(l => l.id === cur.landmark.id)) return cur;
-    const l = [...input.landmarks].sort((a, b) => (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
+    const views = input.landmarks.filter(l => !this.banned.has('landmark:' + l.id));
+    if (cur?.kind === 'landmark' && views.some(l => l.id === cur.landmark.id)) return cur;
+    const l = views.sort((a, b) => (this.viewAt.get(a.id) ?? -Infinity) - (this.viewAt.get(b.id) ?? -Infinity))[0];
     if (l) { this.viewAt.set(l.id, now); this.lastView = now; return { kind: 'landmark', key: 'landmark:' + l.id, label: l.label, score: LANDMARK_SCORE, landmark: l, since: now }; }
     if (on) return on;
     // (its refusal stands: refused again, the 40 s begin anew, so it is asked for once in REFUSED_AGAIN s)
@@ -1071,7 +1075,7 @@ export class WorldDirector {
     const inStory = new Set((input.stories ?? []).filter(s => live(s, input.now)).flatMap(s => s.members));
     let best: { id: string; at: number; g: number } | null = null;
     for (const b of input.bodies) {
-      if (inStory.has(b.id) || !this.walker(input, b.id) || this.refusedUntil('cast:' + b.id, b.id) > input.now) continue; // (#11098: nor one the page has just refused)
+      if (inStory.has(b.id) || !this.walker(input, b.id)) continue;
       const at = this.shown.subject.get(b.id) ?? -Infinity, g = this.random();
       if (!best || at < best.at || (at === best.at && g > best.g)) best = { id: b.id, at, g };
     }
