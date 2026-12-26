@@ -216,10 +216,10 @@ test('a place in a packed crowd: at eye height beside the crowd, looking at it',
   } finally { f.done(); }
 });
 
-test('a place at one\'s feet: no step back, the view goes down as far as needed, at most 25 degrees', () => {
-  for (const [z, seen] of [[0.6, false], [1.5, false], [2, true], [3, true]] as const) { const f = page({ eye: [0, 1.7, z], at: [0, 0, 0] }); try {
+test('a place near one\'s feet: no step back; the view goes down for it, at most 16 degrees, and stays level when that is not enough', () => {
+  for (const [z, seen] of [[0.6, false], [1.5, false], [2, false], [2.5, true], [3, true]] as const) { const f = page({ eye: [0, 1.7, z], at: [0, 0, 0] }); try {
     const was = f.camera.position.z;  // OrbitControls keeps 2 m from the point looked at
-    f.twice(800, 450); land(f); const v = f.view(); assert.ok(Math.hypot(v.p.x, v.p.z) <= was + 0.01, `${z}: no step back, ${v.p.toArray()}`); assert.ok(v.pitch >= -25.01 && v.pitch < (z < 3 ? -11 : -3), `${z}: ${v.pitch}`); assert.equal(f.inPicture(new THREE.Vector3()), seen, `${z}: in the picture`);
+    f.twice(800, 450); land(f); const v = f.view(); assert.ok(Math.hypot(v.p.x, v.p.z) <= was + 0.01, `${z}: no step back, ${v.p.toArray()}`); assert.ok(seen ? v.pitch >= -16.01 && v.pitch <= -3.99 : Math.abs(v.pitch + 4) < 0.01, `${z}: ${v.pitch}`); assert.equal(f.inPicture(new THREE.Vector3()), seen, `${z}: in the picture`);
   } finally { f.done(); } }
 });
 
@@ -235,5 +235,21 @@ test('the choice in slices: the same answer as at once, a few rays a frame; a mo
     const world: LandingWorld = { bodies: [], ground: () => 0, solid: (o, d, far) => { rays++; t += 1; return d[1] < 0 && o[1] / -d[1] <= far ? o[1] / -d[1] : null; } }, click: Click = { eye: [0, 40, 40], yaw: 0, point: [0, 0, 0], normal: null, half: 0.4142, aspect: 16 / 9 }, once = landing(click, world);
     performance.now = () => t; const next = choosing(world, (w) => landing(click, w), 5); let found = null, slices = 0; for (; !found && slices < 500; slices++) { rays = 0; found = next(); most = Math.max(most, rays); }
     assert.deepEqual(found!.chosen, once); assert.ok(most <= 7 && slices > 3, `${most} rays in a slice, ${slices} slices`);
+  } finally { performance.now = now; }
+});
+
+test('a Soul that floats or stands high: its head is well in the picture', () => {
+  for (const size of [DESK, PHONE]) for (const up of [0, 1, 2, 3, 5]) for (const eye of [[0, 40, 30], [10, 1.7, 12]]) { const soul = { at: [3, up, -2] as const, face: [0, 0, 1] as const }, f = page({ size, eye, at: [3, up + 1, -2], bodies: [soul], focus: () => ({ soul }) }); try {
+    f.twice(f.W / 2, f.H / 2); land(f); const [, y] = f.px(new THREE.Vector3(3, up + LANDING.head, -2)); assert.ok(y >= f.H * 0.12 && y < f.H * 0.6, `${up} m up from ${eye}: the head at ${((y / f.H) * 100).toFixed(0)} %`); assert.ok(f.view().pitch <= 20.01 && f.view().pitch >= -8.01);
+  } finally { f.done(); } }
+});
+
+test('a choice that takes too long ends with the best stand so far', () => {
+  const now = performance.now; let t = 0; try {
+    // walls all round, some metres off: no stand is good, so every ray is wanted
+    const world: LandingWorld = { bodies: [], ground: () => 0, solid: (o, d, far) => { t += 10; const wall = d[1] === 0 || Math.abs(d[1]) < 0.3 ? 3.1 : Infinity, down = d[1] < 0 ? o[1] / -d[1] : Infinity, v = Math.min(wall, down); return v <= far ? v : null; } };
+    const click: Click = { eye: [0, 40, 40], yaw: 0, point: [0, 0, 0], normal: null, half: 0.4142, aspect: 16 / 9 }; performance.now = () => t;
+    const run = (limit: number) => { t = 0; const next = choosing(world, (w) => landing(click, w), 8, () => true, limit); let found = null, slices = 0; for (; !found && slices < 5000; slices++) { t += 16; found = next(); } return { found: found!.chosen!, t }; }, whole = run(Infinity), short = run(1500);
+    assert.ok(whole.t > 6000, `${whole.t} ms without a limit`); assert.ok(short.t < 1500 + 5000 && short.t < whole.t, `${short.t} ms`); assert.ok(Math.abs(short.found.eye[1] - LANDING.eye) < 0.01);
   } finally { performance.now = now; }
 });

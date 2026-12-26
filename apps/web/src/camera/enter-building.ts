@@ -140,9 +140,11 @@ export function stands(w: LandingWorld, eye: V3, clear: number, body: number, hi
 }
 
 type Sight = { eye: V3; yaw: number; score: number };
+/** The world, and whether the time to choose is over. */
+type Timed = LandingWorld & { late?: () => boolean };
 /** The best view of a room: a grid of places and 24 headings judged on its outline and its things alone, then the best of them on
  *  the drawn scene. `seen`: what should be in the picture; `seed`: the place the mouse points at. */
-function bestView(w: LandingWorld, c: Click, r: Room, boxes: readonly Box[], seed: XZ, seen: V3 | null, ways: readonly Opening[] = [], memo?: Map<string, unknown>): Sight | null {
+function bestView(w: Timed, c: Click, r: Room, boxes: readonly Box[], seed: XZ, seen: V3 | null, ways: readonly Opening[] = [], memo?: Map<string, unknown>): Sight | null {
   // a window or a door in the picture gives light and shows where one is: worth a few metres of room
   const past = (eye: V3, u: V3, l: number) => (ways.some((o) => lies(o, go(eye, u, l))) ? l + E.light : l);
   const xs = r.ring.map((p) => p[0]), zs = r.ring.map((p) => p[1]), big = r.area > 4 * E.near ** 2, x0 = Math.max(Math.min(...xs), big ? seed[0] - E.near : -Infinity), x1 = Math.min(Math.max(...xs), big ? seed[0] + E.near : Infinity), z0 = Math.max(Math.min(...zs), big ? seed[1] - E.near : -Infinity), z1 = Math.min(Math.max(...zs), big ? seed[1] + E.near : Infinity);
@@ -164,7 +166,7 @@ function bestView(w: LandingWorld, c: Click, r: Room, boxes: readonly Box[], see
   return list.sort((a, b) => b.score - a.score); });
   const asked = new Map<V3, V3 | null>(); let best: Sight | null = null, tried = 0;
   for (const s of list) {
-    if (best && s.score + 0.8 < best.score || asked.size > 24 || tried > 40) break;
+    if (w.late?.() || best && s.score + 0.8 < best.score || asked.size > 24 || tried > 40) break;
     let eye = asked.get(s.eye);
     if (eye === undefined) {
       // the floor there: a stairwell has none, a thing the page draws and the nodes do not name is stood on by nobody
@@ -188,10 +190,11 @@ const inside = (r: Room, v: Sight, seen: V3 | null): Entry => { const u = dir(v.
 /** What one stands on outside at (x, z), near the height `y`. */
 function floorOut(w: LandingWorld, x: number, z: number, y: number): number | null { const g = w.ground(x, z), top = Math.max(y, g ?? y) + 1.9, d = w.solid([x, top, z], DOWN, top - Math.min(y, g ?? y) + 4), h = d === null ? null : top - d; return h === null ? g : g === null ? h : Math.max(g, h); }
 /** Before an opening, on the outside: facing it (`turned` 0) or looking away from the house. */
-function before(w: LandingWorld, rooms: readonly Room[], o: Opening, away: boolean): Landing | null {
+function before(w: Timed, rooms: readonly Room[], o: Opening, away: boolean): Landing | null {
   const out = o.b === null ? o.way : back(o.way), base = Math.atan2(out[0], -out[2]), front: V3 = [o.at[0] + out[0] * 0.5, 0, o.at[2] + out[2] * 0.5]; let best: Landing | null = null, most = -Infinity;
   const g = floorOut(w, front[0], front[2], o.at[1]) ?? o.at[1], over = Math.max(0, o.at[1] - g), steps = away ? E.leave : over > 1 ? [over * 2.2, over * 1.6, ...E.step] : E.step;
   for (const far of steps) for (const aside of E.aside) {
+    if (w.late?.()) return best;
     const u = dir(base + aside), x = o.at[0] + u[0] * far, z = o.at[2] + u[2] * far, y = floorOut(w, x, z, over > 1 ? g : o.at[1]); if (y === null || y - o.at[1] > 1.2) continue;
     const eye: V3 = [x, y + E.outside, z]; if (roomAt(rooms, eye, 0.5) || !stands(w, eye, 0.5, 1.2, E.outside)) continue;
     const door: V3 = [front[0], away ? eye[1] : o.at[1] + 1.2, front[2]]; if (!clearLine(w, eye, door) && !away) continue;
@@ -208,7 +211,7 @@ function before(w: LandingWorld, rooms: readonly Room[], o: Opening, away: boole
 // ---- a room that is only drawn
 
 /** Behind the clicked face: a floor with a roof over it, walls round a good part of it and a way to look out; null: there is none. */
-export function drawnRoom(w: LandingWorld, c: Click, center: V3 | null): { room: Room; seed: XZ } | null {
+export function drawnRoom(w: Timed, c: Click, center: V3 | null): { room: Room; seed: XZ } | null {
   const p = c.point, n = c.normal; if (!n) return null;
   const flat = Math.hypot(n[0], n[2]), seeds: V3[] = [];
   if (Math.abs(n[1]) < 0.6) for (const d of [1.1, 2, 3.2]) for (const up of [0, 1.5]) {
@@ -217,6 +220,7 @@ export function drawnRoom(w: LandingWorld, c: Click, center: V3 | null): { room:
   }
   if (n[1] > 0.3) { seeds.push([p[0], p[1] - 0.3, p[2]]); if (center) seeds.push([(p[0] + center[0]) / 2, p[1] - 0.3, (p[2] + center[2]) / 2]); for (const [x, z] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) seeds.push([p[0] + x, p[1] - 0.3, p[2] + z]); }
   for (const s of seeds) {
+    if (w.late?.()) break;
     let from = s[1];
     for (let storey = 0; storey < 3; storey++) {
       const d = w.solid([s[0], from, s[2]], DOWN, 14), g = w.ground(s[0], s[2]), y = Math.max(d === null ? -Infinity : from - d, g ?? -Infinity); if (y === -Infinity || y > from) break;
@@ -250,10 +254,13 @@ const kept = <T>(memo: Map<string, unknown> | undefined, key: string, make: () =
 export const roomIn = (nodes: Nodes, p: V3, memo?: Map<string, unknown>) => roomAt(kept(memo, 'rooms', () => roomsOf(nodes)), p, 0.3)?.id ?? null;
 /** Where this click leads into or out of a building; 'stay': it means nothing (a bare wall from inside); null: it is no click on a
  *  building, or nobody can stand in it or before a door of it. */
-export function enterBuilding({ click: c, world: w, nodes, thing, memo }: Ask): Entry | 'stay' | null {
+export function enterBuilding({ click: c, world, nodes, thing, memo }: Ask): Entry | 'stay' | null {
+  // when the time to choose is over (landing.ts, `choosing`): the best so far, and no further room is looked at
+  let asked = 0; const w: Timed = { ...world, late: () => world.cut !== undefined && asked > world.cut, solid: (from, u, far) => { asked++; return world.solid(from, u, far); } };
   const p = c.point, off: V3 = [p[0] - c.eye[0], p[1] - c.eye[1], p[2] - c.eye[2]], l = Math.hypot(...off) || 1, ray: V3 = [off[0] / l, off[1] / l, off[2] / l], all = nodes ? kept(memo, 'rooms', () => roomsOf(nodes)) : [], whole = (id: string) => kept(memo, `b ${id}`, () => buildingOf(nodes!, all, id));
   const enter = (b: Building, order: readonly Room[], seed: V3, seen: V3 | null) => {
     for (const r of order.slice(0, 8)) {
+      if (w.late?.()) break;
       const n = r.ring.length, mx = r.ring.reduce((t, q) => t + q[0] / n, 0), mz = r.ring.reduce((t, q) => t + q[1] / n, 0);
       // in a dome near the place; where nobody can stand there (its ribs, a pool), farther in
       for (const k of r.area > 4 * E.near ** 2 ? [0, 0.4, 1] : [0]) {

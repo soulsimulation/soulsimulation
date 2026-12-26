@@ -52,8 +52,8 @@ const FLY_SECONDS = .8, MARKER_SECONDS = .9;
 const DIP_SECONDS = .36, DIP_DARK = .12;
 /** #10951: on the way into a building the eye first goes on toward what was clicked, this long and to this far before it, and the dark falls over the last DIP_DARK of it. */
 const APPROACH_SECONDS = .5, APPROACH_STOP = 1.5;
-/** #10950: a frame's share for choosing a landing (ms), and the frames it waits for large models' triangle cells. */
-const CHOOSE_MS = 8, CHOOSE_FRAMES = 60;
+/** #10950: a frame's share for choosing a landing (ms), the frames it waits for large models' triangle cells, and the time after which the best so far is taken (ms). */
+const CHOOSE_MS = 8, CHOOSE_FRAMES = 60, CHOOSE_LIMIT = 1500;
 /** C1 zoom. One wheel notch (100 px) moves the eye ZOOM_PER_PIXEL*100 ≈ 12% of the way toward (or away from) the point
  * under the cursor, eased over ~ZOOM_EASE s; a trackpad pinch (ctrl+wheel) counts 10x per pixel like OrbitControls. */
 export const ZOOM_PER_PIXEL = .0012, ZOOM_EASE = .08;
@@ -412,15 +412,21 @@ export class WorldRtsCamera {
     const land=this.pickLand(x,y);return land&&{point:land,normal:null};
   }
   /** The first thing under the pointer that needs no waiting: a large mesh without its triangle cells is its box. The land counts too, and
-   *  a box the eye is in (the land's own mesh has one) does not. */
+   *  a box the eye is in, or the land's own, does not. */
   private pickLate(x:number,y:number):THREE.Vector3|null{
     const land=this.pickLand(x,y),ray=this.pointerRay(x,y),eye=ray.ray.origin.clone(),box=new THREE.Box3(),at=new THREE.Vector3();let first=land;
     const take=(p:THREE.Vector3)=>{const d=p.distanceTo(eye);if(d>.5&&(!first||d<first.distanceTo(eye)))first=p.clone();};
     RAYS.under(this.o.pickRoots(),ray,o=>{
       if(!shown(o))return false;if(!large(o)||cellsReady(o,0))return true;
-      if(!(o as THREE.InstancedMesh).isInstancedMesh){box.setFromObject(o);if(!box.containsPoint(eye)&&ray.ray.intersectBox(box,at))take(at);}return false;
+      if(!(o as THREE.InstancedMesh).isInstancedMesh){box.setFromObject(o);if(!box.containsPoint(eye)&&ray.ray.intersectBox(box,at)&&!(land&&box.distanceToPoint(land)<.1&&this.isLand(box)))take(at);}return false;
     },h=>{if((h.object as THREE.Mesh).isMesh)take(h.point);});
     return first;
+  }
+  /** Whether a box is the land's own: somewhere in it the land reaches the upper half. (A house has the land at its foot.) */
+  private isLand(box:THREE.Box3):boolean{
+    const scene=this.o.scene(),{min,max}=box,N=8;if(!scene)return false;if(max.y-min.y<.5)return true;
+    for(let i=0;i<=N;i++)for(let k=0;k<=N;k++){const h=cameraGround.heightAt(scene,min.x+(max.x-min.x)*i/N,min.z+(max.z-min.z)*k/N);if(h!==null&&h>(min.y+max.y)/2)return true;}
+    return false;
   }
   private pickLand(x:number,y:number):THREE.Vector3|null{
     this.camera.updateMatrixWorld();const {ray}=this.pointerRay(x,y),far=Math.max(600,this.farLimit()*1.5),scene=this.o.scene(),ground=scene?cameraGround.along(scene,ray.origin,ray.direction,far):null;if(ground)return ground;
@@ -587,13 +593,14 @@ export class WorldRtsCamera {
     const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
     const {world,ready}=this.landingWorld(hit.point),memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
-    const next=choosing(world,w=>{
+    const next=choosing(world,all=>{
+      let mine=0;const w:LandingWorld={...all,solid:(a,u,far)=>{mine++;return all.solid(a,u,far);}};
       const entry=enterBuilding({click,world:w,nodes,thing,memo});  // #10951: does this click mean "go inside", or out again?
       if(entry==='stay'||!entry&&!found)return 'stay' as const;
-      const to=entry&&!entry.met?null:landing(click,w),there=!entry||!!to&&roomIn(nodes!,to.eye,memo)===entry.room;  // a thing or the floor in the room: the landing before it, when that is in the room
+      const to=entry&&!entry.met?null:landing(click,all.cut===undefined?all:{...all,cut:Math.max(0,all.cut-mine)}),there=!entry||!!to&&roomIn(nodes!,to.eye,memo)===entry.room;  // a thing or the floor in the room: the landing before it, when that is in the room
       if(entry&&!there)return {to:entry.to,place:new THREE.Vector3(...entry.pivot),lead:entry.how==='doorstep'?wayThere(w,eye,entry.to.eye):null,toward:hit.point};
       return to&&{to,place:hit.point,lead:wayThere(w,eye,to.eye),toward:null};
-    },CHOOSE_MS,ready);
+    },CHOOSE_MS,ready,CHOOSE_LIMIT);
     const seek=()=>{const at=next()?.chosen;return at===undefined?null:()=>{if(at&&at!=='stay')this.flyToShot(at.to,at.place,at.lead,at.toward);else{this.flight=null;if(!at)this.flyTo(hit.point);}};},now=seek();if(now){now();return;}
     const view=this.camera.getWorldDirection(new THREE.Vector3()),here={yaw:this.heading(),pitch:pitchOf(view)};
     this.flyToShot({eye,...here},hit.point);Object.assign(this.flight!,{seconds:Infinity,land:{from:here,to:{eye,...here},lead:1,seek}});
@@ -603,10 +610,10 @@ export class WorldRtsCamera {
   /** The way the picture is turned, by its right hand: looking down, the gaze has none. */
   private heading(){this.camera.updateMatrixWorld();const right=new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld,0);return Math.atan2(right.z,right.x);}
   private landingWorld(place:THREE.Vector3):{world:LandingWorld;ready:(ms:number)=>boolean}{
-    let roots=drawnNear(this.o.solids?.()??this.o.pickRoots(),this.camera.position,place,45),waited=0,prepared=false;const scene=this.o.scene(),ray=this.columnCaster,met:THREE.Object3D[]=[];
+    let roots=drawnNear(this.o.solids?.()??this.o.pickRoots(),this.camera.position,place,45),waited=0,prepared=false;const begun=performance.now();const scene=this.o.scene(),ray=this.columnCaster,met:THREE.Object3D[]=[];
     const ready=(ms:number)=>{
       if(prepared)return true;const until=performance.now()+ms;waited++;
-      const late=roots.filter(({o})=>!cellsReady(o,Math.max(0,until-performance.now())));if(late.length&&waited<=CHOOSE_FRAMES)return false;
+      const late=roots.filter(({o})=>!cellsReady(o,Math.max(0,until-performance.now())));if(late.length&&waited<=CHOOSE_FRAMES&&performance.now()-begun<CHOOSE_LIMIT/2)return false;
       if(late.length)roots=roots.filter(x=>!late.includes(x));return prepared=true;  // one that changes every frame is never ready
     };
     const world:LandingWorld={bodies:this.o.bodies?.()??[],ground:(x,z)=>scene?cameraGround.heightAt(scene,x,z):null,solid:(from,dir,far)=>{

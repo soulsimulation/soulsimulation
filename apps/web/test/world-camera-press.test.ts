@@ -308,3 +308,15 @@ test('#10950 the wheel at a house of 1.5 million triangles, not prepared yet: it
     for(let i=0;i<40;i++)f.wheel(W/2,H/2,-120,1,1);f.frame(60);assert.ok(f.camera.position.z>5&&f.camera.position.distanceTo(f.rts.pivot)>=NEAR_LIMIT-.01,`${n}: ${f.camera.position.toArray()}`);
   }finally{f.done();}}
 });
+
+test('#10950 a land mesh that is not prepared is no box: over a valley the wheel goes down to the land; a house from straight above still stops it',()=>{
+  const valley:Ground=(x)=>Math.min(40,Math.abs(x)*.8),f=page({ground:valley,eye:[0,90,30],target:[0,0,0]}),now=performance.now;let t=0;try{
+    performance.now=()=>t+=5;  // no frame finishes the land's cells
+    const land=f.things.children[0] as THREE.Mesh;const on=()=>{land.geometry.attributes.position.needsUpdate=true;f.frame();};
+    for(let i=0;i<60;i++){f.send(f.canvas,'wheel',W/2,H/2,{deltaY:-120});on();}for(let i=0;i<60;i++)on();assert.ok(f.rts.pivot.y<2&&f.camera.position.y<20,`eye ${f.camera.position.toArray()}, pivot ${f.rts.pivot.toArray()}`);
+  }finally{performance.now=now;f.done();}
+  const g=page({eye:[0,60,2],target:[0,0,0]});try{
+    const m=new THREE.Mesh(new THREE.BoxGeometry(20,12,10,600,600,8),new THREE.MeshBasicMaterial());m.position.set(0,6,0);g.things.add(m);g.things.updateMatrixWorld(true);
+    for(let i=0;i<40;i++)g.wheel(W/2,H/2,-120,1,1);g.frame(60);assert.ok(g.camera.position.y>12,`${g.camera.position.toArray()}`);
+  }finally{g.done();}
+});

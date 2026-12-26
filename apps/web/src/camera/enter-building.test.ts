@@ -122,6 +122,13 @@ test('chosen a slice a frame, the answer is the same one, and the rooms are read
     assert.deepEqual(got.chosen, enterBuilding({ click: c, world: p.w, nodes: p.nodes, thing: null }));
   }
 });
+test('when the time to choose is over the search ends soon, with the best so far or none, never with a bad place', () => {
+  // six rooms full of shelves: the longest search there is
+  const full = ['hall', 'kitchen', 'bedroom'].map((id) => node(`${id}-shelf`, 'shelf', id, [0, 0, 0])), p = place(house(full)), wall: LandingWorld = { ...p.w, solid: (a, u, far) => (u[1] === -1 && a[2] < 3 ? 0.2 : p.w.solid(a, u, far)) };
+  const run = (world: LandingWorld, limit: number) => { let rays = 0; const memo = new Map<string, unknown>(), c = click(p.w, [1, 1.7, 16], [2, 4.5, 3]), next = choosing({ ...world, solid: (a, u, far) => { rays++; return world.solid(a, u, far); } }, (w) => enterBuilding({ click: c, world: w, nodes: p.nodes, thing: null, memo }), 0, () => true, limit); let got = next(), before = rays; for (let i = 0; !got && i < 9999; i++) { before = rays; got = next(); } assert.ok(got); return { at: got.chosen, last: rays - before, rays }; };
+  const whole = run(wall, Infinity), cut = run(wall, -1); assert.ok(cut.rays < whole.rays / 2 && cut.last < 80, `${cut.rays} of ${whole.rays} rays, ${cut.last} in the last slice`);
+  const at = run(p.w, -1).at; if (at && at !== 'stay') good(p.w, at, at.how === 'inside' ? p.b.rooms.find((r) => r.id === at.room)!.y0 : 0, 'cut short');
+});
 test('a house seen through both windows of the one before it is the one that was clicked', () => {
   const p = place(house([windowAt('behind', 'bedroom', 2, -3, Math.PI), node('barn', 'barn', 'land', [2, 0, -24]), node('bf', 'floor', 'barn', [0, 0, 0]), node('loft', 'room', 'bf', [0, 0.1, 0], { outline: oblong(9, 7), fields: { 9: 3000 } } as Partial<MapNode>)]));
   const e = got(enterBuilding({ click: { ...click(p.w, [2, 6, 16], [2, 4.4, 3]), point: [2, 1.6, -20.3], normal: [0, 0, 1] }, world: p.w, nodes: p.nodes, thing: 'barn' })); assert.equal(e.how, 'inside'); assert.equal(e.room, 'loft');

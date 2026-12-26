@@ -19,6 +19,8 @@ export type LandingWorld = {
   ground: (x: number, z: number) => number | null;
   /** The Souls here now. */
   bodies: readonly Body[];
+  /** After this many rays the time was up: the best stand found by then is taken. */
+  cut?: number;
 };
 export type Click = {
   /** The visitor's eye and heading (radians; 0 looks along -z, + turns right). */
@@ -50,8 +52,8 @@ export const LANDING = {
   clear: 0.6, body: 1.5, headroom: 0.3,
   /** A surface this far over the land is no ground (m). */
   raised: 0.6,
-  /** A place nearer than `near` lies at one's feet: one looks down this far to have it in the picture (radians). */
-  feet: -25 * DEG,
+  /** A Soul's head over its feet (m), and how high in the picture it may be (of half the picture). */
+  head: 2, top: 0.7,
   /** The rays one choice may ask. Past it, the best stand found so far is taken. */
   rays: 1400,
   /** A thing larger than this (half its diagonal, m) is walked on or stood before, not looked at as one piece. */
@@ -60,7 +62,7 @@ export const LANDING = {
 
 /** The world, with the rays that may still be asked. */
 type Asked = LandingWorld & { left: number; /** How good the stand just found is, for choosing among some. */ score: number };
-const metered = (w: LandingWorld): Asked => { const m: Asked = { ground: w.ground, bodies: w.bodies, left: LANDING.rays, score: 0, solid: (from, dir, far) => { m.left--; return w.solid(from, dir, far); } }; return m; };
+const metered = (w: LandingWorld): Asked => { const m: Asked = { ground: w.ground, bodies: w.bodies, left: LANDING.rays, score: 0, solid: (from, dir, far) => { if (asked++ === w.cut) m.left = 0; m.left--; return w.solid(from, dir, far); } }; let asked = 0; return m; };
 
 const DOWN: V3 = [0, -1, 0], UP: V3 = [0, 1, 0], L = LANDING;
 const flat = (x: number, z: number) => Math.hypot(x, z);
@@ -122,7 +124,8 @@ function foot(w: LandingWorld, at: V3, out: V3): Mut3 | null {
   return null;
 }
 
-const FEET = [-12, -16, -20].map((d) => d * DEG).concat(L.feet);
+/** For a place near one's feet. Nearer than about 2 m none does, and the view stays level: the horizon counts more than the ground. */
+const FEET = [-12 * DEG, -16 * DEG];
 /** The place in the picture from `eye`: a pitch between `down` and `up`, the usual one when that does; null: none does. */
 function pitchFor(c: Click, eye: V3, yaw: number, p: V3): number | null {
   const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]], f = ahead(yaw), on = d[0] * f[0] + d[2] * f[2], side = -d[0] * f[2] + d[2] * f[0];
@@ -157,9 +160,6 @@ function standAt(w: LandingWorld, x: number, z: number, near: number, step: numb
   return eye;
 }
 
-/** Whether `p` lies at one's feet, too near even for the usual look down. */
-const lowFor = (eye: V3, yaw: number, p: V3) => { const f = ahead(yaw), on = (p[0] - eye[0]) * f[0] + (p[2] - eye[2]) * f[2]; return on > -0.3 && on < L.near && p[1] < eye[1] - 1; };
-
 type Wish = {
   /** What is stood before, and the point there that must be in clear sight. */
   base: V3; sight: V3; /** The last metres before it are its own. */ short?: number;
@@ -183,7 +183,7 @@ function stand(w: Asked, c: Click, wish: Wish): Landing | null {
     const yaw = wish.look ? yawTo(eye, wish.look) : wish.yaw + turn, pitches = wish.keep.map((p) => pitchFor(c, eye, yaw, p)), kept = pitches.every((p) => p !== null);
     let open = openAhead(w, eye, yaw, 8); const on = ahead(yaw);
     if (w.ground(eye[0] + on[0] * 15, eye[2] + on[2] * 15) === null && w.ground(eye[0], eye[2]) !== null) open = Math.min(open, wish.open - 0.5);  // out over the edge of the land
-    const at: Landing = { eye, yaw: wrap(yaw), pitch: pitches[0] ?? (wish.keep[0] && lowFor(eye, yaw, wish.keep[0]) ? L.feet : L.pitch) };
+    const at: Landing = { eye, yaw: wrap(yaw), pitch: pitches[0] ?? L.pitch };
     const sides = kept && open >= wish.open || wish.settle ? filled(w, c, eye, yaw, Math.min(far * 0.8, 12)) : 6;  // clearly nearer than the place
     if (kept && open >= wish.open && sides <= 1) return at;
     if (!wish.settle) continue;
@@ -222,9 +222,11 @@ export function landing(c: Click, world: LandingWorld): Landing | null {
     return low ? Math.max(0.5, Math.min(s, Math.max(on, 0.5))) : s;
   };
   if (c.soul) {
+    // the view comes up as far as a floating Soul's head needs, not farther than 20 degrees
+    const lift = (at: Landing | null): Landing | null => { const b = c.soul!.at; return at && { ...at, pitch: Math.max(at.pitch, Math.min(20 * DEG, Math.atan2(b[1] + L.head - at.eye[1], flat(b[0] - at.eye[0], b[2] - at.eye[2])) - Math.atan(c.half * L.top))) }; };
     const b = c.soul.at, up = Math.max(0, b[1] - (floorAt(w, b[0], b[2], b[1] - 3) ?? b[1])), far = reach(L.soul + up * 1.5, L.soul, b), face = yawTo([b[0] + c.soul.face[0], 0, b[2] + c.soul.face[2]], [b[0], 0, b[2]]), crowd = w.bodies, others = Object.assign(w, { bodies: crowd.filter((o) => flat(o.at[0] - b[0], o.at[2] - b[2]) > 0.3) }), chest: V3 = [b[0], b[1] + 1.2, b[2]];
     const wish = { base: b, sight: chest, look: b, far: [Math.max(far, 2.4), 3.4], open: 2.2, step: 0.8, keep: [b, chest], settle: false };
-    return stand(others, c, { ...wish, yaw: face, turns: TURNS.slice(0, 5) }) ?? stand(others, c, { ...wish, yaw: c.yaw, turns: TURNS, settle: true }) ?? anywhere(w, c, b);
+    return lift(stand(others, c, { ...wish, yaw: face, turns: TURNS.slice(0, 5) }) ?? stand(others, c, { ...wish, yaw: c.yaw, turns: TURNS, settle: true }) ?? anywhere(w, c, b));
   }
   const thing = c.thing, tall = (r: number) => Math.max(r * 2.4, 2.6), small = thing && thing.radius <= L.large ? thing : null, s = surface(w, c);
   if (small && !('floor' in s && p[1] - (floorAt(w, p[0], p[2], s.floor - 2) ?? p[1]) < 0.05 && small.center[1] - s.floor < 0.1)) {
@@ -264,13 +266,15 @@ export function landing(c: Click, world: LandingWorld): Landing | null {
 
 /** The choice in slices, for a page that draws on meanwhile: call it once a frame, until it answers. Every answer of the world is kept
  *  in the order it was asked for; a slice asks again from the start, gets the kept ones at once and goes on for `ms`. `ready`: false
- *  while something the rays meet is still being prepared. */
-export function choosing<T>(world: LandingWorld, choose: (w: LandingWorld) => T, ms: number, ready: (ms: number) => boolean = () => true): () => { chosen: T } | null {
-  const kept: (number | null)[] = [], bodies = [...world.bodies];
+ *  while something the rays meet is still being prepared. After `limit` ms the best stand so far is the answer. */
+export function choosing<T>(world: LandingWorld, choose: (w: LandingWorld) => T, ms: number, ready: (ms: number) => boolean = () => true, limit = Infinity): () => { chosen: T } | null {
+  const kept: (number | null)[] = [], bodies = [...world.bodies], begun = performance.now(); let rays = 0, cut: number | undefined;
   return () => {
     if (!ready(ms)) return null;
-    let i = 0, until = 0; const ask = (from: () => number | null) => { if (i < kept.length) return kept[i++]; if (!until) until = performance.now() + ms; else if (performance.now() > until) throw LATER; const v = from(); kept.push(v); i++; return v; };
-    try { return { chosen: choose({ bodies, solid: (a, u, far) => ask(() => world.solid(a, u, far)), ground: (x, z) => ask(() => world.ground(x, z)) }) }; } catch (e) { if (e === LATER) return null; throw e; }
+    if (cut === undefined && performance.now() - begun > limit) cut = rays;  // asked again from the start, the choice ends at the same ray
+    let ray = 0;
+    let i = 0, until = 0; const ask = (from: () => number | null) => { if (i < kept.length) return kept[i++]; if (cut !== undefined) until = Infinity; else if (!until) until = performance.now() + ms; else if (performance.now() > until) throw LATER; const v = from(); kept.push(v); i++; return v; };
+    try { return { chosen: choose({ bodies, cut, solid: (a, u, far) => { const v = ask(() => world.solid(a, u, far)); rays = Math.max(rays, ++ray); return v; }, ground: (x, z) => ask(() => world.ground(x, z)) }) }; } catch (e) { if (e === LATER) return null; throw e; }
   };
 }
 const LATER = Symbol('later');
