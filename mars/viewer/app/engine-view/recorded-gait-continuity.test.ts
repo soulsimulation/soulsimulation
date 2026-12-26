@@ -62,3 +62,16 @@ test('each part is added up once, though the page asks for all it keeps at every
   assert.ok(once.reads > 0, 'the count works');
   assert.equal(seen.reads, parts.length * once.reads);
 });
+
+test('#8116: a new part is counted on from the last one: the parts that are kept are not gone through again', () => {
+  const gait = new RecordedGaitContinuity(), seen = { reads: 0 }, parts = Array.from({ length: 12 }, (_, i) => {
+    const p = part(i, [{ id: 'ann' }, { id: 'bo', steps: i }]), all = p.take.finalState.entities;
+    (p.take.finalState as { entities: unknown }).entities = new Proxy(all, { get: (t, k, r) => { seen.reads++; return Reflect.get(t, k, r); } });
+    return p;
+  });
+  const reads = parts.slice(0, 11).map((p, i) => { seen.reads = 0; gait.offsets(parts.slice(0, i + 1), p); return seen.reads; });
+  seen.reads = 0;
+  near(gait.offsets(parts, parts[11]), { ann: metres(20 * 11), bo: metres(55) }, 'all twelve');
+  assert.equal(seen.reads, reads[2], `the twelfth part costs as many looks as the third: ${reads}`);
+  near(gait.offsets(parts, parts[4]), { ann: metres(80), bo: metres(6) }, 'an earlier one, after');
+});

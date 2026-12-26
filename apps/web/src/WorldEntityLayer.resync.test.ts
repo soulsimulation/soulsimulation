@@ -52,7 +52,7 @@ test('a full snapshot (the worker had no baseline) equal to what we hold: nothin
   assert.ok(!!f.d(f.a.id)?.frozen && !!f.d(f.b.id)?.frozen, 'still frozen');
 });
 
-test('a moved thing is re-posed at once (no easing) and the other is left frozen; a missing one goes; a new one eases in', async () => {
+test('a moved thing is re-posed at once (no easing) and the other is left frozen; a missing one goes; a new one is on its place', async () => {
   const f = await fixture(); const draws = drawCalls(f.inner);
   const next = plain(f.model, 13);
   const moved = next.entities.find((e) => e.id === f.a.id)!; (moved as unknown as { p: number[] }).p = [6, 0, 0];
@@ -66,7 +66,7 @@ test('a moved thing is re-posed at once (no easing) and the other is left frozen
   const da = f.d(f.a.id)!; assert.equal(da.settled, false, 'out of settled: the next frame thaws and re-poses it'); assert.equal(da.to.p.x, 6); assert.ok(da.dur < 0.01, 'no easing for a thing already drawn');
   f.frame(); assert.equal(!!da.frozen, false, 'thawed'); assert.equal(da.obj.position.x, 6, 'at its new place on the first frame');
   assert.equal(f.d(f.b.id)?.removing, true, 'eases out (then leaves the drawn set)'); assert.equal(f.model.entities.has(f.b.id), false);
-  const dn = f.d('e_new')!; assert.ok(!!dn, 'drawn'); assert.ok(dn.dur > 0.5, 'a new thing eases in');
+  const dn = f.d('e_new')!; assert.ok(!!dn, 'drawn'); assert.ok(dn.dur < 0.01, 'a new thing stands: it came while the page was not looking');
   for (let i = 0; i < 80; i++) f.frame();
   assert.equal(f.inner.drawn.has(f.b.id), false, 'gone once eased out');
   assert.ok(!!f.d(f.a.id)?.frozen, 'the moved one settles and freezes again at its new place'); assert.equal(f.d(f.a.id)!.obj.position.x, 6);
@@ -146,12 +146,12 @@ for (const instanced of [false, true]) test(`new supported output is full-size a
   assert.deepEqual(f.d(child.id)!.obj.position.toArray(),[expected.x,expected.y,expected.z]);assert.equal(f.d(child.id)!.obj.scale.x,expected.s);
 });
 
-test('a child of a newly created surface parent keeps ordinary God creation easing',async t=>{
+test('a child of a newly created surface parent drops in with it',async t=>{
   const f=await fixture();t.after(()=>f.layer.dispose());
   const parent={id:'new-parent',name:'new-parent',def:'core/table@1',in:{parent:'world'},p:[8,0,4],by:'god',born:0,v:1} as Entity;
   const child={id:'new-output',name:'output',def:'core/bowl@1',in:{parent:parent.id,slot:'top'},p:[0,0],by:'god',born:0,v:1} as Entity;
   f.layer.applyEdge([{type:'edge',kind:'world-diff',seq:11,by:'god',diff:{upserts:[parent,child],removes:[],defs:[],tiles:[]}} as never]);
-  const d=f.d(child.id)!;assert.equal(d.obj.position.y,d.to.p.y+40);assert.equal(d.obj.scale.x,.2);assert.equal(d.dur,2.5);
+  const d=f.d(child.id)!;assert.equal(d.obj.position.y,d.to.p.y+3);assert.equal(d.obj.scale.x,1);assert.equal(d.dur,.6);
 });
 
 // #1809: native completion provenance is persisted on the entity; the envelope alone is not authority.
@@ -160,8 +160,8 @@ for(const def of ['core/chair@2','core/bowl@2'])for(const by of ['engine','god']
  const r=applyBatch(f.model,{ops:[{op:'place',def,name:'crafted-output',p:[8,4],r:.7}]},by,3);assert.equal(r.result.accepted,true,JSON.stringify(r.result));
  const child=structuredClone(f.model.get('crafted-output')!),expected=f.model.worldPose(child);assert.equal(child.by,by);f.model.delete(child.id);const before=plain(f.model,10);
  f.layer.applyEdge([{type:'edge',kind:'world-diff',seq:11,by:'engine',diff:{upserts:[child],removes:[],defs:[],tiles:[]}} as never]);
- const verify=()=>{const d=f.d(child.id)!;if(by==='engine'){assert.deepEqual(d.obj.position.toArray(),[expected.x,0,expected.z]);assert.equal(d.obj.scale.x,1);assert.ok(d.dur<.01);f.frame();assert.deepEqual(d.obj.position.toArray(),[expected.x,0,expected.z]);}else{assert.equal(d.obj.position.y,40);assert.ok(Math.abs(d.obj.scale.x-.2)<1e-12);assert.equal(d.dur,2.5);}};verify();
- f.model.delete(child.id);(f.inner as unknown as {unload(id:string):void}).unload(child.id);const next=plain(f.model,12);next.entities.push(child as never);await f.inner.applyDelta(diffSnapshots(before,next),new Set(),f.inner.signal);verify();
+ const verify=(again=false)=>{const d=f.d(child.id)!;if(by==='engine'||again){assert.deepEqual(d.obj.position.toArray(),[expected.x,0,expected.z]);assert.equal(d.obj.scale.x,1);assert.ok(d.dur<.01);f.frame();assert.deepEqual(d.obj.position.toArray(),[expected.x,0,expected.z]);}else{assert.equal(d.obj.position.y,3);assert.ok(Math.abs(d.obj.scale.x-.5)<1e-12);assert.equal(d.dur,.6);}};verify();
+ f.model.delete(child.id);(f.inner as unknown as {unload(id:string):void}).unload(child.id);const next=plain(f.model,12);next.entities.push(child as never);await f.inner.applyDelta(diffSnapshots(before,next),new Set(),f.inner.signal);verify(true);
 });
 test('native ground output keeps existing construction refinement priority',async t=>{
  const f=await fixture();t.after(()=>f.layer.dispose());const child={id:'native-refinement',name:'native-refinement',def:'core/chair@2',in:{parent:'world'},p:[8,4],by:'engine',born:0,v:1} as Entity;
