@@ -569,7 +569,8 @@ async function run(stream: URL) {
       const nodes = asPlayed(ids.map(idOf)).nodes.filter((n) => drawn.has(n.id)).map(wordsIn), there = new Set(nodes.map((n) => n.id));
       return { nodes, removed: ids.filter((id) => !there.has(id)) };
     },
-    post: (e) => post({ t: 'early', e }),
+    // A page that has shown nothing yet has nothing to change: the edit is held, and is in its first picture (showAll).
+    post: (e) => { if (known.size) post({ t: 'early', e }); },
   });
   edited = (to) => { if (!hidden && player && active) void early.told(to); };
   // #4535: a baseline in a format this page's bundle cannot read is never played: the page reloads for the new one
