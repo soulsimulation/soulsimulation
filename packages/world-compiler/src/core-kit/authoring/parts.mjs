@@ -13,18 +13,21 @@ export const PARTS = {
   // books, seats and beds
   bookshelf: 'storage/bookshelf', chair: 'seating/chair', sofa: 'seating/sofa', bed: 'rest/bed',
   // water, garden and yard
-  bathtub: 'washing/bathtub', drinking_fountain: 'washing/drinking_fountain', trough: 'washing/trough', washbasin: 'washing/washbasin', bird_table: 'garden/bird_table', birdbath: 'garden/birdbath', firewood: 'garden/firewood', sandpit: 'floors/sandpit',
+  bathtub: 'washing/bathtub', drinking_fountain: 'washing/drinking_fountain', trough: 'washing/trough', washbasin: 'washing/washbasin', bird_table: ['garden/bird_table', 0.1], birdbath: 'garden/birdbath', firewood: 'garden/firewood', sandpit: 'floors/sandpit',
 };
 
-const NEAR = 0.06, GEOMETRY = ['at', 'size', 'r', 'r2', 'h', 'polygon', 'profile', 'path', 'yaw', 'pitch', 'roll', 'arc'];
+const NEAR = 0.06, GEOMETRY = ['size', 'r', 'r2', 'h', 'polygon', 'profile', 'path', 'yaw', 'pitch', 'roll', 'arc'], TURNS = ['yaw', 'pitch', 'roll'];
 const near = (a, b) => (Array.isArray(a) ? Array.isArray(b) && a.length === b.length && a.every((x, i) => near(x, b[i])) : typeof a === 'number' ? typeof b === 'number' && Math.abs(a - b) <= NEAR : a === b);
-const same = (a, b) => a.kind === b.kind && GEOMETRY.every((k) => (['yaw', 'pitch', 'roll'].includes(k) ? near(a[k] ?? 0, b[k] ?? 0) : near(a[k], b[k])));
+/** How far a shape of the picture is from one of the entry's, when it is of the same form, size and colour name; else more than any. */
+const off = (a, b, tint) => (a.kind === b.kind && a.tint === tint && GEOMETRY.every((k) => (TURNS.includes(k) ? near(a[k] ?? 0, b[k] ?? 0) : near(a[k], b[k]))) ? Math.hypot(...a.at.map((x, k) => x - b.at[k])) : Infinity);
 
 /** Whether a shape of `def` stands in the way as the kit works it out for one with no name: it still does once it is a part. */
 const solid = (s, def) => !s.role && kitPhysics(kitArgs.parse({ ...def.make.args, shapes: [s] })).colliders.length > 0;
 
-/** `def` with the parts its entry's looks table names: a shape the picture has already gets the part's name, one it has not is added. */
-export function withParts(def, path) {
+/** `def` with the parts its entry's looks table names: a shape the picture has already gets the part's name, one it has not is added.
+ *  `within`: how far apart the two may stand, m. */
+export function withParts(def, from) {
+  const [path, within] = Array.isArray(from) ? from : [from, NEAR];
   const entry = JSON.parse(readFileSync(new URL(`../../../../../content/kinds/${path}.json`, import.meta.url), 'utf8')), { shape, table } = entry.looks;
   const moves = new Set(table.flatMap((r) => (r.part ? [r.part] : Object.values(r.at ?? {}))));
   const shapes = def.make.args.shapes.map((s) => ({ ...s })), taken = new Set();
@@ -32,8 +35,12 @@ export function withParts(def, path) {
     if (!moves.has(role)) continue;
     if (!KIT_ROLES.includes(role)) throw new Error(`${path}: ${role} is no part the page can move`);
     const part = Object.fromEntries(Object.entries({ ...rest, ...(pivot ? { pivot } : {}) }).map(([k, x]) => [k, inMetres(x, k)]));
-    const i = shapes.findIndex((s, j) => !taken.has(j) && same(s, part));
-    if (i >= 0) { taken.add(i); shapes[i] = { ...shapes[i], collide: shapes[i].collide ?? solid(shapes[i], def), role, ...(part.pivot ? { pivot: part.pivot } : {}) }; }
+    const far = shapes.map((s, j) => (taken.has(j) ? Infinity : off(s, part, tint))), i = far.indexOf(Math.min(...far));
+    if (far[i] <= within) {
+      const { when, ...was } = shapes[i]; taken.add(i);
+      // a `when` that reads the thing's state is the table's to say now
+      shapes[i] = { ...was, ...(when && !when.startsWith('@') ? { when } : {}), collide: was.collide ?? solid(shapes[i], def), role, ...(part.pivot ? { pivot: part.pivot } : {}) };
+    }
     else { taken.add(shapes.length); shapes.push({ ...part, collide: false, role, ...(tint ? { color: shape.palette[tint] } : {}) }); }
   }
   for (const p of moves) if (!shapes.some((s) => s.role === p)) throw new Error(`${path}: nothing is its part ${p}`);
