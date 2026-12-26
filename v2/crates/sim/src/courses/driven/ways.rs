@@ -55,6 +55,9 @@ const INTO: [i64; 8] = [
 ];
 /// How far off its lane it may come in a bend back into it, µm.
 const PAST: i64 = 300_000;
+/// How often it is tried to come into its lane over the ground, each time from the same place to a point twice as far down
+/// it: turned about to one close by, it faces too far off the lane to bend into it.
+const TRIES: usize = 4;
 /// Turned by less than this it faces down its lane, millidegrees; and by how much more it may be turned as it comes into it:
 /// so much the lane itself bends over a few metres.
 const FACES: i64 = 2_000;
@@ -481,6 +484,22 @@ fn plan(roads: &[Road], make: &Make, from: Pose, to: Xz) -> Option<(Vec<Xz>, boo
 struct Track(Vec<(i64, Pose)>);
 
 impl Track {
+    /// The lane along `line`. Where that begins or ends too near a corner for the bend there, it begins at the corner, or
+    /// goes past it straight to its end: the road is not left for the last few metres before one.
+    fn along(seek: &Seek, mut line: Vec<Xz>) -> Option<Track> {
+        loop {
+            if let Some(track) = Track::new(seek, &line) {
+                return Some(track);
+            }
+            let n = line.len().checked_sub(2).filter(|n| *n > 0)?;
+            let (first, last) = (apart(line[0], line[1]), apart(line[n], line[n + 1]));
+            if first.min(last) > 2 * seek.make.turn {
+                return None;
+            }
+            line.remove(if first <= last { 0 } else { n });
+        }
+    }
+
     fn new(seek: &Seek, line: &[Xz]) -> Option<Track> {
         let ways: Vec<Xz> = line.windows(2).map(|w| unit(w[0], w[1])).collect();
         let far: Vec<i64> = line.windows(2).map(|w| apart(w[0], w[1])).collect();
@@ -607,10 +626,10 @@ fn aside(pose: Pose, off: i64, by: i64) -> Pose {
 
 /// What a thing that goes by the roads does next.
 enum Does {
-    /// Comes into its lane so far along or later; `true` once the ground was searched for a way to it.
-    Joins(i64, bool),
-    /// Goes over the ground to its lane there.
-    Goes(Box<Seek>, i64),
+    /// Comes into its lane so far along or later; how often the ground was searched for a way to it.
+    Joins(i64, usize),
+    /// Goes over the ground to its lane there, for the so manieth time.
+    Goes(Box<Seek>, i64, usize),
     /// Drives its lane, so far along.
     Drives(i64),
     /// Goes from its lane to the point.
@@ -624,8 +643,9 @@ struct ByRoad {
     leaves: i64,
     stands: bool,
     to: Xz,
-    /// What is found of the way.
+    /// What is found of the way, and how much of it there was where it last set off over the ground.
     way: Vec<Pose>,
+    kept: usize,
     does: Does,
     /// What the searches over the ground spent that are over.
     spent: usize,
@@ -642,14 +662,15 @@ enum Step {
 impl ByRoad {
     fn new(seek: &Seek, from: Pose, to: Xz) -> Option<ByRoad> {
         let (line, stands) = plan(&seek.ground.roads, &seek.make, from, to)?;
-        let track = Track::new(seek, &line)?;
+        let track = Track::along(seek, line)?;
         Some(ByRoad {
             leaves: track.all() - if stands { 0 } else { seek.make.turn },
             stands,
             track,
             to,
             way: vec![from],
-            does: Does::Joins(0, false),
+            kept: 1,
+            does: Does::Joins(0, 0),
             spent: 0,
         })
     }
@@ -674,25 +695,40 @@ impl ByRoad {
             return Step::Not;
         }
         match &mut self.does {
-            Does::Joins(from, asked) => {
-                let (from, asked) = (*from, *asked);
-                if let Some((line, by)) = self.joins(seek, from) {
+            Does::Joins(from, tried) => {
+                let (from, tried) = (*from, *tried);
+                let off = apart(self.last().at, self.track.pose(from).at);
+                let mut joined = self.joins(seek, from, (2 * off).max(8 * seek.make.turn));
+                if joined.is_none() {
+                    // Again from where it set off: to a point farther down its lane, and at last as far down it as it takes.
+                    self.way.truncate(self.kept);
+                    if tried == TRIES {
+                        joined = self.joins(seek, from, i64::MAX);
+                    }
+                }
+                if let Some((line, by)) = joined {
                     self.way.extend(line);
                     self.does = Does::Drives(by);
-                } else if asked {
+                } else if tried == TRIES {
                     return Step::Not;
                 } else {
-                    let aim = self.toward_it(&seek.make);
-                    self.does = Does::Goes(self.seeks(seek, aim), 0);
+                    let aim = match tried {
+                        0 => self.toward_it(&seek.make),
+                        _ => {
+                            let far = (2 * seek.make.turn) << tried;
+                            self.track.pose((from + far).min(self.leaves)).at
+                        }
+                    };
+                    self.does = self.over(seek, aim, from, tried + 1);
                 }
             }
-            Does::Goes(over, by) => match over.go(slice) {
+            Does::Goes(over, by, tried) => match over.go(slice) {
                 None => {}
                 Some(Found::Way(way)) => {
-                    let by = *by;
+                    let (by, tried) = (*by, *tried);
                     self.spent += over.spent();
                     self.way.extend(way.into_iter().skip(1));
-                    self.does = Does::Joins(by, true);
+                    self.does = Does::Joins(by, tried);
                 }
                 Some(_) => return Step::Not,
             },
@@ -720,6 +756,12 @@ impl ByRoad {
         }
     }
 
+    /// Over the ground from where it is to `aim`, and there into its lane from `by` along it on.
+    fn over(&mut self, seek: &Seek, aim: Xz, by: i64, tried: usize) -> Does {
+        self.kept = self.way.len();
+        Does::Goes(self.seeks(seek, aim), by, tried)
+    }
+
     /// The point from which a thing that comes over the ground bends into its lane; the lane itself, when it is beside it.
     fn toward_it(&self, make: &Make) -> Xz {
         let (from, lane) = (self.last(), self.track.pose(0));
@@ -734,9 +776,9 @@ impl ByRoad {
         on(lane.at, way, -before.min(far / 2))
     }
 
-    /// From where it stands into its lane, not before `from` along it, in a bend as wide as there is room for: its way, and
-    /// how far along the lane it is then.
-    fn joins(&self, seek: &mut Seek, from: i64) -> Option<(Vec<Pose>, i64)> {
+    /// From where it stands into its lane, not before `from` along it nor more than `most` past that, in a bend as wide as
+    /// there is room for: its way, and how far along the lane it is then. So it does not go along beside its road for long.
+    fn joins(&self, seek: &mut Seek, from: i64, most: i64) -> Option<(Vec<Pose>, i64)> {
         let pose = self.last();
         let (turns, full) = (seek.make.turn, full(&seek.make));
         let mut wides = vec![full, full / 2, full / 4];
@@ -748,8 +790,9 @@ impl ByRoad {
             (i128::from(wide) * i128::from(off) / i128::from(ONE)) as i64
         };
         for wide in wides {
-            for far in INTO.map(|by| from + by) {
-                if far > self.leaves {
+            for down in INTO {
+                let far = from + down;
+                if far > self.leaves || down > most {
                     break;
                 }
                 let lane = self.track.pose(far);
@@ -923,7 +966,7 @@ impl ByRoad {
         self.does = match on {
             Some(on) => {
                 let aim = self.track.pose((on + 4 * SQUARE).min(self.leaves)).at;
-                Does::Goes(self.seeks(seek, aim), on)
+                self.over(seek, aim, on, 1)
             }
             None if most == self.leaves => Does::Leaves(self.seeks(seek, self.to)),
             None => return Step::Not,
