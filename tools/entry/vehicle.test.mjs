@@ -131,6 +131,22 @@ test('#10182: a ride whose stops lie apart says its line: what it goes along, wh
   x = copy(load('content/kinds/rides/cable_car.json')); x.ride.turn_mm = 9000; refused(x, 'ride.turn_mm', 'unknown key');
 });
 
+test('#10926: a line may say the place it is driven from: one the world gives to nobody unasked, that one act takes', () => {
+  const e = copy(load('content/kinds/vehicles/open_bus.json'));
+  assert.equal(e.ride.line.driver, 'seat_4');
+  assert.deepEqual(e.forms.take_the_wheel.effects.map(x => x.into), ['seat_4']);
+  // Without the word it goes by itself, as the train does.
+  let x = copy(e); delete x.ride.line.driver; assert.deepEqual(F.validateEntry(x), []);
+  assert.equal(load('content/kinds/vehicles/locomotive.json').ride.line.driver, undefined);
+  x = copy(e); x.ride.line.driver = 'seat_9'; refused(x, 'ride.line.driver', 'one body, sitting');
+  x = copy(e); x.ride.line.driver = 'seat_1'; refused(x, 'ride.line.driver', 'nobody unasked');
+  x = copy(e); x.slots.seat_4.by_name = 'yes'; refused(x, 'slots.seat_4.by_name', 'nobody who did not ask');
+  x = copy(e); x.slots.rack = {admits: 'thing', most: 1, at_mm: [0, 0, 0], by_name: true}; refused(x, 'slots.rack.by_name', "body's slot");
+  // No act may pick it for whoever leaves the place out.
+  x = copy(e); x.forms.board.takes.seat.of.push('seat_4'); refused(x, 'forms.board.takes.seat.of', 'without "seat_4"');
+  x = copy(e); delete x.forms.board.takes.seat.of; refused(x, 'forms.board.takes.seat.of', 'without "seat_4"');
+});
+
 test('A2b: the sailboat is a vehicle on deep water, steered from its helm at the tiller (#7376), with dismount cases', () => {
   const e = load('content/kinds/vehicles/sailboat.json');
   assert.deepEqual(F.validateEntry(e), []);

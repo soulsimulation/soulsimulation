@@ -30,9 +30,10 @@ export function dayIndexOf(m: Map<number, unknown>): DayIndex {
   return rows;
 }
 
+export type Found = { day: number; start: number; key: string; sha: Uint8Array; thinned: boolean; after: () => Promise<DayIndex[number] | null>; later: () => Promise<number | null> };
 /** V4's walk, the worker's seek: the last bundle that starts at or before `at`, back over days with no bundle before it
  *  or no index at all to the newest day that has one, and where the bundle after it starts (`later`: on over the days
- *  after, to now's, null when none is written yet). The archiver writes a day's index with its first bundle and the next
+ *  after, to now's, null when none is written yet; `after`: that bundle's row). The archiver writes a day's index with its first bundle and the next
  *  day's, empty, ahead of it (v2/docs/archive.md), so the day after a day with a bundle has one from its first minute;
  *  a day after a still day has none until its first bundle, and the walk asks for it and goes on past it. Bounded by the
  *  world's first day (`floor`, its first moment, the page's), else a year back, never before day 0; and by now (`nowUs`,
@@ -41,7 +42,7 @@ export function dayIndexOf(m: Map<number, unknown>): DayIndex {
  *  imported world's clock reads as the wall's), so the wall's day is one its export will not reach for years.
  *  `thinned`: bundles between the two may be gone (#10378), so what the first shows is older than `at`. */
 export async function walk(at: number, nowUs: number, floor: number | undefined, dayIndex: (day: number) => Promise<DayIndex | null>):
-  Promise<{ day: number; key: string; sha: Uint8Array; thinned: boolean; later: () => Promise<number | null> } | null> {
+  Promise<Found | null> {
   const now = Math.floor(nowUs / DAY_US);
   const lowest = Math.max(Math.floor(at / DAY_US) - 365, 0, floor === undefined ? 0 : Math.floor(floor / DAY_US));
   for (let day = Math.min(Math.floor(at / DAY_US), now); day >= lowest; day--) {
@@ -50,12 +51,12 @@ export async function walk(at: number, nowUs: number, floor: number | undefined,
     while (i >= 0 && ix![i][0] > at) i--;
     if (!ix || i < 0) continue;
     const [start, key, sha] = ix[i], thinned = start < (ix.thinned ?? -Infinity);
-    const later = async () => {
-      if (ix[i + 1]) return ix[i + 1][0];
-      for (let d = day + 1; d <= now; d++) { const first = (await dayIndex(d))?.[0]; if (first) return first[0]; }
+    const after = async () => {
+      if (ix[i + 1]) return ix[i + 1];
+      for (let d = day + 1; d <= now; d++) { const first = (await dayIndex(d))?.[0]; if (first) return first; }
       return null;
     };
-    return { day, key, sha, thinned, later };
+    return { day, start, key, sha, thinned, after, later: async () => (await after())?.[0] ?? null };
   }
   return null;
 }

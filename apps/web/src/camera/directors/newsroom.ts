@@ -23,8 +23,8 @@ export type Director = {
   reject(key: string, now: number, atOnce?: boolean): void;
   remember(r: ShotRecord): void;
   noteCut(now: number): void; /** The camera is on its slow way to another view of the same scene. */ noteMove?(now: number): void; noteFresh(now: number): void; restViews(now: number): void; reset(): void;
-  /** WorldDirector's own: whom it had to choose from, and whether the shot on screen is to be begun again. */
-  readonly offered?: readonly SubjectChoice[] | null; readonly anew?: boolean;
+  /** WorldDirector's own: whether the shot on screen is to be begun again. */
+  readonly anew?: boolean;
 };
 /** The page's facts of the world, and its bodies' ids in them (follow-page.ts `Shared`). */
 export type World = { facts: WorldFacts; nodeOf: ReadonlyMap<string, string> };
@@ -136,8 +136,7 @@ export class Newsroom implements Director {
   }
 
   choose(input: DirectorInput): DirectorChoice | null {
-    // (#10946: the scene the viewer stays on is no director's to leave)
-    const w = input.past || input.stay || input.us === undefined ? null : this.world();
+    const w = input.past || input.us === undefined ? null : this.world();
     if (!w || !w.facts.version) { this.on = null; return this.plain.choose(input); }
     const step = Math.floor(input.us! / 1e6 / RULES.grid + 1e-6);
     // (who is on screen has left the page: decided at once)
