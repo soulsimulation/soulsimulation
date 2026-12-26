@@ -88,3 +88,52 @@ test('#4932: the wheels of a thing the take drives turn by the way it goes, and 
   for (let f = 0; f < 30; f++) assert.equal(to(-19.8), +(0.2 / 0.33).toFixed(3), 'it stands: no clock turns them');
   assert.equal(to(-20), 0, 'pushed back');
 });
+
+test('#10758: a boat that is rowed is drawn on its water, as deep as its bed may lie', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('boat'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { to: { p: THREE.Vector3 } }>; groundAt: () => number };
+  inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  inner.drawn.get('e1')!.to.p.set(16, -.55, 166); inner.groundAt = () => -4;
+  isDriven('e1');
+  for (let f = 0; f < 3; f++) { layer.poseOverride('e1', [16, -.55, 170], 0); frame(); }
+  assert.deepEqual(obj.position.toArray().map((v) => +v.toFixed(3)), [16, -.55, 170]);
+});
+
+test('#10758: a boat that had drifted on the page glides onto the world\'s course as it casts off, with no jump', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('boat'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { settled: boolean }> };
+  inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  isDriven('e1');
+  obj.position.set(-21.7, 0, -8.2); obj.rotation.y = 0.3; // where the page alone had let it drift: 1.9 m from its place
+  let last = obj.position.clone(), most = 0, x = -20;
+  for (let f = 0; f < 200; f++) { x += 0.024; layer.poseOverride('e1', [x, 0, -9], 0); frame(); most = Math.max(most, obj.position.distanceTo(last)); last = obj.position.clone(); }
+  assert.ok(most < 0.06, `at most ${most.toFixed(3)} m from one picture to the next`);
+  assert.deepEqual([+obj.position.x.toFixed(3), obj.position.z, +obj.rotation.y.toFixed(3)], [+x.toFixed(3), -9, 0], 'then it is where the world has it');
+  const wide = await layerWithBalloon('boat'); isDriven('e1'); wide.obj.position.set(-26, 0, -9); last = wide.obj.position.clone(); most = 0; x = -20;
+  for (let f = 0; f < 450; f++) { x += 0.024; wide.layer.poseOverride('e1', [x, 0, -9], 0); wide.frame(); most = Math.max(most, wide.obj.position.distanceTo(last)); last = wide.obj.position.clone(); }
+  assert.ok(most < 0.06, `from the widest drift too: ${most.toFixed(3)} m`); assert.equal(+wide.obj.position.x.toFixed(3), +x.toFixed(3));
+  const far = await layerWithBalloon('boat'); isDriven('e1'); far.obj.position.set(-21.7, 0, -8.2);
+  far.layer.poseOverride('e1', [10, 0, -9], 0); far.frame(); assert.equal(far.obj.position.x, 10, 'a page that opens in the middle of its way draws it there at once');
+});
+
+test('#10758: a boat that had drifted past half a turn comes back the short way round', async () => {
+  const { layer, obj, frame } = await layerWithBalloon('boat'), inner = layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { motion: { yaw: number } }> };
+  inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } });
+  isDriven('e1'); inner.drawn.get('e1')!.motion.yaw = 3.1;
+  obj.position.set(-20, 0, -9); obj.rotation.y = -3.1; // 0.08 rad past it, over the seam
+  const off = () => Math.abs(Math.atan2(Math.sin(obj.rotation.y - 3.1), Math.cos(obj.rotation.y - 3.1))); let most = 0;
+  for (let f = 0; f < 200; f++) { layer.poseOverride('e1', [-20 + f * 0.024, 0, -9], -3.1); frame(); most = Math.max(most, off()); }
+  assert.ok(most < 0.09, `never further than it had drifted: ${most.toFixed(2)} rad`); assert.ok(off() < 0.001, 'then as the world has it');
+});
+
+test('#10758: a jump in time to a boat\'s casting off draws it there at once, however far off it lay before', async () => {
+  const rowed = async () => { const l = await layerWithBalloon('boat'), inner = l.layer as unknown as { model: { resolvedDef: () => unknown }; drawn: Map<string, { to: { p: THREE.Vector3 } }> };
+    inner.model.resolvedDef = () => ({ tags: ['transport'], components: {}, make: { kind: 'kit' } }); isDriven('e1'); return { ...l, berth: inner.drawn.get('e1')!.to.p }; };
+  // looking back: it was under way by the far shore, and the next moment shown is the start of a crossing
+  const back = await rowed();
+  for (let f = 0; f < 3; f++) { back.layer.poseOverride('e1', [20, 0, -9], 0); back.frame(); }
+  back.layer.poseOverride('e1', null); back.layer.poseOverride('e1', [-19.9, 0, -9], 0); back.frame();
+  assert.deepEqual([+back.obj.position.x.toFixed(3), back.obj.position.z], [-19.9, -9], 'the skip while looking back');
+  // back to now: it lay at the far shore then, and casts off from this one now
+  const now = await rowed(); now.berth.set(20, 0, -9); now.obj.position.set(20.5, 0, -8.6);
+  now.berth.set(-20, 0, -9); now.layer.poseOverride('e1', [-19.9, 0, -9], 0); now.frame();
+  assert.deepEqual([+now.obj.position.x.toFixed(3), now.obj.position.z], [-19.9, -9], 'the return to now');
+});
