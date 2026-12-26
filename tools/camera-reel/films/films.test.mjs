@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decode } from '../../../apps/web/src/v2-engine/source/profile.ts';
-import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream } from './stream.mjs';
-import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEP_MS, steadySteps, nothingChosen, unexplained } from './film.mjs';
+import { cborMap, generationFor, givenOut, Live, PART_LAG_MS, readStream, stillIn } from './stream.mjs';
+import { cutsOf, encoder, NO_SITE, shotList, momentsOf, within, noted, sumOf, askedOf, builtFrom, directorOf, mainIn, workerAnswers, workerClock, STEP_MS, steadySteps, TICK_US, nothingChosen, unexplained } from './film.mjs';
 import { FramePace } from '../../../apps/web/src/broadcast-empty.ts';
 import { LiveClock } from '../../../apps/web/src/live-clock.ts';
 import { cutPictures, minutesOf } from './sheets.mjs';
-import { factsOf, flaws, rounds, sameSize, twins, unlike } from './pair.mjs';
+import { factsOf, flaws, rounds, sameSize, twins, unlike, pagesOwn } from './pair.mjs';
 import { account, arrange, declare, declared, lot, set } from './set.mjs';
 import { brief, check, faults, hand, paragraph, SCHEMA, testReader, verdict } from './reader.mjs';
 
@@ -207,6 +207,37 @@ test('one other build for one director counts if it was declared before the firs
   assert.throws(() => declared([take, ...read()]), /after the first take/);
   assert.throws(() => declared([...read(), ...read()]), /more than one/);
   for (const k of ['director', 'commit', 'why']) assert.throws(() => declare(join(dir, 'y'), { ...other, [k]: '' }), /names no/);
+});
+
+test('a take in which the world stands for a moment passes only where that is the page\'s own, the same in all films of the span', () => {
+  const step = 1 / 1.5;
+  /** A span whose world stands in the pictures `at` + 1 to `at` + n and is then drawn on from there; `eye`: where a camera stands in picture i. */
+  const film = (stands, eyes = [() => 0, () => 1, () => 2], per = () => stands, cuts = () => []) => span(0).map((f, k) => {
+    const t = [...ticks]; for (const [at, n] of per(k)) for (let i = at + 1; i < t.length; i++) t[i] -= step * Math.min(n, i - at);
+    const m = momentsOf(t, 1000 / 30);
+    return { ...f, ticks: t, track: t.map((x, i) => [x, eyes[k](i), 0, 0, 5, 0, 0]), list: { cuts: cuts(k) }, run: { ...f.run, pictures: { ...f.run.pictures, uneven: m.uneven, moments: m.moments } } };
+  });
+  const three = [[200, 3], [400, 2], [600, 4]], rest = (films, at = three) => ({ aa: at.map(([i]) => { const to = Math.round(films[0].ticks[i] * TICK_US); return [to - 500_000, to]; }) });
+  const got = (films, still = rest(films)) => arrange([films], [], null, still);
+  const ok = film(three), passed = got(ok);
+  assert.deepEqual(passed.let_through[0].stands.map((x) => [x.pictures, x.ms, x.camera.new]), [[[201, 203], 100, 'rests'], [[401, 402], 66.7, 'rests'], [[601, 604], 133.3, 'rests']]);
+  assert.match(passed.let_through[0].films.new.flaws.join(), /goes on unevenly 9 times/, 'the flaw is kept beside it');
+  assert.equal(got([...span(0)], {}).let_through, undefined);
+  assert.throws(() => got(ok, {}), /recording is not at hand.*goes on unevenly/);
+  assert.throws(() => got(film(three, undefined, (k) => (k === 1 ? three : []))), /the world stands at other pictures in today and new/);
+  assert.throws(() => got(film([...three, [800, 2]])), /the world stands 4 times, 3 at most/);
+  assert.throws(() => got(film([[200, 6]])), /stands for 200 ms at 6.70 s, 150 at most/);
+  assert.throws(() => got(ok, rest(ok, three.slice(0, 2))), /stands at 20.03 s, and no stretch without a part/);
+  assert.throws(() => got(ok, { aa: rest(ok).aa.map(([a, b]) => [a - 1_100_000, b - 1_100_000]) }), /no stretch without a part ends within the second before/);
+  const goes = (i) => i / 10, stops = (i) => i / 10 - Math.min(3, Math.max(0, i - 200)) / 10;
+  assert.equal(got(film([[200, 3], [400, 4]], [goes, (i) => goes(i) + 1, (i) => goes(i) + 2])).let_through[0].stands[0].camera.today, 'moves', 'the camera goes on in all of them');
+  assert.throws(() => got(film(three, [stops, stops, stops].map((f, k) => (i) => f(i) + k))), /the camera stops with the world at 6.70 s/);
+  assert.throws(() => got(film(three, [goes, () => 1, () => 2])), /the camera moves in one film and not in another/);
+  assert.throws(() => got(film(three, undefined, undefined, (k) => (k === 2 ? [20.07] : []))), /the camera cuts in one film and not in another/);
+  assert.throws(() => got(ok.map((f, k) => (k ? f : { ...f, run: { ...f.run, parts_late: 1 } }))), /today: 1 parts of the stream came late/, 'no other flaw passes with it');
+  const jump = film(three).map((f) => { const t = f.ticks.map((x, i) => (i > 700 ? x + 1 : x)); return { ...f, ticks: t, run: { ...f.run, pictures: { ...f.run.pictures, uneven: 10 } } }; });
+  assert.throws(() => got(jump), /a step that is no stand of the world/);
+  assert.deepEqual(stillIn({ parts: [{ from: 0, to: 5 }, { from: 5, to: 9 }, { from: 8, to: 12 }, { from: 20, to: 25 }] }), [[12, 20]]);
 });
 
 test('a film whose settings are another\'s, or name no sum, is refused', (t) => {

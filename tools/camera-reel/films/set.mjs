@@ -2,7 +2,7 @@
 // camera-reel/films/set.mjs: several directors over several spans, for a person to choose among without knowing which is which (#10944).
 //
 //   node tools/camera-reel/films/set.mjs --span <a.mp4,b.mp4,c.mp4> --span ... [--reserve <a.mp4,b.mp4,c.mp4> ...]
-//        --takes <film.mjs's file of takes> --out <folder> --key <file outside it>
+//        --takes <film.mjs's file of takes> --out <folder> --key <file outside it> [--recording <folder> ...]
 //   node tools/camera-reel/films/set.mjs --takes <file> --declare <director>=<commit> --why <reason>
 //
 // <out>/span-1/  A.mp4, B.mp4, C.mp4: that span by each director, which is which by a lot of its own for every span. Nothing
@@ -14,17 +14,21 @@
 // The films are film.mjs's, with their settings beside them: whose a film is stands there, not on the command line. The same
 // directors in every span, seed 1, and each two films of a span are a pair by every rule of pair.mjs. Between spans only the
 // recording and the seconds differ. A span in which two directors made the same film is passed over for the next reserve.
+// --recording  the recordings the films are of. With them a take whose only flaw is that the world stands for a moment is let
+//            through if that is the page's own, the same in all films of the span (pair.mjs `pagesOwn`, `STANDS`). The takes
+//            file keeps the flaw, and the key says beside it that it was let through, by which rule, and where the world stands.
 // --declare  one director may be filmed on the page of another commit (a mend of it that is on its way, say), if that was
 //            said in the file of takes before the first take. Main's newest commit in both pages must be the same, and all that
 //            director's films must be of that commit. The key holds it; the folder does not, and nothing printed says it.
 // Anything else that is wrong ends it, with the reason, and nothing is written. How many spans were dropped or filmed again
-// is printed, without a name, for the person to be told with the films.
+// is printed, and in how many the world stands, without a name, for the person to be told with the films.
 import { randomInt } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { isMain } from '../../lib/is-main.mjs';
 import { sumOf } from './film.mjs';
-import { bare, differ, factsOf, kept, sameSize, twins, unlike } from './pair.mjs';
+import { bare, differ, factsOf, flaws, kept, pagesOwn, sameSize, STANDS, twins, unlike } from './pair.mjs';
+import { readStream, stillIn } from './stream.mjs';
 
 const SEED = 1, LETTERS = 'ABCDEFGH';
 const pairsOf = (l) => l.flatMap((a, i) => l.slice(i + 1).map((b) => [a, b]));
@@ -56,9 +60,10 @@ export function declare(file, other_build) {
   mkdirSync(dirname(resolve(file)), { recursive: true }); appendFileSync(file, `${JSON.stringify({ declared: new Date().toISOString(), other_build })}\n`);
 }
 
-/** Which spans are shown: `{spans, passed_over}`, or the reason why there is no set. `spans`, `reserves`: lists of a span's films (pair.mjs `factsOf`). `other`: `declared`'s. */
-export function arrange(spans, reserves = [], other = null) {
-  const names = (films) => films.map((f) => f.name).sort().join(', '), bad = [], all = [...spans, ...reserves];
+/** Which spans are shown: `{spans, passed_over}`, or the reason why there is no set. `spans`, `reserves`: lists of a span's films (pair.mjs `factsOf`). `other`: `declared`'s.
+ *  `still`: of each recorded stream by its id, the stretches without a part. `let_through`: the spans in which the world stands, and why that passes. */
+export function arrange(spans, reserves = [], other = null, still = {}) {
+  const names = (films) => films.map((f) => f.name).sort().join(', '), bad = [], let_through = [], all = [...spans, ...reserves];
   if (!spans.length || spans[0].length < 2 || spans[0].length > LETTERS.length) throw Error('a set is one span or more, of two directors or more');
   for (const films of all) for (const f of films) if (!f.run) throw Error(`${basename(f.file)}: no settings beside it (<film>.run.json)`);
   for (const films of all) {
@@ -67,7 +72,11 @@ export function arrange(spans, reserves = [], other = null) {
     if (names(films) !== names(spans[0])) bad.push(`${at}: ${names(films)}, and in the first span ${names(spans[0])}`);
     for (const f of films) if (f.run.seed !== SEED) bad.push(`${at}: ${f.name} has seed ${f.run.seed}, not ${SEED}`);
     if (other) for (const f of films) if (f.name === other.director && f.run.build?.commit !== other.commit) bad.push(`${at}: ${f.name} was filmed on another page (${f.run.build?.commit}) than the one declared for it (${other.commit})`);
-    for (const [a, b] of pairsOf(films)) bad.push(...unlike(a, b, { other }).map((x) => `${at}, ${a.name} and ${b.name}: ${x}`));
+    // the flaw is there without the rule and gone with it: no other one is let through
+    const stood = films.filter((f) => flaws(f.run).length > flaws(f.run, { stands: true }).length), own = stood.length ? pagesOwn(films, still[films[0].run.recording.stream]) : null, stands = !!own?.stands;
+    if (own?.not) bad.push(...own.not.map((x) => `${at}: ${x}`));
+    if (stands) let_through.push({ span: where(films[0]), films: Object.fromEntries(stood.map((f) => [f.name, { sha256: f.sha256, flaws: flaws(f.run) }])), rule: STANDS, stands: own.stands });
+    for (const [a, b] of pairsOf(films)) bad.push(...unlike(a, b, { other, stands }).map((x) => `${at}, ${a.name} and ${b.name}: ${x}`));
     for (const f of films) { const first = spans[0].find((x) => x.name === f.name); if (first) bad.push(...differ(first.run, f.run, ['stream', 'from_us', 'from', 'to']).map((x) => `${at}: not as the first span, ${x}`)); }
     if (Math.abs(films[0].probe.seconds - spans[0][0].probe.seconds) > .05) bad.push(`${at}: ${films[0].probe.seconds} s, and the first span ${spans[0][0].probe.seconds}`);
   }
@@ -83,7 +92,7 @@ export function arrange(spans, reserves = [], other = null) {
     }
     shown.push(films);
   }
-  return { spans: shown, passed_over: passed };
+  return { spans: shown, passed_over: passed, ...(let_through.length ? { let_through } : {}) };
 }
 
 /** What became of the takes nobody is shown: `{lost, dropped, again}`. `takes`: the lines
@@ -100,12 +109,12 @@ export function account(takes, given, { passed_over }) {
   return { lost, dropped, again: of.length - dropped };
 }
 
-export function set({ spans, reserves = [], takes, out, key }) {
+export function set({ spans, reserves = [], takes, out, key, recordings = [] }) {
   out = resolve(out); key = resolve(key);
   if (!relative(out, key).startsWith('..')) throw Error('the key lies in the folder that is handed out');
   for (const f of [out, key]) if (existsSync(f)) throw Error(`${f} is there already`);
   const facts = (files) => files.map((f) => { const x = factsOf('', f); return { ...x, name: x.run?.director ?? '' }; });
-  const lines = linesOf(takes), other = declared(lines), [main, rest] = [spans.map(facts), reserves.map(facts)], chosen = arrange(main, rest, other), count = account(lines.filter((l) => l.take), [...main, ...rest], chosen);
+  const lines = linesOf(takes), other = declared(lines), [main, rest] = [spans.map(facts), reserves.map(facts)], still = Object.fromEntries(recordings.flatMap((r) => readStream(join(r, 'world')).map((g) => [g.id, stillIn(g)]))), chosen = arrange(main, rest, other, still), count = account(lines.filter((l) => l.take), [...main, ...rest], chosen);
   const named = chosen.spans[0].find((f) => out.toLowerCase().split(/[^a-z0-9]+/).includes(f.name.toLowerCase()));
   if (named) throw Error(`the path ${out} names a director, "${named.name}"`);
   const made = [], part = `${out}.part`; rmSync(part, { recursive: true, force: true });
@@ -118,10 +127,10 @@ export function set({ spans, reserves = [], takes, out, key }) {
     sameSize(made); const now = new Date(); for (const f of made) utimesSync(f, now, now);
     for (const s of listed) s.files = Object.fromEntries(Object.keys(s.letters).map((l) => [`${l}.mp4`, sumOf(join(part, s.folder, `${l}.mp4`))]));
     mkdirSync(dirname(key), { recursive: true });
-    writeFileSync(key, JSON.stringify({ schema: 'souls-film-set/1', ...(other ? { other_build: other } : {}), spans: listed, ...count }, null, 1), { flag: 'wx' });
+    writeFileSync(key, JSON.stringify({ schema: 'souls-film-set/1', ...(other ? { other_build: other } : {}), ...(chosen.let_through ? { let_through: chosen.let_through } : {}), spans: listed, ...count }, null, 1), { flag: 'wx' });
     renameSync(part, out);
   } catch (e) { rmSync(part, { recursive: true, force: true }); throw e; }
-  return { out, spans: chosen.spans.length, films: made.length, dropped: count.dropped, filmed_again: count.again };
+  return { out, spans: chosen.spans.length, films: made.length, dropped: count.dropped, filmed_again: count.again, world_stands_in: chosen.let_through?.length ?? 0 };
 }
 
 if (isMain(import.meta.url)) {
@@ -130,7 +139,7 @@ if (isMain(import.meta.url)) {
     const [director, commit] = opt('declare').split('='); declare(opt('takes'), { director, commit, why: opt('why') });
     process.exit(0);
   }
-  if (!lists('span').length || !opt('takes') || !opt('out') || !opt('key')) { console.error('set.mjs --span <a.mp4,b.mp4,c.mp4> [--span ...] [--reserve <a.mp4,b.mp4,c.mp4> ...] --takes <file> --out <folder> --key <file outside it>\nset.mjs --takes <file> --declare <director>=<commit> --why <reason>'); process.exit(2); }
+  if (!lists('span').length || !opt('takes') || !opt('out') || !opt('key')) { console.error('set.mjs --span <a.mp4,b.mp4,c.mp4> [--span ...] [--reserve <a.mp4,b.mp4,c.mp4> ...] --takes <file> --out <folder> --key <file outside it> [--recording <folder> ...]\nset.mjs --takes <file> --declare <director>=<commit> --why <reason>'); process.exit(2); }
   // which letter is whose stays in the key: whoever hands the folder over need not know it
-  console.log(JSON.stringify(set({ spans: lists('span'), reserves: lists('reserve'), takes: opt('takes'), out: opt('out'), key: opt('key') })));
+  console.log(JSON.stringify(set({ spans: lists('span'), reserves: lists('reserve'), takes: opt('takes'), out: opt('out'), key: opt('key'), recordings: lists('recording').flat() })));
 }
