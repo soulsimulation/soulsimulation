@@ -1369,6 +1369,9 @@ pub struct Config {
     /// Joins and leaves (C3, #3367): a Soul's first intent births its body here; none, the Souls' bodies are the
     /// ones [`Config::bodies`] makes.
     pub join: Option<Join>,
+    /// How fast a walk, a jog and a run go from this start on, as the world's host asks (#8641); none, as the world's
+    /// root says.
+    pub paces: Option<sim::gaits::Paces>,
     /// The world's entry as its town took it, on dry ground (`Town::entry`): the main ground is the part that holds it.
     /// A creator's arrival place is judged from it when the set is made (#5006); none, never judged cut off.
     pub main_entry: Option<(Id, Vec3)>,
@@ -1720,6 +1723,7 @@ impl Config {
             engine: None,
             laid: Arc::default(),
             join: None,
+            paces: None,
             main_entry: None,
             wear: None,
             hatches: Vec::new(),
@@ -2455,6 +2459,8 @@ struct Clock {
     turned: Option<(TilesTurn, u64, Option<u64>)>,
     /// Whether this start has seen to where the host puts new Souls on the world's root ([`Clock::put_point`]).
     point_put: bool,
+    /// The paces this start was asked to go at, until the root has them ([`Clock::put_paces`]).
+    paces_asked: Option<sim::gaits::Paces>,
     /// The tick's length, µs: a tick fires the sky's timers due before the next tick's start (K9).
     tick_us: Micros,
     /// The mappings this start applies and the one in force, written at its first tick (E7b, [`Config::rate`]).
@@ -9917,6 +9923,36 @@ impl Clock {
         }
     }
 
+    /// Step 1 at a start's first tick: how fast a walk, a jog and a run go from now on, on the world's root
+    /// ([`replica::paces::F_PACES`], #8641), when this start was asked for other paces than the root says. A world never
+    /// asked for any, or asked for the engine's own before it had others, writes none.
+    fn put_paces(&mut self, now: Micros) {
+        let Some(asked) = self.paces_asked.take() else {
+            return;
+        };
+        let tree = self.replica.tree();
+        let Some(root) = tree.node(tree.root()) else {
+            return;
+        };
+        let own = sim::gaits::Paces::default().mm();
+        if replica::paces::read(root.fields()).map(|had| had.unwrap_or(own)) == Ok(asked.mm()) {
+            return;
+        }
+        let world = root.id();
+        let set = Effect {
+            envelope: Clock::own(world, now),
+            body: Body::Changes(recs_of(vec![Change::Set {
+                node: world,
+                field: replica::paces::F_PACES,
+                to: replica::paces::value(asked.mm(), now),
+                by: None,
+            }])),
+            events: None,
+            rest: Rest::new(),
+        };
+        self.write_own(vec![set], "the world's paces");
+    }
+
     /// Step 1, at this start's first tick (#5068): what the world's default body is made of, on the world's root
     /// ([`replica::bodies::F_DEFAULT_FAMILY`]): the kind and the family this start gives a joining Soul's body
     /// ([`Join`]), so a view reads which slot is which hand from the world. Written only when the root does not hold
@@ -10481,6 +10517,8 @@ impl Clock {
                 },
                 &place_walks,
             );
+            // #8641: a member's step with its load is a crew's walk too.
+            e.tell_laden(b);
             let (mut taken, walked) =
                 b.take_places_facing(&todo, &joins, regular, |crew, body, join| {
                     e.leads_held_walk(self.replica.tree(), crew, body, join)
@@ -12751,6 +12789,10 @@ impl Clock {
                 }
             }
         }
+        // #8641: a crew's walk with its load goes at the engine's own pace, whatever its world's.
+        if let Some(e) = self.engine.as_ref() {
+            e.tell_laden(&mut b);
+        }
         // Each walk's gait, so its deadline is its route at that gait's speed (trial 0.137): the slowest of its ask
         // and its fallbacks, whichever of them starts.
         let gaits: BTreeMap<Id, i64> = asks
@@ -12759,9 +12801,7 @@ impl Clock {
                 std::iter::once(&a.ask)
                     .chain(&a.fallbacks)
                     .filter_map(|k| match k {
-                        replica::move_check::Ask::Walk { gait, .. } => {
-                            Some(crate::bodies::speed(*gait))
-                        }
+                        replica::move_check::Ask::Walk { gait, .. } => Some(b.pace(a.body, *gait)),
                         _ => None,
                     })
                     .min()
@@ -12895,7 +12935,7 @@ impl Clock {
         let mut walked = Vec::new();
         for (&body, &(_, id)) in &b.runner.asks {
             if started.iter().any(|(i, r)| *i == id && r.is_ok()) {
-                let speed = gaits.get(&id).copied().unwrap_or(crate::bodies::WALK);
+                let speed = (gaits.get(&id).copied()).unwrap_or_else(|| b.pace(body, None));
                 self.walks.insert(id, acts::Walk::new(body, id, speed));
                 walked.push((body, id));
             }
@@ -12948,9 +12988,9 @@ impl Clock {
                     // A sit, a lie or a rise under way is answered accepted now, as a walk is once its route is read
                     // (W11): its first answer was its receipt at the move's end, about 0.93 s for a rise (#5019
                     // follow-up). It is due as a form's step of the same move is (`sim::forms::span`).
-                    if self.bodies.as_ref().is_some_and(|b| b.placing(id)) {
-                        let span =
-                            sim::forms::span(&[skills::form_runner::Step::Rise], &acts::limits());
+                    if let Some(b) = self.bodies.as_ref().filter(|b| b.placing(id)) {
+                        let limits = acts::limits(Some(b));
+                        let span = sim::forms::span(&[skills::form_runner::Step::Rise], &limits);
                         self.run_started(id, now.saturating_add(span), None, now);
                     }
                 }
@@ -13391,6 +13431,8 @@ impl Clock {
         self.fire_sky(now);
         // 1. The kinds the release added since the world's header, defined at this start's first tick (#4954).
         self.put_kinds(now);
+        // 1. The world's own paces, on its root, when this start's differ (#8641).
+        self.put_paces(now);
         // 1. What the default body is made of, on the world's root, when this start's differs (#5068).
         self.put_family(now);
         // 1. Where the host puts new Souls, on the world's root, when this start's differs (#6723).
@@ -15679,6 +15721,7 @@ pub fn start<S: Storage + 'static>(
         turn: cfg.turn.take(),
         turned: None,
         point_put: false,
+        paces_asked: cfg.paces,
         tick_us,
         text,
         put_off: BTreeMap::new(),
@@ -15702,6 +15745,7 @@ pub fn start<S: Storage + 'static>(
         entry_ends: (entry_ends, crate::entry_ends::Kept::default()),
     };
     let lockstep = cfg.lockstep;
+    let asked_paces = cfg.paces;
     let thread_beat = Arc::clone(&beat);
     let quiet = Arc::new(Quiet::default());
     let thread_quiet = Arc::clone(&quiet);
@@ -15763,6 +15807,13 @@ pub fn start<S: Storage + 'static>(
                 match made {
                     Ok(mut b) => {
                         b.closed = Arc::clone(&c.closed);
+                        // #8641: before any walk or follow of this start, those taken up again below included.
+                        let paces =
+                            asked_paces.unwrap_or_else(|| crate::paces::held(c.replica.tree()));
+                        if paces != sim::gaits::Paces::default() {
+                            println!("worldd: its own paces: {}", crate::paces::said(&paces));
+                        }
+                        b.set_paces(paces);
                         // #8844: a body seated in a place its thing lists no point for is where the engine's entries
                         // put it, as they are at each tick: a kind a creator re-places is read at once.
                         b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);

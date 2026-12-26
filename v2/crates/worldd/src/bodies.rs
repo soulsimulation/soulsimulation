@@ -74,6 +74,7 @@ use sim::commit::bind::{Bound, Slot, bind};
 use sim::commit::spot;
 use sim::controller::Stance;
 use sim::controller::{Driver, Part};
+use sim::gaits::Paces;
 use sim::host::Runner;
 use sim::host::{Batches, Planned, ReachKey, ReachQuestion, Wants};
 use sim::life::{Born, Life, Retired, Standing};
@@ -182,7 +183,8 @@ pub struct Taken {
     pub off: Vec<(Id, Id)>,
 }
 
-/// The speed of a walk at `gait` (0.135 G1): that gait's, or a walk's when it names none.
+/// The engine's own speed of a walk at `gait` (0.135 G1): that gait's, or a walk's when it names none. How fast a body's
+/// walk goes in its world is [`Bodies::pace`].
 pub fn speed(gait: Option<&str>) -> i64 {
     gait.and_then(sim::gaits::Gait::named)
         .map_or(WALK, |g| g.speed)
@@ -537,6 +539,11 @@ pub struct Bodies {
     /// thing, and under its plain kind and the entry it goes by. A sit by kind looks its room and kind up here
     /// ([`Bodies::seat_by_kind`]), never scans the tree.
     rooms: Rooms,
+    /// #8641: how fast a walk, a jog and a run go in this world ([`Bodies::set_paces`]).
+    paces: Paces,
+    /// #8641: the bodies that carry a load with their crew, as the engine last said ([`crate::engine::Engine::tell_laden`]).
+    /// Said only in a world whose paces are its own; empty in every other.
+    pub(crate) laden: BTreeSet<Id>,
 }
 
 /// [`Bodies::rooms`]: (room, kind) to the things with a seat there, and each of them to where it is filed, so taking one
@@ -809,6 +816,8 @@ impl Bodies {
             town,
             slots: Slots::new(),
             orders: sim::orders::Orders::new(),
+            paces: Paces::default(),
+            laden: BTreeSet::new(),
             moves: Moves::new(),
             due: DueList::new(),
             mint: Minter::new(Scope([0xb4; 16])),
@@ -3042,6 +3051,29 @@ impl Bodies {
         self.start_with(None, asks, false)
     }
 
+    /// How fast a walk, a jog and a run go in this world from now on (#8641): set once, at its start, before any walk or
+    /// follow begins.
+    pub fn set_paces(&mut self, paces: Paces) {
+        self.orders.set_paces(&paces);
+        self.paces = paces;
+    }
+
+    /// How fast a walk, a jog and a run go in this world.
+    pub fn paces(&self) -> &Paces {
+        &self.paces
+    }
+
+    /// The speed of a walk of `body` at `gait`, µm a second: its world's, or the engine's own while the body carries a
+    /// load with its crew. The room and the time a carry keeps are reckoned for that pace (`crate::engine::CREW_PACE`),
+    /// so no world makes a loaded crew faster or slower (#8641). Every walk sent over the ground asks here.
+    pub(crate) fn pace(&self, body: Id, gait: Option<&str>) -> i64 {
+        if self.laden.contains(&body) {
+            speed(gait)
+        } else {
+            self.paces.speed(gait)
+        }
+    }
+
     /// [`Bodies::start`] for a move the world sends inside a tick (a queue's take, the wind-down's, a follower's walk
     /// after its leader, one stood up as away): nothing else is committed with it, as with a place's own walk
     /// ([`Bodies::take_places`]). The sits and rises that wait are left to the tick's own commit
@@ -3199,7 +3231,7 @@ impl Bodies {
                         self.walked_to.insert(id, (g.node, Some(g.point())));
                     }
                     self.replace(a.body);
-                    let walk = Box::new(Route::sent(speed(gait), self.runner.tick));
+                    let walk = Box::new(Route::sent(self.pace(a.body, gait), self.runner.tick));
                     let r = goal.and_then(|g| self.runner.send(a.body, walk, g, id));
                     if r.is_ok() {
                         self.live.insert(a.body, (id, Live::Walk));
@@ -3550,7 +3582,7 @@ impl Bodies {
         };
         let goal = self.goal(None, body, floor, Some(to));
         self.replace(body);
-        let walk = Box::new(Route::sent(WALK, self.runner.tick));
+        let walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
         if goal
             .and_then(|g| self.runner.send(body, walk, g, id))
             .is_err()
@@ -3952,7 +3984,7 @@ impl Bodies {
                     if n < WALK_AGAIN {
                         self.walked_again.insert(id, n + 1);
                         let goal = self.goal(world, body, t, Some(p));
-                        let walk = Box::new(Route::sent(WALK, self.runner.tick));
+                        let walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
                         if goal
                             .and_then(|g| self.runner.send(body, walk, g, id))
                             .is_ok()
@@ -4018,7 +4050,8 @@ impl Bodies {
                         };
                         match goal {
                             Ok(g) => {
-                                let walk = Box::new(Route::sent(WALK, self.runner.tick));
+                                let walk =
+                                    Box::new(Route::sent(self.pace(body, None), self.runner.tick));
                                 if n < WALK_AGAIN && self.runner.send(body, walk, g, id).is_ok() {
                                     self.walked_again.insert(id, n + 1);
                                     match is {
@@ -4519,7 +4552,7 @@ impl Bodies {
         let y = if node == self.town.ground { 0 } else { to.y };
         let goal = self.goal(None, body, node, Some(Vec3::new(to.x, y, to.z)));
         self.replace(body);
-        let mut walk = Box::new(Route::sent(WALK, self.runner.tick));
+        let mut walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
         // #7475: it ends on its place, not up to a spot's reach short of it.
         walk.spot_within = skills::route::ON_SPOT;
         let r = goal.and_then(|g| self.runner.send(body, walk, g, id));
@@ -5011,7 +5044,7 @@ impl Bodies {
             let Ok(id) = self.mint.mint() else { continue };
             let goal = self.goal(None, body, s.floor, Some(to));
             self.replace(body);
-            let walk = Box::new(Route::sent(WALK, self.runner.tick));
+            let walk = Box::new(Route::sent(self.pace(body, None), self.runner.tick));
             if goal
                 .and_then(|g| self.runner.send(body, walk, g, id))
                 .is_ok()
