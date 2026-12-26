@@ -772,12 +772,13 @@ mod tests {
     }
 
     /// The same over whole worlds, in every body size, with what a higher head's question costs. `WORLD_FACTS` names
-    /// the exported worlds, comma-separated.
+    /// the exported worlds, comma-separated; without it, those the full checks export (`COVER_FACTS`, v2/tools/ci.sh).
     #[test]
     #[ignore = "needs exported facts files (WORLD_FACTS); release build"]
     #[allow(clippy::disallowed_methods)] // times the questions: the wall-clock rule binds the engine, not this test
     fn a_whole_worlds_roofs_worked_out_when_asked_are_those_worked_out_with_the_ground() {
-        let files = std::env::var("WORLD_FACTS").expect("WORLD_FACTS names the facts files");
+        let files = std::env::var("WORLD_FACTS").or_else(|_| std::env::var("COVER_FACTS"));
+        let files = files.expect("WORLD_FACTS names the facts files");
         for path in files.split(',') {
             let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
             let world = import_eden::load(&text).expect("the world loads");
