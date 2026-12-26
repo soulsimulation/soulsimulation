@@ -870,3 +870,30 @@ fn a6_limits_count_each_file_once_and_what_was_kept_before() {
         "upload.world-bytes"
     );
 }
+
+/// #10891: a program that has only the file asks by one word, and is answered by the default limits: the kept bytes of a
+/// file a world holds already are those very bytes, so its hash stays its name.
+#[test]
+fn a_file_is_checked_by_one_word_as_a_world_checks_it() {
+    let ask = |file: &[u8]| {
+        use std::io::Write;
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_assets-check"))
+            .arg(assets::child::WHOLE_MODE)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = child.stdin.take().unwrap().write_all(file); // refused on its size, it is not read to its end
+        let out = child.wait_with_output().unwrap().stdout;
+        let end = out.iter().position(|b| *b == b'\n').unwrap();
+        let line = String::from_utf8(out[..end].to_vec()).unwrap();
+        (line, out[end + 1..].to_vec())
+    };
+    let kept = check(&photo(), &Limits::default()).unwrap().bytes;
+    let (line, bytes) = ask(&kept);
+    assert!(line.contains(r#""ok":true"#), "{line}");
+    assert_eq!(bytes, kept);
+    let (line, bytes) = ask(&vec![0; Limits::default().bytes as usize + 1]);
+    assert!(line.contains(r#""code":"upload.size""#), "{line}");
+    assert!(bytes.is_empty());
+}
