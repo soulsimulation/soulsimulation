@@ -10,6 +10,14 @@ use crate::assembly::{Carrier, Feed, reach_of};
 use crate::held_way::{Grip as Point, Stands};
 use replica::pose::Quat;
 
+/// Prints a line once.
+pub(super) fn say_once(line: String) {
+    static SAID: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+    if SAID.lock().is_ok_and(|mut s| s.insert(line.clone())) {
+        eprintln!("NUM {line}");
+    }
+}
+
 /// How near two grips' points lie that are the same one, µm.
 const SAME: i64 = 1_000;
 
@@ -136,6 +144,17 @@ pub(super) fn handed_out(
         Carrier { feet, ..*e }
     };
     let from: Vec<Carrier> = t.carriers.iter().map(stood).collect();
-    let fed = crate::assembly::fed(tree, &from, start, t.from, &feed)?;
+    let mm = |p: Vec3| [p.x / 1000, p.y / 1000, p.z / 1000];
+    let line = format!(
+        "out {} in place {:?} from start {:?} ; crew {:?} ; above {:?} ; points {:?} ; bears there {}",
+        show(part), mm(t.from.0), mm(start.0),
+        from.iter().map(|c| (show(c.body), mm(c.feet), mm(c.grip), c.reach / 1000)).collect::<Vec<_>>(),
+        above.iter().map(|a| (show(a.body), mm(a.feet), a.reach / 1000, a.spare)).collect::<Vec<_>>(),
+        points.iter().map(|g| (mm(g.at), g.needs, g.by.len())).collect::<Vec<_>>(),
+        bears(tree, (Vec3::new(start.0.x, t.from.0.y, start.0.z), start.1)),
+    );
+    let fed = crate::assembly::fed(tree, &from, start, t.from, &feed);
+    say_once(format!("{line} ; {}", match &fed { Ok(f) => format!("OK legs {} holds {:?}", f.before.len(), f.takes.iter().map(|t| (show(t.0), t.2, t.3)).collect::<Vec<_>>()), Err(r) => format!("NO {r}") }));
+    let fed = fed?;
     Ok(FedOut { ends, fed, start })
 }
