@@ -4,6 +4,7 @@ use super::*;
 use crate::ground::Piece;
 use replica::ids::{Id, Scope};
 
+mod near;
 mod roads;
 
 const M: i64 = 1_000_000;
@@ -293,7 +294,15 @@ fn where_there_is_no_way_it_names_the_nearest_place_it_can_come_to() {
 fn a_point_with_no_room_for_it_is_known_before_a_way_is_looked_for() {
     let stands = |ground: &Ground, to: Xz| {
         let mut s = Stand::new(ground.clone(), car(), to);
-        (0..1_000).find_map(|_| s.go(8)).expect("it ends")
+        let room = (0..1_000).find_map(|_| s.go(8)).expect("it ends");
+        match room {
+            Room::At(at) => {
+                assert_eq!(at, to, "the point itself");
+                None
+            }
+            Room::Full(near) => Some(near),
+            Room::Taken(_) => panic!("nothing is kept: {room:?}"),
+        }
     };
     let wall = yard(60, &[solid(52 * M, 0, M, 15 * M)]);
     let to = [49_800_000, 0];
@@ -1185,13 +1194,13 @@ fn it_says_no_way_only_where_the_slow_search_finds_none() {
                 Found::Way(_) => "a way",
                 Found::None(_) => "no way",
                 Found::Unsure(_) => "none in time",
-                Found::Full(_) => "no room there",
+                Found::Full(_) | Found::Taken(_) => "no room there",
             };
             // Where either comes to, it has room: that is never told to have none.
             if matches!(new, Found::Way(_)) || matches!(old, Found::Way(_)) {
                 let mut s = Stand::new(ground.clone(), make.clone(), to);
                 let full = (0..1_000).find_map(|_| s.go(8)).expect("it ends");
-                assert_eq!(full, None, "{to:?} has room");
+                assert_eq!(full, Room::At(to), "{to:?} has room");
                 rooms += 1;
             }
             let goes = |f: &Found| match f {
