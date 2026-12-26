@@ -6,8 +6,8 @@
 // The page reads there only when its inline config names exactly this origin (`v2StreamOrigin`, written by the launcher
 // from the cutover binding: tools/world-launcher/cutover.mjs) and the visitor has not asked for the origin with
 // `?streamcdn=0`. Anything else reads the same `/s/…/` path from the page's own origin, as before. The bundles of the
-// world's history (`v2History`) that are named by their hash are read there first too (history-worker.ts); its indexes, which
-// change, stay on the page's origin.
+// world's history (`v2History`) are read there first too, each checked against its hash in the index (history-worker.ts); its
+// indexes, which change, stay on the page's origin.
 //
 // `?ask=pointer` (#8089) goes to the reader as the address's hash, which is never sent: it then asks only for the parts the
 // pointer names, as before that task. For comparing the two.

@@ -72,6 +72,8 @@ export type Body = {
   look?: Record<string, unknown>;
   /** #9194: its size class, as its body's catalogue row gives it; absent: standard. */
   size?: string;
+  /** #11075: when it slept on open ground, and whether it sat down for it (asleep-ground.ts), in time order. */
+  rests?: readonly Rest[];
 };
 
 /** K4 (0.135): a thing the take carries beside the bodies, so the camera can follow it and the page can frame a ride with
@@ -250,6 +252,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
   return [a.p[0] + (b.p[0] - a.p[0]) * f, a.p[1] + (b.p[1] - a.p[1]) * f, a.p[2] + (b.p[2] - a.p[2]) * f];
 }
 
+import { restAt, type Rest } from './asleep-ground.ts';
 import { carryHeadings } from './carry-heading.ts'; // a native carry's facing; here, beside its one use
 
 /** Ground speed (m/s) and heading at t: of the segment around t; heading of the last segment that moved before it.
@@ -290,8 +293,8 @@ export function activityAt(b: Body, t: number): string {
   const line = onLineAt(b.holdClimbs, t);
   if (line) return line.up ? 'climb-up' : 'climb-down';
   if (motionAt(b.samples, t, b.heading, b.turns, null, b.seatMoves).speed >= WALKING) return 'walk';
-  const posture = postureOf(seatNow(b, t)), gesture = gestureNow(b.gestures, t)?.activity;
-  return posture === 'sit' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture ?? 'idle';
+  const rest = restAt(b.rests, t), posture = postureOf(seatNow(b, t)) ?? (rest === 'sleep' ? rest : null), gesture = gestureNow(b.gestures, t)?.activity;
+  return posture === 'sit' ? gesture && SEATED_GESTURES.has(gesture) ? gesture : posture : posture ?? gesture ?? rest ?? 'idle';
 }
 
 /** The heading of the last step that moved before t, and when that step ended (µs; -Infinity: none, `fallback`). */
@@ -743,7 +746,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       const nextHeldSet = heldEntriesAt(b.heldEntries, t);
       if (k < ticks && nextHeldSet !== heldSet) { changes.push([k, b.entity, 'heldEntries', nextHeldSet]); heldSet = nextHeldSet; }
       // A gesture plays where the body stands; seated or lying it keeps its posture (the old poses are standing ones).
-      const posture = postureOf(seat);
+      const rest = walking || seatHere ? null : restAt(b.rests, t), posture = postureOf(seat) ?? (rest === 'sleep' ? rest : null);
       const nextBase = posture === 'sit' ? 'sit' : null;
       if (k < ticks && nextBase !== baseActivity) { changes.push([k, b.entity, 'baseActivity', nextBase]); baseActivity = nextBase; }
       // #4932: the hands of whoever drives a thing are on what it is steered by once the body sits; a move of its own or a
@@ -758,7 +761,7 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (climb?.way) way = climb.way;
       const nextOn = climb?.on ?? null;
       if (k < ticks && nextOn !== (on ?? null)) { changes.push([k, b.entity, 'on', nextOn]); on = nextOn; }
-      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? 'idle';
+      const nextActivity = climb ? way > 0 ? 'climb-up' : 'climb-down' : onHolds ? onHolds.up ? 'climb-up' : 'climb-down' : walking && !reaching ? 'walk' : posture === 'sit' ? g?.activity && SEATED_GESTURES.has(g.activity) ? g.activity : posture : posture ?? g?.activity ?? rest ?? 'idle';
       if (nextActivity !== activity && k < ticks) { changes.push([k, b.entity, 'activity', nextActivity]); activity = nextActivity; }
       // #9685: a body that reaches with both hands: each hand's own place and start
       const reaches = nextActivity === REACH ? reachesAt(b.gestures, t) : null, nextReach = JSON.stringify(reaches);
