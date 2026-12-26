@@ -9,7 +9,7 @@ import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createWorldOrbitControls } from '../WorldNavigation.ts';
 import { cameraGround } from '../WorldCameraGround.ts';
 import { WorldRtsCamera } from '../WorldRtsCamera.ts';
-import { buildingOf, ENTER, enterBuilding, roomsOf, stands, type Building, type Entry, type Room } from './enter-building.ts';
+import { buildingOf, ENTER, enterBuilding, onWay, roomsOf, stands, throughDoor, type Building, type Entry, type Room } from './enter-building.ts';
 import { choosing, type Body, type Click, type LandingWorld } from './landing.ts';
 import type { MapNode } from './space-map/inputs.ts';
 import type { V3 } from './place-shot.ts';
@@ -109,6 +109,9 @@ test('out again: a window (upstairs too) and the front door lead out in front of
   const p = place(house());
   for (const [what, eye, at, x] of [['the window upstairs', [1, 4.6, -1], [2, 4.6, 3], 2], ['the window below', [2, 1.7, -1], [2, 1.6, 3], 2], ['the front door', [-2, 1.7, -1], [-2, 1.3, 3.1], -2]] as [string, V3, V3, number][]) { const e = got(into(p, eye, at, null)), f = faces(e); assert.equal(e.how, 'out', what); good(p.w, e, 0, what); assert.ok(e.to.eye[2] > 4.5 && Math.abs(e.to.eye[0] - x) < 2.5, `${what}: before it`); assert.ok(f[2] > 0.5, `${what}: away from the house`); }
   const e = got(into(p, [-3, 1.7, 0], [0.4, 1.4, 0], null)); assert.equal(e.how, 'inside'); assert.equal(e.room, 'kitchen');
+  assert.ok(e.by && Math.abs(e.by[0]) < 0.4, 'the way there goes as far as the door');
+  for (const [eye, at] of [[[-2, 1.7, -1], [-2, 1.3, 3.1]], [[1, 4.6, -1], [2, 4.6, 3]]] as [V3, V3][]) { const by = got(into(p, eye, at, null)).by; assert.ok(by && by[2] > 2.6 && by[2] < 3.4, `out: as far as the door or the window, not on to what is seen through it (${by})`); }
+  const through = got(into(place(house([windowAt('behind', 'bedroom', 2, -3, Math.PI)])), [2, 4.5, 16], [2, 4.5, 3], null)).by; assert.ok(through && through[2] > 2.6 && through[2] < 3.4, 'in at a window, out at the next: as far as the first');
   assert.equal(into(p, [-2, 1.7, 0], [-2, 1.7, -3], null), 'stay'); assert.equal(into(p, [-2, 1.7, 1], [-2, 0.1, -1], null), null, 'the floor of the room one is in is a landing as anywhere');
 });
 test('a cellar under the land the camera cannot be in: the room over it', () => {
@@ -168,19 +171,47 @@ test('never into a solid block, a closed box, a hut too small, under a crown or 
 });
 
 // ---- the way in, with the page's own camera
+function page(s: ReturnType<typeof scene>, from: V3, at: V3, nodes: ReadonlyMap<string, MapNode> | null, reduced = false) {
+  const doc = Object.assign(new EventTarget(), { defaultView: new EventTarget(), activeElement: null, hidden: false, querySelector: () => null });
+  const canvas: any = Object.assign(new EventTarget(), { ownerDocument: doc, style: {} as Record<string, string>, dataset: {}, clientWidth: 1600, clientHeight: 900, getRootNode: () => doc, focus() {}, blur() {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1600, height: 900 }) });
+  cameraGround.bindGround(() => 0, () => 0); const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 2400); camera.position.set(...from); camera.lookAt(...at); camera.updateMatrixWorld();
+  const controls: OrbitControls = createWorldOrbitControls(camera, canvas, new THREE.Vector3(...at), { mode: 'manual', navigation: 'orbit', lifecycle: '' }), root = new THREE.Scene(); root.add(s.all);
+  const rts = new WorldRtsCamera(canvas, camera, { controls: () => controls, mode: () => 'manual', takeOver() {}, scene: () => root, pickRoots: () => [s.all], extent: () => [-200, -200, 200, 200], reducedMotion: () => reduced, nodes: () => nodes });
+  const frame = () => { rts.update(1 / 60); controls.update(); rts.afterControls(); const up = cameraGround.apply(camera, root); if (up > 0) rts.raised(up); camera.updateMatrixWorld(); }, light = () => { const m = /brightness\(([\d.]+)\)/.exec(canvas.style.filter ?? ''); return m ? Number(m[1]) : 1; };
+  return { rts, camera, frame, light, end: () => { rts.dispose(); controls.dispose(); cameraGround.bindGround(undefined); } };
+}
+/** The shed above as a building of the world's own, with its door in the front. */
+const hut = new Map([node('world', 'place', null, [0, 0, 0]), node('land', 'ground', 'world', [0, 0, 0]), node('house', 'cabin', 'land', [0, 0, 0]), node('f0', 'floor', 'house', [0, 0, 0]), node('one', 'room', 'f0', [0, 0, 0], { outline: oblong(4.9, 3.9), fields: { 9: 2600 }, doorways: [[0, 2000, 0, 1000, 2100]] } as Partial<MapNode>)].map((n) => [n.id, n]));
+test('an open door is flown through in the light, in and out, on foot and from above; shut, or from behind the house, the picture goes dark', () => {
+  const shut = mesh([0, 0, 2, 1, 2.6, 0.1]);
+  for (const [what, from, at, more, inTheLight, ends] of [
+    ['in by the door', [1.5, 1.7, 9], [0, 1.2, 0], [], true, true], ['the wall beside the door', [3, 1.7, 9], [1.8, 1.4, 2], [], true, true], ['from above', [3, 7, 14], [0, 1.1, 2], [], true, true],
+    ['out by the door', [0.8, 1.6, -1.2], [0, 1.4, 2.1], [], true, false], ['shut', [1.5, 1.7, 9], [0, 1.2, 2], [shut], false, true], ['from behind', [1, 1.7, -9], [0.5, 1.4, -2], [], false, true],
+  ] as [string, V3, V3, THREE.Mesh[], boolean, boolean][]) {
+    const m = [...shed(5, 4, 2.6, 1), ...more], s = scene(m), { rts, camera, frame, light, end } = page(s, from, at, hut);
+    try {
+      frame(); frame(); rts.flyToPointer({ clientX: 800, clientY: 450 }); let least = 1, step = 0, turn = 0, was = camera.position.clone(), looks = camera.getWorldDirection(new THREE.Vector3());
+      for (let n = 0; n < 240; n++) { frame(); const p = camera.position, l = camera.getWorldDirection(new THREE.Vector3()); least = Math.min(least, light()); if (light() > 0) assert.ok(!within(m, p.toArray() as V3, 0.1), `${what}: in the wall at ${p.toArray()}`); step = Math.max(step, p.distanceTo(was)); turn = Math.max(turn, l.angleTo(looks)); was = p.clone(); looks = l; }
+      const inside = Math.abs(was.x) < 2.4 && Math.abs(was.z) < 1.9; assert.equal(inside, ends, `${what}: ends at ${was.toArray()}`); assert.equal(light(), 1, what);
+      if (inTheLight) { assert.equal(least, 1, `${what}: never dark`); assert.ok(step < 0.6 && turn < 9 * DEG, `${what}: no leap (${step.toFixed(2)} m, ${(turn / DEG).toFixed(1)} degrees in one frame)`); } else assert.ok(least < 0.1, `${what}: dark`);
+    } finally { end(); }
+  }
+});
+test('no way through a door somebody stands in, nor a long way round; the way ends where it should, looking as it should', () => {
+  const s = scene(shed(5, 4, 2.6, 1)), from: V3 = [1.5, 1.7, 9], to: V3 = [-1, 1.6, -1], way = throughDoor(s, hut, from, to); assert.ok(way);
+  assert.equal(throughDoor({ ...s, bodies: [{ at: [0, 0, 2], face: [0, 0, 1] }] }, hut, from, to), null, 'a Soul in the door');
+  assert.equal(throughDoor(s, hut, [0, 1.7, -4], to), null, 'round the house'); assert.equal(throughDoor(s, hut, from, [4, 1.7, 9]), null, 'both outside');
+  const a = { yaw: 0.2, pitch: 0 }, b = { yaw: 2.5, pitch: ENTER.pitch }, first = onWay(way, a, b, 0), last = onWay(way, a, b, 1); assert.deepEqual([first.eye, first.yaw].flat().map((v) => +v.toFixed(6)), [...from, 0.2]); assert.deepEqual([last.eye, last.yaw, last.pitch].flat().map((v) => +v.toFixed(6)), [...to, 2.5, +ENTER.pitch.toFixed(6)]);
+});
 test('the way in: on toward the wall, dark before it, light in the room; no frame in the wall, at once with reduced motion, also with a second click on the way', () => {
   for (const [reduced, again] of [[false, 0], [true, 0], [false, 12]] as [boolean, number][]) {
-    const s = scene(shed(5, 4, 2.6, 1)), doc = Object.assign(new EventTarget(), { defaultView: new EventTarget(), activeElement: null, hidden: false, querySelector: () => null });
-    const canvas: any = Object.assign(new EventTarget(), { ownerDocument: doc, style: {} as Record<string, string>, dataset: {}, clientWidth: 1600, clientHeight: 900, getRootNode: () => doc, focus() {}, blur() {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1600, height: 900 }) });
-    cameraGround.bindGround(() => 0, () => 0); const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 2400); camera.position.set(12, 4, 9); camera.lookAt(2.5, 1.3, 0.3); camera.updateMatrixWorld();
-    const controls: OrbitControls = createWorldOrbitControls(camera, canvas, new THREE.Vector3(2.5, 1.3, 0.3), { mode: 'manual', navigation: 'orbit', lifecycle: '' }), root = new THREE.Scene(); root.add(s.all);
-    const rts = new WorldRtsCamera(canvas, camera, { controls: () => controls, mode: () => 'manual', takeOver() {}, scene: () => root, pickRoots: () => [s.all], extent: () => [-200, -200, 200, 200], reducedMotion: () => reduced });
+    const s = scene(shed(5, 4, 2.6, 1)), { rts, camera, frame, light, end } = page(s, [12, 4, 9], [2.5, 1.3, 0.3], null, reduced);
     try {
-      const frame = () => { rts.update(1 / 60); controls.update(); rts.afterControls(); const up = cameraGround.apply(camera, root); if (up > 0) rts.raised(up); camera.updateMatrixWorld(); }, light = () => { const m = /brightness\(([\d.]+)\)/.exec(canvas.style.filter ?? ''); return m ? Number(m[1]) : 1; }; frame(); frame();
+      frame(); frame();
       rts.flyToPointer({ clientX: 800, clientY: 450 }); let dark = false, n = 0, was = camera.position.clone();
       for (; n < 120; n++) { if (n && n === again) rts.flyToPointer({ clientX: 800, clientY: 450 });  // a second double click on the way
         frame(); const p = camera.position, within = Math.abs(p.x) < 2.5 && Math.abs(p.z) < 2; if (p.distanceTo(was) > 1.5) { assert.ok(reduced || light() < 0.2, `a leap in the light (${light()})`); dark = true; assert.ok(within, 'the leap ends in the room'); } if (light() > 0) assert.ok(s.solid(p.toArray(), [0, 1, 0], 9) !== null === within && Math.abs(Math.abs(p.x) - 2.5) > 0.3, `in the wall at ${p.toArray()}`); was = p.clone(); }
       assert.ok(dark); assert.ok(Math.abs(was.y - ENTER.eye) < 0.05 && Math.abs(was.x) < 2.2 && Math.abs(was.z) < 1.7, `ends in the room: ${was.toArray()}`); assert.equal(light(), 1);
-    } finally { rts.dispose(); controls.dispose(); cameraGround.bindGround(undefined); }
+    } finally { end(); }
   }
 });

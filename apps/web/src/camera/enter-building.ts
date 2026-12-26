@@ -7,6 +7,7 @@
 //   answer, and camera/landing.ts sets the visitor down before the side that was clicked.
 // - Out again: from inside, a window or a door to the outside leads out in front of it, looking away from the house; a
 //   door between two rooms leads into the other one; a bare wall leads nowhere.
+// - The way there goes through an open door in the light where one leads there (`throughDoor`); else the page cuts to dark.
 //
 // Rooms come from the world's own nodes where it has them (`roomsOf`: every building of the engine's own kinds). A thing a
 // player made is only drawn: there a room is what the rays find behind the wall that was clicked (`drawnRoom`): a floor
@@ -27,7 +28,8 @@ export type Opening = { at: V3; way: V3; half: number; y0: number; y1: number; a
 export type Room = { id: string; building: string; ring: XZ[]; y0: number; y1: number; area: number };
 export type Building = { rooms: Room[]; openings: Opening[]; things: Map<string, Box[]> };
 export type Entry = { how: 'inside' | 'doorstep' | 'out'; to: Landing; /** What the camera turns round there. */ pivot: V3; room: string | null;
-  /** The click met the floor or a thing in this room, not a wall: a landing before that (landing.ts) goes first when it ends in this room. */ met?: boolean };
+  /** The click met the floor or a thing in this room, not a wall: a landing before that (landing.ts) goes first when it ends in this room. */ met?: boolean;
+  /** The door or window the look went through, when that is nearer than the clicked point: the way there goes no farther in the light. */ by?: V3 };
 
 const DEG = Math.PI / 180;
 export const ENTER = {
@@ -277,8 +279,8 @@ export function enterBuilding({ click: c, world, nodes, thing, memo }: Ask): Ent
     const b = whole(here.building), t = toWall(here.ring, c.eye[0], c.eye[2], ray), x = go(c.eye, ray, t);  // where the look leaves the room
     const o = Number.isFinite(t) && b.openings.find((o) => (o.a === here.id || o.b === here.id) && lies(o, x));
     if (o) {
-      const next = o.a === here.id ? o.b : o.a; if (next === null) { const to = before(w, b.rooms, o, true); return to && { how: 'out', to, pivot: go(to.eye, dir(to.yaw, to.pitch), 8), room: null }; }
-      const on = there && there !== here ? there : null; return enter(b, [on ?? b.rooms.find((r) => r.id === next)!], on ? p : o.at, on ? p : null);
+      const next = o.a === here.id ? o.b : o.a; if (next === null) { const to = before(w, b.rooms, o, true); return to && { how: 'out', to, pivot: go(to.eye, dir(to.yaw, to.pitch), 8), room: null, by: x }; }
+      const on = there && there !== here ? there : null; const at = enter(b, [on ?? b.rooms.find((r) => r.id === next)!], on ? p : o.at, on ? p : null); return at && { ...at, by: x };
     }
     if (there && there !== here) return there.building === here.building ? enter(b, [there], p, p) : null;
     return l - t < 0.8 && here.area < 4 * E.near ** 2 ? 'stay' : null;
@@ -305,10 +307,49 @@ export function enterBuilding({ click: c, world, nodes, thing, memo }: Ask): Ent
       const first = order[0], q = there ? p : glass ? go(c.eye, ray, toWall(first.ring, c.eye[0], c.eye[2], ray) + 0.3) : p, t = ray[1] < -0.05 ? (first.y0 - q[1]) / ray[1] : 4, seed = there ? p : go(q, ray, clamp(t, 1, 60));
       const at = enter(b, order, within(first.ring, seed[0], seed[2]) ? seed : q, there ? p : null);
       if (at && there && at.room === there.id && !(c.normal && Math.abs(c.normal[1]) < 0.5 && toEdge(there.ring, p[0], p[2]) < 0.25)) at.met = true;
-      return at ?? step(b, q);
+      const far = there || glass ? toWall(first.ring, c.eye[0], c.eye[2], ray) : l, to = at ?? step(b, q);
+      return to && far < l ? { ...to, by: go(c.eye, ray, far) } : to;
     }
   }
   if (node && moves(nodes!, node) || w.solid(c.eye, UP, 6) !== null && l < 8) return null;
   const drawn = drawnRoom(w, c, c.thing?.center ?? null), v = drawn && bestView(w, c, drawn.room, [], drawn.seed, null, [], memo);
   return v ? inside(drawn!.room, v, null) : null;
 }
+
+/** A way through a door: places at even steps, and how much of it lies before the door (0 to 1) and the heading through it. */
+export type Way = { path: V3[]; metres: number; gate: number; yaw: number };
+const STEPS = 40;
+/** The way from one place to another through the one door between them, in the light: null where there is none, it is shut,
+ *  somebody stands in it, or it is a long way round. Every step of the way that is flown is asked from both sides, with a
+ *  shoulder's room beside it. */
+export function throughDoor(w: LandingWorld, nodes: Nodes, from: V3, to: V3, memo?: Map<string, unknown>): Way | null {
+  const all = kept(memo, 'rooms', () => roomsOf(nodes)), a = roomAt(all, from, 0.3), b = roomAt(all, to, 0.3), id = (b ?? a)?.building; if (a?.id === b?.id || !id || a && b && a.building !== b.building) return null;
+  const straight = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]), ways: Way[] = [];
+  for (const o of kept(memo, `b ${id}`, () => buildingOf(nodes, all, id)).openings) {
+    const out = o.a === (a?.id ?? null) && o.b === (b?.id ?? null); if (o.window || !out && !(o.b === (a?.id ?? null) && o.a === (b?.id ?? null))) continue;
+    const u = out ? o.way : back(o.way), mid: V3 = [o.at[0], Math.min(o.y0 + E.eye, o.y1 - 0.4), o.at[2]], legs = [from, go(mid, u, -0.7), go(mid, u, 0.7), to], ends = legs.map(() => 0);
+    legs.forEach((p, i) => { if (i) ends[i] = ends[i - 1] + Math.hypot(p[0] - legs[i - 1][0], p[1] - legs[i - 1][1], p[2] - legs[i - 1][2]); });
+    const metres = ends[3]; if (metres > straight * 1.5 + 2) continue;
+    const on = (d: number): V3 => { const i = d < ends[1] ? 1 : d < ends[2] ? 2 : 3, k = clamp((d - ends[i - 1]) / (ends[i] - ends[i - 1] || 1), 0, 1), p = legs[i - 1], q = legs[i]; return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k]; };
+    // the corners rounded: each place is the mean of the way 0.6 m round it, less near the ends, which stay where they are
+    const path = Array.from({ length: STEPS + 1 }, (_, i): V3 => { const d = (i / STEPS) * metres, h = Math.min(0.6, d, metres - d), at = [-1, -0.5, 0, 0.5, 1].map((k) => on(d + k * h)); return [0, 1, 2].map((k) => at.reduce((t, q) => t + q[k] / 5, 0)) as unknown as V3; });
+    ways.push({ path, metres, gate: (ends[1] + 0.7) / metres, yaw: Math.atan2(u[0], -u[2]) });
+  }
+  return ways.sort((x, y) => x.metres - y.metres).find(({ path }) => {
+    if (w.bodies.some((s) => path.some((p) => Math.hypot(p[0] - s.at[0], p[2] - s.at[2]) < 0.45 && Math.abs(s.at[1] + 1 - p[1]) < 1.3))) return false;
+    for (let i = 0; i < STEPS; i += 2) {
+      const p = path[i], q = path[i + 2], l = Math.hypot(q[0] - p[0], q[2] - p[2]) || 1, sx = (-(q[2] - p[2]) / l) * 0.25, sz = ((q[0] - p[0]) / l) * 0.25;
+      for (const k of i > 1 && i < STEPS - 3 ? [0, 1, -1] : [0]) if (!clearLine(w, [p[0] + sx * k, p[1], p[2] + sz * k], [q[0] + sx * k, q[1], q[2] + sz * k])) return false;
+    }
+    return true;
+  }) ?? null;
+}
+/** Where the eye is on that way at `t` (0 to 1), and where it looks: through the door until it is there, then to `to`. */
+export function onWay(way: Way, from: { yaw: number; pitch: number }, to: { yaw: number; pitch: number }, t: number): { eye: V3; yaw: number; pitch: number } {
+  const ease = (v: number) => { const k = clamp(v, 0, 1); return k * k * (3 - 2 * k); }, d = ease(t) * STEPS, i = Math.min(STEPS - 1, Math.floor(d)), k = d - i, p = way.path[i], q = way.path[i + 1];
+  let lo = 0, hi = 1; for (let n = 0; n < 20; n++) { const m = (lo + hi) / 2; if (ease(m) < way.gate) lo = m; else hi = m; }
+  const turn = (a: { yaw: number; pitch: number }, b: { yaw: number; pitch: number }, v: number) => ({ yaw: a.yaw + wrap(b.yaw - a.yaw) * ease(v), pitch: a.pitch + (b.pitch - a.pitch) * ease(v) }), gate = { yaw: way.yaw, pitch: E.pitch };
+  return { eye: [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k], ...(lo < 0.08 ? turn(from, to, t) : t < lo ? turn(from, gate, t / lo) : turn(gate, to, (t - lo) / (1 - lo))) };
+}
+/** Seconds more than a straight flight, for the turns before and behind the door. */
+export const turnSeconds = (way: Way, from: number, to: number) => 0.3 * (Math.abs(wrap(way.yaw - from)) + Math.abs(wrap(to - way.yaw)));
