@@ -6,6 +6,7 @@ import { CameraGlide,GEARS,HeightSpeed,IndoorFloor,KEY_EASE,SPEED_TOP_HEIGHT,mov
 import { cameraGround, CAMERA_GROUND_MARGIN } from './WorldCameraGround.ts';
 import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 import { along, choosing, flightSeconds, landing, viewAlong, wayThere, type Body, type Click, type Landing, type LandingWorld } from './camera/landing.ts';
+import { PAGE_LENS } from './camera/free-lens.ts';
 import type { Way } from './camera/enter-building.ts';
 import { retryImport } from './retry-import.ts';
 import type { MapNode } from './camera/space-map/inputs.ts';
@@ -270,6 +271,8 @@ export class WorldRtsCamera {
   private moving = false;
   private aimed = false;
   private touchHeld = false;
+  /** #11104: the buttons and fingers down on the picture. Kept here: `dragging` ends in the middle of the drag that takes Broadcast over. */
+  private down = new Set<number>();
   private touchFlewAt = -Infinity;
   private onStart = () => { this.dragging = true; this.markerAge = 0; };
   private onEnd = () => { this.dragging = false; };
@@ -307,8 +310,11 @@ export class WorldRtsCamera {
     }
     listen(canvas,'blur',()=>this.clearInput(true));  // choosing a Soul or a thing blurs the canvas: the landing goes on
     listen(doc,'visibilitychange',()=>{if(doc.hidden)this.clearInput();});
+    const lift=(e:PointerEvent)=>{this.down.delete(e.pointerId);};
+    if(win){for(const name of ['pointerup','pointercancel'])listen(win,name,lift,{capture:true});listen(win,'blur',()=>this.down.clear());}
+    listen(canvas,'pointermove',(e:PointerEvent)=>{if(e.buttons===0)lift(e);},{capture:true});  // let go outside the window
     listen(canvas,'pointerdown',(e:PointerEvent)=>{
-      this.pressedAt={x:e.clientX,y:e.clientY};if(e.button===2||!this.flight?.land)this.flight=null;  // #10950: a click in the air lets the landing go on, a drag ends it
+      this.down.add(e.pointerId);this.pressedAt={x:e.clientX,y:e.clientY};if(e.button===2||!this.flight?.land)this.flight=null;  // #10950: a click in the air lets the landing go on, a drag ends it
       this.stopZoom();this.pressed=null;this.pressSet=false;if(this.enabledNow()===false)return;
       if(e.button!==2){if(e.pointerType!=='touch'&&!this.flight)this.press(e.clientX,e.clientY);return;}
       this.rightHeld=true;this.rightPointer=e.pointerId;this.lookPoint={x:e.clientX,y:e.clientY};
@@ -357,6 +363,8 @@ export class WorldRtsCamera {
   }
   /** #891: the stick is deflected (walking, or the long-press auto-walk). */
   get walking(){return !!(this.stick.forward||this.stick.right);}
+  /** #11104: the hand turns, drags or zooms the view now (the stick only walks): nothing else may change the picture under it. */
+  get inHand(){return this.down.size>0&&!this.walking||this.zoomLog!==0;}
   /** #891: a finger is down in your camera: like the held right button, one take-over for the whole gesture. */
   setTouchHeld(held:boolean){this.touchHeld=held;}
   /** #891: one-finger look, as right-drag: the head turns over the fixed pivot. */
@@ -598,7 +606,7 @@ export class WorldRtsCamera {
     const inner=inside;if(!inner)void loadInside();  // one that comes while this click is being answered is for the next
     const focus=this.o.focusAt?.(e.clientX,e.clientY)??null,nodes=this.o.nodes?.()??null,found=this.pick(e.clientX,e.clientY);if(!found&&!(nodes&&inner?.roomIn(nodes,this.camera.position.toArray())))return;this.o.takeOver();
     const hit=found??{point:this.pointerRay(e.clientX,e.clientY).ray.at(60,new THREE.Vector3()),normal:null};  // the sky: a window leads out all the same (#10951)
-    const eye=this.camera.position.toArray(),half=Math.tan(this.camera.fov*Math.PI/360);
+    const eye=this.camera.position.toArray(),half=Math.tan(PAGE_LENS*Math.PI/360);  // #11104: the lens it lands with, not Broadcast's, which may still be on
     const click:Click={eye,yaw:this.heading(),point:hit.point.toArray(),normal:hit.normal?.toArray()??null,half,aspect:this.camera.aspect,...(focus?'soul' in focus?focus:{thing:focus}:{})};
     const {world,ready}=this.landingWorld(hit.point),memo=new Map<string,unknown>(),thing=focus&&'node' in focus?focus.node??null:null;
     const next=choosing(world,all=>{

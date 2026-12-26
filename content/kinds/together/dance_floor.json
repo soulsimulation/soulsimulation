@@ -165,7 +165,10 @@
         { "kind": "box", "at": [275, 3400, 0], "size": [30, 140, 140], "tint": "light_a", "glow": 600, "role": "wheel" },
         { "kind": "box", "at": [-275, 3400, 0], "size": [30, 140, 140], "tint": "light_b", "glow": 600, "role": "wheel" },
         { "kind": "box", "at": [0, 3400, 275], "size": [140, 140, 30], "tint": "chain", "role": "wheel" },
-        { "kind": "box", "at": [0, 3400, -275], "size": [140, 140, 30], "tint": "chain", "role": "wheel" }
+        { "kind": "box", "at": [0, 3400, -275], "size": [140, 140, 30], "tint": "chain", "role": "wheel" },
+        {"kind": "cyl", "at": [-5200, 2275, 0], "r": 35, "h": 4550, "segments": 8, "tint": "chain"},
+        {"kind": "cyl", "at": [5200, 2275, 0], "r": 35, "h": 4550, "segments": 8, "tint": "chain"},
+        {"kind": "cyl", "at": [0, 4550, 0], "r": 8, "h": 10400, "roll": 90000, "segments": 5, "tint": "chain"}
       ],
       "palette": {
         "tile_a": "#c45fb0",

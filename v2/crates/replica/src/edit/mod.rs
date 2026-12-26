@@ -852,7 +852,8 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     // Each new definition's forms create only kinds the world has, into slots that admit them, and fire no ring of
     // timers every tick (`kind.effects`): one record never makes every run fail (#3697 review).
     // A thing of a creator's kind stands as its kind's bounds say (#3697): its solids, unless the batch gives its own,
-    // so walkers go round it and the safety rule (G2) judges what it would bury, as a boot thing's.
+    // so walkers go round it and the safety rule (G2) judges what it would bury, as a boot thing's. One laid along a
+    // line or over an outline has none (#6732): its node stands at the ground's middle, and so would its box.
     let mut shapes = defined::solids_in(tree);
     shapes.extend(
         made.values()
@@ -867,6 +868,7 @@ pub fn check(mut edit: Edit, copy: &Replica, world: &World) -> Result<Checked, R
     }
     for op in &mut edit.ops {
         if let Op::Place { kind, fields, .. } = op
+            && !reach::DRAWN.iter().any(|f| fields.contains_key(f))
             && let Some(s) = shapes.get(kind.as_str())
         {
             fields.entry(SOLIDS).or_insert_with(|| s.clone());
