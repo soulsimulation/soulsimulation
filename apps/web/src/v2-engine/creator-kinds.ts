@@ -20,6 +20,7 @@ import {entityId} from './entity-id.ts';
 import { defSchema, hashOf, coreLibrary, type StoredDef } from '@souls/world-compiler';
 import { KIT_ROLES } from '@souls/generators';
 import { same as sameRecord } from './source/same-record.ts';
+import { earlyIn } from './source/early-rows.ts';
 import { alike, drawnState, inHand, kindFieldsNow, placedOf, thingState, tintState, turnOf, within, type LayerLike, type WorldDiff } from './world-state.ts';
 import { isFrame, layerDraws } from './layer-draws.ts';
 import { planPlaces } from './plan-entry.ts';
@@ -347,6 +348,8 @@ export class CreatorKinds {
 
   /** The frames the world itself has moved since the look before (WorldState.frames): what is on them glides. */
   borne: ReadonlySet<string> = new Set();
+  /** What was drawn before its part and is the parts' again (source/early-rows.ts), until the next look: elsewhere, it glides. */
+  private readonly confirmed = new Set<string>();
 
   /** Every node the stream has shown, by id (read only: the panel's Build picks and places from it). */
   get seen(): ReadonlyMap<string, NodeLike> { return this.nodes; }
@@ -585,6 +588,8 @@ export class CreatorKinds {
       const m = e.data as Msg;
       if (m.t === 'part' && 'p' in m) this.apply(m.p.nodes, m.p.removed.filter((id) => !this.keeps(id)));
       else if (m.t === 'snapshot' && 's' in m) this.apply(m.s.nodes, m.s.removed);
+      const early = earlyIn(m); // drawn over what the part says, which is from before that edit (source/early-rows.ts)
+      if (early) { this.apply(early.nodes, early.removed.filter((id) => !this.keeps(id))); for (const id of early.settled ?? []) this.confirmed.add(id); }
     });
     return w;
   }
@@ -742,7 +747,7 @@ export class CreatorKinds {
       // #8371: a thing of a kind whose entry says it is ground cover, placed on an outline, covers it (ground-cover-recipe.ts)
       const cover = outline ? (d && 'cover' in d ? d.cover : KIND_COVER[plain(n.kind)]) : undefined;
       upserts.push({ id: eid, def: ref, in: { parent: 'world' }, p: [...to.p], r, ...(shown !== undefined ? { state: shown } : {}), ...(outline ? { params: { outline } } : {}), ...(cover ? { cover } : {}) });
-      if (this.borne.size && m.entities.has(eid) && within(this.nodes, id, this.borne)) glides.push(eid);
+      if ((this.borne.size || this.confirmed.size) && m.entities.has(eid) && (within(this.nodes, id, this.borne) || within(this.nodes, id, this.confirmed))) glides.push(eid);
       this.sent.set(eid, key);
     };
     for (const id of this.toLook(m, only)) {
@@ -760,6 +765,7 @@ export class CreatorKinds {
       if (m.entities.has(eid)) { removes.push(eid); if (inHandNow.has(eid)) { hand(eid); this.inHands.add(eid); } }
       else if (!((this.puts.get(eid) ?? 0) > seq)) { this.sent.delete(eid); this.puts.delete(eid); this.loose.delete(eid); }
     }
+    if (!only) this.confirmed.clear();
     if (!upserts.length && !removes.length) return null;
     const next = Math.max(seq, after ?? seq) + 1;
     if (!only) for (const u of upserts) this.puts.set((u as { id: string }).id, next);
