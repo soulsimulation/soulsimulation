@@ -433,7 +433,7 @@ pub fn served_activities(
             })
             .min();
         // #10932: what a role's members do, in order, each with whether it touches another member: whoever is asked says
-        // yes to these.
+        // yes to these. A clap touches nobody, also where it is a role's only movement and is made at the other.
         let made = |role: &str| -> Vec<Json> {
             let Some(r) = a.roles.iter().find(|r| r.name.as_str() == role) else {
                 return Vec::new();
@@ -444,7 +444,7 @@ pub fn served_activities(
                     let n = mv.as_str();
                     let name = ("move", Json::s(n.strip_prefix("souls:").unwrap_or(n)));
                     let found = moves.iter().find(|m| m.name == *mv);
-                    match near && found.is_some_and(|m| touches(m, r.listed())) {
+                    match near && found.is_some_and(|m| touches(m, true)) {
                         true => Json::object([name, ("touches", Json::Bool(true))]),
                         false => Json::object([name]),
                     }

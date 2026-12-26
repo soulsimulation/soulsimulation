@@ -671,14 +671,15 @@ async fn a_roles_own_movement_is_made_where_each_member_stands_and_full_hands_le
 /// hug knows it for one before it says yes.
 #[test]
 fn a_served_activity_says_what_its_roles_do_and_what_touches() {
-    let entries: Vec<(String, json::Value)> = ["hug", "dance_together", "follow"]
+    let text = |k: &str| std::fs::read_to_string(content(&format!("together/{k}.json"))).unwrap();
+    let mut entries: Vec<(String, json::Value)> = ["hug", "dance_together", "follow"]
         .iter()
-        .map(|k| {
-            let path = content(&format!("together/{k}.json"));
-            let text = std::fs::read_to_string(path).unwrap();
-            (format!("eden:{k}"), json::parse(&text).unwrap())
-        })
+        .map(|k| (format!("eden:{k}"), json::parse(&text(k)).unwrap()))
         .collect();
+    // A creator's own: the hug's entry with a clap in the hug's place.
+    let claps = text("hug").replace(r#""move": "hug""#, r#""move": "clap""#);
+    let claps = claps.replace("eden:hug", "mine:applause");
+    entries.push(("mine:applause".to_owned(), json::parse(&claps).unwrap()));
     let kinds = worldd::activity_kinds::activity_kinds(&entries).unwrap();
     let library = worldd::moves::library().unwrap();
     let served = worldd::activity_kinds::served_activities(&entries, &kinds, &library);
@@ -692,6 +693,8 @@ fn a_served_activity_says_what_its_roles_do_and_what_touches() {
     };
     let hugs = r#"[{"move":"hug","touches":true}]"#;
     assert_eq!(makes("eden:hug"), [hugs, hugs]);
+    let claps = r#"[{"move":"clap"}]"#;
+    assert_eq!(makes("mine:applause"), [claps, claps], "touching nobody");
     let dances = r#"[{"move":"dance"}]"#;
     assert_eq!(makes("eden:dance_together"), [dances, dances]);
     assert_eq!(makes("eden:follow"), ["", ""]);

@@ -3237,12 +3237,14 @@ impl Activities {
         // is over and the next hold between them starts.
         // 0.135 G2: a follow is over for both when either leaves, as a hold is.
         // #6491: in pairs, a hold is the pair's own: the partner's is let go and the partner stays, waiting for another.
-        // #10932: nobody goes on alone with movements in order that two began.
+        // #10932: nobody goes on alone with movements in order that two began; before they begin, whoever stays waits.
         let holds = self.live.get(&activity).is_some_and(|l| {
             let kind = &self.kinds[&l.kind];
             l.node.members.iter().any(|m| m.body == body)
                 && (kind.follows.is_some()
-                    || l.node.members.len() == 2 && kind.roles.iter().any(|r| r.listed())
+                    || l.node.state == State::Started
+                        && l.node.members.len() == 2
+                        && kind.roles.iter().any(|r| r.listed())
                     || kind.paired().is_none() && l.moves.values().any(|n| held(moves, *n)))
         });
         let at = self.leave_one(tree, c, moves, due, mint, ask, body, activity)?;

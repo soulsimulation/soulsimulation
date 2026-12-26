@@ -678,6 +678,41 @@ fn i10932_nobody_makes_another_movement_after_a_leave() {
     }
 }
 
+/// #10932: two have joined a greeting that nobody has started yet, and one leaves: the other stays in it and waits, as
+/// with a single movement.
+#[test]
+fn i10932_a_leave_before_the_start_leaves_the_other_waiting() {
+    let list = ["souls:wave", "souls:clap"];
+    let mut w = in_order(2, 0x78, &list, &list);
+    let (b0, b1) = (w.bodies[0], w.bodies[1]);
+    let ask = w.ask(0, 1_000);
+    let act = w
+        .acts
+        .propose(&mut w.tree, &mut w.mint, ask, &n(PAIR), w.root)
+        .expect("proposed");
+    for (who, role) in [(0, "test:first"), (1, "test:second")] {
+        let (ask, body) = (w.ask(who, 1_000), w.bodies[who]);
+        w.acts
+            .join(
+                &mut w.tree,
+                &mut w.mint,
+                &mut w.c,
+                ask,
+                body,
+                act,
+                &n(role),
+                1,
+            )
+            .expect("joined");
+    }
+    assert!(!w.acts.started(act), "nobody has started it");
+    w.leave(1, act, 2_000);
+    assert!(w.memberships(b1).is_empty(), "who left is out");
+    assert_eq!(w.memberships(b0).len(), 1, "the other waits");
+    let left = w.acts.members(act).expect("it is there still");
+    assert_eq!(left.iter().map(|m| m.body).collect::<Vec<_>>(), [b0]);
+}
+
 /// #10932: a list that ends in held hands lasts until somebody leaves; one interrupted by a restart is over, as a
 /// single move is, and none of it is made again.
 #[test]
