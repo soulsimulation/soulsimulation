@@ -8,8 +8,7 @@
 //   - a step that does not make frames faster (CPU-bound) is undone, and no step down is tried for 2 min. Below 30 frames a
 //     second a second step is tried before that is concluded: on a 60 Hz display a frame lasts 33.3 or 50 ms and nothing
 //     between, so one step can save real time and show none. A view that holds 30 keeps its sharpness;
-//   - with the new look on, a view that holds 38 pictures a second at SHARP gets no softer, and stays there for a minute at
-//     least. One below that goes on down as before, and so does a phone or a screen of 1.5 pixels a point or fewer;
+//   - with the new look on, and more than 1.5 pixels a point, look-sharpness.ts decides instead, from the moment the world opens;
 //   - two good windows bring it back up to twice the pixels, so from 0.5 to 2 takes four steps, about 16 s;
 //   - a step up that makes it slow is undone at once. For a minute it then tries only sizes between the two, and each
 //     further minute's wait is twice as long (8 min at most), so a slow machine settles and does not swing.
@@ -19,6 +18,8 @@
 // window held a frame over 250 ms, it never stepped down. A software renderer (SwiftShader, llvmpipe: no GPU) starts at
 // 0.5 and LiveWorld turns its shadows off. `?dpr=fixed` turns it off; `?dpr=<n>` pins a ratio.
 import type * as THREE from 'three';
+import { arrivalOver } from './arrival-marks.ts';
+import { LookSharpness } from './look-sharpness.ts';
 
 const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
 const MODE = q.get('dpr');
@@ -26,12 +27,8 @@ const MODE = q.get('dpr');
 export const MIN_PIXEL_RATIO = 0.5;
 
 /** The pace the page steers for, ms a frame: steady 60 a second is good enough on any display. */
-const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1, HOLDS_38 = 1000 / 38;
+const GOAL = 1000 / 60, SLOW = GOAL * 1.3, GOOD = GOAL * 1.15, HOLDS_30 = 1000 / 30 * 1.1;
 const UP = Math.SQRT2, HOLD = 60_000, HOLD_MOST = 480_000;
-
-/** With the new look on: the pixel ratio (two steps down from 2) a view keeps that holds 38 pictures a second with it.
- *  On an M1 Pro Eden does (25.5 ms a picture), Little Martians does not (26.9). */
-export const SHARP = 1.44;
 
 /** A WebGL renderer string that names a software rasterizer (no GPU): SwiftShader, llvmpipe, softpipe. */
 export function softwareRenderer(name: string | null | undefined) {
@@ -66,7 +63,7 @@ export class AdaptiveResolution {
   private heldUntil = 0;
   private hold = HOLD;                                          // how long the next one is held
   private noDownUntil = 0;
-  private sharpSince = -Infinity;                               // when it last came to SHARP
+  private look: LookSharpness | null = null;
   private lastDown: { from: number; median: number; again?: boolean } | null = null;
   private readonly started = performance.now();
   readonly log: { t: number; ratio: number; median: number }[] = [];
@@ -88,8 +85,14 @@ export class AdaptiveResolution {
   /** Call once per rendered frame; `look`: the new look is on. */
   frame(now: number, look = false) {
     if (!this.enabled) return;
-    if (this.last) this.window.push(now - this.last);
-    this.last = now;
+    const took = this.last ? now - this.last : 0; this.last = now;
+    if (look && this.max > 1.5) {
+      this.window = []; this.windowStart = 0; this.look ??= new LookSharpness(this.max, MIN_PIXEL_RATIO);
+      if (!arrivalOver()) { this.look.closed(); return; }
+      const to = this.look.next(now, took, this.ratio); if (to) this.set(to.ratio, now, to.ms);
+      return;
+    }
+    this.look = null; if (took) this.window.push(took);
     if (!this.windowStart) this.windowStart = now;
     // a window is 2 s, held open (up to 10 s) until it has 3 frames, so a renderer at 1 fps is judged too
     if (now - this.windowStart < 2000 || (this.window.length < 3 && now - this.windowStart < 10_000)) return;
@@ -98,7 +101,7 @@ export class AdaptiveResolution {
     const s = [...iv].sort((a, b) => a - b), median = s[s.length >> 1];
     // a stall (one long frame among quicker ones) says nothing of the renderer; a frame that is slow like the rest does
     if (s[s.length - 1] > Math.max(250, median * 4)) { this.slowRuns = 0; return; }
-    const slow = median > SLOW, good = median < GOOD, floor = look && this.max > 1.5;
+    const slow = median > SLOW, good = median < GOOD;
     // a step down that did not help: the frame is CPU-bound, fewer pixels only blur it; undo and leave it for 2 min
     if (this.lastDown) {
       const d = this.lastDown; this.lastDown = null;
@@ -118,8 +121,7 @@ export class AdaptiveResolution {
         this.set(up!.from, now, median);
       } else if (++this.slowRuns >= 2) {
         this.slowRuns = 0;
-        const least = floor && this.ratio >= SHARP && median < HOLDS_38 ? SHARP : MIN_PIXEL_RATIO;
-        if (now > this.noDownUntil && this.ratio > least) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(least, this.ratio * 0.85), now, median); }
+        if (now > this.noDownUntil && this.ratio > MIN_PIXEL_RATIO) { this.lastDown = { from: this.ratio, median }; this.set(Math.max(MIN_PIXEL_RATIO, this.ratio * 0.85), now, median); }
       }
       return;
     }
@@ -128,7 +130,6 @@ export class AdaptiveResolution {
     if (!good || ++this.goodRuns < 2) return;
     this.goodRuns = 0;
     if (this.ratio >= this.max) { this.hold = HOLD; return; }
-    if (floor && this.ratio === SHARP && now - this.sharpSince < HOLD) return;
     if (now > this.heldUntil) this.tooMuch = Infinity;
     let next = Math.min(this.max, this.ratio * UP);
     if (next > this.tooMuch * 0.97) { next = Math.sqrt(this.ratio * this.tooMuch); if (next < this.ratio * 1.08) return; }
@@ -137,7 +138,6 @@ export class AdaptiveResolution {
   private set(r: number, now: number, median: number) {
     r = Math.round(r * 100) / 100;
     if (Math.abs(r - this.ratio) < 0.01) return;
-    if (r === SHARP) this.sharpSince = now;
     this.ratio = r; this.renderer.setPixelRatio(r);
     this.log.push({ t: Math.round(now), ratio: r, median: Math.round(median * 10) / 10 });
   }
