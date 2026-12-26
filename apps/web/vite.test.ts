@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkPhaseOne, grownSinceMain, kindBounds, kindModels, phaseOne, PHASE_ONE_CEILING } from './vite.config.ts';
 import { LOOKS } from './src/creatures/looks.ts';
+import { thingFront } from './src/camera/place-shot.ts';
+import { strikesOf } from './src/gen-mesh/struck.ts';
+import { kindDef } from './src/v2-engine/creator-kinds.ts';
+import { rideFacts } from './src/v2-engine/seat-turns.ts';
 
 // #8653: 145 kinds declare the one point a hand holds them by; the page's copy dropped it, so a hand went to a thing's foot
 // and the thing was drawn its grip's height inside the table it was taken from or put on.
@@ -122,4 +126,28 @@ test('a kind whose entry names a look of its own is said with it: beside its sha
   assert.equal(of(kindModels(), '/src/v2-engine/source/worker.ts'), null);
   of(kindBounds(), '/src/v2-engine/source/kind-bounds.ts'); const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, { looks: { model?: string } }>;
   assert.deepEqual(Object.fromEntries(Object.entries(looks).flatMap(([k, e]) => e.looks.model ? [[k, e.looks.model]] : [])), Object.fromEntries(Object.entries(models).filter(([k]) => looks[k])));
+});
+
+// #10758: the page reads the build's shortened copy of an entry, and a field missing there makes what reads it do nothing, without a
+// word. So whatever reads an entry on the page is asked here with the whole entry and with the copy. A new reader goes into this list.
+test('what the page reads of an entry is the same in the build\'s copy of it', () => {
+  const plugin = kindBounds(), emitted = new Map<string, string>(), read: string[] = [];
+  const context = { addWatchFile(f: string) { read.push(f); }, emitFile(a: { name: string; source: string }) { emitted.set(a.name, a.source); return a.name; } };
+  (plugin.configResolved as (c: { command: string }) => void)({ command: 'build' });
+  (plugin.transform as (this: typeof context, code: string, id: string) => unknown).call(context, '', '/src/v2-engine/source/kind-bounds.ts');
+  type Entry = { kind: string; vehicle?: { drive?: unknown }; points?: Record<string, { role?: string; at_mm?: number[] }> };
+  const points = (e: Entry, role: string) => Object.entries(e.points ?? {}).filter(([, p]) => p.role === role).map(([k, p]) => [k, p.at_mm]);
+  const drawn = (e: Entry) => {
+    const d = kindDef(`${e.kind}@00000000000000000001`, new TextEncoder().encode(JSON.stringify(e))); if (!d) return null;
+    const { make, size, palette, state, tags } = d.def as unknown as Record<string, unknown>;
+    return { make, size, palette, state, tags, fields: d.fields, texts: d.texts };
+  };
+  const readers: Record<string, (e: Entry) => unknown> = { drawn, strikes: (e) => strikesOf(e as never), front: (e) => thingFront(e as never, 0), ride: (e) => rideFacts(e as never),
+    drive: (e) => typeof e.vehicle?.drive === 'string', grips: (e) => points(e, 'grip'), contacts: (e) => points(e, 'contact') };
+  const looks = JSON.parse(emitted.get('kind-looks.json')!) as Record<string, Entry>, lost: Record<string, string[]> = {};
+  for (const f of read) { const e = JSON.parse(readFileSync(f, 'utf8')) as Entry, copy = looks[e.kind]; if (!copy) continue;
+    for (const [name, ask] of Object.entries(readers)) if (JSON.stringify(ask(e)) !== JSON.stringify(ask(copy))) (lost[name] ??= []).push(e.kind); }
+  // Known gaps, not mended here: the copy has no contact points and no forms (which say what a set strikes).
+  delete lost.contacts;
+  assert.deepEqual(lost, { strikes: ['eden:wind_chime'] });
 });
