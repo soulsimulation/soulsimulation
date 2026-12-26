@@ -335,6 +335,34 @@ test('a new subject already in the picture, best filmed from the same place: no 
   assert.deepEqual(bad, []);
 });
 
+test('when the subject changes in a small room without a cut, the picture turns and its lens moves gently', async () => {
+  // (three Souls at rest and one that walks; Broadcast's subject changes every nine seconds)
+  let n = 3, changes = 0, frames = 0;
+  const rnd = () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff, bad: string[] = [];
+  for (let k = 0; k < 8; k++) {
+    const w = 4 + rnd() * 3, d = 4 + rnd() * 3, { stage, roots } = await stageIn(room(w, d), [], false), rest = Array.from({ length: 3 }, () => ({ p: [0.9 + rnd() * (w - 1.8), 0, 0.9 + rnd() * (d - 1.8)], yaw: rnd() * 6 }));
+    let eye: Vec3 = [-4, 3, 9], look: Vec3 = [3, 1, 2.5], cutAt = -Infinity, was: { eye: Vec3; dir: number[]; fov: number } | null = null, before = '';
+    for (let i = 0; i < 90 * 30; i++) {
+      const t = i / 30, lead = 'abcd'[Math.floor(t / 9) % 4], pair = Math.floor(t / 9) % 3 === 2, other = lead === 'a' ? 'b' : 'a', turn = t * 0.3;
+      const entities = { a: { ...rest[0], activity: 'talk' }, b: { ...rest[1], activity: 'idle' }, c: { ...rest[2], activity: 'wave' }, d: { p: [w / 2 + (w / 2 - 1) * Math.cos(turn), 0, d / 2 + (d / 2 - 1) * Math.sin(turn)], yaw: turn + Math.PI / 2, activity: 'walk' } };
+      const out = stage.shot({ key: `${pair ? 'scene' : 'soul'}:${lead}`, focus: lead, members: pair ? [lead, other] : [lead] }, { id: lead, entities, chunks: [], tick: i, dt: 1 / 30, step: 1 / 30, fov: 45, aspect: 16 / 9, roots }, eye, look, t, cutAt, () => true);
+      if (!out || out === 'reject' || 'round' in out) { was = null; continue; }
+      const p = out.pose, v = p.look.map((q, j) => q - p.eye[j]), L = Math.hypot(...v), dir = v.map((q) => q / L);
+      if (was && !p.cut && Math.hypot(p.eye[0] - was.eye[0], p.eye[2] - was.eye[2]) < 0.2) {
+        frames++;
+        if (before !== lead) changes++;
+        const by = (Math.acos(Math.min(1, dir[0] * was.dir[0] + dir[1] * was.dir[1] + dir[2] * was.dir[2])) * 180) / Math.PI, lens = Math.abs(p.fov - was.fov);
+        if (by > 5 || lens > 3) bad.push(`room ${k} at ${t.toFixed(2)} s: ${by.toFixed(0)} degrees, lens by ${lens.toFixed(0)}`);
+      }
+      was = { eye: p.eye, dir, fov: p.fov }; before = lead;
+      if (p.cut) cutAt = t;
+      eye = p.eye; look = p.look;
+    }
+  }
+  assert.ok(frames > 10000 && changes > 5, `${changes} changes without a cut in ${frames} frames`);
+  assert.deepEqual(bad, []);
+});
+
 /** Broadcast on one Soul at rest at `a`, facing `facing`, with another where `b` says: each frame's view, and how far the other stands from the lens. */
 function besides(w: number, d: number, a: Vec3, b: (t: number, eye: Vec3 | null) => Vec3, seconds: number, facing: number) {
   const map = room(w, d), planner = new FollowPlanner(map, drawn([]), new Interior(map)), dt = 1 / 30, out: { t: number; cut: boolean; eye: Vec3; other: number; ahead: boolean }[] = [];

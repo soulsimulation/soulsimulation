@@ -513,10 +513,13 @@ export const SCALES = { W: 0.2, M: 0.42, C: 0.8, Cfrom: 0.62, wide: 1.2, widest:
  *  shot's first Soul fills the share of the frame's height the scale asks, never cropping a Soul of the shot, and the
  *  asked move is made on the cut that opens the beat; a beat with no cut reaches its lens by a gentle zoom. */
 export class Lens extends Moves {
+  /** Indoors: the look drawn last, and the one a turn to a new subject began from. */
+  private drawn: Vec3 | null = null; private from: { look: Vec3; at: number } | null = null;
   /** #6509: a beat that asks a scale and a movement. */
   protected override asked(m: MoveIn, a: Ask): MoveOut {
     const { t, pose } = m;
     if (pose.cut) this.lastCut = t;
+    const turns = m.beat !== this.beat && !pose.cut && this.lens !== null;
     if (m.beat !== this.beat) { this.beat = m.beat; this.beatAt = t; this.begin(m, a); }
     else if (pose.cut && t - this.beatAt <= MOVES.late && !this.run && !this.zoom) this.begin(m, a);
     const eye: Vec3 = [pose.eye[0], pose.eye[1], pose.eye[2]];
@@ -546,12 +549,20 @@ export class Lens extends Moves {
     // frame's height: a group too wide for a phone's narrow frame is cropped at its sides, not shown a few pixels tall)
     // (indoors, never wider than `most`: a body or a group that does not fit is cropped)
     const cap = this.cap(m), readable = Math.min(cap, m.aspect < 1 && m.souls.length ? this.fill(m, SCALES.upright, look) : SCALES.max);
-    // (and never wider than leaves it the share `tall`, but for a Soul that would be cropped)
-    k = Math.min(k, readable, m.tall && m.souls.length ? this.fill(m, m.tall, look) : SCALES.max);
+    k = Math.min(k, readable);
+    // (indoors a lens that closes with no cut closes gently, whatever asks it)
+    if (cap < Infinity && !pose.cut && this.lens !== null) k = Math.min(cap, Math.max(k, this.lens - dt));
     const most = Math.min(readable, pose.cut || this.lens === null ? SCALES.max : Math.min(SCALES.max, Math.max(k, this.lens + 0.02)));
     for (let i = 0; i < 20 && k < most && !this.seen(m, a, look, k); i++) k = Math.min(most, k + 0.025);
     this.lens = k;
-    if (cap < Infinity) look = this.keep(m, look, k);
+    if (cap < Infinity) {
+      // (indoors, a new subject with no cut: the camera turns to it from where it looked, over `reframe`)
+      if (pose.cut) this.from = null; else if (turns && this.drawn && move !== 'pan') this.from = { look: this.drawn, at: t };
+      const x = this.from ? (t - this.from.at) / SCALES.reframe : 1;
+      if (x >= 1) this.from = null; else { const w = ease(x), f = this.from!.look; look = [f[0] + (look[0] - f[0]) * w, f[1] + (look[1] - f[1]) * w, f[2] + (look[2] - f[2]) * w]; }
+      look = this.keep(m, look, k);
+    }
+    this.drawn = look;
     return { eye, look, fov: pose.fov * k, move };
   }
 
@@ -606,7 +617,8 @@ export class Lens extends Moves {
 
   /** #6509: the lens (a share of the planner's) at which the shot's first Soul fills what `a.scale` asks; a wide's own. */
   private aim(m: MoveIn, a: Ask, look: Vec3): number {
-    if (a.scale === 'W') return Math.min(this.cap(m), m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look))));
+    // (indoors never wider than leaves it the share `tall`; a Soul that would be cropped opens it, above)
+    if (a.scale === 'W') return Math.min(this.cap(m), m.tall && m.souls.length ? this.fill(m, m.tall, look) : SCALES.max, m.wide ? 1 : Math.min(SCALES.widest, Math.max(SCALES.wide, this.fill(m, SCALES.W, look))));
     return a.scale === 'C' ? this.fill(m, SCALES.C, look, SCALES.close) : this.fill(m, SCALES.M, look);
   }
   /** `least`: the narrowest lens (#6939: a close is reached by a nearer camera, its lens never under `SCALES.close`). */
