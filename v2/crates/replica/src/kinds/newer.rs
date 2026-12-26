@@ -11,6 +11,7 @@
 //! A new definition is never read this way: it is refused for the same word ([`super::defined::read_new`]).
 
 use super::defined::{EFFECT_WORDS, words_known};
+use crate::rules::NEEDS;
 use crate::rules::json::Value as Json;
 
 /// Where an entry in memory says what of it is refused: `{"forms": {<act>: <word>}, "roles": {<role>: <word>}, "words":
@@ -53,6 +54,10 @@ const NEED: [&str; 21] = [
 ];
 const STEP: [&str; 11] = [
     "step", "point", "slot", "move", "at", "toward", "for_s", "from", "place", "posture", "us",
+];
+/// The steps there are. The entry check takes no `lie`, which the engine makes.
+const STEPS: [&str; 10] = [
+    "walk_to", "sit", "lie", "rise", "move", "take", "put", "use_held", "wait", "settle",
 ];
 /// A word of an effect that this version runs and still refuses in a new definition (#9211): no unknown one.
 const RUN_ALL_THE_SAME: (&str, &str) = ("link", "from.arg");
@@ -147,12 +152,20 @@ pub(super) fn mark(entry: &mut Json, mut words: Vec<String>) {
 
 /// The first unknown word of act `f`, which stands at `at`.
 fn in_act(f: &Json, at: &str) -> Option<String> {
-    let each = |v: &Json, key: &str, words: &[&str], at: &str| {
-        let list = v.get(key).and_then(Json::arr).unwrap_or(&[]);
-        let mut all = list.iter().enumerate();
-        all.find_map(|(i, x)| odd(x, words, &format!("{at}.{key}.{i}")))
+    // Each of `list`, needs or steps: its name under `key`, then its other words.
+    let each = |v: &Json, list: &str, key: &str, names: &[&str], words: &[&str], at: &str| {
+        let all = v.get(list).and_then(Json::arr).unwrap_or(&[]);
+        all.iter().enumerate().find_map(|(i, x)| {
+            let at = format!("{at}.{list}.{i}");
+            let name = x.get(key).and_then(Json::str);
+            let new = name.filter(|n| !names.contains(n));
+            new.map(|n| format!("{at}.{key}.{n}"))
+                .or_else(|| odd(x, words, &at))
+        })
     };
-    let does = |v: &Json, at: &str| each(v, "steps", &STEP, at).or_else(|| in_effects(v, at));
+    let does = |v: &Json, at: &str| {
+        each(v, "steps", "step", &STEPS, &STEP, at).or_else(|| in_effects(v, at))
+    };
     let takes = |f: &Json| {
         let mut all = f.get("takes").and_then(Json::obj).unwrap_or(&[]).iter();
         all.find_map(|(name, a)| odd(a, &TAKE, &format!("{at}.takes.{name}")))
@@ -166,7 +179,7 @@ fn in_act(f: &Json, at: &str) -> Option<String> {
     };
     odd(f, &ACT, at)
         .or_else(|| takes(f))
-        .or_else(|| each(f, "needs", &NEED, at))
+        .or_else(|| each(f, "needs", "need", &NEEDS, &NEED, at))
         .or_else(|| does(f, at))
         .or_else(|| stages(f))
 }
@@ -365,8 +378,16 @@ mod tests {
                 "needs.0.gloved",
             ),
             (
+                r#"{"who": "anyone", "starts": "act", "needs": [{"need": "daylight"}]}"#,
+                "needs.0.need.daylight",
+            ),
+            (
                 r#"{"who": "anyone", "starts": "act", "steps": [{"step": "move", "move": "wave", "softly": true}]}"#,
                 "steps.0.softly",
+            ),
+            (
+                r#"{"who": "anyone", "starts": "act", "steps": [{"step": "wait", "us": 5}, {"step": "swim_to"}]}"#,
+                "steps.1.step.swim_to",
             ),
             (
                 r#"{"who": "anyone", "starts": "act", "effects": [{"change": "offer", "what": "this"}]}"#,
@@ -421,14 +442,12 @@ mod tests {
             ("take", &TAKE),
             ("need", &NEED),
             ("step", &STEP),
+            ("needs", &NEEDS),
+            ("steps", &STEPS),
         ] {
-            assert_eq!(
-                ours.iter()
-                    .map(|w| (*w).to_owned())
-                    .collect::<BTreeSet<_>>(),
-                listed(of),
-                "{of}"
-            );
+            let ours = ours.iter().filter(|w| (of, **w) != ("steps", "lie"));
+            let ours: BTreeSet<_> = ours.map(|w| (*w).to_owned()).collect();
+            assert_eq!(ours, listed(of), "{of}");
         }
     }
 

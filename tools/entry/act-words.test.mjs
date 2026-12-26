@@ -37,6 +37,10 @@ for (const of of Object.keys(taken)) test(`#11180: the words this check takes in
   assert.deepEqual([...all].sort(), [...words[of]].sort());
 });
 
+test('#11180: the needs and the steps this check takes are the engine\'s', () => {
+  for (const [of, names] of Object.entries({needs: F.NEEDS, steps: F.STEPS})) assert.deepEqual([...names].sort(), [...words[of]].sort(), of);
+});
+
 test('#11180: the lists are all asked for but a stage, which this check does not take', () => {
-  assert.deepEqual(Object.keys(words).filter((k) => !(k in taken)), ['stage']);
+  assert.deepEqual(Object.keys(words).filter((k) => !(k in taken)), ['stage', 'needs', 'steps']);
 });
