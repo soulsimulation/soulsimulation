@@ -1345,7 +1345,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   holds of that kind to whoever holds the role. **Nothing moves before the other's own yes**, which is the answer to a
   give; joining is no such yes. As with every give, the world looks again when the yes comes: the giver still holds the
   thing, both are on one floor within 1.5 m, and the taker has a hand free. If not, the yes is refused with the reason,
-  the thing stays where it is and the offer stays open until it lapses (30 s). Once the giver or the taker has left its
+  the thing stays where it is and the offer stays open until it lapses (30 s). A walk that no move follows ends up to
+  300 mm short of its point, so stand the two at most 900 mm apart, or have the act that holds the thing out walk to
+  its own point right before its move: then 1150 mm will do. Once the giver or the taker has left its
   role, the offer is over: a yes is refused `offer-withdrawn` and the giver keeps the thing. Only a member hands on
   (`who` is `{"link": <its role>}`), with `{"need": "hand", "holds": <kind>}`, never in its leave. Refused
   `kind.effects` as the kind is defined where that is missing, or where the taking role does not say it: `"handed":
