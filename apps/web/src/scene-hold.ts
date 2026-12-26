@@ -22,6 +22,8 @@ export type HoldFrame = {
   view: HeldView; change: 'cut' | 'framing' | null;
   /** Where the first of the shot's people is (chest height), whether they walk, and whether little happens. */
   at: readonly [number, number, number]; walks: boolean; quiet: boolean;
+  /** They go faster than anybody walks (in a car): no camera that stands keeps them, so Broadcast's own shot goes on. */
+  fast?: boolean;
   /** Whether they are seen from a view; whether the camera can go through these places with them in sight. */
   sees(v: HeldView): boolean; way(path: readonly V3[]): boolean;
 };
@@ -51,12 +53,15 @@ export class SceneHold {
     if (this.since === null || !this.view) return this.take(f, f.change === 'cut');
     const least = f.quiet ? HOLD.quiet : HOLD.least;
     if (this.mode === 'with') {
-      const passes = f.change === null || f.change === 'framing' && (f.walks || f.now - this.since >= least);
-      if (passes && !this.gone) { if (f.change) this.since = f.now; this.view = f.view; return { view: f.view, own: false, cut: false }; }
+      const passes = f.fast || f.change === null || f.change === 'framing' && (f.walks || f.now - this.since >= least);
+      if (passes && !this.gone) { if (f.change) this.since = f.now; this.view = f.view; return { view: f.view, own: false, cut: f.change === 'cut' }; }
       this.stand(f);
     } else if (this.mode === 'move') {
       if (f.change === 'cut') this.stand(f);
       else {
+        // (what the way was clear of may have come since: a door, somebody)
+        if (f.sees(this.view)) this.lostAt = null; else this.lostAt ??= f.now;
+        if (this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost) return this.take(f, true);
         const k = (f.now - this.began) / this.lasts, e = ease(Math.min(1, k)), a = this.from!;
         if (k >= 1) return this.take(f, false);
         this.view = { position: between(a.position, f.view.position, f.at, e), target: mix(a.target, f.view.target, e), fov: a.fov + (f.view.fov - a.fov) * e };
@@ -68,6 +73,7 @@ export class SceneHold {
     this.at = mix(this.at, f.at, Math.min(1, f.dt / .4));
     const v: HeldView = this.view = { ...held, target: mix(held.target, held.target.map((x, i) => x + by[i]!), 1) }, far = apart(f.at, v.position) / this.far;
     if (far > HOLD.size || far < 1 / HOLD.size || !f.sees(v)) this.lostAt ??= f.now; else this.lostAt = null;
+    if (f.fast) return this.take(f, true);
     const lost = this.gone || this.lostAt !== null && f.now - this.lostAt >= HOLD.lost, age = f.now - this.since;
     if (lost || age >= least && f.now - this.asked >= .5) {
       this.asked = f.now;
@@ -81,4 +87,22 @@ export class SceneHold {
   }
   private take(f: HoldFrame, cut: boolean) { this.reset(); this.since = f.now; this.view = f.view; return { view: f.view, own: false, cut }; }
   private stand(f: HoldFrame) { this.mode = 'hold'; this.at = [...f.at]; this.far = Math.max(.5, apart(f.at, this.view!.position)); this.lostAt = null; this.asked = -Infinity; }
+}
+
+/** A ride has one shot, from the side it travels past. While the viewer stays on it, this often (s) it goes to another. */
+export const RIDE_ANEW = 48;
+export type RideSide = { azimuth: number; /** Its distance, of the usual one. */ near: number };
+/** Another side of the ride, and nearer or farther by turns: the first with a clear way round (`lasts`, s: a slow move), else the
+ *  first that is clear (`lasts` 0: a cut); null: none is. `way`: nothing stands between two places near one another. */
+export function otherSide(at: RideSide, clear: (s: RideSide) => boolean, way: (a: RideSide, b: RideSide) => boolean): (RideSide & { lasts: number }) | null {
+  const near = at.near < 1 ? 1 : .65, sides = [1.3, -1.3, 1.9, -1.9, Math.PI].map((by) => ({ azimuth: at.azimuth + by, near })).filter(clear);
+  const free = sides.find((s) => { let last = at; for (let i = 1; i <= 12; i++) { const next = goingRound(at, s, i / 12); if (!clear(next) || !way(last, next)) return false; last = next; } return true; });
+  const to = free ?? sides[0]; return to ? { ...to, lasts: free ? 6 * Math.abs(to.azimuth - at.azimuth) : 0 } : null;
+}
+/** Where it is a share `k` of the way. */
+export const goingRound = (a: RideSide, b: RideSide, k: number): RideSide => { const e = ease(Math.max(0, Math.min(1, k))); return { azimuth: a.azimuth + (b.azimuth - a.azimuth) * e, near: a.near + (b.near - a.near) * e }; };
+/** How far `p` is from the way between `a` and `b`, m. */
+export function besides(p: readonly number[], a: readonly number[], b: readonly number[]): number {
+  const d = [0, 1, 2].map((i) => b[i]! - a[i]!), n = d[0]! ** 2 + d[1]! ** 2 + d[2]! ** 2, k = n ? Math.max(0, Math.min(1, [0, 1, 2].reduce((s, i) => s + (p[i]! - a[i]!) * d[i]!, 0) / n)) : 0;
+  return apart(p, mix(a, b, k));
 }

@@ -27,6 +27,10 @@ async function open(stage: FakeStage = { answer: 'shot', calls: 0 }, past = fals
   const play = (seconds: number, each?: () => void) => { const from = rows.length; for (let i = 0; i < seconds * 20; i++) { t += .05; clock = t; each?.(); const s = b.sample(frame, records, ground, 100 + t * 20, .05, 16 / 9, t, .05); rows.push({ t, key: inner.choice?.key ?? '', souls: inner.framing?.souls ?? [], path: inner.framing?.path ?? '', stay: channels.on, cut: !!inner.framing?.cut, shot: s?.shot ?? '' }); } return rows.slice(from); };
   return { b, frame, put, play, stage, close: () => { off(); channels.automatic(); setBuildNodes(null); speakingNow.clear(); }, now: () => t };
 }
+/** The planner's stand-in films from now on from `deg` round its Soul, 7 m away, as a cut. */
+const films = (w: Awaited<ReturnType<typeof open>>) => { const inner = w.b as unknown as { stage: { shot(...a: unknown[]): { pose: { eye: number[]; look: number[]; cut: boolean } } }; rendered: { reach(a: number[], b: number[]): number; clear(): boolean } }; const shot = inner.stage.shot.bind(inner.stage); let deg = 0, asked = false;
+  inner.stage.shot = (...a) => { const s = shot(...a), k = deg * Math.PI / 180; s.pose.eye = [s.pose.look[0]! + 7 * Math.cos(k), 1.6, s.pose.look[2]! + 7 * Math.sin(k)]; if (asked) s.pose.cut = true; asked = false; return s; }; return { rendered: inner.rendered, to: (d: number) => { deg = d; asked = true; } }; };
+const onAda = async () => { const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1); return w; };
 const with_ = (rows: Row[], ...ids: string[]) => rows.every((r) => r.souls.length > 0 && r.souls.every((s) => ids.includes(s)));
 
 test('without a press Broadcast is as it was; the line only counts', async () => {
@@ -92,6 +96,21 @@ test('nothing new for a minute: the planner is asked for another framing of the 
   w.play(5); while (!channels.read().on || w.play(.1).at(-1)!.souls[0] !== 'eli') channels.step(1); const from = w.now(); left.length = 0; back = 0;
   w.play(HOLD.long - 2); assert.deepEqual([left.length, back], [0, 0]); w.play(HOLD.long + 3); assert.ok(back - from >= HOLD.long - 1); assert.ok(left.length >= 1 && left.length <= 2, `${left}`); w.close();
 });
+test('the slow move goes through nothing: a thin wall between two of its places, or somebody\'s head, and it is a cut', async () => {
+  for (const what of ['free', 'wall', 'head'] as const) {
+    const w = await onAda(), f = films(w); f.to(0); w.play(1); const me = w.play(.1).at(-1)!.souls[0]!, x = PLACE[me]![0];
+    if (what === 'wall') { const reach = f.rendered.reach.bind(f.rendered); f.rendered.reach = (a, b) => ((a[0]! - x - 3) * (b[0]! - x - 3) < 0 && Math.hypot(a[0]! - b[0]!, a[2]! - b[2]!) < 2 ? .1 : reach(a, b)); }
+    if (what === 'head') w.put('zed', 1000, 'idle');
+    if (what === 'head') { w.frame.zed!.p = [x + 3, 0, 7.1]; }
+    w.play(6); f.to(135); const rows = w.play(20), cuts = rows.filter((r) => r.cut).length; assert.equal(cuts, what === 'free' ? 0 : 1, what); w.close(); delete w.frame.zed;
+  }
+});
+test('staying on a ride: another side within a minute, the rider on it all along; automatic\'s ride keeps its one side', async () => {
+  const w = await onAda(), hints = w.b.hints!, sides: number[] = []; w.put('bo', .4, 'paint'); w.b.hints = () => ({ ...hints()!, carriers: [{ id: 'car', p: [0, 0, 0], yaw: 0 }] as never }); const inner = w.b as unknown as { ride: { azimuth: number; near?: number } | null };
+  const rows = w.play(180, () => { if (inner.ride) sides.push(inner.ride.azimuth); }), changes = rows.filter((r, i) => i && r.path === 'ride' && inner.ride && Math.abs(sides[i]! - sides[i - 1]!) > .004).length; assert.ok(rows.slice(60).every((r) => r.path === 'ride')); assert.ok(changes > 200, `${changes}`);
+  assert.ok(Math.max(...sides) - Math.min(...sides) > 2); assert.ok(Math.max(...sides.slice(1).map((s, i) => Math.abs(s - sides[i]!))) < .02, 'slowly'); w.close();
+});
+test('leaving for another camera ends the stay though the line is gone already', async () => { const w = await onAda(); const inner = w.b as unknown as { staying: unknown }; assert.ok(inner.staying); w.close(); w.b.reset(); assert.equal(inner.staying, null); });
 test('two at work stop and only stand there: the scene stayed on goes on with both', async () => {
   const w = await open(); w.play(5); while (!channels.read().on || !w.play(.1).at(-1)!.souls.some((s) => s === 'ada' || s === 'bo')) channels.step(1);
   const id = channels.on, count = channels.read().count; w.put('ada', 0, 'idle'); w.put('bo', 1.5, 'idle'); w.play(20); assert.equal(channels.on, id); assert.equal(channels.read().on?.ended, false); assert.equal(channels.read().count, count); w.close();

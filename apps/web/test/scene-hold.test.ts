@@ -1,7 +1,7 @@
 // #10946: the calm picture of a scene the viewer stays on (scene-hold.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { HOLD, SceneHold, type HeldView, type HoldFrame } from '../src/scene-hold.ts';
+import { besides, goingRound, HOLD, otherSide, SceneHold, type HeldView, type HoldFrame } from '../src/scene-hold.ts';
 
 type V3 = [number, number, number];
 /** A view of somebody at `c` from `deg` round them, `r` m away. */
@@ -30,6 +30,19 @@ test('hidden, walked off, or measured as empty: the view is lost and left at onc
   hid.play(1, from(30)); const rows = hid.play(3, from(30), null, { sees: () => { k++; return false; } }); assert.equal(rows.filter((r) => r.cut).length, 1); assert.ok(rows.findIndex((r) => r.cut) <= 21);
   const off = film({ way: () => false }); off.play(4, from(0), 'cut'); off.play(2, from(30), 'cut'); assert.equal(off.play(3, from(30, 5, [20, 1, 0]), null, { at: [20, 1, 0] }).filter((r) => r.cut).length, 1);
   const empty = film(); empty.play(4, from(0), 'cut'); empty.h.lose(); assert.equal(empty.play(1, from(30), 'cut')[0]!.cut, true);
+});
+test('hidden during the slow move, or measured as empty: the move is left within its second', () => {
+  const f = film(); f.play(8, from(0), 'cut'); f.play(8, from(60), 'cut'); assert.ok(f.seen.at(-1)!.own); const hid = f.play(3, from(60), null, { sees: () => false }), at = hid.findIndex((r) => r.cut); assert.ok(at >= 0 && at <= 21, `${at}`);
+  const g = film(); g.play(8, from(0), 'cut'); g.play(8, from(60), 'cut'); g.h.lose(); assert.equal(g.play(.1, from(60))[0]!.cut, true);
+});
+test('in a fast car: Broadcast\'s own shots go on, cuts and all, and no camera is left standing', () => {
+  const f = film({ fast: true }); f.play(4, from(0), 'cut'); const rows = f.play(8, from(60), 'cut'); assert.ok(rows.every((r) => !r.own)); assert.deepEqual(rows.filter((r) => r.cut).length, 1); assert.deepEqual(rows[0]!.view, from(60)); assert.ok(f.play(2, from(70), 'framing').every((r) => !r.cut));
+  const g = film(); g.play(4, from(0), 'cut'); g.play(2, from(60), 'cut'); assert.ok(g.seen.at(-1)!.own); assert.equal(g.play(1, from(60), null, { fast: true }).at(-1)!.own, false);
+});
+test('another side of a ride: far round and nearer or farther by turns, slowly where the way is free, else by a cut, else not at all', () => {
+  const here = { azimuth: 0, near: 1 }, yes = () => true, a = otherSide(here, yes, yes)!; assert.equal(a.near, .65); assert.ok(a.lasts >= 6 && Math.abs(a.azimuth) >= 1); assert.equal(otherSide({ ...a }, yes, yes)!.near, 1);
+  assert.ok(otherSide(here, (s) => s.azimuth <= 0, yes)!.azimuth < 0); assert.equal(otherSide(here, yes, () => false)!.lasts, 0); assert.equal(otherSide(here, (s) => Math.abs(s.azimuth) > 1, yes)!.lasts, 0); assert.equal(otherSide(here, () => false, yes), null);
+  assert.deepEqual(goingRound(here, a, 1), { azimuth: a.azimuth, near: a.near }); assert.equal(besides([1, 1, 0], [0, 0, 0], [2, 0, 0]), 1); assert.equal(besides([4, 0, 0], [0, 0, 0], [2, 0, 0]), 2);
 });
 test('it turns after somebody who moves a little; a walker\'s own travelling shots go on as they are', () => {
   const f = film(); f.play(4, from(0), 'cut'); f.play(1, from(30), 'cut'); const rows = f.play(3, from(30), null, { at: [0, 1, 1.5] }); assert.ok(Math.abs(rows.at(-1)!.view.target[2] - 1.5) < .05); assert.deepEqual(rows.at(-1)!.view.position, from(0).position);

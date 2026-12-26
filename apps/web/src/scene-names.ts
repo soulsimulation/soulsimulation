@@ -108,8 +108,10 @@ export function distinctNames<T extends { name: string; facts: SceneFacts }>(sce
   const counts = new Map<readonly string[], Map<string, number>>();
   const count = (of: readonly string[], n: string) => { let m = counts.get(of); if (!m) { counts.set(of, m = new Map()); for (const x of of) m.set(x, (m.get(x) ?? 0) + 1); } return m.get(n) ?? 0; };
   const names = scenes.map((s) => s.name);
-  const placed = scenes.map((s, i) => (count(names, s.name) > 1 && s.facts.place && !s.facts.near && !s.name.includes(s.facts.place) ? `${s.name}, ${s.facts.place}` : names[i]!));
-  return scenes.map((s, i) => (count(placed, placed[i]!) > 1 ? (s.facts.people.find((p) => p.name && !s.name.startsWith(p.name))?.name ? `${s.name}, ${s.facts.people.find((p) => p.name)!.name}` : placed[i]!) : placed[i]!));
+  // (a name made of people is told apart by them already)
+  const own = (s: T) => s.facts.people.some((p) => p.name && s.name.startsWith(p.name));
+  const placed = scenes.map((s, i) => (!own(s) && count(names, s.name) > 1 && s.facts.place && !s.facts.near && !s.name.includes(s.facts.place) ? `${s.name}, ${s.facts.place}` : names[i]!));
+  return scenes.map((s, i) => (!own(s) && count(placed, placed[i]!) > 1 ? (s.facts.people.find((p) => p.name && !s.name.startsWith(p.name))?.name ? `${s.name}, ${s.facts.people.find((p) => p.name)!.name}` : placed[i]!) : placed[i]!));
 }
 
 const plain = (kind: string) => kind.split('@')[0]!.split(':').pop()!;

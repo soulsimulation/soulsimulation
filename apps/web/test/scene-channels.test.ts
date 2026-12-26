@@ -151,6 +151,10 @@ test('they part: the scene goes with the one the camera has shown most, whoever 
   const b = new SceneBook(), at = (x: number, y: number) => [{ id: 'a', p: [x, 0, 0], activity: 'paint' }, { id: 'b', p: [y, 0, 0], activity: 'paint' }, { id: 'c', p: [101, 0, 0], activity: 'paint' }], go = (t: number, g: ReturnType<typeof groupScenes>, stay: string | null = null) => b.update(g, t, () => [0, 0, 0], read, stay, false, 'b');
   const id = go(0, sees(at(0, 1))).find((s) => s.members.includes('a'))!.id; go(1, sees(at(0, 40)), id); assert.deepEqual(b.get(id)!.members, ['b']); go(2, sees(at(0, 100)), id); assert.deepEqual([...b.get(id)!.members].sort(), ['b', 'c']);
 });
+test('one stays on somebody alone: two others join for two minutes and are filmed most; when that one leaves, the scene goes along', () => {
+  const b = new SceneBook(), at = (x: number) => [{ id: 'me', p: [x, 0, 0], activity: 'paint' }, { id: 'bo', p: [1, 0, 0], activity: 'paint' }, { id: 'cy', p: [2, 0, 0], activity: 'paint' }], go = (t: number, x: number, most: string, stay: string | null) => b.update(sees(at(x)), t, () => [0, 0, 0], read, stay, false, most);
+  const id = go(0, 60, 'me', null).find((s) => s.members[0] === 'me')!.id; hold((t) => { go(t, 0, 'cy', id); }, 1, 120); assert.equal(b.get(id)!.members.length, 3); go(122, 60, 'cy', id); assert.deepEqual(b.get(id)!.members, ['me']);
+});
 test('a name read minutes ago is not shown once more; a scene that ended while nobody looked has a name or no row', () => {
   const b = new SceneBook(), g = sees([{ id: 'a', p: [0, 0, 0], activity: 'paint' }]), as = (n: string) => ({ facts: { people: [{ id: 'a', name: 'Ada' }] }, name: { name: n, detail: '', by: ['a'], sig: n } });
   const s = b.update(g, 0, () => [0, 0, 0], () => as('Ada painting'))[0]!; for (let t = 1; t < 200; t++) b.update(g, t, () => [0, 0, 0], null); b.tell(s, as('Ada sleeping'), 200); assert.equal(s.name.name, 'Ada sleeping');

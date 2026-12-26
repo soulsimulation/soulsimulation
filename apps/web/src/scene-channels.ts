@@ -110,8 +110,8 @@ export class SceneBook {
     const first = has(s.first), last = has(s.members), same = named(g.key) && g.key === s.key;
     if (!last && !same) return 0;
     // (the scene the viewer stays on goes with its people into whatever they join, and out of it again)
-    // (when they part, with the one the camera has shown most)
-    if (s.id === stay && (most && s.members.includes(most) ? g.members.includes(most) : first === s.first.length)) return 1000;
+    // (when several part, with the one the camera has shown most; one alone is that one, whoever joined)
+    if (s.id === stay && (most && s.first.length > 1 && s.members.includes(most) ? g.members.includes(most) : first === s.first.length)) return 1000;
     const several = s.first.length > 1;
     if (several && g.members.length < 2 && !same) {
       // (one is left: the scene goes on while that one still does the same in the same place)
