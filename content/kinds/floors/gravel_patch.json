@@ -4,6 +4,6 @@
   "owner": "place",
   "ground": {"cover": "ground", "palettes": ["rock"]},
   "geometry": {"bounds_mm":[20000,100,20000]},
-  "text": {"card":"A patch of loose gravel on the ground.","ground":"ground","gravel":"gravel"},
-  "card": {"text":"card","category":"ground","synonyms":["gravel"]}
+  "text": {"card": "A patch of loose gravel on the ground.", "pebbles": "pebbles", "stones": "stones", "shingle": "shingle","ground":"ground","gravel":"gravel"},
+  "card": {"text":"card","category":"ground","synonyms":["gravel", "pebbles", "stones", "shingle"]}
 }

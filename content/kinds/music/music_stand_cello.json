@@ -74,6 +74,6 @@
     "cello": "cello",
     "howto_play": "Play it (play, play_happy or play_sad), then stop."
   },
-  "card": {"text":"card","category":"instrument","synonyms":["cello"]},
+  "card": {"text":"card","category":"instrument","synonyms":["cello", "instrument"]},
   "howtos": {"play":{"text":"howto_play","steps":[{"form":"play"},{"form":"stop"}]}}
 }
