@@ -47,3 +47,16 @@ export async function doors2(c) {
   // the recording: before the door was shut, while it was shut, and now
   for (const [name, t] of [['jump to: open', start], ['jump to: shut', shut]]) { if (!t) continue; const u = new URL(page.url()); u.hash = `t=${Math.round(t)}`; await page.goto('about:blank'); await page.goto(u.href); await ready(c, page); await sleep(4000); await step(name); say('  the page shows', await page.evaluate(() => (document.querySelector('[data-time-panel], .time-panel')?.textContent ?? document.body.innerText).slice(0, 120).replace(/\s+/g, ' '))); await shot(page, join(out, `${name.replace(/\W+/g, '-')}.png`)); }
 }
+/** A door in the recording after a jump, where today has it the other way: the moments are a minute old, so that the recording holds them. */
+export async function doors3(c) {
+  const { page, god, sleep, say, shot, out, join, facts, save } = c; facts.steps = [];
+  const now = () => page.evaluate(() => window.__soulsV2?.newestTo ?? null), door = (await god('describe')).answer.nodes.find((n) => /:door$/.test(n.kind.split('@')[0])).id;
+  const step = async (name) => { const r = await moving(page); facts.steps.push({ name, ...r }); save(); say(name.padEnd(34), `drawn away from their pose ${r.parts.filter((p) => p.off > 0.02).length}, pictures of the past ${r.past}:`, r.parts.map((p) => `${p.role} ${p.turn} at ${p.at.join(',')}`).join(' | '), r.lastError ?? ''); };
+  const set = async (v) => say('set open', v, String((await god('set', door, 'open', v)).out).slice(0, 120));
+  const base = page.url().replace(/#.*/, ''), jump = async (name, t) => { await page.goto('about:blank'); await page.goto(`${base}#t=${Math.round(t)}`); await ready(c, page); for (let k = 0; k < 40 && !(await page.evaluate(() => window.__soulsEntity.layer.past.size)); k++) await sleep(1000); await sleep(1500); await step(name); await shot(page, join(out, `${name.replace(/\W+/g, '-')}.png`)); };
+  await page.reload(); await ready(c, page); await sleep(20_000); await step('today, open'); const open = await now(); await sleep(8000);
+  await set('0'); await sleep(8000); await step('today, shut'); await sleep(20_000); const shut = await now(); await sleep(80_000);
+  await jump('then open, today shut', open);
+  await page.goto('about:blank'); await page.goto(base); await ready(c, page); await set('1'); await sleep(80_000);
+  await jump('then shut, today open', shut);
+}
