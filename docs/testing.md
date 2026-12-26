@@ -264,9 +264,10 @@ Since 0.132 (task F1), **every push to a ready (non-draft) pull request runs `ci
   its head, so a `merge_group` run of `ci` skips `scope`, `repo`, `qualify` and `smoke`. Two PRs green alone can still
   combine into code that does not build, so `group-check` compiles the combined code: `cargo check --workspace
   --all-targets --locked` of `v2/` and `tsc --noEmit -p apps/web`, each only when the group changed what it builds
-  from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the self-hosted pool with its toolchain and cargo
-  target kept per runner, and `ci-ok` waits for it. The push to main that lands it runs its paths' light set; that,
-  the daily full run and the remote gate are the net after merging.
+  from (`groupChecks` in `.github/scripts/ci-scope.mjs`). It runs on the runner the repository variable
+  `GROUP_CHECK_RUNNER` names, with its toolchain and cargo target kept there, else on a hosted one, and `ci-ok` waits for
+  it. The push to main that lands it runs its paths' light set; that, the daily full run and the remote gate are the net
+  after merging.
 - **`tools/playtest`'s own unit tests** run in the light `playtest` leg when a file under `tools/playtest`, a kind
   (`content/kinds`) or an activity's short file (`content/activities`) changes, and in the daily full run; the few over a minute each run in `playtest-nightly`, daily only. Every `*.test.mjs` there is
   in one of the two, or listed in `LEFT_OUT` in `.github/scripts/playtest-tests.mjs` with why (#6669).
@@ -444,7 +445,8 @@ loaded shared host misses (#1162). One runner instance takes one job at a time, 
 instances online; a leg moves between pools by its flag, and `ci-scope.test.mjs` pins the split. `tools/ci/setup-runners.sh` sets them up on one Linux host, run there as root: N instances, each a
 systemd service under one dedicated unprivileged user, with the label, and Playwright's Chromium system packages when
 the OS has them (not Ubuntu 20.04). It is idempotent, takes the registration token as an argument and names no host;
-its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`.
+its header shows the one-line invocation from a workstation. The steward sets and clears `CI_HEAVY_RUNNER`. A change from
+a fork always runs on hosted machines, whatever the variables say; `workflow-pipes.test.mjs` holds every workflow to that.
 
 **Wide runner (D5).** One more timed instance, `souls-wide-1` with the label `souls-wide`, runs on the timed-runner host.
 Its service is pinned (systemd `CPUAffinity=`) to the union of the CPUs of `souls-timed-3` to `souls-timed-6`: 12

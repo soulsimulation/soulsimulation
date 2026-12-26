@@ -5305,6 +5305,64 @@ fn motion_start_does_not_change_slot_or_surface_handoffs() {
     assert!(b.motion(r.tree()).is_empty());
 }
 
+/// A body that has walked, then is in another's hand by the tree alone, stands on its own feet again at the next
+/// motion, where the controller has it, and is still from then on.
+#[test]
+fn a_body_in_anothers_hand_stands_on_its_own_feet_again() {
+    let (mut b, mut r) = motion_pulses(vec![(1_500_000, 1_600_000)]);
+    for at in (1_550_000..=1_650_000).step_by(50_000) {
+        b.step(at);
+        let part = motion_start_part(&mut b, &r);
+        r.apply(&part).unwrap();
+    }
+    b.step(2_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "it stands, written");
+    let stood = b.runner.controller.body(w1()).unwrap().pose;
+    let hand = Frame {
+        node: w2(),
+        slot: Some(1),
+    };
+    let write = |r: &mut Replica, at: i64, entries: Vec<sim::slots::hands::Entry>| {
+        let effects = (r.version()..)
+            .zip(entries)
+            .map(|(sequence, (node, audience, body))| Effect {
+                envelope: Envelope {
+                    sequence,
+                    at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience,
+                    node,
+                },
+                body,
+                events: None,
+                rest: Rest::new(),
+            })
+            .collect();
+        let part = Part::of_effects(r.header().hash().to_bytes(), effects).unwrap();
+        r.apply(&Part::read(&encode(&part.to_value()).unwrap()).unwrap())
+            .unwrap();
+    };
+    let everyone = Audience::Everyone;
+    let taken = sim::slots::hands::transfer(r.header(), w1(), everyone, hand, id(9_001));
+    write(&mut r, 2_000_000, taken.to_vec());
+    assert_eq!(parent(&r, w1()), (Some(w2()), Some(1)), "in the hand");
+    b.step(3_000_000);
+    let samples = b.motion(r.tree());
+    assert_eq!(samples.len(), 1, "{samples:?}");
+    assert_eq!(samples[0].to, Some(stood), "back where it stands");
+    b.step(3_050_000);
+    assert!(
+        b.motion(r.tree()).is_empty(),
+        "one the world did not write isn't tried again each tick"
+    );
+    let back = sim::slots::hands::transfer_at(r.header(), w1(), everyone, stood, id(9_002));
+    write(&mut r, 3_050_000, back.to_vec());
+    assert_eq!(parent(&r, w1()), (Some(stood.frame.node), None));
+    b.step(5_000_000);
+    assert!(b.motion(r.tree()).is_empty(), "written once");
+}
+
 #[test]
 fn motion_start_after_recorded_stop_matches_restored_body_state() {
     let record = |restart| {

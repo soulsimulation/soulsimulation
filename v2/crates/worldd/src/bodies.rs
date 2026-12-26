@@ -1952,7 +1952,16 @@ impl Bodies {
             if !in_slot && !matches!(b.pose.support, Support::Surface { .. }) {
                 continue;
             }
-            let Some(was) = self.shown.get(&id).copied().or_else(|| Shown::of(tree, id)) else {
+            let of_tree = Shown::of(tree, id);
+            let shown = self.shown.get(&id).copied();
+            // A body the tree has in another body's hand, where the controller never put it, is written back to where it
+            // stands: what was last written here doesn't say it was taken. One the world could not write back is tried
+            // again at the next keyframe's time, not each tick.
+            let held = |t: &Shown| {
+                c.body(t.pose.frame.node).is_some()
+                    && shown.is_none_or(|s| at.saturating_sub(s.at) >= every)
+            };
+            let Some(was) = of_tree.filter(held).or(shown).or(of_tree) else {
                 continue;
             };
             let linear = if in_slot { Vec3::ZERO } else { b.linear };
