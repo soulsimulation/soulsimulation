@@ -39,8 +39,8 @@ fn told(l: &Line) -> String {
     };
     let parts = logged_all(&l.w);
     let events = (parts.iter().flat_map(|p| &p.effects)).filter_map(|e| e.events.as_ref());
-    let ends = (events.flatten()).filter(|e| e.name.as_str() == answers::FORM_ENDED);
-    let last = ends.last().expect("an act has ended");
+    let mut ends = (events.flatten()).filter(|e| e.name.as_str() == answers::FORM_ENDED);
+    let last = ends.next_back().expect("an act has ended");
     last.fields.get(&8).and_then(text).unwrap_or_default()
 }
 
