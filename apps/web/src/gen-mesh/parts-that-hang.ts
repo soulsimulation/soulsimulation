@@ -70,12 +70,13 @@ type Def = MeshCtx['def'];
 /** The parts of a kit's `args` as drawn in `state`, turned and slid as the page does, each by its place in `args.shapes`. */
 export function partsOf(args: Drawing, state: Record<string, unknown>, def?: Def): Map<number, Part> {
   const parts = new Map<number, Part>(), whole = def && buildKit(args, { materials, state, tint: (_k, c) => c });
+  const params = Object.fromEntries(Object.entries(def?.params ?? {}).map(([k, f]) => [k, (f as { default?: unknown }).default]));
   for (const [i, sh] of args.shapes.entries()) {
     if (sh.when && !kitWhen(sh.when, {}, state)) continue;
     const { when: _when, ...always } = sh, turns = sh.role && !KIT_OWN_PIVOT.has(sh.role) ? whole?.children.find((o) => o.userData.role === sh.role) : undefined;
     if (turns) always.pivot = turns.position.toArray(); // a part turns about the point all parts of its role share
     const root = buildKit({ ...args, shapes: [always] }, { materials, state, tint: (_k, c) => c }), tris: P[][] = [];
-    if (def) applyLook(root, { entity: { id: 'hanging', def: def.name, state }, def: { ...def, components: def.components ?? {} }, args, baked: def.size, state, materials, preview: true } as unknown as MeshCtx);
+    if (def) applyLook(root, { entity: { id: 'hanging', def: def.name, state }, def: { ...def, components: def.components ?? {} }, args, baked: def.size, params, state, materials, preview: true } as unknown as MeshCtx);
     root.updateMatrixWorld(true);
     root.traverseVisible((o) => {
       const g = (o as THREE.Mesh).isMesh ? (o as THREE.Mesh).geometry : null; if (!g) return;
