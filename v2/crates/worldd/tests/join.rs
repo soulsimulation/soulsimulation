@@ -2329,8 +2329,9 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
     );
 
     // Every copy, at every record that says a word: the world's, a starting picture made then (also of a moment of the
-    // past, which is the same bytes), and one that was there before and is given what changed.
-    let copies = |log: &[u8]| -> Vec<(u64, i64)> {
+    // past, which is the same bytes), and one that was there before and is given what changed. From the time `from`: a
+    // world from before the field says nothing until then.
+    let copies = |log: &[u8], from: i64| -> Vec<(u64, i64)> {
         let mut r = world();
         let mut seen: Vec<(u64, i64)> = Vec::new();
         for rec in recover(log).unwrap().records {
@@ -2341,7 +2342,8 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
             if part.effects.is_empty() {
                 continue;
             }
-            let mut said = part.effects.iter().filter_map(skills::wind_down::read);
+            let new = part.effects.iter().filter(|e| e.envelope.at >= from);
+            let mut said = new.filter_map(skills::wind_down::read);
             let says = said.rfind(|(b, _)| *b == body);
             let before = says.map(|_| public::project(r.header(), &r.tree().to_state()).unwrap());
             r.apply(&part).expect("the log replays");
@@ -2387,7 +2389,7 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
         (ZOMBIE, at_of(&events, "souls:zombie")),
         (ASLEEP, at_of(&events, "souls:asleep")),
     ];
-    assert_eq!(copies(&slept), states, "each state, since it began");
+    assert_eq!(copies(&slept, 0), states, "each state, since it began");
 
     // Started again, a world that says it already writes nothing.
     let (again, _) = lockstep_on(slept.clone(), None, None, Vec::new(), 420);
@@ -2430,7 +2432,7 @@ fn i10989_a_body_says_in_every_copy_whether_its_soul_sleeps() {
         let (events, _) = wind_said(&woke, body);
         let (last, at, sets) = events.last().unwrap();
         assert_eq!((last.as_str(), *sets), ("souls:awake", true));
-        assert_eq!(copies(&woke).last(), Some(&(AWAKE, *at)));
+        assert_eq!(copies(&woke, *at), [(AWAKE, *at)]);
         assert_eq!(says(&woke), Some((AWAKE, *at)));
     }
     WIND.with(|w| w.set(None));
