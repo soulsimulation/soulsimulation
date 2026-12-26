@@ -28,22 +28,27 @@ const gust = (shader: LookShader) => {
 };
 /** three's own beginning of a normal: flat, or the corners', turned over on the far side of a surface with two. */
 const BEGIN = /#ifdef FLAT_SHADED\s+vec3 fdx[\s\S]+?#else\s+vec3 normal = normalize\( vNormal \);\s+#ifdef DOUBLE_SIDED\s+normal \*= faceDirection;\s+#endif\s+#endif/;
-/** A flat surface's corners have no normal: that is how the card knows it. And of a surface with a single side, or turned inside out, only
- *  what counts as its front is ever drawn. */
-const NORMAL = /* glsl */`vec3 flatX = dFdx( vViewPosition ), flatY = dFdy( vViewPosition );
-vec3 normal = dot( vNormal, vNormal ) > 0.0 ? normalize( vNormal ) * faceDirection : normalize( cross( flatX, flatY ) );`;
+/** Whether a surface is flat the material says, not each point: a card that knows it for the whole surface skips the other half. Asked of every
+ *  point (is there a normal?), it did both and lost 1 ms in 30 on a laptop. Of a surface with a single side, or turned inside out, only what
+ *  counts as its front is ever drawn. */
+const NORMAL = /* glsl */`vec3 normal;
+if ( uFlat > 0.5 ) normal = normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) );
+else normal = normalize( vNormal ) * faceDirection;`;
 const FLAT = (text: string) => `\n#ifdef FLAT_SHADED\n${text}\n#endif`;
 const normals: readonly Swap[] = [
   ['vertexShader', '#include <normal_pars_vertex>', (s) => s + FLAT('varying vec3 vNormal;')],
   ['vertexShader', '#include <normal_vertex>', (s) => s + FLAT('vNormal = vec3( 0.0 );')],
-  ['fragmentShader', '#include <normal_pars_fragment>', (s) => s + FLAT('varying vec3 vNormal;')],
+  ['fragmentShader', '#include <normal_pars_fragment>', (s) => `${s}${FLAT('varying vec3 vNormal;')}\nuniform float uFlat;`],
   ['fragmentShader', '#include <normal_fragment_begin>', () => THREE.ShaderChunk.normal_fragment_begin.replace(BEGIN, () => NORMAL)],
 ];
 /** Exported for its test: the text three would be given. */
-export function sameText(shader: LookShader): void { if (swap(shader, colours)) gust(shader); if (BEGIN.test(THREE.ShaderChunk.normal_fragment_begin)) swap(shader, normals); }
+export function sameText(shader: LookShader, flat: boolean): void {
+  if (swap(shader, colours)) gust(shader);
+  if (BEGIN.test(THREE.ShaderChunk.normal_fragment_begin) && swap(shader, normals)) shader.uniforms.uFlat = { value: flat ? 1 : 0 };
+}
 
 registerLookPatch({
   id: 'same-text', order: 1000,   // after all that anchors on what this puts away
   applies: (m, _object, { environment }, tier) => tier === 'full' && environment.on && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial === true,
-  patch: sameText,
+  patch: (shader, { material }) => sameText(shader, (material as THREE.MeshStandardMaterial).flatShading),
 });

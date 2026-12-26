@@ -26,7 +26,7 @@ const LIGHTS = ['NUM_DIR_LIGHTS 1', 'NUM_SPOT_LIGHTS 0', 'NUM_POINT_LIGHTS 0', '
 const make = (patch = true, wind = ''): LookShader => {
   const s = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader, uniforms: {} } as unknown as LookShader;
   if (wind) { s.vertexShader = `varying float vEdenGust;\n${s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvEdenGust=0.5;')}`; s.fragmentShader = `varying float vEdenGust;\n${s.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.rgb*=1.0+vEdenGust*${wind};`)}`; }
-  if (patch) { assert.notEqual(roughReadsOnce.patch!(s, null!), false); sameText(s); }
+  if (patch) { assert.notEqual(roughReadsOnce.patch!(s, null!), false); sameText(s, false); }
   return s;
 };
 
@@ -40,17 +40,18 @@ void test('what the fragment part reads, the vertex part gives: white where ther
   const vertex = (d: string[], wind?: string) => left(make(true, wind).vertexShader, [...LIGHTS, ...d]), count = (t: string, x: string) => t.split(x).length - 1;
   for (const d of [[], ['USE_COLOR'], ['FLAT_SHADED'], ['USE_COLOR', 'USE_INSTANCING', 'USE_INSTANCING_COLOR'], ['USE_COLOR_ALPHA', 'FLAT_SHADED']]) { const v = vertex(d); assert.equal(count(v, 'varying vec4 vColor;'), 1, d.join()); assert.equal(count(v, 'varying vec3 vNormal;'), 1, d.join()); assert.ok(v.includes('vColor = vec4( 1.0 );')); }
   assert.ok(vertex(['FLAT_SHADED']).includes('vNormal = vec3( 0.0 );')); assert.ok(!vertex([]).includes('vNormal = vec3( 0.0 );'));
+  const flat = make(false); sameText(flat, true); assert.equal(flat.uniforms.uFlat.value, 1); assert.equal(make().uniforms.uFlat.value, 0);
   const v = vertex(['USE_COLOR'], '.32'); assert.ok(v.indexOf('vEdenGust=0.5;') < v.indexOf('vColor.rgb *= 1.0 + vEdenGust * .32;') && v.includes('vColor.rgb *= 1.0'));
 });
 
 void test('a text that somebody has already changed there is left as it is, in both its parts', () => {
   const s = make(false), own = s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', 'diffuseColor *= 0.5;').replace('#include <normal_fragment_begin>', 'vec3 normal = vec3( 0.0, 1.0, 0.0 );'), v = s.vertexShader;
-  sameText(s); assert.equal(s.fragmentShader, own); assert.equal(s.vertexShader, v);
+  sameText(s, false); assert.equal(s.fragmentShader, own); assert.equal(s.vertexShader, v);
 });
 
 void test('a building\'s walls, roof and floor have one fragment text, merged and not merged', () => {
   const surface = (layer: 'wall' | 'roof' | 'floor') => { const m = new THREE.MeshStandardMaterial({ roughness: layer === 'wall' ? 0.95 : 0.7, vertexColors: true }); assert.ok(applyBuildingFinish(m, layer)); return m; };
-  const text = (m: THREE.Material, stage: 'vertexShader' | 'fragmentShader') => { const s = make(false); m.onBeforeCompile(s, null!); roughReadsOnce.patch!(s, null!); sameText(s); return left(s[stage], [...LIGHTS, 'USE_COLOR', ...Object.keys(m.defines ?? {})]); };
+  const text = (m: THREE.Material, stage: 'vertexShader' | 'fragmentShader') => { const s = make(false); m.onBeforeCompile(s, null!); roughReadsOnce.patch!(s, null!); sameText(s, false); return left(s[stage], [...LIGHTS, 'USE_COLOR', ...Object.keys(m.defines ?? {})]); };
   const all = (['wall', 'roof', 'floor'] as const).flatMap((l) => { const m = surface(l); return [m, mergedRealismMaterial(m)!]; });
   assert.equal(new Set(all.map((m) => text(m, 'fragmentShader'))).size, 1);
   for (const m of all) for (const [, name] of text(m, 'fragmentShader').matchAll(/varying \w+ (vEden\w+)/g)) assert.match(text(m, 'vertexShader'), new RegExp(`\\b${name}=`), `${name} is given`);
