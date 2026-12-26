@@ -93,7 +93,7 @@ const PROP_WORDS: [RegExp, string][] = [
   [/flower|bouquet|rose|tulip/, 'flower'], [/bread|loaf|bun/, 'bread'], [/letter|envelope|note|card/, 'letter'],
   [/pen|pencil|quill/, 'pen'], [/brush/, 'brush'], [/spoon|ladle/, 'spoon'], [/guitar/, 'guitar'], [/violin|fiddle/, 'violin'],
   [/flute/, 'flute'], [/frisbee/, 'frisbee'], [/boule|ball/, 'boule'], [/rod/, 'rod'], [/apple|fruit|food|sandwich|cake/, 'food'],
-  [/basket/, 'basket'], [/dumbbell/, 'dumbbell'],
+  [/basket/, 'basket'], [/dumbbell/, 'dumbbell'], [/hammer|mallet/, 'tool'],
 ];
 
 /** The stand-in the old page's poses know a held thing of `kind` by; `thing`, which draws nothing, for one they have none for (it
