@@ -176,7 +176,3 @@ test('no map, a page that does not keep time: the hold looks for itself, once in
     w.play(20); const n = [looks, lists]; if (!away) { w.boxes.push(DOOR); assert.ok(roofed(w.play(9).at(-1)!.pose.position), `slow ${slow}`); } w.close(); return n; };
   const [looks, lists] = await run(true); assert.ok(looks! >= 7 && looks! <= 10, `${looks}`); assert.ok(lists! >= 3 && lists! <= 5, `${lists}`); assert.deepEqual(await run(false), [0, 0]); assert.deepEqual(await run(true, true), [0, 0]);
 });
-test('no map, somebody stands just inside the open door and looks out: the plain view is under their roof, not out there where the face is and the most room', async () => {
-  const w = await stay({ ada: { at: [.9, 1.5], to: [-5, 1.5] } }, [4, 1.6, 4], false); w.play(3); w.inner.stage.shot = () => 'reject' as never;
-  const rows = w.play(20).slice(60); assert.ok(rows.every((r) => r.plain)); assert.ok(rows.every((r) => roofed(r.pose.position)), `${rows[0]!.pose.position}`); w.close();
-});

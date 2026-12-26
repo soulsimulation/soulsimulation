@@ -97,8 +97,6 @@ export class SceneStay {
   }
   /** Nothing stands between a place and somebody's head. */
   private open(p: V3, head: V3): boolean { return this.b.rendered.reach(p, head) >= off(p, head) - .6; }
-  /** Under a roof, or a floor above. */
-  private under(p: V3): boolean { return this.b.rendered.reach(p, [p[0], p[1] + 40, p[2]]) < 39; }
   /** Looks at what the hold asked for. Called inside a query of the drawn scene (Broadcast's own, on a page that keeps time). */
   look(places = 3): void {
     const r = this.b.rendered, s = this.sight, w = this.path;
@@ -336,8 +334,8 @@ export class SceneStay {
     this.b.framing = { path: 'view', id: `${choice.key}|room|${at.pose.position.map(x => x.toFixed(1))}`, cut, key: choice.key, why: 'stay', tier: 1, souls: here, move: 'still' };
     return { pose: at.pose, shot: `${choice.label}:room` };
   }
-  /** #10946: a scene shown plainly: from where most of its people are seen, their faces first and the speaker's most of all; under
-   *  their roof while they are under one; never through anything. `wide`: the place, with whoever is seen in it. */
+  /** #10946: a scene shown plainly: from where most of its people are seen, their faces first and the speaker's most of all;
+   *  never through anything. `wide`: the place, with whoever is seen in it. */
   plainShot(choice: SubjectChoice, frame: Record<string, SampledEntity>, now: number, roots: readonly THREE.Object3D[], aspect = 16 / 9, dt = 0): { pose: CameraPose; shot: string; planned?: undefined; round?: undefined; held?: undefined } | null {
     const on = this.staying!, ids = choice.members.filter(id => frame[id]), at = ids.map(id => frame[id].p);
     if (!at.length) return null;
@@ -349,11 +347,9 @@ export class SceneStay {
       on.sought = now; this.b.rendered.prepare(roots); if (moved) on.mended = now;
       const face = frame[choice.focus]?.yaw ?? 0, sides = [.12, -.12, .25, -.25, .4, -.4, .6, 1].map(k => face + k * Math.PI), speaker = this.speaker(ids), heads = ids.map(id => headOf(frame[id]));
       const best = this.b.rendered.evaluate(() => {
-        const inside = this.under(aim), all: { p: [number, number, number]; fov: number; room: number }[] = sides.flatMap(a => {
-          const out: [number, number, number] = [aim[0] + Math.cos(a) * far, aim[1] + far * (on.wide ? .4 : .22), aim[2] + Math.sin(a) * far]; let k = Math.min(1, (this.b.rendered.reach(aim, out) - .5) / off(out, aim)), p = at3(aim, out, k);
-          // (nearer, till it is under their roof: a doorway is not the side with the most room)
-          for (let n = 0; inside && n < 3 && !this.under(p); n++) p = at3(aim, out, k *= .6);
-          return k * far < 1.4 || inside && !this.under(p) ? [] : [{ p, fov: this.of.fov, room: k >= 1 && !this.b.rendered.clear(p, .4) ? .5 : k }];
+        const all: { p: [number, number, number]; fov: number; room: number }[] = sides.flatMap(a => {
+          const out: [number, number, number] = [aim[0] + Math.cos(a) * far, aim[1] + far * (on.wide ? .4 : .22), aim[2] + Math.sin(a) * far]; const k = Math.min(1, (this.b.rendered.reach(aim, out) - .5) / off(out, aim)), p = at3(aim, out, k);
+          return k * far < 1.4 ? [] : [{ p, fov: this.of.fov, room: k >= 1 && !this.b.rendered.clear(p, .4) ? .5 : k }];
         });
         const worth = (v: { p: V3; fov: number; room: number }) => v.room * .3 + ids.reduce((sum, id, i) => sum + (i > 5 || !this.open(v.p, heads[i]) || this.coveredFrom(v.p, id) ? 0 : (turned(frame[id], v.p) > 0 ? 2 : 1) * (id === speaker ? 2 : 1)), 0);
         return all.map((v, i) => ({ ...v, i, worth: worth(v) })).sort((x, y) => y.worth - x.worth || x.i - y.i)[0] ?? null;
