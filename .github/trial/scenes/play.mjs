@@ -422,8 +422,8 @@ async function own() {
   say('the old one goes', { answer: brief(await god('batch', JSON.stringify([{ op: 'remove', node: clientKey(old.id) }]))) });
   const Y = berth[1], WHERE = { moored: ['mine:skiff', [berth[0], Y, berth[2]]], parts: ['mine:tub', [-140, Y, -10]], model1: ['mine:hull', [-146, Y, -10]], model2: ['mine:hull', [-146, Y, -15]], punt: ['eden:rowing_punt', [-140, Y, -16]], dryShape: ['mine:skiff', [14, 0, 60]], dryModel: ['mine:hull', [18, 0, 60]] };
   let n = 0; for (const [k, [kind, at]] of Object.entries(WHERE)) say(`placed ${k}`, { answer: brief(await god('batch', JSON.stringify([{ op: 'place', name: ++n, kind, in: ground, at, yaw }]))) });
-  await god.quit(); await sleep(4000);
-  const ids = {}, find = (kind, [x, , z]) => [...viewer.nodes.values()].find((q) => q.kind.startsWith(kind) && q.pos && Math.hypot(q.pos[0] / 1e6 - x, q.pos[2] / 1e6 - z) < 1); for (const [k, [kind, at]] of Object.entries(WHERE)) { const q = find(kind, at); if (q) ids[k] = q.id; else say('NOT FOUND', { k }); }
+  await god.quit();
+  const ids = {}, find = (kind, [x, , z]) => [...viewer.nodes.values()].find((q) => q.kind.startsWith(kind) && q.pos && Math.hypot(q.pos[0] / 1e6 - x, q.pos[2] / 1e6 - z) < 1); const t9 = Date.now(); await viewer.until(() => Object.values(WHERE).every(([kind, at]) => find(kind, at)), 120_000).catch(() => {}); say('all seen', { afterMs: Date.now() - t9, nodes: viewer.nodes.size }); for (const [k, [kind, at]] of Object.entries(WHERE)) { const q = find(kind, at); if (q) ids[k] = q.id; else say('NOT FOUND', { k }); }
   const b = clientKey(ids.moored), NEAR = { eye: [berth[0] + 3.6, berth[1] + 1.8, berth[2] - 2.5], at: [berth[0], berth[1] + 0.2, berth[2] + 0.5] };
   await sol.cli('act', 'walk:-120,26', '--wait'); await place(); await start(); const a = await open(NEAR);
   await a.p.evaluate((ids) => {
