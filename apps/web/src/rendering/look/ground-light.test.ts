@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, heights, HEIGHTS_GLSL, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, ROOF_HIGH_GLSL, WALLS_UP } from './ground-light.ts';
+import { ASKED, ASKS_GLSL, commonLevel, FADED, GroundLight, HIGH_GLSL, UNDER_GLSL, groundAhead, groundLight, type GroundLightNow, groundMiddle, FACED, heights, HEIGHTS_GLSL, INDOORS_GLSL, IN_THE_HALL, LAYERS, layerHeight, sortScene, lightChanged, ROOF_HIGH_GLSL, WALLS_UP } from './ground-light.ts';
 import './index.ts';
 import { lookFrames, lookPatches, type LookFrameContext, type LookShader } from './registry.ts';
 import { volumeShell } from './groups/volume.ts';
@@ -183,6 +183,11 @@ void test('a house of two storeys is indoors on both: its lowest ceiling alone w
   for (const [what, up, facing] of [['floor', 3, 1], ['wall', 4.7, 0], ['ceiling', 5.8, -1]] as const) { near(inside(before, up, facing), 0, `${what} upstairs, by the first ceiling`); near(inside(now, up, facing), 1, `${what} upstairs`); }
   near(inside(now, 6, 1), 0, 'the top of the roof'); near(inside(now, 5.99, 0.7), 0, 'a slope of it'); near(grid([2.8, 3]), -3.5, 'a house of one storey ends at its own top');
   near(inside(grid([2.8, 3, 14.2]), 13, 0), 1, 'the fifth storey, over the height at which roofs are looked for'); assert.deepEqual(seen([12]).slice(0, 2), [0, 0], 'a crown high up is no roof');
+});
+void test('over a tree beside a house the light from below is that of the open ground; under it, and in the house, as it was', () => {
+  const indoors = (inside: number, above: number, open: number) => sum(INDOORS_GLSL, { inside, above, open });
+  assert.equal(indoors(1, 1, 1), 0, 'over the tree'); assert.equal(indoors(1, 0, 1), 1, 'under it'); assert.equal(indoors(0, 1, 1), 0, 'on the lawn');
+  for (const above of [0, 1]) assert.equal(indoors(1, above, 0), 1, 'in the house, on any floor');
 });
 void test('the pass with loops in loops names the level of every read, and that is the same picture: what it reads has one level', () => {
   type Inside = Record<'roof' | 'flat' | 'wide', THREE.WebGLRenderTarget> & { tops: THREE.ShaderMaterial }; const light = new GroundLight() as unknown as Inside, { fragmentShader } = light.tops;

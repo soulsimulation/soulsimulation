@@ -13,7 +13,7 @@ import {nativeId as key,bundleCarryChanges,type CarryChange} from './source/carr
 import type {NodeRec} from './source/source.ts';
 import { DAY_US, dayIndexKey, dayIndexOf, headerKey, walk, type DayIndex } from './history-keys.ts';
 import { dayKeeper, named, once } from './history-keep.ts';
-import { GroundSender, buffersOf, groundIn, type GroundNews } from './ground-versions.ts';
+import { GroundSender, buffersOf, groundsOf, type GroundNews } from './ground-versions.ts';
 
 /** A node record, the fields the bridge reads (v2/web/src/source/source.ts NodeRec). */
 export type HistoryNode = NodeRec;
@@ -142,7 +142,7 @@ async function seek(base: URL, seq: number, at: number, now: number, floor?: num
   const courses=replica.courseAt?coursesOver(replica.courseAt,nodes,transitions,start,start+length):{};
   const since=Math.max(num(out.get(1)),at),last=Math.max(start+length,Math.min(later??until,until));
   const moved=rowsKept(replica.roamAt,nodes,transitions,since,last,found.thinned?start+length:last);
-  const steps=(out.get(3) as Map<number,unknown>[]).flatMap(t=>groundIn(t.get(2) as Map<number,unknown>[],num(t.get(1)))),ground=sender.news([...groundIn(out.get(2) as Map<number,unknown>[],num(out.get(1))),...steps]);
+  const ground=sender.news(groundsOf(out));
   post({t:'seeked',s:{...(ground?{ground}:{}),seq,at,start,length,next:later,nodes,samples,timeline:{from:num(out.get(1)),transitions},carryChanges:bundleCarryChanges(extent),gestures:gesturesOf(extent),...(found.thinned?{thinned:true as const}:{}),...(Object.keys(courses).length?{courses}:{}),...(moved?{moved}:{})}},buffersOf(ground));
 }
 const sender = new GroundSender();

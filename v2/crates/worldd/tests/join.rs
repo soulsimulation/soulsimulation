@@ -1623,8 +1623,12 @@ fn motion_history_is_bit_identical_to_its_pinned_hash() {
 /// ends `done` one tick sooner, 33 mm from its point (0 before). Every other body's motion is the same, tick for tick:
 /// 990 records, 1,760 motion samples. With main's `skills/src/route.rs` the run writes the previous pin (97b14835...),
 /// so the rule is the whole difference.
+/// Re-pinned by #9535: a body that walked stops facing the way it came. Only bodies' turns differ (and the state hashes
+/// over them), and there are 51 more restart rows, one where a walk stops, so that a restart keeps the new turn: the
+/// same 990 records and 1,760 motion samples, 0.8 % more bytes. With only that rule switched off the run writes the
+/// previous pin (1d9adce9...), so the rule is the whole difference.
 const PINNED_MOTION_HISTORY: &str =
-    "1d9adce906fcd5aefcd96f7e7c33b8ef750e61fb2048f3b93a844de8fef86dae";
+    "7e2ba192ef33edab3b42bddc3432c8054247a4077a002dc45126214a3be31879";
 
 /// R21: private membership is checked against the joined actor's authoritative body, not its principal id.
 #[test]
