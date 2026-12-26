@@ -221,6 +221,35 @@ test('world-scoped manifest validation binds key, rights label and namespace', (
   assert.deepEqual(Object.keys(readCdnManifest({ version: 1, assets: {} })), ['version', 'assets']);
 });
 
+const figure = '/world-assets/littlemartians/characters/verdelis.glb';
+const listOf = (world: string) => ({ [figure]: scopedEntry(world) });
+test('a page loads the list its own line names, and no other page does', () => {
+  const m = readCdnManifest({ version: 1, assets: {}, worlds: { '/w/littlemartians': listOf('/w/littlemartians'), '/w/mars': { '/browser/campus.glb': scopedEntry('/w/mars') } },
+    uses: { '/w/next-door': '/w/littlemartians', '/w/next-one': '/w/mars' } });
+  const at = (url: string, slug: string) => manifestAsset(m, url, `https://soul.game${slug}`);
+  // The page named by a line gets the listed world's files, under the listed world's own key; so does the listed world still.
+  for (const slug of ['/w/next-door', '/w/next-door/', '/w/next-door/?look=off', '/w/littlemartians/']) assert.equal(at(figure, slug)?.key, `assets/w/littlemartians/${sha256}.glb`, slug);
+  // The next world needs its line and nothing else.
+  assert.equal(at('/browser/campus.glb', '/w/next-one/')?.key, `assets/w/mars/${sha256}.glb`);
+  // Everybody else keeps the rule: only on its own world's page.
+  for (const slug of ['/w/eden/', '/w/mars/', '/w/next-one/', '/w/next/', '/w/next-door-2/', '/worlds/w/next-door/', '/', '/w/']) assert.equal(at(figure, slug), undefined, slug);
+  assert.equal(at('/browser/campus.glb', '/w/next-door/'), undefined, 'one list, not all of them');
+  assert.equal(at(figure + '?v=2', '/w/next-door/'), undefined, 'version pins stay exact');
+  assert.equal(at('https://other.test' + figure, '/w/next-door/'), undefined);
+});
+
+test('a line names one list that exists, for a page that has none of its own', () => {
+  const worlds = { '/w/littlemartians': listOf('/w/littlemartians'), '/w/mars': listOf('/w/mars') };
+  const bad = (uses: unknown, why: string) => assert.throws(() => readCdnManifest({ version: 1, assets: {}, worlds, uses }), /Invalid CDN world line/, why);
+  bad({ '/w/next-door': '/w/nobody' }, 'no such list');
+  bad({ '/w/mars': '/w/littlemartians' }, 'has a list of its own');
+  bad({ '/w/a': '/w/b', '/w/b': '/w/littlemartians' }, 'a line to a line');
+  bad({ '/w/next-door': ['/w/littlemartians'] }, 'one list only');
+  bad({ '/w/*': '/w/littlemartians' }, 'one page by its name'); bad({ '/w/next-door/': '/w/littlemartians' }, 'the page as pageWorld gives it');
+  bad({ '/w/next-door': 'constructor' }, 'a list, not a property'); bad(['/w/littlemartians'], 'an object'); bad(null, 'an object');
+  assert.throws(() => readCdnManifest({ version: 1, assets: {}, uses: { '/w/next-door': '/w/littlemartians' } }), /Invalid CDN world line/, 'no lists at all');
+});
+
 test('a large CDN body that keeps moving outlasts the stall timeout and reports progress', async () => {
   const progress: number[] = [];
   const original: typeof fetch = async () => new Response(new ReadableStream({ async start(c) {

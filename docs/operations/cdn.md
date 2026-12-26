@@ -12,7 +12,7 @@ links still answer, and nothing writes to it any more.
 |---|---|
 | `assets/<sha[0:2]>/<sha>.<ext>` | The file's bytes (identity encoding) |
 | `assets/br/<sha[0:2]>/<sha>.<ext>` | The file stored as quality-11 brotli with `Content-Encoding: br` |
-| `assets/w/<world>/<sha>.<ext>` | A world-scoped copy, mapped only on that world's own page |
+| `assets/w/<world>/<sha>.<ext>` | A world-scoped copy, mapped only on that world's own page or [the page a line names for it](#world-scoped-objects) |
 | `w/<slug>/assets/<sha>.<ext>` | A god upload, written only by the uploads Worker |
 | `assets/replica/<version>/replica.js`, `…/replica_bg.wasm` | The new engine's replica as the launcher serves it, by its version ([first load](#a-new-viewers-first-load)) |
 | `assets/app/<name>-<hash>.<ext>` | A file of a web build's `assets/` folder, under its own built name |
@@ -137,6 +137,14 @@ node tools/cdn/world-scoped.mjs manifest --receipt <dir>/receipt.json --base app
 
 `apply` re-fetches each served URL and uploads exactly those bytes; a path that no longer serves the recorded bytes
 is skipped. `manifest` merges only receipt-verified paths into the manifest's `worlds` section.
+
+**Another world's page that draws a listed world's files** gets none of them from the CDN: the list applies on its own
+world's page only. One line in the manifest's `uses` section, `"<its page>": "<the listed world>"`, opens that one list to
+that one page. The records permit a file for its own world only, so each line needs a decision of its own, on record in
+`usedBy` beside the listed world in `world-scoped.json`: the page, the reason, who decided it and when. A test is red for a
+line without one. A page with a list of its own can't have a line, and a line can't lead to another line; the page refuses
+such a manifest. Nothing is uploaded: the files keep the keys they have. The tools keep the lines, and `manifest` refuses to
+write a list for a page that has one.
 
 ## Verifying
 
