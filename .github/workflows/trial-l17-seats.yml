@@ -1,6 +1,6 @@
-# Trial, never merged (#11075): sleepers on a local world's built page, filmed on a hosted Mac.
-name: trial l17 sleepers
-on: { push: { branches: [trial/l17-sleepers-film] } }
+# Trial, never merged (#11201): sitters in a moored sailboat and sleepers under covers, on a built page, on a hosted Mac.
+name: trial l17 seats
+on: { push: { branches: [trial/l17-seats-look] } }
 permissions: { contents: read }
 env: { BRAIN_MODE: fake }
 defaults: { run: { shell: 'bash -eo pipefail {0}' } }
@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: sleepers, ref: 50cfae4c6a81ee684e5bd1fdd1962100527dd0c2, worlds: 'mars-camp:sleepers:off' }
+          - { name: seats-before, ref: 20438487ace27537301bedc098a4d9a214a8510e, worlds: 'hello-hamlet:seats:off' }
+          - { name: seats-after, ref: c10e6793606eeacd79330c0d625a0a6733e4b8d4, worlds: 'hello-hamlet:seats:off' }
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -42,7 +43,7 @@ jobs:
           mkdir -p tools/look-proof films; cp .local/trial/.github/trial/l17/*.mjs tools/look-proof/; R=0; K=0
           for j in ${{ matrix.worlds }}; do
             IFS=: read -r w what hour <<< "$j"; q=hour=12:00; [ $hour = on ] && q="boxes=1&$q"; o=films/$K-$what-$hour; mkdir -p $o .local/work-$K
-            printf '{"template":"worlds/templates/%s.json","sleepers":true,"query":"%s","size":[1280,720]}' $w "$q" > .local/job-$K.json
+            printf '{"template":"worlds/templates/%s.json","seats":true,"query":"%s","size":[1280,720]}' $w "$q" > .local/job-$K.json
             node --max-old-space-size=4000 tools/look-proof/l17-m1.mjs .local/job-$K.json $o .local/work-$K || R=1
             K=$((K + 1))
           done; exit $R
