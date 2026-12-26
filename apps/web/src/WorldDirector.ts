@@ -56,6 +56,9 @@ export type DirectorInput = {
   /** #6510: the choice on screen, if Souls together (tier 1), has had its close beat (the stage's sequence reached a
    *  close): from then on a fresh tier-2 story may take the camera. Absent: never. */
   closed?: boolean;
+  /** #10946: the scene the viewer stays on, as one choice under a key of its own (`scene:<id>`): it is the choice, whatever
+   *  else goes on, until it is no longer given. Absent: the director chooses. */
+  stay?: SubjectChoice | null;
 };
 /** #6506: `tier` 1 is Souls together (a story, a conversation, a paired gesture); `why` what made it a choice, for the
  *  rundown; `story` the story a candidate is made from. */
@@ -505,6 +508,8 @@ export class WorldDirector {
     this.track(input);
     for (const c of all) if (c.story) c.focus = this.storyFocus(c, input);
     const mine = this.leanFor(input, all);
+    if (input.stay) return this.staying(input.stay, input);
+    this.letGo(input, all);
     const floor = this.floor(input, all);
     this.act(input, all);
     const choice = this.turnAfter(input, all, this.decide(input, all, floor, mine), floor);
@@ -520,6 +525,26 @@ export class WorldDirector {
     if (choice) this.mark(choice, input);
     this.rememberTalk();
     return choice;
+  }
+  /** #10946: the scene the viewer stays on is on screen, at once (a press is no cut of the director's). It goes on seeing
+   *  and counting what is shown, so that it knows afterwards what has been on. */
+  private staying(stay: SubjectChoice, input: DirectorInput): SubjectChoice {
+    const now = input.now;
+    if (this.current?.key !== stay.key) { this.since = this.shownAt = this.lastCut = now; this.noise.clear(); }
+    this.turn = null; this.waited = this.away = this.soulFirst = false;
+    this.started = Math.min(this.started ?? now, now - OPENING); // (the opening view is over)
+    this.current = stay; this.mark(stay, input); this.rememberTalk();
+    return stay;
+  }
+  /** #10946: automatic again: the scene stayed on is the director's own choice of those Souls, shown long enough; it goes on
+   *  to something else as soon as a cut is due, and does not come back to them at once (its memory has their shots). */
+  private letGo(input: DirectorInput, all: readonly SubjectChoice[]) {
+    const cur = this.current;
+    if (cur?.kind !== 'subjects' || !cur.key.startsWith('scene:')) return;
+    const own = all.map(c => ({ c, n: c.members.filter(id => cur.members.includes(id)).length })).filter(x => x.n).sort((a, b) => b.n - a.n || b.c.score - a.c.score)[0]?.c;
+    for (const c of all) if (c.members.every(id => cur.members.includes(id))) this.cooling.set(c.key, input.now + COOLDOWN);
+    this.current = own ? { ...own, focus: own.members.includes(cur.focus) ? cur.focus : own.focus } : null;
+    this.since = input.now - MAX_HOLD; this.rememberTalk();
   }
   /** #5708 (`cast` only): a ride's air time. The time since the last call counts for a ride when the choice on screen
    *  is a rider; a ride is then dropped from `all` once it has had RIDE_SHARE of the last RIDE_WINDOW seconds, and not

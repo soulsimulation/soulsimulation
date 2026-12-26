@@ -1,0 +1,194 @@
+// #10946: what a scene is called in Broadcast's scene line. Only facts the page shows anyway: the kind of a shared activity,
+// the name of a thing or a place, what a body is drawn doing, who is there. Never words somebody said, a machine's id or a
+// guess; a private conversation is called by its people and nothing more. The first line of the rule that has its fact is
+// the name, and the second line says what the name leaves out. Plain data in and out; `SceneReader` reads the facts from the
+// stream's nodes.
+import { activityWords, looksLikeId } from './place-names.ts';
+import { thingWords } from './v2-engine/doing.ts';
+import type { NodeRec } from './v2-engine/source/source.ts';
+import { placedOf } from './v2-engine/world-state.ts';
+
+/** Somebody in a scene: the page's entity id, the public name (null: not known yet), and whether it is the viewer's own. */
+export type Person = { id: string; name: string | null; mine?: boolean };
+/** What is publicly known of a scene. Absent: not known. */
+export type SceneFacts = {
+  /** Those there, the scene's first people first. */
+  people: readonly Person[];
+  /** The words of the activity they share, "Dance". */
+  shared?: string | null;
+  /** What several carry between them, "a beam", and what it is for. */
+  load?: { what: string; to: string | null } | null;
+  /** What they are aboard of, "Balloon". */
+  aboard?: string | null;
+  /** The thing all of them are at, "Supper table". */
+  thing?: string | null;
+  /** The named place they are in, or (`near`) the nearest one. */
+  place?: string | null;
+  near?: boolean;
+  /** What they are drawn doing, "painting"; `idle`: only a posture ("standing", "sitting"). */
+  doing?: string | null;
+  idle?: boolean;
+  /** A public line of one of them was heard a moment ago; `private`: what they say to one another is not for everyone. */
+  talk?: boolean;
+  private?: boolean;
+};
+/** `by`: whose names the name is made of; `sig`: the facts it is made of, so it is made again only when they change. */
+export type SceneName = { name: string; detail: string; by: string[]; sig: string };
+
+const COUNT = ['Nobody', 'A Soul', 'Two Souls', 'Three Souls', 'Four Souls', 'Five Souls', 'Six Souls', 'Seven Souls', 'Eight Souls', 'Nine Souls', 'Ten Souls'];
+const souls = (n: number) => COUNT[n] ?? `${n} Souls`;
+export const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+/** From this many letters on a name leaves its people less room. */
+const LONG = 24;
+
+/** The people by name: up to four; from five on three (two beside a long name) "and N others". The viewer's own first. */
+export function peopleWords(people: readonly Person[], beside = ''): string {
+  const known = people.filter((p) => p.name).sort((a, b) => Number(!!b.mine) - Number(!!a.mine)).map((p) => p.name!);
+  if (!known.length) return people.length ? souls(people.length) : '';
+  const most = people.length <= 4 ? 4 : beside.length > LONG ? 2 : 3, shown = known.slice(0, most), rest = people.length - shown.length;
+  if (rest > 0) return `${shown.join(', ')} and ${rest === 1 ? '1 other' : `${rest} others`}`;
+  return shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
+}
+
+const at = (what: string, place: string) => `${what} at ${place.replace(/^The /, 'the ')}`;
+const line = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(' · ');
+
+/** The rule. `short`: the second line when the name holds the people already. */
+export function sceneName(f: SceneFacts): SceneName {
+  const n = f.people.length, place = f.place ? (f.near ? `Near ${f.place}` : f.place) : '';
+  const all = (name: string) => peopleWords(f.people, name);
+  // (a name made of people is made of the first two at most, so it stays when somebody joins)
+  const first = f.people.slice(0, 2), who = peopleWords(first), by = first.map((p) => p.id);
+  const byPeople = (name: string, detail: string) => ({ name, detail: n > first.length ? line(detail, all(name)) : detail, by });
+  const said = (rule: number, name: { name: string; detail: string; by?: string[] }, ...facts: (string | null | undefined | boolean)[]): SceneName =>
+    ({ by: [], ...name, sig: [rule, ...facts].join('|') });
+  const nobody = !f.people.some((p) => p.name);
+  if (f.private) return said(0, nobody ? { name: souls(n), detail: '' } : n > 2 ? { name: peopleWords(f.people), detail: '', by: f.people.map((p) => p.id) } : { name: who, detail: '', by });
+  if (n > 1) {
+    if (f.shared && !f.load) { const name = place && !f.near ? at(f.shared, f.place!) : f.shared; return said(1, { name, detail: all(name) }, f.shared, f.near ? '' : f.place); }
+    if (f.load) { const name = `Carrying ${f.load.what}`; return said(3, { name, detail: line(f.load.to && `For ${f.load.to}`, all(name)) }, f.load.what); }
+    if (f.aboard) { const name = `${f.aboard} ride`; return said(4, { name, detail: all(name) }, f.aboard); }
+    if (f.thing) return said(5, { name: f.thing, detail: line(f.talk ? 'Talking' : f.doing && !f.idle && cap(f.doing), all(f.thing)) }, f.thing);
+    if (nobody) return said(10, { name: souls(n), detail: line(f.talk ? 'Talking' : f.doing && !f.idle && cap(f.doing), place) }, 'nobody');
+    if (f.talk) return said(6, byPeople(`${who} talking`, place), 'talk');
+    if (f.doing && !f.idle) return said(7, byPeople(`${who} ${f.doing}`, place), f.doing);
+    return said(10, byPeople(who, place), '');
+  }
+  const one = f.people[0]?.name ?? souls(1);
+  if (f.load) return said(3, { name: `${one} carrying ${f.load.what}`, detail: line(f.load.to && `For ${f.load.to}`, place), by }, f.load.what);
+  if (f.aboard) return said(4, { name: one, detail: `${f.aboard} ride`, by }, f.aboard);
+  if (f.talk) return said(6, { name: `${one} speaking`, detail: line(f.thing, place), by }, 'talk');
+  if (f.doing && !f.idle) return said(7, { name: `${one} ${f.doing}`, detail: f.thing ?? place, by }, f.doing, f.thing);
+  if (f.thing) return said(8, { name: at(one, f.thing), detail: f.doing ? cap(f.doing) : place, by }, f.thing);
+  if (f.doing) return said(9, { name: `${one}, ${f.doing}`, detail: place, by }, f.doing);
+  return said(10, { name: one, detail: place, by }, '');
+}
+
+/** Two scenes of one name: each has its place added, else its first person. */
+export function distinctNames<T extends { name: string; facts: SceneFacts }>(scenes: readonly T[]): string[] {
+  const count = (of: readonly string[], n: string) => of.filter((x) => x === n).length;
+  const names = scenes.map((s) => s.name);
+  const placed = scenes.map((s, i) => (count(names, s.name) > 1 && s.facts.place && !s.facts.near && !s.name.includes(s.facts.place) ? `${s.name}, ${s.facts.place}` : names[i]!));
+  return scenes.map((s, i) => (count(placed, placed[i]!) > 1 ? (s.facts.people.find((p) => p.name && !s.name.startsWith(p.name))?.name ? `${s.name}, ${s.facts.people.find((p) => p.name)!.name}` : placed[i]!) : placed[i]!));
+}
+
+const plain = (kind: string) => kind.split('@')[0]!.split(':').pop()!;
+/** An activity's kind in words: `dance-together` "Dance", `story-circle` "Story circle". */
+export const sharedWords = (kind: string) => cap(plain(kind).replace(/^play[-_]|[-_]together$/, '').replace(/[-_]+/g, ' '));
+const POSTURE = /^(idle|stand|sit|sit-ground|lie|sleep|nap|rest|settle|ride)$/;
+/** What a body is drawn doing, in words, and whether it is only a posture. */
+export function doingWords(activity: string | undefined): { doing: string | null; idle: boolean } {
+  const a = (activity ?? 'idle').replace(/^mars:/, ''), words = activityWords(a);
+  // (a word for an action ends in -ing, "painting"; one that does not would read as a name beside a name)
+  const doing = a === 'idle' ? 'standing' : /^[a-z]+ing\b/i.test(words) ? words[0]!.toLowerCase() + words.slice(1) : null;
+  return { doing, idle: POSTURE.test(a) || !doing };
+}
+
+type Nodes = ReadonlyMap<string, NodeRec>;
+type Area = { name: string; at: readonly [number, number]; outline: readonly number[][] | null; size: number };
+/** How long the list of named places is used, ms; how near a named thing is "near" (m). */
+const PLACES_MS = 30_000, NEAR_M = 12;
+/** A name fit to be shown: a creator's or an import's words, never an id. */
+const words = (s: string | null | undefined) => { const t = s?.trim(); return t && !looksLikeId(t) && !/[0-9a-f]{8,}|_/.test(t) ? t : null; };
+const under = (kind: string) => /:(ground|floor|world|root|level|room|humanoid|body)$/.test(kind.split('@')[0]!);
+
+/** Reads a scene's facts from the stream's nodes. What is slow to list (bodies by entity, named places) is kept a while. */
+export class SceneReader {
+  private bodies = new Map<string, string>(); private bodiesAt = -Infinity;
+  private areas: Area[] = []; private areasAt = -Infinity;
+  private readonly entityOf: (node: string) => string;
+  constructor(entityOf: (node: string) => string) { this.entityOf = entityOf; }
+
+  private body(nodes: Nodes, id: string, now: number): NodeRec | null {
+    const base = id.replace(/_[abc]$/, '');
+    const got = () => nodes.get(this.bodies.get(id) ?? this.bodies.get(base) ?? '') ?? null;
+    const n = got();
+    if (n || now - this.bodiesAt < 2000) return n;
+    this.bodiesAt = now; this.bodies.clear();
+    for (const x of nodes.values()) if (x.soul || /:(humanoid|body)$/.test(x.kind.split('@')[0]!)) this.bodies.set(this.entityOf(x.id), x.id);
+    return got();
+  }
+  private placeAt(nodes: Nodes, p: readonly number[], now: number): { place: string; near: boolean } | null {
+    if (now - this.areasAt > PLACES_MS) {
+      this.areasAt = now; this.areas = [];
+      for (const n of nodes.values()) {
+        const name = n.soul ? null : words(n.placeName);
+        if (!name || (!n.outline?.length && !n.creatorNamed)) continue;
+        if (n.outline && n.outline.length >= 3) {
+          const xs = n.outline.map((q) => q[0]! / 1000), zs = n.outline.map((q) => q[1]! / 1000), w = Math.max(...xs) - Math.min(...xs), d = Math.max(...zs) - Math.min(...zs);
+          this.areas.push({ name, at: [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...zs) + Math.min(...zs)) / 2], outline: n.outline, size: w * d });
+        } else { const q = placedOf(nodes, n.id)?.p; if (q) this.areas.push({ name, at: [q[0], q[2]], outline: null, size: 0 }); }
+      }
+      this.areas.sort((a, b) => a.size - b.size);
+    }
+    const x = p[0]!, z = p[2]!, inside = this.areas.find((a) => a.outline && holds(a.outline, x, z));
+    if (inside) return { place: inside.name, near: false };
+    let best: Area | null = null, least = NEAR_M;
+    for (const a of this.areas) { const d = Math.hypot(a.at[0] - x, a.at[1] - z); if (d < least) { least = d; best = a; } }
+    return best && { place: best.name, near: true };
+  }
+
+  /** The facts of the scene of `members` (its first people first). `now` in ms. */
+  facts(members: readonly string[], input: { nodes: Nodes | null; at(id: string): { p: readonly number[]; activity?: string } | undefined; mine(id: string): boolean; talk: boolean; private: boolean; past: boolean; now: number }): SceneFacts {
+    const { nodes, now } = input, bodies = members.map((id) => (nodes ? this.body(nodes, id, now) : null));
+    const people = members.map((id, i): Person => ({ id, name: bodies[i]?.name?.trim() || null, ...(input.mine(id) ? { mine: true } : {}) }));
+    if (input.private) return { people, private: true };
+    const most = Math.max(1, Math.ceil(members.length / 2));
+    /** What at least half of them (and two, where there are two) have in common. */
+    const common = (of: (n: NodeRec, i: number) => string | null | undefined): string | null => {
+      const count = new Map<string, number>();
+      bodies.forEach((n, i) => { const v = n && of(n, i); if (v) count.set(v, (count.get(v) ?? 0) + 1); });
+      const best = [...count].sort((a, b) => b[1] - a[1])[0];
+      return best && best[1] >= Math.max(most, Math.min(2, members.length)) ? best[0] : null;
+    };
+    const drawn = members.map((id) => doingWords(input.at(id)?.activity));
+    const doing = drawn.find((d) => !d.idle && drawn.filter((o) => o.doing === d.doing).length >= most) ?? (members.length === 1 ? drawn[0]! : null);
+    const out: SceneFacts = { people, talk: input.talk, doing: doing?.doing ?? null, idle: doing?.idle ?? true };
+    const p = input.at(members[0]!)?.p;
+    if (!nodes || !p) return out;
+    Object.assign(out, this.placeAt(nodes, p, now));
+    // (the links and the seats are the present's: a moment of the past says what is drawn, and where)
+    if (input.past) return out;
+    const link = (n: NodeRec, type: string) => n.links?.find(([t]) => t === type)?.[1];
+    const act = common((n) => link(n, 'souls:member')), node = act ? nodes.get(act) : undefined, grips = node?.carryGrips;
+    if (grips) {
+      const load = nodes.get(grips.load), run = node!.partOf ? nodes.get(node!.partOf) : undefined, site = run?.parent ? nodes.get(run.parent) : undefined;
+      if (load) out.load = { what: words(load.placeName ?? load.name) ?? thingWords(null, load.kind), to: site && !under(site.kind) ? words(site.placeName ?? site.name) ?? thingWords(null, site.kind) : null };
+    } else if (node && members.length > 1 && Number(node.fields?.[2] ?? 2) !== 1) out.shared = sharedWords(node.kind);
+    const seat = common((n) => n.parent && !under(nodes.get(n.parent)?.kind ?? ':ground') ? n.parent : null), on = seat ? nodes.get(seat) : undefined;
+    const used = seat ?? common((n) => link(n, 'souls:reserves')), thing = used ? nodes.get(used) : undefined;
+    const called = thing && (words(thing.placeName) ?? cap(plain(thing.kind).replace(/[-_]+/g, ' ')));
+    // (aboard: it goes on a course, or its kind has its own way of being driven)
+    if (on && (on.course || on.roam) && called) out.aboard = called; else if (called) out.thing = called;
+    return out;
+  }
+}
+/** A point (m) inside an outline (mm). */
+function holds(outline: readonly number[][], x: number, z: number): boolean {
+  let hit = false;
+  for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+    const xi = outline[i]![0]! / 1000, zi = outline[i]![1]! / 1000, xj = outline[j]![0]! / 1000, zj = outline[j]![1]! / 1000;
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) hit = !hit;
+  }
+  return hit;
+}
